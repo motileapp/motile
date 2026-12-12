@@ -51,6 +51,7 @@ import app.motile.core.ScreenAvailability
 import app.motile.core.ScreenCredentials
 import app.motile.core.ScreenPlace
 import app.motile.core.ScreenSetup
+import app.motile.core.ScreenID
 import app.motile.core.ScreenShown
 import app.motile.core.Server
 import app.motile.layout.keyboardPadding
@@ -87,18 +88,24 @@ fun ScreenSurface(target: PanelTarget) {
     val store = LocalStore.current
     val server = store.server(target.serverID)
     val control = remember { ScreenControl() }
+    val title = if (target.botScreen != null) "${target.name}'s screen" else server?.shortName ?: "Server"
     Column(Modifier.fillMaxSize()) {
         PanelBar {
             Icon(Symbol.Monitor, iconSize(text = TextSize.Xs), color = LocalPalette.current.mutedForeground)
-            Text(server?.shortName ?: "Server", Modifier.padding(start = 3.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
-            if (store.screen.shown[target.serverID]?.locked == true) {
+            Text(title, Modifier.padding(start = 3.dp), size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
+            if (store.screen.shown[target.screenID]?.locked == true) {
                 Chip("Locked", Modifier.padding(start = 6.dp), icon = Symbol.Lock, tone = LocalPalette.current.warning, compact = true)
             }
             Spacer(Modifier.weight(1f))
-            if (ScreenBody.unavailable(server) == null) ScreenButtons(ScreenPlace.Tab, target.serverID, control)
+            if (ScreenBody.unavailable(server) == null) ScreenButtons(ScreenPlace.Tab, target.screenID, control)
         }
         // The screen's keyboard leaves the picture the room above it.
-        Box(Modifier.weight(1f).keyboardPadding()) { ScreenBody(target.serverID, ScreenPlace.Tab, control) }
+        Box(Modifier.weight(1f).keyboardPadding()) {
+            ScreenBody(target.screenID, ScreenPlace.Tab, control)
+            store.selectedBot?.screenText?.let { text ->
+                Chip(text, Modifier.padding(8.dp), icon = Symbol.MousePointer2, tone = LocalPalette.current.primary, compact = true)
+            }
+        }
     }
 }
 
@@ -143,7 +150,7 @@ private fun rememberPictureInPicture(serverID: String): (() -> Unit)? {
 @Composable
 fun ScreenBody(serverID: String, place: ScreenPlace, control: ScreenControl) {
     val store = LocalStore.current
-    val server = store.server(serverID)
+    val server = store.server(ScreenID.server(serverID))
     val setup = server?.screenSetup?.takeIf { server.state == Server.State.Connected }
     if (server != null && setup != null) return ScreenSetupMessage(server, setup)
     val reason = ScreenBody.unavailable(server)
@@ -286,7 +293,7 @@ private fun ScreenUnlockForm(serverID: String, refused: Boolean) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Symbol.Lock, iconSize(text = TextSize.Sm))
-                Text("${store.server(serverID)?.shortName ?: "The server"} is locked", size = TextSize.Sm, weight = FontWeight.SemiBold, maxLines = 1)
+                Text("${store.server(ScreenID.server(serverID))?.shortName ?: "The server"} is locked", size = TextSize.Sm, weight = FontWeight.SemiBold, maxLines = 1)
             }
             InputField(
                 "User", user, { user = it },
@@ -342,7 +349,7 @@ fun ScreenFullScreen(serverID: String) {
     ) {
         val aspect = store.screen.shown[serverID]?.size?.let { it.width / it.height } ?: (16f / 10f)
         val aside = maxWidth > maxHeight * aspect
-        val shows = ScreenBody.unavailable(store.server(serverID)) == null
+        val shows = ScreenBody.unavailable(store.server(ScreenID.server(serverID))) == null
         val exit = { store.screen.fullScreen = null }
         val buttons = @Composable {
             if (shows) {

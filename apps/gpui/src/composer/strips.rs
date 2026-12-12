@@ -1530,6 +1530,64 @@ impl Render for BranchPicker {
     }
 }
 
+/// Under a bot's composer: its server, and its home folder, whose menu opens its memory and copies
+/// its path.
+pub fn bot_strip(
+    store: &Entity<Store>,
+    bot: &motile_core::bots::BotView,
+    pane: Option<Bounds<Pixels>>,
+    cx: &App,
+) -> Div {
+    let c = *colors(cx);
+    let state = store.read(cx);
+    let server = state.server(Some(&bot.server_id));
+    let mark = ControlSize::Regular.symbol();
+    let home = server.map(|server| server.home.clone()).unwrap_or_default();
+    let title = if bot.bot.home == home { "Home".to_string() } else { format!("{}'s folder", bot.bot.name) };
+    let (memory, path) = (store.clone(), bot.bot.home.clone());
+    let choices = vec![
+        DropdownChoice::new("Open Memory", false, move |_, cx| {
+            memory.update(cx, |store, cx| {
+                store.open_tab(PanelTab::Memory);
+                cx.notify();
+            })
+        })
+        .detail("MEMORY.md in its folder")
+        .symbol("brain"),
+        DropdownChoice::new("Copy Path", false, move |_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+        })
+        .detail(crate::models::shortened(&bot.bot.home, &home))
+        .symbol("copy"),
+    ];
+    let help = bot.bot.home.clone();
+    let folder_margin = if server.is_some() { middle_margin() } else { margin() };
+    let folder = ChoiceDropdown::new("bot-folder", title.clone(), title, choices)
+        .button(|button| button.symbol("folder").help(help).surface(Surface::Composer).margin(folder_margin))
+        .within(pane)
+        .on_close(focus_composer(store));
+    strip(false, Some(HEIGHT), cx)
+        .when_some(server, |strip, server| {
+            let tint = server.down_tint(&c).unwrap_or(c.muted_foreground);
+            strip
+                .child(
+                    div()
+                        .id("strip-server")
+                        .flex_shrink_0()
+                        .pl(px(14.))
+                        .tooltip(crate::ui::tooltip(format!("On {}", server.short_name)))
+                        .child(part(
+                            server.short_name.clone(),
+                            icons::symbol(server.icon, mark).text_color(tint).into_any_element(),
+                            cx,
+                        )),
+                )
+                .child(div().flex_shrink_0().mx(px(10.)).child(composer_divider(&c)))
+        })
+        .child(div().flex_shrink_0().child(folder))
+        .child(div().flex_1())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Room, share};

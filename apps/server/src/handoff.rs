@@ -1,7 +1,7 @@
 //! What an agent is told of a thread that went on without it: the items it didn't see, each
 //! whole or not at all, as many as its context has room for, and how to read the rest.
 
-use motile_protocol::wire::{Item, ItemKind, ToolCall, ToolStatus};
+use motile_protocol::wire::{Actor, Item, ItemKind, ToolCall, ToolStatus};
 use serde_json::{Value, json};
 
 use crate::agents::PLAN_TOOL;
@@ -33,13 +33,16 @@ pub struct HistoricalItem {
     pub role: Role,
     pub status: String,
     pub text: String,
+    /// The member of a group chat that said or did it.
+    pub speaker: Option<String>,
 }
 
 impl HistoricalItem {
     pub fn rendered(&self) -> String {
-        let role = match self.role {
-            Role::User => "user",
-            Role::Assistant => "assistant",
+        let role = match (&self.speaker, self.role) {
+            (Some(name), _) => name.as_str(),
+            (None, Role::User) => "user",
+            (None, Role::Assistant) => "assistant",
         };
         format!("[Earlier {role}; {}; item={}; status={}]\n{}", self.kind, self.id, self.status, self.text)
     }
@@ -127,9 +130,12 @@ pub fn build(
     message_seq: u64,
     budget: usize,
 ) -> Result<Option<Handoff>, NoRoom> {
-    let opening = match range {
-        Range::Full => "This thread went on with another agent before you.",
-        Range::After(_) => "This thread went on with another agent since you last took part.",
+    let group = items.iter().any(|item| matches!(item.kind, ItemKind::MemberTurn { .. }));
+    let opening = match (group, range) {
+        (true, Range::Full) => "This is what the group chat said before your turn.",
+        (true, Range::After(_)) => "This is what the group chat said since you last took part.",
+        (false, Range::Full) => "This thread went on with another agent before you.",
+        (false, Range::After(_)) => "This thread went on with another agent since you last took part.",
     };
     select(thread_id, items, range, message_seq, budget, opening)
 }
@@ -172,8 +178,13 @@ fn select(
         Range::Full => item.seq < message_seq,
         Range::After(seen) => item.seq > seen && item.seq < message_seq,
     };
-    let covered: Vec<HistoricalItem> =
-        items.iter().filter(|item| item.parent.is_none()).filter(in_range).filter_map(historical).collect();
+    let quiet = quiet_turns(items);
+    let covered: Vec<HistoricalItem> = items
+        .iter()
+        .filter(|item| item.parent.is_none() && !quiet.contains(&item.seq))
+        .filter(in_range)
+        .filter_map(historical)
+        .collect();
     let (Some(first), Some(last)) = (covered.first(), covered.last()) else { return Ok(None) };
     let total = covered.len();
     let widest = header(opening, thread_id, &first.id, &last.id, total, total, total);
@@ -236,6 +247,23 @@ fn header(
     )
 }
 
+/// The items of the turns of a group chat's members that had nothing to add, which the chat leaves out.
+fn quiet_turns(items: &[Item]) -> std::collections::HashSet<u64> {
+    let mut quiet = std::collections::HashSet::new();
+    let mut within = false;
+    for item in items.iter().filter(|item| item.parent.is_none()) {
+        match &item.kind {
+            ItemKind::MemberTurn { quiet: leaves_out, .. } => within = *leaves_out,
+            ItemKind::User { .. } => within = false,
+            _ => {}
+        }
+        if within {
+            quiet.insert(item.seq);
+        }
+    }
+    quiet
+}
+
 fn historical(item: &Item) -> Option<HistoricalItem> {
     let (kind, role, status, text) = match &item.kind {
         ItemKind::User { text, context, programs, side_chats, .. } => {
@@ -264,7 +292,11 @@ fn historical(item: &Item) -> Option<HistoricalItem> {
         }
         _ => return None,
     };
-    Some(HistoricalItem { id: item.id.clone(), seq: item.seq, kind, role, status, text })
+    let speaker = match &item.actor {
+        Actor::Bot { name, .. } => Some(name.clone()),
+        _ => None,
+    };
+    Some(HistoricalItem { id: item.id.clone(), seq: item.seq, kind, role, status, text, speaker })
 }
 
 pub fn tool_status(status: ToolStatus) -> &'static str {
@@ -310,6 +342,7 @@ mod tests {
             media: vec![],
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         }

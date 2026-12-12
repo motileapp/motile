@@ -545,6 +545,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// A member's chip was tapped: its bot, and where the chip is in the view.
+    var onMemberLink: ((String, CGRect) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -690,11 +692,14 @@ final class RowTextView: UITextView, UITextViewDelegate {
             let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL
         else { return }
         linkOpenedAt = CACurrentMediaTime()
-        open(url)
+        open(url, at: index)
     }
 
-    private func open(_ url: URL) {
-        if let file = FileLink(url: url) {
+    private func open(_ url: URL, at index: Int? = nil) {
+        if let botID = SkillChip.member(of: url) {
+            let rect = index.flatMap(system.storage.chipRange(at:)).flatMap(rect(of:)) ?? bounds
+            onMemberLink?(botID, rect)
+        } else if let file = FileLink(url: url) {
             onFileLink?(file)
         } else if let quote = system.storage.quoteLink(to: url) {
             onQuoteLink?(quote)
@@ -809,7 +814,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     override func copy(_ sender: Any?) {
         guard selectedRange.length > 0 else { return }
         let selected = system.storage.attributedSubstring(from: selectedRange)
-        UIPasteboard.general.string = TextSystem.withLineBreaks(Typesetter.words(of: selected))
+        UIPasteboard.general.string = TextSystem.withLineBreaks(Typesetter.words(of: selected.skillsWritten))
     }
 }
 
@@ -930,8 +935,10 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
         document.frame = CGRect(x: 0, y: 0, width: width, height: height)
     }
 
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
     func scroll(to y: CGFloat) {
-        scrollView.contentOffset = CGPoint(x: 0, y: y)
+        let scale = scrollView.traitCollection.displayScale
+        scrollView.contentOffset = CGPoint(x: 0, y: scale > 0 ? (y * scale).rounded() / scale : y)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?() }

@@ -86,11 +86,26 @@ class GestureTests {
         }
     }
 
-    /** The thread's row in the sidebar. */
+    /** The thread's row in the sidebar, which is scrolled down to it, or back up, when the bots' rows put it out of sight. */
     private fun row(title: String): UiObject2? {
         assertTrue(shown(newThread))
-        return device.wait(Until.findObject(By.descContains(title).clickable(true)), 5_000)
-            ?: device.wait(Until.findObject(By.textContains(title)), 5_000)
+        device.wait(Until.findObject(By.descContains(title).clickable(true)), 5_000)?.let { return it }
+        device.wait(Until.findObject(By.textContains(title)), 5_000)?.let { return it }
+        for (down in List(4) { true } + List(8) { false }) {
+            scrollSidebar(down)
+            (device.findObject(By.descContains(title).clickable(true)) ?: device.wait(Until.findObject(By.textContains(title)), 1_000))?.let { return it }
+        }
+        return null
+    }
+
+    /** Scrolls the sidebar's rows by `sixteenths` of the screen, slowly enough not to fling. */
+    private fun scrollSidebar(down: Boolean, sixteenths: Int = 3) {
+        val x = device.displayWidth / 2
+        val (from, to) = device.displayHeight / 2 to device.displayHeight / 2 - device.displayHeight * sixteenths / 16
+        if (down) device.swipe(x, from, x, to, 40) else device.swipe(x, to, x, from, 40)
+        Thread.sleep(300)
+        // The accessibility cache keeps the rows from before the scroll.
+        if (Build.VERSION.SDK_INT >= 34) instrumentation.uiAutomation.clearCache()
     }
 
     /** Where the swipes go across: the height of the top bars, where nothing scrolls sideways, as code and tables do and take the swipe first. */
@@ -250,11 +265,13 @@ class GestureTests {
     @Test
     fun aHoldAndAMoveOnAThreadDragsItAboveAnotherAndTheOrderStays() {
         openSidebar()
-        val one = row("Use an F-String in Greet") ?: return fail("no row")
-        val other = row("Add API Rate Limiting") ?: return fail("no row")
+        assertTrue(shown(newThread))
+        val pairs = seeded.flatMapIndexed { index, title -> seeded.drop(index + 1).map { title to it } }
+        val (oneTitle, otherTitle) = pairs.firstOrNull { (a, b) -> bothShown(a, b) != null } ?: return fail("no rows")
+        val (one, other) = bothShown(oneTitle, otherTitle) ?: return fail("no rows")
         val (upper, lower) = if (one.visibleBounds.top < other.visibleBounds.top) one to other else other to one
-        val upperTitle = if (upper === one) "Use an F-String in Greet" else "Add API Rate Limiting"
-        val lowerTitle = if (upper === one) "Add API Rate Limiting" else "Use an F-String in Greet"
+        val upperTitle = if (upper === one) oneTitle else otherTitle
+        val lowerTitle = if (upper === one) otherTitle else oneTitle
         val from = lower.visibleBounds
         val to = upper.visibleBounds
         lower.drag(Point(to.centerX(), to.top + to.height() / 6), 400)
@@ -282,12 +299,26 @@ class GestureTests {
     /** Whether the sidebar lists the one thread's row over the other's, once both are drawn. */
     private fun ordered(title: String, other: String): Boolean {
         repeat(10) {
-            val one = row(title)
-            val two = row(other)
-            if (one != null && two != null && one.visibleBounds.top < two.visibleBounds.top) return true
+            val (one, two) = bothShown(title, other) ?: return@repeat Thread.sleep(1_000)
+            if (one.visibleBounds.top < two.visibleBounds.top) return true
             Thread.sleep(1_000)
         }
         return false
+    }
+
+    /** The seeded threads, two of which show at once in the sidebar however many bots' rows come between them. */
+    private val seeded = listOf("Use an F-String in Greet", "Add API Rate Limiting", "Screenshot of the Landing Page")
+
+    /** The two threads' rows, the sidebar scrolled from its top by small steps till both show at once. */
+    private fun bothShown(title: String, other: String): Pair<UiObject2, UiObject2>? {
+        repeat(2) { scrollSidebar(down = false, sixteenths = 6) }
+        repeat(10) { step ->
+            if (step > 0) scrollSidebar(down = true, sixteenths = 2)
+            val one = device.wait(Until.findObject(By.text(title)), 1_000)
+            val two = device.findObject(By.text(other))
+            if (one != null && two != null) return one to two
+        }
+        return null
     }
 
     /**

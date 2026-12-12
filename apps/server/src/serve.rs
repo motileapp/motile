@@ -16,7 +16,7 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{LINK_ALPN, LinkReply, LinkRequest};
 use motile_protocol::voice::ModelAction;
 use motile_protocol::wire::{
-    Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, ServerUpdate, WriterPurpose,
+    Actor, ClientRecord, ConnectionPath, Message, Request, RestartWhen, RoutineChange, ServerUpdate, WriterPurpose,
 };
 use motile_protocol::{ALPN, PACKED_ALPN, RESTARTING_CLOSE, error_text, now};
 use tokio::io::AsyncReadExt;
@@ -309,7 +309,9 @@ impl Server {
             Request::SetVoiceWords { project_id, words } => {
                 hub.set_voice_words(&project_id, words).await.map(|()| Message::Ok)
             }
-            Request::WatchScreen { width, height } => return hub.screen().serve(width, height, send, recv).await,
+            Request::WatchScreen { width, height, bot_id } => {
+                return hub.watch_screen(bot_id, width, height, send, recv).await;
+            }
             Request::OpenTerminal { thread_id, terminal_id, cols, rows, create, project_id } => {
                 let start = create.then_some(project_id);
                 return hub.open_terminal(&thread_id, &terminal_id, (cols, rows), start, send, recv).await;
@@ -390,6 +392,44 @@ impl Server {
                 hub.update(&thread_id, change, Actor::device(&caller.device)).await.map(|_| Message::Ok)
             }
             Request::Delete { thread_id } => hub.delete(&thread_id).await.map(|_| Message::Ok),
+            Request::CreateBot { bot } => hub.create_bot(bot).await.map(|bot| Message::BotCreated { bot }),
+            Request::UpdateBot { bot_id, change } => hub.update_bot(&bot_id, change).await.map(|_| Message::Ok),
+            Request::SleepBot { bot_id } => hub.sleep_bot(&bot_id).await.map(|_| Message::Ok),
+            Request::WakeBot { bot_id } => hub.wake_bot(&bot_id).await.map(|_| Message::Ok),
+            Request::DeleteBot { bot_id } => hub.delete_bot(&bot_id).await.map(|_| Message::Ok),
+            Request::CreateGroup { group } => {
+                hub.create_group(group).await.map(|group| Message::GroupCreated { group })
+            }
+            Request::UpdateGroup { group_id, change } => hub.update_group(&group_id, change).await.map(|_| Message::Ok),
+            Request::SleepGroup { group_id } => hub.sleep_group(&group_id).await.map(|_| Message::Ok),
+            Request::WakeGroup { group_id } => hub.wake_group(&group_id).await.map(|_| Message::Ok),
+            Request::DeleteGroup { group_id } => hub.delete_group(&group_id).await.map(|_| Message::Ok),
+            Request::ReadBotFile { bot_id, file } => {
+                hub.read_bot_file(&bot_id, file).map(|text| Message::BotFile { text })
+            }
+            Request::WriteBotFile { bot_id, file, text } => {
+                hub.write_bot_file(&bot_id, file, &text).map(|_| Message::Ok)
+            }
+            Request::ListRoutines { bot_id } => hub.routines(&bot_id).map(|routines| Message::Routines { routines }),
+            Request::CreateRoutine { bot_id, routine } => {
+                hub.create_routine(&bot_id, routine).map(|routine| Message::RoutineCreated { routine })
+            }
+            Request::UpdateRoutine { bot_id, routine_id, change } => {
+                hub.update_routine(&bot_id, &routine_id, change).map(|_| Message::Ok)
+            }
+            Request::EnableRoutine { bot_id, routine_id, enabled } => {
+                let change = RoutineChange { enabled: Some(enabled), ..RoutineChange::default() };
+                hub.update_routine(&bot_id, &routine_id, change).map(|_| Message::Ok)
+            }
+            Request::DeleteRoutine { bot_id, routine_id } => {
+                hub.delete_routine(&bot_id, &routine_id).map(|_| Message::Ok)
+            }
+            Request::RunRoutine { bot_id, routine_id } => {
+                hub.run_routine(&bot_id, &routine_id).await.map(|_| Message::Ok)
+            }
+            Request::ListPages { bot_id } => hub.pages(&bot_id).map(|pages| Message::Pages { pages }),
+            Request::GetPage { bot_id, slug } => hub.page_program(&bot_id, &slug),
+            Request::SetPageUi { bot_id, slug, state } => hub.set_page_ui(&bot_id, &slug, state).map(|_| Message::Ok),
             Request::AddProject { path } => hub.add_project(&path).await.map(|_| Message::Ok),
             Request::RemoveProject { project_id } => hub.remove_project(&project_id).await.map(|_| Message::Ok),
             Request::ProjectIcon { project_id } => hub.project_icon(&project_id).await,

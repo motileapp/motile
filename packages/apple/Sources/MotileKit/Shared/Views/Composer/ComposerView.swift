@@ -25,6 +25,9 @@ struct ComposerView: View {
     @State private var ownsKeyboard = false
     /// Focused while no keyboard came, as with a keyboard with keys.
     @State private var keyless = false
+    /// A bot's chat on a phone keeps its text above its buttons, as there is too little room
+    /// beside them to type.
+    @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
     /// How far the composer's top is from the top of the thread, where its skill menu has to end.
     @State private var room: CGFloat = .infinity
@@ -39,7 +42,9 @@ struct ComposerView: View {
             box
                 .zIndex(1)
             #if os(macOS)
-            if scope == .main, let project = store.composerProject {
+            if scope == .main, let bot = store.selectedBot {
+                BotContextStrip(bot: bot)
+            } else if scope == .main, let project = store.composerProject {
                 ContextStrip(project: project, server: store.server(project.serverID))
             }
             #endif
@@ -60,7 +65,7 @@ struct ComposerView: View {
             room = top
         }
         .composerOutlineShadow()
-        .frame(maxWidth: Theme.composerWidth)
+        .frame(maxWidth: scope == .main && store.selectedChat ? Theme.chatComposerWidth : Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
         .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
         .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
@@ -134,8 +139,9 @@ struct ComposerView: View {
             #else
             aboveText
             let pending = store.dictation.pending(in: scope)
+            let cramped = scope == .main && store.selectedBot != nil && sizeClass == .compact
             let collapsed = !(ownsKeyboard && keyboardShown || keyless) && store.draft(scope).isEmpty && store.attachments(scope).isEmpty
-                && pending.isEmpty
+                && pending.isEmpty && !cramped
             let listening = collapsed && store.dictation.phase(in: scope) != nil
             ComposerRows(collapsed: collapsed, micRoom: store.dictation.available ? ComposerMicButton.room : 0) {
                 text
@@ -288,6 +294,8 @@ struct ComposerView: View {
         if server.models.isEmpty && server.known { return "Install Claude Code, Codex or Antigravity" }
         if store.asking(scope) != nil { return "Type your own answer" }
         if store.composerActivity(scope).running { return "Send a follow-up" }
+        if scope == .main, let bot = store.selectedBot { return "Message \(bot.name)" }
+        if scope == .main, let group = store.selectedGroup { return "Message \(group.title)" }
         return scope == .main ? "Ask anything" : "Ask on the side"
     }
 
@@ -387,7 +395,10 @@ struct ComposerView: View {
                 HStack(spacing: 0) {
                     typingArea
                         .frame(minWidth: 10, maxWidth: .infinity, maxHeight: .infinity)
-                    ComposerSettings(fit: fit)
+                    // A group chat's members answer each with its own model.
+                    if scope != .main || store.selectedGroup == nil {
+                        ComposerSettings(fit: fit)
+                    }
                 }
                 .opacity(dictating ? 0 : 1)
                 .allowsHitTesting(!dictating)

@@ -5,7 +5,7 @@ import SwiftUI
 /// that leaves it under the picture, or beside it where the room is wider than the screen.
 struct ScreenFullScreenCover: View {
     @Environment(AppStore.self) private var store
-    let serverID: String
+    let screenID: String
     @State private var control = ScreenControl()
 
     private static let gap: CGFloat = 12
@@ -13,11 +13,11 @@ struct ScreenFullScreenCover: View {
 
     var body: some View {
         GeometryReader { room in
-            let aspect = store.screen.shown[serverID]?.size.map { $0.width / $0.height } ?? 16 / 10
+            let aspect = store.screen.shown[screenID]?.size.map { $0.width / $0.height } ?? 16 / 10
             let beside = room.size.width > room.size.height * aspect
             let layout = beside ? AnyLayout(HStackLayout(spacing: Self.gap)) : AnyLayout(VStackLayout(spacing: Self.gap))
             layout {
-                ScreenBody(serverID: serverID, place: .fullScreen, control: control)
+                ScreenBody(screenID: screenID, place: .fullScreen, control: control)
                 buttons(beside: beside)
             }
         }
@@ -33,7 +33,7 @@ struct ScreenFullScreenCover: View {
         let half = Self.gap / 2
         let before = beside ? EdgeInsets(top: 0, leading: 0, bottom: half, trailing: 0) : .beside(trailing: half)
         let after = beside ? EdgeInsets(top: half, leading: 0, bottom: 0, trailing: 0) : .beside(leading: half)
-        let shows = ScreenBody.unavailable(store.server(serverID)) == nil
+        let shows = ScreenBody.unavailable(store.server(ScreenID.server(screenID))) == nil
         layout {
             if shows {
                 ActionButton(

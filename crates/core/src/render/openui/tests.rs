@@ -21,6 +21,7 @@ fn assistant(id: &str, seq: u64, text: &str) -> Item {
         media: Vec::new(),
         files: Vec::new(),
         parent: None,
+        actor: Default::default(),
         ui: BTreeMap::new(),
         kind: ItemKind::Assistant { text: text.into() },
     }

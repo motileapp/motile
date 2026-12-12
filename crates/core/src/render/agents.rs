@@ -394,6 +394,7 @@ pub fn workflow_items(item: &Item) -> Vec<Item> {
             media: Vec::new(),
             files: Vec::new(),
             parent: Some(item.id.clone()),
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         };
@@ -486,6 +487,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         }

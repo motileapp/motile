@@ -199,7 +199,7 @@ fn unit(value: Option<&Value>) -> Option<f64> {
 /// A colour the model wrote: one of OpenUI's names, `none`, `currentColor` or a CSS colour.
 /// A value that could load something is none; one a browser can't read is `invalid`, the
 /// property's initial value.
-fn css_color(value: &Value, invalid: Option<Color>) -> Option<Color> {
+pub(super) fn css_color(value: &Value, invalid: Option<Color>) -> Option<Color> {
     let text = js::trim(value.as_str()?);
     if let Some(token) = openui_color(text) {
         return Some(token);

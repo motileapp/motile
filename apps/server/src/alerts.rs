@@ -11,7 +11,9 @@ use motile_protocol::alerts::{
 };
 use motile_protocol::auth_api::{PushTarget, PushWork, SealedAlert, SealedFor};
 use motile_protocol::now;
-use motile_protocol::wire::{Ask, Dialog, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter};
+use motile_protocol::wire::{
+    Ask, Bot, Dialog, GroupChat, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter,
+};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
@@ -47,6 +49,8 @@ impl Alerts {
             alerts: sender.clone(),
             pushes,
             threads: HashMap::new(),
+            bots: HashMap::new(),
+            groups: HashMap::new(),
             projects: HashMap::new(),
             states: HashMap::new(),
             releases,
@@ -88,6 +92,10 @@ struct Watcher {
     alerts: broadcast::Sender<Alert>,
     pushes: Option<mpsc::UnboundedSender<Push>>,
     threads: HashMap<String, Watched>,
+    /// The bots, by their chats' ids, whose chats are watched as threads.
+    bots: HashMap<String, Bot>,
+    /// The group chats, by their chats' ids, whose chats are watched as threads.
+    groups: HashMap<String, GroupChat>,
     /// The projects' names, by id.
     projects: HashMap<String, String>,
     /// What each thread is doing and since when, for the work.
@@ -128,14 +136,44 @@ impl Watcher {
 
     async fn take(&mut self, message: Message) {
         match message {
-            Message::Welcome { threads, projects, .. } => {
+            Message::Welcome { threads, projects, bots, groups, .. } => {
                 self.projects = names(projects);
+                self.bots = bots.into_iter().map(|bot| (bot.chat_id.clone(), bot)).collect();
+                self.groups = groups.into_iter().map(|group| (group.chat_id.clone(), group)).collect();
+                let chats = self.bots.values().map(Bot::chat).chain(self.groups.values().map(GroupChat::chat));
+                let chats: Vec<Thread> = chats.collect();
+                let threads: Vec<Thread> = threads.into_iter().chain(chats).collect();
                 let listed: HashSet<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
                 self.threads.retain(|id, _| listed.contains(id.as_str()));
                 self.states.retain(|id, _| listed.contains(id.as_str()));
                 for thread in threads {
                     self.observe(thread).await;
                 }
+            }
+            Message::BotUpsert { bot } => {
+                let chat = bot.chat();
+                self.bots.insert(bot.chat_id.clone(), bot);
+                self.observe(chat).await;
+            }
+            Message::BotDeleted { bot_id } => {
+                let chat_id = self.bots.values().find(|bot| bot.id == bot_id).map(|bot| bot.chat_id.clone());
+                let Some(chat_id) = chat_id else { return };
+                self.bots.remove(&chat_id);
+                self.threads.remove(&chat_id);
+                self.states.remove(&chat_id);
+            }
+            Message::GroupUpsert { group } => {
+                let chat = group.chat();
+                self.groups.insert(group.chat_id.clone(), group);
+                self.observe(chat).await;
+            }
+            Message::GroupDeleted { group_id } => {
+                let chat_id =
+                    self.groups.values().find(|group| group.id == group_id).map(|group| group.chat_id.clone());
+                let Some(chat_id) = chat_id else { return };
+                self.groups.remove(&chat_id);
+                self.threads.remove(&chat_id);
+                self.states.remove(&chat_id);
             }
             Message::Projects { projects } => self.projects = names(projects),
             Message::ThreadUpsert { thread } => self.observe(thread).await,
@@ -242,6 +280,10 @@ impl Watcher {
     }
 
     fn alert(&self, thread: &Thread, kind: AlertKind, detail: Option<String>) {
+        let (bot, group) = (self.bots.get(&thread.id), self.groups.get(&thread.id));
+        if bot.is_some_and(|bot| bot.muted) || group.is_some_and(|group| group.muted) {
+            return;
+        }
         let new = NewAlert {
             server_id: self.server_id.clone(),
             thread_id: thread.id.clone(),
@@ -249,6 +291,8 @@ impl Watcher {
             thread_title: thread.title.clone(),
             project: self.projects.get(&thread.project_id).cloned().unwrap_or_default(),
             detail,
+            bot_id: bot.map(|bot| bot.id.clone()),
+            group_id: group.map(|group| group.id.clone()),
         };
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
         let _ = self.alerts.send(alert.clone());
@@ -263,7 +307,8 @@ impl Watcher {
         let Some(pushes) = &self.pushes else { return };
         let now = now();
         self.states.retain(|_, (state, since)| !ended(*state) || *since + ENDED_WORK_STAYS_SECS > now);
-        let items = work_items(self.threads.values().map(|watched| &watched.thread), &self.states, &self.projects);
+        let threads = self.threads.values().map(|watched| &watched.thread);
+        let items = work_items(threads, &self.states, &self.projects, &self.bots, &self.groups);
         let unchanged = self.sent.as_ref().is_some_and(|sent| sent.items == items);
         self.held = !unchanged;
         if unchanged || self.sent_at.is_some_and(|at| at.elapsed() < WORK_EVERY) {
@@ -362,17 +407,25 @@ fn work_items<'a>(
     threads: impl Iterator<Item = &'a Thread>,
     states: &HashMap<String, (WorkState, f64)>,
     projects: &HashMap<String, String>,
+    bots: &HashMap<String, Bot>,
+    groups: &HashMap<String, GroupChat>,
 ) -> Vec<WorkItem> {
     let shown = threads.filter(|thread| thread.parent.is_none() && thread.archived_at.is_none());
     let items: Vec<WorkItem> = shown
         .filter_map(|thread| {
             let (state, since) = *states.get(&thread.id)?;
+            let (bot, group) = (bots.get(&thread.id), groups.get(&thread.id));
+            if bot.is_some_and(|bot| bot.muted) || group.is_some_and(|group| group.muted) {
+                return None;
+            }
             Some(WorkItem {
                 thread_id: thread.id.clone(),
                 title: cut(&thread.title, WORK_TITLE_CHARS),
                 project: projects.get(&thread.project_id).cloned().unwrap_or_default(),
                 state,
                 since,
+                bot_id: bot.map(|bot| bot.id.clone()),
+                group_id: group.map(|group| group.id.clone()),
             })
         })
         .collect();
@@ -688,8 +741,13 @@ mod tests {
         }
         states.insert("finished".into(), (WorkState::Finished, 50.0));
         let projects = HashMap::from([("p".to_string(), "motile".to_string())]);
-        let items =
-            ServerWork::new(String::new(), String::new(), work_items(threads.iter(), &states, &projects), 0.0).items;
+        let items = ServerWork::new(
+            String::new(),
+            String::new(),
+            work_items(threads.iter(), &states, &projects, &HashMap::new(), &HashMap::new()),
+            0.0,
+        )
+        .items;
         let shown: Vec<(&str, WorkState)> = items.iter().map(|item| (item.thread_id.as_str(), item.state)).collect();
         assert_eq!(
             shown,
@@ -708,7 +766,12 @@ mod tests {
         for thread in &many {
             note_state(&mut states, thread, false, 1.0);
         }
-        let work = ServerWork::new(String::new(), String::new(), work_items(many.iter(), &states, &projects), 0.0);
+        let work = ServerWork::new(
+            String::new(),
+            String::new(),
+            work_items(many.iter(), &states, &projects, &HashMap::new(), &HashMap::new()),
+            0.0,
+        );
         assert_eq!((work.items.len(), work.working), (motile_protocol::alerts::WORK_ITEMS, 10));
     }
 
@@ -744,6 +807,8 @@ mod tests {
             thread_title: "Fix the login".into(),
             project: "motile".into(),
             detail: None,
+            bot_id: None,
+            group_id: None,
         };
         let alert = Alert::new(new, "a".into(), 1.0);
         let sealed = seal_alert(&targets, alert.clone());

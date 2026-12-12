@@ -36,6 +36,19 @@ import app.motile.platform.Platform
 import app.motile.transcript.RowModel
 import java.io.File
 import java.util.concurrent.Executors
+import app.motile.core.closePage
+import app.motile.core.openPage
+import app.motile.core.openNewBot
+import app.motile.core.openNewGroup
+import app.motile.core.openBotSettings
+import app.motile.core.openGroupSettings
+import app.motile.core.NewBot
+import app.motile.core.NewGroup
+import app.motile.core.createBot
+import app.motile.core.createGroup
+import app.motile.core.botServers
+import app.motile.core.groupServers
+import app.motile.core.groupableBots
 
 /**
  * Drives the client without a finger, for looking at it in the emulator: `MOTILE_DEMO_SCRIPT`
@@ -44,6 +57,10 @@ import java.util.concurrent.Executors
  *
  *     sidebar open | sidebar close      shows or hides the sidebar
  *     thread <title>                    opens the thread with that title
+ *     bot <name>, groupchat <title>     opens the bot's or the group chat's chat whose name has it
+ *     page <slug>|close                 opens the open bot's page, or closes it
+ *     member <name>                     opens the sheet of the bot an @mention's chip names
+ *     makebot <name>, makegroup         makes a bot, or a group chat of the first server's first three bots
  *     new                               starts a new thread
  *     continue                          goes on from the open thread of an unlinked server
  *     type <text>                       writes in the composer
@@ -52,7 +69,7 @@ import java.util.concurrent.Executors
  *     dictation server|device           sends what is dictated to the first server, or this device
  *     dictation hold|release            holds the microphone down, or lets it go
  *     dictation hold send|stop|cancel   moves the finger holding it to where letting go does that
- *     panel diff|files|agents|media|close   opens a tab of the panel, or closes the panel
+ *     panel diff|files|agents|media|routines|pages|memory|members|close   opens a tab of the panel, or closes the panel
  *     panel full screen|exit full screen  shows the server's screen over the whole screen, or leaves it
  *     agent <n>                         opens the nth agent of the agents tab, counting from 0
  *     child                             opens the first agent's thread that waits for the user
@@ -66,7 +83,7 @@ import java.util.concurrent.Executors
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
  *     change <path>                     opens what the latest turn changed in a file
- *     sheet commands|projects|settings|usage|server|thread|close
+ *     sheet commands|projects|settings|usage|server|thread|new bot|new group|bot|group|routine|close
  *     settings <section>|search <text>|pick <group>|close
  *     appearance light|dark|system
  *     usage activity|cost|tokens|limits  picks a tab of the usage sheet: cost and tokens are Spend
@@ -247,6 +264,25 @@ object DemoDriver {
                 val thread = (store.threads.values + store.startedThreads.values).firstOrNull { it.title.contains(rest, ignoreCase = true) } ?: return
                 store.select(Selection.Thread(thread.id))
             }
+            "bot" -> {
+                val bot = store.bots.values.firstOrNull { it.name.contains(rest, ignoreCase = true) } ?: return
+                store.select(Selection.Thread(bot.chatID))
+            }
+            "groupchat" -> {
+                val group = store.groups.values.firstOrNull { it.title.contains(rest, ignoreCase = true) } ?: return
+                store.select(Selection.Thread(group.chatID))
+            }
+            "page" -> {
+                val bot = store.selectedBot ?: return
+                if (rest == "close") store.closePage() else store.openPage(rest, bot)
+            }
+            "makebot" -> store.createBot(NewBot(name = rest, serverID = store.botServers.firstOrNull()?.id))
+            "makegroup" -> {
+                val serverID = store.groupServers.firstOrNull()?.id ?: return
+                store.newGroup = NewGroup(serverID, store.groupableBots(serverID).take(3).map { it.id })
+                store.createGroup()
+            }
+            "member" -> store.chipBotID = store.bots.values.firstOrNull { it.name.contains(rest, ignoreCase = true) }?.id
             "new" -> store.startNewThread(store.composerProject ?: store.projects.firstOrNull())
             "continue" -> store.continueOnAnotherServer()
             "type" -> store.draft = rest
@@ -297,7 +333,11 @@ object DemoDriver {
                 "agents" -> store.rightPanel.open(PanelTab.Agents)
                 "media" -> store.rightPanel.open(PanelTab.Media)
                 "screen" -> store.rightPanel.open(PanelTab.Screen)
-                "full screen" -> store.screen.fullScreen = store.panelTarget?.serverID
+                "routines" -> store.rightPanel.open(PanelTab.Routines)
+                "pages" -> store.rightPanel.open(PanelTab.Pages)
+                "memory" -> store.rightPanel.open(PanelTab.Memory)
+                "members" -> store.rightPanel.open(PanelTab.Members)
+                "full screen" -> store.screen.fullScreen = store.panelTarget?.screenID
                 "exit full screen" -> store.screen.fullScreen = null
                 "pull request" -> store.rightPanel.open(PanelTab.PullRequest)
                 "pull requests" -> store.rightPanel.open(PanelTab.PullRequests)
@@ -317,10 +357,10 @@ object DemoDriver {
             "click" -> {
                 // A click on the screen at parts of its width and height: "click 0.6 0.56".
                 val place = rest.split(" ").mapNotNull { it.toDoubleOrNull() }
-                val serverID = store.panelTarget?.serverID ?: return
+                val screenID = store.panelTarget?.screenID ?: return
                 if (place.size != 2) return
                 for (buttons in listOf(1, 0)) {
-                    store.screen.input(serverID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
+                    store.screen.input(screenID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
                 }
             }
             "note" -> {
@@ -364,6 +404,11 @@ object DemoDriver {
                     store.openPanel(PanelPage.Icon(project.id))
                 }
                 "thread" -> store.openThreadSettings()
+                "new bot" -> store.openNewBot()
+                "new group" -> store.openNewGroup()
+                "bot" -> store.selectedBot?.let { store.openBotSettings(it) }
+                "group" -> store.selectedGroup?.let { store.openGroupSettings(it) }
+                "routine" -> store.newRoutineBotID = store.selectedBot?.id
                 "commit" -> {
                     val project = store.gitProject ?: return
                     val item = project.gitControl?.menu?.firstOrNull { it.action == "commit" } ?: return
@@ -377,6 +422,12 @@ object DemoDriver {
                     store.showsThreadSettings = false
                     store.committingProject = null
                     store.statsServerID = null
+                    store.chipBotID = null
+                    store.newBot = null
+                    store.editingBotID = null
+                    store.newRoutineBotID = null
+                    store.newGroup = null
+                    store.editingGroupID = null
                 }
             }
             "settings" -> {

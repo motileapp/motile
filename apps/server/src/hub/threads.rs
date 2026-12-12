@@ -34,13 +34,14 @@ impl Hub {
         let given = given.trim();
         let found: Vec<String> = {
             let threads = self.lock_threads();
-            if threads.contains_key(given) {
+            if threads.get(given).is_some_and(|slot| !slot.is_chat()) {
                 return Ok(given.to_string());
             }
             if given.len() < SHORTEST_ID {
                 bail!("Give at least the first {SHORTEST_ID} characters of the thread's id, or all of it.");
             }
-            threads.keys().filter(|id| id.starts_with(given)).cloned().collect()
+            let threads = threads.iter().filter(|(_, slot)| !slot.is_chat());
+            threads.filter(|(id, _)| id.starts_with(given)).map(|(id, _)| id.clone()).collect()
         };
         match &found[..] {
             [id] => Ok(id.clone()),
@@ -121,7 +122,8 @@ impl Hub {
             Some(named) => Some(self.project_named(named).await?.id),
             None => None,
         };
-        let mut threads: Vec<Thread> = self.each_thread(|live| Some(live.stored.thread.clone())).await;
+        let mut threads: Vec<Thread> =
+            self.each_thread(|live| (!live.stored.is_chat()).then(|| live.stored.thread.clone())).await;
         threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
         let mut excerpts = HashMap::new();
         if let Some(query) = list.query.filter(|query| !query.trim().is_empty()) {

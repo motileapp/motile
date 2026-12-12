@@ -90,6 +90,11 @@ object Platform {
         (context as? MotileApplication)?.store?.openQuote(quote)
     }
 
+    /** Shows what a bot is, from a chip that @mentions it. */
+    fun showBot(botID: String) {
+        (context as? MotileApplication)?.store?.chipBotID = botID
+    }
+
     fun copy(text: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         clipboard.setPrimaryClip(ClipData.newPlainText("Motile", text))

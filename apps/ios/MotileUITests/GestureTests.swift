@@ -50,11 +50,60 @@ final class GestureTests: XCTestCase {
         return nil
     }
 
-    /// The thread's row in the sidebar, not its title on the thread that is off the screen.
+    /// The thread's row in the sidebar, not its title on the thread that is off the screen. The
+    /// sidebar is scrolled down to it, or back up, when the bots' rows put it out of sight.
     private func row(_ title: String) -> XCUIElement? {
         XCTAssertTrue(shown(newThread))
+        for (step, down) in (Array(repeating: true, count: 4) + Array(repeating: false, count: 8)).enumerated() {
+            if let found = shownRow(title) {
+                // A tap on a list that still moves only stops it.
+                if step > 0 { settle("the sidebar") { found.frame.minY } }
+                return found
+            }
+            scrollSidebar(down: down)
+        }
+        return shownRow(title)
+    }
+
+    /// The row, when all of it shows between the sidebar's top bar and the servers under its list.
+    private func shownRow(_ title: String) -> XCUIElement? {
+        let servers = app.staticTexts["Servers"]
+        let bottom = servers.exists ? servers.frame.minY - 12 : app.frame.maxY
+        let top = app.frame.height * 0.12
         return app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title))
-            .allElementsBoundByIndex.first { $0.isHittable }
+            .allElementsBoundByIndex.first { $0.isHittable && $0.frame.minY >= top && $0.frame.maxY <= bottom }
+    }
+
+    /// Scrolls the sidebar's rows by a fifth of the screen, holding at the end so that it doesn't fling.
+    private func scrollSidebar(down: Bool, by fraction: CGFloat = 0.2) {
+        let (low, high) = (app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)), app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55 - fraction)))
+        let (from, to) = down ? (low, high) : (high, low)
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.2)
+    }
+
+    /// The seeded threads, two of which show at once in the sidebar however many bots' rows come
+    /// between them; the first two first, as a thread moved to another server keeps its title.
+    private let seeded = ["Add API Rate Limiting", "Screenshot of the Landing Page", "Use an F-String in Greet"]
+
+    /// The two threads' rows, the sidebar scrolled from its top by small steps till both show at once,
+    /// and on while they stay in sight, so that a row's menu comes up under it rather than over the other.
+    private func bothShown(_ title: String, _ other: String) -> (XCUIElement, XCUIElement)? {
+        for _ in 0..<2 { scrollSidebar(down: false, by: 0.4) }
+        var seen = false
+        for step in 0..<10 {
+            if step > 0 { scrollSidebar(down: true, by: 0.12) }
+            guard let one = shownRow(title), let two = shownRow(other) else {
+                guard seen else { continue }
+                scrollSidebar(down: false, by: 0.12)
+                break
+            }
+            seen = true
+            guard max(one.frame.maxY, two.frame.maxY) > app.frame.height / 2 else { break }
+        }
+        guard seen, let one = shownRow(title) else { return nil }
+        settle("the sidebar") { one.frame.minY }
+        guard let one = shownRow(title), let two = shownRow(other) else { return nil }
+        return (one, two)
     }
 
     func testASwipeToTheRightShowsTheSidebarAndOneBackHidesIt() {
@@ -206,9 +255,13 @@ final class GestureTests: XCTestCase {
 
     private func dragOneThreadAboveTheOther(holding: TimeInterval) {
         openSidebar()
-        guard let one = row("Use an F-String in Greet"), let other = row("Add API Rate Limiting") else { return XCTFail("no rows") }
+        XCTAssertTrue(shown(newThread))
+        let pairs = seeded.enumerated().flatMap { index, title in seeded.dropFirst(index + 1).map { (title, $0) } }
+        guard case let (oneTitle, otherTitle)? = pairs.first(where: { bothShown($0.0, $0.1) != nil }),
+            case let (one, other)? = bothShown(oneTitle, otherTitle)
+        else { return XCTFail("no rows") }
         let (upper, lower) = one.frame.minY < other.frame.minY ? (one, other) : (other, one)
-        let (upperTitle, lowerTitle) = upper == one ? ("Use an F-String in Greet", "Add API Rate Limiting") : ("Add API Rate Limiting", "Use an F-String in Greet")
+        let (upperTitle, lowerTitle) = upper == one ? (oneTitle, otherTitle) : (otherTitle, oneTitle)
         lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
             forDuration: holding, thenDragTo: upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)), withVelocity: .slow,
             thenHoldForDuration: 0.4
@@ -391,7 +444,7 @@ final class GestureTests: XCTestCase {
     /// Whether the sidebar lists the one thread's row over the other's, once both are drawn.
     private func ordered(_ title: String, above other: String) -> Bool {
         for _ in 0..<10 {
-            if let one = row(title), let two = row(other), one.frame.minY < two.frame.minY { return true }
+            if case let (one, two)? = bothShown(title, other), one.frame.minY < two.frame.minY { return true }
             sleep(1)
         }
         return false

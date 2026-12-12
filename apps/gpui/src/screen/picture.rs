@@ -458,9 +458,10 @@ impl Render for ScreenPicture {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
+        let (server_id, bot_id) = crate::store::screen::screen_parts(&self.server_id);
         let setup = store
-            .server(Some(&self.server_id))
-            .filter(|server| server.connected())
+            .server(Some(server_id))
+            .filter(|server| server.connected() && bot_id.is_none())
             .and_then(|server| server.screen_setup.clone().map(|setup| (setup, server.clone())));
         if let Some((setup, server)) = setup {
             self.unlock = None;
@@ -634,8 +635,9 @@ impl Render for UnlockForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let name =
-            store.server(Some(&self.server_id)).map_or("The server".to_string(), |server| server.short_name.clone());
+        let name = store
+            .server(Some(crate::store::screen::screen_parts(&self.server_id).0))
+            .map_or("The server".to_string(), |server| server.short_name.clone());
         let refused = store.screen_unlock_refused(&self.server_id);
         let filled = !self.user.read(cx).value().is_empty() && !self.password.read(cx).value().is_empty();
         let card = div()

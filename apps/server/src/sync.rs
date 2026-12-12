@@ -239,14 +239,22 @@ impl Store {
             |row| Ok(Some((copied_project(row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?), 200))),
         )?;
         let threads = {
-            let found = threads_where(&connection, "t.change > ?1", "ORDER BY t.change LIMIT ?2", params![at, limit])?;
+            let found = threads_where(
+                &connection,
+                "t.change > ?1 AND t.bot_id IS NULL AND t.group_id IS NULL",
+                "ORDER BY t.change LIMIT ?2",
+                params![at, limit],
+            )?;
             let full = found.len() > BATCH_ROWS;
             let rows = found.into_iter().take(BATCH_ROWS).map(|(stored, change)| (change, stored.thread)).collect();
             Rows { rows, full }
         };
         let items = read_rows(
             &connection,
-            "SELECT change, thread_id, payload FROM items WHERE change > ?1 ORDER BY change LIMIT ?2",
+            "SELECT change, thread_id, payload FROM items
+             WHERE change > ?1
+                 AND thread_id NOT IN (SELECT id FROM threads WHERE bot_id IS NOT NULL OR group_id IS NOT NULL)
+             ORDER BY change LIMIT ?2",
             params![at, limit],
             |row| {
                 let thread_id: String = row.get(1)?;

@@ -348,6 +348,54 @@ fn chart_of(input: &str) -> Map {
     value.get("props").unwrap().as_object().unwrap().clone()
 }
 
+fn diagram() -> Map {
+    props(
+        r#"{"nodes": [{"id": "push", "label": "Push", "tone": "info"}, {"id": "build", "label": "Build", "detail": "cargo build"},
+            {"id": "test", "label": "Test", "detail": "412 tests"}, {"id": "lint", "label": "Lint"},
+            {"id": "deploy", "label": "Deploy", "tone": "success"}, {"id": "fix", "label": "Fix", "tone": "danger"}],
+            "edges": [{"from": "push", "to": "build"}, {"from": "build", "to": "test"}, {"from": "build", "to": "lint"},
+            {"from": "test", "to": "deploy", "label": "green"}, {"from": "lint", "to": "deploy"},
+            {"from": "test", "to": "fix", "label": "red"}, {"from": "fix", "to": "push"}]}"#,
+    )
+}
+
+fn heatmap(name: &str) -> Map {
+    let days: Vec<String> = (0..365)
+        .map(|day| {
+            let date = chrono::NaiveDate::from_ymd_opt(2025, 12, 1).unwrap() + chrono::Duration::days(day);
+            format!(r#"{{"date": "{date}", "value": {}}}"#, (day * 7 + day / 30) % 9)
+        })
+        .collect();
+    match name {
+        "year" => props(&format!(r#"{{"data": [{}], "unit": "commits"}}"#, days.join(","))),
+        "matrix" => props(
+            r#"{"data": [[3, 8, 12, 9, 4], [5, 14, 20, 16, 6], [2, 6, null, 7, 1]], "rows": ["Mornings", "Afternoons", "Evenings"],
+                "columns": ["Mon", "Tue", "Wed", "Thu", "Fri"], "color": "chart1", "unit": "orders"}"#,
+        ),
+        _ => unreachable!(),
+    }
+}
+
+#[test]
+fn diagrams_and_heatmaps_keep_their_labels_inside_at_phone_widths() {
+    let scenes = [("Diagram", diagram()), ("Heatmap", heatmap("year")), ("Heatmap", heatmap("matrix"))];
+    for (kind, props) in scenes {
+        for width in [300.0, 390.0, 720.0] {
+            let scene = canvas::layout(kind, &props, width, 14.0);
+            assert!(scene.width <= width as f32 && scene.height > 0.0, "{kind} at {width}");
+            for item in &scene.items {
+                let Item::Text(text) = item else { continue };
+                let (left, right) = paint::text_span(text);
+                assert!(
+                    left >= -0.5 && right <= scene.width + 0.5,
+                    "{kind} at {width}: {:?} spans {left}…{right}",
+                    text.text
+                );
+            }
+        }
+    }
+}
+
 /// The cases every client's painter is compared with, in `fixtures/canvas/reference`: each scene as
 /// JSON and as the reference painter paints it in both appearances, and `cases.json`, which names
 /// them with the hit to light and the boxes of their labels, outside which the pictures must agree.
@@ -366,6 +414,16 @@ fn client_references_match() {
     }
     for (name, tex) in [("integral", FORMULAS[4]), ("matrix", FORMULAS[6]), ("chemistry", FORMULAS[14])] {
         cases.push((format!("math-{name}"), canvas::math::layout(tex, false, 14.0), false));
+    }
+    for width in [390.0, 720.0] {
+        cases.push((format!("diagram-{width}"), canvas::layout("Diagram", &diagram(), width, 14.0), true));
+        for name in ["year", "matrix"] {
+            cases.push((
+                format!("heatmap-{name}-{width}"),
+                canvas::layout("Heatmap", &heatmap(name), width, 14.0),
+                true,
+            ));
+        }
     }
     cases.push(("math-error".into(), canvas::layout("Math", &props(r#"{"tex": "\\frac{1}{"}"#), 400.0, 14.0), false));
 

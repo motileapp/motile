@@ -56,6 +56,10 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0039_requests_and_runs.sql"),
     include_str!("../migrations/0040_agent_calls.sql"),
     include_str!("../migrations/0041_remote_agents_root.sql"),
+    include_str!("../migrations/0042_bots.sql"),
+    include_str!("../migrations/0043_routines.sql"),
+    include_str!("../migrations/0044_pages.sql"),
+    include_str!("../migrations/0045_groups.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -138,14 +142,26 @@ pub struct StoredThread {
     pub started_by: Option<String>,
     /// The server that thread is on, by key, when it is another one, linked to this one.
     pub started_on: Option<String>,
+    /// The bot whose chat this is, which is never listed as a thread.
+    pub bot_id: Option<String>,
+    /// The group chat whose chat this is, which is never listed as a thread either.
+    pub group_id: Option<String>,
 }
 
-/// An agent and the folder it keeps its sessions in. Accounts that share one take over each
-/// other's sessions.
+impl StoredThread {
+    /// The chat of a bot or of a group chat, which is never listed or used as a thread.
+    pub fn is_chat(&self) -> bool {
+        self.bot_id.is_some() || self.group_id.is_some()
+    }
+}
+
+/// An agent and the folder it keeps its sessions in, of a member: the bot whose session it is,
+/// empty for a thread's. Accounts that share a folder take over each other's sessions.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Continuation {
     pub agent: Agent,
     pub folder: String,
+    pub member: String,
 }
 
 /// What the server knows of a thread's native session in one continuation.
@@ -264,9 +280,9 @@ impl Store {
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
-                                  started_on, moved_to, moved_from)
+                                  started_on, moved_to, moved_from, bot_id, group_id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -330,6 +346,8 @@ impl Store {
                 stored.started_on,
                 thread.moved_to.as_ref().and_then(|at| serde_json::to_string(at).ok()),
                 thread.moved_from.as_ref().and_then(|at| serde_json::to_string(at).ok()),
+                stored.bot_id,
+                stored.group_id,
             ],
         )?;
         Ok(())
@@ -340,7 +358,7 @@ impl Store {
         let connection = self.connection();
         let mut statement = connection.prepare(
             "SELECT agent, sessions_folder, session_id, model, seen_through_seq, pending_through_seq, context_used,
-                    context_window, last_turn_at, account
+                    context_window, last_turn_at, account, member
              FROM thread_sessions WHERE thread_id = ?1",
         )?;
         let count = |row: &rusqlite::Row, index| row.get::<_, Option<i64>>(index).map(|count| count.map(|n| n as u64));
@@ -348,6 +366,7 @@ impl Store {
             let continuation = Continuation {
                 agent: from_text(&row.get::<_, String>(0)?).unwrap_or(Agent::Claude),
                 folder: row.get(1)?,
+                member: row.get(10)?,
             };
             let session = Session {
                 session_id: row.get(2)?,
@@ -377,8 +396,8 @@ impl Store {
     ) -> rusqlite::Result<()> {
         self.connection().execute(
             "INSERT OR REPLACE INTO thread_sessions (thread_id, agent, sessions_folder, session_id, model,
-                 seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                 seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account, member)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 thread_id,
                 as_text(&continuation.agent),
@@ -391,6 +410,7 @@ impl Store {
                 session.context_window.map(|count| count as i64),
                 session.last_turn_at,
                 session.account,
+                continuation.member,
             ],
         )?;
         Ok(())
@@ -978,7 +998,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 t.pull_request, t.watching, t.running, t.monitoring, t.interruption, t.agent_account, t.change,
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
                 t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side,
-                t.worktree_setup_due, t.parent_server, t.started_on, t.moved_to, t.moved_from
+                t.worktree_setup_due, t.parent_server, t.started_on, t.moved_to, t.moved_from, t.bot_id,
+                t.group_id
          FROM threads t
          {filter}
          {tail}"
@@ -1045,6 +1066,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
             reports: row.get(29)?,
             started_by: row.get(32)?,
             started_on: row.get(37)?,
+            bot_id: row.get(40)?,
+            group_id: row.get(41)?,
         };
         Ok((stored, change as u64))
     })?;

@@ -12,6 +12,8 @@ extension AppStore {
     /// an agent is shown in its place.
     func titleActions(rename: @escaping (ThreadInfo) -> Void, delete: @escaping (ThreadInfo) -> Void) -> [[RowAction]] {
         guard let thread = selectedThread, shownAgent == nil else { return [] }
+        if let bot = selectedBot { return [[RowAction(title: "Search in chat") { self.openFind() }]] + botActions(for: bot) }
+        if let group = selectedGroup { return [[RowAction(title: "Search in chat") { self.openFind() }]] + groupActions(for: group) }
         let find = RowAction(title: "Search in thread") { self.openFind() }
         return [[find]] + rowActions(for: thread, rename: rename, delete: delete)
     }

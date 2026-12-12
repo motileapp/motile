@@ -20,7 +20,8 @@ const RECENCY_HALF_LIFE: f64 = 14.0 * 24.0 * 3600.0;
 
 const OWN_HITS: &str = "
     SELECT '', items.thread_id, json_extract(items.payload, '$.type'), json_extract(items.payload, '$.text'),
-           json_extract(items.payload, '$.created_at'), threads.updated_at, items.id
+           json_extract(items.payload, '$.created_at'), threads.updated_at, items.id, threads.bot_id,
+           threads.group_id
     FROM item_search
     JOIN items ON items.rowid = item_search.rowid
     JOIN threads ON threads.id = items.thread_id
@@ -36,7 +37,7 @@ const OWN_HITS: &str = "
 const COPIED_HITS: &str = "
     SELECT copied_items.origin, copied_items.thread_id, json_extract(copied_items.payload, '$.type'),
            json_extract(copied_items.payload, '$.text'), json_extract(copied_items.payload, '$.created_at'),
-           json_extract(copied_threads.payload, '$.updated_at'), copied_items.id
+           json_extract(copied_threads.payload, '$.updated_at'), copied_items.id, NULL, NULL
     FROM copied_item_search
     JOIN copied_items ON copied_items.rowid = copied_item_search.rowid
     JOIN copied_threads ON copied_threads.origin = copied_items.origin AND copied_threads.id = copied_items.thread_id
@@ -60,6 +61,10 @@ struct Hit {
     created_at: f64,
     /// When its thread last changed.
     updated_at: f64,
+    /// The bot whose chat its thread is.
+    bot_id: Option<String>,
+    /// The group chat whose chat its thread is.
+    group_id: Option<String>,
 }
 
 /// A thread's best message, and how many of its messages match as well.
@@ -114,6 +119,8 @@ fn hits(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Re
             created_at: row.get::<_, Option<f64>>(4)?.unwrap_or(0.0),
             updated_at: row.get::<_, Option<f64>>(5)?.unwrap_or(0.0),
             item_id: row.get(6)?,
+            bot_id: row.get(7)?,
+            group_id: row.get(8)?,
         })
     })?;
     rows.collect()
@@ -169,6 +176,8 @@ fn rank(hits: Vec<Hit>, matcher: &Matcher, limit: usize, now: f64) -> Vec<Thread
             origin: Some(hit.origin).filter(|origin| !origin.is_empty()),
             thread_id: hit.thread_id,
             item_id: hit.item_id,
+            bot_id: hit.bot_id,
+            group_id: hit.group_id,
         })
         .collect()
 }
@@ -240,14 +249,18 @@ mod tests {
                     speaker: Speaker::User,
                     excerpt: "Deploy again".into(),
                     item_id: "new-3".into(),
-                    origin: None
+                    origin: None,
+                    bot_id: None,
+                    group_id: None
                 },
                 ThreadMatch {
                     thread_id: "old".into(),
                     speaker: Speaker::Agent,
                     excerpt: "The DEPLOY failed".into(),
                     item_id: "old-1".into(),
-                    origin: None
+                    origin: None,
+                    bot_id: None,
+                    group_id: None
                 },
             ]
         );

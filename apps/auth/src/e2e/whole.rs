@@ -8,13 +8,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use motile_core::api::{AccountView, Command, Config, Event, ProjectView, ScrollAt, ServerView, ThreadView};
+use motile_core::bots::{BotSection, BotView};
 use motile_core::core::{Handle, start};
 use motile_core::link::State;
 use motile_core::render::rows::{Row, RowKind};
 use motile_core::search::{MatchView, Part};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::{
-    Access as AgentAccess, Actor, Agent, Item, ItemKind, NewThread, Request, Speaker, ToolCall, ToolStatus, TurnSummary,
+    Access as AgentAccess, Actor, Agent, BotColor, BotFace, BotShape, Item, ItemKind, NewBot, NewThread, Request,
+    Speaker, ToolCall, ToolStatus, TurnSummary,
 };
 use motile_server::access::{Access, AccountSource};
 use motile_server::agents::environment::Environment;
@@ -46,6 +48,7 @@ struct Client {
     account: AccountView,
     servers: Vec<ServerView>,
     threads: HashMap<String, ThreadView>,
+    bots: HashMap<String, BotView>,
     projects: Vec<ProjectView>,
     /// Every server's projects, "No project" too.
     projects_of: HashMap<String, Vec<ProjectView>>,
@@ -94,6 +97,7 @@ impl Client {
             account: AccountView::default(),
             servers: Vec::new(),
             threads: HashMap::new(),
+            bots: HashMap::new(),
             projects: Vec::new(),
             projects_of: HashMap::new(),
             rows: Vec::new(),
@@ -118,6 +122,16 @@ impl Client {
             }
             Event::ThreadDeleted { thread_id } => {
                 self.threads.remove(&thread_id);
+            }
+            Event::Bots { server_id, bots } => {
+                self.bots.retain(|_, bot| bot.server_id != server_id);
+                self.bots.extend(bots.into_iter().map(|bot| (bot.bot.id.clone(), bot)));
+            }
+            Event::BotUpsert { bot } => {
+                self.bots.insert(bot.bot.id.clone(), *bot);
+            }
+            Event::BotDeleted { bot_id } => {
+                self.bots.remove(&bot_id);
             }
             Event::Projects { server_id, projects } => {
                 self.projects = projects.iter().filter(|view| !view.project.no_project).cloned().collect();
@@ -179,7 +193,12 @@ impl Client {
             | Event::VoiceProviders { .. }
             | Event::VoiceText { .. }
             | Event::VoicePhase { .. }
-            | Event::Badge { .. } => {}
+            | Event::Badge { .. }
+            | Event::Page { .. }
+            | Event::PageGone { .. }
+            | Event::Groups { .. }
+            | Event::GroupUpsert { .. }
+            | Event::GroupDeleted { .. } => {}
         }
     }
 
@@ -280,6 +299,10 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::Gap => "gap",
         RowKind::Handoff { .. } => "handoff",
         RowKind::Compaction { .. } => "compaction",
+        RowKind::Routine { .. } => "routine",
+        RowKind::Page { .. } => "page",
+        RowKind::Member { .. } => "member",
+        RowKind::Time { .. } => "time",
         RowKind::ServerNote { .. } => "server_note",
         RowKind::ShowScreen => "show_screen",
         RowKind::NoteEnd => "note_end",
@@ -333,6 +356,92 @@ async fn a_renamed_server_and_client_take_their_machines_new_names(db: PgPool) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     panic!("the client kept its old name");
+}
+
+#[sqlx::test]
+async fn a_bot_shows_apart_from_the_threads_chats_through_its_thread_and_is_kept_after_a_restart(db: PgPool) {
+    const SCOUT: &str = "6f1c2a9e-0000-4000-8000-000000000001";
+    let auth = Auth::start(db).await;
+    let folder = tempfile::tempdir().unwrap();
+    let server_data = DataDir::new(Some(folder.path().join("server"))).unwrap();
+    let server_key = server_data.device_key().unwrap();
+    let server_endpoint = bind(&server_key, &BindOptions { local_only: true, ..BindOptions::default() }).await.unwrap();
+    let server_port = server_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+    let client_data = folder.path().join("app");
+    let mut client = Client::start(&client_data, &auth.base, server_port);
+    client.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    client.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    client.ask(Command::WatchServers { on: true }).await.unwrap();
+    let token = client.ask(Command::CreateEnrollToken).await.unwrap();
+    let setup_options = setup::Options {
+        token: Some(token["token"].as_str().unwrap().to_string()),
+        auth_url: auth.base.clone(),
+        name: Some("build-box".into()),
+        assume_defaults: true,
+        skip_service: true,
+    };
+    setup::setup(&server_data, setup_options).await.unwrap();
+    run_server(&server_data, server_endpoint.clone(), server_data.device_key().unwrap()).await;
+    client.until("the server is connected", Client::connected).await;
+    let server_id = client.servers[0].id.clone();
+
+    let new = NewBot {
+        id: Some(SCOUT.into()),
+        name: "Scout".into(),
+        face: BotFace { shape: BotShape::Drop, color: BotColor::Teal },
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Auto,
+        time_zone: "Europe/London".into(),
+    };
+    let request = Request::CreateBot { bot: new };
+    client.ask(Command::Request { server_id: server_id.clone(), request }).await.unwrap();
+    let greeted =
+        |client: &Client| client.bots.get(SCOUT).is_some_and(|bot| !bot.bot.running && bot.bot.latest.is_some());
+    client.until("the bot has greeted the user", greeted).await;
+    let bot = client.bots[SCOUT].clone();
+    assert_eq!(bot.preview, "Hi, I'm Scout. What would you like me to do for you?");
+    assert_eq!((bot.section, bot.color, bot.server_id.as_str()), (BotSection::Active, "bot-teal", server_id.as_str()));
+    assert!(matches!(bot.drawing.body.first(), Some(motile_core::bots::face::Segment::Move { .. })));
+    assert!(!client.threads.contains_key(&bot.bot.chat_id), "a bot's chat is never listed as a thread");
+
+    let chat_id = bot.bot.chat_id.clone();
+    client.ask(Command::OpenThread { server_id: server_id.clone(), thread_id: chat_id.clone() }).await.unwrap();
+    client.ask(Command::MarkSeen { thread_id: chat_id.clone() }).await.unwrap();
+    let send = Command::Send {
+        server_id: server_id.clone(),
+        thread_id: Some(chat_id.clone()),
+        new_thread: None,
+        text: "Remember that the deploys go out at 9".into(),
+        attachments: Vec::new(),
+        now: false,
+        shown: serde_json::Value::Null,
+        side_chat_of: None,
+    };
+    client.ask(send).await.unwrap();
+    let remembered = |client: &Client| client.bots[SCOUT].preview == "I'll remember that.";
+    client.until("the bot has answered", remembered).await;
+    client.until("the turn has ended", |client| !client.bots[SCOUT].bot.running).await;
+    let first = kinds(&client).into_iter().find(|kind| *kind != "time");
+    assert_eq!(first, Some("prose"), "the hidden first prompt shows no message of the user");
+    assert!(kinds(&client).contains(&"user"));
+    assert!(!client.threads.contains_key(&chat_id));
+
+    client.ask(Command::MarkSeen { thread_id: chat_id.clone() }).await.unwrap();
+    assert!(!client.bots[SCOUT].unread);
+    let request = Request::SleepBot { bot_id: SCOUT.into() };
+    client.ask(Command::Request { server_id: server_id.clone(), request }).await.unwrap();
+    client.until("the bot sleeps", |client| client.bots[SCOUT].section == BotSection::Asleep).await;
+
+    client.handle.stop();
+    server_endpoint.close().await;
+    let mut reopened = Client::start(&client_data, &auth.base, server_port);
+    reopened.until("the cached bot is listed", |client| client.bots.contains_key(SCOUT)).await;
+    let cached = &reopened.bots[SCOUT];
+    assert_eq!((cached.section, cached.preview.as_str()), (BotSection::Asleep, "I'll remember that."));
+    assert!(reopened.threads.is_empty(), "the cached chat is not listed as a thread");
 }
 
 #[sqlx::test]
@@ -490,6 +599,8 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
             part(" to the API", false),
         ],
         item_id: client.search.2[0].item_id.clone(),
+        bot_id: None,
+        group_id: None,
     };
     assert!(!found.item_id.is_empty(), "the thread opens at the message it was found by");
     assert_eq!(client.search.2, [found]);
@@ -835,8 +946,18 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> Vec<u64> {
         kinds.push(ItemKind::TurnEnd { summary: TurnSummary::default() });
         for kind in kinds {
             let (id, media, ui) = (format!("long-{seq}"), Vec::new(), Default::default());
-            let item =
-                Item { id, seq, rev: rev + seq, created_at: 0.0, media, files: Vec::new(), parent: None, ui, kind };
+            let item = Item {
+                id,
+                seq,
+                rev: rev + seq,
+                created_at: 0.0,
+                media,
+                files: Vec::new(),
+                parent: None,
+                actor: Default::default(),
+                ui,
+                kind,
+            };
             store.save_item(thread_id, &item).unwrap();
             seq += 1;
         }

@@ -219,7 +219,7 @@ struct ComposerTextView: NSViewRepresentable {
                 return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
             }
             for span in ended.reversed() {
-                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, beside: parent.font), space: false)
+                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, member: span.member, beside: parent.font), space: false)
             }
         }
 
@@ -227,7 +227,7 @@ struct ComposerTextView: NSViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.string as NSString).skillWord(endingAt: view.selectedRange().location) else { return }
-            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, beside: parent.font), space: true)
+            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, member: pick.member, beside: parent.font), space: true)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {
@@ -323,9 +323,9 @@ final class ComposerNSTextView: PointerTextView {
 
     /// A skill's chip is copied as its `$name`.
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard type == .string, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
+        guard type.isPlainText, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
         let selected = storage.attributedSubstring(from: selectedRange())
-        return pboard.setString(selected.withSkillNames, forType: .string)
+        return pboard.setString(selected.withSkillNames, forType: type)
     }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {

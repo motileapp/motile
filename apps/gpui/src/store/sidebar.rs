@@ -159,15 +159,15 @@ impl Store {
             .collect()
     }
 
-    /// What the sidebar lists while it searches, in one list: the drafts, the threads found by
-    /// their title, project or pull request, active before done, then the ones found by a
-    /// message. What the servers find later only ever comes below.
+    /// What the sidebar lists while it searches, in one list: the drafts, the threads and the bots'
+    /// and group chats' chats found by their title, project or pull request, active before done,
+    /// then the ones found by a message. What the servers find later only ever comes below.
     pub fn search_results(&self) -> Vec<SearchResult> {
         let search = self.trimmed_search();
         if search.is_empty() {
             return Vec::new();
         }
-        let threads = || self.all_threads();
+        let threads = || self.all_threads().chain(self.sleeping_chats());
         let named: Vec<&ThreadInfo> = threads().filter(|thread| self.matches(thread, search)).collect();
         let message_search = &self.sidebar.message_search;
         let found = &message_search.matches;
@@ -201,7 +201,7 @@ impl Store {
     /// The section of the shelf the thread, or the draft that starts it, is listed on.
     pub fn shelf_of(&self, id: &str) -> Option<Section> {
         if let Some(thread) = self.threads.get(id) {
-            return Some(thread.section).filter(|section| *section != Section::Active);
+            return Some(thread.section).filter(|section| *section != Section::Active || thread.asleep.is_some());
         }
         self.starting_drafts().iter().any(|listed| listed.draft.id == id).then_some(Section::Working)
     }
@@ -257,8 +257,11 @@ impl Store {
     }
 
     /// Whether the user can move the thread among the others of its list: the active or the
-    /// working ones.
+    /// working ones, never a sleeping chat.
     pub fn moves(&self, thread: &ThreadInfo) -> bool {
+        if thread.asleep.is_some() {
+            return false;
+        }
         let list = match thread.section {
             Section::Active => self.active_threads(),
             Section::Working => self.working_threads(),
@@ -281,6 +284,9 @@ impl Store {
         let Some(position) = moved_position(thread.listed_at(), above, below, now()) else { return };
         if !self.moves(thread) {
             return;
+        }
+        if thread.is_chat() {
+            return self.move_chat(thread, position);
         }
         if thread.section == Section::Working {
             let change = ThreadChange { working_position: Some(position), ..Default::default() };
@@ -421,6 +427,7 @@ mod tests {
             moved: None,
             read_only: false,
             out_of_reach: false,
+            asleep: None,
         }
     }
 

@@ -45,6 +45,7 @@ impl Drop for Scratch {
 impl Hub {
     /// Moves the idle thread to `to`, a server this one links to, and answers with its id there.
     pub async fn move_thread(self: &Arc<Self>, thread_id: &str, to: &str, by: Actor) -> anyhow::Result<String> {
+        self.refuse_bot_chat(thread_id)?;
         let links = self.links().context(NO_LINKS)?;
         let to = self.other_server(Some(to)).await?.context("The thread is on that server already.")?;
         if !links.access.links_to(links.me(), &to).await {
@@ -78,6 +79,7 @@ impl Hub {
     /// empty folder of its own for No project. Its files stay where they were. Unless its folder
     /// stays the same, its agent goes on in a new session that is told the conversation so far.
     pub async fn move_to_project(&self, thread_id: &str, project_id: &str) -> anyhow::Result<()> {
+        self.refuse_bot_chat(thread_id)?;
         let projects = self.projects_of(&self.projects.lock().await);
         let project = projects.into_iter().find(|project| project.id == project_id);
         let project = project.context("That project is no longer on your server.")?;
@@ -108,6 +110,7 @@ impl Hub {
     /// words, adds it as a project and moves the thread into it, where it goes on in the same
     /// session. Answers with the project's id.
     pub async fn turn_into_project(&self, thread_id: &str) -> anyhow::Result<String> {
+        self.refuse_bot_chat(thread_id)?;
         let cwd = {
             let live = self.live_or(thread_id, "That thread no longer exists.").await?;
             refuse_project_move(&live)?;

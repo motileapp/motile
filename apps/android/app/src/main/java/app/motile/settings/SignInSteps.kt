@@ -103,7 +103,7 @@ fun SignInPage(signIn: AccountSignIn, agent: Agent, canFinish: Boolean = true, s
         CompositionLocalProvider(LocalBarBack provides back) {
             SettingsBar("Sign In to ${agent.title}")
         }
-        SettingsList(Modifier.weight(1f)) { signInGroups(signIn, agent, start, finish) }
+        SettingsList(Modifier.weight(1f), fadesEdges = true) { signInGroups(signIn, agent, start, finish) }
         if (signIn.pastesCode) SettingsBottomButton("Sign in", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
     }
 }
@@ -168,7 +168,7 @@ private fun CopyLinkRow(url: String) {
 
 @Composable
 private fun CodeRow(signIn: AccountSignIn, finish: () -> Unit) {
-    SettingsRow {
+    FieldRow {
         Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
             InputField(
                 "Code", signIn.code, { signIn.code = it }, variant = InputVariant.Bare, size = ControlSize.Large,

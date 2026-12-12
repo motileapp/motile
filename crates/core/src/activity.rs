@@ -867,7 +867,7 @@ fn projects(turns: &[(&str, &TurnBucket)], spans: &[Span], names: &Names, turn_c
     let mut lines: Vec<(f64, Line)> = found
         .into_iter()
         .map(|((server_id, project_id), sums, yours)| {
-            let name = names.projects.get(&(server_id.clone(), project_id)).cloned();
+            let name = names.projects.get(&(server_id.clone(), project_id.clone())).cloned();
             let server = several_servers
                 .then(|| names.servers.get(&server_id).cloned().unwrap_or_else(|| "Unknown server".into()));
             let mut detail = Vec::new();
@@ -878,7 +878,7 @@ fn projects(turns: &[(&str, &TurnBucket)], spans: &[Span], names: &Names, turn_c
                 detail.push(format!("Agents {}", duration(sums.seconds)));
             }
             let line = Line {
-                name: name.unwrap_or_else(|| "Removed project".into()),
+                name: name.unwrap_or_else(|| crate::usage::removed_name(&project_id).into()),
                 agent: None,
                 server_id: Some(server_id),
                 server,

@@ -27,6 +27,9 @@ struct MenuState: Equatable {
     var signedIn = false
     var threadOpen = false
     var threadArchived = false
+    /// The open thread is a bot's chat, which sleeps where a thread is archived.
+    var botOpen = false
+    var botAsleep = false
     var threadSnoozed = false
     var snoozes = false
     var openThreadIDs: [String] = []
@@ -37,6 +40,7 @@ struct MenuState: Equatable {
     var canGoBack = false
     var canGoForward = false
     var hasServers = false
+    var canStartGroup = false
 
     @MainActor init() {}
 
@@ -63,6 +67,8 @@ struct MenuState: Equatable {
         signedIn = store.account.signedIn
         threadOpen = store.selectedThread != nil
         threadArchived = store.selectedThread?.isArchived == true
+        botOpen = store.selectedChat
+        botAsleep = store.selectedBot?.isAsleep ?? store.selectedGroup?.isAsleep ?? false
         threadSnoozed = store.selectedThread?.section == .snoozed
         snoozes = store.selectedThread.map(store.snoozes) == true
         openThreadIDs = store.selectedThread.map { [$0.id] } ?? []
@@ -73,6 +79,7 @@ struct MenuState: Equatable {
         canGoBack = store.canGo(back: true)
         canGoForward = store.canGo(back: false)
         hasServers = !store.servers.isEmpty
+        canStartGroup = !store.groupServers.isEmpty
     }
 }
 

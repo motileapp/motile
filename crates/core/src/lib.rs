@@ -8,6 +8,7 @@ pub mod all_servers;
 pub mod api;
 pub mod away;
 pub mod backup;
+pub mod bots;
 pub mod browse;
 pub mod cache;
 pub mod computer_use;

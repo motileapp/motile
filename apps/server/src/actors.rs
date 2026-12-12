@@ -170,7 +170,7 @@ fn starter_of(first: &Item) -> Option<(TurnStarter, Option<String>)> {
         ItemKind::Notice { .. } => Some((TurnStarter::Notice, None)),
         ItemKind::User { by, .. } => match by {
             Actor::User { .. } => Some((TurnStarter::User, by.device_key())),
-            Actor::Agent { .. } => Some((TurnStarter::Agent, None)),
+            Actor::Agent { .. } | Actor::Bot { .. } => Some((TurnStarter::Agent, None)),
             Actor::Server { .. } => Some((TurnStarter::Server, None)),
             Actor::Unknown => None,
         },
@@ -439,7 +439,7 @@ mod tests {
         add_thread(&store, "lead", None);
         add_thread(&store, "work", None);
         add_thread(&store, "child", Some("lead"));
-        let continuation = Continuation { agent: Agent::Claude, folder: "/home/.claude".into() };
+        let continuation = Continuation { agent: Agent::Claude, folder: "/home/.claude".into(), member: String::new() };
         let session = Session { last_turn_at: Some(900.0), account: Some("lead-account".into()), ..Session::default() };
         store.save_session("lead", &continuation, &session).unwrap();
         add(

@@ -13,7 +13,7 @@ Motile's wins; each such place says so ("Motile's").
 | Every prop: colours as token names or an RGBA with its readable ink, lengths in points, numbers, currencies and dates formatted, text as runs and links, URLs checked, Lucide names as codepoints of `lucide.ttf` | Lays out with the rules below, in its own text system |
 | The context rules: flow spacing, card typography, media rows, grid columns, table column alignment, list marker kinds | Draws what core resolved |
 | Behaviour: timers, validation, `Query` refresh, Celebration's trigger, the map's filter, selection and camera targets, carousel paging targets, popover state where the tree depends on it, what is disabled while the program streams | Sends `Command::Ui` events: press, value, scroll index, select, flip, expand |
-| Canvas scenes, as pure functions of (node, width): Chart, Svg, Math, Celebration's keyframes, Flashcard's flip | Paints the scene: Core Graphics, GPUI `canvas()` + `PathBuilder`, Compose `Canvas` |
+| Canvas scenes, as pure functions of (node, width): Chart, Diagram, Heatmap, Svg, Math, Celebration's keyframes, Flashcard's flip | Paints the scene: Core Graphics, GPUI `canvas()` + `PathBuilder`, Compose `Canvas` |
 
 A client keeps its own value only while a slider is dragged or a field typed in, and sends throttled
 updates (PLAN decision 6).
@@ -425,6 +425,8 @@ control, the pair a column.
 | Icon | The Lucide glyph core names, 14 / 18 / 24 / 32 for sm / md / lg / xl, in `color` (default the text colour); its box as wide and tall as the size; never shrinks. An unknown name draws nothing. | hidden |
 | Table | See below. | table, header row |
 | Chart | See below. | image, core's label ("bar chart of … by …") |
+| Diagram | See below. | image, core's label ("Diagram of Build, Test, Deploy") |
+| Heatmap | See below. | image, "Heatmap" |
 | Map, MapMarker | See below. MapMarker draws nothing itself. | region "Map"; pins as buttons |
 | YouTube | 16:9, the column's width, `Radius.lg`, clipped, `overlay` (black) behind; the web view of PLAN decision 19. | the title, or "YouTube video" |
 
@@ -484,6 +486,42 @@ control, the pair a column.
 - Pie and donut: the disc (core's size) and a legend column beside it, 24 apart; the legend at least
   160 wide and growing, else under the disc; rows 9 apart, each an 8 dot, 8, the label (`small`,
   wrapping, growing) and the share (`small` medium digits).
+
+**Diagram** (a canvas scene, drawn as Chart's is)
+
+- Core lays it out (`canvas/diagram.rs`), as Sugiyama's method does: the edges of cycles turned
+  round, each box one layer past the longest path to it, an edge across layers through a point in
+  each, the boxes of a layer ordered by their neighbours' mean place (eight sweeps, the order with
+  the fewest crossings kept), then moved toward their neighbours as far as their layer leaves room.
+  `TB` puts the layers top to bottom, `LR` left to right; `LR` falls back to `TB` when it would be
+  scaled below 0.8 to fit. The whole is scaled to fit the column (not below 0.5) and centred.
+- A box: 80–220 wide (its label in `Ui` 13 medium, plus 12 padding a side, plus a 14 icon and 6),
+  36 tall, 52 with a detail line (`Ui` 12, `muted-foreground`), radius 8; the tone's wash inside and
+  its colour round it (`info` `chart-1`, `success`, `warning`, `danger` `destructive`, `purple`
+  `merged`, `pink`), else the surface's `box` and `border`. Boxes 24 apart in a layer, layers 48
+  apart (72 with an edge label; 24 more across for `LR`).
+- An edge: a cubic curve 1.5 wide in `muted-stronger-foreground`, with a 7 arrowhead at its end; its
+  label `Ui` 11 `muted-foreground` on a pill of the surface's colour edged in its `border` (6 a side),
+  where it crosses the middle of its first gap. Up to 60 boxes and 120 edges; edges to unknown boxes, to themselves or repeated are left out.
+- Hover and tap: a box is lit with an outline in its tone (`foreground` without one), its tooltip the
+  label and the detail.
+
+**Heatmap** (a canvas scene, drawn as Chart's is)
+
+- Days (`{date, value}[]`) make a calendar: a column a week from Monday, Mon, Wed and Fri in `tick`
+  in a 30 lane on the left, the month names 18 above the week they begin in (3 weeks apart at least).
+  Cells 9–14 square, 3 apart, radius a fifth of their side; a column too narrow for a year at 9
+  shows its latest weeks. A day's step is ⌈4 × value / most⌉ of four (30, 50, 75 and 100% of
+  `color`, default `success`); no value is the surface's `control`.
+- Rows of numbers make a matrix: the `rows` names in a lane on the left (as wide as the longest,
+  at most 120), the `columns` names centred above in an 18 lane; cells 6–56 wide sharing the
+  column, 14–32 tall, 2 apart; each value 12–100% of `color` between the least and the most, a
+  missing one the surface's `control`. At most 60 rows and columns.
+- The grid, its lanes and its legend are centred in the column.
+- Legend, 10 under the grid at its right edge: "Less" and "More" (the least and the most for a
+  matrix) in `tick`, five swatches of the steps between them.
+- Hover and tap: a cell is lit with a 1.5 outline in `foreground`; its tooltip the day ("Tue, Mar 3,
+  2026") or "row · column", and the value with `unit` ("3 commits", "No commits").
 
 **Map** (MapLibre, PLAN decision 18)
 

@@ -39,6 +39,14 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case agents
     /// The images and videos of the thread.
     case media
+    /// A bot's `MEMORY.md`.
+    case memory
+    /// What a bot does by itself, on a schedule or when something changes.
+    case routines
+    /// The programs a bot keeps apart from its chat.
+    case pages
+    /// The bots of a group chat.
+    case members
     /// The screen of the thread's server, live, to watch and control.
     case screen
     /// The pull request of the branch the thread works on.
@@ -73,6 +81,14 @@ enum PanelTab: Hashable, Codable, Identifiable {
     /// What the launcher offers to start a terminal with.
     static let newTerminal = PanelTab.terminal("")
 
+    /// A bot's tabs, always open in this order.
+    static func bot(screen: Bool) -> [PanelTab] {
+        [.routines, .pages, .memory, .media] + (screen ? [.screen] : [])
+    }
+
+    /// A group chat's tabs, always open in this order.
+    static let group: [PanelTab] = [.members, .media]
+
     var id: String {
         switch self {
         case .blank(let number): "blank:\(number)"
@@ -80,6 +96,10 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "files"
         case .agents: "agents"
         case .media: "media"
+        case .memory: "memory"
+        case .routines: "routines"
+        case .pages: "pages"
+        case .members: "members"
         case .screen: "screen"
         case .pullRequest: "pull_request"
         case .pullRequestNumber(let number): "pull_request:\(number)"
@@ -120,7 +140,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
+        case .diff, .files, .agents, .media, .memory, .routines, .pages, .members, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
             .ricracIssue, .sideChat, .terminal, .blank:
             nil
         }
@@ -132,6 +152,10 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: "Files"
         case .agents: "Agents"
         case .media: "Media"
+        case .memory: "Memory"
+        case .routines: "Routines"
+        case .pages: "Pages"
+        case .members: "Members"
         case .screen: "Screen"
         case .pullRequest: "Pull Request"
         case .pullRequestNumber(let number): "PR #\(number)"
@@ -173,6 +197,10 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .files: .folder
         case .agents: .bot
         case .media: .images
+        case .memory: .brain
+        case .routines: .repeat
+        case .pages: .layoutDashboard
+        case .members: .users
         case .screen: .monitor
         case .pullRequest, .pullRequestNumber, .pullRequests: .gitPullRequest
         case .actions, .actionRun: .circlePlay
@@ -251,6 +279,10 @@ struct PanelTarget: Equatable {
     let awaitsWorktree: Bool
     /// The number of the pull request of the branch it works on, when there is one.
     let pullRequest: Int?
+    /// The screen its Screen tab shows: a bot's own, or the server's.
+    var screenID: String { botScreen.map { ScreenID.of(server: serverID, bot: $0) } ?? serverID }
+    /// The bot whose own screen it shows, on a server that gives each bot one.
+    var botScreen: String?
 
     /// What the server keeps the terminals under: the thread, or the draft whose thread takes them
     /// once it starts.
@@ -430,6 +462,12 @@ final class RightPanel {
     /// The thread's tabs. There is always one: a blank one when none was opened.
     var tabs: PanelTabs {
         var tabs = key.flatMap { tabsByKey[$0] } ?? PanelTabs()
+        if let store, store.selectedChat {
+            tabs.tabs = store.selectedGroup != nil ? PanelTab.group : PanelTab.bot(screen: store.showsScreen)
+            if let active = tabs.active, !tabs.tabs.contains(active) { tabs.active = nil }
+            if tabs.active == nil { tabs.active = tabs.tabs.first }
+            return tabs
+        }
         tabs.tabs.removeAll { tab in tab.integration.map { store?.isOn($0) == false } ?? false }
         if let store, let thread = store.panelTarget?.threadID.flatMap({ store.anyThread($0) }) {
             tabs.tabs = store.terminals.synced(tabs.tabs, listed: thread.terminals)
@@ -499,6 +537,7 @@ final class RightPanel {
     /// Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden
     /// panel that only has its blank tab just opens.
     func openBlank() {
+        guard store?.selectedChat != true else { return isOpen = true }
         askLauncherFocus()
         guard isOpen || !tabs.isBlank else {
             isOpen = true
@@ -537,6 +576,7 @@ final class RightPanel {
 
     /// Closes the tab. A terminal's is closed once its terminal is, which may ask the user first.
     func close(_ tab: PanelTab) {
+        guard store?.selectedChat != true else { return }
         guard case .terminal = tab else { return removeTab(tab) }
         store?.terminals.close(tab)
     }
@@ -608,7 +648,7 @@ final class RightPanel {
     func closeActive() -> Bool {
         guard isOpen else { return false }
         let tabs = tabs
-        guard !tabs.isBlank, let active = tabs.active else {
+        guard !tabs.isBlank, store?.selectedChat != true, let active = tabs.active else {
             isOpen = false
             return true
         }

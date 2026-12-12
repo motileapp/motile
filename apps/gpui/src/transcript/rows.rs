@@ -11,8 +11,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind, StateCount,
-    Tool,
+    AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind,
+    StateCount, Tool,
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
@@ -27,7 +27,7 @@ use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
 use crate::ui::rich_text::{OnQuote, Quoting, Sent};
-use crate::ui::skill_chip::Kind;
+use crate::ui::skill_chip::{Kind, Lead};
 use crate::ui::{ActionButton, GatewayMark, Highlight, edges, icons};
 
 /// The room a prose row has around its text, which is what keeps two rows apart.
@@ -45,12 +45,18 @@ const META_HEIGHT: f32 = 28.;
 pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
 const BUBBLE_PADDING: f32 = 14.;
 const BUBBLE_RADIUS: f32 = 18.;
-/// How far a message's text is from its bubble's top and bottom.
-const BUBBLE_TEXT_INSET: f32 = 10.;
 /// The avatar beside a message the user didn't write is a circle as tall as a message of one line.
-const AVATAR_SIDE: f32 = BUBBLE_TEXT_INSET * 2. + MESSAGE_LINE;
+const AVATAR_SIDE: f32 = 36.;
 const AVATAR_GAP: f32 = 8.;
 const QUEUED_RADIUS: f32 = Radius::XL;
+/// A group chat member's face beside the last bubble of its run.
+const CHAT_FACE: f32 = 26.;
+const CHAT_FACE_GAP: f32 = 6.;
+/// The room between a chat's bubbles of one speaker, and above another speaker's.
+const CHAT_BUBBLE_GAP: f32 = 3.;
+const CHAT_RUN_GAP: f32 = 10.;
+/// How far a chat's fold's words are under the bubble of its answer.
+const CHAT_FOLD_GAP: f32 = 4.;
 const CODE_HEADER: f32 = META_HEIGHT + 8.;
 const CODE_BOTTOM: f32 = 12.;
 /// The room under a box of code in a reply's prose.
@@ -125,6 +131,12 @@ pub fn trim(size: TextSize, line: f32) -> f32 {
 pub fn text_box(size: TextSize, line: f32) -> Div {
     let trim = trim(size, line);
     div().text_size(size).line_height(px(line)).mt(px(-trim)).mb(px(-trim))
+}
+
+/// A box of text `size` big on lines `line` tall, as a bubble's is: untrimmed, so that it stays
+/// on whole pixels.
+fn lines(size: TextSize, line: f32) -> Div {
+    div().text_size(size).line_height(px(line))
 }
 
 pub fn font(family: &str, weight: FontWeight, italic: bool) -> Font {
@@ -230,7 +242,7 @@ pub fn text_runs(
 }
 
 pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
-    if url.starts_with(motile_protocol::thread_links::SCHEME) {
+    if super::thread_links::is_link(url) {
         return super::thread_links::open(url, window, cx);
     }
     if let Some(file) = super::file_links::parse(url) {
@@ -251,12 +263,14 @@ struct ParaLook {
     heading: bool,
     key: u64,
     quote: Option<Quoting>,
+    /// As wide as its widest line, as a bubble's text is.
+    fitted: bool,
 }
 
 /// A paragraph of prose, selectable, its links opening in the browser.
 fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Marks>, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let ParaLook { size, weight, color, heading, key, quote } = look;
+    let ParaLook { size, weight, color, heading, key, quote, fitted } = look;
     if para.text.is_empty() {
         let runs = vec![run(1, font(theme::UI_FONT, weight, false), color)];
         return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).into_any_element();
@@ -271,7 +285,7 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((moved(range)?, *current))).collect();
     let text = SharedString::from(shown.text);
-    let runs = with_skill_names(text_runs(&text, &styled, &shown.links, plain, cx), &shown.labels, cx);
+    let runs = with_skill_names(text_runs(&text, &styled, &shown.links, plain, cx), &shown.labels, &shown.faces, cx);
     let code: Vec<Range<usize>> =
         styled.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
     crate::ui::rich_text::RichText::with_runs(id, text.clone(), runs)
@@ -279,29 +293,42 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         .quote(quote)
         .links(shown.links, open_link)
         .skills(shown.labels)
+        .faces(shown.faces)
         .tinted(code, c.inline_code)
         .tint_size(crate::fonts::inline_code_size(size).into())
         .found(found, cx)
         .sent(find::stretch(text, para.source))
+        .when(fitted, |text| text.fitted())
         .into_any_element()
 }
 
-/// The room the Mac keeps after each line of a message, an error or a thought.
+/// The room the Mac keeps after each line of an error or a thought.
 const PLAIN_PARAGRAPH_GAP: f32 = 6.;
 
-/// Plain text, selectable, with its web addresses clickable, the names of its skills on chips,
-/// and room after each of its lines as the Mac keeps after a paragraph. Each line is text of its
-/// own, and the blank lines after it go with it, so that a copied selection has them. `sent` says
-/// where its bytes are in the text its row was searched in.
+/// How the lines of plain text stand apart.
+#[derive(Clone, Copy)]
+enum Breaks {
+    /// The room under each line, as the Mac keeps after a paragraph, and blank lines as lines.
+    Lines(f32),
+    /// A bubble's: a newline only breaks the line, and blank lines take no room but one step.
+    Bubble,
+}
+
+/// Plain text, selectable, with its web addresses clickable and the names of its skills on chips,
+/// its lines apart as `breaks` says. Each line is text of its own, and the blank lines after it go
+/// with it, so that a copied selection has them. `sent` says where its bytes are in the text its
+/// row was searched in.
 #[allow(clippy::too_many_arguments)]
 fn plain(
     id: &str,
     text: &str,
     links: &[(Range<usize>, String)],
     skills: &[(Range<usize>, Kind)],
+    faces: &[(Range<usize>, Lead)],
     found: &[(Range<usize>, bool)],
     sent: Option<&Sent>,
     color: Hsla,
+    breaks: Breaks,
     key: u64,
     cx: &App,
 ) -> Div {
@@ -322,10 +349,13 @@ fn plain(
             links.iter().filter(|(range, _)| inside(range)).map(|(range, url)| (shift(range), url.clone())).collect();
         let skills: Vec<(Range<usize>, Kind)> =
             skills.iter().filter(|(range, _)| inside(range)).map(|(range, kind)| (shift(range), *kind)).collect();
+        let faces: Vec<(Range<usize>, Lead)> =
+            faces.iter().filter(|(range, _)| inside(range)).map(|(range, lead)| (shift(range), lead.clone())).collect();
         let found: Vec<(Range<usize>, bool)> =
             found.iter().filter(|(range, _)| inside(range)).map(|(range, current)| (shift(range), *current)).collect();
         let words: SharedString = text[part.clone()].to_string().into();
-        let breaks = 1 + words.len() - words.trim_end_matches('\n').len();
+        let newlines = 1 + words.len() - words.trim_end_matches('\n').len();
+        let last = index + 1 == count;
         let plain = Plain {
             family: theme::UI_FONT,
             size: theme::PROSE_SIZE,
@@ -333,12 +363,14 @@ fn plain(
             weight: FontWeight::NORMAL,
             heading: false,
         };
-        let runs = with_skill_names(text_runs(&words, &[], &links, plain, cx), &skills, cx);
+        let runs = with_skill_names(text_runs(&words, &[], &links, plain, cx), &skills, &faces, cx);
         let text = crate::ui::rich_text::RichText::with_runs(SharedString::from(format!("{id}-{index}")), words, runs)
             .row(key)
             .links(links, open_link)
             .skills(skills)
-            .found(found, cx);
+            .faces(faces)
+            .found(found, cx)
+            .when(matches!(breaks, Breaks::Bubble), |text| text.fitted());
         let text = match sent.cloned() {
             Some(sent) => {
                 let start = part.start;
@@ -346,16 +378,33 @@ fn plain(
             }
             None => text,
         };
-        div().when(index + 1 < count, |line| line.mb(px(PLAIN_PARAGRAPH_GAP * breaks as f32))).child(text)
+        let blank = (newlines - 1) as f32 * MESSAGE_LINE;
+        let under = match breaks {
+            Breaks::Lines(_) if last => 0.,
+            Breaks::Lines(gap) => gap * newlines as f32,
+            Breaks::Bubble if last => -blank,
+            Breaks::Bubble if newlines > 1 => CHAT_STEP - blank,
+            Breaks::Bubble => 0.,
+        };
+        div().mb(px(under)).child(text)
     }))
 }
 
-/// The runs with the names on chips in their chips' colours.
-fn with_skill_names(runs: Vec<TextRun>, names: &[(Range<usize>, Kind)], cx: &App) -> Vec<TextRun> {
+/// The runs with the names on chips in their chips' colours, a member's in its bot's.
+fn with_skill_names(
+    runs: Vec<TextRun>,
+    names: &[(Range<usize>, Kind)],
+    faces: &[(Range<usize>, Lead)],
+    cx: &App,
+) -> Vec<TextRun> {
     if names.is_empty() {
         return runs;
     }
     let c = colors(cx);
+    let color_of = |name: &Range<usize>, kind: Kind| match faces.iter().find(|(range, _)| range == name) {
+        Some((_, Lead::Face(_, tone))) => *tone,
+        _ => kind.color(c),
+    };
     let mut split = Vec::new();
     let mut at = 0;
     for run in runs {
@@ -366,9 +415,9 @@ fn with_skill_names(runs: Vec<TextRun>, names: &[(Range<usize>, Kind)], cx: &App
         for pair in cuts.windows(2) {
             let mut piece = run.clone();
             piece.len = pair[1] - pair[0];
-            if let Some((_, kind)) = names.iter().find(|(name, _)| name.start <= pair[0] && name.end >= pair[1]) {
+            if let Some((name, kind)) = names.iter().find(|(name, _)| name.start <= pair[0] && name.end >= pair[1]) {
                 piece.font.weight = FontWeight::MEDIUM;
-                piece.color = kind.color(c);
+                piece.color = color_of(name, *kind);
             }
             split.push(piece);
         }
@@ -382,6 +431,8 @@ struct Shown {
     text: String,
     links: Vec<(Range<usize>, String)>,
     labels: Vec<(Range<usize>, Kind)>,
+    /// The faces that lead the @mentions' chips, by their labels.
+    faces: Vec<(Range<usize>, Lead)>,
     /// Where each skill's `$name` ended in the message, and where its chip ends in `text`.
     shifts: Vec<(usize, usize)>,
     /// The skills' `$name`s, by bytes of the message.
@@ -418,12 +469,21 @@ impl Shown {
 fn with_skill_chips(message: Message, cx: &App) -> Shown {
     let Message { text, links, skills } = message;
     if skills.is_empty() {
-        return Shown { text: text.to_string(), links, labels: Vec::new(), shifts: Vec::new(), names: Vec::new() };
+        return Shown {
+            text: text.to_string(),
+            links,
+            labels: Vec::new(),
+            faces: Vec::new(),
+            shifts: Vec::new(),
+            names: Vec::new(),
+        };
     }
     let (before, after) = crate::ui::skill_chip::room();
     let (lead, trail) = (spacer(before, cx), spacer(after, cx));
+    let tight_trail = spacer(crate::ui::skill_chip::tight_room(), cx);
     let mut shown = String::new();
     let mut labels = Vec::new();
+    let mut faces = Vec::new();
     let mut opened = Vec::new();
     let mut shifts: Vec<(usize, usize)> = Vec::new();
     let mut at = 0;
@@ -438,7 +498,11 @@ fn with_skill_chips(message: Message, cx: &App) -> Shown {
         let start = shown.len();
         shown.push_str(&chip.label);
         labels.push((start..shown.len(), chip.kind));
-        shown.push_str(&trail);
+        if let Some(member) = &chip.member {
+            faces.push((start..shown.len(), super::thread_links::member_face(member, cx)));
+        }
+        let tight = crate::ui::skill_chip::punctuated(&text[range.end..]);
+        shown.push_str(if tight { &tight_trail } else { &trail });
         if let Some(url) = &chip.url {
             opened.push((room..shown.len(), url.clone()));
         }
@@ -458,7 +522,7 @@ fn with_skill_chips(message: Message, cx: &App) -> Shown {
         .chain(opened)
         .collect();
     let names = skills.iter().map(|chip| chip.range.clone()).collect();
-    Shown { text: shown, links, labels, shifts, names }
+    Shown { text: shown, links, labels, faces, shifts, names }
 }
 
 thread_local! {
@@ -656,21 +720,125 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
             Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
         Quoting { quote, side_chat }
     });
-    let column = prose_blocks(&row_id, prepared, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
+    let chat = bubble_of(model).is_some();
+    let column =
+        prose_blocks(&row_id, prepared, chat, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
     let grown = ctx.grown.get(&row_id).copied();
+    let column = GrowthFade::new(SharedString::from(format!("growth-{row_id}")), grown, colors(cx).background, column);
+    if let Some(bubble) = bubble_of(model) {
+        return chat_bubble(bubble, column, ctx, cx);
+    }
+    div().pt(px(PROSE_ABOVE + above)).pb(px(PROSE_GAP)).child(column).into_any_element()
+}
+
+/// The bubble a chat's reply is drawn in.
+fn bubble_of(model: &RowModel) -> Option<&Bubble> {
+    let RowKind::Prose { prose } = &model.row.kind else { return None };
+    prose.bubble.as_ref()
+}
+
+/// The room a chat's reply keeps above its bubble: a little within a run of one speaker's, more
+/// where another speaker's run starts.
+fn bubble_above(bubble: &Bubble) -> f32 {
+    if bubble.first { CHAT_RUN_GAP } else { CHAT_BUBBLE_GAP }
+}
+
+/// Whether the rows are a bot's or a group chat's, which read as a messenger's.
+fn is_chat(ctx: &RowContext, cx: &App) -> bool {
+    let Some(chat_id) = ctx.thread_id.as_deref() else { return false };
+    ctx.store.read(cx).threads.get(chat_id).is_some_and(|thread| thread.is_chat())
+}
+
+/// The room a group chat's rows keep at their left for the members' faces beside their bubbles.
+fn chat_face_room(ctx: &RowContext, cx: &App) -> f32 {
+    let Some(chat_id) = ctx.thread_id.as_deref() else { return 0. };
+    if ctx.store.read(cx).group_of_chat(chat_id).is_none() {
+        return 0.;
+    }
+    CHAT_FACE + CHAT_FACE_GAP
+}
+
+/// A chat's reply as a bubble on the left, outlined, as wide as its text up to a message's widest.
+/// In a group chat the member's name in its colour tops the first bubble of a run, and its face
+/// sits beside the last.
+fn chat_bubble(bubble: &Bubble, content: impl IntoElement, ctx: &RowContext, cx: &App) -> AnyElement {
+    let c = colors(cx);
+    let room = chat_face_room(ctx, cx);
+    let face = bubble.member.as_ref().filter(|_| bubble.last).map(|member| {
+        let side = CHAT_FACE;
+        crate::ui::bot_face::bot_face(&member.drawing, crate::ui::bot_face::face_color(&member.color, cx), side)
+            .relative()
+            .top(px(crate::ui::bot_face::ink_below(&member.drawing, side)))
+    });
+    let set = ChatText::of(cx);
+    let named = bubble.member.is_some() && bubble.first;
+    let name = bubble.member.as_ref().filter(|_| bubble.first).map(|member| {
+        div()
+            .pb(px(set.name_gap))
+            .truncate()
+            .text_size(NAME_SIZE)
+            .line_height(px(NAME_LINE))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(crate::ui::bot_face::face_color(&member.color, cx))
+            .child(member.name.clone())
+    });
+    let widest = bubble_widest(ctx.width - room, MessageAvatar::None);
     div()
-        .pt(px(PROSE_ABOVE + above))
-        .pb(px(PROSE_GAP))
-        .child(GrowthFade::new(SharedString::from(format!("growth-{row_id}")), grown, colors(cx).background, column))
+        .pt(px(bubble_above(bubble)))
+        .flex()
+        .items_end()
+        .gap(px(CHAT_FACE_GAP))
+        .when(room > 0., |row| row.child(div().flex_none().self_end().w(px(CHAT_FACE)).children(face)))
+        .child(
+            div()
+                .max_w(px(widest))
+                .min_w(px(12. + BUBBLE_PADDING * 2.))
+                .px(px(BUBBLE_PADDING - BUBBLE_BORDER))
+                .pt(px(if named { set.name_top } else { set.top } - BUBBLE_BORDER))
+                .pb(px(set.bottom - BUBBLE_BORDER))
+                .rounded(px(BUBBLE_RADIUS))
+                .border_1()
+                .border_color(c.border)
+                .flex()
+                .flex_col()
+                .children(name)
+                .child(content),
+        )
         .into_any_element()
 }
 
+/// How a reply's text is set: the lines of its paragraphs, the room under a paragraph, a list's
+/// item and a quote, and whether a paragraph keeps more room where a list, a quote or a table
+/// ended.
+struct ProseSet {
+    line: f32,
+    paragraph: f32,
+    item: f32,
+    quote: f32,
+    block_gaps: bool,
+}
+
+impl ProseSet {
+    const REPLY: Self = Self {
+        line: theme::PROSE_LINE_HEIGHT,
+        paragraph: prose::BLOCK_GAP + prose::LINE_SPACING,
+        item: 6. + prose::LINE_SPACING,
+        quote: 8. + prose::LINE_SPACING,
+        block_gaps: true,
+    };
+    /// A chat's bubble, set as the user's messages are: a step between any two paragraphs.
+    const CHAT: Self =
+        Self { line: MESSAGE_LINE, paragraph: CHAT_STEP, item: CHAT_STEP, quote: CHAT_STEP, block_gaps: false };
+}
+
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
-/// with `quote` where they can be, on `surface`.
+/// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, has its lines as close
+/// as the user's messages.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
     prepared: &prose::PreparedProse,
+    chat: bool,
     key: u64,
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
     quote: Option<Quoting>,
@@ -679,6 +847,8 @@ pub fn prose_blocks(
     cx: &App,
 ) -> Div {
     let c = colors(cx);
+    let set = if chat { ProseSet::CHAT } else { ProseSet::REPLY };
+    let body = if chat { c.foreground } else { c.muted_foreground };
     let count = prepared.blocks.len();
     let mut column = div().flex().flex_col();
     let mut code_index = 0;
@@ -698,35 +868,15 @@ pub fn prose_blocks(
                         if index == 0 { 0. } else { prose::HEADING_GAP },
                         8. + 3.,
                     ),
-                    ParaStyle::Body => (
-                        theme::PROSE_SIZE,
-                        theme::PROSE_LINE_HEIGHT,
-                        FontWeight::NORMAL,
-                        c.muted_foreground,
-                        0.,
-                        prose::BLOCK_GAP + prose::LINE_SPACING,
-                    ),
-                    ParaStyle::ListItem { .. } => (
-                        theme::PROSE_SIZE,
-                        theme::PROSE_LINE_HEIGHT,
-                        FontWeight::NORMAL,
-                        c.muted_foreground,
-                        0.,
-                        6. + prose::LINE_SPACING,
-                    ),
-                    ParaStyle::Quote(_) => (
-                        theme::PROSE_SIZE,
-                        theme::PROSE_LINE_HEIGHT,
-                        FontWeight::NORMAL,
-                        c.muted_foreground,
-                        0.,
-                        8. + prose::LINE_SPACING,
-                    ),
+                    ParaStyle::Body => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.paragraph),
+                    ParaStyle::ListItem { .. } => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.item),
+                    ParaStyle::Quote(_) => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.quote),
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
-                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone() };
+                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone(), fitted: chat };
                 let text = paragraph(id, para, look, marks, cx);
-                let body = text_box(size, line).text_color(color).child(text);
+                let body = if chat { lines(size, line) } else { text_box(size, line) };
+                let body = body.text_color(color).child(text);
                 let element = match &para.style {
                     ParaStyle::ListItem { depth, marker, quote } => {
                         let quote_indent = *quote as f32 * 14.;
@@ -759,7 +909,7 @@ pub fn prose_blocks(
                     _ => body.into_any_element(),
                 };
                 div()
-                    .pt(px(before + para.extra_above))
+                    .pt(px(before + if set.block_gaps { para.extra_above } else { 0. }))
                     .when(!last, |paragraph| paragraph.pb(px(after)))
                     .child(element)
                     .into_any_element()
@@ -829,8 +979,15 @@ fn table(
                     let weight = if cell.header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
                     let color = if cell.header { c.foreground } else { c.muted_foreground };
                     let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
-                    let look =
-                        ParaLook { size: TextSize::Sm, weight, color, heading: cell.header, key, quote: quote.clone() };
+                    let look = ParaLook {
+                        size: TextSize::Sm,
+                        weight,
+                        color,
+                        heading: cell.header,
+                        key,
+                        quote: quote.clone(),
+                        fitted: false,
+                    };
                     slot.child(
                         text_box(TextSize::Sm, 18.6)
                             .text_color(color)
@@ -919,7 +1076,56 @@ const CUT_LINES: f32 = 9.;
 const CUT_PAST_LINES: f32 = 10.;
 /// The cut text fades out over its last two and a half lines, so that it plainly goes on.
 const CUT_FADE_LINES: f32 = 2.5;
-const MESSAGE_LINE: f32 = 22.;
+/// The lines of a chat's bubbles, the user's and a bot's alike: closer than a reply's, 1.3 of
+/// the text's size, so that a paragraph's lines stand together.
+const MESSAGE_LINE: f32 = 18.;
+/// What a bubble's paragraph, and the bot's name above its text, keep from the next line beyond
+/// the room between two lines.
+const CHAT_STEP: f32 = 5.;
+/// How far a bubble's ink is from its top and bottom: its tallest letters' tops and its last
+/// baseline.
+const CHAT_INK_PADDING: f32 = 13.;
+const NAME_SIZE: TextSize = TextSize::Sm;
+const NAME_LINE: f32 = 16.;
+/// How much taller than its capitals the UI font's tallest letters (l, h, d) stand: 720 and 700
+/// of DM Sans's 1000 units. Not every system reads a glyph's bounds.
+const TALLEST_OVER_CAPS: f32 = 720. / 700.;
+/// A bot's bubble is outlined inside its bounds.
+const BUBBLE_BORDER: f32 = 1.;
+
+/// Where a bubble's text sits, as the Mac's `ChatText` has it: its tallest letters'
+/// `CHAT_INK_PADDING` under the bubble's top or a bot's name's, its last baseline as far above its
+/// bottom, and the name one line and a step above its first line. Layout rounds every length to
+/// whole pixels and glyphs land on whole pixels, so each is reckoned in them.
+struct ChatText {
+    top: f32,
+    bottom: f32,
+    name_top: f32,
+    name_gap: f32,
+}
+
+impl ChatText {
+    fn of(cx: &App) -> Self {
+        let text_system = cx.text_system();
+        // How far a line's glyphs sit down it, centred in it, and how tall its tallest letters stand.
+        let metrics = |size: TextSize, weight: FontWeight, line: f32| {
+            let id = text_system.resolve_font(&font(theme::UI_FONT, weight, false));
+            let size = px(size.points());
+            let ascent = f32::from(text_system.ascent(id, size));
+            let descent = f32::from(text_system.descent(id, size)).abs();
+            ((line - ascent - descent) / 2. + ascent, f32::from(text_system.cap_height(id, size)) * TALLEST_OVER_CAPS)
+        };
+        let (baseline, tallest) = metrics(theme::PROSE_SIZE, FontWeight::NORMAL, MESSAGE_LINE);
+        let (name_baseline, name_tallest) = metrics(NAME_SIZE, FontWeight::SEMIBOLD, NAME_LINE);
+        // The baseline goes on the first whole pixel that keeps the padding over the tallest letters.
+        let top = ((CHAT_INK_PADDING + tallest).ceil() - baseline).round();
+        let bottom = CHAT_INK_PADDING - (MESSAGE_LINE - ((top + baseline).round() - top));
+        let name_top = ((CHAT_INK_PADDING + name_tallest).ceil() - name_baseline).round();
+        let text_top = ((name_top + name_baseline).round() + MESSAGE_LINE + CHAT_STEP - baseline).round();
+        Self { top, bottom, name_top, name_gap: text_top - name_top - NAME_LINE }
+    }
+}
+
 /// The room between a long message's text and the button under it.
 const MORE_GAP: f32 = 8.;
 /// The button's light is this far from the bubble's side, so that its words start where the
@@ -950,12 +1156,12 @@ fn bubble_content(
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((shown.moved(range)?, *current))).collect();
     let has_files = !attachments.is_empty();
-    let widest = bubble_widest(ctx.width, avatar) - BUBBLE_PADDING * 2.;
+    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar) - BUBBLE_PADDING * 2.;
     let cut = if collapsible { cut_height(&shown.text, widest, window) } else { None };
     let more = cut.is_some();
     let bubble = div()
         .px(px(BUBBLE_PADDING))
-        .pt(px(if has_files { BUBBLE_PADDING } else { BUBBLE_TEXT_INSET }))
+        .pt(px(if has_files { BUBBLE_PADDING } else { ChatText::of(cx).top }))
         .flex()
         .flex_col()
         .gap(px(if has_files && !text.is_empty() { 8. } else { 0. }))
@@ -964,14 +1170,16 @@ fn bubble_content(
         })
         .when(!text.is_empty(), |bubble| {
             let id = format!("{}-text", model.row.id);
-            let body = text_box(theme::PROSE_SIZE, MESSAGE_LINE).text_color(color).child(plain(
+            let body = lines(theme::PROSE_SIZE, MESSAGE_LINE).text_color(color).child(plain(
                 &id,
                 &shown.text,
                 &shown.links,
                 &shown.labels,
+                &shown.faces,
                 &found,
                 Some(&sent),
                 color,
+                Breaks::Bubble,
                 row_key(&model.row.id),
                 cx,
             ));
@@ -985,7 +1193,8 @@ fn bubble_content(
     (bubble, more)
 }
 
-/// The widest a bubble may be, leaving room at its left for its avatar.
+/// The widest a bubble may be, leaving room at its left for its avatar. A group chat's are as wide
+/// as in a column without its faces' room, as the Mac's are.
 fn bubble_widest(width: f32, avatar: MessageAvatar) -> f32 {
     let beside = if avatar == MessageAvatar::None { 0. } else { AVATAR_SIDE + AVATAR_GAP };
     (width * 0.8).max(120.).min(width - beside)
@@ -1022,7 +1231,7 @@ fn cut_height(text: &str, width: f32, window: &Window) -> Option<f32> {
     for part in plain_parts(text) {
         let words = &text[part];
         let line = words.trim_end_matches('\n');
-        let breaks = 1 + words.len() - line.len();
+        let step = if words.len() > line.len() + 1 { CHAT_STEP } else { 0. };
         let fragments = [LineFragment::text(line)];
         let count = (1 + wrapper.wrap_line(&fragments, px(width), IndentAdjustment::NoIndent).count()) as f32;
         if cut.is_none() && lines + count >= CUT_LINES {
@@ -1032,7 +1241,7 @@ fn cut_height(text: &str, width: f32, window: &Window) -> Option<f32> {
         if lines > CUT_PAST_LINES {
             return cut;
         }
-        top += count * MESSAGE_LINE + PLAIN_PARAGRAPH_GAP * breaks as f32;
+        top += count * MESSAGE_LINE + step;
     }
     None
 }
@@ -1083,11 +1292,12 @@ fn user_row(
     } else if more {
         0.
     } else {
-        BUBBLE_TEXT_INSET
+        ChatText::of(cx).bottom
     };
+    let chat = is_chat(ctx, cx);
     div()
-        .pt(px(14.))
-        .pb(px(25.))
+        .pt(px(if chat { CHAT_RUN_GAP } else { 14. }))
+        .pb(px(if chat { 0. } else { 25. }))
         .flex()
         .flex_col()
         .items_end()
@@ -1102,7 +1312,7 @@ fn user_row(
                 .child(
                     bubble
                         .when(more, |bubble| bubble.child(more_button(model, ctx)))
-                        .max_w(px(bubble_widest(ctx.width, avatar)))
+                        .max_w(px(bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar)))
                         .min_w(px(12. + BUBBLE_PADDING * 2.))
                         .pb(px(bottom))
                         .bg(c.background_secondary)
@@ -1110,16 +1320,18 @@ fn user_row(
                         .when(model.is_pending(), |bubble| bubble.opacity(0.6)),
                 ),
         )
-        .child(div().w_full().mt(px(4.)).child(message_meta(
-            &model.row.id,
-            stamp(at),
-            true,
-            vec![meta_copy_button(&model.row.id, "Copy message", ctx, move |cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone()))
-            })],
-            ctx,
-            cx,
-        )))
+        .when(!chat, |row| {
+            row.child(div().w_full().mt(px(4.)).child(message_meta(
+                &model.row.id,
+                stamp(at),
+                true,
+                vec![meta_copy_button(&model.row.id, "Copy message", ctx, move |cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone()))
+                })],
+                ctx,
+                cx,
+            )))
+        })
         .into_any_element()
 }
 
@@ -1244,6 +1456,9 @@ fn queued_row(
 /// The room a row keeps above and below what it shows, apart from other rows: a prose row's around
 /// its text, a code row's around its box.
 pub fn content_insets(model: &RowModel) -> (f32, f32) {
+    if let Some(bubble) = bubble_of(model) {
+        return (bubble_above(bubble), 0.);
+    }
     match &model.row.kind {
         RowKind::Prose { .. } => {
             let ends_in_code =
@@ -1433,7 +1648,19 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         RowKind::Thinking { text } => {
             if expanded_here {
                 let id = format!("{row_id}-detail");
-                let thought = plain(&id, text, &[], &[], &[], None, c.muted_foreground, row_key(&row_id), cx);
+                let thought = plain(
+                    &id,
+                    text,
+                    &[],
+                    &[],
+                    &[],
+                    &[],
+                    None,
+                    c.muted_foreground,
+                    Breaks::Lines(PLAIN_PARAGRAPH_GAP),
+                    row_key(&row_id),
+                    cx,
+                );
                 detail = Some(detail_box(
                     inset,
                     text_box(TextSize::Sm, 20.5).text_color(c.muted_foreground).child(thought),
@@ -1477,8 +1704,10 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         _ => return div().into_any_element(),
     };
     let toggles_in_core = matches!(model.row.kind, RowKind::Group { .. } | RowKind::Fold { .. });
+    // A chat's fold is one small line, its words close under its answer.
+    let chat_fold = matches!(model.row.kind, RowKind::Fold { .. }) && is_chat(ctx, cx);
     let started = match model.row.kind {
-        RowKind::Fold { at, .. } => Some(at),
+        RowKind::Fold { at, .. } if !chat_fold => Some(at),
         _ => None,
     };
     let chevron_open = if toggles_in_core { line.open } else { expanded_here };
@@ -1530,7 +1759,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .flex_none()
         .max_w_full()
         .ml(px(inset - bleed))
-        .mt(px(1. + above))
+        .mt(px(if chat_fold { CHAT_FOLD_GAP - bleed } else { 1. + above }))
         .mb(px(1.))
         .h(px(TOOL_ROW_HEIGHT - 2.))
         .pl(px(bleed))
@@ -1920,9 +2149,11 @@ pub fn error_box(
                     message,
                     &[],
                     &[],
+                    &[],
                     found,
                     sent,
                     c.destructive,
+                    Breaks::Lines(PLAIN_PARAGRAPH_GAP),
                     key,
                     cx,
                 )))
@@ -2425,7 +2656,7 @@ fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     };
     let chevron = if *open { "chevron-down" } else { "chevron-right" };
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
-    note_line(model, ctx, label, (symbol, chevron), color, false, cx, move |cx| {
+    note_line(model, ctx, label, (symbol, Some(chevron)), color, false, cx, move |cx| {
         let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
     })
 }
@@ -2433,12 +2664,13 @@ fn server_note_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
 /// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
 /// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
 /// with an arrow for the chevron. Its label wraps rather than push the line off either side.
+/// Without a chevron it is only a line, which nothing presses.
 #[allow(clippy::too_many_arguments)]
-fn note_line(
+pub(super) fn note_line(
     model: &RowModel,
     ctx: &RowContext,
     label: &str,
-    (symbol, chevron): (&'static str, &'static str),
+    (symbol, chevron): (&'static str, Option<&'static str>),
     color: Hsla,
     link: bool,
     cx: &App,
@@ -2476,11 +2708,14 @@ fn note_line(
                 .items_center()
                 .gap(px(ControlSize::Regular.gap()))
                 .rounded(px(Radius::SM))
-                .hover(move |header| header.bg(lit))
                 .child(icons::symbol(symbol, size))
                 .child(div().min_w_0().py(px(NOTE_LIGHT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
-                .child(icons::symbol(chevron, size))
-                .on_click(move |_, _, cx| on_click(cx)),
+                .when_some(chevron, |header, chevron| {
+                    header
+                        .hover(move |header| header.bg(lit))
+                        .child(icons::symbol(chevron, size))
+                        .on_click(move |_, _, cx| on_click(cx))
+                }),
         )
         .child(rule())
         .into_any_element()
@@ -2514,7 +2749,7 @@ const NOTE_LIGHT_MARGIN: f32 = 5.;
 fn moved_row(model: &RowModel, moved: &Moved, ctx: &RowContext, cx: &App) -> AnyElement {
     let (store, server_id, thread_id) = (ctx.store.clone(), moved.server_id.clone(), moved.thread_id.clone());
     let process = colors(cx).process;
-    note_line(model, ctx, &moved.label, ("arrow-right-left", "arrow-up-right"), process, true, cx, move |cx| {
+    note_line(model, ctx, &moved.label, ("arrow-right-left", Some("arrow-up-right")), process, true, cx, move |cx| {
         store.update(cx, |store, cx| {
             store.open_thread_on(&server_id, &thread_id, cx);
             cx.notify();
@@ -2539,6 +2774,33 @@ fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
 }
 
 pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
+    let room = chat_face_room(ctx, cx);
+    if room == 0. || !beside_bubbles(model) {
+        return row_of_kind(model, ctx, window, cx);
+    }
+    let ctx = RowContext { width: ctx.width - room, ..ctx.clone() };
+    div().pl(px(room)).child(row_of_kind(model, &ctx, window, cx)).into_any_element()
+}
+
+/// Whether a group chat's row lines up with the bubbles, beside the members' faces: what a turn
+/// shows outside its bubbles.
+fn beside_bubbles(model: &RowModel) -> bool {
+    match &model.row.kind {
+        RowKind::Prose { .. } => bubble_of(model).is_none(),
+        RowKind::User { .. }
+        | RowKind::Queued { .. }
+        | RowKind::Member { .. }
+        | RowKind::ServerNote { .. }
+        | RowKind::ShowScreen
+        | RowKind::NoteEnd
+        | RowKind::Gap
+        | RowKind::Time { .. }
+        | RowKind::Moved { .. } => false,
+        _ => true,
+    }
+}
+
+fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
     match &model.row.kind {
         RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender } => {
             let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
@@ -2565,6 +2827,10 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         }
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
+        RowKind::Routine { .. } => super::bot_rows::routine_row(model, ctx, cx),
+        RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, cx),
+        RowKind::Member { .. } => super::bot_rows::member_row(model, cx),
+        RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),
         RowKind::NoteEnd => div().h(px(NOTE_END_HEIGHT)).into_any_element(),

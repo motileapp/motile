@@ -244,6 +244,8 @@ fn alert(kind: AlertKind) -> Alert {
         detail: Some("Run greet.py".into()),
         body: format!("{} · Run greet.py", kind.headline()),
         at: whole_now(),
+        bot_id: None,
+        group_id: None,
     }
 }
 
@@ -264,6 +266,8 @@ fn work(server: &DeviceKey, working: usize, waiting: usize) -> ServerWork {
         project: "motile".into(),
         state,
         since: at,
+        bot_id: None,
+        group_id: None,
     };
     let items = (0..working).map(|index| item(index, WorkState::Working));
     let items = items.chain((working..working + waiting).map(|index| item(index, WorkState::Waiting)));

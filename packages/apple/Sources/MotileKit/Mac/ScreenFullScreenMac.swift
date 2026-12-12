@@ -9,7 +9,7 @@ struct ScreenFullScreenOverlay: View {
     private static let escape: UInt16 = 53
 
     @Environment(AppStore.self) private var store
-    let serverID: String
+    let screenID: String
     @State private var control = ScreenControl()
     @State private var keys: Any?
 
@@ -19,7 +19,7 @@ struct ScreenFullScreenOverlay: View {
             ZStack {
                 Color.themeBackground
                     .ignoresSafeArea()
-                ScreenBody(serverID: serverID, place: .fullScreen, control: control)
+                ScreenBody(screenID: screenID, place: .fullScreen, control: control)
             }
             .overlay(alignment: .topTrailing) {
                 ActionButton(

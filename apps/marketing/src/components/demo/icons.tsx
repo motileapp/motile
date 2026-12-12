@@ -50,8 +50,21 @@ export function ServerMark({ server }: { server: Server }) {
   )
 }
 
-/** The reasoning effort High, as the clients draw it: a rounded frame filled with three blocks. */
-export function EffortHighIcon() {
+/** The blocks of an effort's frame: thirds of its height, two apart, filled from the bottom. */
+const EFFORT_PART = 10 / 3
+
+/**
+ * A reasoning effort as the clients draw it: a rounded frame filled with one block per level from
+ * the bottom, Medium two and High three.
+ */
+export function EffortIcon({ level }: { level: 2 | 3 }) {
+  const top = 19 - EFFORT_PART * level - 2 * (level - 1)
+  const blocks = Array.from({ length: level }, (_, index) => {
+    const y = top + index * (EFFORT_PART + 2)
+    const first = index === 0
+    const last = index === level - 1
+    return `M8 ${y + EFFORT_PART}${first ? `V${y + 1}A1 1 0 0 1 9 ${y}H15A1 1 0 0 1 16 ${y + 1}` : `V${y}H16`}${last ? `V${y + EFFORT_PART - 1}A1 1 0 0 1 15 ${y + EFFORT_PART}H9A1 1 0 0 1 8 ${y + EFFORT_PART - 1}Z` : `V${y + EFFORT_PART}Z`}`
+  })
   return (
     <svg
       viewBox="0 0 24 24"
@@ -69,9 +82,9 @@ export function EffortHighIcon() {
         stroke="currentColor"
         strokeWidth="2"
       />
-      <path d="M8 8.3333V6A1 1 0 0 1 9 5H15A1 1 0 0 1 16 6V8.3333Z" />
-      <rect x="8" y="10.3333" width="8" height="3.3334" />
-      <path d="M8 15.6667H16V18A1 1 0 0 1 15 19H9A1 1 0 0 1 8 18Z" />
+      {blocks.map((block) => (
+        <path key={block} d={block} />
+      ))}
     </svg>
   )
 }

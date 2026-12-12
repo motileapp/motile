@@ -23,6 +23,8 @@ tokio = { version = "1", features = ["full"] }
 futures = "0.3"
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
+# The IANA name of the time zone a new bot keeps its routines in.
+iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "json", "form", "query"] }
 tracing = "0.1"

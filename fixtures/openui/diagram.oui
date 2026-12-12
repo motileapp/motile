@@ -1,0 +1,4 @@
+root = Card([Title("How a change ships", "md"), Caption("From a push to production"), SegmentedControl($direction, ["TB", "LR"]), Diagram(steps, flow, $direction)])
+$direction = "TB"
+steps = [{id: "push", label: "Push", icon: "git-commit-horizontal", tone: "info"}, {id: "build", label: "Build", detail: "cargo build --release"}, {id: "test", label: "Test", detail: "412 tests"}, {id: "lint", label: "Lint", icon: "list-checks"}, {id: "deploy", label: "Deploy", icon: "rocket", tone: "success"}, {id: "fix", label: "Fix", tone: "danger"}]
+flow = [{from: "push", to: "build"}, {from: "build", to: "test"}, {from: "build", to: "lint"}, {from: "test", to: "deploy", label: "green"}, {from: "lint", to: "deploy"}, {from: "test", to: "fix", label: "red"}, {from: "fix", to: "push"}]

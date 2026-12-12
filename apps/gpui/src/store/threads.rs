@@ -33,7 +33,7 @@ impl Store {
 
     pub(super) fn apply_threads(&mut self, new: Vec<ThreadInfo>, server_id: &str, cx: &mut Context<Self>) {
         let mut kept: HashMap<String, ThreadInfo> =
-            self.threads.drain().filter(|(_, thread)| thread.server_id != server_id).collect();
+            self.threads.drain().filter(|(_, thread)| thread.server_id != server_id || thread.is_chat()).collect();
         for thread in new {
             kept.insert(thread.id.clone(), thread);
         }
@@ -99,6 +99,7 @@ impl Store {
     pub fn select(&mut self, new: Selection, cx: &mut Context<Self>) {
         self.last_selection = None;
         self.shows_usage = false;
+        self.bots.new_bot = None;
         let reopens = self.selected_thread().is_some() && self.open_thread_id.is_none();
         if new == self.selection && !reopens {
             return;
@@ -958,7 +959,8 @@ impl Store {
             .iter()
             .filter_map(|id| self.threads.get(id))
             .filter(|thread| {
-                thread.is_archived() != archived
+                !thread.is_chat()
+                    && thread.is_archived() != archived
                     && !(archived && thread.unfinished())
                     && !self.on_removed_server(thread)
             })
@@ -1040,7 +1042,8 @@ impl Store {
     }
 
     pub fn snoozes(&self, thread: &ThreadInfo) -> bool {
-        !self.on_removed_server(thread)
+        !thread.is_chat()
+            && !self.on_removed_server(thread)
             && !thread.deleting
             && self.server(Some(&thread.server_id)).is_some_and(Server::snoozes)
     }
@@ -1051,7 +1054,7 @@ impl Store {
     }
 
     /// Leaves the open thread when it is put away, for the next one the sidebar lists.
-    fn leave(&mut self, threads: &[ThreadInfo], cx: &mut Context<Self>) {
+    pub(super) fn leave(&mut self, threads: &[ThreadInfo], cx: &mut Context<Self>) {
         let Selection::Thread(open) = self.selection.clone() else { return };
         if !threads.iter().any(|thread| thread.id == open) {
             return;
@@ -1067,6 +1070,9 @@ impl Store {
     }
 
     pub fn toggle_archived(&mut self, cx: &mut Context<Self>) {
+        if self.toggle_chat_asleep(cx) {
+            return;
+        }
         let Some(thread) = self.changeable_thread() else { return };
         let (id, archived) = (thread.id.clone(), thread.is_archived());
         self.set_archived(&[id], !archived, false, cx);

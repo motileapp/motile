@@ -224,7 +224,7 @@ enum ProgramLayout {
             return ProgramBox(node, size: CGSize(width: side, height: side), surface: surface)
         case .table(let table):
             return ProgramTable.layout(node, table, width: width, env: env)
-        case .chart, .svg, .math:
+        case .chart, .diagram, .heatmap, .svg, .math:
             return canvas(node, width: width, fill: fill, env: env)
         case .flashcard(let card):
             return flashcard(node, card, width: width, env: env)
@@ -258,7 +258,8 @@ enum ProgramLayout {
         case .pressable(let pressable):
             return (pressable.children.map { natural($0, env: env.inner) }.max() ?? 0) + 2 * pressable.padding
         case .card, .grid, .carousel, .divider, .list, .listItem, .markdown, .quote, .code, .input, .textArea, .select, .slider,
-            .radioGroup, .datePicker, .timer, .searchImage, .image, .table, .chart, .map, .youTube, .flashcard, .svg, .math, .htmlView:
+            .radioGroup, .datePicker, .timer, .searchImage, .image, .table, .chart, .diagram, .heatmap, .map, .youTube, .flashcard, .svg, .math,
+            .htmlView:
             return wide
         case .spacer, .mapMarker, .celebration, .g, .circle, .ellipse, .rect, .line, .path, .polyline, .polygon, .svgText:
             return 0
@@ -773,12 +774,14 @@ enum ProgramLayout {
         let canvas: UiCanvas
         switch node.kind {
         case .chart(let chart): canvas = chart.canvas
+        case .diagram(let diagram): canvas = diagram.canvas
+        case .heatmap(let heatmap): canvas = heatmap.canvas
         case .svg(let svg): canvas = svg.canvas
         case .math(let math): canvas = math.canvas
         default: return ProgramBox(node, size: .zero, surface: env.surface)
         }
         guard let scene = scene(canvas, width: width) else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface) }
-        guard case .chart = node.kind else {
+        guard node.kind.isChart else {
             let size = scene.size
             let svg = if case .svg = node.kind { true } else { false }
             let width = fill && !svg ? width : min(width, size.width)
@@ -925,5 +928,15 @@ enum ProgramProse {
         let frame: CGRect
         let prose: NSAttributedString?
         let code: CodeContent?
+    }
+}
+
+private extension UiKind {
+    /// A chart, or a component drawn as one: full width, with its hit regions and tooltips.
+    var isChart: Bool {
+        switch self {
+        case .chart, .diagram, .heatmap: true
+        default: false
+        }
     }
 }

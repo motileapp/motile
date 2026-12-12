@@ -157,7 +157,7 @@ struct MotileApp: App {
                     .shortcut("commandPalette.toggle", in: keys)
             }
             CommandMenu("Thread") {
-                Button(menu.threadArchived ? "Unarchive" : "Archive") { store.toggleArchived() }
+                Button(menu.botOpen ? (menu.botAsleep ? "Wake" : "Sleep") : menu.threadArchived ? "Unarchive" : "Archive") { store.toggleArchived() }
                     .shortcut("thread.done", in: keys)
                     .disabled(!menu.threadOpen || menu.removedServer || menu.threadDeleting)
                 if menu.threadSnoozed {
@@ -182,6 +182,11 @@ struct MotileApp: App {
                 Button("Go Forward") { _ = store.go(back: false) }
                     .shortcut("navigation.forward", in: keys)
                     .disabled(!menu.canGoForward)
+                Divider()
+                Button("New Bot") { store.openNewBot() }
+                    .disabled(!menu.hasServers)
+                Button("New Group Chat") { store.openNewGroup() }
+                    .disabled(!menu.canStartGroup)
                 Divider()
                 Button("Add a Project") { store.addProject() }
                     .disabled(!menu.hasServers)
@@ -295,8 +300,8 @@ private struct WindowOverlays: ViewModifier {
                 }
             }
             .overlay {
-                if let serverID = store.screen.fullScreen {
-                    ScreenFullScreenOverlay(serverID: serverID)
+                if let screenID = store.screen.fullScreen {
+                    ScreenFullScreenOverlay(screenID: screenID)
                 }
             }
             .overlay {
@@ -322,6 +327,12 @@ private struct WindowSheets: ViewModifier {
             .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
             .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
             .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
+            .modal(item: editingBot) { BotSettingsView(bot: $0) }
+            .modal(item: newRoutineBot) { NewRoutineForm(bot: $0) }
+            .modal(isPresented: Binding { store.newGroup != nil } set: { if !$0 { store.newGroup = nil } }) { NewGroupView() }
+            .modal(item: editingGroup) { GroupSettingsView(group: $0) }
+            .asking($store.deletingBot) { $0.deletion(store) }
+            .asking($store.deletingGroup) { $0.deletion(store) }
             .asking(shownError) { _ in
                 Confirmation(title: store.errorAlert.title, message: store.errorAlert.detail, dismissal: "OK")
             }
@@ -331,6 +342,18 @@ private struct WindowSheets: ViewModifier {
 
     private var shownError: Binding<ShownError?> {
         Binding { store.errorMessage.map(ShownError.init) } set: { store.errorMessage = $0?.id }
+    }
+
+    private var editingBot: Binding<BotInfo?> {
+        Binding { store.bot(store.editingBotID) } set: { store.editingBotID = $0?.id }
+    }
+
+    private var editingGroup: Binding<GroupInfo?> {
+        Binding { store.group(store.editingGroupID) } set: { store.editingGroupID = $0?.id }
+    }
+
+    private var newRoutineBot: Binding<BotInfo?> {
+        Binding { store.bot(store.newRoutineBotID) } set: { store.newRoutineBotID = $0?.id }
     }
 
     private var programConfirm: Binding<ProgramConfirm?> {
@@ -362,6 +385,8 @@ struct MainView: View {
     /// hidden: past the window's buttons and the sidebar's.
     private static let pastWindowButtons = 136.0
     private static let panelButtonsInset = 10.0
+    /// How wide the bot's chat may be dragged beside its page.
+    private static let chatBesidePage: ClosedRange<Double> = 340...560
 
     @Environment(AppStore.self) private var store
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
@@ -369,6 +394,8 @@ struct MainView: View {
     @AppStorage("panel.width") private var panelWidth = 460.0
     @State private var sidebarDrag: Double?
     @State private var panelDrag: Double?
+    @AppStorage("page.chatWidth") private var chatWidth = 400.0
+    @State private var chatDrag: Double?
 
     var body: some View {
         GeometryReader { window in
@@ -381,6 +408,9 @@ struct MainView: View {
             let beside = fits && !maximized
             let panelWidths = RightPanel.widths.lowerBound...max(RightPanel.widths.lowerBound, fits ? rest - 1 - Self.threadBesidePanel : rest - 1)
             let shownPanel = min(panelWidths.upperBound, max(panelWidths.lowerBound, panelDrag ?? panelWidth))
+            // A bot's open page takes the main area, with the bot's chat in a column beside it.
+            let page = store.shownPage
+            let shownChat = min(Self.chatBesidePage.upperBound, max(Self.chatBesidePage.lowerBound, chatDrag ?? chatWidth))
             HStack(spacing: 0) {
                 SidebarView()
                     .frame(width: shownWidth)
@@ -390,11 +420,20 @@ struct MainView: View {
                     PaneDivider(width: $sidebarWidth, dragging: $sidebarDrag, widths: widths)
                         .zIndex(1)
                 }
-                ThreadPane(titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset, besidePanel: beside)
+                if let page {
+                    BotPageRoute(page: page, titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset)
+                        .frame(maxWidth: .infinity)
+                    PaneDivider(width: $chatWidth, dragging: $chatDrag, widths: Self.chatBesidePage, growsLeft: true)
+                        .zIndex(1)
+                }
+                ThreadPane(
+                    titleInset: sidebarHidden && page == nil ? Self.pastWindowButtons : ThreadPane.besideSidebarInset,
+                    besidePanel: beside || page != nil
+                )
                     // Behind the maximized panel the thread keeps the width it has beside it,
                     // so the transcript isn't laid out again for a width nobody sees.
-                    .frame(width: fits ? rest - 1 - shownPanel : nil)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(width: page != nil ? shownChat : fits ? rest - 1 - shownPanel : nil)
+                    .frame(maxWidth: page != nil ? nil : .infinity, alignment: .leading)
                     .putAway(maximized)
                     .overlay(alignment: .trailing) {
                         // One panel for all the places it has, so that it is the same one in each.
@@ -419,12 +458,14 @@ struct MainView: View {
                             }
                         }
                         .environment(\.panelInView, panelOpen)
-                        .putAway(!panelOpen)
+                        .putAway(!panelOpen || page != nil)
                     }
-                    .putAway(store.showsUsage)
+                    .putAway(store.showsUsage || store.newBot != nil)
                     .overlay {
                         if store.showsUsage {
                             UsageRoute(titleInset: sidebarHidden ? Self.pastWindowButtons : 20)
+                        } else if store.newBot != nil {
+                            NewBotRoute(titleInset: sidebarHidden ? Self.pastWindowButtons : 20)
                         }
                     }
             }
@@ -434,7 +475,7 @@ struct MainView: View {
                     .frame(height: window.safeAreaInsets.top)
                     .offset(y: -window.safeAreaInsets.top)
                     .padding(.trailing, Self.panelButtonsInset)
-                    .putAway(store.showsUsage)
+                    .putAway(store.showsUsage || store.newBot != nil || page != nil)
             }
             .toolbar {
                 if store.settings == nil {

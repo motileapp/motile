@@ -2,12 +2,14 @@
 //! server's screen. While it is on, the server runs one driver under its own program, so that macOS
 //! asks for the server's permissions, and every agent started gets an MCP server that talks to it.
 
+pub mod bots;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 mod release;
 
+pub use bots::BotScreens;
 #[cfg(target_os = "linux")]
 pub use linux::OWN_SCREEN;
 
@@ -102,6 +104,10 @@ pub struct DriverAccess {
     pub screen: Vec<(String, String)>,
     /// The server's own screen, as `:N`, when it has no desktop the agents use.
     pub own_display: Option<String>,
+    /// The server's address that passes a bot's calls on to the driver, in place of the command.
+    pub through: Option<String>,
+    /// The screen is the server's one, which a bot shares with the others one at a time.
+    pub lent: bool,
 }
 
 /// What reaches the screen the driver uses, which stays up as long as this is kept.
@@ -174,6 +180,12 @@ impl ComputerUse {
         self.access.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
+    /// The `PATH` of the user's login shell, where the screen's programs are found.
+    #[cfg(target_os = "linux")]
+    fn path(&self) -> &str {
+        self.login.iter().find(|(name, _)| name == "PATH").map_or("/usr/bin:/bin", |(_, path)| path)
+    }
+
     /// Runs the driver while computer use is on, and starts it again when it stops.
     pub fn keep_running(self: &Arc<Self>) {
         stop_leftover_driver(&self.folder);
@@ -213,8 +225,7 @@ impl ComputerUse {
     async fn tries_again(&self, error: &anyhow::Error) {
         #[cfg(target_os = "linux")]
         if error.downcast_ref::<linux::MissingPackages>().is_some() {
-            let path = self.login.iter().find(|(name, _)| name == "PATH").map_or("/usr/bin:/bin", |(_, path)| path);
-            while linux::MissingPackages::find(path).is_some() {
+            while linux::MissingPackages::find(self.path()).is_some() {
                 tokio::time::sleep(PACKAGES_CHECKED_EVERY).await;
             }
             return;
@@ -281,6 +292,8 @@ impl ComputerUse {
             variables,
             screen: screen_variables,
             own_display: own_display.clone(),
+            through: None,
+            lent: false,
         }));
         self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display.is_some() });
 
@@ -314,8 +327,7 @@ impl ComputerUse {
         if stand_in {
             return Ok(Screen::default());
         }
-        let path = self.login.iter().find(|(name, _)| name == "PATH").map_or("/usr/bin:/bin", |(_, path)| path);
-        let screen = linux::screen(runtime, path).await?;
+        let screen = linux::screen(runtime, self.path()).await?;
         Ok(Screen { variables: screen.variables.clone(), own_display: screen.own_display.clone(), _kept: Some(screen) })
     }
 
@@ -379,7 +391,11 @@ impl ComputerUse {
     /// Keeps the driver's state in the server's folder and its telemetry and update checks off:
     /// the server pins its version.
     fn driver_variables(&self) -> Vec<(String, String)> {
-        let state = self.folder.join(STATE_FOLDER);
+        self.driver_variables_in(&self.folder.join(STATE_FOLDER))
+    }
+
+    /// Those of a driver that keeps its state in `state`.
+    fn driver_variables_in(&self, state: &Path) -> Vec<(String, String)> {
         [
             ("CUA_DRIVER_RS_HOME", state.display().to_string()),
             ("CUA_DRIVER_RS_TELEMETRY_ENABLED", "false".to_string()),
@@ -402,7 +418,6 @@ pub async fn open_privacy_settings(pane: PrivacyPane) -> anyhow::Result<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn stand_in() -> bool {
     std::env::var_os(STAND_IN).is_some_and(|path| !path.is_empty())
 }
@@ -553,11 +568,25 @@ pub fn instructions(access: &DriverAccess) -> String {
          never by what is frontmost. Other threads may use the same screen, and someone may be at it: leave it as you \
          found it, closing the windows you opened and no others.",
     );
-    if let Some(display) = &access.own_display {
-        text += &format!(
-            " This server has no desktop to use, so it has a screen of its own, display {display}: apps you start \
-             from a shell show there, where the cua-driver tools see them."
-        );
+    match (&access.own_display, access.through.is_some()) {
+        (Some(display), true) => {
+            text += &format!(
+                " You have a screen of your own, display {display}, which no other bot uses: apps you start from a \
+                 shell show there, where the cua-driver tools see them."
+            )
+        }
+        (Some(display), false) => {
+            text += &format!(
+                " This server has no desktop to use, so it has a screen of its own, display {display}: apps you start \
+                 from a shell show there, where the cua-driver tools see them."
+            )
+        }
+        (None, _) => {}
+    }
+    if access.lent {
+        text += " The server lends its screen to one bot at a time, from your first cua-driver call to the end of your \
+                 turn: a call waits while another bot has it, and says so when it waited too long. Then go on without \
+                 the screen, or try again later.";
     }
     text
 }
@@ -638,6 +667,8 @@ mod tests {
             variables: Vec::new(),
             screen: Vec::new(),
             own_display: None,
+            through: None,
+            lent: false,
         };
         assert!(instructions(&access).contains("instead of scripting clicks and keys yourself"));
         assert!(!instructions(&access).contains("display"));

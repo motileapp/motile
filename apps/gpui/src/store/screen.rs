@@ -1,6 +1,7 @@
-//! The servers' screens the views show: what the core says of each, which views watch them and at
-//! what size, the boxes the threads' screens float in, and the users and passwords of the lock
-//! screens.
+//! The servers' and the bots' screens the views show: what the core says of each, which views
+//! watch them and at what size, the boxes the threads' screens float in, and the users and
+//! passwords of the lock screens. A screen goes by its id: its server's, or `<server>/<bot>` for a
+//! bot's own.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -22,6 +23,19 @@ const FLOAT_SPOT_KEY: &str = "screen.floatSpot";
 /// How long a screen no view shows keeps going, so that one moving from a place to another
 /// doesn't start it again.
 const STOP_AFTER: Duration = Duration::from_millis(400);
+
+/// The server and the bot a screen is of, from its id.
+pub fn screen_parts(screen_id: &str) -> (&str, Option<&str>) {
+    match screen_id.split_once('/') {
+        Some((server_id, bot_id)) => (server_id, Some(bot_id)),
+        None => (screen_id, None),
+    }
+}
+
+fn watch_command(screen_id: &str, on: bool, (width, height): (u32, u32)) -> Command {
+    let (server_id, bot_id) = screen_parts(screen_id);
+    Command::WatchScreen { server_id: server_id.to_string(), bot_id: bot_id.map(String::from), on, width, height }
+}
 
 /// Where a server's screen is shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -173,7 +187,7 @@ impl Store {
                 continue;
             }
             self.screens.watched.insert(server_id.clone(), *size);
-            self.send(Command::WatchScreen { server_id: server_id.clone(), on: true, width: size.0, height: size.1 });
+            self.send(watch_command(server_id, true, *size));
         }
         let unwanted = self.screens.watched.keys().any(|server_id| !wanted.contains_key(server_id));
         if !unwanted || self.screens.stopping.is_some() {
@@ -196,7 +210,7 @@ impl Store {
         for server_id in unwanted {
             self.screens.watched.remove(&server_id);
             self.forget_screen(&server_id, cx);
-            self.send(Command::WatchScreen { server_id, on: false, width: 0, height: 0 });
+            self.send(watch_command(&server_id, false, (0, 0)));
         }
     }
 
@@ -210,16 +224,16 @@ impl Store {
 
     /// Starts the screen again after it failed.
     pub fn retry_screen(&mut self, server_id: &str, cx: &mut Context<Self>) {
-        let Some(&(width, height)) = self.screens.watched.get(server_id) else { return };
-        self.send(Command::WatchScreen { server_id: server_id.to_string(), on: false, width: 0, height: 0 });
+        let Some(&size) = self.screens.watched.get(server_id) else { return };
+        self.send(watch_command(server_id, false, (0, 0)));
         self.forget_screen(server_id, cx);
-        self.send(Command::WatchScreen { server_id: server_id.to_string(), on: true, width, height });
+        self.send(watch_command(server_id, true, size));
     }
 
     // What the server says
 
     pub(super) fn apply_screen(&mut self, screen: ScreenView) {
-        let server_id = screen.server_id.clone();
+        let server_id = screen.screen_id.clone();
         if !self.screens.watched.contains_key(&server_id) {
             return;
         }
@@ -248,7 +262,8 @@ impl Store {
         if !self.screens.watched.contains_key(server_id) {
             return;
         }
-        self.send(Command::ScreenInput { server_id: server_id.to_string(), input });
+        let (server, bot_id) = screen_parts(server_id);
+        self.send(Command::ScreenInput { server_id: server.to_string(), bot_id: bot_id.map(String::from), input });
     }
 
     /// Unlocks the Mac's lock screen, and keeps the user and password for the next time.
@@ -284,11 +299,15 @@ impl Store {
     }
 
     /// Why the server's screen can't be shown, when it can't.
-    pub fn screen_unavailable(&self, server_id: &str) -> Option<String> {
+    pub fn screen_unavailable(&self, screen_id: &str) -> Option<String> {
+        let (server_id, bot_id) = screen_parts(screen_id);
         let Some(server) = self.server(Some(server_id)).filter(|server| server.connected()) else {
             return Some("Your server isn't connected.".into());
         };
         let name = &server.short_name;
+        if bot_id.is_some() {
+            return None;
+        }
         match &server.screen {
             None => Some(format!("{name} can't show its screen.")),
             Some(ScreenState::Ready { .. }) => None,
@@ -340,7 +359,11 @@ impl Store {
     /// Moves the server's screen from its tab to a box floating over the thread. The panel goes
     /// with it when that was all it had.
     pub fn float_screen(&mut self) {
-        let Some(key) = self.panel_target().map(|target| target.key) else { return };
+        let Some(target) = self.panel_target() else { return };
+        if self.panel_screen_id().as_ref() != Some(&target.server_id) {
+            return;
+        }
+        let key = target.key;
         self.remove_screen_tab();
         self.change_floats(|floats| {
             floats.insert(key);
@@ -349,7 +372,7 @@ impl Store {
 
     /// Shows the open thread's server's screen over the whole window, to work in.
     pub fn open_full_screen(&mut self) {
-        self.screens.full_screen = self.panel_target().map(|target| target.server_id);
+        self.screens.full_screen = self.panel_screen_id();
     }
 
     /// Takes the server's screen out of the panel, to be shown elsewhere.
@@ -363,13 +386,13 @@ impl Store {
     /// Shows the open thread's server's screen in a window of its own above the other apps, and
     /// takes it out of the place it was in.
     pub fn pop_out_screen(&mut self, from: ScreenPlace, cx: &mut Context<Self>) {
-        let Some(target) = self.panel_target() else { return };
+        let (Some(target), Some(screen_id)) = (self.panel_target(), self.panel_screen_id()) else { return };
         match from {
             ScreenPlace::Tab => self.remove_screen_tab(),
             ScreenPlace::Float => self.close_screen_float(&target.key),
             ScreenPlace::Window | ScreenPlace::FullScreen => {}
         }
         let store = cx.entity();
-        cx.defer(move |cx| crate::screen::window::open(store, target.server_id, cx));
+        cx.defer(move |cx| crate::screen::window::open(store, screen_id, cx));
     }
 }

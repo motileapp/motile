@@ -26,6 +26,9 @@ struct ThreadPane: View {
         @Bindable var store = store
         let agent = store.shownAgent
         ZStack(alignment: .bottom) {
+            if store.selectedChat, store.transcriptIsEmpty, agent == nil {
+                ChatWelcome()
+            }
             if isStart {
                 start
             } else if let agent {
@@ -44,6 +47,13 @@ struct ThreadPane: View {
                     .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
             } else if let moved = store.openThreadMoved {
                 MovedThreadBar(moved: moved)
+                    .padding(.horizontal, Theme.composerPadding)
+                    .padding(.top, TranscriptView.overlayGap)
+                    .padding(.bottom, Self.composerBottomGap)
+                    .frame(maxWidth: .infinity)
+                    .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
+            } else if let group = store.selectedGroup, group.closed {
+                ClosedGroupBar(group: group)
                     .padding(.horizontal, Theme.composerPadding)
                     .padding(.top, TranscriptView.overlayGap)
                     .padding(.bottom, Self.composerBottomGap)
@@ -103,7 +113,11 @@ struct ThreadPane: View {
     /// The git button, or what stands in for it. It is left out while the right panel lies over it,
     /// so that a click on the panel's top bar never reaches it.
     @ViewBuilder private var gitControl: some View {
-        if let project = store.gitProject, let control = project.gitControl {
+        if let bot = store.selectedBot, store.shownAgent == nil {
+            ActionButton("Settings", icon: .slidersHorizontal, help: "\(bot.name)'s settings", variant: .ghost) { store.openBotSettings(bot) }
+        } else if let group = store.selectedGroup {
+            ActionButton("Settings", icon: .slidersHorizontal, help: "The group chat's settings", variant: .ghost) { store.openGroupSettings(group) }
+        } else if let project = store.gitProject, let control = project.gitControl {
             GitButton(project: project, control: control)
         } else if let project = store.gitProject, store.canInitializeGit(of: project) {
             InitializeGitButton(project: project)
@@ -123,8 +137,57 @@ struct ThreadPane: View {
             .padding(.trailing, -light)
     }
 
-    /// The project, then the thread's name, or the agent's when one is shown in its place.
-    private var title: some View {
+    /// The project, then the thread's name, or the agent's when one is shown in its place. A bot
+    /// has its face, its name, and what it is for on its server.
+    @ViewBuilder private var title: some View {
+        if let bot = store.selectedBot, store.shownAgent == nil {
+            botTitle(bot)
+        } else if let group = store.selectedGroup {
+            groupTitle(group)
+        } else {
+            threadTitle
+        }
+    }
+
+    private func botTitle(_ bot: BotInfo) -> some View {
+        HStack(spacing: 10) {
+            BotFace(bot: bot, size: .xxl, moving: true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(bot.name)
+                    .font(.ui(.sm, weight: .semibold))
+                    .foregroundStyle(Color.themeForeground)
+                Text(bot.subtitle(server: store.server(bot.serverID)?.shortName))
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
+        .lineLimit(1)
+        .allowsHitTesting(false)
+        .overlay {
+            RightClickMenu { store.titleActions(rename: { renaming = $0 }, delete: { deleting = $0 }) }
+        }
+    }
+
+    private func groupTitle(_ group: GroupInfo) -> some View {
+        HStack(spacing: 10) {
+            GroupFaces(faces: group.faces, size: .xxl)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(group.title)
+                    .font(.ui(.sm, weight: .semibold))
+                    .foregroundStyle(Color.themeForeground)
+                Text(group.subtitle)
+                    .font(.ui(.xs))
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
+        .lineLimit(1)
+        .allowsHitTesting(false)
+        .overlay {
+            RightClickMenu { store.titleActions(rename: { renaming = $0 }, delete: { deleting = $0 }) }
+        }
+    }
+
+    private var threadTitle: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let parts = store.composerProjectLine {
                 ProjectLine(project: store.composerProject, parts: parts, size: .xs)

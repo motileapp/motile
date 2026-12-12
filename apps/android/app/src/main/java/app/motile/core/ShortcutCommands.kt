@@ -24,7 +24,7 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
 
 /** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */
 val AppStore.jumpThreads: List<ThreadInfo>
-    get() = if (isSearchingThreads) searchResults.mapNotNull { it.threadInfo } else activeThreads
+    get() = if (isSearchingThreads) searchResults.mapNotNull { it.chat } else listedActive
 
 /** The keys that open the thread at `index` among `jumpThreads`, drawn on its row while they are held. */
 fun AppStore.jumpHint(index: Int): String? {

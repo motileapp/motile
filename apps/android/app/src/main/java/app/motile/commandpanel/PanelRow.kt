@@ -39,6 +39,8 @@ import app.motile.ui.ProjectImageIcon
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.pulsing
+import app.motile.ui.BotFace
+import app.motile.ui.GroupFaces
 
 internal object PanelRow {
     val height = scaled(52f).dp
@@ -168,5 +170,7 @@ private fun RowIcon(item: PanelItem) {
         }
         is PanelIcon.Project -> ProjectIcon(icon.project, size = PanelRow.iconSize)
         is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = PanelRow.iconSize)
+        is PanelIcon.Bot -> BotFace(icon.bot, PanelRow.iconSize)
+        is PanelIcon.Group -> GroupFaces(icon.group.faces, PanelRow.iconSize)
     }
 }

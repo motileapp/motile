@@ -27,6 +27,10 @@ final class Lifecycle {
             #endif
         }
         monitor.start(queue: DispatchQueue(label: "app.motile.network"))
+        sendClock()
+        NotificationCenter.default.addObserver(forName: NSLocale.currentLocaleDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.sendClock()
+        }
         NotificationCenter.default.addObserver(forName: Platform.becameActive, object: nil, queue: .main) { [weak self] _ in
             self?.cameBack()
         }
@@ -44,6 +48,12 @@ final class Lifecycle {
     private func cameBack() {
         store?.core.send("foreground")
         store?.updater.checkIfDue()
+    }
+
+    /// Tells the core whether the device shows a 12-hour clock, for the times it writes.
+    private func sendClock() {
+        let format = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .current) ?? ""
+        store?.core.send("set_clock", ["hour12": format.contains("a")])
     }
 
     private func pathChanged(to name: String) {

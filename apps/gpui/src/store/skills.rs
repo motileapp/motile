@@ -38,6 +38,9 @@ pub struct SkillRow {
     /// The link to the thread it is, which picking it writes in place of the word typed.
     #[serde(default)]
     pub link: Option<String>,
+    /// The bot a group chat's member row @mentions.
+    #[serde(skip)]
+    pub member: Option<String>,
 }
 
 /// A skill a text names by its `$name`, the side chat command it starts with, a thread it links
@@ -54,6 +57,8 @@ pub struct SkillSpan {
     pub thread: Option<ChipThread>,
     #[serde(default)]
     pub quote: Option<ChipQuote>,
+    #[serde(default)]
+    pub member: Option<motile_core::render::rows::ChipMember>,
 }
 
 #[derive(Deserialize, Default)]
@@ -79,6 +84,8 @@ pub enum PickKind {
     Command,
     /// A thread, by the link that names it.
     Thread(String),
+    /// A group chat's member, written as `@name`, by its bot's id.
+    Mention(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -171,6 +178,9 @@ impl Store {
             self.skills.dismissed = None;
             return self.close_skill_menu(cx);
         }
+        if *scope == ComposerScope::Main && self.selected_group().is_some() {
+            return self.show_mention_menu(before_cursor, cx);
+        }
         let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
             return self.close_skill_menu(cx);
         };
@@ -237,6 +247,33 @@ impl Store {
         }));
     }
 
+    /// The open group chat's members whose names start with the word typed after an `@`.
+    fn show_mention_menu(&mut self, before_cursor: &str, cx: &mut Context<Self>) {
+        let menu = self.selected_group().and_then(|group| {
+            let rows = group
+                .faces
+                .iter()
+                .map(|face| {
+                    let about = self.bot(&face.bot_id).map(|bot| bot.bot.description.clone()).unwrap_or_default();
+                    (face.bot_id.clone(), face.name.clone(), about)
+                })
+                .collect();
+            mention_menu(before_cursor, rows)
+        });
+        if menu.as_ref().map(|menu| &menu.typed) != self.skills.dismissed.as_ref() {
+            self.skills.dismissed = None;
+        }
+        let shown =
+            self.skills.menu.as_ref().map(|menu| menu.rows.iter().map(|row| row.name.clone()).collect::<Vec<_>>());
+        self.close_skill_menu(cx);
+        let Some(menu) = menu.filter(|_| self.skills.dismissed.is_none()) else { return };
+        if Some(menu.rows.iter().map(|row| row.name.clone()).collect()) != shown {
+            self.skills.highlight = 0;
+        }
+        self.skills.menu = Some(menu);
+        cx.notify();
+    }
+
     pub fn close_skill_menu(&mut self, cx: &mut Context<Self>) {
         self.skills.asked += 1;
         self.skills.asking = false;
@@ -277,6 +314,7 @@ impl Store {
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
         let kind = match (&row.link, row.source.as_str()) {
+            _ if let Some(bot_id) = &row.member => PickKind::Mention(bot_id.clone()),
             (Some(link), _) => PickKind::Thread(link.clone()),
             (None, "Motile") => PickKind::Command,
             (None, _) => PickKind::Skill,
@@ -362,6 +400,33 @@ pub fn utf16_range(text: &str, start: usize, len: usize) -> Option<Range<usize>>
 
 /// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which what is picked from the
 /// menu replaces: what is typed now, which the menu may not have caught up with.
+/// The members, by name and what each is for, whose names start with the word typed after an `@`
+/// that starts a word and ends `before_cursor`.
+fn mention_menu(before_cursor: &str, members: Vec<(String, String, String)>) -> Option<SkillMenu> {
+    let at = before_cursor.rfind('@')?;
+    let typed = &before_cursor[at..];
+    let starts_word = before_cursor[..at].chars().next_back().is_none_or(char::is_whitespace);
+    if typed.contains(char::is_whitespace) || !starts_word {
+        return None;
+    }
+    let word = typed[1..].to_lowercase();
+    let rows: Vec<SkillRow> = members
+        .into_iter()
+        .filter(|(_, name, _)| name.to_lowercase().starts_with(&word))
+        .map(|(bot_id, name, description)| SkillRow {
+            label: name.clone(),
+            name,
+            description,
+            source: String::new(),
+            source_symbol: String::new(),
+            symbol: "bot".into(),
+            link: None,
+            member: Some(bot_id),
+        })
+        .collect();
+    (!rows.is_empty()).then(|| SkillMenu { typed: typed.to_string(), rows })
+}
+
 pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
     let before = text.get(..cursor)?;
     let start = before
@@ -375,7 +440,20 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 mod tests {
     use motile_core::render::rows::SkillChip;
 
-    use super::{chips_in, may_have_chips, skill_word, utf16_range};
+    use super::{chips_in, may_have_chips, mention_menu, skill_word, utf16_range};
+
+    #[test]
+    fn an_at_starting_a_word_lists_the_members_whose_names_start_with_it() {
+        let member = |id: &str, name: &str, about: &str| (id.to_string(), name.to_string(), about.to_string());
+        let members = || vec![member("b1", "Scout", ""), member("b2", "Ledger", "Books")];
+        let names = |menu: Option<super::SkillMenu>| {
+            menu.map(|menu| menu.rows.into_iter().map(|row| row.name).collect::<Vec<_>>()).unwrap_or_default()
+        };
+        assert_eq!(names(mention_menu("ask @", members())), ["Scout", "Ledger"]);
+        assert_eq!(names(mention_menu("ask @le", members())), ["Ledger"]);
+        assert_eq!(names(mention_menu("mail me@le", members())), Vec::<String>::new());
+        assert_eq!(names(mention_menu("@le and", members())), Vec::<String>::new());
+    }
 
     #[test]
     fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_link_to_a_thread_or_a_reply() {
@@ -408,6 +486,7 @@ mod tests {
             thread: None,
             file: None,
             quote: None,
+            member: None,
         };
         assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
         assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");

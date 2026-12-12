@@ -27,7 +27,7 @@ pub fn drawing(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> 
     let element = div().id(cx.id(&node.id, "node"));
     let id = node.id.as_str();
     match &node.kind {
-        UiKind::Chart { canvas } => {
+        UiKind::Chart { canvas } | UiKind::Diagram { canvas } | UiKind::Heatmap { canvas } => {
             let c = colors(app);
             match scene(id, canvas, cx.width, cx.text_size, cx, window, app) {
                 Some(prepared) => element.w_full().child(

@@ -89,6 +89,21 @@ final class RowLayout: NSObject, NSLayoutManagerDelegate {
     ) -> Bool {
         guard let storage = layoutManager.textStorage, glyphRange.length > 0 else { return false }
         let characters = layoutManager.characterRange(forGlyphRange: glyphRange, actualGlyphRange: nil)
+        if storage.attribute(.motileBlank, at: characters.location, effectiveRange: nil) != nil {
+            rect.pointee.size.height = 0
+            used.pointee.size.height = 0
+            return true
+        }
+        if storage.attribute(.motileChatLine, at: characters.location, effectiveRange: nil) != nil {
+            // iOS counts the line spacing in the used rect, the Mac only in the rect.
+            let lineTop = used.pointee.minY - rect.pointee.minY
+            let spacing = max(0, used.pointee.height - ChatText.textKitLineHeight)
+            let after = rect.pointee.height - lineTop - used.pointee.height
+            used.pointee.size.height = ChatText.lineHeight + spacing
+            rect.pointee.size.height = lineTop + used.pointee.height + after
+            baselineOffset.pointee = lineTop + ChatText.ascent
+            return true
+        }
         guard let height = LineRoom.fixedHeight(in: storage, at: characters.location),
             let font = storage.attribute(.font, at: characters.location, effectiveRange: nil) as? PlatformFont
         else { return false }
@@ -200,7 +215,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let thread = storage.attribute(.motileThread, at: range.location, effectiveRange: nil) as? String
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
             let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
-            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : .skill)
+            let member = storage.attribute(.motileMember, at: range.location, effectiveRange: nil) as? String
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : member != nil ? .member : .skill)
             let lit = self.litChip == range
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
@@ -218,7 +234,8 @@ final class DecoratingLayoutManager: NSLayoutManager {
                     let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
                     let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font)
                     SkillChip.drawBox(
-                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, lit: lit, cutBefore: cutBefore, cutAfter: cutAfter
+                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, member: member, lit: lit, cutBefore: cutBefore,
+                        cutAfter: cutAfter
                     )
                 }
             }
@@ -309,7 +326,7 @@ extension NSAttributedString {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMember].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }
@@ -443,7 +460,50 @@ final class TextSystem {
         if let box = storage.attribute(.motileCode, at: storage.length - 1, effectiveRange: &range) as? CodeBox {
             height = max(height, box.frame(of: layout.glyphRange(forCharacterRange: range, actualCharacterRange: nil), in: layout).maxY)
         }
-        return ceil(height)
+        // A chat bubble's lines sit on the screen's pixels, and so does its text's end.
+        guard storage.attribute(.motileChatLine, at: 0, effectiveRange: nil) != nil else { return ceil(height) }
+        return ChatText.onPixels(height - 0.001, .up)
+    }
+
+    /// How wide its widest line is when it wraps at `width`, without the spaces a wrapped line ends
+    /// in: to its last letter's advance, which the line needs to fit, and to its last letter's ink,
+    /// with as much room after it as its first letters' ink leaves before them.
+    func usedWidths(forWidth width: CGFloat) -> (ink: CGFloat, advance: CGFloat) {
+        guard height(forWidth: width) > 0 else { return (0, 0) }
+        let string = storage.string as NSString
+        var ink: CGFloat = 0
+        var advance: CGFloat = 0
+        var before = CGFloat.greatestFiniteMagnitude
+        layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, glyphs, _ in
+            var line = self.layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            while line.length > 0, Self.blank(string.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
+            guard line.length > 0 else { return }
+            let words = self.layout.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
+            let right = self.layout.boundingRect(forGlyphRange: words, in: self.container).maxX - self.container.lineFragmentPadding
+            advance = max(advance, right)
+            ink = max(ink, self.ink(ofGlyph: NSMaxRange(words) - 1, in: rect)?.upperBound ?? right)
+            before = min(before, max(0, self.ink(ofGlyph: words.location, in: rect)?.lowerBound ?? 0))
+        }
+        let fitted = ChatText.onPixels(advance - 0.001, .up)
+        return (min(ChatText.onPixels(ink + before), fitted), fitted)
+    }
+
+    /// Where a letter's ink lies on its line, unless it is a chip's or inline code's, whose box
+    /// reaches further.
+    private func ink(ofGlyph glyph: Int, in line: CGRect) -> ClosedRange<CGFloat>? {
+        let index = layout.characterIndexForGlyph(at: glyph)
+        let attributes = storage.attributes(at: index, effectiveRange: nil)
+        guard attributes[.motileSkill] == nil, attributes[.motileMember] == nil, attributes[.backgroundColor] == nil,
+            let font = attributes[.font] as? PlatformFont
+        else { return nil }
+        var shape = layout.cgGlyph(at: glyph)
+        let bounds = CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, &shape, nil, 1)
+        let origin = line.minX + layout.location(forGlyphAt: glyph).x - container.lineFragmentPadding
+        return (origin + bounds.minX)...(origin + bounds.maxX)
+    }
+
+    private static func blank(_ unit: unichar) -> Bool {
+        unit == 0x20 || unit == 0x09 || unit == 0x0A || unit == 0x2028 || unit == 0x00A0
     }
 
     /// Where each code block's box is, `origin` from the view's corner, with its language and
@@ -534,6 +594,14 @@ enum TextMeasure {
         defer { lock.unlock() }
         system.storage.setAttributedString(text)
         return system.height(forWidth: width)
+    }
+
+    static func widths(of text: NSAttributedString, wrappingAt width: CGFloat) -> (ink: CGFloat, advance: CGFloat) {
+        guard text.length > 0 else { return (0, 0) }
+        lock.lock()
+        defer { lock.unlock() }
+        system.storage.setAttributedString(text)
+        return system.usedWidths(forWidth: width)
     }
 
     static func lineTops(of text: NSAttributedString, count: Int, width: CGFloat) -> [CGFloat] {

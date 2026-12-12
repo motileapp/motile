@@ -85,18 +85,36 @@ private extension WorkState {
 
 /// The link that opens a thread: `motile://thread/<server>/<thread>` as a message writes it,
 /// `motile://thread/<thread>` for a thread of the message's own server, or
-/// `motile://thread?server=…&thread=…` as the widgets and the notifications open it.
+/// `motile://thread?server=…&thread=…` as the widgets and the notifications open it. A bot's,
+/// `motile://bot/<server>/<bot>`, names the bot rather than its chat, and a group chat's,
+/// `motile://group/<server>/<group>`, the group.
 public struct ThreadLink: Equatable, Sendable {
     /// Empty when the link doesn't name it.
     public let serverId: String
     public let threadId: String
+    /// The bot whose chat it opens, for a link to a bot.
+    public let botId: String
+    /// The group whose chat it opens, for a link to a group chat.
+    public let groupId: String
 
-    public init(serverId: String, threadId: String) {
+    public init(serverId: String, threadId: String, botId: String = "", groupId: String = "") {
         self.serverId = serverId
         self.threadId = threadId
+        self.botId = botId
+        self.groupId = groupId
     }
 
     public init?(url: URL) {
+        if url.scheme == "motile", url.host == "bot" || url.host == "group" {
+            let path = url.path.split(separator: "/").map(String.init)
+            guard path.count == 2 else { return nil }
+            guard url.host == "group" else {
+                self.init(serverId: path[0], threadId: "", botId: path[1])
+                return
+            }
+            self.init(serverId: path[0], threadId: "", groupId: path[1])
+            return
+        }
         guard url.scheme == "motile", url.host == "thread" else { return nil }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if let server = query.first(where: { $0.name == "server" })?.value, let thread = query.first(where: { $0.name == "thread" })?.value {

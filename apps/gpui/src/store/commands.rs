@@ -144,6 +144,9 @@ impl Store {
             }
             return true;
         }
+        if self.chat_open() && thread_only(command) {
+            return false;
+        }
         match command {
             "dictation.toggle" => return self.toggle_dictation(false, cx),
             "dictation.send" => return self.toggle_dictation(true, cx),
@@ -154,7 +157,7 @@ impl Store {
                 if self.panel.is_some() {
                     return false;
                 }
-                if self.settings.section.is_some() || self.shows_usage {
+                if self.route_shown() {
                     self.close_route();
                 }
                 self.prefs.set("sidebar.hidden", false);
@@ -417,12 +420,12 @@ impl Store {
     /// Whether the composer's controls are out of sight, behind a route or the maximized panel,
     /// so that their keys don't press them.
     pub fn composer_away(&self) -> bool {
-        self.settings.section.is_some() || self.shows_usage || self.panel_maximized()
+        self.route_shown() || self.panel_maximized()
     }
 
     /// Whether finding in the thread can open: a thread shows, with nothing over it.
     pub fn finds(&self) -> bool {
-        self.selected_thread().is_some() && self.panel.is_none() && self.settings.section.is_none() && !self.shows_usage
+        self.selected_thread().is_some() && self.panel.is_none() && !self.route_shown()
     }
 
     /// What Esc does when the focused view claims nothing: leaves the screen's full screen or a
@@ -435,10 +438,12 @@ impl Store {
         }
         if self.screens.full_screen.is_some() {
             self.screens.full_screen = None;
-        } else if self.settings.section.is_some() || self.shows_usage {
+        } else if self.route_shown() {
             self.close_route();
         } else if self.find.active {
             self.close_find(cx);
+        } else if self.shown_page().is_some() {
+            self.close_page();
         } else if self.panel_maximized() {
             self.toggle_panel_maximized();
         } else if self.right_panel.is_open && self.panel_tabs().is_blank() {
@@ -449,11 +454,39 @@ impl Store {
         true
     }
 
-    /// Leaves the settings or the usage for the threads.
+    /// Whether the settings, the usage or the New Bot page show in place of the thread.
+    pub fn route_shown(&self) -> bool {
+        self.settings.section.is_some() || self.shows_usage || self.bots.new_bot.is_some()
+    }
+
+    /// Leaves the settings, the usage or the New Bot page for the threads.
     pub fn close_route(&mut self) {
         self.close_settings();
         self.shows_usage = false;
+        self.bots.new_bot = None;
     }
+}
+
+/// Whether the command acts on what only a thread has: its folder, its branch, its pull requests,
+/// its side chats and its integrations' tabs, which a bot's or a group's chat has none of.
+fn thread_only(command: &str) -> bool {
+    matches!(
+        command,
+        "chat.newLocal"
+            | "composer.branch"
+            | "composer.server"
+            | "composer.cycleServer"
+            | "composer.sendSideChat"
+            | "rightPanel.diff"
+            | "rightPanel.files"
+            | "rightPanel.agents"
+            | "rightPanel.sideChat"
+            | "rightPanel.pullRequest"
+            | "rightPanel.pullRequests"
+            | "rightPanel.actions"
+            | "rightPanel.linear"
+            | "rightPanel.ricrac"
+    )
 }
 
 enum UsageChange {

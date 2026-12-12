@@ -28,7 +28,8 @@ use motile_protocol::wire::{
     ItemKind, Media, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL,
     PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate,
     Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread, ThreadChange,
-    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, keep_newer,
+    ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project,
+    keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -43,7 +44,7 @@ use crate::agents::environment::Environment;
 use crate::agents::{
     self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, skills,
 };
-use crate::computer_use::ComputerUse;
+use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
 use crate::generate::{self, Writer};
 use crate::handoff::{self, Range};
@@ -64,11 +65,15 @@ use crate::{
     title, ui,
 };
 
+mod bots;
 mod children;
 mod dialogs;
+mod groups;
 mod linked;
 mod list;
 mod moves;
+mod pages;
+mod routines;
 mod side_chats;
 mod threads;
 mod updates;
@@ -195,6 +200,14 @@ pub struct Hub {
     no_project_folder: PathBuf,
     /// Which files outside a thread's folder the clients may read.
     readable: Readable,
+    /// Where the bots' home folders are, each named after its bot.
+    bots_folder: PathBuf,
+    /// The bots, by id. Locked after a thread's when both are needed, and never held over a wait.
+    bots: std::sync::Mutex<HashMap<String, bots::BotState>>,
+    /// The time the bots' routines run by.
+    clock: crate::routines::Clock,
+    /// The group chats, by id. Locked before the bots when both are, and never held over a wait.
+    groups: std::sync::Mutex<HashMap<String, groups::GroupState>>,
     /// The folders' lists of their files the replies' files are searched for in.
     listings: reply_files::Listings,
     /// The worktrees of the threads that work in one of their own, by thread.
@@ -222,6 +235,8 @@ pub struct Hub {
     update: std::sync::Mutex<Option<ServerUpdate>>,
     backup: std::sync::Mutex<Option<BackupState>>,
     computer_use: Arc<ComputerUse>,
+    /// The bots' screens: each its own, or the server's lent to one at a time.
+    bot_screens: Arc<BotScreens>,
     screen: Arc<Screen>,
     terminals: Terminals,
     /// What the models cost at the API's prices, as last fetched.
@@ -313,6 +328,10 @@ struct Slot {
     started_by: Option<String>,
     /// The server that thread is on, when it is another one.
     started_on: Option<String>,
+    /// The bot whose chat this is, which is never listed as a thread.
+    bot: Option<String>,
+    /// The group chat whose chat this is, which is never listed as a thread either.
+    group: Option<String>,
     /// The thread as the clients were last told, for a list that doesn't wait while it works.
     announced: Arc<std::sync::Mutex<Thread>>,
 }
@@ -322,8 +341,15 @@ impl Slot {
         let parent = live.stored.thread.parent.clone();
         let started_by = live.stored.started_by.clone();
         let started_on = live.stored.started_on.clone();
+        let bot = live.stored.bot_id.clone();
+        let group = live.stored.group_id.clone();
         let announced = Arc::new(std::sync::Mutex::new(live.stored.thread.clone()));
-        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, announced }
+        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, bot, group, announced }
+    }
+
+    /// The chat of a bot or of a group chat, which is never listed or used as a thread.
+    fn is_chat(&self) -> bool {
+        self.bot.is_some() || self.group.is_some()
     }
 
     /// The thread whose agent hears of this one: its parent, or the thread of another server whose
@@ -450,6 +476,12 @@ struct Live {
     move_after_turn: Option<String>,
     /// What the turn that runs has done, kept once it ends.
     tally: Option<Tally>,
+    /// The hidden turn that has a bot save its memory before a new session.
+    quiet: Option<bots::Quiet>,
+    /// The run of a bot's routine that the turn is.
+    routine: Option<routines::RoutineTurn>,
+    /// The members of a group chat that answer, one after another.
+    members: Option<groups::Speaking>,
 }
 
 struct StartedTurn {
@@ -536,8 +568,13 @@ impl Hub {
         let data_folder = no_project_folder.parent().unwrap_or(&no_project_folder);
         let projects_folder = data_folder.join("projects");
         let _ = std::fs::create_dir_all(&projects_folder);
-        let readable = Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder]);
+        let bots_folder = data_folder.join("bots");
+        let _ = std::fs::create_dir_all(&bots_folder);
+        let readable =
+            Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder, &bots_folder]);
         let threads = store.load_threads()?;
+        let bot_states = bots::load(&store, &threads, cfg!(target_os = "linux"))?;
+        let group_chats = groups::load(&store, &threads)?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
         let mut queued = store.load_queued()?;
         let kept_accounts = store.setting(AGENT_ACCOUNTS).and_then(|kept| serde_json::from_str(&kept).ok());
@@ -598,7 +635,7 @@ impl Hub {
             &environment.variables,
             store.setting(COMPUTER_USE).is_some_and(|value| value == "true"),
         );
-        Ok(Arc::new(Self {
+        let hub = Arc::new(Self {
             children_changed,
             children_told,
             children_changes: std::sync::Mutex::new(Some(children_changes)),
@@ -651,6 +688,7 @@ impl Hub {
             update: std::sync::Mutex::default(),
             backup: std::sync::Mutex::default(),
             screen: Screen::new(computer_use.clone()),
+            bot_screens: BotScreens::new(computer_use.clone()),
             terminals: Terminals::default(),
             computer_use,
             prices: std::sync::Mutex::new(
@@ -675,6 +713,9 @@ impl Hub {
             worktrees_folder,
             no_project_folder,
             readable,
+            bots_folder,
+            bots: std::sync::Mutex::new(bot_states.into_iter().map(|state| (state.record.id.clone(), state)).collect()),
+            clock: crate::routines::Clock::default(),
             listings: reply_files::Listings::default(),
             list_updates,
             list_changes: std::sync::Mutex::new(list::ListChanges::new()),
@@ -682,7 +723,10 @@ impl Hub {
             mcp_port: std::sync::OnceLock::new(),
             gateway: std::sync::OnceLock::new(),
             sign_ins: Arc::default(),
-        }))
+            groups: std::sync::Mutex::default(),
+        });
+        hub.restore_groups(group_chats);
+        Ok(hub)
     }
 
     /// Serves the tools the agents read threads and start agents with. Agents started before it
@@ -710,17 +754,29 @@ impl Hub {
             }
             None => vec![],
         };
+        let bot = self.brief_of(live);
+        let path = if bot.is_some() { mcp::BOTS_PATH } else { mcp::THREADS_PATH };
+        let acting = live.stored.bot_id.clone().or_else(|| live.speaking().map(str::to_string));
+        let computer_use = match (self.computer_use.access(), acting.as_deref()) {
+            (Some(driver), Some(bot_id)) => {
+                Some(self.bot_driver_access(bot_id, driver, format!("http://127.0.0.1:{port}{}", mcp::BOT_DRIVER_PATH)))
+            }
+            (driver, _) => driver,
+        };
         Some(McpAccess {
-            url: format!("http://127.0.0.1:{port}/mcp"),
+            url: format!("http://127.0.0.1:{port}{path}"),
             token: self.thread_token(live),
             mcp_servers,
-            computer_use: self.computer_use.access(),
+            computer_use,
+            bot,
         })
     }
 
-    /// What the thread's agent reads threads and reaches the gateway with.
+    /// What the thread's agent reads threads and reaches the gateway with: a bot's agent, its tools.
     fn thread_token(&self, live: &mut Live) -> String {
-        live.mcp_token.get_or_insert_with(|| self.mcp_tokens.mint(&live.stored.thread.id)).clone()
+        let (id, bot) = (&live.stored.thread.id, live.stored.is_chat());
+        let tokens = &self.mcp_tokens;
+        live.mcp_token.get_or_insert_with(|| if bot { tokens.mint_bot(id) } else { tokens.mint(id) }).clone()
     }
 
     /// Gives every running Claude Code the MCP servers it is to have now.
@@ -1440,6 +1496,7 @@ impl Hub {
     /// Runs the computer use driver while it is on, and tells every client how it stands.
     pub fn keep_computer_use_running(self: &Arc<Self>) {
         self.computer_use.keep_running();
+        self.keep_bot_screens();
         let mut changes = self.computer_use.changes();
         let mut full_disk_access = self.computer_use.full_disk_access_changes();
         let hub = Arc::downgrade(self);
@@ -2018,6 +2075,10 @@ impl Hub {
             let thread = &live.stored.thread;
             activity::keep_used(&self.store, sender, uses, &thread.id, &thread.project_id);
         }
+        if live.stored.group_id.is_some() {
+            self.send_to_group(live, message)?;
+            return Ok(thread_id);
+        }
         if live.preparing.is_some() {
             live.queued.push(message);
             live.save_queued(&self.store)?;
@@ -2030,7 +2091,7 @@ impl Hub {
             live.note_skills(&message.skills);
             if !idle || !live.write_prompt(&prompt(&message), &message.id) {
                 live.queued.push(message);
-                if now && !idle && live.steer(&self.store, live.queued.len() - 1)? {
+                if now && !idle && live.quiet.is_none() && live.steer(&self.store, live.queued.len() - 1)? {
                     return Ok(thread_id);
                 }
                 live.save_queued(&self.store)?;
@@ -2275,6 +2336,8 @@ impl Hub {
             reports: false,
             started_by: None,
             started_on: None,
+            bot_id: None,
+            group_id: None,
         })
     }
 
@@ -2576,6 +2639,7 @@ impl Hub {
         }
         live.stored.thread.needs_approval = asks;
         live.stored.thread.asking = live.activity.approvals.first().map(Approval::ask);
+        self.note_routine_waiting(live);
         self.store.save_thread(&live.stored)?;
         live.send_activity();
         self.announce(&live.stored.thread);
@@ -2658,6 +2722,13 @@ impl Hub {
     }
 
     pub async fn update(&self, thread_id: &str, change: ThreadChange, by: Actor) -> anyhow::Result<()> {
+        if self.slot(thread_id).is_some_and(|slot| slot.group.is_some()) {
+            bail!("Each member of a group chat answers as itself; change the group chat with update_group.");
+        }
+        let only_threads = change.title.is_some() || change.archived.is_some() || change.snoozed_until.is_some();
+        if only_threads {
+            self.refuse_bot_chat(thread_id)?;
+        }
         let archives = change.archived.is_some();
         let (was_archived, archived) = self.update_one(thread_id, change, by).await?;
         if archives && was_archived != archived {
@@ -2706,6 +2777,7 @@ impl Hub {
         project_id: Option<String>,
         size: (u16, u16),
     ) -> anyhow::Result<Arc<TerminalSession>> {
+        self.refuse_bot_chat(thread_id)?;
         let folder = self.terminal_folder(thread_id, project_id).await?;
         if !folder.is_dir() {
             bail!("The thread's folder isn't there yet. It is made when its agent starts.");
@@ -2893,6 +2965,7 @@ impl Hub {
 
     /// Deletes the thread and the threads its agent started, theirs first.
     pub async fn delete(&self, thread_id: &str) -> anyhow::Result<()> {
+        self.refuse_bot_chat(thread_id)?;
         let children = self.descendants(thread_id);
         for child in children {
             self.delete_one(&child).await?;
@@ -2935,7 +3008,9 @@ impl Hub {
                 self.media.remove(&media_id);
             }
         }
-        self.send_list(Message::ThreadDeleted { thread_id: thread_id.to_string() });
+        if !live.stored.is_chat() {
+            self.send_list(Message::ThreadDeleted { thread_id: thread_id.to_string() });
+        }
         Ok(())
     }
 
@@ -3933,6 +4008,9 @@ impl Hub {
     /// Where the thread works: in its worktree, in its own folder in "No project", or in the
     /// project's folder.
     async fn git_folder(&self, project_id: &str, thread_id: Option<&str>) -> anyhow::Result<String> {
+        if let Some(bot_id) = motile_protocol::wire::bot_of_project(project_id) {
+            return Ok(self.bot_home(bot_id).to_string_lossy().into_owned());
+        }
         let worktree = thread_id.and_then(|thread_id| self.lock_worktrees().get(thread_id).map(|own| own.path.clone()));
         if let Some(path) = worktree {
             return Ok(path);
@@ -4772,8 +4850,10 @@ impl Hub {
     }
 
     /// Ends a turn that has no agent's process: with what went wrong, or because the user
-    /// stopped it. The messages that waited stay until they are sent.
-    fn end_without_agent(&self, live: &mut Live, error: Option<String>) -> anyhow::Result<()> {
+    /// stopped it. The messages that waited stay until they are sent, but for a group chat's
+    /// member that failed, after which the next member answers.
+    fn end_without_agent(self: &Arc<Self>, live: &mut Live, error: Option<String>) -> anyhow::Result<()> {
+        let member_failed = error.is_some() && live.speaking().is_some();
         match error {
             Some(message) => {
                 live.append(&self.store, ItemKind::Error { message, sign_in: None })?;
@@ -4789,16 +4869,23 @@ impl Hub {
         thread.updated_at = now();
         thread.turn_ended_at = Some(now());
         finish(thread, worked);
+        self.settle_bot_turn(live);
         live.activity = Activity::default();
         live.server_asks.clear();
         live.open.clear();
-        for queued in &mut live.queued {
-            queued.held = true;
+        if !member_failed {
+            self.stop_answering(live);
+            for queued in &mut live.queued {
+                queued.held = true;
+            }
         }
         live.save_queued(&self.store)?;
         self.store.save_thread(&live.stored)?;
         live.send_activity();
         self.announce(&live.stored.thread);
+        if member_failed {
+            self.go_on_in_group(live);
+        }
         Ok(())
     }
 
@@ -4823,6 +4910,12 @@ impl Hub {
         let slot = self.slot(&thread.id);
         if let Some(slot) = &slot {
             *slot.announced() = thread.clone();
+        }
+        if let Some(bot_id) = slot.as_ref().and_then(|slot| slot.bot.as_deref()) {
+            return self.announce_bot(bot_id, thread);
+        }
+        if let Some(group_id) = slot.as_ref().and_then(|slot| slot.group.as_deref()) {
+            return self.announce_group(group_id, thread);
         }
         self.send_list(Message::ThreadUpsert { thread: thread.clone() });
         if thread.started_from().is_some() || slot.is_some_and(|slot| slot.started_on.is_some()) {
@@ -4877,6 +4970,7 @@ impl Hub {
             live.let_go();
         }
         let mcp = self.mcp_access(live);
+        let bot = self.brief_of(live);
         let token = self.thread_token(live);
         let thread = &live.stored.thread;
         let continuation = self.continuation(thread);
@@ -4945,6 +5039,7 @@ impl Hub {
             fork: fork_from.is_some(),
             handoff: handoff.as_ref(),
             mcp: mcp.as_ref(),
+            bot: bot.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
         };
         let (spent_before, started) = match (agent, turn.session_id) {
@@ -5055,10 +5150,11 @@ impl Hub {
         if !live.activity.approvals.is_empty() {
             return Ok(());
         }
-        let interrupted = run.interrupted.load(Ordering::Relaxed);
+        let (interrupted, stale) = (run.interrupted.load(Ordering::Relaxed), run.stale);
         // A message the agent was given too late for this turn starts its next one.
         let given = !live.given.is_empty();
-        if !interrupted && (given || live.hand_over(&self.store)?) {
+        // A bot's process that saved its memory goes, so that what waits starts the new session.
+        if !interrupted && !stale && (given || live.hand_over(&self.store)?) {
             return self.resume(live);
         }
         let Some(run) = &mut live.run else { return Ok(()) };
@@ -5082,6 +5178,8 @@ impl Hub {
         thread.monitoring = monitoring;
         thread.updated_at = now();
         finish(thread, worked);
+        self.settle_bot_turn(live);
+        let thread = &live.stored.thread;
         live.activity = Activity { monitoring, agents: thread.agents, ..Activity::default() };
         live.flush(&self.store)?;
         self.store.save_thread(&live.stored)?;
@@ -5614,6 +5712,7 @@ impl Hub {
         if interrupted {
             thread.interruption = None;
         }
+        self.settle_bot_turn(live);
         live.activity = Activity { agents: live.stored.thread.agents, ..Activity::default() };
         live.server_asks.clear();
         live.open.clear();
@@ -5628,7 +5727,8 @@ impl Hub {
         }
         // What the agent was given and didn't take starts the next turn, already in the transcript.
         let given = std::mem::take(&mut live.given);
-        if !interrupted && !given.is_empty() {
+        let group = live.stored.group_id.is_some();
+        if !interrupted && !given.is_empty() && !group {
             live.tally = Some(Tally::new(starter_of(&given[0]), given[0].by.device_key(), now()));
             let prompts: Vec<String> = given.iter().map(prompt).collect();
             if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
@@ -5637,7 +5737,8 @@ impl Hub {
             return;
         }
         // What waits for an agent at its usage limit goes once the thread continues.
-        if let Some(index) = live.queued.iter().position(|queued| !queued.held).filter(|_| !live.limited()) {
+        let waiting = live.queued.iter().position(|queued| !queued.held).filter(|_| !live.limited() && !group);
+        if let Some(index) = waiting {
             let queued = live.queued.remove(index);
             if let Err(error) = self.start_next_turn(live, queued) {
                 tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
@@ -5739,6 +5840,9 @@ impl Hub {
 
     fn after_turn(self: &Arc<Self>, live: &mut Live) {
         self.search_files_soon(live);
+        self.save_memory_if_full(live);
+        self.start_due_routine(live);
+        self.go_on_in_group(live);
         if let Some(to) = live.move_after_turn.take() {
             tokio::spawn(self.clone().move_once_idle(live.stored.thread.id.clone(), to));
         }
@@ -5881,6 +5985,9 @@ impl Live {
             moving: false,
             move_after_turn: None,
             tally: None,
+            quiet: None,
+            routine: None,
+            members: None,
             session_model: None,
             handoff_item: None,
             skills: Vec::new(),
@@ -6056,7 +6163,9 @@ impl Live {
     /// Gives the idle process the first message that waits, unless it still has one to take or
     /// waits for an answer itself. `false` when nothing was given.
     fn hand_over(&mut self, store: &Store) -> anyhow::Result<bool> {
-        if !self.given.is_empty() || !self.activity.approvals.is_empty() || self.limited() {
+        // A group chat's next message waits for every member to answer the one before.
+        let group = self.stored.group_id.is_some();
+        if group || !self.given.is_empty() || !self.activity.approvals.is_empty() || self.limited() {
             return Ok(false);
         }
         let Some(index) = self.queued.iter().position(|queued| !queued.held) else { return Ok(false) };
@@ -6307,6 +6416,13 @@ impl Live {
         if let Err(error) = store.save_turn(&turn) {
             tracing::warn!(thread_id = thread.id, "couldn't keep a turn: {error:#}");
         }
+        if let Err(error) = self.end_quiet_turn(store, outcome) {
+            tracing::error!(thread_id = self.stored.thread.id, "couldn't note a bot's saved memory: {error:#}");
+        }
+        if let Err(error) = self.end_routine_run(store, outcome) {
+            tracing::error!(thread_id = self.stored.thread.id, "couldn't note the end of a routine's run: {error:#}");
+        }
+        self.end_member_turn(outcome);
     }
 
     /// Notes whether the turn waits for the user now.
@@ -6432,7 +6548,7 @@ impl Live {
     fn new_item(&mut self, id: String, kind: ItemKind) -> Item {
         let seq = self.stored.next_seq;
         self.stored.next_seq += 1;
-        let parent = self.parent.clone();
+        let parent = self.parent.clone().or_else(|| self.quiet.as_ref().and_then(bots::Quiet::parent));
         if parent.is_none()
             && matches!(kind, ItemKind::Tool { .. })
             && let Some(tools) = &mut self.tools
@@ -6447,6 +6563,7 @@ impl Live {
             media: Vec::new(),
             files: Vec::new(),
             parent,
+            actor: self.actor(),
             ui: Default::default(),
             kind,
         }
@@ -6773,10 +6890,12 @@ fn account_in(accounts: &[AgentAccount], thread: &Thread) -> AgentAccount {
     found.cloned().unwrap_or_else(|| agent_accounts::default_of(accounts, thread.agent))
 }
 
-/// The agent of the thread's account and the folder it keeps its sessions in.
+/// The agent of the thread's account and the folder it keeps its sessions in, of the bot whose
+/// chat it is or whose turn of a group chat runs.
 fn continuation_of(thread: &Thread, accounts: &[AgentAccount], environment: &Environment) -> Continuation {
     let folder = agent_accounts::sessions_folder(&account_in(accounts, thread), environment);
-    Continuation { agent: thread.agent, folder: folder.to_string_lossy().into_owned() }
+    let member = bot_of_project(&thread.project_id).unwrap_or_default().to_string();
+    Continuation { agent: thread.agent, folder: folder.to_string_lossy().into_owned(), member }
 }
 
 fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::Result<()> {
@@ -7120,7 +7239,7 @@ fn starter_of(message: &Queued) -> TurnStarter {
     match (&message.notice, &message.by) {
         (Some(_), _) => TurnStarter::Notice,
         (None, Actor::User { .. } | Actor::Unknown) => TurnStarter::User,
-        (None, Actor::Agent { .. }) => TurnStarter::Agent,
+        (None, Actor::Agent { .. } | Actor::Bot { .. }) => TurnStarter::Agent,
         (None, Actor::Server { .. }) => TurnStarter::Server,
     }
 }

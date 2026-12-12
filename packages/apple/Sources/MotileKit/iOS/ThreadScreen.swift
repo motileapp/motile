@@ -68,6 +68,9 @@ struct ThreadScreen: View {
     /// The start of a new thread, and the composer or the bar that takes its place.
     private func bottom(agent: AgentInfo?) -> some View {
         ZStack(alignment: .bottom) {
+            if store.selectedChat, store.transcriptIsEmpty, agent == nil {
+                ChatWelcome()
+            }
             if isStart {
                 start
             }
@@ -87,6 +90,13 @@ struct ThreadScreen: View {
                     .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
             } else if let moved = store.openThreadMoved {
                 MovedThreadBar(moved: moved)
+                    .padding(.horizontal, Theme.composerPadding)
+                    .padding(.top, TranscriptView.overlayGap)
+                    .padding(.bottom, Self.composerBottomGap)
+                    .frame(maxWidth: .infinity)
+                    .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
+            } else if let group = store.selectedGroup, group.closed {
+                ClosedGroupBar(group: group)
                     .padding(.horizontal, Theme.composerPadding)
                     .padding(.top, TranscriptView.overlayGap)
                     .padding(.bottom, Self.composerBottomGap)
@@ -167,14 +177,14 @@ struct ThreadScreen: View {
         } label: {
             Image(.panelRight, size: .lg)
         }
-        .accessibilityLabel("Files and changes")
+        .accessibilityLabel(store.selectedGroup != nil ? "Members and media" : store.selectedBot == nil ? "Files and changes" : "Pages, routines and memory")
     }
 
     /// The colour of the first thread, other than the open one, that waits for the user or has a
     /// reply they haven't seen, or else the working colour while one works, or else the
     /// monitoring colour while one monitors.
     private var attention: Color? {
-        let others = store.listedThreads.filter { store.selection != .thread($0.id) }
+        let others = (store.listedActive + store.listedWorking).filter { store.selection != .thread($0.id) }
         if let color = others.lazy.compactMap(\.attentionColor).first { return color }
         if others.contains(where: { $0.working || $0.gitStage != nil }) { return .themeProcess }
         guard others.contains(where: \.monitoring) else { return nil }
@@ -234,8 +244,44 @@ struct ThreadScreen: View {
         return (start, max(start, end))
     }
 
-    /// The project, then the thread's name, or the agent's when one is shown in its place.
-    private var title: some View {
+    /// The project, then the thread's name, or the agent's when one is shown in its place. A bot's
+    /// face beside its name and what it is for.
+    @ViewBuilder private var title: some View {
+        if let bot = store.selectedBot, store.shownAgent == nil {
+            HStack(spacing: 8) {
+                BotFace(bot: bot, size: .xl, moving: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(bot.name)
+                        .font(.ui(.sm, weight: .semibold))
+                        .foregroundStyle(Color.themeForeground)
+                    let subtitle = bot.subtitle(server: store.server(bot.serverID)?.shortName)
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.ui(.xxs))
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
+                }
+            }
+            .lineLimit(1)
+        } else if let group = store.selectedGroup {
+            HStack(spacing: 8) {
+                GroupFaces(faces: group.faces, size: .xl)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(group.title)
+                        .font(.ui(.sm, weight: .semibold))
+                        .foregroundStyle(Color.themeForeground)
+                    Text(group.subtitle)
+                        .font(.ui(.xxs))
+                        .foregroundStyle(Color.themeMutedForeground)
+                }
+            }
+            .lineLimit(1)
+        } else {
+            threadTitle
+        }
+    }
+
+    private var threadTitle: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let parts = store.composerProjectLine {
                 ProjectLine(project: store.composerProject, parts: parts, size: .xxs)

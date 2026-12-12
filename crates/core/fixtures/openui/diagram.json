@@ -1,0 +1,154 @@
+{
+  "id": "",
+  "a11y": {
+    "role": "group"
+  },
+  "component": "Card",
+  "children": [
+    {
+      "id": "children/0",
+      "a11y": {
+        "role": "heading",
+        "level": 3
+      },
+      "component": "Title",
+      "text": {
+        "text": "How a change ships",
+        "runs": [],
+        "links": []
+      },
+      "style": "card_title",
+      "color": "foreground"
+    },
+    {
+      "id": "children/1",
+      "a11y": {
+        "role": "text"
+      },
+      "component": "Caption",
+      "text": {
+        "text": "From a push to production",
+        "runs": [],
+        "links": []
+      },
+      "style": "card_subtitle",
+      "color": "muted-foreground"
+    },
+    {
+      "id": "children/2",
+      "a11y": {
+        "role": "radio_group"
+      },
+      "component": "SegmentedControl",
+      "value": "TB",
+      "options": [
+        {
+          "value": "TB",
+          "label": "TB",
+          "description": null
+        },
+        {
+          "value": "LR",
+          "label": "LR",
+          "description": null
+        }
+      ],
+      "selected": 0,
+      "block": false,
+      "disabled": null
+    },
+    {
+      "id": "children/3",
+      "a11y": {
+        "role": "image",
+        "label": "Diagram of Push, Build, Test, Lint, Deploy, Fix"
+      },
+      "component": "Diagram",
+      "canvas": {
+        "kind": "Diagram",
+        "props": {
+          "nodes": [
+            {
+              "id": "push",
+              "label": "Push",
+              "icon": "git-commit-horizontal",
+              "tone": "info"
+            },
+            {
+              "id": "build",
+              "label": "Build",
+              "detail": "cargo build --release"
+            },
+            {
+              "id": "test",
+              "label": "Test",
+              "detail": "412 tests"
+            },
+            {
+              "id": "lint",
+              "label": "Lint",
+              "icon": "list-checks"
+            },
+            {
+              "id": "deploy",
+              "label": "Deploy",
+              "icon": "rocket",
+              "tone": "success"
+            },
+            {
+              "id": "fix",
+              "label": "Fix",
+              "tone": "danger"
+            }
+          ],
+          "edges": [
+            {
+              "from": "push",
+              "to": "build"
+            },
+            {
+              "from": "build",
+              "to": "test"
+            },
+            {
+              "from": "build",
+              "to": "lint"
+            },
+            {
+              "from": "test",
+              "to": "deploy",
+              "label": "green"
+            },
+            {
+              "from": "lint",
+              "to": "deploy"
+            },
+            {
+              "from": "test",
+              "to": "fix",
+              "label": "red"
+            },
+            {
+              "from": "fix",
+              "to": "push"
+            }
+          ],
+          "direction": "TB"
+        }
+      }
+    }
+  ],
+  "soft": false,
+  "nested": false,
+  "padding": null,
+  "spacing": [
+    0.0,
+    8.0,
+    12.0,
+    12.0
+  ],
+  "radius": {
+    "kind": "lg",
+    "points": 12.0
+  }
+}

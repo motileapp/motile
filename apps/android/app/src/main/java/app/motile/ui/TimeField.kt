@@ -38,7 +38,7 @@ import java.time.format.FormatStyle
 /**
  * A field that shows a time of day with a clock at its end. A press opens the system's time picker on
  * `time`, in the 12 or 24 hours the phone is set to; picking one calls `onPick`. It looks as
- * `DateField` does and fills its width.
+ * `DateField` does and fills its width, or hugs its time unless it `fills`.
  */
 @Composable
 fun TimeField(
@@ -47,6 +47,7 @@ fun TimeField(
     modifier: Modifier = Modifier,
     size: ControlSize = ControlSize.Regular,
     disabled: Boolean = false,
+    fills: Boolean = true,
 ) {
     val palette = LocalPalette.current
     val context = LocalContext.current
@@ -67,7 +68,7 @@ fun TimeField(
     val text = time.format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
     Row(
         modifier
-            .fillMaxWidth()
+            .then(if (fills) Modifier.fillMaxWidth() else Modifier)
             .height(size.height)
             .opacity(Opacity.Disabled, on = !enabled)
             .focusRing(focused, size.radius)
@@ -84,7 +85,7 @@ fun TimeField(
         horizontalArrangement = Arrangement.spacedBy(size.gap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, Modifier.weight(1f), style = fieldStyle(size, monospaced = false, color = palette.foreground), color = palette.foreground, maxLines = 1)
+        Text(text, if (fills) Modifier.weight(1f) else Modifier, style = fieldStyle(size, monospaced = false, color = palette.foreground), color = palette.foreground, maxLines = 1)
         Icon(Symbol.Clock, size.smallSymbol, color = palette.mutedStrongerForeground)
     }
 }

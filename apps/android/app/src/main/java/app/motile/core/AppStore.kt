@@ -130,6 +130,8 @@ sealed interface PanelPage {
     data object Threads : PanelPage
     /** The servers, to add a project on one. */
     data object Servers : PanelPage
+    /** A bot named as typed, on each server it can be made on. */
+    data object NewBot : PanelPage
     /** The ways to add a project on the server. */
     data class Sources(val serverID: String) : PanelPage
     data class NewProject(val serverID: String) : PanelPage
@@ -407,8 +409,58 @@ class AppStore(private val context: Context) {
     var startedThreads by mutableStateOf(mapOf<String, ThreadInfo>())
         private set
 
-    /** A thread by its id, a listed one or one an agent started. */
-    fun anyThread(id: String): ThreadInfo? = threads[id] ?: startedThreads[id]
+    /** Every server's bots, by id. */
+    var bots by mutableStateOf(mapOf<String, BotInfo>())
+        internal set
+    /** The bot of each bot's chat, by the chat's id. */
+    internal var botIDsByChat: Map<String, String> = emptyMap()
+    /** The bots as the sidebar lists them: the awake ones among the active threads, the ones that work among the working ones, and the sleeping ones on a shelf of their own. */
+    var activeBots by mutableStateOf(emptyList<BotInfo>())
+        internal set
+    var workingBots by mutableStateOf(emptyList<BotInfo>())
+        internal set
+    var sleepingBots by mutableStateOf(emptyList<BotInfo>())
+        internal set
+    /** The open bot, kept apart from `bots` so that what shows it changes with it alone. */
+    var selectedBot by mutableStateOf<BotInfo?>(null)
+        private set
+    /** The faces the New Bot sheet offers, once the core has drawn them. */
+    var botFaces by mutableStateOf(mapOf<BotShape, FaceDrawing>())
+    /** The bot being made, in the New Bot sheet. */
+    var newBot by mutableStateOf<NewBot?>(null)
+    /** The bot whose settings are open. */
+    var editingBotID by mutableStateOf<String?>(null)
+    /** The bot the New Routine form makes a routine for. */
+    var newRoutineBotID by mutableStateOf<String?>(null)
+    /** The bot that waits for the user to say it may be deleted. */
+    var deletingBot by mutableStateOf<BotInfo?>(null)
+    /** The bot's page that is open, over its chat. */
+    var openPage by mutableStateOf<OpenPage?>(null)
+    /** Every server's group chats, by id, listed beside the bots. */
+    var groups by mutableStateOf(mapOf<String, GroupInfo>())
+        internal set
+    internal var groupIDsByChat: Map<String, String> = emptyMap()
+    var activeGroups by mutableStateOf(emptyList<GroupInfo>())
+        internal set
+    var workingGroups by mutableStateOf(emptyList<GroupInfo>())
+        internal set
+    var sleepingGroups by mutableStateOf(emptyList<GroupInfo>())
+        internal set
+    /** The open group chat. */
+    var selectedGroup by mutableStateOf<GroupInfo?>(null)
+        private set
+    /** The group chat being made, in the New Group Chat sheet. */
+    var newGroup by mutableStateOf<NewGroup?>(null)
+    /** The group chat whose settings are open. */
+    var editingGroupID by mutableStateOf<String?>(null)
+    /** The group chat that waits for the user to say it may be deleted. */
+    var deletingGroup by mutableStateOf<GroupInfo?>(null)
+    /** The bot a chip that @mentions it shows, in a sheet of its own. */
+    var chipBotID by mutableStateOf<String?>(null)
+
+    /** A thread by its id, a listed one, one an agent started, a bot's chat or a group chat's. */
+    fun anyThread(id: String): ThreadInfo? =
+        threads[id] ?: startedThreads[id] ?: botIDsByChat[id]?.let { bots[it]?.chat } ?: groupIDsByChat[id]?.let { groups[it]?.chat }
 
     /** The agents the thread's agent has started: the open thread's as they come, another's as it showed them last, and the open one's too until they come again. `agents` is read first, as the only one observed, so that a list shown for another thread is drawn again once it opens. */
     fun agentsOf(threadID: String): List<AgentInfo> {
@@ -628,6 +680,9 @@ class AppStore(private val context: Context) {
         SkillChip.threadIcon = ::threadIcon
     }
 
+    /** Tells the core whether the device shows a 12-hour clock, for the times it writes. */
+    fun sendClock() = core.send("set_clock", mapOf("hour12" to !android.text.format.DateFormat.is24HourFormat(context)))
+
     /** The icon of a thread's chip: its project's, or a thread's for one the client doesn't know. */
     private fun threadIcon(id: String): SkillChip.ThreadIcon {
         val thread = anyThread(id) ?: return SkillChip.ThreadIcon(Symbol.MessageSquare)
@@ -759,6 +814,37 @@ class AppStore(private val context: Context) {
             "thread_deleted" -> {
                 val threadID = event.string("thread_id")
                 return { removeThread(threadID) }
+            }
+            "bots" -> {
+                val serverID = event.string("server_id")
+                val bots = event.objects("bots").map(BotInfo::of)
+                return { applyBots(bots, serverID) }
+            }
+            "bot_upsert" -> {
+                val bot = BotInfo.of(event.obj("bot") ?: EmptyJSON)
+                return { upsertBot(bot) }
+            }
+            "bot_deleted" -> {
+                val botID = event.string("bot_id")
+                return { removeBot(botID) }
+            }
+            "groups" -> {
+                val serverID = event.string("server_id")
+                val groups = event.objects("groups").map(GroupInfo::of)
+                return { applyGroups(groups, serverID) }
+            }
+            "group_upsert" -> {
+                val group = GroupInfo.of(event.obj("group") ?: EmptyJSON)
+                return { upsertGroup(group) }
+            }
+            "group_deleted" -> {
+                val groupID = event.string("group_id")
+                return { removeGroup(groupID) }
+            }
+            "page" -> return takePage(event)
+            "page_gone" -> {
+                val (botID, slug, message) = Triple(event.string("bot_id"), event.string("slug"), event.string("message"))
+                return { pageGone(botID, slug, message) }
             }
             "projects" -> {
                 val serverID = event.string("server_id")
@@ -929,6 +1015,7 @@ class AppStore(private val context: Context) {
                 val rowID = event.string("row_id")
                 val ops = event.objects("ops")
                 return {
+                    openPage?.transcript?.takeIf { it.threadID == threadID }?.patchUi(rowID, ops)
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.patchUi(rowID, ops)
                     if (transcript.threadID == threadID) {
                         transcript.patchUi(rowID, ops)
@@ -1132,7 +1219,7 @@ class AppStore(private val context: Context) {
     }
 
     /** A reply in the open thread has been seen once the client is in front. */
-    private fun markOpenThreadSeen() {
+    internal fun markOpenThreadSeen() {
         val thread = selectedThread ?: return
         if (!Platform.isActive || !(thread.unread || thread.woke)) return
         core.send("mark_seen", json("thread_id" to thread.id))
@@ -1180,6 +1267,8 @@ class AppStore(private val context: Context) {
     fun changeWorkingShelf(on: Boolean) {
         preferences.set(AccountPreferences.WORKING_SHELF, on)
         replaceThreads(everyThread)
+        setBots(bots)
+        setGroups(groups)
     }
 
     /** Whether a finished turn ends with the files it changed, which the core follows. */
@@ -1200,7 +1289,10 @@ class AppStore(private val context: Context) {
     private fun applyPreferences(values: Map<String, JsonElement>) {
         val shelf = workingShelf
         preferences.received(values)
-        if (workingShelf != shelf) replaceThreads(everyThread)
+        if (workingShelf == shelf) return
+        replaceThreads(everyThread)
+        setBots(bots)
+        setGroups(groups)
     }
 
     /** The thread in the part of the sidebar it is listed in here: a working one among the active ones while working threads have no shelf. */
@@ -1224,6 +1316,8 @@ class AppStore(private val context: Context) {
 
     /** Changes one thread, and moves it in its list only when its place there changed. */
     private fun setThread(given: ThreadInfo?, id: String) {
+        botOfChat(id)?.let { bot -> return given?.let { setBot(bot.copy(chat = it)) } ?: Unit }
+        groupOfChat(id)?.let { group -> return given?.let { setGroup(group.copy(chat = it)) } ?: Unit }
         if (id in deletions) return keepDeleted(id, given)
         val thread = given?.let(::shelved)
         val before = threads[id]
@@ -1244,13 +1338,19 @@ class AppStore(private val context: Context) {
             ThreadSection.Working -> workingThreads = workingThreads.toMutableList().also(change)
             ThreadSection.Snoozed -> snoozedThreads = snoozedThreads.toMutableList().also(change)
             ThreadSection.Archived -> archivedThreads = archivedThreads.toMutableList().also(change)
+            ThreadSection.Sleeping -> Unit
         }
     }
 
     /** Keeps `selectedThread` and `parentThread` as the threads have them, assigned only when they change. */
-    private fun showSelectedThread() {
+    internal fun showSelectedThread() {
         val selected = (selection as? Selection.Thread)?.let { anyThread(it.id) }
         if (selectedThread != selected) selectedThread = selected
+        val bot = botOfChat(selected?.id)
+        if (selectedBot != bot) selectedBot = bot
+        val group = groupOfChat(selected?.id)
+        if (selectedGroup != group) selectedGroup = group
+        openPage?.let { if (it.botID != bot?.id) closePage() }
         val parent = selected?.parentID?.let { anyThread(it) }
         if (parentThread != parent) parentThread = parent
     }
@@ -1450,6 +1550,18 @@ class AppStore(private val context: Context) {
     /** The folder the right panel looks into: the one the open thread works in, or the project's for the open draft. */
     val panelTarget: PanelTarget?
         get() {
+            selectedBot?.let { bot ->
+                return PanelTarget(
+                    key = bot.chatID, serverID = bot.serverID, projectID = "", threadID = bot.chatID, name = bot.name, hasFolder = false,
+                    repository = false, worktree = false, awaitsWorktree = false, pullRequest = null, botScreen = bot.id.takeIf { bot.ownScreen },
+                )
+            }
+            selectedGroup?.let { group ->
+                return PanelTarget(
+                    key = group.chatID, serverID = group.serverID, projectID = "", threadID = group.chatID, name = group.title, hasFolder = false,
+                    repository = false, worktree = false, awaitsWorktree = false, pullRequest = null,
+                )
+            }
             val project = threadProject ?: project(selectedDraft?.projectID) ?: return null
             val folder = if (project.noProject) selectedThread?.cwd else project.worktree?.path
             val awaitsWorktree = selectedThread == null && draftUsesWorktree
@@ -1947,7 +2059,7 @@ class AppStore(private val context: Context) {
     }
 
     /** Opens the thread that was open when the client was last closed, once it is known. */
-    private fun restoreSelection() {
+    internal fun restoreSelection() {
         val wanted = lastSelection ?: return
         if (anyThread(wanted) == null) return
         lastSelection = null
@@ -2341,6 +2453,13 @@ class AppStore(private val context: Context) {
 
     /** Opens the panel on the ways to add a project, after the servers when there is a choice. */
     fun addProject() = openPanel(addProjectPage)
+
+    /** Opens the panel on the server's GitHub repositories, after the servers when there is a choice. */
+    fun cloneFromGitHub() {
+        val id = (addProjectPage as? PanelPage.Sources)?.serverID?.takeIf { startsProjects(server(it)) } ?: return addProject()
+        val state = github[id] ?: GitHubState.of(Preferences.string("github-$id"))
+        openPanel(if (state == null || state == GitHubState.Ready) PanelPage.GitHub(id) else PanelPage.GitHubSetup(id))
+    }
 
     val addProjectPage: PanelPage
         get() {
@@ -2793,7 +2912,7 @@ class AppStore(private val context: Context) {
     fun notice(text: String) = show(Toast(title = text))
 
     /** What worked goes away by itself; what failed or is still under way stays until it is closed or replaced. */
-    private fun show(toast: Toast, lastingMillis: Long = 10_000) {
+    internal fun show(toast: Toast, lastingMillis: Long = 10_000) {
         this.toast = toast
         if (toast.failed || toast.pending) return
         main.postDelayed({ if (this.toast == toast) this.toast = null }, lastingMillis)
@@ -2928,7 +3047,8 @@ class AppStore(private val context: Context) {
         get() {
             if (find.active) return { closeFind() }
             if (panel != null || viewing != null || expandedPage != null || showsBranches) return null
-            if (settings != null || showsUsage) return { closeRoute() }
+            if (settings != null || showsUsage || newBot != null) return { closeRoute() }
+            if (shownPage != null) return { closePage() }
             if (rightPanel.isMaximized) return { rightPanel.toggleMaximized() }
             if (rightPanel.isOpen && rightPanel.tabs.isBlank) return { rightPanel.isOpen = false }
             return null
@@ -2938,6 +3058,7 @@ class AppStore(private val context: Context) {
     fun closeRoute() {
         closeSettings()
         showsUsage = false
+        newBot = null
     }
 
     // Command panel
@@ -2976,6 +3097,7 @@ class AppStore(private val context: Context) {
         lastSelection = null
         showsUsage = false
         val reopens = selectedThread != null && openThreadID == null
+        newBot = null
         if (new == selection && !reopens) return
         closeFind()
         openThreadID?.let {
@@ -3120,7 +3242,7 @@ class AppStore(private val context: Context) {
 
     /** Opens the thread a message's link names: a side chat beside its thread, any other thread in the open one's place. */
     fun openLinkedThread(url: String) {
-        val link = ThreadLink.of(url) ?: return
+        val link = chatLink(url) ?: ThreadLink.of(url) ?: return
         val thread = anyThread(link.threadID) ?: return run { errorMessage = "That thread isn't on any of your servers." }
         closeRoute()
         if (thread.sideChatOf != null) return openSideChat(thread.id)
@@ -3136,7 +3258,7 @@ class AppStore(private val context: Context) {
         Platform.isActive && selection == Selection.Thread(id) && settings == null && !showsUsage
 
     /** Where the client goes when what was open is gone. */
-    private fun openEmptyDraft() = select(Selection.Draft(emptyDraft().id))
+    internal fun openEmptyDraft() = select(Selection.Draft(emptyDraft().id))
 
     // Notifications
 
@@ -3718,7 +3840,8 @@ class AppStore(private val context: Context) {
 
     /** Archives threads or brings them back. A thread that is working or monitoring can't be archived. */
     fun setArchived(ids: List<String>, archived: Boolean, fromSidebar: Boolean = false) {
-        val changed = ids.mapNotNull { anyThread(it) }.filter { it.isArchived != archived && !(archived && it.unfinished) && !onRemovedServer(it) }
+        val changed = ids.mapNotNull { anyThread(it) }
+            .filter { !isChat(it.id) && it.isArchived != archived && !(archived && it.unfinished) && !onRemovedServer(it) }
         if (changed.isEmpty()) return
         if (archived && fromSidebar) leave(changed)
         val now = Time.now()
@@ -3759,13 +3882,15 @@ class AppStore(private val context: Context) {
         }
     }
 
-    fun snoozes(thread: ThreadInfo): Boolean = !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
+    fun snoozes(thread: ThreadInfo): Boolean = !isChat(thread.id) && !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
 
     /** Leaves the open thread when it is put away, for the next one the sidebar lists. */
-    private fun leave(threads: List<ThreadInfo>) {
+    internal fun leave(threads: List<ThreadInfo>) {
         val open = (selection as? Selection.Thread)?.id ?: return
         if (threads.none { it.id == open }) return
-        val listed = listedThreads
+        // A thread left opens a thread beside it, not a bot's or a group's chat.
+        val fromChat = isChat(open)
+        val listed = (listedActive + listedWorking).filter { fromChat || !isChat(it.id) }
         val position = listed.indexOfFirst { it.id == open }.coerceAtLeast(0)
         val remaining = listed.filter { thread -> threads.none { it.id == thread.id } }
         val next = if (remaining.isEmpty()) null else remaining[minOf(position, remaining.size - 1)]
@@ -3811,6 +3936,7 @@ class AppStore(private val context: Context) {
     fun usingReset(resets: LimitResets): Boolean = resets.target in usingResets
 
     fun toggleArchived() {
+        if (toggleChatAsleep()) return
         val thread = selectedThread ?: return
         if (onRemovedServer(thread) || thread.deleting) return
         setArchived(listOf(thread.id), !thread.isArchived)
@@ -3819,9 +3945,9 @@ class AppStore(private val context: Context) {
     /** Whether the user can move the thread among the others of its list: the active or the working ones. */
     fun moves(thread: ThreadInfo): Boolean {
         val list = when (thread.section) {
-            ThreadSection.Active -> activeThreads
-            ThreadSection.Working -> workingThreads
-            ThreadSection.Snoozed, ThreadSection.Archived -> return false
+            ThreadSection.Active -> listedActive
+            ThreadSection.Working -> listedWorking
+            ThreadSection.Snoozed, ThreadSection.Archived, ThreadSection.Sleeping -> return false
         }
         return list.size > 1 && !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
     }
@@ -3842,6 +3968,9 @@ class AppStore(private val context: Context) {
             else -> (above.listedAt + below.listedAt) / 2
         }
         if (position == thread.listedAt) return
+        val field = if (thread.section == ThreadSection.Working) "working_position" else "position"
+        botOfChat(thread.id)?.let { return updateBot(it, mapOf(field to position)) }
+        groupOfChat(thread.id)?.let { return updateGroup(it, mapOf(field to position)) }
         if (thread.section == ThreadSection.Working) {
             update(thread, mapOf("working_position" to position)) { it.copy(workingPosition = position) }
             return
@@ -3920,7 +4049,7 @@ class AppStore(private val context: Context) {
         request(thread.serverID, mapOf("type" to "update", "thread_id" to thread.id, "change" to change), failed = { setThread(thread, thread.id) })
     }
 
-    private fun request(serverID: String, request: Map<String, Any?>, done: (() -> Unit)? = null, failed: (() -> Unit)? = null) {
+    internal fun request(serverID: String, request: Map<String, Any?>, done: (() -> Unit)? = null, failed: (() -> Unit)? = null) {
         core.send("request", mapOf("server_id" to serverID, "request" to request)) { result ->
             if (result.isSuccess) {
                 done?.invoke()

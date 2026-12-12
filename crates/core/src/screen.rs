@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 use motile_protocol::screen::{Frame, Packet, ScreenUpdate};
 use serde::Serialize;
 
-/// Hands each frame to the client, with the id of the server it shows.
+/// Hands each frame to the client, with the id of the screen it shows (`ScreenView::screen_id`).
 pub type FrameSink = Arc<dyn Fn(&str, &Frame) + Send + Sync>;
 
 static SINK: RwLock<Option<FrameSink>> = RwLock::new(None);
@@ -16,10 +16,10 @@ pub fn set_frame_sink(sink: FrameSink) {
     *SINK.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(sink);
 }
 
-fn deliver(server_id: &str, frame: &Frame) {
+fn deliver(screen_id: &str, frame: &Frame) {
     let sink = SINK.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
     if let Some(sink) = sink {
-        sink(server_id, frame);
+        sink(screen_id, frame);
     }
 }
 
@@ -33,10 +33,23 @@ pub enum ScreenStatus {
     Failed,
 }
 
-/// What a client shows of a server's screen besides its frames.
+/// The id a screen's frames come with: the server's, or `<server>/<bot>` for a bot's screen of its own.
+pub fn screen_id(server_id: &str, bot_id: Option<&str>) -> String {
+    match bot_id {
+        Some(bot_id) => format!("{server_id}/{bot_id}"),
+        None => server_id.to_string(),
+    }
+}
+
+/// What a client shows of a server's screen, or of a bot's screen of its own, besides its frames.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct ScreenView {
     pub server_id: String,
+    /// The bot whose screen of its own this is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// What its frames come with to the frame sink.
+    pub screen_id: String,
     pub status: ScreenStatus,
     /// The size of the frames, once they come.
     pub width: u32,
@@ -51,9 +64,11 @@ pub struct ScreenView {
 }
 
 impl ScreenView {
-    pub fn connecting(server_id: &str) -> Self {
+    pub fn connecting(server_id: &str, bot_id: Option<&str>) -> Self {
         Self {
             server_id: server_id.to_string(),
+            bot_id: bot_id.map(String::from),
+            screen_id: screen_id(server_id, bot_id),
             status: ScreenStatus::Connecting,
             width: 0,
             height: 0,
@@ -64,8 +79,8 @@ impl ScreenView {
         }
     }
 
-    pub fn failed(server_id: &str, message: String) -> Self {
-        Self { status: ScreenStatus::Failed, message: Some(message), ..Self::connecting(server_id) }
+    pub fn failed(server_id: &str, bot_id: Option<&str>, message: String) -> Self {
+        Self { status: ScreenStatus::Failed, message: Some(message), ..Self::connecting(server_id, bot_id) }
     }
 
     /// Takes in a packet: a frame goes on to the client and leaves the view as it is; an update
@@ -73,7 +88,7 @@ impl ScreenView {
     pub fn take(&mut self, packet: Packet) -> bool {
         match packet {
             Packet::Frame(frame) => {
-                deliver(&self.server_id, &frame);
+                deliver(&self.screen_id, &frame);
                 false
             }
             // A picture, of the lock screen too, is shown and takes input. Whether an older server's
@@ -88,6 +103,8 @@ impl ScreenView {
                     empty: self.empty,
                     message: None,
                     server_id: std::mem::take(&mut self.server_id),
+                    bot_id: self.bot_id.take(),
+                    screen_id: std::mem::take(&mut self.screen_id),
                 };
                 true
             }
@@ -123,7 +140,7 @@ mod tests {
         set_frame_sink(Arc::new(move |server, frame| {
             kept.lock().unwrap().push((server.to_string(), frame.keyframe));
         }));
-        let mut view = ScreenView::connecting("studio");
+        let mut view = ScreenView::connecting("studio", None);
         assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 1280, height: 720, locked: true })));
         assert_eq!((view.status, view.width, view.locked), (ScreenStatus::Showing, 1280, true));
         assert!(!view.take(Packet::Frame(Frame { timestamp_us: 0, keyframe: true, data: vec![0, 0, 1, 0x65] })));
@@ -143,5 +160,11 @@ mod tests {
         assert!(view.empty, "a new size keeps that nothing is open");
         assert!(view.take(Packet::Update(ScreenUpdate::Empty { empty: false })));
         assert!(!view.empty);
+
+        let mut own = ScreenView::connecting("studio", Some("atlas"));
+        assert!(own.take(Packet::Update(ScreenUpdate::Picture { width: 1280, height: 720, locked: false })));
+        assert_eq!((own.bot_id.as_deref(), own.screen_id.as_str()), (Some("atlas"), "studio/atlas"));
+        own.take(Packet::Frame(Frame { timestamp_us: 0, keyframe: false, data: vec![0, 0, 1, 0x41] }));
+        assert_eq!(got.lock().unwrap().last(), Some(&("studio/atlas".to_string(), false)), "a bot's screen's frames");
     }
 }

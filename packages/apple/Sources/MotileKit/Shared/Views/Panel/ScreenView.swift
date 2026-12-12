@@ -15,7 +15,8 @@ final class ScreenControl {
     #endif
 }
 
-/// The Screen tab: the thread's server's screen, live, to watch and to control.
+/// The Screen tab: the thread's server's screen, live, to watch and to control. A bot's is its own
+/// where its server gives each bot one, and says which bot holds the server's screen where they share it.
 struct ScreenSurface: View {
     @Environment(AppStore.self) private var store
     let target: PanelTarget
@@ -23,16 +24,17 @@ struct ScreenSurface: View {
 
     var body: some View {
         let server = store.server(target.serverID)
+        let bot = store.selectedBot
         VStack(spacing: 0) {
             PanelBar {
                 Image(.monitor, size: .sm)
                     .foregroundStyle(Color.themeMutedForeground)
-                Text(server?.shortName ?? "Server")
+                Text(target.botScreen != nil ? "\(target.name)'s screen" : server?.shortName ?? "Server")
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
                     .padding(.leading, 3)
-                if store.screen.shown[target.serverID]?.locked == true {
+                if store.screen.shown[target.screenID]?.locked == true {
                     Chip("Locked", icon: .lock, tone: .themeWarning, compact: true)
                         .padding(.leading, 6)
                 }
@@ -41,7 +43,14 @@ struct ScreenSurface: View {
                     ScreenButtons(place: .tab, control: control)
                 }
             }
-            ScreenBody(serverID: target.serverID, place: .tab, control: control)
+            ScreenBody(screenID: target.screenID, place: .tab, control: control)
+                .overlay(alignment: .topLeading) {
+                    if let text = bot?.screenText {
+                        Chip(text, icon: .mousePointer2, tone: .themePrimary, compact: true)
+                            .padding(8)
+                            .allowsHitTesting(false)
+                    }
+                }
         }
     }
 }
@@ -78,7 +87,7 @@ struct ScreenButtons: View {
     }
 
     private func fullScreen(first: Bool, last: Bool) -> some View {
-        button(.expand, help: "Full screen", first: first, last: last) { store.screen.fullScreen = store.panelTarget?.serverID }
+        button(.expand, help: "Full screen", first: first, last: last) { store.screen.fullScreen = store.panelTarget?.screenID }
     }
 
     /// Pop out on the Mac, the system's picture in picture on iOS.
@@ -155,17 +164,18 @@ private struct ScreenSetupMessage: View {
 /// The screen where it is shown, or why it can't be.
 struct ScreenBody: View {
     @Environment(AppStore.self) private var store
-    let serverID: String
+    let screenID: String
     let place: ScreenPlace
     let control: ScreenControl
 
     var body: some View {
-        if let server = store.server(serverID), server.state == .connected, let setup = server.screenSetup {
+        let server = store.server(ScreenID.server(screenID))
+        if let server, server.state == .connected, let setup = server.screenSetup {
             ScreenSetupMessage(server: server, setup: setup)
-        } else if let reason = Self.unavailable(store.server(serverID)) {
+        } else if let reason = Self.unavailable(server) {
             PanelMessage(text: reason)
         } else {
-            ScreenStage(serverID: serverID, place: place, control: control)
+            ScreenStage(screenID: screenID, place: place, control: control)
         }
     }
 
@@ -190,14 +200,14 @@ struct ScreenStage: View {
     @Environment(AppStore.self) private var store
     @Environment(\.panelInView) private var inView
     @Environment(\.displayScale) private var scale
-    let serverID: String
+    let screenID: String
     let place: ScreenPlace
     let control: ScreenControl
     @State private var viewer = UUID()
     @State private var size = CGSize.zero
 
     private struct Watch: Equatable {
-        let serverID: String
+        let screenID: String
         let pixels: CGSize
         let inView: Bool
     }
@@ -218,29 +228,29 @@ struct ScreenStage: View {
 
     private func picture(shown: ScreenShown?, watchedOnly: Bool) -> ScreenPicture {
         let screen = store.screen
-        let serverID = serverID
+        let screenID = screenID
         #if os(iOS)
-        let focus = place == .float ? nil : screen.focus[serverID]
-        return ScreenPicture(serverID: serverID, screenSize: shown?.size, focus: focus, control: control) { input in
+        let focus = place == .float ? nil : screen.focus[screenID]
+        return ScreenPicture(screenID: screenID, screenSize: shown?.size, focus: focus, control: control) { input in
             guard !watchedOnly else { return }
-            screen.input(serverID, input)
+            screen.input(screenID, input)
         }
         #else
-        return ScreenPicture(serverID: serverID, screenSize: shown?.size, control: control) { input in
+        return ScreenPicture(screenID: screenID, screenSize: shown?.size, control: control) { input in
             guard !watchedOnly else { return }
-            screen.input(serverID, input)
+            screen.input(screenID, input)
         }
         #endif
     }
 
     var body: some View {
-        let shown = store.screen.shown[serverID]
+        let shown = store.screen.shown[screenID]
         let watchedOnly = place == .float
         picture(shown: shown, watchedOnly: watchedOnly)
-        .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(serverID))
+        .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(screenID))
         .overlay { over(shown) }
         .overlay {
-            if place != .float, shown?.status == .showing, shown?.empty == true, !store.screen.asksToUnlock(serverID) {
+            if place != .float, shown?.status == .showing, shown?.empty == true, !store.screen.asksToUnlock(screenID) {
                 ScreenEmptyNote()
             }
         }
@@ -252,11 +262,11 @@ struct ScreenStage: View {
             }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .task(id: Watch(serverID: serverID, pixels: pixels, inView: visible)) {
+        .task(id: Watch(screenID: screenID, pixels: pixels, inView: visible)) {
             guard visible, size.width > 0, size.height > 0 else { return unwatch() }
-            store.screen.watch(viewer, serverID: serverID, pixels: pixels)
+            store.screen.watch(viewer, screenID: screenID, pixels: pixels)
             #if os(iOS)
-            ScreenPictureInPicture.shared.prepare(serverID, by: viewer, store: store)
+            ScreenPictureInPicture.shared.prepare(screenID, by: viewer, store: store)
             #endif
         }
         .onDisappear { unwatch() }
@@ -271,10 +281,10 @@ struct ScreenStage: View {
 
     @ViewBuilder
     private func over(_ shown: ScreenShown?) -> some View {
-        let asks = store.screen.asksToUnlock(serverID) && shown?.status != .failed
+        let asks = store.screen.asksToUnlock(screenID) && shown?.status != .failed
         switch shown?.status {
         case _ where asks:
-            ScreenUnlockForm(serverID: serverID, refused: store.screen.lockAsks[serverID] == true)
+            ScreenUnlockForm(screenID: screenID, refused: store.screen.lockAsks[screenID] == true)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(platform: Theme.thinned(Theme.background, .overlay)))
         case nil, .connecting, .needsUnlock:
@@ -287,7 +297,7 @@ struct ScreenStage: View {
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .multilineTextAlignment(.center)
-                ActionButton("Try again", icon: .rotateCw) { store.screen.retry(serverID) }
+                ActionButton("Try again", icon: .rotateCw) { store.screen.retry(screenID) }
             }
             .padding(24)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -330,7 +340,7 @@ private struct ScreenEmptyNote: View {
 /// Asks for the Mac's user and password to unlock its lock screen.
 private struct ScreenUnlockForm: View {
     @Environment(AppStore.self) private var store
-    let serverID: String
+    let screenID: String
     let refused: Bool
     @State private var user = ""
     @State private var password = ""
@@ -340,7 +350,7 @@ private struct ScreenUnlockForm: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 6) {
                 Image(.lock, size: .sm)
-                Text("\(store.server(serverID)?.shortName ?? "The server") is locked")
+                Text("\(store.server(ScreenID.server(screenID))?.shortName ?? "The server") is locked")
                     .font(.ui(.sm, weight: .semibold))
             }
             .foregroundStyle(Color.themeForeground)
@@ -365,14 +375,14 @@ private struct ScreenUnlockForm: View {
         }
         .environment(\.surface, .popover)
         .onAppear {
-            user = ScreenCredentials.load(serverID)?.user ?? ""
+            user = ScreenCredentials.load(screenID)?.user ?? ""
             passwordFocused = !user.isEmpty
         }
     }
 
     private func unlock() {
         guard !user.isEmpty, !password.isEmpty else { return }
-        store.screen.unlock(serverID, user: user, password: password)
+        store.screen.unlock(screenID, user: user, password: password)
         password = ""
     }
 }
@@ -383,7 +393,7 @@ private struct ScreenUnlockForm: View {
 struct ScreenFloat: View {
     @Environment(AppStore.self) private var store
     let key: String
-    let serverID: String
+    let screenID: String
     let room: CGRect
     @State private var control = ScreenControl()
     @State private var moving: CGRect?
@@ -399,9 +409,9 @@ struct ScreenFloat: View {
     static let radius = ControlSize.large.height / 2 + buttonsInset
 
     var body: some View {
-        let aspect = store.screen.shown[serverID]?.size.map { $0.width / $0.height } ?? 16 / 10
+        let aspect = store.screen.shown[screenID]?.size.map { $0.width / $0.height } ?? 16 / 10
         let frame = moving ?? placed(aspect: aspect)
-        ScreenBody(serverID: serverID, place: .float, control: control)
+        ScreenBody(screenID: screenID, place: .float, control: control)
             .frame(width: frame.width, height: frame.height)
             .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
             .background {
@@ -512,7 +522,7 @@ extension View {
                     let bounds = CGRect(origin: .zero, size: proxy.size).insetBy(dx: ScreenFloatGeometry.margin, dy: ScreenFloatGeometry.margin)
                     let composerTop = place.box.map { proxy[$0].minY - ScreenFloatGeometry.margin } ?? bounds.maxY
                     let room = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(0, min(bounds.maxY, composerTop) - bounds.minY))
-                    ScreenFloat(key: target.key, serverID: target.serverID, room: room)
+                    ScreenFloat(key: target.key, screenID: target.screenID, room: room)
                         .id(target.key)
                 }
             }

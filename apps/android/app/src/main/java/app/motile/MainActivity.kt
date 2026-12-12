@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.Lifecycle
 import app.motile.core.SignInSession
 import app.motile.core.ThreadLink
+import app.motile.core.chatLink
 import app.motile.layout.dropHeldShortcut
 import app.motile.notifications.AlertNotifications
 import app.motile.panel.PanelTab
@@ -92,8 +93,9 @@ class MainActivity : ComponentActivity() {
     private fun opened(intent: Intent) {
         val data = intent.data ?: return
         if (data.scheme != "motile") return
-        val thread = ThreadLink.of(data.toString())
-        if (thread != null) return (application as MotileApplication).store.openThread(thread)
+        val store = (application as MotileApplication).store
+        val thread = store.chatLink(data.toString()) ?: ThreadLink.of(data.toString())
+        if (thread != null) return store.openThread(thread)
         SignInSession.opened(data.toString())
     }
 

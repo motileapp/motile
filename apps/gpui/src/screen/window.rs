@@ -79,8 +79,7 @@ pub fn open(store: Entity<Store>, server_id: String, cx: &mut App) {
         let _ = window.update(cx, |_, window, _| window.activate_window());
         return;
     }
-    let title =
-        store.read(cx).server(Some(&server_id)).map_or("Screen".to_string(), |server| server.short_name.clone());
+    let title = screen_title(store.read(cx), &server_id);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(START.0), px(START.1)), cx))),
         titlebar: Some(TitlebarOptions {
@@ -150,3 +149,12 @@ fn keep_aspect(window: &Window, (width, height): (u32, u32)) {
 
 #[cfg(not(target_os = "macos"))]
 fn keep_aspect(_: &Window, _: (u32, u32)) {}
+
+/// What a screen's window is titled: its server's name, or its bot's screen.
+fn screen_title(store: &Store, screen_id: &str) -> String {
+    let (server_id, bot_id) = crate::store::screen::screen_parts(screen_id);
+    if let Some(bot) = bot_id.and_then(|bot_id| store.bot(bot_id)) {
+        return format!("{}'s screen", bot.bot.name);
+    }
+    store.server(Some(server_id)).map_or("Screen".to_string(), |server| server.short_name.clone())
+}

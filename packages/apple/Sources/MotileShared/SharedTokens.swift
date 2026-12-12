@@ -40,6 +40,16 @@ public enum SharedTokens {
     public static let successForeground: (light: UInt32, dark: UInt32) = (0xffffff, 0xffffff)
     public static let warning: (light: UInt32, dark: UInt32) = (0xc74f0a, 0xe98538)
     public static let warningForeground: (light: UInt32, dark: UInt32) = (0xffffff, 0xffffff)
+    public static let botBrown: (light: UInt32, dark: UInt32) = (0x8b6038, 0xc8a27a)
+    public static let botRed: (light: UInt32, dark: UInt32) = (0xbc3c3c, 0xff7a7a)
+    public static let botOrange: (light: UInt32, dark: UInt32) = (0xab4f12, 0xff9f5a)
+    public static let botAmber: (light: UInt32, dark: UInt32) = (0x896306, 0xffc857)
+    public static let botGreen: (light: UInt32, dark: UInt32) = (0x167946, 0x75ffb3)
+    public static let botTeal: (light: UInt32, dark: UInt32) = (0x0a766c, 0x5ee6d0)
+    public static let botBlue: (light: UInt32, dark: UInt32) = (0x2a65ce, 0x6fa8ff)
+    public static let botPurple: (light: UInt32, dark: UInt32) = (0x7a4ed3, 0xb48cff)
+    public static let botPink: (light: UInt32, dark: UInt32) = (0xb7367e, 0xff85c8)
+    public static let botGray: (light: UInt32, dark: UInt32) = (0x676976, 0xa0a0a8)
     public static let pending: (light: UInt32, dark: UInt32) = (0x947100, 0xd3b142)
     public static let pendingForeground: (light: UInt32, dark: UInt32) = (0xffffff, 0xffffff)
     public static let process: (light: UInt32, dark: UInt32) = (0x0284c7, 0x2aa9e5)
@@ -163,6 +173,9 @@ public enum SharedTokens {
     public static let glassTintOpacity: (light: CGFloat, dark: CGFloat) = (0.2, 0.5)
     public static let accentOpacityOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
     public static let accentTintOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.08)
+    public static let chipTintOpacity: (light: CGFloat, dark: CGFloat) = (0.05, 0.07)
+    public static let chipTintLitOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.14)
+    public static let chipEdgeOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
 }
 
 /// How large text is, as on the Mac.

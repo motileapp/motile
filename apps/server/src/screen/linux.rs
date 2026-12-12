@@ -821,4 +821,99 @@ mod tests {
         let corner = corner.expect("a picture");
         assert!(corner[0] > corner[2] && corner[0] > 20, "the wallpaper's top right corner is blue: {corner:?}");
     }
+
+    fn display_answers(display: &str) -> bool {
+        let answered = std::process::Command::new("xdpyinfo").args(["-display", display]).output();
+        answered.is_ok_and(|output| output.status.success())
+    }
+
+    fn pointer_on(display: &str) -> (i16, i16) {
+        let (conn, screen) = x11rb::connect(Some(display)).unwrap();
+        let pointer = conn.query_pointer(conn.setup().roots[screen].root).unwrap().reply().unwrap();
+        (pointer.root_x, pointer.root_y)
+    }
+
+    fn display_of(variables: &[(String, String)]) -> String {
+        variables.iter().find(|(name, _)| name == "DISPLAY").map(|(_, display)| display.clone()).unwrap()
+    }
+
+    async fn called(screens: &crate::computer_use::BotScreens, bot_id: &str, tool: &'static str) -> String {
+        let call = rmcp::model::CallToolRequestParams::new(tool);
+        let Ok(answered) = screens.call(bot_id, call).await else { panic!("{bot_id}'s driver didn't answer {tool}") };
+        format!("{answered:?}")
+    }
+
+    /// Run on Linux without a desktop, with Xvfb, Openbox, D-Bus, AT-SPI and x11-utils; downloads Cua
+    /// Driver: `cargo test -p motile-server --lib screen::linux -- --ignored`.
+    #[tokio::test]
+    #[ignore = "needs Xvfb, Openbox, D-Bus, AT-SPI and x11-utils, and downloads Cua Driver"]
+    async fn each_bot_has_a_display_and_a_driver_of_its_own_until_nothing_uses_them() {
+        use crate::computer_use::{BotScreens, ComputerUse};
+        use motile_protocol::wire::ComputerUseState;
+        let folder = tempfile::tempdir().unwrap();
+        let login = std::env::vars().collect();
+        let computer_use = ComputerUse::new(folder.path().to_path_buf(), &login, true);
+        let mut state = computer_use.changes();
+        computer_use.keep_running();
+        let ready =
+            state.wait_for(|state| matches!(state, ComputerUseState::Ready { .. } | ComputerUseState::Failed { .. }));
+        let ready = tokio::time::timeout(Duration::from_secs(300), ready).await.unwrap().unwrap().clone();
+        assert_eq!(ready, ComputerUseState::Ready { virtual_screen: true });
+
+        let screens = BotScreens::new(computer_use.clone());
+        assert!(screens.own());
+        let atlas = screens.watch("atlas").await.unwrap();
+        let scout = screens.watch("scout").await.unwrap();
+        let (atlas_display, scout_display) = (display_of(&atlas.variables), display_of(&scout.variables));
+        assert_eq!((atlas_display.as_str(), scout_display.as_str()), (":100", ":101"));
+        assert!(display_answers(":100") && display_answers(":101"));
+
+        let atlas_size = called(&screens, "atlas", "get_screen_size").await;
+        assert!(atlas_size.contains("1920"), "{atlas_size}");
+        let _app = Running::start("xmessage", &["Scout's app"], &scout_display);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (atlas_windows, scout_windows) =
+            (called(&screens, "atlas", "list_windows").await, called(&screens, "scout", "list_windows").await);
+        assert!(scout_windows.contains("xmessage"), "{scout_windows}");
+        assert!(!atlas_windows.contains("xmessage"), "{atlas_windows}");
+
+        let feed = Feed::new(640, 360);
+        let mut backend = start(atlas.variables.clone(), feed.clone()).unwrap();
+        let raw = loop {
+            if let Next::Picture { raw, .. } = feed.next() {
+                break raw;
+            }
+        };
+        assert_eq!(raw.size(), (1920, 1080));
+        let raw = super::super::encode::fit_raw(raw, feed.target());
+        let mut encoder = super::super::encode::new(raw.size().0, raw.size().1).unwrap();
+        assert!(super::super::encode::has_idr(&encoder.encode(&raw, true).unwrap()), "a frame of Atlas's screen");
+
+        backend.input(ScreenInput::Pointer { x: 0.25, y: 0.75, buttons: 0 });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(pointer_on(&atlas_display), (480, 810), "the pointer moves on Atlas's screen");
+        assert_ne!(pointer_on(&scout_display), (480, 810), "and not on Scout's");
+        feed.close();
+        drop(backend);
+        drop((atlas, scout));
+
+        screens.keep_tidy();
+        tokio::task::yield_now().await;
+        tokio::time::pause();
+        tokio::time::sleep(Duration::from_secs(11 * 60)).await;
+        tokio::time::resume();
+        let stopped = std::time::Instant::now();
+        while (display_answers(":100") || display_answers(":101")) && stopped.elapsed() < Duration::from_secs(10) {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert!(!display_answers(":100") && !display_answers(":101"), "the screens nothing used stopped");
+
+        let again = screens.watch("atlas").await.unwrap();
+        assert_eq!(display_of(&again.variables), ":100", "Atlas has its display again");
+        let wm = ["-display", ":100", "-root", "_NET_SUPPORTING_WM_CHECK"];
+        let wm = std::process::Command::new("xprop").args(wm).output().unwrap();
+        assert!(String::from_utf8_lossy(&wm.stdout).contains("window id"), "its window manager runs again");
+        let size = called(&screens, "atlas", "get_screen_size").await;
+        assert!(size.contains("1920"), "{size}");
+    }
 }

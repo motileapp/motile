@@ -329,6 +329,8 @@ impl Pass<'_, '_> {
             "Icon" => icon(element, cx),
             "Table" => self.table(element, cx),
             "Chart" => UiKind::Chart { canvas: canvas(element) },
+            "Diagram" => UiKind::Diagram { canvas: canvas(element) },
+            "Heatmap" => UiKind::Heatmap { canvas: canvas(element) },
             "Map" => self.map(element, cx),
             "MapMarker" => map_marker(element),
             "YouTube" => youtube(element, cx),
@@ -1002,6 +1004,8 @@ fn a11y_of(kind: &UiKind) -> Option<A11y> {
         }
         UiKind::Table { .. } => a11y(Role::Table),
         UiKind::Chart { canvas } => A11y { label: Some(chart_label(&canvas.props)), ..a11y(Role::Image) },
+        UiKind::Diagram { canvas } => A11y { label: Some(diagram_label(&canvas.props)), ..a11y(Role::Image) },
+        UiKind::Heatmap { .. } => A11y { label: Some("Heatmap".to_owned()), ..a11y(Role::Image) },
         UiKind::Map { .. } => A11y { label: Some("Map".to_owned()), ..a11y(Role::Region) },
         UiKind::YouTube { title, .. } => A11y { label: Some(title.clone()), ..a11y(Role::Region) },
         UiKind::Flashcard { flipped, .. } => A11y { on: Some(*flipped), ..a11y(Role::Button) },
@@ -1020,6 +1024,16 @@ fn chart_label(props: &Value) -> String {
         (false, Some(x)) => format!("{kind} chart of {} by {x}", series.join(", ")),
         (false, None) => format!("{kind} chart of {}", series.join(", ")),
         (true, _) => format!("{kind} chart"),
+    }
+}
+
+/// "Diagram of Build, Test, Deploy", from its boxes' labels.
+fn diagram_label(props: &Value) -> String {
+    let nodes = props.get("nodes").and_then(Value::as_array).unwrap_or_default();
+    let labels: Vec<&str> = nodes.iter().filter_map(|node| node.get("label").and_then(Value::as_str)).take(8).collect();
+    match labels.is_empty() {
+        true => "Diagram".to_owned(),
+        false => format!("Diagram of {}", labels.join(", ")),
     }
 }
 

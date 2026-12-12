@@ -180,6 +180,8 @@ pub fn work_of<'a>(
                 project: project_name(&thread.project_id),
                 state,
                 since,
+                bot_id: motile_protocol::wire::bot_of_project(&thread.project_id).map(str::to_string),
+                group_id: motile_protocol::wire::group_of_project(&thread.project_id).map(str::to_string),
             })
         })
         .collect();

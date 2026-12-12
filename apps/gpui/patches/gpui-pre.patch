@@ -1,5 +1,5 @@
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..4f8e8e1 100644
+index d1896ad..0ce8402 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -271,7 +271,7 @@ impl Element for &'static str {
@@ -7,7 +7,7 @@ index d1896ad..4f8e8e1 100644
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
 -        let layout_id = state.layout(SharedString::from(*self), None, window, cx);
-+        let layout_id = state.layout(SharedString::from(*self), None, Vec::new(), Vec::new(), window, cx);
++        let layout_id = state.layout(SharedString::from(*self), None, Vec::new(), Vec::new(), false, window, cx);
          (layout_id, state)
      }
  
@@ -16,25 +16,27 @@ index d1896ad..4f8e8e1 100644
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
 -        let layout_id = state.layout(self.clone(), None, window, cx);
-+        let layout_id = state.layout(self.clone(), None, Vec::new(), Vec::new(), window, cx);
++        let layout_id = state.layout(self.clone(), None, Vec::new(), Vec::new(), false, window, cx);
          (layout_id, state)
      }
  
-@@ -393,6 +393,8 @@ pub struct StyledText {
+@@ -393,6 +393,9 @@ pub struct StyledText {
      runs: Option<Vec<TextRun>>,
      delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
      delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
 +    spacing: Vec<(usize, Pixels)>,
 +    kept: Vec<Range<usize>>,
++    fitted: bool,
      layout: TextLayout,
  }
  
-@@ -404,10 +406,25 @@ impl StyledText {
+@@ -404,10 +407,33 @@ impl StyledText {
              runs: None,
              delayed_highlights: None,
              delayed_font_family_overrides: None,
 +            spacing: Vec::new(),
 +            kept: Vec::new(),
++            fitted: false,
              layout: TextLayout::default(),
          }
      }
@@ -52,30 +54,63 @@ index d1896ad..4f8e8e1 100644
 +        self
 +    }
 +
++    /// Makes it as wide as its widest line once wrapped, without the space a line ends in, rather
++    /// than as wide as the room it wraps in.
++    pub fn with_fitted_width(mut self) -> Self {
++        self.fitted = true;
++        self
++    }
++
      /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
      pub fn layout(&self) -> &TextLayout {
          &self.layout
-@@ -571,7 +588,9 @@ impl Element for StyledText {
+@@ -571,7 +597,10 @@ impl Element for StyledText {
              Self::apply_font_family_overrides(runs, overrides);
          }
  
 -        let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
 +        let spacing = std::mem::take(&mut self.spacing);
 +        let kept = std::mem::take(&mut self.kept);
-+        let layout_id = self.layout.layout(self.text.clone(), runs, spacing, kept, window, cx);
++        let layout_id =
++            self.layout.layout(self.text.clone(), runs, spacing, kept, self.fitted, window, cx);
          (layout_id, ())
      }
  
-@@ -635,6 +654,8 @@ impl TextLayout {
+@@ -635,6 +664,9 @@ impl TextLayout {
          &self,
          text: SharedString,
          runs: Option<Vec<TextRun>>,
 +        spacing: Vec<(usize, Pixels)>,
 +        kept: Vec<Range<usize>>,
++        fitted: bool,
          window: &mut Window,
          _: &mut App,
      ) -> LayoutId {
-@@ -741,13 +762,18 @@ impl TextLayout {
+@@ -653,6 +685,8 @@ impl TextLayout {
+         };
+         window.request_measured_layout(Default::default(), {
+             let element_state = self.clone();
++            // The widths of the ink it was fitted to, with the widths of the advances that wrapped it.
++            let fittings = Rc::new(RefCell::new(Vec::<(Pixels, Pixels)>::new()));
+ 
+             move |known_dimensions, available_space, window, cx| {
+                 let wrap_width = if text_style.white_space == WhiteSpace::Normal {
+@@ -663,6 +697,14 @@ impl TextLayout {
+                 } else {
+                     None
+                 };
++                // Laid out in its ink's width, it wraps in its advances' as before.
++                let wrap_width = wrap_width.map(|width| {
++                    fittings
++                        .borrow()
++                        .iter()
++                        .find(|(ink, _)| *ink == width)
++                        .map_or(width, |(_, advances)| (*advances).max(width))
++                });
+ 
+                 let (truncate_width, truncation_affix, truncate_from) =
+                     if let Some(text_overflow) = text_style.text_overflow.clone() {
+@@ -741,13 +783,18 @@ impl TextLayout {
                      (text.clone(), Cow::Borrowed(&*runs))
                  };
                  let len = text.len();
@@ -95,6 +130,36 @@ index d1896ad..4f8e8e1 100644
                          wrap_width,            // Wrap if we know the width.
                          text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                      )
+@@ -766,10 +813,18 @@ impl TextLayout {
+                 };
+ 
+                 let mut size: Size<Pixels> = Size::default();
++                let mut fitted_advances = Pixels::ZERO;
+                 for line in &lines {
+                     let line_size = line.size(line_height);
+                     size.height += line_size.height;
+-                    size.width = size.width.max(line_size.width).ceil();
++                    let width = if fitted {
++                        let (ink, advances) = line.fitted_width(window.text_system());
++                        fitted_advances = fitted_advances.max(advances);
++                        ink
++                    } else {
++                        line_size.width
++                    };
++                    size.width = size.width.max(width).ceil();
+                 }
+ 
+                 element_state.0.borrow_mut().replace(TextLayoutInner {
+@@ -781,6 +836,9 @@ impl TextLayout {
+                     size: Some(size),
+                     bounds: None,
+                 });
++                if fitted && fitted_advances > size.width {
++                    fittings.borrow_mut().push((size.width, fitted_advances));
++                }
+ 
+                 size
+             }
 diff --git a/src/gpui.rs b/src/gpui.rs
 index d4da5aa..fd42945 100644
 --- a/src/gpui.rs
@@ -335,10 +400,26 @@ index 0000000..b27121b
 +    }
 +}
 diff --git a/src/text_system.rs b/src/text_system.rs
-index cf6bb10..282c805 100644
+index cf6bb10..611e7ab 100644
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
-@@ -754,6 +754,21 @@ impl WindowTextSystem {
+@@ -441,6 +441,15 @@ impl TextSystem {
+         Ok(result * font_size)
+     }
+ 
++    /// A glyph's ink bounds from its origin, and its advance, in the given font and size. Where the
++    /// system doesn't read a glyph's bounds, they are its advance's.
++    pub fn glyph_ink(&self, font_id: FontId, font_size: Pixels, glyph_id: GlyphId) -> Result<(Bounds<Pixels>, Pixels)> {
++        let per_em = self.units_per_em(font_id) as f32;
++        let bounds = self.platform_text_system.typographic_bounds(font_id, glyph_id)?;
++        let advance = self.platform_text_system.advance(font_id, glyph_id)?;
++        Ok(((bounds / per_em * font_size.0).map(px), px(advance.width / per_em * font_size.0)))
++    }
++
+     // Consider removing this?
+     /// Returns the shaped layout width of for the given character, in the given font and size.
+     pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {
+@@ -754,6 +763,21 @@ impl WindowTextSystem {
          runs: &[TextRun],
          wrap_width: Option<Pixels>,
          line_clamp: Option<usize>,
@@ -360,7 +441,7 @@ index cf6bb10..282c805 100644
      ) -> Result<SmallVec<[WrappedLine; 1]>> {
          let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
          let mut font_runs = self.font_runs_pool.lock().pop().unwrap_or_default();
-@@ -815,10 +830,22 @@ impl WindowTextSystem {
+@@ -815,10 +839,22 @@ impl WindowTextSystem {
                  run_start += run_len_within_line;
              }
  
@@ -383,7 +464,7 @@ index cf6bb10..282c805 100644
                  wrap_width,
                  max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
              );
-@@ -926,6 +953,7 @@ impl WindowTextSystem {
+@@ -926,6 +962,7 @@ impl WindowTextSystem {
              &SharedString::new(text),
              font_size,
              &font_runs,
@@ -391,7 +472,7 @@ index cf6bb10..282c805 100644
              force_width,
          );
  
-@@ -946,6 +974,7 @@ impl WindowTextSystem {
+@@ -946,6 +983,7 @@ impl WindowTextSystem {
                      len: buffer.len(),
                      font_id,
                  }],
@@ -399,8 +480,72 @@ index cf6bb10..282c805 100644
                  None,
              )
              .width
+diff --git a/src/text_system/line.rs b/src/text_system/line.rs
+index f521005..b382b05 100644
+--- a/src/text_system/line.rs
++++ b/src/text_system/line.rs
+@@ -1,6 +1,6 @@
+ use crate::{
+     App, Bounds, DevicePixels, Half, Hsla, LineLayout, Pixels, Point, RenderGlyphParams, Result,
+-    SharedString, StrikethroughStyle, TextAlign, UnderlineStyle, Window, WrapBoundary,
++    ShapedGlyph, SharedString, StrikethroughStyle, TextAlign, TextSystem, UnderlineStyle, Window, WrapBoundary,
+     WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
+ };
+ use derive_more::{Deref, DerefMut};
+@@ -450,6 +450,51 @@ pub struct WrappedLine {
+ }
+ 
+ impl WrappedLine {
++    /// The width of its ink once wrapped: its widest line to its last letter's ink, and the
++    /// least room left of its lines' first letters, which it keeps right of them too. A letter
++    /// with room after it, as a chip's, ends at its room. Then the width of its widest line to its
++    /// last letter's advance, which wraps it as it is.
++    pub fn fitted_width(&self, text_system: &TextSystem) -> (Pixels, Pixels) {
++        let layout = &self.layout.unwrapped_layout;
++        let index = |boundary: &WrapBoundary| {
++            layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index
++        };
++        let glyphs = || {
++            layout
++                .runs
++                .iter()
++                .flat_map(|run| run.glyphs.iter().map(move |glyph| (run.font_id, glyph)))
++        };
++        let ink = |font_id, glyph: &ShapedGlyph| {
++            text_system.glyph_ink(font_id, layout.font_size, glyph.id).ok()
++        };
++        let starts = std::iter::once(0).chain(self.layout.wrap_boundaries.iter().map(index));
++        let ends = self.layout.wrap_boundaries.iter().map(index).chain(std::iter::once(layout.len));
++        let (mut widest, mut room, mut advances) = (Pixels::ZERO, Pixels::MAX, Pixels::ZERO);
++        for (start, end) in starts.zip(ends) {
++            let words = self.text.get(start..end).unwrap_or_default();
++            let end = start + words.trim_end_matches([' ', '\t', '\n']).len();
++            let mut inside = glyphs().filter(|(_, glyph)| glyph.index >= start && glyph.index < end);
++            let Some(first) = inside.next() else { continue };
++            let last = inside.last().unwrap_or(first);
++            let (left, right) = (layout.x_for_index(start), layout.x_for_index(end));
++            let ink_right = match ink(last.0, last.1) {
++                Some((bounds, advance)) if right - last.1.position.x - advance < px(0.5) => {
++                    last.1.position.x + bounds.right()
++                }
++                _ => right,
++            };
++            widest = widest.max(ink_right - left);
++            advances = advances.max(right - left);
++            let bearing = ink(first.0, first.1).map_or(Pixels::ZERO, |(bounds, _)| bounds.left());
++            room = room.min(bearing.max(Pixels::ZERO));
++        }
++        if room == Pixels::MAX {
++            return (Pixels::ZERO, Pixels::ZERO);
++        }
++        ((widest + room).round(), advances.ceil())
++    }
++
+     /// The length of the underlying, unwrapped layout, in utf-8 bytes.
+     #[allow(clippy::len_without_is_empty)]
+     pub fn len(&self) -> usize {
 diff --git a/src/text_system/line_layout.rs b/src/text_system/line_layout.rs
-index f0bf121..a56a42d 100644
+index f0bf121..bdcb46c 100644
 --- a/src/text_system/line_layout.rs
 +++ b/src/text_system/line_layout.rs
 @@ -195,7 +195,15 @@ impl LineLayout {
@@ -450,7 +595,7 @@ index f0bf121..a56a42d 100644
                      last_candidate_ix = Some(boundary);
                      last_candidate_x = x;
                  }
-@@ -245,7 +255,7 @@ impl LineLayout {
+@@ -245,10 +255,11 @@ impl LineLayout {
                  first_non_whitespace_ix = Some(boundary);
              }
  
@@ -458,8 +603,13 @@ index f0bf121..a56a42d 100644
 +            let next_x = glyphs.peek().map_or(self.width, |(_, _, x, _)| *x);
              let width = next_x - last_boundary_x;
  
-             if width > wrap_width && boundary > last_boundary {
-@@ -604,6 +614,8 @@ impl LineLayoutCache {
+-            if width > wrap_width && boundary > last_boundary {
++            // A space hangs past the end of a line, as the Mac's does, rather than wrapping it.
++            if width > wrap_width && boundary > last_boundary && ch != ' ' {
+                 // When used line_clamp, we should limit the number of lines.
+                 if let Some(max_lines) = max_lines
+                     && boundaries.len() >= max_lines.saturating_sub(1)
+@@ -604,6 +615,8 @@ impl LineLayoutCache {
          text: Text,
          font_size: Pixels,
          runs: &[FontRun],
@@ -468,7 +618,7 @@ index f0bf121..a56a42d 100644
          wrap_width: Option<Pixels>,
          max_lines: Option<usize>,
      ) -> Arc<WrappedLineLayout>
-@@ -616,6 +628,8 @@ impl LineLayoutCache {
+@@ -616,6 +629,8 @@ impl LineLayoutCache {
              text: text.as_ref(),
              font_size,
              runs,
@@ -477,7 +627,7 @@ index f0bf121..a56a42d 100644
              wrap_width,
              force_width: None,
          } as &dyn AsCacheKeyRef;
-@@ -636,9 +650,10 @@ impl LineLayoutCache {
+@@ -636,9 +651,10 @@ impl LineLayoutCache {
          } else {
              drop(current_frame);
              let text = SharedString::from(text);
@@ -490,7 +640,7 @@ index f0bf121..a56a42d 100644
              } else {
                  SmallVec::new()
              };
-@@ -651,6 +666,8 @@ impl LineLayoutCache {
+@@ -651,6 +667,8 @@ impl LineLayoutCache {
                  text,
                  font_size,
                  runs: SmallVec::from(runs),
@@ -499,7 +649,7 @@ index f0bf121..a56a42d 100644
                  wrap_width,
                  force_width: None,
              });
-@@ -670,6 +687,7 @@ impl LineLayoutCache {
+@@ -670,6 +688,7 @@ impl LineLayoutCache {
          text: Text,
          font_size: Pixels,
          runs: &[FontRun],
@@ -507,7 +657,7 @@ index f0bf121..a56a42d 100644
          force_width: Option<Pixels>,
      ) -> Arc<LineLayout>
      where
-@@ -681,6 +699,8 @@ impl LineLayoutCache {
+@@ -681,6 +700,8 @@ impl LineLayoutCache {
              text: text.as_ref(),
              font_size,
              runs,
@@ -516,7 +666,7 @@ index f0bf121..a56a42d 100644
              wrap_width: None,
              force_width,
          } as &dyn AsCacheKeyRef;
-@@ -704,11 +724,14 @@ impl LineLayoutCache {
+@@ -704,11 +725,14 @@ impl LineLayoutCache {
              if let Some(force_width) = force_width {
                  apply_force_width_to_layout(&mut layout, force_width);
              }
@@ -531,7 +681,7 @@ index f0bf121..a56a42d 100644
                  wrap_width: None,
                  force_width,
              });
-@@ -921,6 +944,23 @@ fn apply_force_width_to_layout(layout: &mut LineLayout, force_width: Pixels) {
+@@ -921,6 +945,23 @@ fn apply_force_width_to_layout(layout: &mut LineLayout, force_width: Pixels) {
      }
  }
  
@@ -555,7 +705,7 @@ index f0bf121..a56a42d 100644
  /// A run of text with a single font.
  #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
  #[expect(missing_docs)]
-@@ -938,6 +978,8 @@ struct CacheKey {
+@@ -938,6 +979,8 @@ struct CacheKey {
      text: SharedString,
      font_size: Pixels,
      runs: SmallVec<[FontRun; 1]>,
@@ -564,7 +714,7 @@ index f0bf121..a56a42d 100644
      wrap_width: Option<Pixels>,
      force_width: Option<Pixels>,
  }
-@@ -947,6 +989,8 @@ struct CacheKeyRef<'a> {
+@@ -947,6 +990,8 @@ struct CacheKeyRef<'a> {
      text: &'a str,
      font_size: Pixels,
      runs: &'a [FontRun],
@@ -573,7 +723,7 @@ index f0bf121..a56a42d 100644
      wrap_width: Option<Pixels>,
      force_width: Option<Pixels>,
  }
-@@ -1039,6 +1083,8 @@ impl AsCacheKeyRef for CacheKey {
+@@ -1039,6 +1084,8 @@ impl AsCacheKeyRef for CacheKey {
              text: &self.text,
              font_size: self.font_size,
              runs: self.runs.as_slice(),

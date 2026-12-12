@@ -5,11 +5,15 @@ import SwiftUI
 enum SearchResult: Identifiable {
     case draft(ListedDraft)
     case thread(ThreadInfo, MessageMatch?)
+    case bot(BotInfo, MessageMatch?)
+    case group(GroupInfo, MessageMatch?)
 
     var id: String {
         switch self {
         case .draft(let listed): "draft:\(listed.id)"
         case .thread(let thread, _): thread.id
+        case .bot(let bot, _): bot.chatID
+        case .group(let group, _): group.chatID
         }
     }
 
@@ -17,6 +21,8 @@ enum SearchResult: Identifiable {
         switch self {
         case .draft(let listed): .draft(listed.id)
         case .thread(let thread, _): .thread(thread.id)
+        case .bot(let bot, _): .thread(bot.chatID)
+        case .group(let group, _): .thread(group.chatID)
         }
     }
 
@@ -24,26 +30,60 @@ enum SearchResult: Identifiable {
         guard case .thread(let thread, _) = self else { return nil }
         return thread
     }
+
+    var bot: BotInfo? {
+        guard case .bot(let bot, _) = self else { return nil }
+        return bot
+    }
+
+    var group: GroupInfo? {
+        guard case .group(let group, _) = self else { return nil }
+        return group
+    }
+
+    /// What it opens: the thread, or the bot's or the group's chat.
+    var chat: ThreadInfo? {
+        switch self {
+        case .draft: nil
+        case .thread(let thread, _): thread
+        case .bot(let bot, _): bot.chat
+        case .group(let group, _): group.chat
+        }
+    }
+
+    var found: MessageMatch? {
+        switch self {
+        case .draft: nil
+        case .thread(_, let found), .bot(_, let found), .group(_, let found): found
+        }
+    }
 }
 
 extension AppStore {
     var isSearchingThreads: Bool { !threadSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// What the sidebar lists while it searches, in one list: the drafts, the threads found by their
-    /// title, project or pull request, active before archived, then the ones found by a message. What
-    /// the servers find later only ever comes below.
+    /// What the sidebar lists while it searches, in one list: the drafts, the bots and the group
+    /// chats found by their name and the threads found by their title, project or pull request, active before archived,
+    /// then the ones found by a message. What the servers find later only ever comes below.
     var searchResults: [SearchResult] {
         let search = threadSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { return [] }
         let threads = allThreads
+        let allBots = activeBots + workingBots + sleepingBots
         let named = threads.filter { matches($0, search: search) }
-        let namedIDs = Set(named.map(\.id))
+        let allGroups = activeGroups + workingGroups + sleepingGroups
+        let namedBots = allBots.filter { $0.name.localizedCaseInsensitiveContains(search) }
+        let namedGroups = allGroups.filter { $0.title.localizedCaseInsensitiveContains(search) }
+        let namedIDs = Set(named.map(\.id) + namedBots.map(\.chatID) + namedGroups.map(\.chatID))
         let found = messageSearch.matches
-        let byID = Dictionary(threads.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let chats = allBots.map { ($0.chatID, SearchResult.bot($0, found[$0.chatID])) } + allGroups.map { ($0.chatID, SearchResult.group($0, found[$0.chatID])) }
+        let byID = Dictionary(threads.map { ($0.id, SearchResult.thread($0, found[$0.id])) } + chats, uniquingKeysWith: { first, _ in first })
         let byMessage = messageSearch.order.compactMap { namedIDs.contains($0) ? nil : byID[$0] }
         return searched(listedDrafts, for: search).map(SearchResult.draft)
+            + namedBots.map { .bot($0, nil) }
+            + namedGroups.map { .group($0, nil) }
             + named.map { .thread($0, nil) }
-            + byMessage.map { .thread($0, found[$0.id]) }
+            + byMessage
     }
 
     /// Opens what the search found and ends the search, then shows it in the sidebar. A thread
@@ -52,8 +92,8 @@ extension AppStore {
         let search = threadSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         select(result.selection)
         threadSearch = ""
-        revealedThreadID = result.thread?.id
-        guard case .thread(_, let found?) = result else { return }
+        revealedThreadID = result.chat?.id
+        guard let found = result.found else { return }
         lightFound(search, itemID: found.itemID)
     }
 }
@@ -133,8 +173,14 @@ struct SearchResultRow: View {
         let project = project
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                ProjectIcon(project: project, size: .md)
-                    .modifier(FadedUnlit(faded: isDone))
+                if case .bot(let bot, _) = result {
+                    BotFace(bot: bot, size: .md)
+                } else if case .group(let group, _) = result {
+                    GroupFaces(faces: group.faces, size: .md)
+                } else {
+                    ProjectIcon(project: project, size: .md)
+                        .modifier(FadedUnlit(faded: isDone))
+                }
                 Text(title)
                     .font(.ui(.sm, weight: .medium))
                     .lineLimit(1)
@@ -172,6 +218,7 @@ struct SearchResultRow: View {
         switch result {
         case .draft(let listed): store.project(listed.draft.projectID)
         case .thread(let thread, _): store.project(thread.projectID)?.seen(from: thread)
+        case .bot, .group: nil
         }
     }
 
@@ -179,6 +226,8 @@ struct SearchResultRow: View {
         switch result {
         case .draft(let listed): listed.preview
         case .thread(let thread, _): thread.title
+        case .bot(let bot, _): bot.name
+        case .group(let group, _): group.title
         }
     }
 
@@ -210,12 +259,32 @@ struct SearchResultRow: View {
             } else {
                 ThreadStatus(thread: thread)
             }
+        case .bot(let bot, _):
+            if let jump {
+                KeyCaps([jump])
+                    .foregroundStyle(Color.themeForeground)
+            } else {
+                BotStatus(bot: bot)
+            }
+        case .group(let group, _):
+            if let jump {
+                KeyCaps([jump])
+                    .foregroundStyle(Color.themeForeground)
+            } else {
+                BotStatus(group: group)
+            }
         }
     }
 
     @ViewBuilder private func detail(project: Project?) -> some View {
-        if case .thread(_, let found?) = result {
-            Text(Self.excerpt(found))
+        if let found = result.found {
+            Text(Self.excerpt(found, by: result.bot?.name ?? result.group?.title))
+        } else if let group = result.group {
+            Text(group.preview.isEmpty ? group.subtitle : group.preview)
+                .foregroundStyle(Color.themeMutedStrongerForeground)
+        } else if let bot = result.bot {
+            Text(bot.preview.isEmpty ? "Bot" : bot.preview)
+                .foregroundStyle(Color.themeMutedStrongerForeground)
         } else {
             Text(project?.name ?? result.thread.map { URL(fileURLWithPath: $0.cwd).lastPathComponent } ?? "No project")
                 .foregroundStyle(Color.themeMutedStrongerForeground)
@@ -223,8 +292,8 @@ struct SearchResultRow: View {
     }
 
     /// Who wrote the message, then the message with what was searched for set off.
-    private static func excerpt(_ found: MessageMatch) -> AttributedString {
-        var line = AttributedString(found.byUser ? "You: " : "Agent: ")
+    private static func excerpt(_ found: MessageMatch, by bot: String?) -> AttributedString {
+        var line = AttributedString(found.byUser ? "You: " : "\(bot ?? "Agent"): ")
         line.foregroundColor = .themeMutedForeground
         line.font = .ui(.xs, weight: .medium)
         for part in found.parts {

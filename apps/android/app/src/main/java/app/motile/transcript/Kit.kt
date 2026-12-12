@@ -398,7 +398,7 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file)
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.member)
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
     val shown = remember(text, found, palette) { text.withCurrent(found, palette) }
@@ -529,6 +529,7 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.quote -> ChipKind.Quote
     TextMarks.reply -> ChipKind.Reply
     TextMarks.file -> ChipKind.File
+    TextMarks.member -> ChipKind.Member
     else -> null
 }
 

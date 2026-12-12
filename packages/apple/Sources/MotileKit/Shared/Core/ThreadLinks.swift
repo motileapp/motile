@@ -23,9 +23,18 @@ extension ThreadLink {
 }
 
 extension AppStore {
+    /// A link to a bot or a group as a link to its chat, which is what opens. One not known here
+    /// keeps its id, which opens nothing.
+    func chatLink(_ link: ThreadLink) -> ThreadLink {
+        if !link.groupId.isEmpty { return ThreadLink(serverId: link.serverId, threadId: groups[link.groupId]?.chatID ?? link.groupId) }
+        guard !link.botId.isEmpty else { return link }
+        return ThreadLink(serverId: link.serverId, threadId: bots[link.botId]?.chatID ?? link.botId)
+    }
+
     /// Opens the thread a chip links to: a side chat of the open thread in its tab beside it, any
     /// other thread in its place.
     func openLinked(_ link: ThreadLink) {
+        let link = chatLink(link)
         guard let thread = anyThread(link.threadId), link.serverId.isEmpty || thread.serverID == link.serverId || threads[link.threadId] != nil else {
             errorMessage = "That thread isn't on any of your servers."
             return
@@ -39,6 +48,11 @@ extension AppStore {
     /// What a thread's chip says of it on hover: its title, its project and server, its agent and
     /// model, and what it does now.
     func summary(of link: ThreadLink) -> String? {
+        let link = chatLink(link)
+        if let bot = bot(ofChat: link.threadId) {
+            return [bot.name, bot.subtitle(server: server(bot.serverID)?.shortName)].filter { !$0.isEmpty }.joined(separator: "\n")
+        }
+        if let group = group(ofChat: link.threadId) { return [group.title, group.subtitle].joined(separator: "\n") }
         guard let thread = anyThread(link.threadId) else { return nil }
         let place = [project(thread.projectID)?.name, server(thread.serverID)?.shortName].compactMap { $0 }
         let state = thread.needsApproval ? "Waiting for you" : thread.busy ? "Working" : thread.archivedAt != nil ? "Archived" : "Done"
@@ -50,13 +64,13 @@ extension AppStore {
     /// The thread a written link goes to, if it is on one of the servers.
     func threadOfLink(_ written: String) -> ThreadInfo? {
         guard let url = ThreadLink.address(in: written).flatMap(URL.init(string:)), let link = ThreadLink(url: url) else { return nil }
-        return anyThread(link.threadId)
+        return anyThread(chatLink(link).threadId)
     }
 
     /// What a thread's chip shows before its name: the icon of the thread's project once it is read,
     /// else the project's symbol. Nil for a thread on none of the servers.
     func chipIcon(ofThread address: String) -> SkillChip.Icon? {
-        guard let url = URL(string: address), let link = ThreadLink(url: url), let thread = anyThread(link.threadId) else { return nil }
+        guard let url = URL(string: address), let link = ThreadLink(url: url).map(chatLink), let thread = anyThread(link.threadId) else { return nil }
         let project = project(thread.projectID)
         guard let path = project?.iconPath else { return .symbol(project?.menuSymbol ?? .folder) }
         if let image = ImageFiles.shared.cached(path) { return .picture(image) }
@@ -66,6 +80,7 @@ extension AppStore {
 
     /// Opens the thread a link from outside the app names, once it is known.
     func openFromOutside(_ link: ThreadLink) {
+        let link = chatLink(link)
         let server = link.serverId.isEmpty ? anyThread(link.threadId)?.serverID ?? "" : link.serverId
         openThread(serverId: server, threadId: link.threadId)
     }

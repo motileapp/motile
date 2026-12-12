@@ -303,7 +303,8 @@ struct ChoiceList<Option: Hashable>: View {
     let options: [Option]
     let chosen: Option
     let label: (Option) -> String
-    let symbol: (Option) -> Symbol
+    /// What each one's symbol is; none for options without one.
+    var symbol: ((Option) -> Symbol)?
     let choose: (Option) -> Void
 
     var body: some View {
@@ -315,8 +316,14 @@ struct ChoiceList<Option: Hashable>: View {
                         dismiss()
                     } label: {
                         HStack {
-                            SymbolValue(label(option), symbol: symbol(option))
-                                .foregroundStyle(Color.themeForeground)
+                            Group {
+                                if let symbol {
+                                    SymbolValue(label(option), symbol: symbol(option))
+                                } else {
+                                    Text(label(option))
+                                }
+                            }
+                            .foregroundStyle(Color.themeForeground)
                             Spacer()
                             if option == chosen {
                                 Image(.check, size: .md)

@@ -17,6 +17,8 @@ data class SkillRow(
     val symbol: Symbol,
     /** The link to the thread it is, which picking it writes in place of the word typed. */
     val link: String? = null,
+    /** The member of a group chat it @mentions. */
+    val member: GroupFace? = null,
 ) {
     val id: String get() = name
 
@@ -27,11 +29,15 @@ data class SkillRow(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
         Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"),
     )
+
+    companion object {
+        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.Bot, member = member)
+    }
 }
 
-/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, or a file of the thread's folder a reply points at. */
+/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file of the thread's folder a reply points at, or a group chat's member an @mention names. */
 enum class ChipKind {
-    Skill, Command, Thread, Quote, Reply, File;
+    Skill, Command, Thread, Quote, Reply, File, Member;
 
     /** A link's chip, which is one as soon as the link is whole. */
     val isLink: Boolean get() = this == Thread || this == Quote || this == Reply
@@ -49,36 +55,50 @@ data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? =
  */
 data class SkillSpan(
     val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null,
-    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null,
+    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val member: GroupFace? = null,
 ) {
-    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of))
+    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), json.obj("member")?.let(GroupFace::of))
 
-    private constructor(json: JSON, quote: ChipQuote?) : this(
+    private constructor(json: JSON, quote: ChipQuote?, member: GroupFace?) : this(
         json.int("start"), json.int("len"), json.string("name"), json.string("label"),
         when {
             quote != null -> if (quote.reply) ChipKind.Reply else ChipKind.Quote
             json.obj("thread") != null -> ChipKind.Thread
             json.obj("file") != null -> ChipKind.File
+            member != null -> ChipKind.Member
             json.bool("command") -> ChipKind.Command
             else -> ChipKind.Skill
         },
         json.obj("thread")?.string("url"),
         json.obj("file")?.let(::ChipFile),
-        quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written"),
+        quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written")
+            ?: member?.let { "@" + json.string("label") },
         quote,
+        member,
     )
 
     val end: Int get() = start + length
 
+    init {
+        member?.let { ChipMembers.known[it.botID] = it }
+    }
+
     companion object {
         /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a quote's or an answer's. */
         fun mayBeIn(text: String): Boolean =
-            text.contains('$') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text)
+            text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text)
     }
 }
 
+/** The members chips have named, by their bots' ids, which a chip's face and colour are drawn from. */
+object ChipMembers {
+    val known = java.util.concurrent.ConcurrentHashMap<String, GroupFace>()
+}
+
 /** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, or the link to a thread. */
-data class SkillPick(val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null)
+data class SkillPick(
+    val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val member: GroupFace? = null,
+)
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
 
@@ -105,6 +125,8 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         skillMenuDismissed = null
         return closeSkillMenu()
     }
+    val group = selectedGroup?.takeIf { scope == ComposerScope.Main }
+    if (group != null) return showMentionMenu(beforeCursor, group)
     val project = composerProject(scope) ?: return closeSkillMenu()
     val account = composerAccount(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
@@ -130,6 +152,17 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         skillMenu = menu
         if (waiting != null) pickSkill()
     }
+}
+
+/** The group chat's members that fit the `@word` typed, which the client finds itself. */
+private fun AppStore.showMentionMenu(beforeCursor: String, group: GroupInfo) {
+    val menu = mentionMenu(beforeCursor, group)
+    if (menu?.typed != skillMenuDismissed) skillMenuDismissed = null
+    val shown = skillMenu?.rows?.map { it.name }
+    closeSkillMenu()
+    if (skillMenuDismissed != null || menu == null) return
+    if (menu.rows.map { it.name } != shown) skillHighlight = 0
+    skillMenu = menu
 }
 
 fun AppStore.closeSkillMenu() {
@@ -168,6 +201,10 @@ fun AppStore.pickLitSkill(orElse: (() -> Unit)?) {
 fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
+    picked.member?.let { member ->
+        skillPick = SkillPick((skillPick?.id ?: 0) + 1, member.botID, member.name, ChipKind.Member, member = member)
+        return closeSkillMenu()
+    }
     val kind = when {
         picked.link != null -> ChipKind.Thread
         picked.command -> ChipKind.Command

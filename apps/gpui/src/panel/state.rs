@@ -39,6 +39,14 @@ pub enum PanelTab {
     Agents,
     /// The images and videos of the thread.
     Media,
+    /// A bot's `MEMORY.md`.
+    Memory,
+    /// What a bot does by itself, on a schedule or when something changes.
+    Routines,
+    /// The programs a bot keeps apart from its chat.
+    Pages,
+    /// The bots of a group chat.
+    Members,
     /// The screen of the thread's server, live, to watch and control.
     Screen,
     /// The pull request of the branch the thread works on.
@@ -86,6 +94,17 @@ impl PanelTab {
     /// What the launcher offers to open a terminal with.
     pub const NEW_TERMINAL: PanelTab = PanelTab::Terminal(String::new());
 
+    /// A bot's tabs, always open in this order.
+    pub fn bot(screen: bool) -> Vec<PanelTab> {
+        let tabs = [PanelTab::Routines, PanelTab::Pages, PanelTab::Memory, PanelTab::Media];
+        tabs.into_iter().chain(screen.then_some(PanelTab::Screen)).collect()
+    }
+
+    /// A group chat's tabs, always open in this order.
+    pub fn group() -> Vec<PanelTab> {
+        vec![PanelTab::Members, PanelTab::Media]
+    }
+
     pub fn id(&self) -> String {
         match self {
             PanelTab::SideChat(id) if id.is_empty() => "side_chat".into(),
@@ -97,6 +116,10 @@ impl PanelTab {
             PanelTab::Files => "files".into(),
             PanelTab::Agents => "agents".into(),
             PanelTab::Media => "media".into(),
+            PanelTab::Memory => "memory".into(),
+            PanelTab::Routines => "routines".into(),
+            PanelTab::Pages => "pages".into(),
+            PanelTab::Members => "members".into(),
             PanelTab::Screen => "screen".into(),
             PanelTab::PullRequest => "pull_request".into(),
             PanelTab::PullRequestNumber(number) => format!("pull_request:{number}"),
@@ -154,6 +177,10 @@ impl PanelTab {
             PanelTab::Files => "Files".into(),
             PanelTab::Agents => "Agents".into(),
             PanelTab::Media => "Media".into(),
+            PanelTab::Memory => "Memory".into(),
+            PanelTab::Routines => "Routines".into(),
+            PanelTab::Pages => "Pages".into(),
+            PanelTab::Members => "Members".into(),
             PanelTab::Screen => "Screen".into(),
             PanelTab::PullRequest => "Pull Request".into(),
             PanelTab::PullRequestNumber(number) => format!("PR #{number}"),
@@ -177,6 +204,10 @@ impl PanelTab {
             PanelTab::Files => "folder",
             PanelTab::Agents => "bot",
             PanelTab::Media => "images",
+            PanelTab::Memory => "brain",
+            PanelTab::Routines => "repeat",
+            PanelTab::Pages => "layout-dashboard",
+            PanelTab::Members => "users",
             PanelTab::Screen => "monitor",
             PanelTab::PullRequest | PanelTab::PullRequestNumber(_) | PanelTab::PullRequests => "git-pull-request",
             PanelTab::Actions | PanelTab::ActionRun { .. } => "circle-play",
@@ -774,6 +805,14 @@ impl Store {
     pub fn panel_tabs(&self) -> PanelTabs {
         let mut tabs =
             self.panel_key().and_then(|key| self.right_panel.tabs_by_key.get(&key).cloned()).unwrap_or_default();
+        if let Some(fixed) = self.chat_tabs() {
+            tabs.tabs = fixed;
+            if tabs.active.as_ref().is_some_and(|active| !tabs.tabs.contains(active)) {
+                tabs.active = None;
+            }
+            tabs.active = tabs.active.or_else(|| tabs.tabs.first().cloned());
+            return tabs;
+        }
         tabs.tabs.retain(|tab| tab.integration().is_none_or(|integration| self.is_on(integration)));
         self.sync_terminals(&mut tabs);
         if tabs.active.as_ref().is_some_and(|active| !tabs.tabs.contains(active)) {
@@ -866,6 +905,9 @@ impl Store {
     /// Adds a blank tab, whose launcher takes the keyboard. A hidden panel that only has its blank
     /// tab just opens.
     pub fn open_blank_tab(&mut self) {
+        if self.chat_open() {
+            return self.set_panel_open(true);
+        }
         self.ask_launcher_focus();
         if !self.right_panel.is_open && self.panel_tabs().is_blank() {
             self.set_panel_open(true);
@@ -935,6 +977,9 @@ impl Store {
 
     /// Closes the tab. The one beside it is shown in its place.
     pub fn close_tab(&mut self, tab: &PanelTab) {
+        if self.chat_open() {
+            return;
+        }
         self.change_tabs(|tabs| {
             let Some(index) = tabs.tabs.iter().position(|open| open == tab) else { return };
             tabs.tabs.remove(index);
@@ -988,6 +1033,9 @@ impl Store {
     }
 
     pub fn close_other_tabs(&mut self, tab: &PanelTab) {
+        if self.chat_open() {
+            return;
+        }
         let closed: Vec<PanelTab> = self.panel_tabs().tabs.into_iter().filter(|open| open != tab).collect();
         self.end_terminals(&closed);
         self.change_tabs(|tabs| {
@@ -997,6 +1045,9 @@ impl Store {
     }
 
     pub fn close_all_tabs(&mut self) {
+        if self.chat_open() {
+            return;
+        }
         self.end_terminals(&self.panel_tabs().tabs);
         self.change_tabs(|tabs| {
             tabs.tabs.clear();
@@ -1011,7 +1062,7 @@ impl Store {
             return false;
         }
         let tabs = self.panel_tabs();
-        let Some(active) = tabs.active.clone().filter(|_| !tabs.is_blank()) else {
+        let Some(active) = tabs.active.clone().filter(|_| !tabs.is_blank() && !self.chat_open()) else {
             self.set_panel_open(false);
             return true;
         };

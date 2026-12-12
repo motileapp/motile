@@ -1,4 +1,4 @@
-//! The tree a client draws for a program: each of the library's 55 components with its props
+//! The tree a client draws for a program: each of the library's 57 components with its props
 //! final for drawing, as `crates/openui/LAYOUT.md` says. Lengths are points, colours tokens or an
 //! RGBA, text the runs prose rows use (UTF-16 offsets), and open-intelligent-ui's context rules
 //! are applied. `scripts/ui-types.sh` writes the Swift and Kotlin copies of these types, so this
@@ -324,6 +324,12 @@ pub enum UiKind {
         radius: Radius,
     },
     Chart {
+        canvas: Canvas,
+    },
+    Diagram {
+        canvas: Canvas,
+    },
+    Heatmap {
         canvas: Canvas,
     },
     Map {

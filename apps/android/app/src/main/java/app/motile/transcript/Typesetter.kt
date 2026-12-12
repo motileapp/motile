@@ -110,8 +110,8 @@ object Typesetter {
         }
     }
 
-    /** A message's line height: its text with five points between its lines. */
-    val messageLineHeight: TextUnit get() = (14f * Platform.scale * 1.2f + 5f).sp
+    /** A message's line height, a chat bubble's. */
+    val messageLineHeight: TextUnit get() = ChatText.pitch.sp
 
     /** A message's text with its links, and its skills' `$name`s and its threads' links as chips that the transcript draws behind their names. A thread's chip opens it. */
     fun message(message: MessageText, color: androidx.compose.ui.graphics.Color, palette: Palette): AnnotatedString {
@@ -125,7 +125,7 @@ object Typesetter {
         for (chip in chips) {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
-            val shown = addChip(builder, chip, palette)
+            val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), palette)
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }
@@ -146,7 +146,7 @@ object Typesetter {
      * the working colour, which opens the thread or brings the reply quoted into sight. Answers with what it shows.
      */
     private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette): String {
-        val kind = if (chip.kind.isLink) chip.kind else ChipKind.Skill
+        val kind = if (chip.kind.isLink || chip.kind == ChipKind.Member) chip.kind else ChipKind.Skill
         val start = builder.length
         val shown = SkillChip.shown(chip.label, kind)
         builder.append(shown)
@@ -156,15 +156,16 @@ object Typesetter {
 
     /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread, a quote's bring its reply into sight and a file's open the file in the panel. */
     private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
-        val (chipStyle, symbolStyle) = SkillChip.styles(palette, chip.kind)
-        val end = start + SkillChip.shown(chip.label, chip.kind).length
-        builder.addStyle(chipStyle, start, end)
-        builder.addStyle(symbolStyle, start + 1, start + 2)
-        builder.addStyle(SkillChip.leadStyle, start, start + 1)
+        val length = SkillChip.shown(chip.label, chip.kind).length
+        val end = start + length
+        builder.addStyle(SkillChip.style(palette, chip.kind, chip.name), start, end)
+        for ((style, from, to) in SkillChip.rooms(length)) builder.addStyle(style, start + from, start + to)
         builder.addStringAnnotation(TextMarks.of(chip.kind), chip.name, start, end)
+        chip.written?.let { builder.addStringAnnotation(TextMarks.written, it, start, end) }
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
         chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
         chip.quote?.let { quote -> builder.addLink(LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { Platform.openQuote(quote) }, start, end) }
+        chip.member?.let { member -> builder.addLink(LinkAnnotation.Clickable(TextMarks.member) { Platform.showBot(member.botID) }, start, end) }
     }
 
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {
@@ -285,13 +286,13 @@ object Typesetter {
         else -> 0
     }
 
-    /** A reply's paragraphs as blocks, with their runs, links and code coloured. */
-    fun prose(source: ProseSource, palette: Palette): List<ProseBlock> {
+    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's are as close as a message's, every block a step apart. */
+    fun prose(source: ProseSource, palette: Palette, chat: Boolean = false): List<ProseBlock> {
         val text = source.text
         val length = text.length
         fun valid(start: Int, len: Int) = start >= 0 && len > 0 && start + len <= length
         val builder = AnnotatedString.Builder(text)
-        builder.addStyle(SpanStyle(color = palette.mutedForeground, fontSize = Theme.proseSize), 0, length)
+        builder.addStyle(SpanStyle(color = if (chat) palette.foreground else palette.mutedForeground, fontSize = Theme.proseSize), 0, length)
 
         val headings = mutableListOf<IntRange>()
         for (para in source.paras) {
@@ -353,10 +354,11 @@ object Typesetter {
             if (!valid(chip.start, chip.length)) continue
             styleChip(builder, chip, chip.start, palette)
         }
-        return blocks(source, builder.toAnnotatedString())
+        return blocks(source, builder.toAnnotatedString(), chat)
     }
 
-    private fun blocks(source: ProseSource, whole: AnnotatedString): List<ProseBlock> {
+    private fun blocks(source: ProseSource, whole: AnnotatedString, chat: Boolean): List<ProseBlock> {
+        val lineHeight = if (chat) messageLineHeight else Theme.proseLineHeight
         val text = source.text
         fun piece(start: Int, end: Int): AnnotatedString {
             val from = start.coerceIn(0, text.length)
@@ -376,7 +378,8 @@ object Typesetter {
             }
             val ended = previous?.let(::block).orEmpty()
             val top = when {
-                previous == null -> before(para, true)
+                previous == null -> if (chat) 0f else before(para, true)
+                chat -> ChatText.paragraphGap
                 ended.isNotEmpty() && ended != block(para) && para.kind != "pre" -> BLOCK_GAP + before(para, false)
                 else -> after(previous) + before(para, false)
             }
@@ -392,14 +395,14 @@ object Typesetter {
                     val tab = all.text.indexOf('\t')
                     if (para.marker && tab >= 0) {
                         TextBlock(
-                            all.subSequence(tab + 1, all.length), Theme.proseLineHeight, indent, all.subSequence(0, tab), markerIndent, top, quote, joined,
+                            all.subSequence(tab + 1, all.length), lineHeight, indent, all.subSequence(0, tab), markerIndent, top, quote, joined,
                             offset = para.start + tab + 1, markerOffset = para.start,
                         )
                     } else {
-                        TextBlock(all, Theme.proseLineHeight, indent, null, 0f, top, quote, joined, offset = para.start)
+                        TextBlock(all, lineHeight, indent, null, 0f, top, quote, joined, offset = para.start)
                     }
                 }
-                "quote" -> TextBlock(piece(para.start, para.end), Theme.proseLineHeight, para.depth * QUOTE_INDENT, null, 0f, top, quote, joined, offset = para.start)
+                "quote" -> TextBlock(piece(para.start, para.end), lineHeight, para.depth * QUOTE_INDENT, null, 0f, top, quote, joined, offset = para.start)
                 "heading" -> {
                     val size = Theme.heading(para.level).fontSize.value
                     TextBlock(piece(para.start, para.end), (size * 1.2f + 3).sp, 0f, null, 0f, top, 0, false, offset = para.start)
@@ -413,7 +416,7 @@ object Typesetter {
                     tables += para.table
                     table(paras.filter { it.kind == "cell" && it.table == para.table }, ::piece, source, top)
                 }
-                else -> TextBlock(piece(para.start, para.end), Theme.proseLineHeight, 0f, null, 0f, top, 0, false, offset = para.start)
+                else -> TextBlock(piece(para.start, para.end), lineHeight, 0f, null, 0f, top, 0, false, offset = para.start)
             }
             blocks += block
             previousQuote = quote
@@ -438,4 +441,44 @@ object Typesetter {
         val headers = cells.filter { it.header }.map { it.row }.toSet().size
         return TableBlock(grid, aligns, headers, words.joinToString("\n") { it.joinToString("\t") }, top, starts)
     }
+}
+
+/**
+ * The text of a chat's bubbles, the user's and the bots' alike, spaced by what it measures in ink:
+ * lines close together, a paragraph or the name above a step further, and as much room above the
+ * first line's capitals as below the last line's baseline. In points, from the fonts' metrics.
+ */
+object ChatText {
+    /** `tall` is the height of the tallest letters, "l", which stand above the capitals. */
+    private class Metrics(val ascent: Float, val descent: Float, val tall: Float)
+
+    /** Read at a large size, where the letters' whole pixels are exact, and scaled to `size`. */
+    private fun metrics(size: Float, weight: Int): Metrics {
+        val large = 1000f
+        val paint = android.graphics.Paint().apply {
+            textSize = large
+            typeface = android.graphics.Typeface.create(null, weight, false)
+        }
+        val bounds = android.graphics.Rect().also { paint.getTextBounds("l", 0, 1, it) }
+        val scale = size / large
+        return Metrics(-paint.fontMetrics.ascent * scale, paint.fontMetrics.descent * scale, -bounds.top * scale)
+    }
+
+    private val body by lazy { metrics(Theme.proseSize.value, 400) }
+    private val name by lazy { metrics(app.motile.theme.TextSize.Sm.fontSize.value, 600) }
+
+    /** From one line's baseline to the next's. */
+    val pitch: Float get() = kotlin.math.round(Theme.proseSize.value * 1.3f)
+    /** What a paragraph, and the name, add to the pitch. */
+    val step: Float get() = app.motile.platform.scaled(5f)
+    private val inkPadding: Float get() = app.motile.platform.scaled(13f)
+
+    /** Between two paragraphs' text, whose lines' leading is trimmed: their baselines a pitch and a step apart. */
+    val paragraphGap: Float get() = pitch + step - body.ascent - body.descent
+    /** From the bubble's top to its text's, the tallest letters `inkPadding` down, and from its text's bottom to the bubble's. */
+    val top: Float get() = inkPadding - (body.ascent - body.tall)
+    val bottom: Float get() = inkPadding - body.descent
+    /** From the bubble's top to its name's, and from the name's bottom to the text's, a pitch and a step under its baseline. */
+    val nameTop: Float get() = inkPadding - (name.ascent - name.tall)
+    val nameGap: Float get() = pitch + step - body.ascent - name.descent
 }

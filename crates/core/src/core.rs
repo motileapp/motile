@@ -24,10 +24,10 @@ use motile_protocol::screen::ScreenInput;
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
-    Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference,
+    Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, Bucket, ComputerUse, ComputerUseState,
+    ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, Message, NewThread, PageAt, Preference,
     Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch, ToolStatus,
-    Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
+    Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -42,6 +42,8 @@ use crate::api::{
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
+use crate::bots::groups::{self, GroupView, MemberView};
+use crate::bots::{self, BotView, pages};
 use crate::browse;
 use crate::cache::{self, Cache, Held, Page};
 use crate::connection::{MAX_FILE_BYTES, NOT_CONNECTED, ServerAddr, bind, leave_relays, offline};
@@ -67,7 +69,7 @@ use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name,
+    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name, with_mentions,
 };
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
@@ -104,6 +106,8 @@ const AGENTS_EVERY: Duration = Duration::from_millis(100);
 const SHOWN_FILES: &str = "files";
 /// How many ticks pass between account checks when nobody is waiting for a server.
 const ACCOUNT_CHECK_TICKS: u64 = 30;
+/// How often the bots' texts of times are looked at again, every ten seconds.
+const BOT_TEXTS_TICKS: u64 = 5;
 /// How often the client looks for limits that have grown old, about once a minute.
 const LIMITS_CHECK_TICKS: u64 = 30;
 /// The servers before this one don't keep what their agents spend.
@@ -317,6 +321,12 @@ enum Input {
         key: String,
         value: Value,
     },
+    /// A bot's page that was asked for: it, its program and the state it was left in.
+    PageLoaded {
+        chat_id: String,
+        slug: String,
+        result: Result<(motile_protocol::wire::Page, String, Value), String>,
+    },
     /// What a program's tool call answered.
     UiToolDone {
         thread_id: String,
@@ -399,7 +409,12 @@ struct Server {
     /// What its agents' accounts had used when it last said, and when that was.
     limits: Vec<AgentLimits>,
     limits_read_at: Option<f64>,
+    /// Its threads, and its bots' chats, which are never listed as threads.
     threads: HashMap<String, Thread>,
+    /// Its bots, by their ids.
+    bots: HashMap<String, Bot>,
+    /// Its group chats, by their ids. Their chats are among `threads`, never listed as threads.
+    groups: HashMap<String, GroupChat>,
 }
 
 impl Server {
@@ -632,8 +647,22 @@ impl Drop for UiTimers {
     }
 }
 
+/// A bot's page the client shows, running beside its chat.
+struct OpenPage {
+    server_id: String,
+    bot_id: String,
+    slug: String,
+    /// The version shown, none until it is here.
+    version: Option<u64>,
+    programs: Programs,
+    ui_timers: UiTimers,
+}
+
 /// A server's screen a view shows: what it is shown at and where its input goes.
 struct WatchedScreen {
+    server_id: String,
+    /// The bot whose screen of its own it is.
+    bot_id: Option<String>,
     inputs: mpsc::UnboundedSender<ScreenInput>,
     task: AbortHandle,
     size: (u32, u32),
@@ -670,6 +699,8 @@ struct Core {
     account_error: Option<String>,
     servers: Vec<Server>,
     open: HashMap<String, OpenThread>,
+    /// The bots' pages the client shows, by their bots' chats.
+    pages: HashMap<String, OpenPage>,
     /// Where the client left each transcript, by its thread and its agent.
     places: HashMap<(String, Option<String>), Place>,
     /// Active threads that aren't open, kept current in the cache.
@@ -731,6 +762,11 @@ struct Core {
     /// The servers whose machine a dropdown shows, and what follows it.
     watched_stats: HashMap<String, AbortHandle>,
     watched_screens: HashMap<String, WatchedScreen>,
+    /// Each bot as the client was last told it, so that a view whose texts went on as time passed
+    /// is told again, and an unchanged one isn't.
+    shown_bots: HashMap<String, BotView>,
+    /// Each group chat as the client was last told it.
+    shown_groups: HashMap<String, GroupView>,
     /// The terminals views show, by terminal.
     watched_terminals: HashMap<String, terminal::Watched>,
     voice: Voice,
@@ -903,6 +939,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         account_error: None,
         servers: Vec::new(),
         open: HashMap::new(),
+        pages: HashMap::new(),
         places,
         followed: HashMap::new(),
         pending_sign_in: None,
@@ -918,6 +955,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         changes_hidden: false,
         watched_stats: HashMap::new(),
         watched_screens: HashMap::new(),
+        shown_bots: HashMap::new(),
+        shown_groups: HashMap::new(),
         watched_terminals: HashMap::new(),
         voice,
         preferences: own,
@@ -968,7 +1007,19 @@ impl Core {
         if transcript_of(&event).is_some_and(|thread_id| self.is_left(thread_id)) {
             return;
         }
-        if matches!(event, Event::ThreadUpsert { .. } | Event::Threads { .. } | Event::ThreadDeleted { .. }) {
+        let lists = matches!(
+            event,
+            Event::ThreadUpsert { .. }
+                | Event::Threads { .. }
+                | Event::ThreadDeleted { .. }
+                | Event::BotUpsert { .. }
+                | Event::Bots { .. }
+                | Event::BotDeleted { .. }
+                | Event::GroupUpsert { .. }
+                | Event::Groups { .. }
+                | Event::GroupDeleted { .. }
+        );
+        if lists {
             self.work_changed.set(true);
         }
         (self.sink)(event);
@@ -994,7 +1045,7 @@ impl Core {
         };
         let protocol = server.info.as_ref().map_or(0, |info| info.protocol);
         let thread = server.threads.get(thread_id);
-        protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none())
+        protocol >= SIDE_CHAT_PROTOCOL && thread.is_some_and(|thread| thread.parent.is_none() && !is_chat(thread))
     }
 
     /// The threads the agent of a composer on the server can read, for its `@` menu: those of the
@@ -1012,7 +1063,7 @@ impl Core {
             let projects: HashMap<String, String> =
                 self.cache.projects(key).into_iter().map(|project| (project.id, project.name)).collect();
             let elsewhere = (key != server_id).then(|| short_name(&server.device.name));
-            for thread in server.threads.values() {
+            for thread in server.threads.values().filter(|thread| !is_chat(thread)) {
                 let side_chat = writing_in.is_some() && thread.side_chat_of() == writing_in && key == server_id;
                 let started_by_user = thread.parent.is_none();
                 let kept = thread.archived_at.is_none() && thread.moved_to.is_none();
@@ -1284,28 +1335,38 @@ impl Core {
             Input::ToolCallFetched { thread_id, item_id, result } => {
                 self.tool_call_fetched(&thread_id, &item_id, result)
             }
+            Input::PageLoaded { chat_id, slug, result } => self.page_loaded(&chat_id, &slug, result),
             Input::UiToolDone { thread_id, row_id, serial, call, result } => {
-                self.with_programs(&thread_id, |programs| programs.tool_result(&row_id, serial, call, result))
+                self.with_row_programs(&thread_id, &row_id, |programs| {
+                    programs.tool_result(&row_id, serial, call, result)
+                })
             }
             Input::UiTick { thread_id, key } => {
-                if self.is_left(&thread_id) {
+                if !pages::is_page_row(&key.row_id) && self.is_left(&thread_id) {
                     return;
                 }
-                self.with_programs(&thread_id, |programs| programs.tick(&key))
+                self.with_row_programs(&thread_id, &key.row_id, |programs| programs.tick(&key))
             }
-            Input::UiWake { thread_id } => self.with_programs(&thread_id, |programs| programs.wake(Instant::now())),
+            Input::UiWake { thread_id } => {
+                self.with_programs(&thread_id, |programs| programs.wake(Instant::now()));
+                self.with_page_programs(&thread_id, |programs| programs.wake(Instant::now()));
+            }
             Input::UiImagesFound { thread_id, query, images } => {
-                let server_id = self.open.get(&thread_id).map(|open| open.server_id.clone());
-                if let Some(server_id) = server_id.filter(|_| !images.is_empty()) {
+                if let Some(server_id) = self.server_of_programs(&thread_id).filter(|_| !images.is_empty()) {
                     self.photos.entry(server_id).or_default().insert(query.clone(), images.clone());
                 }
-                self.with_programs(&thread_id, |programs| programs.images(&query, images))
+                let found = images.clone();
+                self.with_programs(&thread_id, |programs| programs.images(&query, images));
+                self.with_page_programs(&thread_id, |programs| programs.images(&query, found));
             }
             Input::UiRouted { thread_id, stops, points } => {
-                self.with_programs(&thread_id, |programs| programs.route(&stops, points))
+                let found = points.clone();
+                self.with_programs(&thread_id, |programs| programs.route(&stops, points));
+                self.with_page_programs(&thread_id, |programs| programs.route(&stops, found));
             }
             Input::UiHighlighted { thread_id, language, code } => {
-                self.with_programs(&thread_id, |programs| programs.highlighted(&language, &code))
+                self.with_programs(&thread_id, |programs| programs.highlighted(&language, &code));
+                self.with_page_programs(&thread_id, |programs| programs.highlighted(&language, &code));
             }
             Input::Gateway { key, event } => self.gateway_event(&key, event),
             Input::GatewayAnswered { id, answer } => self.gateway_answered(id, answer),
@@ -1347,6 +1408,13 @@ impl Core {
                 if self.relay.quiet_since.is_some_and(|since| since.elapsed() >= RELAY_QUIET) {
                     self.relay.quiet_since = None;
                     self.emit_servers();
+                }
+                if self.ticks.is_multiple_of(BOT_TEXTS_TICKS) {
+                    let servers: Vec<String> =
+                        self.servers.iter().map(|server| server.device.public_key.clone()).collect();
+                    for server_id in servers {
+                        self.refresh_bots(&server_id);
+                    }
                 }
                 if self.ticks.is_multiple_of(LIMITS_CHECK_TICKS) {
                     let servers: Vec<String> =
@@ -1432,8 +1500,18 @@ impl Core {
                 let projects: HashMap<String, String> =
                     self.cache.projects(server_id).into_iter().map(|project| (project.id, project.name)).collect();
                 let name = short_name(&server.device.name);
-                let project = |id: &str| projects.get(id).cloned().unwrap_or_default();
-                alerts::work_of(server_id, &name, server.threads.values(), project, at)
+                let project = |id: &str| match (bot_of_project(id), group_of_project(id)) {
+                    (Some(_), _) => "Bot".to_string(),
+                    (_, Some(_)) => "Group".to_string(),
+                    _ => projects.get(id).cloned().unwrap_or_default(),
+                };
+                let muted = |thread: &&Thread| {
+                    let bot = bot_of_project(&thread.project_id).and_then(|id| server.bots.get(id));
+                    let group = group_of_project(&thread.project_id).and_then(|id| server.groups.get(id));
+                    bot.is_some_and(|bot| bot.muted) || group.is_some_and(|group| group.muted)
+                };
+                let threads = server.threads.values().filter(|thread| !muted(thread));
+                alerts::work_of(server_id, &name, threads, project, at)
             })
             .collect();
         let same = work.len() == self.work.len()
@@ -1819,7 +1897,13 @@ impl Core {
             self.open.retain(|_, open| open.server_id != server_id);
             self.followed.retain(|_, followed| followed.server_id != server_id);
             self.media.remove(&self.cache.remove_server(&server_id));
+            self.cache.forget(&bots_key(&server_id));
+            self.cache.forget(&groups_key(&server_id));
+            self.shown_bots.retain(|_, view| view.server_id != server_id);
+            self.shown_groups.retain(|_, view| view.server_id != server_id);
             self.emit(Event::Threads { server_id: server_id.clone(), threads: Vec::new() });
+            self.emit(Event::Bots { server_id: server_id.clone(), bots: Vec::new() });
+            self.emit(Event::Groups { server_id: server_id.clone(), groups: Vec::new() });
             self.emit_projects(&server_id, Vec::new());
         }
 
@@ -1847,6 +1931,7 @@ impl Core {
                 cached.iter().map(|cached| (cached.thread.id.clone(), cached.thread.clone())).collect();
             let views: Vec<ThreadView> = cached
                 .iter()
+                .filter(|cached| !is_chat(&cached.thread))
                 .map(|cached| {
                     let children = children_of(&threads, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
@@ -1865,6 +1950,20 @@ impl Core {
                 limits_read_at: self.limits_read(&server_id).map(|(at, _)| at),
                 limits: self.limits_read(&server_id).map(|(_, limits)| limits).unwrap_or_default(),
                 threads,
+                bots: self
+                    .cache
+                    .kept::<Vec<Bot>>(&bots_key(&server_id))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|bot| (bot.id.clone(), bot))
+                    .collect(),
+                groups: self
+                    .cache
+                    .kept::<Vec<GroupChat>>(&groups_key(&server_id))
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|group| (group.id.clone(), group))
+                    .collect(),
             });
             added.push((server_id, views));
         }
@@ -1878,7 +1977,9 @@ impl Core {
         for (server_id, threads) in added {
             let projects = self.cache.projects(&server_id);
             self.emit_projects(&server_id, projects);
-            self.emit(Event::Threads { server_id, threads });
+            self.emit(Event::Threads { server_id: server_id.clone(), threads });
+            self.emit_bots(&server_id);
+            self.emit_groups(&server_id);
         }
         self.schedule_relay(RELAY_SOON);
         self.sync_gateway();
@@ -2579,39 +2680,47 @@ impl Core {
         }
     }
 
-    /// Shows the server's screen until `WatchScreen` turns it off, or it fails.
-    fn watch_screen(&mut self, server_id: String, size: (u32, u32)) {
+    /// Shows the server's screen, or the bot's screen of its own, until `WatchScreen` turns it
+    /// off, or it fails.
+    fn watch_screen(&mut self, server_id: String, bot_id: Option<String>, size: (u32, u32)) {
         let sink = self.sink.clone();
         let (inputs, received) = mpsc::unbounded_channel();
         let task = match self.link(&server_id) {
             Err(error) => {
-                sink(Event::Screen { screen: ScreenView::failed(&server_id, error) });
+                sink(Event::Screen { screen: ScreenView::failed(&server_id, bot_id.as_deref(), error) });
                 tokio::spawn(async {}).abort_handle()
             }
             Ok(link) => {
-                let id = server_id.clone();
+                let (id, bot) = (server_id.clone(), bot_id.clone());
                 tokio::spawn(async move {
-                    let mut view = ScreenView::connecting(&id);
+                    let mut view = ScreenView::connecting(&id, bot.as_deref());
                     sink(Event::Screen { screen: view.clone() });
                     let events = sink.clone();
                     let watched = link
-                        .watch_screen(size.0, size.1, received, |packet| {
+                        .watch_screen(size, bot.clone(), received, |packet| {
                             if view.take(packet) {
                                 events(Event::Screen { screen: view.clone() });
                             }
                         })
                         .await;
                     let Err(error) = watched else { return };
-                    tracing::info!("stopped showing the screen of {id}: {error:#}");
+                    tracing::info!("stopped showing the screen {}: {error:#}", view.screen_id);
                     // The server's own reason, when it gave one, is what the client keeps showing.
                     if view.status != ScreenStatus::Failed {
-                        sink(Event::Screen { screen: ScreenView::failed(&id, error.to_string()) });
+                        sink(Event::Screen { screen: ScreenView::failed(&id, bot.as_deref(), error.to_string()) });
                     }
                 })
                 .abort_handle()
             }
         };
-        self.watched_screens.insert(server_id, WatchedScreen { inputs, task, size });
+        let screen_id = crate::screen::screen_id(&server_id, bot_id.as_deref());
+        self.watched_screens.insert(screen_id, WatchedScreen { server_id, bot_id, inputs, task, size });
+    }
+
+    /// The bot whose screen of its own a client asks for: none where the bots share the server's.
+    fn own_screen_of(&self, server_id: &str, bot_id: Option<String>) -> Option<String> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id)?;
+        bot_id.filter(|bot_id| server.bots.get(bot_id).is_some_and(|bot| bot.own_screen))
     }
 
     /// Shows the thread's terminal until `WatchTerminal` turns it off, or it ends.
@@ -3665,9 +3774,14 @@ impl Core {
                         self.emit(Event::ServerStats { server_id: server_id.to_string(), stats: loading });
                         self.watch_stats(server_id.to_string());
                     }
-                    let screen = self.watched_screens.get(server_id).filter(|watched| watched.task.is_finished());
-                    if let Some(size) = screen.map(|watched| watched.size) {
-                        self.watch_screen(server_id.to_string(), size);
+                    let screens: Vec<(Option<String>, (u32, u32))> = self
+                        .watched_screens
+                        .values()
+                        .filter(|watched| watched.server_id == server_id && watched.task.is_finished())
+                        .map(|watched| (watched.bot_id.clone(), watched.size))
+                        .collect();
+                    for (bot_id, size) in screens {
+                        self.watch_screen(server_id.to_string(), bot_id, size);
                     }
                     let terminals: Vec<(String, String, (u16, u16))> = self
                         .watched_terminals
@@ -3701,7 +3815,7 @@ impl Core {
 
     fn list_message(&mut self, server_id: &str, message: Message) {
         match message {
-            Message::Welcome { server: info, threads, projects, removed, .. } => {
+            Message::Welcome { server: info, threads, projects, removed, bots, groups, .. } => {
                 let threads = match removed {
                     Some(removed) => {
                         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
@@ -3709,14 +3823,21 @@ impl Core {
                     }
                     None => threads,
                 };
+                let threads: Vec<Thread> = threads.into_iter().filter(|thread| !is_chat(thread)).collect();
+                let chats: Vec<Thread> = bots.iter().map(Bot::chat).chain(groups.iter().map(GroupChat::chat)).collect();
                 self.cache.set_server_info(server_id, &info);
-                self.media.remove(&self.cache.set_threads(server_id, &threads));
+                self.media.remove(&self.cache.set_threads(server_id, &[threads.as_slice(), &chats].concat()));
                 self.cache.set_projects(server_id, &projects);
+                self.cache.keep(&bots_key(server_id), &bots);
+                self.cache.keep(&groups_key(server_id), &groups);
                 let Some(server) = self.server_mut(server_id) else { return };
                 server.info = Some(info);
                 self.reprogram(server_id, true);
                 let Some(server) = self.server_mut(server_id) else { return };
-                server.threads = threads.iter().map(|thread| (thread.id.clone(), thread.clone())).collect();
+                server.threads =
+                    threads.iter().chain(&chats).map(|thread| (thread.id.clone(), thread.clone())).collect();
+                server.bots = bots.into_iter().map(|bot| (bot.id.clone(), bot)).collect();
+                server.groups = groups.into_iter().map(|group| (group.id.clone(), group)).collect();
                 let views = threads.iter().map(|thread| self.thread_view(server_id, thread)).collect();
                 let Some(server) = self.server_mut(server_id) else { return };
                 // Threads deleted while the client was away are no longer followed.
@@ -3726,6 +3847,8 @@ impl Core {
                     .retain(|thread_id, followed| followed.server_id != server_id || known.contains(thread_id));
                 self.emit_servers();
                 self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
+                self.emit_bots(server_id);
+                self.emit_groups(server_id);
                 self.emit_projects(server_id, projects);
                 for thread_id in known {
                     self.refollow(server_id, &thread_id);
@@ -3817,6 +3940,10 @@ impl Core {
                 }
                 self.schedule_relay(RELAY_AFTER_CHANGE);
             }
+            Message::BotUpsert { bot } => self.bot_changed(server_id, bot),
+            Message::BotDeleted { bot_id } => self.bot_deleted(server_id, &bot_id),
+            Message::GroupUpsert { group } => self.group_changed(server_id, group),
+            Message::GroupDeleted { group_id } => self.group_deleted(server_id, &group_id),
             other => tracing::debug!("unexpected message on the thread list: {other:?}"),
         }
     }
@@ -4516,6 +4643,27 @@ impl Core {
         }
     }
 
+    /// The programs a row is among: the open page's, or its thread's.
+    fn with_row_programs(&mut self, thread_id: &str, row_id: &str, act: impl FnOnce(&mut Programs) -> Vec<Out>) {
+        match pages::is_page_row(row_id) {
+            true => self.with_page_programs(thread_id, act),
+            false => self.with_programs(thread_id, act),
+        }
+    }
+
+    /// The server of an open thread's programs, or of the open page of the bot it is the chat of.
+    fn server_of_programs(&self, thread_id: &str) -> Option<String> {
+        let open = self.open.get(thread_id).map(|open| open.server_id.clone());
+        open.or_else(|| self.pages.get(thread_id).map(|page| page.server_id.clone()))
+    }
+
+    fn ui_timers(&mut self, thread_id: &str, row_id: &str) -> Option<&mut UiTimers> {
+        match pages::is_page_row(row_id) {
+            true => self.pages.get_mut(thread_id).map(|page| &mut page.ui_timers),
+            false => self.open.get_mut(thread_id).map(|open| &mut open.ui_timers),
+        }
+    }
+
     fn with_programs(&mut self, thread_id: &str, act: impl FnOnce(&mut Programs) -> Vec<Out>) {
         self.refresh_programs(thread_id);
         let Some(open) = self.open.get_mut(thread_id) else { return };
@@ -4528,7 +4676,7 @@ impl Core {
         if outs.is_empty() {
             return;
         }
-        let Some(server_id) = self.open.get(thread_id).map(|open| open.server_id.clone()) else { return };
+        let Some(server_id) = self.server_of_programs(thread_id) else { return };
         let link = self.link(&server_id);
         let inputs = self.inputs.clone();
         let mut sends = Vec::new();
@@ -4576,14 +4724,23 @@ impl Core {
                             }
                         }
                     });
-                    if let Some(open) = self.open.get_mut(&thread_id) {
-                        open.ui_timers.set(key, task.abort_handle());
+                    if let Some(timers) = self.ui_timers(&thread_id, &key.row_id) {
+                        timers.set(key, task.abort_handle());
                     }
                 }
                 Out::Stop { key } => {
-                    if let Some(open) = self.open.get_mut(&thread_id) {
-                        open.ui_timers.stop(&key);
+                    if let Some(timers) = self.ui_timers(&thread_id, &key.row_id) {
+                        timers.stop(&key);
                     }
+                }
+                Out::Save { item_id, state, .. } if item_id.starts_with(pages::PAGE_ITEM) => {
+                    let (Ok(link), Some(page)) = (link.clone(), self.pages.get(&thread_id)) else { continue };
+                    let request = Request::SetPageUi { bot_id: page.bot_id.clone(), slug: page.slug.clone(), state };
+                    tokio::spawn(async move {
+                        if let Err(error) = link.request(&request).await {
+                            tracing::debug!("couldn't keep a page's state: {error:#}");
+                        }
+                    });
                 }
                 Out::Save { item_id, block, state } => {
                     let Ok(link) = link.clone() else { continue };
@@ -4926,6 +5083,12 @@ impl Core {
                 }
                 self.reply(id, Ok(json!({})));
             }
+            Command::SetClock { hour12 } => {
+                if crate::render::clock::set_hour12(hour12) {
+                    self.retime();
+                }
+                self.reply(id, Ok(json!({})));
+            }
             Command::SetNotifications { settings } => {
                 self.notifications = settings;
                 settings.save(&self.config.data_dir);
@@ -5061,9 +5224,11 @@ impl Core {
                 }
                 self.reply(id, Ok(json!({})));
             }
-            Command::WatchScreen { server_id, on, width, height } => {
+            Command::WatchScreen { server_id, bot_id, on, width, height } => {
                 let size = (width.max(64), height.max(64));
-                let watching = self.watched_screens.get_mut(&server_id).filter(|watched| !watched.task.is_finished());
+                let bot_id = self.own_screen_of(&server_id, bot_id);
+                let screen_id = crate::screen::screen_id(&server_id, bot_id.as_deref());
+                let watching = self.watched_screens.get_mut(&screen_id).filter(|watched| !watched.task.is_finished());
                 match (on, watching) {
                     (true, Some(watched)) => {
                         if watched.size != size {
@@ -5071,9 +5236,9 @@ impl Core {
                             let _ = watched.inputs.send(ScreenInput::Resize { width: size.0, height: size.1 });
                         }
                     }
-                    (true, None) => self.watch_screen(server_id, size),
+                    (true, None) => self.watch_screen(server_id, bot_id, size),
                     (false, _) => {
-                        if let Some(watched) = self.watched_screens.remove(&server_id) {
+                        if let Some(watched) = self.watched_screens.remove(&screen_id) {
                             watched.task.abort();
                         }
                     }
@@ -5123,8 +5288,9 @@ impl Core {
                     reply(&sink, id, result);
                 });
             }
-            Command::ScreenInput { server_id, input } => {
-                if let Some(watched) = self.watched_screens.get(&server_id) {
+            Command::ScreenInput { server_id, bot_id, input } => {
+                let screen_id = crate::screen::screen_id(&server_id, self.own_screen_of(&server_id, bot_id).as_deref());
+                if let Some(watched) = self.watched_screens.get(&screen_id) {
                     let _ = watched.inputs.send(input);
                 }
                 self.reply(id, Ok(json!({})));
@@ -5258,6 +5424,7 @@ impl Core {
                 self.mark_seen(&thread_id);
                 self.reply(id, Ok(json!({})));
             }
+            Command::BotFaces => self.reply(id, Ok(json!({ "faces": bots::face_choices() }))),
             Command::Request { server_id, request: Request::Delete { thread_id } } if self.is_removed(&server_id) => {
                 self.delete_copy(id, &server_id, &thread_id);
             }
@@ -5366,18 +5533,15 @@ impl Core {
                 self.answer_with_skills(id, server_id, project_id, String::new(), true, |_| Value::Null);
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
+                let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
                 if motile_protocol::skills::mentions(&text).is_empty() {
-                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], side_chats) })));
+                    let chips = with_mentions(skills::chips(&text, &[], side_chats), &text, &members);
+                    return self.reply(id, Ok(json!({ "chips": chips })));
                 }
-                self.answer_with_skills(
-                    id,
-                    server_id,
-                    project_id,
-                    account,
-                    false,
-                    move |skills| json!({ "chips": skills::chips(&text, skills, side_chats) }),
-                );
+                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
+                    json!({ "chips": with_mentions(skills::chips(&text, skills, side_chats), &text, &members) })
+                });
             }
             Command::Collapses { text } => {
                 self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
@@ -6086,8 +6250,10 @@ impl Core {
                 for server in asked {
                     let Some(link) = server.link.clone() else { continue };
                     let server_id = server.device.public_key.clone();
-                    for project in self.cache.projects(&server_id) {
-                        project_names.insert((server_id.clone(), project.id), project.name);
+                    for (id, name) in
+                        self.cache.projects(&server_id).into_iter().map(|p| (p.id, p.name)).chain(bot_names(server))
+                    {
+                        project_names.insert((server_id.clone(), id), name);
                     }
                     server_names.insert(server_id.clone(), server.device.name.clone());
                     let proxies =
@@ -6193,8 +6359,10 @@ impl Core {
                 for server in asked {
                     let Some(link) = server.link.clone() else { continue };
                     let server_id = server.device.public_key.clone();
-                    for project in self.cache.projects(&server_id) {
-                        names.projects.insert((server_id.clone(), project.id), project.name);
+                    for (id, name) in
+                        self.cache.projects(&server_id).into_iter().map(|p| (p.id, p.name)).chain(bot_names(server))
+                    {
+                        names.projects.insert((server_id.clone(), id), name);
                     }
                     names.servers.insert(server_id.clone(), server.device.name.clone());
                     links.push((server_id, link));
@@ -6620,11 +6788,19 @@ impl Core {
                 self.reply(id, Ok(json!({})));
             }
             Command::Ui { thread_id, row_id, node, event } => {
-                self.with_programs(&thread_id, |programs| programs.event(&row_id, &node, event));
+                self.with_row_programs(&thread_id, &row_id, |programs| programs.event(&row_id, &node, event));
                 self.reply(id, Ok(json!({})));
             }
             Command::UiConfirm { thread_id, row_id, call_id, allow } => {
-                self.with_programs(&thread_id, |programs| programs.confirm(&row_id, call_id, allow));
+                self.with_row_programs(&thread_id, &row_id, |programs| programs.confirm(&row_id, call_id, allow));
+                self.reply(id, Ok(json!({})));
+            }
+            Command::OpenPage { server_id, bot_id, slug } => {
+                self.open_page(&server_id, &bot_id, slug);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::ClosePage { bot_id } => {
+                self.pages.retain(|_, page| page.bot_id != bot_id);
                 self.reply(id, Ok(json!({})));
             }
             Command::ToggleRow { thread_id, row_id } => {
@@ -7078,8 +7254,15 @@ impl Core {
     fn reach_changed(&mut self, server_id: &str) {
         let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
         let out_of_reach = server.out_of_reach;
-        let views = server.threads.values().map(|thread| self.thread_view(server_id, thread)).collect();
+        let views = server
+            .threads
+            .values()
+            .filter(|thread| !is_chat(thread))
+            .map(|thread| self.thread_view(server_id, thread))
+            .collect();
         self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
+        self.emit_bots(server_id);
+        self.emit_groups(server_id);
         let open: Vec<(String, bool)> = self
             .open
             .iter()
@@ -7164,6 +7347,7 @@ impl Core {
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);
         transcript.set_agents(&agents, &threads);
+        transcript.set_chat(self.chat_of(thread_id));
         transcript.load(items);
         transcript.freeze(out_of_reach);
         let held = self.cache.held(thread_id);
@@ -7286,8 +7470,317 @@ impl Core {
             server.threads.get(thread_id).map(|thread| (server.device.public_key.clone(), thread.clone()))
         });
         let Some((server_id, thread)) = found else { return };
+        if let Some(bot_id) = bot_of_project(&thread.project_id) {
+            return self.emit_bot(&server_id, bot_id);
+        }
+        if let Some(group_id) = group_of_project(&thread.project_id) {
+            return self.emit_group(&server_id, group_id);
+        }
         let view = ThreadView { unread: false, ..self.thread_view(&server_id, &thread) };
         self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+    }
+
+    // ---- bots ----
+
+    /// The server's bots as the client shows them.
+    fn bot_views(&self, server_id: &str) -> Vec<BotView> {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return Vec::new();
+        };
+        let holder = server.bots.values().find(|bot| bot.holds_screen).map(|bot| bot.name.as_str());
+        let (out_of_reach, seen_at) = (self.out_of_reach(server_id), |bot: &Bot| self.cache.seen_at(&bot.chat_id));
+        server.bots.values().map(|bot| bots::view(server_id, bot, seen_at(bot), out_of_reach, holder)).collect()
+    }
+
+    fn emit_bots(&mut self, server_id: &str) {
+        let bots = self.bot_views(server_id);
+        for view in &bots {
+            self.shown_bots.insert(view.bot.id.clone(), view.clone());
+        }
+        self.emit(Event::Bots { server_id: server_id.to_string(), bots });
+        self.refresh_members();
+    }
+
+    fn emit_bot(&mut self, server_id: &str, bot_id: &str) {
+        let Some(view) = self.bot_views(server_id).into_iter().find(|view| view.bot.id == bot_id) else { return };
+        self.shown_bots.insert(view.bot.id.clone(), view.clone());
+        self.emit(Event::BotUpsert { bot: Box::new(view) });
+    }
+
+    /// Tells the client of the bots whose views changed since it was last told: their texts of
+    /// times, which go on as time passes, and which bot uses the server's screen.
+    fn refresh_bots(&mut self, server_id: &str) {
+        let views = self.bot_views(server_id);
+        for view in bots::changed(&mut self.shown_bots, views) {
+            self.emit(Event::BotUpsert { bot: Box::new(view) });
+        }
+    }
+
+    fn keep_bots(&self, server_id: &str) {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
+        self.cache.keep(&bots_key(server_id), &server.bots.values().collect::<Vec<_>>());
+    }
+
+    fn bot_changed(&mut self, server_id: &str, bot: Bot) {
+        self.page_changed(&bot);
+        let chat = bot.chat();
+        self.cache.upsert_thread(server_id, &chat);
+        let Some(server) = self.server_mut(server_id) else { return };
+        let (bot_id, chat_id) = (bot.id.clone(), chat.id.clone());
+        server.threads.insert(chat_id.clone(), chat);
+        server.bots.insert(bot_id.clone(), bot);
+        self.keep_bots(server_id);
+        self.emit_bot(server_id, &bot_id);
+        self.refresh_bots(server_id);
+        self.refresh_groups(server_id);
+        self.refollow(server_id, &chat_id);
+    }
+
+    fn bot_deleted(&mut self, server_id: &str, bot_id: &str) {
+        let Some(server) = self.server_mut(server_id) else { return };
+        let Some(bot) = server.bots.remove(bot_id) else { return };
+        server.threads.remove(&bot.chat_id);
+        self.media.remove(&self.cache.remove_thread(&bot.chat_id));
+        self.open.remove(&bot.chat_id);
+        self.pages.remove(&bot.chat_id);
+        self.followed.remove(&bot.chat_id);
+        self.keep_bots(server_id);
+        self.shown_bots.remove(bot_id);
+        self.emit(Event::BotDeleted { bot_id: bot_id.to_string() });
+        self.refresh_bots(server_id);
+        self.refresh_groups(server_id);
+    }
+
+    // ---- group chats ----
+
+    /// The server's group chats as the client shows them.
+    fn group_views(&self, server_id: &str) -> Vec<GroupView> {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
+            return Vec::new();
+        };
+        let out_of_reach = self.out_of_reach(server_id);
+        let view = |group: &GroupChat| {
+            groups::view(server_id, group, &server.bots, self.cache.seen_at(&group.chat_id), out_of_reach)
+        };
+        server.groups.values().map(view).collect()
+    }
+
+    fn emit_groups(&mut self, server_id: &str) {
+        let groups = self.group_views(server_id);
+        for view in &groups {
+            self.shown_groups.insert(view.group.id.clone(), view.clone());
+        }
+        self.emit(Event::Groups { server_id: server_id.to_string(), groups });
+        self.refresh_members();
+    }
+
+    /// Whether the thread is a bot's chat, with no members, or a group chat's, with its members.
+    fn chat_of(&self, thread_id: &str) -> Option<Vec<MemberView>> {
+        if let Some(group) = self.shown_groups.values().find(|view| view.group.chat_id == thread_id) {
+            return Some(group.faces.clone());
+        }
+        let bot_chat = self.servers.iter().any(|server| server.bots.values().any(|bot| bot.chat_id == thread_id));
+        bot_chat.then(Vec::new)
+    }
+
+    /// Shows the open chats as bubbles, and the @mentions in group chats of their members as they are now.
+    fn refresh_members(&mut self) {
+        let open: Vec<String> = self.open.keys().cloned().collect();
+        for thread_id in open {
+            let chat = self.chat_of(&thread_id);
+            let Some(splice) = self.open.get_mut(&thread_id).and_then(|open| open.transcript.set_chat(chat)) else {
+                continue;
+            };
+            self.emit_rows(&thread_id, false, splice);
+        }
+    }
+
+    /// Writes the open transcripts' times and the bots' again, on the clock the device shows now.
+    fn retime(&mut self) {
+        let open: Vec<String> = self.open.keys().cloned().collect();
+        for thread_id in open {
+            let Some(splice) = self.open.get_mut(&thread_id).and_then(|open| open.transcript.retime()) else {
+                continue;
+            };
+            self.emit_rows(&thread_id, false, splice);
+        }
+        let servers: Vec<String> = self.servers.iter().map(|server| server.device.public_key.clone()).collect();
+        for server_id in servers {
+            self.refresh_bots(&server_id);
+        }
+    }
+
+    fn emit_group(&mut self, server_id: &str, group_id: &str) {
+        let Some(view) = self.group_views(server_id).into_iter().find(|view| view.group.id == group_id) else {
+            return;
+        };
+        self.shown_groups.insert(view.group.id.clone(), view.clone());
+        self.emit(Event::GroupUpsert { group: Box::new(view) });
+        self.refresh_members();
+    }
+
+    /// Tells the client of the group chats whose views changed since it was last told, as their
+    /// members' faces and names change.
+    fn refresh_groups(&mut self, server_id: &str) {
+        for view in self.group_views(server_id) {
+            if self.shown_groups.get(&view.group.id) == Some(&view) {
+                continue;
+            }
+            self.shown_groups.insert(view.group.id.clone(), view.clone());
+            self.emit(Event::GroupUpsert { group: Box::new(view) });
+        }
+        self.refresh_members();
+    }
+
+    fn keep_groups(&self, server_id: &str) {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
+        self.cache.keep(&groups_key(server_id), &server.groups.values().collect::<Vec<_>>());
+    }
+
+    fn group_changed(&mut self, server_id: &str, group: GroupChat) {
+        let chat = group.chat();
+        self.cache.upsert_thread(server_id, &chat);
+        let Some(server) = self.server_mut(server_id) else { return };
+        let (group_id, chat_id) = (group.id.clone(), chat.id.clone());
+        server.threads.insert(chat_id.clone(), chat);
+        server.groups.insert(group_id.clone(), group);
+        self.keep_groups(server_id);
+        self.emit_group(server_id, &group_id);
+        self.refollow(server_id, &chat_id);
+    }
+
+    fn group_deleted(&mut self, server_id: &str, group_id: &str) {
+        let Some(server) = self.server_mut(server_id) else { return };
+        let Some(group) = server.groups.remove(group_id) else { return };
+        server.threads.remove(&group.chat_id);
+        self.media.remove(&self.cache.remove_thread(&group.chat_id));
+        self.open.remove(&group.chat_id);
+        self.followed.remove(&group.chat_id);
+        self.keep_groups(server_id);
+        self.shown_groups.remove(group_id);
+        self.emit(Event::GroupDeleted { group_id: group_id.to_string() });
+    }
+
+    // ---- pages ----
+
+    fn open_page(&mut self, server_id: &str, bot_id: &str, slug: String) {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let Some(chat_id) = server.and_then(|server| server.bots.get(bot_id)).map(|bot| bot.chat_id.clone()) else {
+            let message = "That bot is no longer on its server.".to_string();
+            return self.emit(Event::PageGone { bot_id: bot_id.to_string(), slug, message });
+        };
+        let page = OpenPage {
+            server_id: server_id.to_string(),
+            bot_id: bot_id.to_string(),
+            slug,
+            version: None,
+            programs: Programs::with_photos(self.photos.get(server_id).unwrap_or(&HashMap::new())),
+            ui_timers: UiTimers::default(),
+        };
+        self.pages.insert(chat_id.clone(), page);
+        self.fetch_bot_page(&chat_id);
+    }
+
+    fn fetch_bot_page(&self, chat_id: &str) {
+        let Some(page) = self.pages.get(chat_id) else { return };
+        let request = Request::GetPage { bot_id: page.bot_id.clone(), slug: page.slug.clone() };
+        let (link, inputs) = (self.link(&page.server_id), self.inputs.clone());
+        let (chat_id, slug) = (chat_id.to_string(), page.slug.clone());
+        tokio::spawn(async move {
+            let answer = match link {
+                Ok(link) => link.request(&request).await.map_err(error_text),
+                Err(error) => Err(error),
+            };
+            let result = match answer {
+                Ok(Message::PageProgram { page, program, state }) => Ok((page, program, state)),
+                Ok(Message::Error { message }) => Err(message),
+                Ok(other) => Err(unexpected(&other)),
+                Err(error) => Err(error),
+            };
+            let _ = inputs.send(Input::PageLoaded { chat_id, slug, result });
+        });
+    }
+
+    /// Runs the page's program that came, from the state it was left in, in place of the version
+    /// before.
+    fn page_loaded(
+        &mut self,
+        chat_id: &str,
+        slug: &str,
+        result: Result<(motile_protocol::wire::Page, String, Value), String>,
+    ) {
+        let Some(open) = self.pages.get(chat_id).filter(|open| open.slug == slug) else { return };
+        let (page, program, state) = match result {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                let bot_id = open.bot_id.clone();
+                self.pages.remove(chat_id);
+                return self.emit(Event::PageGone { bot_id, slug: slug.to_string(), message });
+            }
+        };
+        if open.version.is_some_and(|version| version >= page.version) {
+            return;
+        }
+        let photos = Programs::with_photos(self.photos.get(&open.server_id).unwrap_or(&HashMap::new()));
+        let Some(open) = self.pages.get_mut(chat_id) else { return };
+        open.version = Some(page.version);
+        open.programs = photos;
+        open.ui_timers = UiTimers::default();
+        let (server_id, bot_id) = (open.server_id.clone(), open.bot_id.clone());
+        self.refresh_page_programs(chat_id);
+        let Some(open) = self.pages.get_mut(chat_id) else { return };
+        let row_id = pages::row_id(slug);
+        let mut rows = [Row {
+            id: row_id.clone(),
+            item: format!("{}{slug}", pages::PAGE_ITEM),
+            nested: false,
+            kind: RowKind::Ui { ui: crate::render::openui::UiRow::new(program, true) },
+            after: None,
+        }];
+        let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
+        let outs = open.programs.dress(&mut rows, &saved);
+        let [Row { kind: RowKind::Ui { ui }, .. }] = rows else { return };
+        let view = pages::view(&page, now(), &chrono::Local, crate::render::clock::hour12());
+        let chat_id = chat_id.to_string();
+        let event =
+            Event::Page { server_id, bot_id, chat_id: chat_id.clone(), row_id, page: Box::new(view), ui: Box::new(ui) };
+        self.emit(event);
+        self.carry_out(&chat_id, outs);
+    }
+
+    /// Fetches the open page of the bot again once it is saved anew, and lets it go once deleted.
+    fn page_changed(&mut self, bot: &Bot) {
+        let Some(open) = self.pages.get(&bot.chat_id) else { return };
+        let Some(shown) = open.version else { return };
+        match bot.pages.iter().find(|page| page.slug == open.slug) {
+            Some(page) if page.version > shown => self.fetch_bot_page(&bot.chat_id),
+            Some(_) => {}
+            None => {
+                let (bot_id, slug) = (open.bot_id.clone(), open.slug.clone());
+                self.pages.remove(&bot.chat_id);
+                let message = "The bot deleted this page.".to_string();
+                self.emit(Event::PageGone { bot_id, slug, message });
+            }
+        }
+    }
+
+    fn with_page_programs(&mut self, chat_id: &str, act: impl FnOnce(&mut Programs) -> Vec<Out>) {
+        self.refresh_page_programs(chat_id);
+        let Some(open) = self.pages.get_mut(chat_id) else { return };
+        let outs = act(&mut open.programs);
+        self.carry_out(chat_id, outs);
+    }
+
+    /// Tells the page's programs what its server can do and how much its bot may.
+    fn refresh_page_programs(&mut self, chat_id: &str) {
+        let Some(open) = self.pages.get(chat_id) else { return };
+        let server = self.servers.iter().find(|server| server.device.public_key == open.server_id);
+        let limited = runs_no_programs(server.and_then(|server| server.info.as_ref()));
+        let bot = server.and_then(|server| server.bots.get(&open.bot_id));
+        let full_access = bot.is_some_and(|bot| bot.access == Access::Full);
+        let Some(open) = self.pages.get_mut(chat_id) else { return };
+        open.programs.limited = limited;
+        open.programs.full_access = full_access;
     }
 
     fn highlight(&self, thread_id: &str, row_ids: &[String]) {
@@ -7667,6 +8160,26 @@ fn view_of(
 
 /// A turn ended after the user last looked, and nothing works on. A thread never opened here
 /// doesn't nag.
+/// The server's bots' names by the projects their turns are counted under.
+fn bot_names(server: &Server) -> impl Iterator<Item = (String, String)> + '_ {
+    server.bots.values().map(|bot| (motile_protocol::wire::bot_project_id(&bot.id), bot.name.clone()))
+}
+
+/// A bot's chat, which is never listed as a thread.
+fn is_chat(thread: &Thread) -> bool {
+    bot_of_project(&thread.project_id).is_some() || group_of_project(&thread.project_id).is_some()
+}
+
+/// Where the cache keeps a server's group chats.
+fn groups_key(server_id: &str) -> String {
+    format!("groups:{server_id}")
+}
+
+/// Where the cache keeps a server's bots.
+fn bots_key(server_id: &str) -> String {
+    format!("bots:{server_id}")
+}
+
 /// Where the cache keeps when the client last had the server connected.
 fn seen_key(server_id: &str) -> String {
     format!("seen:{server_id}")
@@ -7785,6 +8298,8 @@ mod tests {
                 limits: Vec::new(),
                 limits_read_at: None,
                 threads: HashMap::new(),
+                bots: HashMap::new(),
+                groups: HashMap::new(),
             }
         };
         let shown = |server: Server| (server.icon().to_string(), server.detected_icon().to_string());
@@ -8058,6 +8573,7 @@ mod tests {
                 media: Vec::new(),
                 files: Vec::new(),
                 parent: None,
+                actor: Default::default(),
                 ui: Default::default(),
                 kind: kind(seq),
             })

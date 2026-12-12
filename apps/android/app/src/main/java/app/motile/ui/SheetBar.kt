@@ -9,16 +9,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Symbol
+import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.IconSize
 import app.motile.theme.TextSize
 import app.motile.theme.symbolSide
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 
 /** How tall a sheet's bar is, as Android's top app bar. */
 private val barHeight = 56.dp
@@ -40,8 +44,10 @@ private val buttonEdge: Dp
 fun SheetBar(
     title: String,
     modifier: Modifier = Modifier,
+    titleColor: Color? = null,
     subtitle: String? = null,
     back: (() -> Unit)? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -49,8 +55,12 @@ fun SheetBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         back?.let { GlassButton(Symbol.ArrowLeft, "Back", onClick = it, bare = true) }
+        leading?.let {
+            it()
+            Spacer(Modifier.width(10.dp))
+        }
         Column(Modifier.weight(1f).padding(start = if (back == null) 0.dp else 8.dp)) {
-            Text(title, Modifier.semantics { heading() }, size = TextSize.Xl, weight = FontWeight.SemiBold, maxLines = 1)
+            Text(title, Modifier.semantics { heading() }, size = TextSize.Xl, weight = FontWeight.SemiBold, color = titleColor ?: LocalForeground.current, maxLines = 1)
             subtitle?.let { Text(it, size = TextSize.Xs, color = LocalPalette.current.mutedForeground, maxLines = 1) }
         }
         trailing?.let { Row(verticalAlignment = Alignment.CenterVertically, content = it) }

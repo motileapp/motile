@@ -24,6 +24,19 @@ import app.motile.settings.offlineWord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import app.motile.core.NewBot
+import app.motile.core.botServers
+import app.motile.core.createBot
+import app.motile.core.openNewBot
+import app.motile.core.groupServers
+import app.motile.core.openNewGroup
+import app.motile.core.selectedChat
+import app.motile.core.setMuted
+import app.motile.core.openBotSettings
+import app.motile.core.openPage
+import app.motile.core.updateGroup
+import app.motile.core.openGroupSettings
+import app.motile.panel.PanelTab
 
 /**
  * The command panel's pages, what is typed, the highlight and the folders browsed, and what each
@@ -191,20 +204,21 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         PanelPage.Commands -> "Commands"
         PanelPage.Projects -> "New Thread"
         PanelPage.DraftProject -> "Project"
-        PanelPage.Threads -> "Threads"
+        PanelPage.Threads -> "Go To"
         PanelPage.Servers, is PanelPage.Sources -> "Add a Project"
         is PanelPage.NewProject -> "New Project"
         is PanelPage.GitHub -> "Your GitHub"
         is PanelPage.GitHubSetup -> "GitHub"
         is PanelPage.Folder -> "Local Folder"
         is PanelPage.Icon -> "Project Icon"
+        PanelPage.NewBot -> "New Bot"
     }
 
     fun prompt(page: PanelPage): String = when (page) {
-        PanelPage.Commands -> "Search threads, projects and commands"
+        PanelPage.Commands -> "Search chats, projects and commands"
         PanelPage.Projects -> "Start a thread in"
         PanelPage.DraftProject -> "Search projects"
-        PanelPage.Threads -> "Go to thread"
+        PanelPage.Threads -> "Go to a chat or thread"
         PanelPage.Servers -> "Add a project on"
         is PanelPage.Sources -> "Add a project"
         is PanelPage.NewProject -> "Project name"
@@ -212,6 +226,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         is PanelPage.GitHubSetup -> "Set up GitHub"
         is PanelPage.Folder -> "Path on ${serverName(page.serverID)}"
         is PanelPage.Icon -> "Search the images in ${store.project(page.projectID)?.name ?: "the project"}"
+        PanelPage.NewBot -> "Bot name"
     }
 
     /** What a server refused, or why it couldn't list the repositories again. */
@@ -240,11 +255,15 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 PanelSection("Without a Project", noProjectItems { store.setNewThreadProject(it.id) }),
                 PanelSection("Projects", projectItems { store.setNewThreadProject(it.id) } + addProject),
             )
-            PanelPage.Threads -> listOf(PanelSection("Threads", threadItems))
+            PanelPage.Threads -> listOf(PanelSection("Chats and Threads", botItems + groupItems + threadItems))
             // The sheet hides the thread, so its actions stay on the thread's screen. Searching from here looks through everything.
             PanelPage.Commands -> buildList {
+                add(PanelSection("This bot", botCommands))
+                add(PanelSection("This group", groupCommands))
                 add(PanelSection("Commands", commands))
                 if (query.isEmpty()) return@buildList
+                add(PanelSection("Bots", botItems))
+                add(PanelSection("Group Chats", groupItems))
                 add(PanelSection("Threads", threadItems))
                 add(PanelSection("Start a thread in", projectItems { store.startNewThread(it) }))
                 add(PanelSection("Without a Project", noProjectItems { store.startNewThread(it) }))
@@ -271,6 +290,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             is PanelPage.Folder -> {
                 narrows = false
                 listOf(PanelSection("Folders on ${serverName(page.serverID)}", folderItems(page.serverID)))
+            }
+            PanelPage.NewBot -> {
+                narrows = false
+                listOf(PanelSection("New bot", newBotItems))
             }
             is PanelPage.Icon -> {
                 narrows = false
@@ -476,6 +499,112 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         return items
     }
 
+    /** "5 threads · 4 bots · 2 groups": what Go To lists, the bots and groups only when there are some. */
+    private val goToDetail: String
+        get() {
+            val counted = listOf(store.threads.size + store.startedThreads.size to "thread", store.bots.size to "bot", store.groups.size to "group")
+            return counted.filterIndexed { index, (count, _) -> index == 0 || count > 0 }
+                .joinToString(" · ") { (count, word) -> "$count $word${if (count == 1) "" else "s"}" }
+        }
+
+    /** The bots, awake first, each with what it said last. */
+    private val botItems: List<PanelItem>
+        get() = (store.activeBots + store.workingBots + store.sleepingBots).map { bot ->
+            val state = when {
+                bot.isAsleep -> "asleep"
+                bot.needsYou -> "needs you"
+                bot.chat.working -> "working"
+                else -> bot.lastAt?.let { Time.ago(it) } ?: "new"
+            }
+            val said = bot.preview.ifEmpty { "Bot" }
+            PanelItem("bot-${bot.id}", bot.name, "$said · $state", PanelIcon.Bot(bot)) { store.reveal(bot.chatID) }.apply { detailParts = listOf(said, state) }
+        }
+
+    /** The group chats, awake first, each with who said what last. */
+    private val groupItems: List<PanelItem>
+        get() = (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group ->
+            val state = when {
+                group.isAsleep -> "asleep"
+                group.needsYou -> "needs you"
+                group.chat.working -> "working"
+                else -> group.lastAt?.let { Time.ago(it) } ?: "new"
+            }
+            val said = group.preview.ifEmpty { group.subtitle }
+            PanelItem("group-${group.id}", group.title, "$said · $state", PanelIcon.Group(group)) { store.reveal(group.chatID) }.apply { detailParts = listOf(said, state) }
+        }
+
+    /** A bot named as typed, on each server it can be made on, and the sheet that picks its face. */
+    private val newBotItems: List<PanelItem>
+        get() {
+            val name = query.trim()
+            val servers = store.botServers
+            val items = servers.map { server ->
+                val on = if (servers.size > 1) " on ${server.shortName}" else ""
+                PanelItem(
+                    "create-bot-${server.id}", if (name.isEmpty()) "Name the bot" else "Create $name$on",
+                    "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.Bot),
+                ) { store.createBot(NewBot(name = name, serverID = server.id)) }.apply { off = name.isEmpty() }
+            }
+            return items + PanelItem("choose-face", "Choose a face…", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
+                store.openNewBot(name)
+            }
+        }
+
+    /** Finding in the open chat, named in its detail. */
+    private fun chatFind(title: String): List<PanelItem> =
+        listOf(PanelItem("find", "Search in chat", title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.apply { keys = store.shortcuts.label("find.open") })
+
+    /** What can be done with the open bot: what its menu offers, and its panel's tabs. */
+    private val botCommands: List<PanelItem>
+        get() {
+            val bot = store.selectedBot?.takeIf { !it.deleting && store.shownAgent == null } ?: return emptyList()
+            val items = chatFind(bot.name).toMutableList()
+            if (bot.chat.busy) {
+                items += PanelItem("stop", "Stop the agent", bot.name, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
+            }
+            items += PanelItem("sleep", if (bot.isAsleep) "Wake" else "Sleep", bot.name, PanelIcon.Glyph(if (bot.isAsleep) Symbol.Sun else Symbol.Moon)) {
+                store.toggleArchived()
+            }.apply { keys = store.shortcuts.label("thread.done") }
+            items += PanelItem("mute", if (bot.muted) "Unmute" else "Mute", bot.name, PanelIcon.Glyph(if (bot.muted) Symbol.Bell else Symbol.BellOff)) {
+                store.setMuted(bot, !bot.muted)
+            }
+            items += PanelItem("bot-settings", "Settings", "${bot.name}'s face, instructions and agent", PanelIcon.Glyph(Symbol.SlidersHorizontal)) {
+                store.openBotSettings(bot)
+            }
+            items += bot.pages.map { page ->
+                PanelItem("page-${page.slug}", "Open ${page.title}", page.updatedText, PanelIcon.Glyph(Symbol.LayoutDashboard)) { store.openPage(page.slug, bot) }
+            }
+            items += PanelTab.bot(store.showsScreen).map { tab ->
+                PanelItem("tab-${tab.id}", tab.title, bot.name, PanelIcon.Glyph(tab.symbol)) { store.rightPanel.open(tab) }
+            }
+            items += PanelItem("delete-bot", "Delete", "${bot.name}, its chat, memory and home folder", PanelIcon.Glyph(Symbol.Trash2)) { store.deletingBot = bot }
+            return items
+        }
+
+    /** What can be done with the open group chat: what its menu offers, and its panel's tabs. */
+    private val groupCommands: List<PanelItem>
+        get() {
+            val group = store.selectedGroup?.takeIf { store.shownAgent == null } ?: return emptyList()
+            val items = chatFind(group.title).toMutableList()
+            if (group.chat.busy) {
+                items += PanelItem("stop", "Stop the agents", group.title, PanelIcon.Glyph(Symbol.CircleStop)) { store.stop() }.apply { keys = store.shortcuts.label("thread.stop") }
+            }
+            items += PanelItem("sleep", if (group.isAsleep) "Wake" else "Sleep", group.title, PanelIcon.Glyph(if (group.isAsleep) Symbol.Sun else Symbol.Moon)) {
+                store.toggleArchived()
+            }.apply { keys = store.shortcuts.label("thread.done") }
+            items += PanelItem("mute", if (group.muted) "Unmute" else "Mute", group.title, PanelIcon.Glyph(if (group.muted) Symbol.Bell else Symbol.BellOff)) {
+                store.updateGroup(group, mapOf("muted" to !group.muted))
+            }
+            items += PanelItem("group-settings", "Settings", "${group.title}'s title and members", PanelIcon.Glyph(Symbol.SlidersHorizontal)) {
+                store.openGroupSettings(group)
+            }
+            items += PanelTab.group.map { tab ->
+                PanelItem("tab-${tab.id}", tab.title, group.title, PanelIcon.Glyph(tab.symbol)) { store.rightPanel.open(tab) }
+            }
+            items += PanelItem("delete-group", "Delete", "${group.title} and its chat", PanelIcon.Glyph(Symbol.Trash2)) { store.deletingGroup = group }
+            return items
+        }
+
     /** The threads, then the ones agents started, each saying which thread started it, and the side chats, each saying whose it is. */
     private val threadItems: List<PanelItem>
         get() {
@@ -522,11 +651,17 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private val commands: List<PanelItem>
         get() {
             fun PanelItem.keyed(command: String) = apply { keys = store.shortcuts.label(command) }
-            val always = listOf(
+            val always = listOfNotNull(
                 PanelItem("new-thread", "New thread", "Choose a project to start in", PanelIcon.Glyph(Symbol.SquarePen), keepsOpen = true) {
                     open(PanelPage.Projects)
                 }.keyed("chat.new"),
-                PanelItem("go-to-thread", "Go to thread", "${store.threads.size + store.startedThreads.size} threads", PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {
+                PanelItem("new-bot", "New bot", "A persistent assistant with routines and memory", PanelIcon.Glyph(Symbol.Bot), keepsOpen = true) {
+                    open(PanelPage.NewBot)
+                },
+                if (store.groupServers.isEmpty()) null else PanelItem("new-group", "New group chat", "Two or more bots of a server, in one chat", PanelIcon.Glyph(Symbol.Users)) {
+                    store.openNewGroup()
+                },
+                PanelItem("go-to-thread", "Go to…", goToDetail, PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {
                     open(PanelPage.Threads)
                 }.keyed("threadPicker.toggle"),
                 addProject,
@@ -542,7 +677,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             }.keyed("usage.open")
             // Finding in the thread the main screen shows, named in its detail. An agent shown in its place has none.
             val thread = store.selectedThread
-            val find = if (thread == null || store.shownAgent != null) emptyList() else listOf(
+            val find = if (thread == null || store.shownAgent != null || store.selectedChat) emptyList() else listOf(
                 PanelItem("find", "Search in thread", thread.title, PanelIcon.Glyph(Symbol.Search)) { store.openFind() }.keyed("find.open"),
             ) + moveItems(thread) + projectItems(thread)
             return find + serverUpdates + always + settings + usage
@@ -584,4 +719,4 @@ internal val PanelPage.githubID: String? get() = (this as? PanelPage.GitHub)?.se
 
 /** It asks for something to be typed rather than searched. */
 internal val PanelPage.isTyped: Boolean
-    get() = this is PanelPage.NewProject || this is PanelPage.Folder
+    get() = this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot

@@ -6,12 +6,28 @@
 
 use crate::components;
 use crate::functions;
-use crate::library::{ActionDef, Library, LibraryDef};
+use crate::library::{ActionDef, ComponentDef, Library, LibraryDef};
 use crate::prompt::{self, PromptOptions, Tool, ToolSpec};
 use crate::schema::Schema;
 
+/// open-intelligent-ui's library with Motile's own components, Diagram and Heatmap, beside Chart.
 pub fn library() -> Library {
-    Library::new(LibraryDef {
+    let mut groups = components::groups();
+    if let Some(data) = groups.iter_mut().find(|group| group.name == "Media and data") {
+        let at = data.components.iter().position(|name| name == "Chart").map_or(data.components.len(), |at| at + 1);
+        data.components.splice(at..at, [DIAGRAM.to_owned(), HEATMAP.to_owned()]);
+    }
+    let components = components::components().into_iter().chain([diagram(), heatmap()]).collect();
+    Library::new(LibraryDef { components, groups, ..open_intelligent_ui_def() }).expect("Motile's library is valid")
+}
+
+/// open-intelligent-ui's library as it is.
+pub fn open_intelligent_ui_library() -> Library {
+    Library::new(open_intelligent_ui_def()).expect("open-intelligent-ui's library is valid")
+}
+
+fn open_intelligent_ui_def() -> LibraryDef {
+    LibraryDef {
         id: None,
         version: None,
         root: Some("Col".into()),
@@ -19,8 +35,53 @@ pub fn library() -> Library {
         groups: components::groups(),
         functions: functions::functions(),
         actions: vec![copy_to_clipboard()],
-    })
-    .expect("open-intelligent-ui's library is valid")
+    }
+}
+
+pub const DIAGRAM: &str = "Diagram";
+pub const HEATMAP: &str = "Heatmap";
+
+/// Boxes joined by arrows, laid out in layers by the client.
+fn diagram() -> ComponentDef {
+    let tone = Schema::enumeration(["neutral", "info", "success", "warning", "danger", "purple", "pink"]);
+    let node = Schema::object([
+        Schema::String.field("id"),
+        Schema::String.field("label"),
+        Schema::String.field("detail").optional(),
+        tone.field("tone").optional(),
+        Schema::String.field("icon").optional(),
+    ]);
+    let edge = Schema::object([
+        Schema::String.field("from"),
+        Schema::String.field("to"),
+        Schema::String.field("label").optional(),
+    ]);
+    ComponentDef::new(
+        DIAGRAM,
+        "Boxes joined by arrows, laid out automatically in layers: flows, pipelines, dependencies, org charts, state machines. A node has an id, a label, an optional detail line, tone and Lucide icon; an edge goes from one id to another, with an optional label. direction is \"TB\" (top to bottom, the default) or \"LR\".",
+        [
+            Schema::array(node).field("nodes"),
+            Schema::array(edge).field("edges"),
+            Schema::enumeration(["TB", "LR"]).field("direction").optional(),
+        ],
+    )
+}
+
+/// Cells on a colour scale: a calendar of days or a matrix.
+fn heatmap() -> ComponentDef {
+    let day = Schema::object([Schema::String.field("date"), Schema::Number.field("value")]);
+    let data = Schema::union([Schema::array(day), Schema::array(Schema::array(Schema::Number))]);
+    ComponentDef::new(
+        HEATMAP,
+        "Values as cells on a colour scale with a legend. Days [{date: \"2026-03-01\", value: 3}] make a calendar of weeks, like a contribution graph (a year fits); rows of numbers [[1, 4], [2, 0]] make a matrix, labelled by rows and columns. color is the scale's color (default \"success\"); unit names what a value counts in the tooltip (\"commits\").",
+        [
+            data.field("data"),
+            Schema::array(Schema::String).field("rows").optional(),
+            Schema::array(Schema::String).field("columns").optional(),
+            Schema::String.named("Color").field("color").optional(),
+            Schema::String.field("unit").optional(),
+        ],
+    )
 }
 
 /// `@CopyToClipboard(text)`: the client copies the text.
@@ -139,8 +200,9 @@ const WORKING_TOOL_RULE: &str = "When you answer with a program and the request 
                                  in $variables, compute everything shown from them with expressions and @functions, \
                                  and change them with @Set. The page must work on its own, without another message.";
 
-const MEDIUM_RULE: &str = "Pick the medium that shows the idea: Chart for numbers across time or categories; Svg \
-                           drawings for shapes, parts and movement; Map with MapMarker for places and routes; Table \
+const MEDIUM_RULE: &str = "Pick the medium that shows the idea: Chart for numbers across time or categories; \
+                           Diagram for how steps, services or people connect; Heatmap for a value across the days of \
+                           a year or across a grid; Svg drawings for shapes, parts and movement; Map with MapMarker for places and routes; Table \
                            for comparisons; Flashcard and Celebration for learning and games; HtmlView for a game or \
                            animation that needs a loop, and for what no component draws, like a 3D model (STL, OBJ \
                            or glTF, inline, in three.js) to rotate and zoom. An HtmlView page starts on the \
@@ -265,7 +327,7 @@ mod tests {
     #[test]
     fn is_the_library_open_intelligent_ui_generates() {
         let spec = Value::from_json_str(&fixture("oiu/spec.json")).unwrap();
-        let ours = library().to_spec();
+        let ours = open_intelligent_ui_library().to_spec();
         for key in ["root", "components", "componentGroups", "functions", "actions", "schema"] {
             assert_eq!(text(ours.get(key).unwrap()), text(spec.get(key).unwrap()), "{key}");
         }
@@ -276,7 +338,7 @@ mod tests {
     fn writes_the_reference_prompt_for_open_intelligent_ui() {
         golden(
             "prompt/open-intelligent-ui.txt",
-            &prompt::generate_system_prompt(&library(), &open_intelligent_ui_options()),
+            &prompt::generate_system_prompt(&open_intelligent_ui_library(), &open_intelligent_ui_options()),
         );
     }
 

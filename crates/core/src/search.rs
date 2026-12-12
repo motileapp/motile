@@ -28,6 +28,12 @@ pub struct MatchView {
     /// The message it was found by, which the thread opens at.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub item_id: String,
+    /// The bot whose chat it is, shown with its face and name and opened as the bot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// The group chat whose chat it is, shown with its members' faces and opened as the group chat.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
 }
 
 /// A piece of an excerpt, `matched` where it is what was searched for.
@@ -74,6 +80,8 @@ pub fn view(found: &Found, query: &str) -> MatchView {
         speaker: found.thread.speaker,
         parts: parts(&found.thread.excerpt, query),
         item_id: found.thread.item_id.clone(),
+        bot_id: found.thread.bot_id.clone(),
+        group_id: found.thread.group_id.clone(),
     }
 }
 
@@ -125,6 +133,8 @@ mod tests {
             excerpt: excerpt.into(),
             item_id: String::new(),
             origin: None,
+            bot_id: None,
+            group_id: None,
         };
         Found { server_id: asked.into(), asked: asked.into(), thread }
     }

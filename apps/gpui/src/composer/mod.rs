@@ -157,6 +157,8 @@ pub struct Composer {
     skills_key: Option<((String, String), String)>,
     /// How wide the composer is, as the thread lays it out.
     pub width: f32,
+    /// Where it was last drawn, which the pane its dropdowns stay in reaches past by its padding.
+    drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     skills: skills::SkillTyping,
     /// The microphone, which what dictation needs opens over, and that popover's keys.
     mic_bounds: TriggerBounds,
@@ -183,6 +185,7 @@ impl Composer {
             cx.observe_in(&store, window, |this, _, window, cx| this.follow_store(window, cx)),
             cx.subscribe_in(&text, window, |this, text, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
+                    this.tighten_after_chip(window, cx);
                     let value = text.read(cx).value().to_string();
                     this.write(value, cx);
                     this.report_chips(cx);
@@ -222,6 +225,7 @@ impl Composer {
             project_git: None,
             skills_key: None,
             width: theme::CONTENT_WIDTH,
+            drawn: Rc::default(),
             skills: skills::SkillTyping::after(picked),
             mic_bounds: cx.new(|_| None),
             box_top: Rc::default(),
@@ -506,6 +510,12 @@ impl Composer {
         if store.composer_activity(scope).running {
             return "Send a follow-up".into();
         }
+        if let Some(bot) = store.selected_bot().filter(|_| main) {
+            return format!("Message {}", bot.bot.name);
+        }
+        if let Some(group) = store.selected_group().filter(|_| main) {
+            return format!("Message {}", group.group.title);
+        }
         asks.into()
     }
 
@@ -676,13 +686,20 @@ impl Composer {
             )
             .when(dictating, |row| row.child(dictation::strip(&self.store, cx).flex_1().min_w_0()))
             .when(!dictating, |row| {
-                row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).child(
-                    div()
-                        .relative()
-                        .flex_shrink_0()
-                        .flex()
-                        .child(measured(|row| &mut row.menus, self.row.clone(), Some(fit)))
-                        .child(self.settings_button(fit, window, cx)),
+                // A group chat's members answer each with its own model.
+                let in_group = self.scope == ComposerScope::Main && self.store.read(cx).selected_group().is_some();
+                row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).when(
+                    !in_group,
+                    |row| {
+                        row.child(
+                            div()
+                                .relative()
+                                .flex_shrink_0()
+                                .flex()
+                                .child(measured(|row| &mut row.menus, self.row.clone(), Some(fit)))
+                                .child(self.settings_button(fit, window, cx)),
+                        )
+                    },
                 )
             })
             .child(
@@ -937,6 +954,7 @@ impl Composer {
         let has_attachments = continues || !store.attachments(&self.scope).is_empty();
         let (store_handle, scope) = (self.store.clone(), self.scope.clone());
         let pasted = self.skills.pasted.clone();
+        let value = self.text.read(cx).value().clone();
         let text = Textarea::new(&self.text)
             .appearance(false)
             .xsmall()
@@ -946,18 +964,17 @@ impl Composer {
             .pt(px(TEXT_TOP))
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
-            .token(|token, _, cx| {
+            .token(move |token, _, cx| {
                 let kind = skills::kind_of(token.token());
-                let thread = kind == crate::ui::skill_chip::Kind::Thread;
-                let lead = skills::thread_url(token.token()).filter(|_| thread).map(|url| {
-                    let color = kind.color(colors(cx));
-                    crate::transcript::thread_links::icon(&url, crate::ui::skill_chip::SYMBOL_SIZE, color, cx)
-                });
+                let (lead, tone) = skills::chip_lead(token.token(), kind, cx);
+                let tight = value.get(token.range().end..).is_some_and(crate::ui::skill_chip::punctuated);
                 crate::ui::skill_chip::chip(
                     token.token().label().clone(),
                     kind,
                     lead,
+                    tone,
                     token.is_selected(),
+                    tight,
                     token.line_height(),
                     TEXT_SIZE,
                     cx,
@@ -1324,6 +1341,13 @@ pub fn choose_files(store: Entity<Store>, scope: ComposerScope, cx: &mut App) {
     .detach();
 }
 
+impl Composer {
+    /// The pane it lies in, as far as its dropdowns go.
+    fn pane(&self) -> Option<Bounds<Pixels>> {
+        self.drawn.get().map(|bounds| bounds.dilate(px(theme::COMPOSER_PADDING)))
+    }
+}
+
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
@@ -1390,11 +1414,26 @@ impl Render for Composer {
         // Under the skill menu, whose corners are the rounded ones, the strip is square.
         let top_radius = if skill_menu_open { 0. } else { strips::STRIP_RADIUS };
         let top_strip = top_strip.map(|strip| strip.rounded_t(px(top_radius)));
-        let bottom_strip = project.map(|project| {
-            let picker = self.branch_picker.clone();
-            context_strip(&self.store, &project, server.as_ref(), &self.branch_anchor, picker, self.width, window, cx)
+        let widest = if main && store.chat_open() { theme::CHAT_COMPOSER_WIDTH } else { theme::COMPOSER_WIDTH };
+        let bot = store.selected_bot().filter(|_| main).cloned();
+        let closed_group = store.selected_group().filter(|group| main && group.group.members.len() < 2).cloned();
+        let bottom_strip = match bot {
+            Some(bot) => Some(strips::bot_strip(&self.store, &bot, self.pane(), cx).into_any_element()),
+            None => project.map(|project| {
+                let picker = self.branch_picker.clone();
+                context_strip(
+                    &self.store,
+                    &project,
+                    server.as_ref(),
+                    &self.branch_anchor,
+                    picker,
+                    self.width,
+                    window,
+                    cx,
+                )
                 .into_any_element()
-        });
+            }),
+        };
 
         let (top_height, bottom_height) = self.strips.get();
         let measure = |top: bool, strips: Rc<Cell<(f32, f32)>>| {
@@ -1421,12 +1460,14 @@ impl Render for Composer {
             self.strips.set((if shown_top { above } else { 0. }, if shown_bottom { below } else { 0. }));
         }
         let shadow = c.shadow(theme::ShadowSize::Lg, theme::Opacity::Shadow);
+        let drawn = self.drawn.clone();
         div()
             .w_full()
-            .max_w(px(theme::COMPOSER_WIDTH))
+            .max_w(px(widest))
             .relative()
             .flex()
             .flex_col()
+            .child(canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
             // The wide shadow the box and its strips cast together, from their outlines behind them all.
             // The outlines keep the transcript under them from taking the pointer.
             .child(
@@ -1471,10 +1512,11 @@ impl Render for Composer {
             .child(self.skill_menu(cx))
             .children(self.picker.clone().map(|picker| picker::placed(picker, &self.settings_anchor, window)))
             .children(top_strip.map(|strip| div().relative().child(measure(true, self.strips.clone())).child(strip)))
-            .child(match (&unlinked, &moved) {
-                (Some(server), _) => unlinked::unlinked_box(&self.store, server, cx).into_any_element(),
-                (None, Some(moved)) => unlinked::moved_box(&self.store, moved, cx).into_any_element(),
-                (None, None) => self.box_(thread.as_ref(), fit, window, cx).into_any_element(),
+            .child(match (&unlinked, &moved, &closed_group) {
+                (Some(server), _, _) => unlinked::unlinked_box(&self.store, server, cx).into_any_element(),
+                (None, Some(moved), _) => unlinked::moved_box(&self.store, moved, cx).into_any_element(),
+                (None, None, Some(group)) => unlinked::closed_group_box(&self.store, group, cx).into_any_element(),
+                (None, None, None) => self.box_(thread.as_ref(), fit, window, cx).into_any_element(),
             })
             .children(
                 bottom_strip.map(|strip| div().relative().child(measure(false, self.strips.clone())).child(strip)),

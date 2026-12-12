@@ -609,6 +609,8 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// A member's chip was clicked: its bot, and where the chip is in the view.
+    var onMemberLink: ((String, CGRect) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -697,8 +699,9 @@ final class RowTextView: PointerTextView {
 
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard super.writeSelection(to: pboard, types: types) else { return false }
-        guard let text = pboard.string(forType: .string), text.contains("\u{2028}") else { return true }
-        pboard.setString(TextSystem.withLineBreaks(text), forType: .string)
+        guard types.contains(where: \.isPlainText), let storage = textStorage else { return true }
+        let selected = selectedRanges.map { storage.attributedSubstring(from: $0.rangeValue).withSkillNames }
+        pboard.setString(TextSystem.withLineBreaks(selected.joined(separator: "\n")), forType: .string)
         return true
     }
 
@@ -761,6 +764,10 @@ final class RowTextView: PointerTextView {
     override func clicked(onLink link: Any, at charIndex: Int) {
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
+        if let botID = SkillChip.member(of: url) {
+            guard let range = textStorage?.chipRange(at: charIndex), let rect = rect(of: range) else { return }
+            return onMemberLink?(botID, rect) ?? ()
+        }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }
         onThreadLink(thread)
@@ -939,8 +946,10 @@ final class TranscriptScroller: NSView {
         document.frame = NSRect(x: 0, y: 0, width: width, height: height)
     }
 
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
     func scroll(to y: CGFloat) {
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+        let scale = scrollView.window?.backingScaleFactor ?? 2
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: (y * scale).rounded() / scale))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -1057,5 +1066,10 @@ enum MediaFiles {
         }
         return candidate
     }
+}
+
+extension NSPasteboard.PasteboardType {
+    /// Plain text, as a text view asks for it: by its old name too.
+    var isPlainText: Bool { self == .string || rawValue == "NSStringPboardType" }
 }
 #endif

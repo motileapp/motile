@@ -561,7 +561,10 @@ const HOLD_TO_PICK: Duration = Duration::from_millis(200);
 /// submenu before the row under it takes over.
 const SUBMENU_DELAY: Duration = Duration::from_millis(100);
 
-const MENU_WIDTH: (f32, f32) = (180., 340.);
+/// As narrow as its words, as a system menu is, and no wider than this.
+const MENU_WIDTH: (f32, f32) = (120., 340.);
+/// How far a row's words, and a line between rows, stand from the row's sides.
+const ROW_INSET: f32 = 8.;
 /// The deferred priority of what drops from a control: over the modals too.
 pub const PRIORITY: usize = 100;
 const ROW_HEIGHT: f32 = 28.;
@@ -810,7 +813,7 @@ fn card(
             .relative()
             .flex_shrink_0()
             .h(px(ROW_HEIGHT))
-            .px(px(8.))
+            .px(px(ROW_INSET))
             .rounded(px(list::LIGHT_RADIUS))
             .flex()
             .items_center()
@@ -824,7 +827,7 @@ fn card(
             .flex_shrink_0()
             .h(px(1.))
             .my(px(4.))
-            .mx(px(list::LINE - PADDING))
+            .mx(px(ROW_INSET))
             .bg(Surface::Popover.border(c))
             .into_any_element(),
         Entry::Note(label) => div()

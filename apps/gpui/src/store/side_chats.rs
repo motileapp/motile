@@ -53,7 +53,10 @@ impl SideChat {
 impl Store {
     /// Whether the open thread can have side chats: one no agent started, on a server that knows them.
     pub fn starts_side_chats(&self) -> bool {
-        let Some(thread) = self.changeable_thread().filter(|thread| thread.parent.is_none()) else { return false };
+        let Some(thread) = self.changeable_thread().filter(|thread| thread.parent.is_none() && !thread.is_chat())
+        else {
+            return false;
+        };
         self.server(Some(&thread.server_id)).is_some_and(|server| server.protocol_version >= SIDE_CHAT_PROTOCOL)
     }
 

@@ -120,11 +120,14 @@ impl McpSetup {
         servers.insert(crate::mcp::SERVER_NAME.to_string(), server(&mcp.url));
         // The gateway's MCP servers ask for approval themselves, as their tools' permissions say.
         let gateway_tools = mcp.mcp_servers.iter().map(|(slug, _)| format!("mcp__{slug}"));
-        let mut allowed: Vec<String> =
-            crate::mcp::TOOLS.iter().map(|tool| tool.to_string()).chain(gateway_tools).collect();
+        let mut allowed: Vec<String> = mcp.tools().iter().map(|tool| tool.to_string()).chain(gateway_tools).collect();
         let mut hidden = Vec::new();
         if let Some(driver) = &mcp.computer_use {
-            servers.insert(computer_use::SERVER_NAME.to_string(), computer_use_server(driver));
+            let driver = match &driver.through {
+                Some(url) => server(url),
+                None => computer_use_server(driver),
+            };
+            servers.insert(computer_use::SERVER_NAME.to_string(), driver);
             allowed.extend(computer_use::LOOKING_TOOLS.iter().map(|tool| computer_use_tool(tool)));
             hidden.extend(computer_use::HIDDEN_TOOLS.iter().map(|tool| computer_use_tool(tool)));
         }
@@ -1082,6 +1085,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind: ItemKind::Tool {
                 call: motile_protocol::wire::ToolCall {
@@ -1563,6 +1567,7 @@ mod tests {
             token: "secret".into(),
             mcp_servers,
             computer_use: None,
+            bot: None,
         };
         let turn = Turn {
             agent: motile_protocol::wire::Agent::Claude,
@@ -1573,6 +1578,7 @@ mod tests {
             fork: false,
             handoff: None,
             mcp: Some(&mcp),
+            bot: None,
             gateway_token: None,
         };
         let arguments = arguments(&turn);
@@ -1600,6 +1606,8 @@ mod tests {
             variables: vec![("CUA_DRIVER_RS_TELEMETRY_ENABLED".into(), "false".into())],
             screen: vec![("DISPLAY".into(), ":90".into())],
             own_display: Some(":90".into()),
+            through: None,
+            lent: false,
         };
         let mcp_servers = vec![(computer_use::SERVER_NAME.to_string(), "http://127.0.0.1:8/mcp/cua".to_string())];
         let mcp = crate::mcp::McpAccess {
@@ -1607,6 +1615,7 @@ mod tests {
             token: "secret".into(),
             mcp_servers,
             computer_use: Some(driver),
+            bot: None,
         };
         let turn = Turn {
             agent: motile_protocol::wire::Agent::Claude,
@@ -1617,6 +1626,7 @@ mod tests {
             fork: false,
             handoff: None,
             mcp: Some(&mcp),
+            bot: None,
             gateway_token: None,
         };
         let arguments = arguments(&turn);
@@ -1633,6 +1643,25 @@ mod tests {
         let hidden: Vec<&str> = after("--disallowedTools").split(',').collect();
         assert!(hidden.contains(&"mcp__cua-driver__set_config"), "{hidden:?}");
         assert!(super::super::instructions(&turn).contains("The cua-driver tools see and use the apps"));
+
+        let through = DriverAccess {
+            through: Some("http://127.0.0.1:9/bot/cua-driver".into()),
+            lent: true,
+            own_display: None,
+            ..mcp.computer_use.clone().unwrap()
+        };
+        let bot = crate::mcp::McpAccess { computer_use: Some(through), ..mcp.clone() };
+        let arguments = super::arguments(&Turn { mcp: Some(&bot), ..turn });
+        let after = |flag: &str| &arguments[arguments.iter().position(|argument| argument == flag).unwrap() + 1];
+        let config: Value = serde_json::from_str(after("--mcp-config")).unwrap();
+        let server = &config["mcpServers"]["cua-driver"];
+        assert_eq!(
+            (&server["type"], &server["url"], &server["headers"]["Authorization"]),
+            (&json!("http"), &json!("http://127.0.0.1:9/bot/cua-driver"), &json!("${MOTILE_MCP_AUTHORIZATION}")),
+            "a bot's agent reaches the driver through the server"
+        );
+        assert!(after("--allowedTools").split(',').any(|tool| tool == "mcp__cua-driver__get_window_state"));
+        assert!(super::super::instructions(&Turn { mcp: Some(&bot), ..turn }).contains("one bot at a time"));
     }
 
     #[test]
@@ -1642,6 +1671,7 @@ mod tests {
             token: "secret".into(),
             mcp_servers: vec![],
             computer_use: None,
+            bot: None,
         };
         let turn = |mcp| Turn {
             agent: motile_protocol::wire::Agent::Claude,
@@ -1652,6 +1682,7 @@ mod tests {
             fork: false,
             handoff: None,
             mcp,
+            bot: None,
             gateway_token: None,
         };
         let pointed = super::super::instructions(&turn(Some(&mcp)));

@@ -229,44 +229,54 @@ final class HungDropdown {
 
     private(set) var shown: Shown?
     @ObservationIgnored private weak var source: PlatformView?
+    /// The part of the source it hangs from, as a chip in a text; all of it when nil.
+    @ObservationIgnored private var sourceRect: CGRect?
     @ObservationIgnored private var closed: (() -> Void)?
 
     private init() {}
 
-    func isOpen(from view: PlatformView) -> Bool {
-        shown != nil && source === view
+    func isOpen(from view: PlatformView, rect: CGRect? = nil) -> Bool {
+        shown != nil && source === view && sourceRect == rect
     }
 
-    /// Opens `content` under `view`, or closes it when it is open from there already. `closed`
-    /// is told when it closes.
-    func toggle(from view: PlatformView, content: AnyView, closed: @escaping () -> Void) {
-        guard !isOpen(from: view) else { return close() }
+    /// Opens `content` under `rect` of `view`, or all of it, or closes it when it is open from
+    /// there already. `closed` is told when it closes.
+    func toggle(from view: PlatformView, rect: CGRect? = nil, content: AnyView, closed: @escaping () -> Void = {}) {
+        guard !isOpen(from: view, rect: rect) else { return close() }
         close()
-        guard let frame = Self.frame(of: view) else { return }
+        guard let frame = Self.frame(of: view, rect: rect) else { return }
         source = view
+        sourceRect = rect
         self.closed = closed
         shown = Shown(frame: frame, content: content)
     }
 
     /// Moves the dropdown with the view it hangs from, which scrolled or was laid out again.
     func follow(_ view: PlatformView) {
-        guard isOpen(from: view) else { return }
-        guard let frame = Self.frame(of: view) else { return close() }
+        guard shown != nil, source === view else { return }
+        guard let frame = Self.frame(of: view, rect: sourceRect) else { return close() }
         shown?.frame = frame
+    }
+
+    /// Moves the dropdown with whatever it hangs from.
+    func followSource() {
+        guard let source else { return }
+        follow(source)
     }
 
     func close() {
         guard shown != nil else { return }
         shown = nil
         source = nil
+        sourceRect = nil
         let closed = closed
         self.closed = nil
         closed?()
     }
 
-    private static func frame(of view: PlatformView) -> CGRect? {
+    private static func frame(of view: PlatformView, rect: CGRect?) -> CGRect? {
         guard let window = view.window else { return nil }
-        let inWindow = view.convert(view.bounds, to: nil)
+        let inWindow = view.convert(rect ?? view.bounds, to: nil)
         #if os(macOS)
         let height = window.contentView?.bounds.height ?? window.frame.height
         return CGRect(x: inWindow.minX, y: height - inWindow.maxY, width: inWindow.width, height: inWindow.height)

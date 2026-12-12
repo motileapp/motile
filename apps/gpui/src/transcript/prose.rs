@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use gpui_kit::SharedString;
 use motile_core::render::markdown::{BOLD, CODE, ITALIC, Para, ParaKind, Prose, STRIKE};
-use motile_core::render::rows::SkillChip;
+use motile_core::render::rows::{ChipMember, SkillChip};
 use motile_protocol::quotes;
 
 use crate::ui::skill_chip::Kind;
@@ -34,11 +34,14 @@ pub struct Chip {
     pub label: String,
     pub kind: Kind,
     pub url: Option<String>,
+    /// The bot an @mention names, with its face.
+    pub member: Option<ChipMember>,
 }
 
 impl Chip {
     fn of(range: Range<usize>, chip: &SkillChip) -> Self {
         let kind = match (&chip.quote, &chip.thread, &chip.file, chip.command) {
+            _ if chip.member.is_some() => Kind::Member,
             (Some(quote), _, _, _) if quote.kind == quotes::Kind::Reply => Kind::Reply,
             (Some(_), _, _, _) => Kind::Quote,
             (None, Some(_), _, _) => Kind::Thread,
@@ -51,8 +54,9 @@ impl Chip {
             .as_ref()
             .map(crate::transcript::quotes::address)
             .or_else(|| chip.thread.as_ref().map(|thread| thread.url.clone()))
-            .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address));
-        Self { range, label: chip.label.clone(), kind, url }
+            .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address))
+            .or_else(|| chip.member.as_ref().map(|member| crate::transcript::thread_links::member_url(&member.bot_id)));
+        Self { range, label: chip.label.clone(), kind, url, member: chip.member.clone() }
     }
 }
 

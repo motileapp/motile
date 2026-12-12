@@ -1,5 +1,6 @@
 //! The threads of each part of the sidebar, each in the order it lists them. They leave out the
-//! threads agents started, on this server or another, which their parents show.
+//! threads agents started, on this server or another, which their parents show. The bots' and the
+//! group chats' chats are among them, the sleeping ones on a list of their own.
 
 use motile_core::api::Section;
 
@@ -11,18 +12,22 @@ pub(super) struct ThreadLists {
     pub working: Vec<ThreadInfo>,
     pub snoozed: Vec<ThreadInfo>,
     pub archived: Vec<ThreadInfo>,
+    pub sleeping: Vec<ThreadInfo>,
 }
 
 impl ThreadLists {
     pub fn of<'a>(threads: impl Iterator<Item = &'a ThreadInfo>) -> Self {
         let mut listed: Vec<ThreadInfo> = threads.filter(|thread| thread.in_sidebar()).cloned().collect();
         listed.sort_by(ThreadInfo::listed_order);
-        let of = |section: Section| listed.iter().filter(|thread| thread.section == section).cloned().collect();
+        let of = |section: Section| {
+            listed.iter().filter(|thread| thread.asleep.is_none() && thread.section == section).cloned().collect()
+        };
         Self {
             active: of(Section::Active),
             working: of(Section::Working),
             snoozed: of(Section::Snoozed),
             archived: of(Section::Archived),
+            sleeping: listed.iter().filter(|thread| thread.asleep.is_some()).cloned().collect(),
         }
     }
 
@@ -33,29 +38,33 @@ impl ThreadLists {
         let thread = thread.filter(|thread| thread.in_sidebar());
         if let (Some(before), Some(thread)) = (before, thread)
             && before.section == thread.section
+            && before.asleep.is_some() == thread.asleep.is_some()
             && before.listed_at() == thread.listed_at()
         {
-            let list = self.list_mut(thread.section);
+            let list = self.list_mut(thread);
             if let Some(index) = index_of(list, before) {
                 list[index] = thread.clone();
             }
             return;
         }
         if let Some(before) = before {
-            let list = self.list_mut(before.section);
+            let list = self.list_mut(before);
             if let Some(index) = index_of(list, before) {
                 list.remove(index);
             }
         }
         if let Some(thread) = thread {
-            let list = self.list_mut(thread.section);
+            let list = self.list_mut(thread);
             let place = place_of(list, thread);
             list.insert(place, thread.clone());
         }
     }
 
-    fn list_mut(&mut self, section: Section) -> &mut Vec<ThreadInfo> {
-        match section {
+    fn list_mut(&mut self, thread: &ThreadInfo) -> &mut Vec<ThreadInfo> {
+        if thread.asleep.is_some() {
+            return &mut self.sleeping;
+        }
+        match thread.section {
             Section::Active => &mut self.active,
             Section::Working => &mut self.working,
             Section::Snoozed => &mut self.snoozed,
@@ -96,6 +105,7 @@ mod tests {
             moved: None,
             read_only: false,
             out_of_reach: false,
+            asleep: None,
         }
     }
 
@@ -140,5 +150,23 @@ mod tests {
         assert!(lists.active.is_empty());
         lists.change(Some(&started), None);
         assert!(lists.active.is_empty());
+    }
+
+    #[test]
+    fn a_chat_that_falls_asleep_moves_to_the_sleeping_list_by_when_it_slept() {
+        let (listed, chat) = (thread("thread", 2.), thread("chat", 3.));
+        let mut lists = ThreadLists::of([&listed, &chat].into_iter());
+        assert_eq!(ids(&lists.active), ["chat", "thread"]);
+        let asleep = ThreadInfo { asleep: Some(5.), ..chat.clone() };
+        lists.change(Some(&chat), Some(&asleep));
+        assert_eq!(ids(&lists.active), ["thread"]);
+        assert_eq!(ids(&lists.sleeping), ["chat"]);
+
+        let earlier = ThreadInfo { asleep: Some(1.), ..thread("earlier", 1.) };
+        lists.change(None, Some(&earlier));
+        assert_eq!(ids(&lists.sleeping), ["chat", "earlier"]);
+        lists.change(Some(&asleep), Some(&chat));
+        assert_eq!(ids(&lists.active), ["chat", "thread"]);
+        assert_eq!(ids(&lists.sleeping), ["earlier"]);
     }
 }

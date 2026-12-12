@@ -288,7 +288,9 @@ impl Parser {
             let http = |name: &str, url: &str| json!({"type": "http", "name": name, "url": url, "headers": headers});
             given.push(http(crate::mcp::SERVER_NAME, &mcp.url));
             given.extend(mcp.mcp_servers.iter().map(|(slug, url)| http(slug, url)));
-            if let Some(driver) = &mcp.computer_use {
+            if let Some(url) = mcp.computer_use.as_ref().and_then(|driver| driver.through.as_ref()) {
+                given.push(http(crate::computer_use::SERVER_NAME, url));
+            } else if let Some(driver) = &mcp.computer_use {
                 let variables: Vec<Value> =
                     driver.variables.iter().map(|(name, value)| json!({"name": name, "value": value})).collect();
                 given.push(json!({
@@ -772,6 +774,7 @@ mod tests {
             fork: false,
             handoff: None,
             mcp: None,
+            bot: None,
             gateway_token: None,
         }
     }

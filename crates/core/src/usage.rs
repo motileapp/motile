@@ -7,6 +7,15 @@ use motile_protocol::wire::{Agent, Tokens, UsageBucket};
 use serde::Serialize;
 
 const REMOVED_PROJECT: &str = "Removed project";
+const REMOVED_BOT: &str = "Removed bot";
+
+/// What a project no longer known is called: a bot's turns are counted under a project of its own.
+pub fn removed_name(project_id: &str) -> &'static str {
+    match motile_protocol::wire::bot_of_project(project_id) {
+        Some(_) => REMOVED_BOT,
+        None => REMOVED_PROJECT,
+    }
+}
 const UNKNOWN_MODEL: &str = "Unknown model";
 const UNKNOWN_SERVER: &str = "Unknown server";
 /// What a server from before accounts spent with: its agents' only ones.
@@ -208,7 +217,7 @@ pub fn view(
         let project = project_names.get(&(server_id.clone(), bucket.project_id.clone()));
         add(
             &mut projects,
-            project.map(String::as_str).unwrap_or(REMOVED_PROJECT),
+            project.map(String::as_str).unwrap_or(removed_name(&bucket.project_id)),
             None,
             Some((server_id, Some(server))),
             bucket,

@@ -46,7 +46,6 @@ import androidx.compose.ui.unit.dp
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.keyboard
 import app.motile.platform.Symbol
-import app.motile.platform.scaled
 import app.motile.theme.TextSize
 import app.motile.theme.LocalRow
 import app.motile.theme.LocalSurface
@@ -76,6 +75,8 @@ import app.motile.ui.pressable
 import app.motile.ui.GatewayMark
 import app.motile.ui.proxied
 import kotlinx.coroutines.delay
+import app.motile.ui.fadesHiddenEdges
+import app.motile.ui.fieldInset
 
 /** The text of a row, as iOS's body. */
 internal val ROW_TEXT = TextSize.Md
@@ -84,10 +85,10 @@ internal val NOTE_TEXT = TextSize.Xs
 private val rowPadding = 16.dp
 
 /** Between two rows of a group: Android draws each row as a tile of its own, with no line between them. */
-private val tileGap = 2.dp
+internal val tileGap = 2.dp
 
 /** A row's tile: the group's outer corners round more than the corners between its rows, as Android's settings do. */
-private fun tileShape(first: Boolean, last: Boolean): RoundedCornerShape {
+internal fun tileShape(first: Boolean, last: Boolean): RoundedCornerShape {
     val top = if (first) Radius.xxl else Radius.xs
     val bottom = if (last) Radius.xxl else Radius.xs
     return RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom)
@@ -159,7 +160,8 @@ class SettingsRows {
 /**
  * The settings' list: the system's inset groups, `spacing` apart, drawn on the theme's colours. It
  * scrolls to the group `target` names and lights it for a moment, then calls `reached`. One that
- * `fits` is only as tall as its groups, as a sheet that fits them needs.
+ * `fits` is only as tall as its groups, as a sheet that fits them needs. One that `fadesEdges` fades
+ * out where more is hidden, as one over a bottom button does.
  */
 @Composable
 fun SettingsList(
@@ -169,6 +171,7 @@ fun SettingsList(
     state: LazyListState = rememberLazyListState(),
     spacing: Dp = 20.dp,
     fits: Boolean = false,
+    fadesEdges: Boolean = false,
     build: SettingsGroups.() -> Unit,
 ) {
     val groups = SettingsGroups().apply(build).groups
@@ -190,7 +193,7 @@ fun SettingsList(
         lit = null
     }
     LazyColumn(
-        if (fits) modifier.fillMaxWidth() else modifier.fillMaxSize(),
+        (if (fits) modifier.fillMaxWidth() else modifier.fillMaxSize()).then(if (fadesEdges) Modifier.fadesHiddenEdges(state) else Modifier),
         state = state,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
     ) {
@@ -394,7 +397,7 @@ fun SettingsField(
     secure: Boolean = false,
     keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = plainKeyboard,
 ) {
-    SettingsRow {
+    FieldRow {
         Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
             InputField(
                 placeholder, text, onTextChange, variant = InputVariant.Bare, size = ControlSize.Large, monospaced = monospaced, secure = secure,
@@ -404,13 +407,25 @@ fun SettingsField(
     }
 }
 
+/** A row that starts with a field, less the field's own inset, so that what is typed starts where a row's title does. */
+@Composable
+fun FieldRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+    val inset = (rowPadding - (ControlSize.Large.padding - fieldInset)).coerceAtLeast(0.dp)
+    Row(
+        modifier.fillMaxWidth().heightIn(min = pressable(38f)).padding(start = inset, end = rowPadding, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        content = content,
+    )
+}
+
 /** Text to write a few lines of, in a row of its own. */
 @Composable
 fun SettingsTextEditor(placeholder: String, text: String, onTextChange: (String) -> Unit, monospaced: Boolean = false) {
-    Box(Modifier.fillMaxWidth().padding(scaled(6f).dp)) {
+    FieldRow {
         TextArea(
-            placeholder, text, onTextChange, Modifier.fillMaxWidth(),
-            size = ControlSize.Large, monospaced = monospaced, lines = 6, maxLines = 16,
+            placeholder, text, onTextChange, Modifier.weight(1f),
+            size = ControlSize.Large, monospaced = monospaced, lines = 6, maxLines = 16, bare = true,
         )
     }
 }

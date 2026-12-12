@@ -46,13 +46,18 @@ pub fn instructions(turn: &Turn) -> String {
          thread from a Motile client on another device. No need to mention this unless asked. "
     );
     text += SHOWING_MEDIA;
+    if let Some(bot) = turn.bot {
+        text += &crate::bots::instructions(bot);
+    }
     match turn.mcp {
         Some(mcp) => {
             text += SENDING_MID_TURN;
             if let Some(driver) = &mcp.computer_use {
                 text += &crate::computer_use::instructions(driver);
             }
-            text += STARTING_AGENTS;
+            if turn.bot.is_none() {
+                text += STARTING_AGENTS;
+            }
             text += "\n\n";
             text += motile_openui::motile::PREAMBLE;
             text += READING_THE_GUIDE;
@@ -292,6 +297,8 @@ pub struct Turn<'a> {
     pub handoff: Option<&'a Handoff>,
     /// Where the agent reads the thread from.
     pub mcp: Option<&'a McpAccess>,
+    /// The bot whose chat this is.
+    pub bot: Option<&'a crate::bots::BotBrief>,
     /// Delegates this thread's OpenAI requests to the account's gateway.
     pub gateway_token: Option<&'a str>,
 }

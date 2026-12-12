@@ -26,6 +26,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.text.selection.SelectionState
+import androidx.compose.foundation.text.contextmenu.data.TextContextMenuKeys
+import androidx.compose.foundation.text.contextmenu.modifier.filterTextContextMenuComponents
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.text.selection.rememberSelectionState
 import androidx.compose.foundation.text.contextmenu.builder.item
 import androidx.compose.foundation.text.contextmenu.data.TextContextMenuData
@@ -120,6 +130,8 @@ import app.motile.ui.edgeFade
 import app.motile.ui.proxied
 import app.motile.ui.symbol
 import kotlinx.coroutines.delay
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 
 /** The view of one row, by its kind. */
 @Composable
@@ -127,7 +139,7 @@ fun TranscriptRow(row: RowModel) {
     when (val kind = row.kind) {
         is RowModel.Kind.User -> UserRow(row, kind)
         is RowModel.Kind.Queued -> QueuedRow(row, kind.content)
-        is RowModel.Kind.Prose -> ProseRow(row, kind.content)
+        is RowModel.Kind.Prose -> ProseRow(row, kind.content, kind.bubble)
         is RowModel.Kind.Code -> CodeRow(row, kind.content)
         is RowModel.Kind.Ui -> UiRow(row, kind.content)
         is RowModel.Kind.Tool, is RowModel.Kind.Thinking, is RowModel.Kind.Group, is RowModel.Kind.Fold -> ToolRow(row)
@@ -144,6 +156,10 @@ fun TranscriptRow(row: RowModel) {
         RowModel.Kind.ShowScreen -> ShowScreenRow()
         RowModel.Kind.NoteEnd -> Spacer(Modifier.height(noteEndHeight))
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
+        is RowModel.Kind.Routine -> RoutineRow(row, kind.run)
+        is RowModel.Kind.Page -> PageCardRow(kind.card)
+        is RowModel.Kind.Member -> MemberRow(kind.member)
+        is RowModel.Kind.TimeLine -> TimeRow(kind.label)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
     }
@@ -164,8 +180,6 @@ fun ticking(running: Boolean): Double {
 
 private object Bubble {
     const val PADDING = 14f
-    /** How far the text of a message with nothing attached is from the bubble's top and bottom. */
-    val textInset = 10.dp
     val radius = 18.dp
     val avatarGap = 8.dp
 }
@@ -190,16 +204,69 @@ private fun avatarBeside(avatar: MessageAvatar): Dp {
     return avatarSide() + Bubble.avatarGap
 }
 
-/** The avatar beside a message the user didn't write is a circle as tall as a message of one line. */
+/** The avatar beside a message the user didn't write is a circle as tall as a bubble of one line. */
 @Composable
 private fun avatarSide(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val line = remember(measurer, density) { measurer.measure("M", messageStyle).size.height }
-    return Bubble.textInset * 2 + with(density) { line.toDp() }
+    return (ChatText.top + ChatText.bottom).dp + with(density) { line.toDp() }
 }
 
 private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize, lineHeight = Typesetter.messageLineHeight)
+
+/**
+ * A message's paragraphs, each a text of its own, as far apart as a chat bubble's, laid out as wide as their widest line and as wide as its ink. A lone line break stays
+ * in its paragraph. A match's place is from the first one's top.
+ */
+@Composable
+private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onCurrent: (Rect, Rect) -> Unit, sent: (Int) -> Int) {
+    val pieces = remember(text) { paragraphs(text.text) }
+    val tops = remember(pieces) { FloatArray(pieces.size) }
+    val measurer = rememberTextMeasurer()
+    Layout({
+        pieces.forEachIndexed { index, piece ->
+            MarkedText(
+                text.subSequence(piece.first, piece.last + 1), messageStyle,
+                Modifier.onPlaced { tops[index] = it.positionInParent().y },
+                found = found.mapNotNull { span ->
+                    val start = maxOf(span.start, piece.first)
+                    val end = minOf(span.end, piece.last + 1)
+                    if (end <= start) null else FoundSpan(start - piece.first, end - piece.first, span.current)
+                },
+                onCurrent = { local, window -> onCurrent(local.translate(0f, tops[index]), window) },
+                sent = { sent(piece.first + it) },
+            )
+        }
+    }) { measurables, constraints ->
+        val room = if (constraints.hasBoundedWidth) Constraints(maxWidth = constraints.maxWidth) else Constraints()
+        val laid = pieces.map { measurer.measure(text.subSequence(it.first, it.last + 1), messageStyle, constraints = room) to 0 }
+        val ink = ChatInk.of(laid, this, Theme.proseSize)
+        val advance = ink.advance.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val width = ink.ink.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val placeables = measurables.map { it.measure(Constraints.fixedWidth(advance)) }
+        val gap = ChatText.paragraphGap.dp.roundToPx()
+        layout(width, placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)) {
+            var y = 0
+            for (placeable in placeables) {
+                placeable.place(0, y)
+                y += placeable.height + gap
+            }
+        }
+    }
+}
+
+/** The text's paragraphs, between its blank lines; a run of them is one break. */
+private fun paragraphs(text: String): List<IntRange> {
+    val pieces = mutableListOf<IntRange>()
+    var start = 0
+    for (gap in Regex("\n{2,}").findAll(text)) {
+        if (gap.range.first > start) pieces += start until gap.range.first
+        start = gap.range.last + 1
+    }
+    if (start < text.length) pieces += start until text.length
+    return pieces.ifEmpty { listOf(text.indices) }
+}
 
 /** A cut message shows nine lines, cut where the next one starts, and is only cut when that hides more than one. */
 private object Cut {
@@ -241,7 +308,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val cut = more && !open
     val cutHeight = with(LocalDensity.current) { (Typesetter.messageLineHeight * Cut.LINES).toDp() }
     val cutFade = with(LocalDensity.current) { (Typesetter.messageLineHeight * Cut.FADE_LINES).toDp() }
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalAlignment = Alignment.End) {
+    val chat = actions.chat
+    Column(Modifier.fillMaxWidth().padding(top = if (chat) ChatBubble.speakerGap.dp else 14.dp), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(Bubble.radius)
         WithAvatar(user.avatar, user.sender, beside) {
             Column(
@@ -252,10 +320,10 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                     .background(palette.backgroundSecondary, shape)
                     .padding(
                         start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
-                        top = if (hasFiles) Bubble.PADDING.dp else Bubble.textInset,
+                        top = if (hasFiles) Bubble.PADDING.dp else LocalDensity.current.upToPixel(ChatText.top),
                         bottom = when {
                             more -> 0.dp
-                            hasText -> Bubble.textInset
+                            hasText -> ChatText.bottom.dp
                             else -> Bubble.PADDING.dp
                         },
                     ),
@@ -268,8 +336,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                             val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
                             val found = user.text.found(actions.model.marks(row.id))
                             val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
-                            SelectionContainer(shown) {
-                                MarkedText(text, messageStyle, found = found, onCurrent = { local, window ->
+                            MessageSelection(shown) {
+                                MessageParagraphs(text, found, onCurrent = { local, window ->
                                     actions.currentMatch(row.id, window)
                                     if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
                                 }, sent = user.text::sentOffset)
@@ -286,8 +354,10 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                 }
             }
         }
-        MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp)) {
-            Platform.copy(user.text.text)
+        if (!chat) {
+            MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp)) {
+                Platform.copy(user.text.text)
+            }
         }
     }
 }
@@ -367,11 +437,11 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
         Column(Modifier.bubbleWidth().dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
-                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else 10.dp),
+                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else LocalDensity.current.upToPixel(ChatText.top)),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (hasFiles) AttachedFiles(queued.attachments)
-                    if (hasText) SelectionContainer { MarkedText(text, messageStyle) }
+                    if (hasText) MessageSelection { MessageParagraphs(text, emptyList(), onCurrent = { _, _ -> }, sent = { it }) }
                 }
             }
             Row(Modifier.padding(start = Bubble.PADDING.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -398,22 +468,23 @@ val RowModel.room: Pair<Dp, Dp>
 
 /** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread, then Side Chat where it can have side chats. */
 @Composable
-private fun ProseRow(row: RowModel, prose: ProseContent) {
+private fun ProseRow(row: RowModel, prose: ProseContent, bubble: ChatBubble?) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
     val marks = prose.source.shown(actions.model.marks(row.id))
     val selection = rememberSelectionState()
-    val quotes = if (!actions.ofThread) Modifier else Modifier.appendTextContextMenuComponents {
+    val copies = Modifier.copiesWritten(selection, "\n")
+    val quotes = if (!actions.ofThread) copies else copies.appendTextContextMenuComponents {
         item(QuoteFirstMenu.key, "Quote") {
-            val words = selection.selectedTexts.joinToString("\n") { it.text }
+            val words = TextMarks.copied(selection.selectedTexts, "\n")
             selection.clear()
             close()
             if (words.isNotBlank()) actions.quote(words, row.id)
         }
         if (actions.startsSideChats) {
             item(QuoteFirstMenu.sideChatKey, "Side Chat") {
-                val words = selection.selectedTexts.joinToString("\n") { it.text }
+                val words = TextMarks.copied(selection.selectedTexts, "\n")
                 selection.clear()
                 close()
                 if (words.isNotBlank()) actions.sideChat(words, row.id)
@@ -422,15 +493,45 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     }
     QuoteFirst {
         SelectionContainer(selection, quotes) {
-            val (above, below) = row.room
-            Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
+            val content: @Composable () -> Unit = {
                 for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
             }
+            val (above, below) = row.room
+            if (bubble != null) ChatBubbleView(bubble, blocks, row.above, content) else Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { content() }
         }
     }
 }
 
-/** Has a selection's toolbar and its menu start with Quote and Side Chat, which the text's own items would otherwise come before. */
+/** A message's text, selectable, which copies its paragraphs a blank line apart. */
+@Composable
+private fun MessageSelection(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val selection = rememberSelectionState()
+    QuoteFirst { SelectionContainer(selection, modifier.copiesWritten(selection, "\n\n"), content) }
+}
+
+/** Has a selection's Copy, and Ctrl+C, give each chip as it is written and the selected pieces joined by `separator`. */
+private fun Modifier.copiesWritten(selection: SelectionState, separator: String): Modifier {
+    fun copy(): Boolean {
+        val copied = TextMarks.copied(selection.selectedTexts, separator)
+        if (copied.isEmpty()) return false
+        Platform.copy(copied)
+        return true
+    }
+    return filterTextContextMenuComponents { it.key != TextContextMenuKeys.CopyKey }
+        .appendTextContextMenuComponents {
+            item(QuoteFirstMenu.copyKey, "Copy") {
+                copy()
+                selection.clear()
+                close()
+            }
+        }
+        .onPreviewKeyEvent { event ->
+            val copying = event.type == KeyEventType.KeyDown && event.key == Key.C && (event.isCtrlPressed || event.isMetaPressed)
+            copying && copy()
+        }
+}
+
+/** Has a selection's toolbar and its menu start with Quote, Side Chat and Copy, which the text's own items would otherwise come before. */
 @Composable
 private fun QuoteFirst(content: @Composable () -> Unit) {
     val toolbar = LocalTextContextMenuToolbarProvider.current
@@ -448,8 +549,8 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
         platform.showTextContextMenu(
             object : TextContextMenuDataProvider by dataProvider {
                 override fun data(): TextContextMenuData {
-                    val (firsts, rest) = dataProvider.data().components.partition { it.key == key || it.key == sideChatKey }
-                    return TextContextMenuData(firsts + rest)
+                    val (firsts, rest) = dataProvider.data().components.partition { it.key in firstKeys }
+                    return TextContextMenuData(firsts.sortedBy { firstKeys.indexOf(it.key) } + rest)
                 }
             },
         )
@@ -458,6 +559,8 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
     companion object {
         val key = Any()
         val sideChatKey = Any()
+        val copyKey = Any()
+        private val firstKeys = listOf(key, sideChatKey, copyKey)
     }
 }
 
@@ -593,7 +696,9 @@ private fun ToolRow(row: RowModel) {
     val inset = if (row.nested) 24.dp else 0.dp
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
-    Column(Modifier.fillMaxWidth().padding(top = row.above.dp)) {
+    val underBubble = fold != null && actions.chat
+    val top = if (underBubble) Modifier.pulledUp(ToolRow.wordsTop - ToolRow.underBubble) else Modifier.padding(top = row.above.dp)
+    Column(Modifier.fillMaxWidth().then(top)) {
         Box(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
             HighlightButton(
                 onClick = {
@@ -626,7 +731,7 @@ private fun ToolRow(row: RowModel) {
                 }
             }
         }
-        if (fold != null) {
+        if (fold != null && !underBubble) {
             Box(Modifier.padding(vertical = ToolRow.ruleGap).fillMaxWidth().height(1.dp).background(palette.border))
         }
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
@@ -656,6 +761,17 @@ object ToolRow {
     val height = 36.dp
     /** The room between a fold's line and the rule under it, and between the rule and the row after. */
     val ruleGap = 4.dp
+    /** How far a line's words are from its top. */
+    val wordsTop = 1.dp + (height - 2.dp - scaled(18f).dp) / 2
+    /** How far a chat's fold has its words under the bubble of its answer. */
+    val underBubble = 4.dp
+}
+
+/** Lays the content out `by` higher than it would be, taking that much less room. */
+private fun Modifier.pulledUp(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    val pull = by.roundToPx()
+    layout(placeable.width, (placeable.height - pull).coerceAtLeast(0)) { placeable.place(0, -pull) }
 }
 
 /** The questions muted and their answers in the text's own colour, which stand out. */
@@ -1074,9 +1190,9 @@ private fun ServerNoteRow(row: RowModel, note: ServerNote) {
     NoteLine(row, note.label, note.symbol, chevron, color, words, link = false) { actions.toggleRow(row.id) }
 }
 
-/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron. Its label wraps rather than push the line off either side. */
+/** A line across, broken by a symbol, a label and a chevron, which light together as a tool call's line does and take the finger. A link's stand in a box of its colour, as a thread's chip does, with an arrow for the chevron. Its label is one line, cut short rather than push the line off either side. */
 @Composable
-private fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
+internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol?, color: Color, words: String, link: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val found = actions.model.marks(row.id).within(0, label.length)
@@ -1106,10 +1222,12 @@ private fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbol
                     MarkedText(
                         AnnotatedString(label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
                         onCurrent = { _, window -> actions.currentMatch(row.id, window) },
-                        color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin),
+                        color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin), maxLines = 1,
                     )
-                    Spacer(Modifier.width(symbolGap))
-                    Icon(chevron, symbol, color = color)
+                    if (chevron != null) {
+                        Spacer(Modifier.width(symbolGap))
+                        Icon(chevron, symbol, color = color)
+                    }
                 }
             }
             Spacer(Modifier.width(lineGap - bleed))

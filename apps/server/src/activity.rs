@@ -655,7 +655,7 @@ pub fn from_transcript(stored: &StoredThread, items: &[Item]) -> (Vec<TurnRecord
                 // Messages from before senders were kept are told apart as well as they can be.
                 let starter = match by {
                     Actor::User { .. } => TurnStarter::User,
-                    Actor::Agent { .. } => TurnStarter::Agent,
+                    Actor::Agent { .. } | Actor::Bot { .. } => TurnStarter::Agent,
                     Actor::Server { .. } => TurnStarter::Server,
                     Actor::Unknown if agent_thread => TurnStarter::Agent,
                     Actor::Unknown if continued => TurnStarter::Server,
@@ -968,6 +968,8 @@ mod tests {
             reports: false,
             started_by: started_by.map(str::to_string),
             started_on: None,
+            bot_id: None,
+            group_id: None,
         }
     }
 

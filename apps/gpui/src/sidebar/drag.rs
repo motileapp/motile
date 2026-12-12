@@ -103,9 +103,15 @@ impl Sidebar {
         let key = format!("lifted-{}", thread.id);
         let margin = row_margin();
         let content = if thread.section == Section::Active {
-            self.thread_row_content(&thread, selected, hovered, None, cx).into_any_element()
+            match self.chat_row_content(&thread, selected, hovered, None, cx) {
+                Some(content) => content.into_any_element(),
+                None => self.thread_row_content(&thread, selected, hovered, None, cx).into_any_element(),
+            }
         } else {
-            self.slim_row_content(&thread, selected, hovered, cx)
+            match self.slim_chat_content(&thread, selected, hovered, cx) {
+                Some(content) => content,
+                None => self.slim_row_content(&thread, selected, hovered, cx),
+            }
         };
         let row = div()
             .size_full()

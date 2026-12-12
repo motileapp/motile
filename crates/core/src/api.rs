@@ -143,6 +143,11 @@ pub enum Command {
     },
     /// The device changed networks: what waits to dial again dials now.
     NetworkChanged,
+    /// The device shows times on a 12-hour clock: the times the core writes follow it. Sent at
+    /// start and whenever it changes.
+    SetClock {
+        hour12: bool,
+    },
     /// This device's notification settings; `Notifications` tells them back.
     SetNotifications {
         settings: alerts::Settings,
@@ -198,6 +203,9 @@ pub enum Command {
     MarkSeen {
         thread_id: String,
     },
+    /// The shapes a bot's face can have, with how each is drawn. Answers with `faces`, each a
+    /// `bots::FaceChoice`.
+    BotFaces,
     /// Any request to a server; answers with the server's message.
     Request {
         server_id: String,
@@ -860,6 +868,18 @@ pub enum Command {
         call_id: u64,
         allow: bool,
     },
+    /// Opens a bot's page: `page` follows with its program's tree, again whenever the bot saves it,
+    /// and `page_gone` once it is deleted. The tree changes through `ui_patch` events of the bot's
+    /// chat with the page's `row_id`, and `ui` and `ui_confirm` take that row id. One page of a bot
+    /// is open at a time.
+    OpenPage {
+        server_id: String,
+        bot_id: String,
+        slug: String,
+    },
+    ClosePage {
+        bot_id: String,
+    },
     /// Opens or closes a group of tool calls or a turn's fold.
     ToggleRow {
         thread_id: String,
@@ -997,18 +1017,22 @@ pub enum Command {
     },
     /// Whether a view shows the server's screen, at most `width` by `height` pixels. While one does,
     /// `screen` events say how it stands and its frames go to the frame sink; turning it on again
-    /// only tells the server the new size.
+    /// only tells the server the new size. With a bot that has a screen of its own, that screen.
     WatchScreen {
         server_id: String,
+        #[serde(default)]
+        bot_id: Option<String>,
         on: bool,
         #[serde(default)]
         width: u32,
         #[serde(default)]
         height: u32,
     },
-    /// What the user does to the server's screen while it is watched.
+    /// What the user does to the server's screen, or the bot's, while it is watched.
     ScreenInput {
         server_id: String,
+        #[serde(default)]
+        bot_id: Option<String>,
         input: motile_protocol::screen::ScreenInput,
     },
     /// Whether a view shows the thread's terminal, `cols` by `rows`. While one does, `terminal`
@@ -1236,6 +1260,43 @@ pub enum Event {
     },
     ThreadDeleted {
         thread_id: String,
+    },
+    /// All of a server's bots, replacing what the client had for it.
+    Bots {
+        server_id: String,
+        bots: Vec<crate::bots::BotView>,
+    },
+    BotUpsert {
+        bot: Box<crate::bots::BotView>,
+    },
+    BotDeleted {
+        bot_id: String,
+    },
+    /// All of a server's group chats, replacing what the client had for it. Sent after `bots`.
+    Groups {
+        server_id: String,
+        groups: Vec<crate::bots::groups::GroupView>,
+    },
+    GroupUpsert {
+        group: Box<crate::bots::groups::GroupView>,
+    },
+    GroupDeleted {
+        group_id: String,
+    },
+    /// The open page of a bot, with its program's tree in `ui`, as a program row's.
+    Page {
+        server_id: String,
+        bot_id: String,
+        chat_id: String,
+        row_id: String,
+        page: Box<crate::bots::PageView>,
+        ui: Box<crate::render::openui::UiRow>,
+    },
+    /// The open page couldn't be shown: it was deleted, or its server couldn't send it.
+    PageGone {
+        bot_id: String,
+        slug: String,
+        message: String,
     },
     Projects {
         server_id: String,

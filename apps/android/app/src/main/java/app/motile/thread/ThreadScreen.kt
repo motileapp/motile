@@ -101,6 +101,13 @@ import app.motile.ui.Menu
 import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
 import app.motile.ui.glassButton
+import app.motile.bot.ChatWelcome
+import app.motile.bot.ChatTitle
+import app.motile.bot.ClosedGroupBar
+import app.motile.bot.chatTitleMenu
+import app.motile.core.selectedChat
+import app.motile.core.listedActive
+import app.motile.core.listedWorking
 
 private val composerBottomGap = 8.dp
 private val barPadding = 12.dp
@@ -144,6 +151,10 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                 TopBar(overSidebar, rename = { renaming = it }, delete = { deleting = it })
                 Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(below)) {
                     if (isStart) Start(composerHeight)
+                    if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
+                        ChatWelcome(Modifier.padding(bottom = composerHeight))
+                    }
+                    val closedGroup = store.selectedGroup?.takeIf { it.closed }
                     val composerPlace = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
@@ -155,6 +166,8 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                         Box(composerPlace, contentAlignment = Alignment.BottomCenter) { UnlinkedThreadBar(removedServer) }
                     } else if (movedOn != null) {
                         Box(composerPlace, contentAlignment = Alignment.BottomCenter) { MovedThreadBar(movedOn) }
+                    } else if (closedGroup != null) {
+                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { ClosedGroupBar(closedGroup) }
                     } else if (!isStart || store.projects.isNotEmpty() || store.noProjects.isNotEmpty()) {
                         ComposerView(composerPlace)
                     }
@@ -274,7 +287,12 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
                 project != null && store.canInitializeGit(project) -> InitializeGitButton(project)
                 base != null -> PullBaseButton(base)
             }
-            GlassButton(Symbol.PanelRight, "Files and changes", onClick = { store.rightPanel.isOpen = !store.rightPanel.isOpen }, bare = true)
+            val panelHelp = when {
+                store.selectedGroup != null -> "Members and media"
+                store.selectedBot != null -> "Pages, routines and memory"
+                else -> "Files and changes"
+            }
+            GlassButton(Symbol.PanelRight, panelHelp, onClick = { store.rightPanel.isOpen = !store.rightPanel.isOpen }, bare = true)
         }
     }
 }
@@ -285,7 +303,7 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
  * while one monitors.
  */
 private fun AppStore.attention(palette: Palette): Color? {
-    val others = listedThreads.filter { selection != Selection.Thread(it.id) }
+    val others = (listedActive + listedWorking).filter { selection != Selection.Thread(it.id) }
     others.firstNotNullOfOrNull { it.attentionColor(palette) }?.let { return it }
     if (others.any { it.working || it.gitStage != null }) return palette.process
     if (others.none { it.monitoring }) return null
@@ -322,6 +340,14 @@ private fun MenuIcon(attention: Color?) {
 private fun TitleMenu(modifier: Modifier, rename: (ThreadInfo) -> Unit, delete: (ThreadInfo) -> Unit) {
     val store = LocalStore.current
     val thread = store.selectedThread?.takeIf { store.shownAgent == null } ?: return Title(modifier)
+    val bot = store.selectedBot
+    val group = store.selectedGroup
+    if (bot != null || group != null) {
+        Menu({ chatTitleMenu(store, bot, group) }, modifier.semantics { contentDescription = "Chat menu" }, contentAlignment = Alignment.CenterStart) {
+            ChatTitle()
+        }
+        return
+    }
     Menu(
         { titleMenu(store, thread, rename, delete) },
         modifier.semantics { contentDescription = "Thread menu" },

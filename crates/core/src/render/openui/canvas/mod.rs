@@ -1,8 +1,10 @@
-//! The components a client paints rather than lays out: Chart, Svg, Math, Celebration and
-//! Flashcard's flip. Each is a pure function of its props and the width it has, giving a
+//! The components a client paints rather than lays out: Chart, Diagram, Heatmap, Svg, Math,
+//! Celebration and Flashcard's flip. Each is a pure function of its props and the width it has, giving a
 //! [`Scene`] in points that Core Graphics, Compose's `Canvas` and GPUI's `canvas()` paint as it is.
 
 pub mod chart;
+pub mod diagram;
+pub mod heatmap;
 pub mod math;
 pub mod motion;
 pub mod scene;
@@ -39,6 +41,8 @@ fn text_size() -> f64 {
 pub fn layout(kind: &str, props: &Map, width: f64, text_size: f64) -> Scene {
     match kind {
         "Chart" => chart::layout(props, width),
+        "Diagram" => diagram::layout(props, width),
+        "Heatmap" => heatmap::layout(props, width),
         "Svg" => svg::layout(props, width),
         "Math" => {
             let tex = props.get("tex").map(motile_openui::js::to_string).unwrap_or_default();

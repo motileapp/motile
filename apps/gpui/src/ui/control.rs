@@ -2046,7 +2046,11 @@ pub struct InputField {
     /// What is typed is this large instead of the size's text, like a search that is what a
     /// panel is about.
     text_size: Option<TextSize>,
+    stepper: Option<OnStep>,
 }
+
+/// What a field's stepper does: a step up is 1, a step down -1.
+type OnStep = Rc<dyn Fn(i32, &mut Window, &mut App)>;
 
 impl InputField {
     pub fn new(state: &Entity<component::input::InputState>) -> Self {
@@ -2060,7 +2064,14 @@ impl InputField {
             secure: false,
             surface: Surface::Background,
             text_size: None,
+            stepper: None,
         }
+    }
+
+    /// Arrows at its end that step its value up and down, as the Up and Down keys do.
+    pub fn stepper(mut self, on_step: impl Fn(i32, &mut Window, &mut App) + 'static) -> Self {
+        self.stepper = Some(Rc::new(on_step));
+        self
     }
 
     pub fn text_size(mut self, text_size: TextSize) -> Self {
@@ -2157,6 +2168,20 @@ impl RenderOnce for InputField {
                         .when(self.monospaced, |input| input.font_family(crate::theme::MONO_FONT)),
                 ),
             )
+            .when_some(self.stepper.clone(), |field, step| {
+                let keys = step.clone();
+                field
+                    .on_key_down(move |event: &KeyDownEvent, window, cx| {
+                        let by = match event.keystroke.key.as_str() {
+                            "up" => 1,
+                            "down" => -1,
+                            _ => return,
+                        };
+                        cx.stop_propagation();
+                        keys(by, window, cx);
+                    })
+                    .child(stepper(self.state.entity_id(), size, self.surface, step, c))
+            })
             .when(clears, |field| {
                 field.child(
                     // It lies on the field's fill, so it lights a step above it.
@@ -2177,6 +2202,50 @@ impl RenderOnce for InputField {
             })
     }
 }
+
+/// A field's two arrows, one over the other, in a control of their own at its end. Each half
+/// takes the presses up to the other's, and lights a step above the control.
+fn stepper(field: EntityId, size: ControlSize, surface: Surface, step: OnStep, c: &Colors) -> Div {
+    let height = size.height() - 2. * STEPPER_INSET;
+    let symbol = size.small_symbol();
+    let inner = height - 2.;
+    let half = |name: &'static str, symbol_name: &'static str, by: i32| {
+        let step = step.clone();
+        div()
+            .id(ElementId::NamedInteger(name.into(), field.as_u64()))
+            .h(px(inner / 2.))
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_color(c.muted_stronger_foreground)
+            .hover(|half| half.bg(surface.layer(Layer::ControlLitOnSelected, c)).text_color(c.foreground))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                step(by, window, cx);
+            })
+            .child(icons::symbol(symbol_name, symbol))
+    };
+    div()
+        .flex_shrink_0()
+        .w(px(symbol.side() + 2. * STEPPER_INSET))
+        .h(px(height))
+        .mr(px(STEPPER_INSET - size.padding() + 2.))
+        .rounded(px(size.radius() - STEPPER_INSET))
+        .overflow_hidden()
+        .border_1()
+        .border_color(c.border_overlay_button)
+        // It lies on the field's fill, so it stands a step above a control.
+        .bg(surface.layer(Layer::ControlLit, c))
+        .flex()
+        .flex_col()
+        .child(half("stepper-up", "chevron-up", 1))
+        .child(half("stepper-down", "chevron-down", -1))
+}
+
+/// How far a field's stepper stands from its top, bottom and end.
+const STEPPER_INSET: f32 = 3.;
 
 /// Empties the field, and says so as typing would.
 fn clear_field(

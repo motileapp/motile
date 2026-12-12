@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.selectedChat
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -80,7 +81,7 @@ fun PanelScreen(beside: Boolean) {
             }
         }
         Row(Modifier.fillMaxWidth().height(PanelTabStrip.height), verticalAlignment = Alignment.CenterVertically) {
-            PanelTabStrip(tabs, Modifier.weight(1f))
+            if (store.selectedChat) ChatTabStrip(tabs, Modifier.weight(1f)) else PanelTabStrip(tabs, Modifier.weight(1f))
             if (beside) PaneButtons()
         }
         PanelLine()

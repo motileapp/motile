@@ -27,6 +27,7 @@ class Lifecycle {
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) {
                 store.core.send("foreground")
+                store.sendClock()
                 store.screen.background(false)
                 store.becameActive()
                 store.updater.checkIfDue()

@@ -18,6 +18,7 @@ use crate::composer::children::agent_bar;
 use crate::models::{AgentViewExt, Project};
 use crate::store::{ComposerScope, PanelPage, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
+use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
 use crate::ui::menu::Anchor;
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
 use crate::ui::{ActionButton, Highlight, TOOLBAR_WIDTH, icons, logos};
@@ -133,7 +134,8 @@ impl ThreadPane {
 
     /// How wide the pane is, which decides how much the composer's controls say.
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let composer = (width - 2. * theme::COMPOSER_PADDING).min(theme::COMPOSER_WIDTH);
+        let widest = if self.store.read(cx).chat_open() { theme::CHAT_COMPOSER_WIDTH } else { theme::COMPOSER_WIDTH };
+        let composer = (width - 2. * theme::COMPOSER_PADDING).min(widest);
         self.composer.update(cx, |view, cx| {
             if (view.width - composer).abs() > 0.5 {
                 view.width = composer;
@@ -152,8 +154,10 @@ impl ThreadPane {
         let parts = store.composer_project_line();
         let title = self.title(cx);
         let git_project = store.git_project();
-        let control: Option<AnyElement> = if let Some(button) = crate::git::git_button(&self.store, &self.git_menu, cx)
-        {
+        let chat_title = self.chat_title(cx);
+        let control: Option<AnyElement> = if let Some(button) = self.chat_settings_button(cx) {
+            Some(button.into_any_element())
+        } else if let Some(button) = crate::git::git_button(&self.store, &self.git_menu, cx) {
             Some(button)
         } else if let Some(project) = git_project.filter(|project| store.can_initialize_git(project)) {
             Some(crate::git::initialize_git_button(&self.store, &project, cx).into_any_element())
@@ -188,15 +192,23 @@ impl ThreadPane {
                             .flex_col()
                             .gap(px(2.))
                             .min_w_0()
-                            .when_some(parts, |title, parts| title.child(project_line(project.as_ref(), &parts, cx)))
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .text_size(TextSize::Sm)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(c.foreground)
-                                    .truncate()
-                                    .child(title),
+                            .when_some(chat_title, |line, chat| line.child(chat))
+                            .when(
+                                !self.store.read(cx).chat_open() || self.store.read(cx).shown_agent().is_some(),
+                                |line| {
+                                    line.when_some(parts, |title, parts| {
+                                        title.child(project_line(project.as_ref(), &parts, cx))
+                                    })
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(TextSize::Sm)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(c.foreground)
+                                            .truncate()
+                                            .child(title),
+                                    )
+                                },
                             )
                             // Only a right click is the title's; the top bar under it takes the others.
                             .on_mouse_down(
@@ -212,6 +224,86 @@ impl ThreadPane {
                     ),
             )
             .children(control)
+    }
+
+    /// A bot's face, its name, and what it is for on its server; a group chat's faces, its title,
+    /// and who is in it or answers now.
+    fn chat_title(&self, cx: &App) -> Option<Div> {
+        let c = colors(cx);
+        let store = self.store.read(cx);
+        if store.shown_agent().is_some() {
+            return None;
+        }
+        let side = IconSize::Xxl.side();
+        let (face, name, subtitle) = if let Some(bot) = store.selected_bot() {
+            let face = moving_face(&bot.drawing, face_color(bot.color, cx), side, Mood::of(bot));
+            (face, bot.bot.name.clone(), store.bot_subtitle(bot))
+        } else {
+            let group = store.selected_group()?;
+            let faces: Vec<_> =
+                group.faces.iter().map(|member| (member.drawing.clone(), face_color(member.color, cx))).collect();
+            let subtitle = group.subtitle.clone();
+            (group_faces(&faces, side, c.background), group.group.title.clone(), subtitle)
+        };
+        Some(
+            div().min_w_0().flex().items_center().gap(px(10.)).child(face).child(
+                div()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(TextSize::Sm)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(c.foreground)
+                            .truncate()
+                            .child(name),
+                    )
+                    .when(!subtitle.is_empty(), |text| {
+                        text.child(
+                            div().text_size(TextSize::Xs).text_color(c.muted_foreground).truncate().child(subtitle),
+                        )
+                    }),
+            ),
+        )
+    }
+
+    /// In place of the git button, the open bot's or group chat's settings.
+    fn chat_settings_button(&self, cx: &App) -> Option<ActionButton> {
+        let store = self.store.read(cx);
+        if store.shown_agent().is_some() {
+            return None;
+        }
+        let handle = self.store.clone();
+        if let Some(bot) = store.selected_bot() {
+            let bot_id = bot.bot.id.clone();
+            return Some(
+                ActionButton::new("chat-settings", "Settings")
+                    .symbol("sliders-horizontal")
+                    .ghost()
+                    .help(format!("{}'s settings", bot.bot.name))
+                    .on_click(move |_, _, cx| {
+                        handle.update(cx, |store, cx| {
+                            store.open_bot_settings(&bot_id);
+                            cx.notify();
+                        })
+                    }),
+            );
+        }
+        let group_id = store.selected_group()?.group.id.clone();
+        Some(
+            ActionButton::new("chat-settings", "Settings")
+                .symbol("sliders-horizontal")
+                .ghost()
+                .help("The group chat's settings")
+                .on_click(move |_, _, cx| {
+                    handle.update(cx, |store, cx| {
+                        store.open_group_settings(&group_id);
+                        cx.notify();
+                    })
+                }),
+        )
     }
 
     /// Before the title, the way back to the thread from the agent shown in its place, or to the
@@ -450,6 +542,8 @@ impl Render for ThreadPane {
         let removing = store.removing_project.clone();
         let title = store.selected_thread().map(|thread| thread.title.clone()).unwrap_or("New thread".into());
         let shown_agent = store.shown_agent().cloned().filter(|_| !is_start);
+        let welcome =
+            crate::bot::welcome::chat_welcome(store, cx).filter(|_| store.transcript_is_empty && shown_agent.is_none());
         let takes_drops = store.composer_server(&ComposerScope::Main).is_some() && !store.open_thread_removed();
         if self.window_title != title {
             window.set_window_title(&title);
@@ -513,6 +607,9 @@ impl Render for ThreadPane {
                     .size_full()
                     .relative()
                     .child(div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(transcript))
+                    .children(welcome.map(|welcome| {
+                        div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom(px(inset)).child(welcome)
+                    }))
                     .child(
                         div()
                             .absolute()

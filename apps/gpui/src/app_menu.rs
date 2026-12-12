@@ -23,6 +23,8 @@ actions!(
         CheckForUpdates,
         AddProject,
         AddServer,
+        NewBot,
+        NewGroupChat,
         ToggleFullScreen,
         Minimize,
         Zoom
@@ -87,6 +89,16 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     on_store(store, cx, |_: &AddProject, store, _| {
         if store.has_live_servers() {
             store.add_project();
+        }
+    });
+    on_store(store, cx, |_: &NewBot, store, _| {
+        if store.has_live_servers() {
+            store.open_new_bot(String::new());
+        }
+    });
+    on_store(store, cx, |_: &NewGroupChat, store, _| {
+        if !store.group_servers().is_empty() {
+            store.open_new_group(Vec::new());
         }
     });
     on_store(store, cx, |action: &SnoozeOpenThread, store, cx| store.snooze_open_thread(action.0, cx));
@@ -204,6 +216,8 @@ struct State {
     no_projects: bool,
     /// Whether a thread is open, and whether it is archived.
     thread: Option<bool>,
+    /// Whether a bot's or a group's chat is open, and whether it sleeps.
+    chat: Option<bool>,
     /// What the open thread's Snooze item offers.
     snooze: Option<SnoozeItem>,
     /// The open thread's server was unlinked, so nothing can be done to it.
@@ -213,6 +227,8 @@ struct State {
     can_go_back: bool,
     can_go_forward: bool,
     has_servers: bool,
+    /// A connected server has two bots or more to make a group chat of.
+    groups: bool,
     signed_in: bool,
     full_screen: bool,
 }
@@ -247,6 +263,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
             .map(|project| (project.name, project.no_project)),
         no_projects: store.live_no_projects().next().is_some(),
         thread: store.selected_thread().map(|thread| thread.is_archived()),
+        chat: store.selected_thread().filter(|thread| thread.is_chat()).map(|thread| thread.asleep.is_some()),
         snooze: store.selected_thread().and_then(|thread| match thread.section {
             Section::Snoozed => Some(SnoozeItem::Wake),
             _ if store.snoozes(thread) => {
@@ -260,6 +277,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         can_go_back: store.can_go(true),
         can_go_forward: store.can_go(false),
         has_servers: store.has_live_servers(),
+        groups: !store.group_servers().is_empty(),
         signed_in: store.account.signed_in,
         full_screen: store.full_screen,
     };
@@ -323,6 +341,17 @@ fn snooze_item(snooze: Option<&SnoozeItem>, read_only: bool) -> MenuItem {
             ),
         ),
         None => MenuItem::action("Snooze", WakeOpenThread).disabled(true),
+    }
+}
+
+/// What the open thread's done item does: sleeps or wakes a bot or a group chat, archives or
+/// unarchives a thread.
+fn done_title(state: &State) -> &'static str {
+    match (state.chat, state.thread) {
+        (Some(true), _) => "Wake",
+        (Some(false), _) => "Sleep",
+        (None, Some(true)) => "Unarchive",
+        (None, _) => "Archive",
     }
 }
 
@@ -403,8 +432,7 @@ fn menus(state: &State) -> Vec<Menu> {
             ]),
         ),
         Menu::new("Thread").items([
-            item(if state.thread == Some(true) { "Unarchive" } else { "Archive" }, "thread.done")
-                .disabled(state.thread.is_none() || state.read_only),
+            item(done_title(state), "thread.done").disabled(state.thread.is_none() || state.read_only),
             snooze_item(state.snooze.as_ref(), state.read_only),
             item("Stop", "thread.stop").disabled(!state.busy || state.read_only),
             item("Previous Thread", "thread.previous").disabled(!state.jumps),
@@ -412,6 +440,8 @@ fn menus(state: &State) -> Vec<Menu> {
             item("Go Back", "navigation.back").disabled(!state.can_go_back),
             item("Go Forward", "navigation.forward").disabled(!state.can_go_forward),
             MenuItem::separator(),
+            MenuItem::action("New Bot", NewBot).disabled(!state.has_servers),
+            MenuItem::action("New Group Chat", NewGroupChat).disabled(!state.groups),
             MenuItem::action("Add a Project", AddProject).disabled(!state.has_servers),
             MenuItem::action("Add a Server", AddServer).disabled(!state.signed_in),
         ]),

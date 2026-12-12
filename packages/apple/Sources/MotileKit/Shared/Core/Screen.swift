@@ -5,13 +5,38 @@ import Observation
 import UIKit
 #endif
 
-/// How a watched server's screen stands, as the core's `screen` event says.
+/// A screen a client watches: its server's, named by the server, or a bot's own, `<server>/<bot>`.
+enum ScreenID {
+    static func of(server: String, bot: String?) -> String {
+        guard let bot else { return server }
+        return "\(server)/\(bot)"
+    }
+
+    static func server(_ screenID: String) -> String {
+        String(screenID.prefix { $0 != "/" })
+    }
+
+    static func bot(_ screenID: String) -> String? {
+        guard let slash = screenID.firstIndex(of: "/") else { return nil }
+        return String(screenID[screenID.index(after: slash)...])
+    }
+
+    /// A request to the core about the screen, with `fields`.
+    static func request(_ screenID: String, _ fields: JSON) -> JSON {
+        var request = fields
+        request["server_id"] = server(screenID)
+        if let bot = bot(screenID) { request["bot_id"] = bot }
+        return request
+    }
+}
+
+/// How a watched screen stands, as the core's `screen` event says.
 struct ScreenShown: Equatable {
     enum Status: String {
         case connecting, showing, needsUnlock = "needs_unlock", failed
     }
 
-    let serverID: String
+    let screenID: String
     let status: Status
     /// The size of the frames, once they come.
     let width: Int
@@ -25,7 +50,7 @@ struct ScreenShown: Equatable {
     let message: String?
 
     init(json: JSON) {
-        serverID = json.string("server_id")
+        screenID = json.optionalString("screen_id") ?? json.string("server_id")
         status = Status(rawValue: json.string("status")) ?? .failed
         width = json.int("width")
         height = json.int("height")
@@ -77,14 +102,14 @@ final class ScreenModel {
     }
 
     private struct Viewer {
-        let serverID: String
+        let screenID: String
         let pixels: CGSize
         /// It keeps watching while the app is in the background: the system's picture in picture.
         let background: Bool
     }
 
     @ObservationIgnored private var viewers: [UUID: Viewer] = [:]
-    /// What each server was last told to show, by server.
+    /// What each screen was last asked to show at.
     @ObservationIgnored private var watched: [String: CGSize] = [:]
     @ObservationIgnored private var syncing = false
     @ObservationIgnored private var inBackground = false
@@ -93,7 +118,7 @@ final class ScreenModel {
     init() {
         floats = Set(defaults.stringArray(forKey: "screen.floats") ?? [])
         floatSpot = defaults.data(forKey: "screen.floatSpot").flatMap { try? JSONDecoder().decode(ScreenFloatSpot.self, from: $0) }
-        ScreenStreams.shared.askKeyframe = { [weak self] serverID in self?.input(serverID, ["type": "keyframe"]) }
+        ScreenStreams.shared.askKeyframe = { [weak self] screenID in self?.input(screenID, ["type": "keyframe"]) }
         #if os(iOS)
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -110,8 +135,8 @@ final class ScreenModel {
     // MARK: Watching
 
     /// A view shows the server's screen at most `pixels` large.
-    func watch(_ viewer: UUID, serverID: String, pixels: CGSize, background: Bool = false) {
-        viewers[viewer] = Viewer(serverID: serverID, pixels: pixels, background: background)
+    func watch(_ viewer: UUID, screenID: String, pixels: CGSize, background: Bool = false) {
+        viewers[viewer] = Viewer(screenID: screenID, pixels: pixels, background: background)
         sync()
     }
 
@@ -130,77 +155,77 @@ final class ScreenModel {
             self.syncing = false
             var wanted: [String: CGSize] = [:]
             for viewer in self.viewers.values where !self.inBackground || viewer.background {
-                let size = wanted[viewer.serverID] ?? .zero
-                wanted[viewer.serverID] = CGSize(width: max(size.width, viewer.pixels.width), height: max(size.height, viewer.pixels.height))
+                let size = wanted[viewer.screenID] ?? .zero
+                wanted[viewer.screenID] = CGSize(width: max(size.width, viewer.pixels.width), height: max(size.height, viewer.pixels.height))
             }
-            for serverID in self.watched.keys where wanted[serverID] == nil {
-                self.watched[serverID] = nil
-                self.shown[serverID] = nil
-                self.lockAsks[serverID] = nil
-                self.unlocking.remove(serverID)
-                ScreenStreams.shared.stream(serverID).reset()
-                self.store?.core.send("watch_screen", ["server_id": serverID, "on": false])
+            for screenID in self.watched.keys where wanted[screenID] == nil {
+                self.watched[screenID] = nil
+                self.shown[screenID] = nil
+                self.lockAsks[screenID] = nil
+                self.unlocking.remove(screenID)
+                ScreenStreams.shared.stream(screenID).reset()
+                self.store?.core.send("watch_screen", ScreenID.request(screenID, ["on": false]))
             }
-            for (serverID, size) in wanted where self.watched[serverID] != size {
-                self.watched[serverID] = size
-                let fields: JSON = ["server_id": serverID, "on": true, "width": Int(size.width), "height": Int(size.height)]
+            for (screenID, size) in wanted where self.watched[screenID] != size {
+                self.watched[screenID] = size
+                let fields = ScreenID.request(screenID, ["on": true, "width": Int(size.width), "height": Int(size.height)])
                 self.store?.core.send("watch_screen", fields)
             }
         }
     }
 
     /// Starts the screen again after it failed.
-    func retry(_ serverID: String) {
-        guard let size = watched[serverID] else { return }
-        store?.core.send("watch_screen", ["server_id": serverID, "on": false])
-        ScreenStreams.shared.stream(serverID).reset()
-        shown[serverID] = nil
-        lockAsks[serverID] = nil
-        store?.core.send("watch_screen", ["server_id": serverID, "on": true, "width": Int(size.width), "height": Int(size.height)])
+    func retry(_ screenID: String) {
+        guard let size = watched[screenID] else { return }
+        store?.core.send("watch_screen", ScreenID.request(screenID, ["on": false]))
+        ScreenStreams.shared.stream(screenID).reset()
+        shown[screenID] = nil
+        lockAsks[screenID] = nil
+        store?.core.send("watch_screen", ScreenID.request(screenID, ["on": true, "width": Int(size.width), "height": Int(size.height)]))
     }
 
     // MARK: What the server says
 
     func received(_ screen: ScreenShown) {
-        guard watched[screen.serverID] != nil else { return }
-        let serverID = screen.serverID
+        guard watched[screen.screenID] != nil else { return }
+        let screenID = screen.screenID
         if screen.status == .needsUnlock {
-            lockAsks[serverID] = screen.refused
+            lockAsks[screenID] = screen.refused
             if screen.refused {
-                if unlocking.remove(serverID) != nil { ScreenCredentials.forgetPassword(serverID) }
-            } else if !unlocking.contains(serverID), let kept = ScreenCredentials.load(serverID), !kept.password.isEmpty {
-                unlocking.insert(serverID)
-                send(unlock: kept, to: serverID)
+                if unlocking.remove(screenID) != nil { ScreenCredentials.forgetPassword(screenID) }
+            } else if !unlocking.contains(screenID), let kept = ScreenCredentials.load(screenID), !kept.password.isEmpty {
+                unlocking.insert(screenID)
+                send(unlock: kept, to: screenID)
             }
         } else if !screen.locked || screen.status == .failed {
-            lockAsks[serverID] = nil
-            unlocking.remove(serverID)
+            lockAsks[screenID] = nil
+            unlocking.remove(screenID)
         }
-        if shown[serverID] != screen { shown[serverID] = screen }
+        if shown[screenID] != screen { shown[screenID] = screen }
     }
 
     /// Unlocks the Mac's lock screen, and keeps the user and password for the next time.
-    func unlock(_ serverID: String, user: String, password: String) {
+    func unlock(_ screenID: String, user: String, password: String) {
         let credentials = ScreenCredentials.Kept(user: user, password: password)
-        ScreenCredentials.save(credentials, for: serverID)
-        unlocking.insert(serverID)
-        send(unlock: credentials, to: serverID)
+        ScreenCredentials.save(credentials, for: screenID)
+        unlocking.insert(screenID)
+        send(unlock: credentials, to: screenID)
     }
 
-    private func send(unlock credentials: ScreenCredentials.Kept, to serverID: String) {
-        input(serverID, ["type": "unlock", "user": credentials.user, "password": credentials.password])
+    private func send(unlock credentials: ScreenCredentials.Kept, to screenID: String) {
+        input(screenID, ["type": "unlock", "user": credentials.user, "password": credentials.password])
     }
 
     /// The form to unlock the lock screen shows: the kept password was refused, or there is none.
-    func asksToUnlock(_ serverID: String) -> Bool {
-        guard let refused = lockAsks[serverID] else { return false }
-        return refused || !unlocking.contains(serverID)
+    func asksToUnlock(_ screenID: String) -> Bool {
+        guard let refused = lockAsks[screenID] else { return false }
+        return refused || !unlocking.contains(screenID)
     }
 
     /// What the user does to the screen: a `ScreenInput` as JSON.
-    func input(_ serverID: String, _ input: JSON) {
-        guard watched[serverID] != nil else { return }
-        store?.core.send("screen_input", ["server_id": serverID, "input": input])
+    func input(_ screenID: String, _ input: JSON) {
+        guard watched[screenID] != nil else { return }
+        store?.core.send("screen_input", ScreenID.request(screenID, ["input": input]))
     }
 
     // MARK: Floating

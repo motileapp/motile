@@ -26,6 +26,7 @@ import UserNotifications
 ///     child                             opens the first agent's thread that waits for the user
 ///     parent                            goes back from an agent to the thread that started it
 ///     group                             opens or closes the first row of agents started together
+///     groupchat <title>                 opens the group chat whose title has it
 ///     dialog                            opens the server's screen on the open thread's dialog
 ///     dismiss                           dismisses the dialogs open on the open thread's server's screen
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
@@ -132,6 +133,15 @@ enum DemoDriver {
             let all = Array(store.threads.values) + Array(store.startedThreads.values)
             guard let thread = all.first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
             store.select(.thread(thread.id))
+        case "bot":
+            guard let bot = store.bots.values.first(where: { $0.name.localizedCaseInsensitiveContains(rest) }) else { return }
+            store.select(.thread(bot.chat.id))
+        case "groupchat":
+            guard let group = store.groups.values.first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
+            store.select(.thread(group.chatID))
+        case "page":
+            guard let bot = store.selectedBot else { return }
+            rest == "close" ? store.closePage() : store.openPage(rest, of: bot)
         case "rename":
             guard let thread = store.selectedThread else { return }
             store.rename(thread, to: rest)
@@ -184,9 +194,9 @@ enum DemoDriver {
         case "click":
             // A click on the screen at parts of its width and height: "click 0.6 0.56".
             let place = rest.split(separator: " ").compactMap { Double($0) }
-            guard place.count == 2, let serverID = store.panelTarget?.serverID else { return }
+            guard place.count == 2, let screenID = store.panelTarget?.screenID else { return }
             for buttons in [1, 0] {
-                store.screen.input(serverID, ["type": "pointer", "x": place[0], "y": place[1], "buttons": buttons])
+                store.screen.input(screenID, ["type": "pointer", "x": place[0], "y": place[1], "buttons": buttons])
             }
         case "note":
             guard let threadID = store.transcript.threadID,
@@ -202,7 +212,7 @@ enum DemoDriver {
             views(ToolRowView.self).last { $0.words.contains(rest) }?.press()
         case "quote":
             let row = store.transcript.rows.last { row in
-                guard case .prose(let text, _) = row.kind else { return false }
+                guard case .prose(let text, _, _) = row.kind else { return false }
                 return text.string.localizedCaseInsensitiveContains(rest)
             }
             guard let row else { return }
@@ -233,9 +243,13 @@ enum DemoDriver {
             case "files": store.rightPanel.open(.files)
             case "agents": store.rightPanel.open(.agents)
             case "media": store.rightPanel.open(.media)
+            case "routines": store.rightPanel.open(.routines)
+            case "pages": store.rightPanel.open(.pages)
+            case "memory": store.rightPanel.open(.memory)
             case "screen": store.rightPanel.open(.screen)
+            case "members": store.rightPanel.open(.members)
             case "pip": store.popOutScreen(from: .tab)
-            case "full screen": store.screen.fullScreen = store.panelTarget?.serverID
+            case "full screen": store.screen.fullScreen = store.panelTarget?.screenID
             case "exit full screen": store.screen.fullScreen = nil
             case "pull request": store.rightPanel.open(.pullRequest)
             case "pull requests": store.rightPanel.open(.pullRequests)
@@ -259,6 +273,17 @@ enum DemoDriver {
                     stop.pointee = true
                 }
                 if let tapped { return view.onFileLink?(tapped) ?? () }
+            }
+        case "member":
+            for view in views(RowTextView.self) {
+                let text = view.content
+                var tapped: (id: String, range: NSRange)?
+                text.enumerateAttribute(.motileMember, in: NSRange(location: 0, length: text.length)) { value, range, stop in
+                    guard let id = value as? String, (text.string as NSString).substring(with: range).contains(rest) else { return }
+                    tapped = (id, range)
+                    stop.pointee = true
+                }
+                if let tapped { return view.onMemberLink?(tapped.id, view.rect(of: tapped.range) ?? view.bounds) ?? () }
             }
         case "shell":
             guard rest != "keyboard" else {
@@ -293,6 +318,15 @@ enum DemoDriver {
                 guard let project = store.projects.first(where: { !$0.noProject }) else { return }
                 store.openPanel(.icon(project.id))
             case "thread": store.showsThreadSettings = true
+            case "new bot": store.openNewBot()
+            case "new group": store.openNewGroup()
+            case "group":
+                guard let group = store.selectedGroup else { return }
+                store.openGroupSettings(group)
+            case "bot":
+                guard let bot = store.selectedBot else { return }
+                store.openBotSettings(bot)
+            case "routine": store.newRoutineBotID = store.selectedBot?.id
             case "update":
                 guard let server = store.servers.first else { return }
                 store.updateFailed(server, .demoUpdateByHand(server))
@@ -305,7 +339,13 @@ enum DemoDriver {
                 store.showsUsage = false
                 store.showsAddServer = false
                 store.showsThreadSettings = false
+                store.chipBotID = nil
                 store.committingProject = nil
+                store.newBot = nil
+                store.editingBotID = nil
+                store.newRoutineBotID = nil
+                store.newGroup = nil
+                store.editingGroupID = nil
             }
         case "links":
             switch rest {

@@ -6,6 +6,7 @@ import app.motile.transcript.AgentContent
 import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
 import app.motile.transcript.TextMarks
+import app.motile.theme.Theme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -332,6 +333,23 @@ class ModelsTest {
         assertEquals(listOf(null, "motile://thread/s1/t1"), spans.map { it.url })
         assertTrue(SkillSpan.mayBeIn("see $link"))
         assertFalse(SkillSpan.mayBeIn("see motile.app"))
+    }
+
+    @Test
+    fun copyingAMessageGivesItsChipsAsWrittenAndItsParagraphsABlankLineApart() {
+        val text = "@Ledger look at \$review\n\nthen ship"
+        val chips = listOf(
+            mapOf("start" to 0, "len" to 7, "name" to "ledger", "label" to "Ledger", "member" to mapOf("bot_id" to "b1", "name" to "Ledger", "color" to "blue")),
+            mapOf("start" to 16, "len" to 7, "name" to "review", "label" to "Review"),
+        )
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to text, "skills" to chips))?.kind as? RowModel.Kind.User
+        val styled = user!!.text.styled.get(Theme.palette)
+        val gap = styled.text.indexOf("\n\n")
+        val first = styled.subSequence(0, gap)
+        val second = styled.subSequence(gap + 2, styled.length)
+        assertEquals(text, TextMarks.copied(listOf(first, second), "\n\n"))
+        assertEquals("@Ledger look at \$review", TextMarks.copied(listOf(styled.subSequence(2, gap)), "\n\n"))
+        assertEquals("then", TextMarks.copied(listOf(styled.subSequence(gap + 2, gap + 6)), "\n\n"))
     }
 
     @Test

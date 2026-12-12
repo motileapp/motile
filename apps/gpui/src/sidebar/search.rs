@@ -7,6 +7,7 @@ use gpui_kit::*;
 use motile_core::search::MatchView;
 use motile_protocol::wire::Speaker;
 
+use super::bots::FoundChat;
 use super::rows::{quieted, thread_status};
 use super::{BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_PADDING, Sidebar, TOP_PADDING, row_margin};
 use crate::models::{ago, last_component};
@@ -18,11 +19,11 @@ use crate::ui::{Highlight, KeyCaps, icons};
 /// How tall a result's row is, without the gap around it.
 pub const RESULT_ROW_HEIGHT: f32 = TOP_PADDING + FIRST_LINE_HEIGHT + 18. + BOTTOM_PADDING;
 
-/// Who wrote the message, then the message with what was searched for set off.
-fn excerpt(found: &MatchView, cx: &App) -> StyledText {
+/// Who wrote the message, then the message with what was searched for set off. `agent` says the
+/// agent's messages: a bot's name, or "Agent".
+fn excerpt(found: &MatchView, agent: &str, cx: &App) -> StyledText {
     let c = colors(cx);
-    let speaker = if found.speaker == Speaker::User { "You: " } else { "Agent: " };
-    let mut text = speaker.to_string();
+    let mut text = if found.speaker == Speaker::User { "You: ".to_string() } else { format!("{agent}: ") };
     let mut runs = vec![(
         0..text.len(),
         HighlightStyle { color: Some(c.muted_foreground), font_weight: Some(FontWeight::MEDIUM), ..Default::default() },
@@ -60,6 +61,13 @@ impl Sidebar {
                 (store.project(Some(&thread.project_id)).map(|project| project.seen(thread)), thread.title.clone())
             }
         };
+        let (chat_face, mut chat_status, chat_preview, agent) = match result
+            .thread()
+            .and_then(|thread| self.found_chat(thread, highlighted, cx))
+        {
+            Some(FoundChat { face, status, preview, speaker }) => (Some(face), Some(status), Some(preview), speaker),
+            None => (None, None, None, "Agent".to_string()),
+        };
         let done = result.thread().is_some_and(|thread| thread.is_archived());
         let title_color = if highlighted {
             c.foreground
@@ -69,6 +77,10 @@ impl Sidebar {
             c.muted_foreground
         };
         let status = match result {
+            SearchResult::Thread(_, _) if chat_status.is_some() => match (jump.clone(), chat_status.take()) {
+                (Some(jump), _) => div().text_color(c.foreground).child(KeyCaps::new([jump])),
+                (None, status) => div().children(status),
+            },
             SearchResult::Draft(_) => div()
                 .flex()
                 .items_center()
@@ -107,7 +119,8 @@ impl Sidebar {
             }
         };
         let detail = match result {
-            SearchResult::Thread(_, Some(found)) => div().child(excerpt(found, cx)),
+            SearchResult::Thread(_, Some(found)) => div().child(excerpt(found, &agent, cx)),
+            _ if chat_preview.is_some() => div().text_color(c.muted_stronger_foreground).children(chat_preview),
             _ => {
                 let name = project
                     .as_ref()
@@ -150,11 +163,14 @@ impl Sidebar {
                             .flex()
                             .items_center()
                             .gap(px(6.))
-                            .child(quieted(
-                                logos::project_icon(project.as_ref(), IconSize::Md, cx),
-                                done && !highlighted,
-                                cx,
-                            ))
+                            .child(match chat_face {
+                                Some(face) => face.into_any_element(),
+                                None => quieted(
+                                    logos::project_icon(project.as_ref(), IconSize::Md, cx),
+                                    done && !highlighted,
+                                    cx,
+                                ),
+                            })
                             .child(
                                 div()
                                     .min_w_0()

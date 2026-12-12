@@ -74,7 +74,7 @@ fun SignInAgainSheet(request: ThreadSignIn) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar("Sign In to $agentName", trailing) }
-        SettingsList(Modifier.weight(1f)) {
+        SettingsList(Modifier.weight(1f), fadesEdges = true) {
             if (signsInHere && account != null) {
                 group(bare = true) { row { Text(message, Modifier.padding(horizontal = 16.dp), size = NOTE_TEXT, color = palette.mutedForeground) } }
                 if (signedInAs != null) {

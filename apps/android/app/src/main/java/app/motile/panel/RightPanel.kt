@@ -10,6 +10,7 @@ import app.motile.core.Activity
 import app.motile.core.AppStore
 import app.motile.core.JSON
 import app.motile.core.Preferences
+import app.motile.core.ScreenID
 import app.motile.core.Time
 import app.motile.core.bool
 import app.motile.core.integration
@@ -24,6 +25,7 @@ import app.motile.core.optionalInt
 import app.motile.core.optionalString
 import app.motile.core.pageChanged
 import app.motile.core.parseJSON
+import app.motile.core.selectedChat
 import app.motile.core.string
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -76,6 +78,14 @@ sealed interface PanelTab {
     data object Agents : PanelTab
     /** The images and videos of the thread. */
     data object Media : PanelTab
+    /** A bot's `MEMORY.md`. */
+    data object Memory : PanelTab
+    /** What a bot does by itself, on a schedule or when something changes. */
+    data object Routines : PanelTab
+    /** The programs a bot keeps apart from its chat. */
+    data object Pages : PanelTab
+    /** The bots of a group chat. */
+    data object Members : PanelTab
     /** The screen of the thread's server, live, to watch and control. */
     data object Screen : PanelTab
     /** The pull request of the branch the thread works on. */
@@ -118,6 +128,10 @@ sealed interface PanelTab {
             Files -> "files"
             Agents -> "agents"
             Media -> "media"
+            Memory -> "memory"
+            Routines -> "routines"
+            Pages -> "pages"
+            Members -> "members"
             Screen -> "screen"
             PullRequest -> "pull_request"
             is PullRequestNumber -> "pull_request:$number"
@@ -145,6 +159,10 @@ sealed interface PanelTab {
             Files -> "Files"
             Agents -> "Agents"
             Media -> "Media"
+            Memory -> "Memory"
+            Routines -> "Routines"
+            Pages -> "Pages"
+            Members -> "Members"
             Screen -> "Screen"
             PullRequest -> "Pull Request"
             is PullRequestNumber -> "PR #$number"
@@ -189,6 +207,10 @@ sealed interface PanelTab {
             Files -> Symbol.Folder
             Agents -> Symbol.Bot
             Media -> Symbol.Images
+            Memory -> Symbol.Brain
+            Routines -> Symbol.Repeat
+            Pages -> Symbol.LayoutDashboard
+            Members -> Symbol.Users
             Screen -> Symbol.Monitor
             PullRequest, is PullRequestNumber, PullRequests -> Symbol.GitPullRequest
             Actions, is ActionRun -> Symbol.CirclePlay
@@ -206,6 +228,10 @@ sealed interface PanelTab {
             Files -> mapOf("tab" to "files")
             Agents -> mapOf("tab" to "agents")
             Media -> mapOf("tab" to "media")
+            Memory -> mapOf("tab" to "memory")
+            Routines -> mapOf("tab" to "routines")
+            Pages -> mapOf("tab" to "pages")
+            Members -> mapOf("tab" to "members")
             Screen -> mapOf("tab" to "screen")
             PullRequest -> mapOf("tab" to "pull_request")
             PullRequests -> mapOf("tab" to "pull_requests")
@@ -224,11 +250,21 @@ sealed interface PanelTab {
         }
 
     companion object {
+        /** A bot's tabs, always open in this order. */
+        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Memory, Media) + if (screen) listOf(Screen) else emptyList()
+
+        /** A group chat's tabs, always open in this order. */
+        val group: List<PanelTab> get() = listOf(Members, Media)
+
         fun of(json: JSON?): PanelTab? = when (json?.string("tab")) {
             "diff" -> Diff
             "files" -> Files
             "agents" -> Agents
             "media" -> Media
+            "memory" -> Memory
+            "routines" -> Routines
+            "pages" -> Pages
+            "members" -> Members
             "screen" -> Screen
             "pull_request" -> PullRequest
             "pull_requests" -> PullRequests
@@ -355,7 +391,12 @@ data class PanelTarget(
     val awaitsWorktree: Boolean,
     /** The number of the pull request of the branch it works on, when there is one. */
     val pullRequest: Int?,
+    /** The bot whose own screen it shows, on a server that gives each bot one. */
+    val botScreen: String? = null,
 ) {
+    /** The screen its Screen tab shows: a bot's own, or the server's. */
+    val screenID: String get() = ScreenID.of(serverID, botScreen)
+
     /** What the server keeps the terminals under: the thread, or the draft whose thread takes them once it starts. */
     val terminalOwner: String get() = threadID ?: key
 
@@ -484,6 +525,11 @@ class RightPanel {
     val tabs: PanelTabs
         get() {
             var tabs = key?.let { tabsByKey[it] } ?: PanelTabs()
+            store?.takeIf { it.selectedChat }?.let { store ->
+                val fixed = if (store.selectedGroup != null) PanelTab.group else PanelTab.bot(store.showsScreen)
+                val active = tabs.active?.takeIf { it in fixed } ?: fixed.first()
+                return tabs.copy(tabs = fixed, active = active)
+            }
             tabs = tabs.copy(tabs = tabs.tabs.filter { tab -> tab.integration?.let { store?.isOn(it) != false } ?: true })
             store?.let { store ->
                 val listed = store.panelTarget?.threadID?.let(store::anyThread)?.terminals ?: emptyList()
@@ -553,6 +599,7 @@ class RightPanel {
 
     /** Adds a blank tab, which takes the keyboard so that a row's letter opens the row. A hidden panel that only has its blank tab just opens. */
     fun openBlank() {
+        if (store?.selectedChat == true) return run { isOpen = true }
         askLauncherFocus()
         if (!isOpen && tabs.isBlank) {
             isOpen = true
@@ -582,6 +629,7 @@ class RightPanel {
 
     /** Closes the tab. The one beside it is shown in its place. A terminal's goes once its shell has ended. */
     fun close(tab: PanelTab) {
+        if (store?.selectedChat == true) return
         if (tab is PanelTab.Terminal) return store?.terminals?.close(tab.terminalID, store?.panelTarget) ?: Unit
         change { tabs ->
             val index = tabs.tabs.indexOf(tab)
@@ -658,7 +706,7 @@ class RightPanel {
         if (!isOpen) return false
         val tabs = tabs
         val active = tabs.active
-        if (tabs.isBlank || active == null) {
+        if (tabs.isBlank || active == null || store?.selectedChat == true) {
             isOpen = false
             return true
         }

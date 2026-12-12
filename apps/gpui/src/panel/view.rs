@@ -35,8 +35,8 @@ use crate::ui::agent_avatar::{AgentAvatar, state_color};
 use crate::ui::menu::Menu;
 use crate::ui::reorder::Handlers;
 use crate::ui::{
-    ActionButton, ActionMenu, GatewayMark, Highlight, KeyCaps, Reorder, Spinner, TOOLBAR_WIDTH, TakesPress, Variant,
-    beside, edges, icons,
+    ActionButton, ActionMenu, Chip, GatewayMark, Highlight, KeyCaps, Reorder, Spinner, TOOLBAR_WIDTH, TakesPress,
+    Variant, beside, edges, icons,
 };
 
 /// How far the tabs keep from the strip's ends, as far as from the top bar's top and bottom.
@@ -44,6 +44,8 @@ const TAB_EDGE: f32 = (theme::TOP_BAR - ControlSize::Regular.height()) / 2.;
 /// The room on each side of a tab that looks empty but is the tab's, so no click falls between
 /// tabs.
 const TAB_MARGIN: f32 = 1.;
+/// About as wide as a chat's tab with its title, below which its tabs show only their symbols.
+const CHAT_TAB_WIDTH: f32 = 100.;
 pub(super) const BAR_HEIGHT: f32 = 40.;
 /// How far a button at either end of a bar is from the side: as far as from the top and bottom.
 pub(super) const BAR_BUTTON_INSET: f32 = (BAR_HEIGHT - ControlSize::Regular.height()) / 2.;
@@ -87,6 +89,8 @@ pub struct RightPanelView {
     side_chat: Option<Entity<SideChatView>>,
     /// The screen tab's picture, while it shows.
     screen: Option<Entity<ScreenPicture>>,
+    /// The open bot's memory tab, while it shows.
+    memory: Option<Entity<super::bot::MemoryView>>,
     /// The terminal tab that shows.
     terminal: Option<Entity<TerminalView>>,
     /// The thread the core sends the images and videos of, while its media tab shows.
@@ -97,6 +101,10 @@ pub struct RightPanelView {
     pub tab_inset: Option<f32>,
     /// What the window's buttons take of the top bar's end, where the app draws them.
     pub trailing_room: f32,
+    /// How wide the panel is.
+    pub width: f32,
+    /// A chat's tabs show only their symbols, as their titles wouldn't fit.
+    symbols_only: bool,
     diff: Entity<CodeView>,
     /// The views of the tabs that show one file, by tab.
     files: HashMap<PanelTab, Entity<CodeView>>,
@@ -375,11 +383,14 @@ impl RightPanelView {
             media: None,
             side_chat: None,
             screen: None,
+            memory: None,
             terminal: None,
             gallery_watched: None,
             line_comment: None,
             tab_inset: None,
             trailing_room: 0.,
+            width: f32::INFINITY,
+            symbols_only: false,
             diff: cx.new(CodeView::new),
             files: HashMap::new(),
             zooms: HashMap::new(),
@@ -434,7 +445,8 @@ impl RightPanelView {
     fn tab_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let store = self.store.read(cx);
         let tabs = store.panel_tabs();
-        let available = store.panel_unavailable().is_none();
+        let closes = !store.chat_open();
+        let available = store.panel_unavailable().is_none() && closes;
         let blank = tabs.is_blank();
         if let Some(active) = tabs.active.as_ref().map(PanelTab::id)
             && self.scrolled_to.as_ref() != Some(&active)
@@ -444,6 +456,8 @@ impl RightPanelView {
             self.strip.scroll_to_item(index);
         }
         let count = tabs.tabs.len();
+        let strip_room = self.width - 2. * TOOLBAR_WIDTH - 14. - self.trailing_room - TAB_EDGE * 2.;
+        self.symbols_only = !closes && count as f32 * CHAT_TAB_WIDTH > strip_room;
         let chips: Vec<AnyElement> = tabs
             .tabs
             .iter()
@@ -465,7 +479,7 @@ impl RightPanelView {
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .children(self.tab_face(tab, true, close.into_any_element(), cx))
+                .children(self.tab_face(tab, true, close.into_any_element(), closes, cx))
         });
         let layer =
             lifted.and_then(|copy| self.tab_order.layer(copy, edges(0., TAB_MARGIN, 0., TAB_MARGIN), window, cx));
@@ -511,7 +525,7 @@ impl RightPanelView {
     }
 
     /// What a tab shows on its light: its symbol, its title and its close button.
-    fn tab_face(&self, tab: &PanelTab, lit: bool, close: AnyElement, cx: &App) -> Vec<AnyElement> {
+    fn tab_face(&self, tab: &PanelTab, lit: bool, close: AnyElement, closes: bool, cx: &App) -> Vec<AnyElement> {
         let c = colors(cx);
         let tint = if lit { c.foreground } else { c.muted_foreground };
         let store = self.store.read(cx);
@@ -536,11 +550,13 @@ impl RightPanelView {
                 .text_size(TextSize::Xs)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(tint)
+                .when(self.symbols_only, |title| title.hidden())
                 .into_any_element(),
             // A press on the close button is its own, never the tab's.
             div()
+                .when(closes, |room| room.size(px(ControlSize::Inset.height())))
+                .when(self.symbols_only, |room| room.hidden())
                 .relative()
-                .size(px(ControlSize::Inset.height()))
                 .flex_shrink_0()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(close)
@@ -566,9 +582,10 @@ impl RightPanelView {
         let (hover_key, menu_tab, close_tab, pressed_tab) = (key.clone(), tab.clone(), tab.clone(), tab.clone());
         let menu_store = self.store.clone();
         let close_help = self.store.read(cx).shortcuts.help("Close", "rightPanel.close");
+        let closes = !self.store.read(cx).chat_open();
         let light = Highlight::new().selected(active).small(true).inset(edges(0., TAB_MARGIN, 0., TAB_MARGIN));
         let light = if dragging { light.hovered(false) } else { light.lit(hovering) };
-        let close = if lit {
+        let close = if lit && closes {
             ActionButton::icon(SharedString::from(format!("close-{key}")), "x", close_help)
                 .size(ControlSize::Inset)
                 .symbol_size(ControlSize::Inset.small_symbol())
@@ -594,12 +611,12 @@ impl RightPanelView {
             .max_w(px(180. + 2. * TAB_MARGIN))
             .h(px(ControlSize::Regular.height()))
             .pl(px(9. + TAB_MARGIN))
-            .pr(px(ControlSize::INSET_MARGIN + TAB_MARGIN))
+            .pr(px(if closes { ControlSize::INSET_MARGIN } else { 9. } + TAB_MARGIN))
             .flex()
             .items_center()
             .gap(px(6.))
             .child(light.render(group, cx))
-            .children(self.tab_face(tab, lit, close, cx))
+            .children(self.tab_face(tab, lit, close, closes, cx))
             .tooltip(crate::ui::tooltip(path.clone().unwrap_or_else(|| self.tab_title(tab, cx))))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -619,19 +636,21 @@ impl RightPanelView {
                 }),
             )
             .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| Reorder::release(this, TAB_ORDER, cx)))
-            .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-                let (close_tab, other_tab) = (menu_tab.clone(), menu_tab.clone());
-                let copy = path.clone();
-                Menu::new()
-                    .item("Close", choose(&menu_store, move |store, _| store.close_tab_asking(&close_tab)))
-                    .item("Close Others", choose(&menu_store, move |store, _| store.close_other_tabs(&other_tab)))
-                    .item("Close All", choose(&menu_store, |store, _| store.close_all_tabs()))
-                    .when_some(copy, |menu, path| {
-                        menu.separator().item("Copy Path", move |_, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+            .when(closes, |chip| {
+                chip.on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                    let (close_tab, other_tab) = (menu_tab.clone(), menu_tab.clone());
+                    let copy = path.clone();
+                    Menu::new()
+                        .item("Close", choose(&menu_store, move |store, _| store.close_tab_asking(&close_tab)))
+                        .item("Close Others", choose(&menu_store, move |store, _| store.close_other_tabs(&other_tab)))
+                        .item("Close All", choose(&menu_store, |store, _| store.close_all_tabs()))
+                        .when_some(copy, |menu, path| {
+                            menu.separator().item("Copy Path", move |_, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()))
+                            })
                         })
-                    })
-                    .show(event.position, window, cx);
+                        .show(event.position, window, cx);
+                })
             })
     }
 
@@ -1722,7 +1741,7 @@ impl RightPanelView {
     /// elsewhere.
     fn screen_tab(&mut self, target: &PanelTarget, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
-        let server_id = target.server_id.clone();
+        let server_id = self.store.read(cx).panel_screen_id().unwrap_or_else(|| target.server_id.clone());
         let picture = match &self.screen {
             Some(picture) if picture.read(cx).server_id() == server_id => picture.clone(),
             _ => {
@@ -1733,7 +1752,15 @@ impl RightPanelView {
             }
         };
         let store = self.store.read(cx);
-        let name = store.server(Some(&server_id)).map_or("Server".to_string(), |server| server.short_name.clone());
+        let bot = store.selected_bot();
+        let own = bot.is_some_and(|bot| bot.bot.own_screen);
+        let screen_text = bot.and_then(|bot| bot.screen_text.clone());
+        let name = match bot.filter(|_| own) {
+            Some(bot) => format!("{}'s screen", bot.bot.name),
+            None => {
+                store.server(Some(&target.server_id)).map_or("Server".to_string(), |server| server.short_name.clone())
+            }
+        };
         let locked = store.screens.shown.get(&server_id).is_some_and(|shown| shown.locked);
         let available = store.screen_unavailable(&server_id).is_none();
         let act = |run: fn(&mut Store, &mut Context<Store>)| {
@@ -1774,10 +1801,12 @@ impl RightPanelView {
                                 .on_click(act(|store, cx| store.pop_out_screen(ScreenPlace::Tab, cx))),
                         )
                     })
-                    .child(
-                        ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
-                            .on_click(act(|store, _| store.float_screen())),
-                    )
+                    .when(!own, |content| {
+                        content.child(
+                            ActionButton::icon("screen-float", "picture-in-picture-2", "Float")
+                                .on_click(act(|store, _| store.float_screen())),
+                        )
+                    })
                     .child(
                         ActionButton::icon("screen-full-screen", "expand", "Full screen")
                             .on_click(act(|store, _| store.open_full_screen())),
@@ -1788,8 +1817,40 @@ impl RightPanelView {
             .flex()
             .flex_col()
             .child(Self::bar(content, cx))
-            .child(div().flex_1().min_h_0().child(picture))
+            .child(div().relative().flex_1().min_h_0().child(picture).when_some(screen_text, |area, text| {
+                area.child(
+                    div()
+                        .absolute()
+                        .top(px(8.))
+                        .left(px(8.))
+                        .child(Chip::new(text).icon("mouse-pointer-2").tone(c.primary).compact(true)),
+                )
+            }))
             .into_any_element()
+    }
+
+    /// What a bot's or a group chat's own tabs show, when one of them is open.
+    fn chat_surface(&mut self, active: Option<&PanelTab>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        match (active?, store.selected_bot(), store.selected_group()) {
+            (PanelTab::Pages, Some(bot), _) => Some(super::bot::pages_surface(bot, &self.store, cx)),
+            (PanelTab::Routines, Some(bot), _) => Some(super::bot::routines_surface(bot, &self.store, cx)),
+            (PanelTab::Members, _, Some(group)) => Some(super::bot::members_surface(group, &self.store, cx)),
+            (PanelTab::Memory, Some(bot), _) => {
+                let bot_id = bot.bot.id.clone();
+                let view = match &self.memory {
+                    Some(view) if view.read(cx).bot_id() == bot_id => view.clone(),
+                    _ => {
+                        let store = self.store.clone();
+                        let view = cx.new(|cx| super::bot::MemoryView::new(store, bot_id, cx));
+                        self.memory = Some(view.clone());
+                        view
+                    }
+                };
+                Some(div().size_full().child(view).into_any_element())
+            }
+            _ => None,
+        }
     }
 
     /// Lets go of the screen tab's picture once the tab doesn't show, which stops the screen
@@ -1797,7 +1858,7 @@ impl RightPanelView {
     fn follow_screen(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let shows = store.right_panel.is_open && store.panel_tabs().active == Some(PanelTab::Screen);
-        let server_id = store.panel_target().map(|target| target.server_id).filter(|_| shows);
+        let server_id = store.panel_screen_id().filter(|_| shows);
         if self.screen.as_ref().is_some_and(|picture| Some(picture.read(cx).server_id()) != server_id.as_deref()) {
             self.screen = None;
         }
@@ -1906,6 +1967,11 @@ impl RightPanelView {
         }
         if active != Some(PanelTab::Media) {
             self.media = None;
+        }
+        let memory_of =
+            store.selected_bot().map(|bot| bot.bot.id.as_str()).filter(|_| active == Some(PanelTab::Memory));
+        if self.memory.as_ref().is_some_and(|view| Some(view.read(cx).bot_id()) != memory_of) {
+            self.memory = None;
         }
         let side_chat = active.as_ref().and_then(PanelTab::side_chat);
         if self.side_chat.as_ref().is_some_and(|view| Some(view.read(cx).thread_id()) != side_chat) {
@@ -2521,6 +2587,8 @@ impl Render for RightPanelView {
             self.screen_tab(target, window, cx)
         } else if let Some(thread_id) = side_chat.filter(|_| target.is_some()) {
             self.side_chat_tab(thread_id, window, cx)
+        } else if let Some(content) = self.chat_surface(active.as_ref(), cx) {
+            content
         } else if let Some(reason) = unavailable {
             Self::message(reason, false, cx)
         } else if let Some(target) = target {
@@ -2532,6 +2600,10 @@ impl Render for RightPanelView {
                 Some(PanelTab::Agents) => self.agents_surface(cx),
                 Some(PanelTab::Media) => self.media_tab(cx),
                 Some(PanelTab::Screen) => self.screen_tab(&target, window, cx),
+                Some(PanelTab::Memory | PanelTab::Routines | PanelTab::Pages) => {
+                    Self::message("Only a bot has these.", false, cx)
+                }
+                Some(PanelTab::Members) => Self::message("Only a group chat has members.", false, cx),
                 Some(tab @ PanelTab::PullRequest) => self.pull_request_tab(tab, None, window, cx),
                 Some(tab @ PanelTab::PullRequestNumber(number)) => self.pull_request_tab(tab, Some(number), window, cx),
                 Some(PanelTab::PullRequests) => self.pull_request_list_tab(window, cx),
