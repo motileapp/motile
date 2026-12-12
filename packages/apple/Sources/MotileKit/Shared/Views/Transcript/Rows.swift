@@ -220,7 +220,7 @@ final class RowModel {
         itemID = json.string("item")
         nested = json.bool("nested")
         let bubble = json.object("bubble").map(ChatBubble.init(json:))
-        above = bubble.map { $0.first ? ProseRowView.speakerGap : ProseRowView.runGap } ?? Typesetter.spaceAbove(json)
+        above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)
         switch json.string("kind") {
         case "user":
             let attachments = json.objects("attachments").map(AttachedFile.init(json:))

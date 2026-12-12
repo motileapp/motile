@@ -80,9 +80,7 @@ struct NewBotForm: View {
                         .onReturn { store.createBot() }
                     let servers = store.botServers
                     if servers.count > 1 {
-                        Select(servers.map(\.name), selected: servers.firstIndex { $0.id == new.serverID }, size: .large) { index in
-                            store.setNewBotServer(servers[index].id)
-                        }
+                        ServerField(servers: servers, selected: new.serverID, size: .large) { store.setNewBotServer($0) }
                     }
                     if let target = store.newBotPickerTarget(new) {
                         ModelPickerField(target: target, size: .large)

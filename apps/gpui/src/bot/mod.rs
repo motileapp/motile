@@ -16,13 +16,16 @@ use motile_core::bots::BotView;
 use motile_core::bots::face::drawing;
 use motile_protocol::wire::{BotColor, BotShape};
 
+use crate::models::Server;
 use crate::settings::layout;
 use crate::store::Store;
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
+use crate::ui::control::Alignment;
+use crate::ui::dropdown_list as list;
 use crate::ui::reorder::{Handlers, Reorder};
 use crate::ui::swatch::swatch_dot;
-use crate::ui::{ActionButton, PickMark, Variant, edges, highlight, sharing};
+use crate::ui::{ActionButton, ChoiceDropdown, DropdownChoice, PickMark, Variant, edges, highlight, icons, sharing};
 
 type Pick<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
@@ -36,6 +39,50 @@ const PICK_GAP: f32 = 4.;
 const PICK_ROW_GAP: f32 = 12.;
 /// A colour's dot, as wide as a shape's face looks.
 const SWATCH: f32 = 19.;
+
+/// A form's field that picks one of `servers`, as the Mac app's `ServerField`: the chosen one's
+/// symbol and name, and its servers dropping as the composer's strip offers them, each with its
+/// symbol.
+pub fn server_field(
+    id: &'static str,
+    servers: &[&Server],
+    selected: Option<&String>,
+    size: ControlSize,
+    disabled: bool,
+    pick: impl Fn(String, &mut Window, &mut App) + 'static,
+    cx: &App,
+) -> ChoiceDropdown {
+    let c = colors(cx);
+    let mark = |server: &Server, size: IconSize| {
+        icons::symbol(server.icon, size).when_some(server.down_tint(c), |symbol, tint| symbol.text_color(tint))
+    };
+    let chosen = servers.iter().find(|server| Some(&server.id) == selected);
+    let pick = Rc::new(pick);
+    let choices = servers
+        .iter()
+        .map(|server| {
+            let (pick, id) = (pick.clone(), server.id.clone());
+            DropdownChoice::new(server.short_name.clone(), Some(&server.id) == selected, move |window, cx| {
+                pick(id.clone(), window, cx)
+            })
+            .picture(mark(server, list::SYMBOL))
+        })
+        .collect();
+    let title = chosen.map_or_else(|| "Choose".to_string(), |server| server.short_name.clone());
+    let picture = chosen.map(|server| mark(server, size.symbol()));
+    ChoiceDropdown::new(id, title, "Server", choices).fills().button(|button| {
+        button
+            .variant(Variant::Secondary)
+            .size(size)
+            .fills(true)
+            .alignment(Alignment::Leading)
+            .spread(true)
+            .truncates(true)
+            .placeholder(picture.is_none())
+            .disabled(disabled)
+            .when_some(picture, |button, picture| button.picture(picture))
+    })
+}
 
 /// A row of colours and a row of shapes, the chosen one of each marked. Each button takes the
 /// presses of its half of the room around it.

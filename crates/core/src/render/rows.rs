@@ -2540,6 +2540,9 @@ pub struct Bubble {
     pub member: Option<ChipMember>,
     pub first: bool,
     pub last: bool,
+    /// Right under a line across the chat, whose own room stands in for the gap above a bubble.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub under_line: bool,
 }
 
 /// Makes the rows a chat's: its replies bubbles, in runs of the same speaker that another speaker's
@@ -2581,7 +2584,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             color: member.color.to_string(),
         });
         if let RowKind::Prose { prose } = &mut shown[index].to_mut().kind {
-            prose.bubble = Some(Bubble { member, first, last });
+            prose.bubble = Some(Bubble { member, first, last, under_line: false });
         }
     }
     let turns = member_turns(items);
@@ -2590,6 +2593,23 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
     supersede_pages(shown);
     put_times(shown, &by_id);
+    mark_under_lines(shown);
+}
+
+/// A bubble right under a line, as a bot's "Updated description", keeps no gap of its own above
+/// it, so that the line stands as far from the rows under it as from those above.
+fn mark_under_lines(shown: &mut [Cow<'_, Row>]) {
+    for index in 1..shown.len() {
+        let line = matches!(shown[index - 1].kind, RowKind::Compaction { .. } | RowKind::ServerNote { .. });
+        let bubble = matches!(&shown[index].kind, RowKind::Prose { prose } if prose.bubble.is_some());
+        if line
+            && bubble
+            && let RowKind::Prose { prose } = &mut shown[index].to_mut().kind
+            && let Some(bubble) = &mut prose.bubble
+        {
+            bubble.under_line = true;
+        }
+    }
 }
 
 /// A page's card shows only where it was last saved; before that it is a line that says so.
@@ -4784,6 +4804,15 @@ mod tests {
                 ("Two are due.".into(), Some("ledger".into()), true, true)
             ]
         );
+        let under_line: Vec<bool> = transcript
+            .rows()
+            .iter()
+            .filter_map(|row| match &row.kind {
+                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| bubble.under_line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(under_line, [true, false], "a bubble under the routine's line keeps no gap of its own above it");
 
         let mut bot = Transcript::new("");
         bot.set_chat(Some(Vec::new()));

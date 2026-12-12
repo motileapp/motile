@@ -751,9 +751,15 @@ fn bubble_of(model: &RowModel) -> Option<&Bubble> {
 }
 
 /// The room a chat's reply keeps above its bubble: a little within a run of one speaker's, more
-/// where another speaker's run starts.
+/// where another speaker's run starts, and none under a line, which keeps its own room.
 fn bubble_above(bubble: &Bubble) -> f32 {
-    if bubble.first { CHAT_SPEAKER_GAP } else { CHAT_RUN_GAP }
+    if bubble.under_line {
+        0.
+    } else if bubble.first {
+        CHAT_SPEAKER_GAP
+    } else {
+        CHAT_RUN_GAP
+    }
 }
 
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.

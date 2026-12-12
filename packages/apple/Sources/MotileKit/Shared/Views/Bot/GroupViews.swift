@@ -168,7 +168,7 @@ struct NewGroupView: View {
                 .padding(.bottom, 16)
             if servers.count > 1 {
                 FormField("Server") {
-                    Select(servers.map(\.shortName), selected: servers.firstIndex { $0.id == new.serverID }) { pick(server: servers[$0].id) }
+                    ServerField(servers: servers, selected: new.serverID) { pick(server: $0) }
                 }
                 .padding(.bottom, 16)
             }
