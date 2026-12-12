@@ -102,7 +102,6 @@ struct GroupMemberPicker: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityLabel(bot.name)
         .accessibilityAddTraits(order != nil ? .isSelected : [])
         #endif
