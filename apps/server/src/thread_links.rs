@@ -1,15 +1,16 @@
 //! What an agent is told of the threads a message links to, side chats among them: each one's
 //! title, and how to read it. Of the replies it quotes or answers: which, and how to read them.
-//! And of the models it names: how to start an agent on one.
+//! And of the models and the servers it names: how to start an agent on one, or work there.
 
-use motile_protocol::model_mentions;
 use motile_protocol::quotes::{self, Kind};
 use motile_protocol::thread_links;
 use motile_protocol::wire::SideChatMention;
+use motile_protocol::{model_mentions, server_mentions};
 use serde_json::json;
 
 /// The message as the agent reads it, with a line for each thread it links to, each side chat it
-/// pointed at before side chats were links, each reply it quotes or answers and each model it names.
+/// pointed at before side chats were links, each reply it quotes or answers and each model and
+/// server it names.
 pub fn told(mut told: String, side_chats: &[SideChatMention]) -> String {
     let pointed = pointed(&told);
     let linked = thread_links::links(&told);
@@ -36,6 +37,7 @@ pub fn told(mut told: String, side_chats: &[SideChatMention]) -> String {
         })
         .chain(pointed)
         .chain(models(&told))
+        .chain(servers(&told))
         .collect();
     for line in lines {
         if !told.is_empty() {
@@ -52,6 +54,21 @@ fn models(text: &str) -> Vec<String> {
     for mention in model_mentions::mentions(text) {
         let start = json!({ "agent": mention.agent, "model": mention.model });
         let line = format!("{} names a model. To have it work, start_agent with {start}.", &text[mention.range]);
+        if !named.contains(&line) {
+            named.push(line);
+        }
+    }
+    named
+}
+
+/// A line for each server the message names, once.
+fn servers(text: &str) -> Vec<String> {
+    let mut named: Vec<String> = Vec::new();
+    for mention in server_mentions::mentions(text) {
+        let line = format!(
+            "{} names the account's server {}. To work there, give `server` \"{}\" to the motile tools, as start_agent; move_thread moves this thread there.",
+            &text[mention.range], mention.name, mention.key
+        );
         if !named.contains(&line) {
             named.push(line);
         }
@@ -118,6 +135,19 @@ mod tests {
             [
                 r#"model:claude-code/claude-opus-5-5 names a model. To have it work, start_agent with {"agent":"claude","model":"claude-opus-5-5"}."#,
                 r#"model:codex/gpt-6.2-sol names a model. To have it work, start_agent with {"agent":"codex","model":"gpt-6.2-sol"}."#,
+            ]
+        );
+    }
+
+    #[test]
+    fn each_server_a_message_names_is_told_how_to_work_there_once() {
+        let told =
+            told("Run it on [studio](motile://server/ab12), then [studio](motile://server/ab12) again".into(), &[]);
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(
+            lines[1..],
+            [
+                r#"[studio](motile://server/ab12) names the account's server studio. To work there, give `server` "ab12" to the motile tools, as start_agent; move_thread moves this thread there."#
             ]
         );
     }

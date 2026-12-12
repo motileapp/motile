@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What a server's machine does, as the Mac's dropdown shows it, as the system's grouped list in a
 /// sheet named after the server and as tall as the list: its uptime and update, then a row for
-/// each of its parts.
+/// each of its parts. Its title has the server's icon before its name.
 struct ServerStatsSheet: View {
     private static let sectionGap: CGFloat = 24
     /// Above the first group and below the last.
@@ -39,7 +39,10 @@ struct ServerStatsSheet: View {
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .navigationTitle(server.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
+            .toolbar {
+                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
+                SheetTitle(title: server.name) { ServerSymbol(server: server, size: .md) }
+            }
         }
         .presentationDetents([.height(height)])
         .presentationDragIndicator(.visible)

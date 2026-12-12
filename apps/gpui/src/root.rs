@@ -211,7 +211,7 @@ impl Render for Root {
         let closing_terminal = store.terminals.closing.clone();
         let asked_reset = store.usage.asked_reset.clone();
         let thread_card = crate::transcript::thread_links::card(store, cx);
-        let model_card = crate::transcript::model_cards::card(store, window, cx);
+        let mention_card = crate::transcript::mention_cards::card(&self.store, window, cx);
         let updating_by_hand = store.updating_by_hand.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
@@ -334,7 +334,7 @@ impl Render for Root {
                 root.child(deferred(anchored().position(origin).child(scrim)).with_priority(1))
             })
             .children(thread_card)
-            .children(model_card)
+            .children(mention_card)
             .children(self.panel.clone())
             .children(self.viewer.clone())
             .children(crate::transcript::openui::full_screen_page(&self.moving, window, cx))

@@ -1,7 +1,9 @@
 package app.motile.transcript
 
 import app.motile.core.ChipKind
+import app.motile.core.ChipMention
 import app.motile.core.ModelMention
+import app.motile.core.ServerMention
 import app.motile.composer.SkillChip
 
 import androidx.compose.animation.core.Animatable
@@ -72,8 +74,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
-import androidx.compose.ui.unit.IntOffset
-import app.motile.ui.Dropdown
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -382,7 +382,7 @@ fun Modifier.placesPiece(piece: TextPiece?): Modifier = if (piece == null) this 
 /**
  * Text with what its text system can't draw drawn behind it: the rounded boxes of inline code and
  * the chips of skills, from the marks `Typesetter` left in it, and finding's matches in the thread,
- * `found`. A model's chip opens its card under it, and stays lit while it is open. `onCurrent` is told where the current match is, in the text and in the window. `sent`
+ * `found`. A model's chip opens the model's sheet, and a server's the sheet of what its machine does; each stays lit while it is open. `onCurrent` is told where the current match is, in the text and in the window. `sent`
  * maps a place in it to the row's text, where finding starts.
  */
 @Composable
@@ -402,12 +402,19 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model)
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model, TextMarks.server)
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
-    var held by remember(text) { mutableStateOf<AnnotatedString.Range<String>?>(null) }
-    val models = remember(marks) { marks.filter { it.tag == TextMarks.model } }
-    val shown = remember(text, found, palette) { text.withCurrent(found, palette).opening(models) { held = it } }
+    val mentions = remember(marks) { marks.filter { it.tag == TextMarks.model || it.tag == TextMarks.server } }
+    val transcript = if (mentions.isEmpty()) null else LocalTranscript.current
+    val store = transcript?.store
+    val shown = remember(text, found, palette) {
+        text.withCurrent(found, palette).opening(mentions) { mark ->
+            val opener = transcript ?: return@opening
+            val mention = ChipMention.ofMark(mark.item) ?: return@opening
+            opener.store.showSheet(mention, opener.store.anyThread(opener.model.threadID ?: "")?.serverID ?: "")
+        }
+    }
     var layout by remember(text) { mutableStateOf<TextLayoutResult?>(null) }
     var lit by remember(text) { mutableStateOf<Int?>(null) }
     val density = LocalDensity.current
@@ -418,35 +425,30 @@ fun MarkedText(
     val drawn = if (marks.isEmpty() && found.isEmpty()) lights else lights.drawBehind {
         val laid = layout ?: return@drawBehind
         drawFound(laid, found, style, palette)
-        for (mark in marks) drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit || mark == held)
+        for (mark in marks) {
+            val open = when (mark.tag) {
+                TextMarks.server -> store?.statsServerID == ServerMention.ofMark(mark.item)?.id
+                TextMarks.model -> store?.mentionedModel?.mention == ModelMention.ofMark(mark.item)
+                else -> false
+            }
+            drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit || open)
+        }
     }
-    val laidText = @Composable {
-        Text(
-            shown, drawn.reportsCurrent(found, style, density, { layout }, onCurrent).placesPiece(piece), style = style,
-            color = color, maxLines = maxLines, overflow = overflow, inlineContent = inlineContent,
-            onTextLayout = {
-                layout = it
-                piece?.layout = it
-            },
-        )
-    }
-    if (models.isEmpty()) return laidText()
-    Box {
-        laidText()
-        val open = held
-        val mention = open?.let { ModelMention.ofMark(it.item) }
-        val under = open?.let { mark -> layout?.let { SkillChip.pieces(it, mark.start, mark.end).firstOrNull()?.let { piece -> piece to it } } }
-        Dropdown(mention != null && under != null, onDismiss = { held = null }, at = under?.let { (piece, laid) ->
-            IntOffset(piece.left.toInt(), laid.getLineBottom(piece.line).toInt())
-        }) { mention?.let { ModelCard(it) } }
-    }
+    Text(
+        shown, drawn.reportsCurrent(found, style, density, { layout }, onCurrent).placesPiece(piece), style = style,
+        color = color, maxLines = maxLines, overflow = overflow, inlineContent = inlineContent,
+        onTextLayout = {
+            layout = it
+            piece?.layout = it
+        },
+    )
 }
 
-/** The text with each model's chip opening its card, which `open` is told of. */
-private fun AnnotatedString.opening(models: List<AnnotatedString.Range<String>>, open: (AnnotatedString.Range<String>) -> Unit): AnnotatedString {
-    if (models.isEmpty()) return this
+/** The text with each model's or server's chip opening its sheet, which `open` is told of. */
+private fun AnnotatedString.opening(mentions: List<AnnotatedString.Range<String>>, open: (AnnotatedString.Range<String>) -> Unit): AnnotatedString {
+    if (mentions.isEmpty()) return this
     val builder = AnnotatedString.Builder(this)
-    for (model in models) builder.addLink(LinkAnnotation.Clickable(TextMarks.model) { open(model) }, model.start, model.end)
+    for (mention in mentions) builder.addLink(LinkAnnotation.Clickable(mention.tag) { open(mention) }, mention.start, mention.end)
     return builder.toAnnotatedString()
 }
 
@@ -556,6 +558,7 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.reply -> ChipKind.Reply
     TextMarks.file -> ChipKind.File
     TextMarks.model -> ChipKind.Model
+    TextMarks.server -> ChipKind.Server
     else -> null
 }
 
@@ -564,8 +567,8 @@ private fun DrawScope.drawMark(
 ) {
     if (end <= start || end > layout.layoutInput.text.length) return
     if (chip != null) {
-        val agent = if (chip == ChipKind.Model) ModelMention.ofMark(name)?.agent else null
-        return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, agent, lit) }
+        val mention = if (chip == ChipKind.Model || chip == ChipKind.Server) ChipMention.ofMark(name) else null
+        return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, mention, lit) }
     }
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()
     val pad = TextMarks.codeRoom.toPx()

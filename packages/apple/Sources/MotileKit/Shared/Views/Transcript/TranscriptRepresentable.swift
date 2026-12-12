@@ -69,8 +69,19 @@ struct TranscriptRepresentable {
         view.makeSenderCard = { avatar, sender in
             AnyView(SenderCard(avatar: avatar, sender: sender, threadID: model.threadID ?? "").environment(store))
         }
-        view.makeModelCard = { mention in
-            AnyView(ModelCard(mention: mention, serverID: store.anyThread(model.threadID ?? "")?.serverID ?? "").environment(store))
+        view.onMention = { mention in
+            let serverID = store.anyThread(model.threadID ?? "")?.serverID ?? ""
+            #if os(iOS)
+            store.showSheet(of: mention, serverID: serverID)
+            return nil
+            #else
+            switch mention {
+            case .model(let mentioned):
+                return AnyView(ModelCard(mention: mentioned, serverID: serverID).environment(store))
+            case .server(let mentioned):
+                return store.server(mentioned.id).map { AnyView(ServerStatsCard(server: $0).environment(store)) }
+            }
+            #endif
         }
         view.canFetchAgain = { store.openThreadRemovedServer == nil }
         view.onProgramEvent = { rowID, node, event in

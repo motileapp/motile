@@ -158,6 +158,29 @@ extension UIView {
     }
 }
 
+/// A sheet's title with the icon of what it shows before it, where the system's inline title stands.
+struct SheetTitle<Icon: View>: ToolbarContent {
+    let title: String
+    @ViewBuilder let icon: Icon
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: sheetTitleIconGap) {
+                icon
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(Color.themeForeground)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        }
+        .withoutSystemGlass()
+    }
+}
+
+private let sheetTitleIconGap: CGFloat = 6
+
 /// What closes a sheet: an x, for a `GlassToolbarItem`.
 struct SheetCloseButton: View {
     @Environment(\.dismiss) private var dismiss

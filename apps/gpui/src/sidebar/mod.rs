@@ -30,7 +30,7 @@ pub use self::footer::SidebarFooter;
 use self::list::{Layout, RecycledList, place};
 use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT};
 use self::search::RESULT_ROW_HEIGHT;
-pub use self::stats::{mark_symbol, show_stats};
+pub use self::stats::{mark_symbol, show_stats, stats_card};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::{Server, ThreadInfo};
@@ -457,7 +457,7 @@ impl Sidebar {
             let store = store.read(cx);
             store
                 .server_stats
-                .open_server()
+                .line_server()
                 .is_some_and(|id| hidden || !store.live_servers().any(|server| server.id == id))
         };
         if stats_line_gone {

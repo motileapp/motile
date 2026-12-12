@@ -294,7 +294,7 @@ extension PlatformImage {
     /// The symbol's outline in a square exactly `side` points wide, with the origin at the bottom
     /// left, for a layer that draws it itself.
     static func symbolPath(_ symbol: Symbol, side: CGFloat) -> CGPath? {
-        glyph(symbol, side: side)
+        outline(symbol, side: side)
     }
 
     private static var lucidePaths: [String: CGPath] = [:]

@@ -66,8 +66,9 @@ protocol RowOwner: AnyObject {
     func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView?
-    /// What a model's chip opens.
-    func modelCard(_ mention: ModelMention) -> AnyView?
+    /// Opens what a model's or a server's chip opens: the card to hang under it, or nothing to
+    /// hang where its sheet opens instead.
+    func openMention(_ mention: ChipMention) -> AnyView?
     /// Whether a file that couldn't be fetched can be asked for again: not from a removed server.
     var fetchesAgain: Bool { get }
     /// The user did something to a node of the program in the row.
@@ -121,9 +122,9 @@ class RowView: FlippedView {
     /// The transcript scrolled or laid its rows out again.
     func viewportMoved() {}
 
-    /// Drops the card of the model whose chip is at `part` of `view`, or puts it away.
-    func openModelCard(_ model: ModelMention, from view: PlatformView?, part: CGRect, closed: @escaping () -> Void) {
-        guard let view, let card = owner?.modelCard(model) else { return closed() }
+    /// Drops the card of the model or the server whose chip is at `part` of `view`, or puts it away.
+    func openMentionCard(_ mention: ChipMention, from view: PlatformView?, part: CGRect, closed: @escaping () -> Void) {
+        guard let view, let card = owner?.openMention(mention) else { return closed() }
         HungDropdown.shared.toggle(from: view, part: part, content: card, closed: closed)
     }
 
@@ -351,7 +352,7 @@ final class UserRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
-        text.onModelLink = { [weak self] model, place, closed in self?.openModelCard(model, from: self?.text, part: place, closed: closed) }
+        text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -601,7 +602,7 @@ final class QueuedRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
-        text.onModelLink = { [weak self] model, place, closed in self?.openModelCard(model, from: self?.text, part: place, closed: closed) }
+        text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

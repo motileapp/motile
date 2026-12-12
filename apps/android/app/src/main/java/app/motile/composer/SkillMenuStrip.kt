@@ -19,6 +19,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.ModelMention
+import app.motile.core.ServerMention
 import app.motile.core.SkillMenu
 import app.motile.core.SkillRow
 import app.motile.core.ThreadLink
@@ -98,7 +100,7 @@ private fun SkillMenuRow(row: SkillRow) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val skill = row.link == null && !row.command && row.model == null
+        val skill = row.link == null && !row.command && row.mention == null
         val color = when {
             skill -> palette.skill
             row.command -> palette.process
@@ -107,7 +109,8 @@ private fun SkillMenuRow(row: SkillRow) {
         val store = LocalStore.current
         val thread = row.link?.let { ThreadLink.of(it) }?.let { store.anyThread(it.threadID) }
         when {
-            row.model != null -> AgentIcon(row.model.agent, size = iconSize(text = TextSize.Sm))
+            row.mention is ModelMention -> AgentIcon(row.mention.agent, size = iconSize(text = TextSize.Sm))
+            row.mention is ServerMention -> Icon(row.mention.icon.symbol, iconSize(text = TextSize.Sm), color = palette.foreground)
             thread != null -> ProjectIcon(store.project(thread.projectID), size = iconSize(text = TextSize.Sm))
             row.link != null -> Icon(row.symbol, iconSize(text = TextSize.Sm), color = palette.process)
             else -> Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = color)

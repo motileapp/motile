@@ -31,7 +31,7 @@ import UserNotifications
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
 ///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
-///     chip <label>                      taps the reply's file chip that says it
+///     chip <label>                      taps the file, model or server chip that says it
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
 ///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
@@ -281,6 +281,7 @@ enum DemoDriver {
                     stop.pointee = true
                 }
                 if let tapped { return view.onFileLink?(tapped) ?? () }
+                if view.openCard(labelled: rest) { return }
             }
         case "shell":
             guard rest != "keyboard" else {

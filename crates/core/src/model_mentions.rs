@@ -73,6 +73,7 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
             url: url(mention.agent, mention.model),
             written: text[mention.range.clone()].to_string(),
         }),
+        server: None,
     }
 }
 

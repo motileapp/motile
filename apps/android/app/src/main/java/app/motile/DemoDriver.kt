@@ -390,6 +390,7 @@ object DemoDriver {
                     store.showsThreadSettings = false
                     store.committingProject = null
                     store.statsServerID = null
+                    store.mentionedModel = null
                 }
             }
             "settings" -> {

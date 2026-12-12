@@ -335,6 +335,25 @@ class ModelsTest {
     }
 
     @Test
+    fun aServerAMessageNamesIsAChipWithItsIconThatKeepsItsLink() {
+        val link = "[studio](motile://server/ab12)"
+        val chip = mapOf(
+            "start" to 10, "len" to link.length, "name" to "ab12", "label" to "studio",
+            "server" to mapOf("id" to "ab12", "icon" to "mac-studio", "written" to link),
+        )
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "Run it on $link", "skills" to listOf(chip)))?.kind as? RowModel.Kind.User
+        val span = user?.text?.skills.orEmpty().single()
+        val server = ServerMention("ab12", ServerIcon.MacStudio, link)
+        assertEquals(ChipKind.Server, span.kind)
+        assertEquals(server, span.mention)
+        assertEquals(link, span.written)
+        assertEquals(server, ChipMention.ofMark(server.mark))
+        assertEquals(TextMarks.server, TextMarks.of(span.kind))
+        assertTrue(SkillSpan.mayBeIn("Run it on $link"))
+        assertEquals(server, SkillRow(json("name" to "ab12", "label" to "studio", "server" to chip["server"])).mention)
+    }
+
+    @Test
     fun aMessagesQuoteAndReplyLinksAreChipsThatBringTheirRepliesIntoSight() {
         val quoted = "[the clamp keeps](motile://quote/s1/t1/i1)"
         val answered = "[Done, the tests pass](motile://reply/s1/t1/i2)"

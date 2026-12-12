@@ -38,7 +38,7 @@ struct ServerStatsCard: View {
     }
 }
 
-/// The server's name where nothing above names it, its uptime, the update's button at their end
+/// The server's icon and name where nothing above names it, its uptime, the update's button at their end
 /// and, while the update goes, how far it is under them.
 struct ServerStatsHeader: View {
     /// On iOS the button lies in a list's rounded group, whose corners a pill follows.
@@ -49,6 +49,7 @@ struct ServerStatsHeader: View {
     #endif
 
     private static let lineGap: CGFloat = 6
+    private static let iconGap: CGFloat = 6
 
     @Environment(AppStore.self) private var store
     let server: Server
@@ -60,9 +61,12 @@ struct ServerStatsHeader: View {
             HStack(spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     if named {
-                        Text(server.name)
-                            .font(.ui(.sm, weight: .medium))
-                            .foregroundStyle(Color.themeForeground)
+                        HStack(spacing: Self.iconGap) {
+                            ServerSymbol(server: server, size: .sm)
+                            Text(server.name)
+                                .font(.ui(.sm, weight: .medium))
+                        }
+                        .foregroundStyle(Color.themeForeground)
                     }
                     uptime
                         .font(ServerStatsRow.font)

@@ -947,7 +947,7 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(|token, _, cx| {
-                let kind = skills::kind_of(token.token());
+                let kind = skills::kind_of(token.token(), cx);
                 let thread = kind == crate::ui::skill_chip::Kind::Thread;
                 let lead = match kind {
                     crate::ui::skill_chip::Kind::Model(agent) => {
