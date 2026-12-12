@@ -221,6 +221,10 @@ jobs:
           password: ${{ github.token }}
       - id: build
         uses: docker/build-push-action@v6
+        # Without the build's record as an artifact: publish downloads every artifact of the run, and
+        # fails on that one.
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
         with:
           context: .
           file: apps/gateway/Dockerfile
