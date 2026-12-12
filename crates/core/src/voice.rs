@@ -7,6 +7,7 @@ pub mod polish;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::Context;
 use motile_protocol::voice::{Provider, VoiceEngine, VoiceWord};
@@ -152,6 +153,9 @@ impl Settings {
         true
     }
 }
+
+/// How long a dictation waits for its cleanup before it goes in as heard.
+const CLEANUP_WITHIN: Duration = Duration::from_secs(20);
 
 /// The settings alike on every device; who writes out what is said, how the shortcut records and
 /// the microphones are this device's.
@@ -353,8 +357,8 @@ pub async fn finish(
 }
 
 /// The text as the server's writer cleans it up, when the settings ask for it and a server can,
-/// telling `started` once it starts. Skipped or failed, it is the text as it is; failed, with a
-/// notice.
+/// telling `started` once it starts. Skipped, failed or not back within `CLEANUP_WITHIN`, it is the
+/// text as it is; failed or late, with a notice.
 pub async fn clean_up(
     text: String,
     settings: &Settings,
@@ -372,6 +376,10 @@ pub async fn clean_up(
     let answer = tokio::select! {
         answer = writer.request(&request) => answer,
         () = skip.notified() => return Written::heard(text),
+        () = tokio::time::sleep(CLEANUP_WITHIN) => {
+            tracing::warn!("the cleanup of a dictation took longer than {}s", CLEANUP_WITHIN.as_secs());
+            return Written { text, notice: Some("The cleanup took too long, so it went in as heard.".into()) };
+        }
     };
     match answer {
         Ok(Message::VoiceCleaned { text }) => Written::heard(text),

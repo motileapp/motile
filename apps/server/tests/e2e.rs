@@ -7308,6 +7308,81 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     assert!(without.text().await.unwrap().contains("no gateway"));
 }
 
+/// A gateway whose first connection takes requests and never answers, as one whose path died does
+/// until its idle timeout, and whose later connections answer an HTTP request after `slow`.
+async fn stalling_gateway(slow: Duration) -> iroh::Endpoint {
+    let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .alpns(vec![motile_protocol::GATEWAY_ALPN.to_vec()])
+        .bind()
+        .await
+        .unwrap();
+    let accepting = endpoint.clone();
+    tokio::spawn(async move {
+        let mut first = true;
+        while let Some(incoming) = accepting.accept().await {
+            let Ok(connection) = incoming.await else { continue };
+            let stalls = std::mem::replace(&mut first, false);
+            tokio::spawn(async move {
+                let mut held = Vec::new();
+                while let Ok((mut send, mut recv)) = connection.accept_bi().await {
+                    if stalls {
+                        held.push((send, recv));
+                        continue;
+                    }
+                    tokio::spawn(async move {
+                        let request: GatewayRequest = read_frame(&mut recv).await.unwrap().unwrap();
+                        let reply = match request {
+                            GatewayRequest::McpServers => GatewayReply::McpServers { mcp_servers: vec![] },
+                            GatewayRequest::Http { .. } => {
+                                recv.read_to_end(1 << 20).await.unwrap();
+                                tokio::time::sleep(slow).await;
+                                GatewayReply::HttpHead { status: 200, headers: vec![], account: None }
+                            }
+                            other => panic!("{other:?}"),
+                        };
+                        write_frame(&mut send, &reply).await.unwrap();
+                        let _ = send.write_all(b"answered").await;
+                        let _ = send.finish();
+                    });
+                }
+            });
+        }
+    });
+    endpoint
+}
+
+#[tokio::test]
+async fn a_request_to_a_gateway_that_stopped_answering_fails_soon_and_the_next_dials_again() {
+    let gateway_endpoint = stalling_gateway(Duration::from_secs(5)).await;
+    let gateway_port = gateway_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
+    let endpoint = motile_server::serve::bind(&DeviceKey::generate(), &options).await.unwrap();
+    let lookup = iroh::address_lookup::MemoryLookup::new();
+    lookup.add_endpoint_info(
+        iroh::EndpointAddr::new(gateway_endpoint.id()).with_ip_addr(([127, 0, 0, 1], gateway_port).into()),
+    );
+    endpoint.address_lookup().unwrap().add(lookup);
+    let (_gateway_key, key) = tokio::sync::watch::channel(Some(gateway_endpoint.id().to_string()));
+    let tunnel = gateway::Tunnel::new(endpoint, key);
+    let tokens = Arc::new(mcp::Tokens::default());
+    let token = tokens.mint("thread-1");
+    let port = gateway::serve(tunnel, tokens, "own".to_string(), std::sync::Weak::new()).await.unwrap();
+
+    motile_protocol::tls::install();
+    let client = reqwest::Client::new();
+    let url = format!("http://127.0.0.1:{port}/claude/v1/messages");
+    let post = || client.post(&url).bearer_auth(&token).body("{}").send();
+    let asked = std::time::Instant::now();
+    let stalled = tokio::time::timeout(Duration::from_secs(30), post()).await.unwrap().unwrap();
+    assert_eq!(stalled.status(), 502, "an agent asks again on a bad gateway");
+    assert!(stalled.text().await.unwrap().contains("Your gateway stopped answering."));
+    assert!(asked.elapsed() < Duration::from_secs(12), "failed after {:?}", asked.elapsed());
+
+    let slow = tokio::time::timeout(Duration::from_secs(20), post()).await.unwrap().unwrap();
+    assert_eq!(slow.status(), 200, "a gateway that still answers is waited for");
+    assert_eq!(slow.text().await.unwrap(), "answered");
+}
+
 /// A side chat of `parent`, started with the settings `new_thread` has.
 fn side_chat_of(new_thread: &Option<NewThread>, parent: &str) -> Option<NewThread> {
     Some(NewThread { side_chat_of: Some(parent.to_string()), ..new_thread.clone().unwrap() })

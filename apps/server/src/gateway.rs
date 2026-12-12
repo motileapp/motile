@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_lite::StreamExt;
-use iroh::endpoint::{ConnectOptions, Connection, RecvStream, SendStream};
+use iroh::endpoint::{ConnectOptions, Connection, PathEvent, PathEventStream, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{
@@ -44,6 +44,12 @@ const RESET_WITHIN: Duration = Duration::from_secs(60);
 const NO_GATEWAY: &str = "Your account has no gateway. Add one in Settings, or switch the thread to another account.";
 const DIAL_WITHIN: Duration = Duration::from_secs(20);
 const ANSWER_WITHIN: Duration = Duration::from_secs(30);
+/// How long a request waits for the gateway's first answer before it asks whether the connection
+/// still carries anything. A path can die without the connection closing until its idle timeout.
+const SUSPECT_AFTER: Duration = Duration::from_secs(3);
+/// How long the gateway has to answer that. A connection that doesn't is closed with every request
+/// on it, so this is long enough for a slow path to answer.
+const CHECK_WITHIN: Duration = Duration::from_secs(5);
 const CHUNK: usize = 64 * 1024;
 const MAX_MCP_REQUEST: usize = 16 * 1024 * 1024;
 /// The most the gateway takes of an HTTP request's body.
@@ -181,9 +187,7 @@ impl Tunnel {
     /// The gateway's accounts, which the server's agents can be pinned to.
     pub async fn accounts(&self) -> anyhow::Result<Vec<GatewayAccount>> {
         let asked = async {
-            let (mut send, mut recv) = self.open(&GatewayRequest::Accounts).await?;
-            send.finish()?;
-            match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+            match self.ask(&GatewayRequest::Accounts).await? {
                 GatewayReply::Accounts { accounts } => Ok(accounts),
                 GatewayReply::Error { message } => bail!(message),
                 other => bail!("Your gateway answered {other:?}."),
@@ -195,9 +199,7 @@ impl Tunnel {
     /// The slugs of the gateway's MCP servers that are on.
     pub async fn mcp_servers(&self) -> anyhow::Result<Vec<String>> {
         let asked = async {
-            let (mut send, mut recv) = self.open(&GatewayRequest::McpServers).await?;
-            send.finish()?;
-            match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+            match self.ask(&GatewayRequest::McpServers).await? {
                 GatewayReply::McpServers { mcp_servers } => Ok(mcp_servers),
                 GatewayReply::Error { message } => bail!(message),
                 other => bail!("Your gateway answered {other:?}."),
@@ -210,17 +212,15 @@ impl Tunnel {
         self.key.borrow().is_some()
     }
 
-    /// A stream to the gateway, which `request` starts.
-    pub async fn open(&self, request: &GatewayRequest) -> anyhow::Result<(SendStream, RecvStream)> {
-        let (send, recv, _) = self.open_saying_compression(request).await?;
-        Ok((send, recv))
+    /// The gateway's answer to a request with nothing more to it.
+    async fn ask(&self, request: &GatewayRequest) -> anyhow::Result<GatewayReply> {
+        let Opened { connection, mut send, mut recv, .. } = self.open(request).await?;
+        send.finish()?;
+        reply(&connection, &mut recv).await
     }
 
-    /// Also says whether the gateway takes an HTTP request's body compressed with zstd.
-    async fn open_saying_compression(
-        &self,
-        request: &GatewayRequest,
-    ) -> anyhow::Result<(SendStream, RecvStream, bool)> {
+    /// A stream to the gateway, which `request` starts.
+    async fn open(&self, request: &GatewayRequest) -> anyhow::Result<Opened> {
         let Some(key) = self.key.borrow().clone() else { bail!(NO_GATEWAY) };
         let connection = self.connection(&key, false).await?;
         let (connection, (mut send, recv)) = match connection.open_bi().await {
@@ -233,7 +233,8 @@ impl Tunnel {
             }
         };
         write_frame(&mut send, request).await?;
-        Ok((send, recv, connection.alpn() == GATEWAY_ALPN_ZSTD))
+        let compresses = connection.alpn() == GATEWAY_ALPN_ZSTD;
+        Ok(Opened { connection, send, recv, compresses })
     }
 
     async fn connection(&self, key: &str, again: bool) -> anyhow::Result<Connection> {
@@ -254,6 +255,7 @@ impl Tunnel {
         let connecting = self.endpoint.connect_with_opts(address, GATEWAY_ALPN_ZSTD, options);
         let dialled = tokio::time::timeout(DIAL_WITHIN, async { anyhow::Ok(connecting.await?.await?) }).await;
         let connection = dialled.context("Your gateway didn't answer.")?.context("Your gateway can't be reached.")?;
+        tokio::spawn(log_paths(connection.path_events()));
         *kept = Some((key.to_string(), connection.clone()));
         Ok(connection)
     }
@@ -263,9 +265,7 @@ impl Tunnel {
     pub async fn use_reset(&self, agent: Agent, pinned: Option<String>, reset: &str) -> anyhow::Result<()> {
         let request = GatewayRequest::UseReset { agent, account: pinned, reset: reset.to_string() };
         let asked = async {
-            let (mut send, mut recv) = self.open(&request).await?;
-            send.finish()?;
-            match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+            match self.ask(&request).await? {
                 GatewayReply::Ok => Ok(()),
                 GatewayReply::Error { message } => bail!(message),
                 other => bail!("Your gateway answered {other:?}."),
@@ -277,15 +277,64 @@ impl Tunnel {
     /// The limits of the account a new thread of `agent` would start on, if the gateway has one.
     pub async fn pool(&self, agent: Agent) -> anyhow::Result<Option<AgentLimits>> {
         let asked = async {
-            let (mut send, mut recv) = self.open(&GatewayRequest::Pool { agent }).await?;
-            send.finish()?;
-            match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+            match self.ask(&GatewayRequest::Pool { agent }).await? {
                 GatewayReply::Pool { limits } => Ok(limits),
                 GatewayReply::Error { message } => bail!(message),
                 other => bail!("Your gateway answered {other:?}."),
             }
         };
         tokio::time::timeout(ANSWER_WITHIN, asked).await.context("Your gateway didn't answer in time.")?
+    }
+}
+
+/// A request's stream to the gateway, on the connection it went out on.
+struct Opened {
+    connection: Connection,
+    send: SendStream,
+    recv: RecvStream,
+    /// Whether the gateway takes an HTTP request's body compressed with zstd.
+    compresses: bool,
+}
+
+/// The gateway's first answer on `recv`. While it doesn't come, the connection is asked every
+/// `SUSPECT_AFTER` whether it still carries anything; one that doesn't is closed, so that this and
+/// every other request on it fail at once and the next ones dial again.
+async fn reply(connection: &Connection, recv: &mut RecvStream) -> anyhow::Result<GatewayReply> {
+    let reply = read_frame(recv);
+    tokio::pin!(reply);
+    loop {
+        tokio::select! {
+            reply = &mut reply => return reply?.context("Your gateway hung up."),
+            () = tokio::time::sleep(SUSPECT_AFTER) => {}
+        }
+        tokio::select! {
+            reply = &mut reply => return reply?.context("Your gateway hung up."),
+            carries = carries(connection) => if carries { continue },
+        }
+        tracing::warn!("the connection to the gateway stopped carrying anything, so it is dialled again");
+        connection.close(0u32.into(), b"stopped answering");
+        bail!("Your gateway stopped answering.");
+    }
+}
+
+/// Whether the gateway answers a small request on the connection within `CHECK_WITHIN`.
+async fn carries(connection: &Connection) -> bool {
+    let asked = async {
+        let (mut send, mut recv) = connection.open_bi().await?;
+        write_frame(&mut send, &GatewayRequest::McpServers).await?;
+        send.finish()?;
+        anyhow::Ok(read_frame::<_, GatewayReply>(&mut recv).await?.is_some())
+    };
+    matches!(tokio::time::timeout(CHECK_WITHIN, asked).await, Ok(Ok(true)))
+}
+
+/// Says in the log whether the traffic to the gateway goes straight to it or through a relay, each
+/// time that changes.
+async fn log_paths(mut events: PathEventStream) {
+    while let Some(event) = events.next().await {
+        let PathEvent::Selected { remote_addr, .. } = event else { continue };
+        let path = if remote_addr.is_relay() { "relayed" } else { "direct" };
+        tracing::info!(path, "the gateway's traffic path");
     }
 }
 
@@ -445,7 +494,7 @@ fn refused(status: StatusCode, message: &str) -> Response {
 /// goes as it comes.
 async fn tunnel(tunnel: &Tunnel, thread: &str, request: GatewayRequest, body: Body) -> anyhow::Result<Response> {
     let is_http = matches!(request, GatewayRequest::Http { .. });
-    let (mut send, mut recv, compresses) = tunnel.open_saying_compression(&request).await?;
+    let Opened { connection, mut send, mut recv, compresses } = tunnel.open(&request).await?;
     tokio::spawn(async move {
         if is_http && compresses {
             let compressed = match axum::body::to_bytes(body, MAX_HTTP_REQUEST).await {
@@ -473,8 +522,7 @@ async fn tunnel(tunnel: &Tunnel, thread: &str, request: GatewayRequest, body: Bo
         }
         let _ = send.finish();
     });
-    let reply = read_frame(&mut recv).await?.context("Your gateway hung up.")?;
-    let (status, headers) = match reply {
+    let (status, headers) = match reply(&connection, &mut recv).await? {
         GatewayReply::HttpHead { status, headers, account } => {
             tunnel.answered(thread, account);
             tunnel.note_limit(thread, status, &headers);
@@ -530,8 +578,8 @@ async fn bridge(
     request: GatewayRequest,
     upgrade: WebSocketUpgrade,
 ) -> anyhow::Result<Response> {
-    let (send, mut recv) = tunnel.open(&request).await?;
-    let headers = match read_frame(&mut recv).await?.context("Your gateway hung up.")? {
+    let Opened { connection, send, mut recv, .. } = tunnel.open(&request).await?;
+    let headers = match reply(&connection, &mut recv).await? {
         GatewayReply::WebSocketOpen { headers, account } => {
             tunnel.answered(thread, account);
             headers
