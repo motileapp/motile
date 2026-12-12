@@ -185,9 +185,12 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
 
+      # With the patched crates as they were unpacked when it was saved, as CI's gpui job.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/gpui -> target
+          key: ${{ hashFiles('apps/gpui/patches/**') }}
+          cache-directories: build/patched
 
       - name: Import the signing certificate
         if: inputs.sign

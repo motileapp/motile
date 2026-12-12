@@ -26,6 +26,12 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: true
 
+# The checks build the core without optimizing it, but for what the tests paint (Cargo.toml), and
+# without debug info, which nothing here reads.
+env:
+  MOTILE_PROFILE: dev
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
   # What only Android compiles of the core. One ABI: the other is the same code.
   core:
@@ -53,7 +59,36 @@ jobs:
       - name: Build the core
         run: apps/android/scripts/build-core.sh android
 
-  # The app against the core built for the runner, which the unit tests lay programs out with.
+  # Lint takes minutes, so beside the tests, and without the core, which the app needs only to run.
+  lint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Toolchain
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" >/dev/null
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # gradle.properties keeps Gradle small for the machines several sessions build on.
+      - name: Give Gradle the runner's memory
+        run: printf 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx3g\n' >> ~/.gradle/gradle.properties
+
+      - name: Lint and build
+        run: ./gradlew -Pmotile.skipCore lintDebug assembleDebug
+
+  # The unit tests against the core built for the runner, which they lay programs out with.
   app:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -88,22 +123,25 @@ jobs:
           key: robolectric-${{ hashFiles('apps/android/gradle/libs.versions.toml') }}
           restore-keys: robolectric-
 
+      - name: Give Gradle the runner's memory
+        run: printf 'org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8\nkotlin.daemon.jvmargs=-Xmx3g\n' >> ~/.gradle/gradle.properties
+
       # In one build: the tools' own dependencies would otherwise change features the library is built with.
       - name: Build the core and the tools
         run: scripts/build-core.sh host -p motile-core --lib --example compare_frames --example program_sheet
 
-      - name: Lint and test
-        run: ./gradlew -Pmotile.skipCore lintDebug testDebugUnitTest assembleDebug
+      - name: Test
+        run: ./gradlew -Pmotile.skipCore testDebugUnitTest
 
       # The tests laid the corpus out (ProgramFramesTest): its frames against iOS's.
       - name: Compare the frames with iOS's
         working-directory: .
-        run: target/quick/examples/compare_frames crates/core/fixtures/frames/ios build/frames/android --mobile --known crates/core/fixtures/frames/known.txt
+        run: target/debug/examples/compare_frames crates/core/fixtures/frames/ios build/frames/android --mobile --known crates/core/fixtures/frames/known.txt
 
       - name: Lay the pictures side by side
         if: always()
         working-directory: .
-        run: target/quick/examples/program_sheet build/programs/sheets
+        run: target/debug/examples/program_sheet build/programs/sheets
 
       - uses: actions/upload-artifact@v4
         if: always()

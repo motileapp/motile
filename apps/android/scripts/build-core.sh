@@ -8,7 +8,7 @@
 #
 # Without an argument it builds both; the host's build takes more packages to build alongside.
 # MOTILE_ABIS lists the ABIs, arm64-v8a without it: phones and the emulator on a Mac. MOTILE_PROFILE
-# is Cargo's profile, quick (release without LTO) without it.
+# is Cargo's profile, quick (release without LTO) without it; CI's checks build dev.
 # Needs cargo-ndk, the Android NDK and Rust's aarch64-linux-android or x86_64-linux-android target.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -19,6 +19,9 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 WHAT="${1:-both}"
 shift || true
 PROFILE="${MOTILE_PROFILE:-quick}"
+# Where Cargo puts what the profile builds.
+OUT="$PROFILE"
+[ "$PROFILE" = dev ] && OUT=debug
 ABIS="$(echo "${MOTILE_ABIS:-arm64-v8a}" | tr ',' ' ')"
 cd ../..
 
@@ -46,7 +49,7 @@ if [ "$WHAT" != host ]; then
             *) echo "Unknown ABI $abi" >&2; exit 1 ;;
         esac
         mkdir -p "$ANDROID/app/build/jniLibs/$abi"
-        cp "target/$triple/$PROFILE/libmotile_android.so" "$ANDROID/app/build/jniLibs/$abi/"
+        cp "target/$triple/$OUT/libmotile_android.so" "$ANDROID/app/build/jniLibs/$abi/"
     done
 fi
 
@@ -54,7 +57,7 @@ if [ "$WHAT" != android ]; then
     cargo build --profile "$PROFILE" -p motile-android "$@"
     rm -rf "$ANDROID/app/build/hostLibs"
     mkdir -p "$ANDROID/app/build/hostLibs"
-    for library in "target/$PROFILE/libmotile_android.so" "target/$PROFILE/libmotile_android.dylib"; do
+    for library in "target/$OUT/libmotile_android.so" "target/$OUT/libmotile_android.dylib"; do
         if [ -f "$library" ]; then cp "$library" "$ANDROID/app/build/hostLibs/"; fi
     done
 fi

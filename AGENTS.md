@@ -277,7 +277,7 @@ The Mac app in Rust, the client on Linux and Windows. A Cargo workspace of its o
 from `apps/gpui`. `scripts/package.sh` builds what a release carries.
 
 GPUI and wgpu carry patches of ours in `patches/`. `scripts/patch-crates.sh` unpacks them into
-`patched/`; run it before `cargo`. To change a patch, edit its crate in `patched/`, then run
+the repo's `build/patched`; run it before `cargo`. To change a patch, edit its crate there, then run
 `scripts/patch-crates.sh --save`.
 
 - `bridge.rs`: runs the core. `store/` is the state the views show, as `AppStore.swift` is.
