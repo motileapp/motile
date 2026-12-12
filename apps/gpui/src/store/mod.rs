@@ -450,6 +450,8 @@ pub struct Store {
     attachments_by_key: HashMap<String, Vec<Attachment>>,
     /// The images and videos the viewer has open over the window.
     pub viewing: Option<Viewing>,
+    /// The viewer waits to open until the core says what else the thread shows.
+    viewer_opening: Option<uuid::Uuid>,
     /// How far each image or video that is being fetched has arrived.
     pub media_progress: HashMap<String, f64>,
 
@@ -632,6 +634,7 @@ impl Store {
             drafts: HashMap::new(),
             attachments_by_key: HashMap::new(),
             viewing: None,
+            viewer_opening: None,
             media_progress: HashMap::new(),
             workspace_version: 0,
             draft_version: 0,

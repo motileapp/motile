@@ -41,6 +41,21 @@ class GalleryTest {
     }
 
     @Test
+    fun mediaOpenedFromItsRowOpensAmongTheThreadsAtItsPlaceKeepingWhatItCameWith() {
+        val thread = Gallery.of(json("thread_id" to "t", "media" to listOf(shown("a", "r1"), shown("shot", "r2"), shown("shot", "r3"), shown("b", "r4"))))
+            .media.map { it.viewed }
+        val opened = ViewedMedia("shot.png", false, ViewedMedia.Source.Media("shot"), drawnSize = 40f to 30f, shownIn = ShownIn("item-r3", "r3"))
+        val viewing = Viewing.among(thread, opened)!!
+        assertEquals(2, viewing.index)
+        assertEquals(4, viewing.items.size)
+        assertEquals(opened, viewing.item)
+        assertEquals(thread[1], viewing.items[1])
+        assertNull(Viewing.among(thread, opened.copy(shownIn = ShownIn("item-r9", "r9"))))
+        assertNull(Viewing.among(thread, opened.copy(source = ViewedMedia.Source.Media("other"))))
+        assertNull(Viewing.among(thread, opened.copy(shownIn = null)))
+    }
+
+    @Test
     fun theSummaryCountsImagesAndVideosLeavingOutWhatThereIsNoneOf() {
         fun summary(vararg videos: Boolean) =
             Gallery.of(json("thread_id" to "t", "media" to videos.mapIndexed { index, video -> shown("m$index", "r$index", video) })).summary

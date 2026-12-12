@@ -97,6 +97,7 @@ import app.motile.core.TranscriptModel
 import app.motile.core.TranscriptPlace
 import app.motile.core.RevealLight
 import app.motile.core.revealed
+import app.motile.core.ViewedMedia
 import app.motile.panel.DiffScope
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -157,6 +158,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         val threadID = model.threadID ?: return
         holding(true)
         store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to id))
+    }
+
+    /** Opens an image or a video of a row in the viewer, among all of the thread's. */
+    fun viewMedia(media: List<ViewedMedia>, index: Int) {
+        val threadID = model.threadID ?: return store.view(media, index)
+        store.view(media, index, threadID)
     }
 
     /** Fetches the turns of a gap row that shows. */

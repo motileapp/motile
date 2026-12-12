@@ -44,7 +44,10 @@ struct TranscriptRepresentable {
         view.onNeedMedia = { id, done in store.media(id, done: done) }
         view.onFetchFile = { id, done in store.fetchMedia(id, done: done) }
         view.onCancelFetch = { id in store.cancelMedia(id) }
-        view.onViewMedia = { media, index in store.view(media, at: index) }
+        view.onViewMedia = { media, index in
+            guard let threadID = model.threadID else { return store.view(media, at: index) }
+            store.view(media, at: index, among: threadID)
+        }
         view.onExpandPage = { page in store.expand(page) }
         view.onSendQueued = { messageID in store.sendNow(queued: messageID, in: besideThread) }
         view.onCancelQueued = { messageID in store.takeBack(queued: messageID, in: besideThread) }

@@ -1,21 +1,21 @@
 use motile_protocol::wire::{Item, Media};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::render::rows::{Row, RowKind, file_name, rendered};
 
 /// An image or a video of a thread, as its Media tab shows it: one the user attached or one a
 /// reply showed. What tool calls showed their agent is left out.
-#[derive(Serialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Shown {
     pub media: String,
     /// The row it is shown in, which Show in Chat brings into sight, and that row's item.
     pub row: String,
     pub item: String,
     pub name: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub video: bool,
     /// The image that stands for a video until it plays.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub poster: Option<String>,
     /// In pixels, for an image, and for a video that has a poster.
     pub width: Option<u32>,
