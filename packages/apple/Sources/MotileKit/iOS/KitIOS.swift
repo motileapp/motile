@@ -559,11 +559,12 @@ final class RowTextView: UITextView, UITextViewDelegate {
     private var system: TextSystem!
     private let press = UILongPressGestureRecognizer()
     private let pressAlongside = Alongside()
-    /// Where the finger came down, in the window, and when; nil once it moved away or lifted.
-    private var touchedAt: (point: CGPoint, time: TimeInterval)?
+    /// Where the finger came down, in the window, when, and what was selected then; nil once it
+    /// moved away or lifted.
+    private var touchedAt: (point: CGPoint, time: TimeInterval, selection: NSRange)?
     /// When a link last opened as the finger lifted, which UIKit's own action for the tap leaves be.
     private var linkOpenedAt: TimeInterval = 0
-    /// A press held this long is for the link's menu, not a tap.
+    /// A press held this long selects, or brings up a web link's menu: it isn't a tap.
     private static let longestTap: TimeInterval = 0.5
 
     static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
@@ -587,7 +588,10 @@ final class RowTextView: UITextView, UITextViewDelegate {
 
     var content: NSAttributedString {
         get { system.storage }
-        set { system.update(to: newValue) }
+        set {
+            system.update(to: newValue)
+            chipElements = nil
+        }
     }
 
     /// The room beside the text, inside the view.
@@ -659,24 +663,13 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
 
-    /// A tap has opened the link already; this one still opens it from the keyboard or VoiceOver.
+    /// A tap has opened the web link already; this one still opens it from the keyboard or VoiceOver.
     func textView(_ textView: UITextView, primaryActionFor textItem: UITextItem, defaultAction: UIAction) -> UIAction? {
         guard case .link(let url) = textItem.content else { return defaultAction }
         return UIAction { [weak self] _ in
             guard let self, CACurrentMediaTime() - self.linkOpenedAt > 1 else { return }
             self.open(url)
         }
-    }
-
-    /// A hold on a file's or a thread's chip opens it from the menu as a tap does; the system's
-    /// Open would hand its address to another app.
-    func textView(_ textView: UITextView, menuConfigurationFor textItem: UITextItem, defaultMenu: UIMenu) -> UITextItem.MenuConfiguration? {
-        guard case .link(let url) = textItem.content else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
-        let file = FileLink(url: url)
-        guard file != nil || ThreadLink(url: url) != nil || QuoteLink.isAddress(url) else { return UITextItem.MenuConfiguration(menu: defaultMenu) }
-        let open = UIAction(title: "Open", image: .symbol(.arrowUpRight, size: .lg)) { [weak self] _ in self?.open(url) }
-        let copy = UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { _ in Platform.copy(file?.path ?? url.absoluteString) }
-        return UITextItem.MenuConfiguration(menu: UIMenu(title: file?.summary ?? "", children: [open, copy]))
     }
 
     /// The menu leaves its link selected out of sight, which the drawer would take for a selection
@@ -688,14 +681,42 @@ final class RowTextView: UITextView, UITextViewDelegate {
     /// Opens the link or the chip under the lifted finger at once. UIKit holds a tap on a link in
     /// selectable text until no double tap can follow, a third of a second.
     private func openLink(at point: CGPoint) {
-        guard let index = character(at: point), link(at: point) != nil || chip(at: point) != nil,
-            let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL
-        else { return }
+        guard let index = character(at: point) else { return }
+        if chip(at: point) != nil { return openChip(at: index) }
+        guard link(at: point) != nil, let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL else { return }
         linkOpenedAt = CACurrentMediaTime()
-        if let mention = system.storage.chipMention(at: index), let range = system.storage.chipRange(at: index), let place = rect(of: range) {
+        open(url)
+    }
+
+    fileprivate func openChip(at index: Int) {
+        let storage = system.storage
+        if let mention = storage.chipMention(at: index), let range = storage.chipRange(at: index), let place = rect(of: range) {
             return openCard(of: mention, at: range, place: place)
         }
+        guard let url = storage.attribute(.motileChipLink, at: index, effectiveRange: nil) as? URL else { return }
         open(url)
+    }
+
+    /// VoiceOver finds each chip after the text's own links, and opens it as a tap does: UIKit
+    /// doesn't take chips for links.
+    override var accessibilityElements: [Any]? {
+        get { chips + (super.accessibilityElements ?? []) }
+        set { super.accessibilityElements = newValue }
+    }
+
+    private var chipElements: [ChipElement]?
+
+    private var chips: [ChipElement] {
+        if let chipElements { return chipElements }
+        let storage = system.storage
+        var chips: [ChipElement] = []
+        storage.enumerateAttribute(.motileChipLink, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard value != nil else { return }
+            let name = (storage.string as NSString).substring(with: range).trimmingCharacters(in: .whitespaces)
+            chips.append(ChipElement(in: self, range: range, name: name))
+        }
+        chipElements = chips
+        return chips
     }
 
     /// Opens the sheet of the model's or the server's chip whose label holds `label`. Returns whether one did.
@@ -757,6 +778,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
         guard press.state == .ended else { return }
         defer { letGo() }
         guard let touchedAt, CACurrentMediaTime() - touchedAt.time < Self.longestTap else { return }
+        // A hold that selected the words under it isn't a tap.
+        guard selectedRange.length == 0 || selectedRange == touchedAt.selection else { return }
         openLink(at: press.location(in: self))
     }
 
@@ -764,7 +787,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesBegan(touches, with: event)
         guard let touch = touches.first else { return }
-        touchedAt = (touch.location(in: nil), CACurrentMediaTime())
+        touchedAt = (touch.location(in: nil), CACurrentMediaTime(), selectedRange)
         light(at: touch.location(in: self))
     }
 
@@ -1062,4 +1085,32 @@ private final class Alongside: NSObject, UIGestureRecognizerDelegate {
     }
 }
 
+/// A chip in a row's text, as VoiceOver reads and opens it.
+private final class ChipElement: UIAccessibilityElement {
+    private let range: NSRange
+
+    init(in text: RowTextView, range: NSRange, name: String) {
+        self.range = range
+        super.init(accessibilityContainer: text)
+        accessibilityLabel = name
+        accessibilityTraits = .link
+    }
+
+    private var text: RowTextView? { accessibilityContainer as? RowTextView }
+
+    override var accessibilityFrameInContainerSpace: CGRect {
+        get { text?.rect(of: range) ?? .zero }
+        set {}
+    }
+
+    override var accessibilityFrame: CGRect {
+        get { text.map { UIAccessibility.convertToScreenCoordinates(accessibilityFrameInContainerSpace, in: $0) } ?? .zero }
+        set {}
+    }
+
+    override func accessibilityActivate() -> Bool {
+        text?.openChip(at: range.location)
+        return text != nil
+    }
+}
 #endif

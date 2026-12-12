@@ -329,7 +329,7 @@ final class DrawerController: UIViewController, UIGestureRecognizerDelegate {
     private func scrollsSideways(under point: CGPoint, rightwards: Bool) -> Bool {
         var view = self.view.hitTest(point, with: nil)
         while let current = view, current !== self.view {
-            if let text = current as? UITextView, text.selectedRange.length > 0 { return true }
+            if let text = current as? UITextView, text.isFirstResponder, text.selectedRange.length > 0 { return true }
             if (current as? FlippedView)?.onDrag != nil { return true }
             if (current as? PageWebView)?.holdsTouch == true { return true }
             if current is MapEngineView { return true }
