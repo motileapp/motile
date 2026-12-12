@@ -889,6 +889,28 @@ final class SidewaysScrollView: UIScrollView {
     }
 }
 
+/// Shows its scroll bar only while all of it is on the screen. A thread's rows come in while the
+/// drawer's card slides back over the sidebar, and a scroll bar laid out then is put where the edge
+/// of the screen cuts the card, so that it stays in the middle of the thread once the card is back.
+final class OnScreenIndicatorScrollView: UIScrollView {
+    override func layoutSubviews() {
+        showIndicatorIfOnScreen()
+        super.layoutSubviews()
+    }
+
+    /// Also when a finger sets out to scroll, which moves the scroll bar before it is laid out.
+    func showIndicatorIfOnScreen() {
+        let shows = wholeOnScreen
+        if showsVerticalScrollIndicator != shows { showsVerticalScrollIndicator = shows }
+    }
+
+    private var wholeOnScreen: Bool {
+        guard let window else { return false }
+        let frame = convert(bounds, to: window)
+        return frame.minX >= window.bounds.minX - 1 && frame.maxX <= window.bounds.maxX + 1
+    }
+}
+
 /// The scroll view the transcript's rows are in, as the transcript drives it.
 final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     let document = FlippedView()
@@ -897,7 +919,7 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
     /// The user's fingers, or the momentum they gave it, started or stopped moving the viewport.
     var onUserScroll: ((Bool) -> Void)?
 
-    private let scrollView = UIScrollView()
+    private let scrollView = OnScreenIndicatorScrollView()
     /// Where the bar covers the transcript's top, for the system to blur the rows under it.
     private let topBar = UIView()
 
@@ -991,7 +1013,10 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?() }
 
-    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) { onUserScroll?(true) }
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        self.scrollView.showIndicatorIfOnScreen()
+        onUserScroll?(true)
+    }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
         guard !decelerate else { return }
