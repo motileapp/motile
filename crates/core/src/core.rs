@@ -4461,14 +4461,11 @@ impl Core {
     /// that can't count them, or none at all, leaves them to what this device has of the thread.
     fn media_fetched(&mut self, thread_id: &str, at: MediaAt, result: Result<Answer, String>) {
         let Some(open) = self.open.get(thread_id) else { return };
-        let cwd = open.transcript.cwd().to_string();
-        let (rev, local) = match &result {
-            Ok(_) => (open.rev, None),
-            Err(error) => {
-                tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
-                (open.rev, Some(self.local_media(thread_id)))
-            }
-        };
+        let (cwd, rev, counted) = (open.transcript.cwd().to_string(), open.rev, open.media.as_ref().and_then(|list| list.rev));
+        if let Err(error) = &result {
+            tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
+        }
+        let local = (result.is_err() && counted.is_none()).then(|| self.local_media(thread_id));
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let list = open.media.get_or_insert_with(MediaList::default);
         list.fetching = false;
@@ -4477,11 +4474,10 @@ impl Core {
                 let found = answer.found;
                 (list.take(answer, &cwd), found)
             }
-            (Err(_), local) => {
-                let taken = list.take_all(local.unwrap_or_default(), rev);
-                (taken, list.place(&at))
-            }
+            (Err(_), Some(local)) => (list.take_all(local, rev), None),
+            (Err(_), None) => ((false, 0, Vec::new()), None),
         };
+        let found = found.or_else(|| list.place(&at));
         let (total, videos) = (list.total, list.videos);
         if list.at.is_none() {
             list.at = found;
