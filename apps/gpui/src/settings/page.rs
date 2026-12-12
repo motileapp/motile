@@ -242,6 +242,7 @@ impl SettingsPage {
             self.appearance(cx),
             self.messages(cx),
             self.sidebar(cx),
+            self.threads(cx),
             self.provider_limits(cx),
             self.transcript(cx),
             self.storage(cx),
@@ -356,6 +357,28 @@ impl SettingsPage {
         let leading = found_label("working-shelf", "Working shelf", Some(description.into()), cx);
         let rows = vec![switch_row(vec![leading], switch).into_any_element()];
         item_group("working-shelf", "Sidebar", None, true, rows, cx)
+    }
+
+    /// After how long a thread the user read and nothing happened in since is archived.
+    fn threads(&self, cx: &mut Context<Self>) -> AnyElement {
+        let days = self.store.read(cx).auto_archive_days();
+        let store = self.store.clone();
+        let menu = ActionMenu::new("auto-archive", auto_archive_label(days), move |_, _| {
+            AUTO_ARCHIVE_CHOICES.iter().fold(Menu::new(), |menu, days| {
+                let (store, days) = (store.clone(), *days);
+                menu.item(auto_archive_label(days), move |_, cx| {
+                    store.update(cx, |store, cx| {
+                        store.set_auto_archive_days(days);
+                        cx.notify();
+                    })
+                })
+            })
+        })
+        .button(outline);
+        let description = "Archive the threads you've read once nothing has happened in them for this long.";
+        let leading = found_label("auto-archive", "Archive read threads", Some(description.into()), cx);
+        let rows = vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()];
+        item_group("auto-archive", "Threads", None, true, rows, cx)
     }
 
     /// Whether a new thread starts on the account that has used the least of its limits.
@@ -2058,5 +2081,16 @@ impl Render for SetupSheet {
         })
         .width(440.)
         .leaving(self.leaving)
+    }
+}
+
+/// The choices of how long a read thread stays quiet before it is archived, in days; 0 never.
+const AUTO_ARCHIVE_CHOICES: [u32; 6] = [0, 1, 3, 7, 14, 30];
+
+fn auto_archive_label(days: u32) -> String {
+    match days {
+        0 => "Never".into(),
+        1 => "After 1 Day".into(),
+        days => format!("After {days} Days"),
     }
 }

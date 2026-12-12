@@ -123,6 +123,8 @@ enum class ButtonVariant {
     Solid,
     /** What stops a dictation, a step above the composer and lit a step further. */
     Stop,
+    /** One of a set of choices drawn alike, as a bot's faces: lit as a ghost button when pressed, and ringed in the words' colour when chosen. */
+    Choice,
 }
 
 /** The sides of a control. */
@@ -178,7 +180,7 @@ data class ControlLook(
             ButtonVariant.Success -> palette.successForeground
             ButtonVariant.Warning -> palette.warningForeground
             ButtonVariant.Waiting -> palette.pendingForeground
-            ButtonVariant.Ghost -> when {
+            ButtonVariant.Ghost, ButtonVariant.Choice -> when {
                 selected || lit -> palette.foreground
                 quiet -> palette.mutedStrongerForeground
                 else -> palette.mutedForeground
@@ -197,7 +199,7 @@ data class ControlLook(
 
     /** A button filled with a colour of its own lights by that colour at opacity lit. */
     /** Whether it has a colour before the pointer is over it. */
-    val fillsAtRest: Boolean get() = !(variant == ButtonVariant.Ghost && !selected) && variant != ButtonVariant.Link
+    val fillsAtRest: Boolean get() = !(variant == ButtonVariant.Ghost && !selected) && variant != ButtonVariant.Link && variant != ButtonVariant.Choice
 
     fun fill(palette: Palette, dark: Boolean): Color {
         fun filled(color: Color) = if (lit) color.at(Opacity.Lit, dark) else color
@@ -213,6 +215,7 @@ data class ControlLook(
                 selected || lit -> ghostLit(palette)
                 else -> Color.Transparent
             }
+            ButtonVariant.Choice -> if (lit) ghostLit(palette) else Color.Transparent
             ButtonVariant.Link -> if (lit) palette.primary.at(Opacity.ColorTint, dark) else Color.Transparent
             ButtonVariant.Accent -> palette.primary.at(if (lit) Opacity.ColorTintStronger else Opacity.ColorTint, dark)
             ButtonVariant.Overlay -> if (lit) palette.overlayButtonAccent else palette.overlayButton
@@ -313,7 +316,7 @@ private const val SIGNAL_OPACITY = 0.6f
 private val SIGNAL_LINE = 3.dp
 
 /**
- * The look's fill and, for an outline or over a picture, its border. With an `under` fill, the look's grows from the
+ * The look's fill and, for an outline, over a picture or a chosen choice, its border. With an `under` fill, the look's grows from the
  * centre over it, `revealed` of the way, or, when the look has no fill at rest, the under one fades out.
  */
 @Composable
@@ -332,6 +335,7 @@ fun Modifier.controlBackground(look: ControlLook, under: Color? = null, revealed
         ButtonVariant.Outline -> look.surface.border(palette)
         ButtonVariant.Secondary -> if (look.surface.edgesControls) look.surface.color(Surface.Layer.ControlLit, palette) else return filled
         ButtonVariant.Overlay -> palette.borderOverlayButton
+        ButtonVariant.Choice -> if (look.selected) palette.foreground else return filled
         else -> return filled
     }
     return filled.border(1.dp, border, shape)

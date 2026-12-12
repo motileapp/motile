@@ -1,6 +1,6 @@
 //! Which of the servers' icons the machine is: a Mac by its model's name, a Linux machine by what
-//! its owner set in `/etc/machine-info`, by being a container or a virtual machine, or by the
-//! chassis its firmware names, as `hostnamectl` does.
+//! its owner set in `/etc/machine-info`, by being a container, a DGX Spark or a virtual machine, or
+//! by the chassis its firmware names, as `hostnamectl` does.
 
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
@@ -97,6 +97,9 @@ mod linux {
         }
         let firmware =
             ["sys_vendor", "product_name"].map(|file| read(&format!("/sys/class/dmi/id/{file}")).unwrap_or_default());
+        if firmware[1].replace('_', " ").contains("DGX Spark") {
+            return "dgx-spark";
+        }
         let hypervisor = read("/proc/cpuinfo").is_some_and(|cpus| {
             cpus.lines()
                 .any(|line| line.starts_with("flags") && line.split_whitespace().any(|flag| flag == "hypervisor"))
@@ -183,6 +186,14 @@ mod tests {
         assert_eq!(linux(&[chassis, ("/sys/class/dmi/id/product_name", "Virtual Machine\n")]), "cloud");
         assert_eq!(linux(&[chassis, ("/proc/cpuinfo", "flags\t\t: fpu vme hypervisor lahf_lm\n")]), "cloud");
         assert_eq!(linux(&[("/.dockerenv", ""), ("/sys/class/dmi/id/sys_vendor", "QEMU\n")]), "container");
+    }
+
+    #[test]
+    fn a_dgx_spark_is_known_by_its_firmwares_product_name() {
+        let spark =
+            [("/sys/class/dmi/id/product_name", "NVIDIA_DGX_Spark\n"), ("/sys/class/dmi/id/chassis_type", "3\n")];
+        assert_eq!(linux(&spark), "dgx-spark");
+        assert_eq!(linux(&[("/sys/class/dmi/id/product_name", "NVIDIA DGX Spark\n")]), "dgx-spark");
     }
 
     #[test]

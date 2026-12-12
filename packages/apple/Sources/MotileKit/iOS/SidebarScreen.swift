@@ -15,6 +15,7 @@ struct SidebarScreen: View {
     @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
     @AppStorage("sidebar.sleepingExpanded") private var sleepingExpanded = true
     @AppStorage("sidebar.serversExpanded") private var serversExpanded = false
+    @State private var height: CGFloat = 0
     @State private var renaming: ThreadInfo?
     @State private var deleting: ThreadInfo?
     @FocusState private var searchFocused: Bool
@@ -100,6 +101,7 @@ struct SidebarScreen: View {
             footer(results)
         }
         .contentShape(Rectangle())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onTapGesture { Platform.endEditing() }
         .animation(.easeOut(duration: 0.15), value: store.undo)
         .onChange(of: store.threadsShown) {
@@ -426,7 +428,7 @@ struct SidebarScreen: View {
             }
             .buttonStyle(.highlight(radius: 0))
             if serversExpanded {
-                ServerLines(servers: servers)
+                ServerLines(servers: servers, maxHeight: height * 0.6)
             }
         }
         ServerErrors(servers: servers)
@@ -486,10 +488,12 @@ struct SidebarScreen: View {
 /// A line for each server, under the line of them all. A long list scrolls, and rests between two lines.
 private struct ServerLines: View {
     static let lineHeight: CGFloat = 44
-    private static let mostShown = 5
+    /// Half of the last line shows, so that the others plainly scroll.
+    private static let mostShown = 7.5
 
     @Environment(AppStore.self) private var store
     let servers: [Server]
+    let maxHeight: CGFloat
     @State private var reorder = Reorder(.vertical)
 
     var body: some View {
@@ -518,7 +522,12 @@ private struct ServerLines: View {
         .scrollTargetBehavior(.viewAligned)
         .scrollBounceBehavior(.basedOnSize)
         .fadesHiddenEdges()
-        .frame(height: CGFloat(min(servers.count, Self.mostShown)) * Self.lineHeight)
+        .frame(height: shownHeight)
+    }
+
+    private var shownHeight: CGFloat {
+        let lines = min(CGFloat(servers.count), Self.mostShown) * Self.lineHeight
+        return maxHeight > 0 ? min(lines, maxHeight) : lines
     }
 
     private func line(_ server: Server) -> some View {

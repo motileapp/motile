@@ -153,9 +153,10 @@ enum Symbol: String {
     case messageSquareDashed = "\u{e40b}"
     case messageSquareText = "\u{e575}"
     case messagesSquare = "\u{e40d}"
-    /// The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are.
+    /// The machines Lucide doesn't have, stroked as its icons are.
     case macMini = "macMini"
     case macStudio = "macStudio"
+    case dgxSpark = "dgxSpark"
     case mic = "\u{e118}"
     case minimize2 = "\u{e11b}"
     case minus = "\u{e11c}"
@@ -380,6 +381,7 @@ extension PlatformImage {
     }
 
     private static let macMini = "M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01"
+    private static let dgxSpark = "M6 9v6m12-6v6M2 18V6a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z"
     private static let macStudio = "M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2"
 
     /// An SVG's path in a square of 24 stroked as Lucide's icons are, 2 wide with round ends and
@@ -455,6 +457,7 @@ extension PlatformImage {
         case .botGroup: botGroup(side: side)
         case .macMini: stroked(macMini, side: side)
         case .macStudio: stroked(macStudio, side: side)
+        case .dgxSpark: stroked(dgxSpark, side: side)
         case .effortLow: level(1, side: side)
         case .effortMedium: level(2, side: side)
         case .effortHigh: level(3, side: side)

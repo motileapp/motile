@@ -422,6 +422,8 @@ object DemoDriver {
                 "new bot" -> store.openNewBot()
                 "new group" -> store.openNewGroup()
                 "bot" -> store.selectedBot?.let { store.openBotSettings(it) }
+                // As Bot Settings' Delete Bot does: it asks for the words.
+                "delete bot" -> store.deletingBot = store.selectedBot
                 "group" -> store.selectedGroup?.let { store.openGroupSettings(it) }
                 "routine" -> store.newRoutineBotID = store.selectedBot?.id
                 "commit" -> {

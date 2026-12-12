@@ -7,11 +7,10 @@ struct ChatWelcome: View {
     var body: some View {
         if let group = store.selectedGroup {
             welcome(title: group.title, hint: "Message everyone, or @mention one of them") {
-                HStack(spacing: -PlatformImage.symbolSide(.hero) * 0.3) {
+                // Each face hides the one before it along its own outline.
+                HStack(spacing: -PlatformImage.symbolSide(.hero) * 0.14) {
                     ForEach(group.faces) { face in
-                        BotFace(drawing: face.drawing, color: face.color, size: .hero)
-                            .padding(PlatformImage.symbolSide(.hero) * 0.08)
-                            .background(Circle().fill(Color.themeBackground))
+                        BotFace(drawing: face.drawing, color: face.color, size: .hero, backdrop: .themeBackground)
                     }
                 }
             }

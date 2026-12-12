@@ -3,6 +3,7 @@ enum ServerIcon: String, CaseIterable, Identifiable {
     case server
     case macMini = "mac-mini"
     case macStudio = "mac-studio"
+    case dgxSpark = "dgx-spark"
     case laptop
     case monitor
     case pcCase = "pc-case"
@@ -22,6 +23,7 @@ enum ServerIcon: String, CaseIterable, Identifiable {
         case .server: "Server"
         case .macMini: "Mac mini"
         case .macStudio: "Mac Studio"
+        case .dgxSpark: "DGX Spark"
         case .laptop: "Laptop"
         case .monitor: "Desktop"
         case .pcCase: "Tower"
@@ -37,6 +39,7 @@ enum ServerIcon: String, CaseIterable, Identifiable {
         case .server: .server
         case .macMini: .macMini
         case .macStudio: .macStudio
+        case .dgxSpark: .dgxSpark
         case .laptop: .laptop
         case .monitor: .monitor
         case .pcCase: .pcCase

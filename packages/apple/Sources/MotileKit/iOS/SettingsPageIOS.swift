@@ -191,6 +191,20 @@ struct SettingsPage: View {
         }
 
         Section {
+            Picker(selection: Bindable(store).autoArchiveDays) {
+                ForEach(autoArchiveChoices, id: \.self) { Text(autoArchiveLabel($0)).tag($0) }
+            } label: {
+                SettingsItemTitle("Archive read threads")
+            }
+            .settingsItem("auto-archive")
+        } header: {
+            SettingsHeader("Threads")
+        } footer: {
+            Text(autoArchiveDescription)
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+
+        Section {
             Toggle(isOn: Bindable(store).managesNewThreads) { SettingsItemTitle("Manage new threads automatically") }
                 .settingsItem("manage-new-threads")
         } header: {

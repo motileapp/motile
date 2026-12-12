@@ -8,9 +8,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,12 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -51,6 +44,11 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import app.motile.core.EngagedWindow
+import app.motile.settings.SettingsBar
+import app.motile.settings.SettingsBottomButton
+import app.motile.settings.SettingsButton
+import app.motile.settings.SettingsField
+import app.motile.settings.SettingsList
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
@@ -177,7 +175,11 @@ private fun typingPrompt(typed: String, palette: Palette): AnnotatedString = bui
     append("” to confirm.")
 }
 
-/** A confirmation that waits for the words to be typed, as a short sheet above the keyboard: it closes, then does what was picked. */
+/**
+ * A confirmation that waits for the words to be typed, as the app's other sheets that edit something: its title in the bar, the field
+ * in a group with what it means and what to type under it, and its answer across the bottom, above the keyboard once the field is
+ * tapped. It closes, then does what was picked.
+ */
 @Composable
 private fun TypedConfirmationSheet(confirmation: Confirmation, typed: String) {
     val palette = LocalPalette.current
@@ -185,31 +187,30 @@ private fun TypedConfirmationSheet(confirmation: Confirmation, typed: String) {
     val last = confirmation.answers.lastOrNull()
     var text by remember(typed) { mutableStateOf("") }
     val matches = confirmation.matches(text)
-    val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val answer = { chosen: Answer ->
         close()
         chosen.action()
     }
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding()) {
-        SheetBar(confirmation.title)
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 20.dp)) {
-            if (confirmation.message.isNotEmpty()) Text(confirmation.message, size = TextSize.Sm, color = palette.mutedForeground)
-            Text(typingPrompt(typed, palette), Modifier.padding(top = 12.dp), size = TextSize.Sm, color = palette.mutedForeground)
-            InputField(
-                typed, text, { text = it }, Modifier.fillMaxWidth().padding(top = 10.dp), size = ControlSize.Large, focusRequester = focus,
-                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false),
-                onSubmit = { last?.let(answer) }, ready = matches,
-            )
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.End) {
-                ActionButton(confirmation.dismissal, variant = ButtonVariant.Ghost, size = ControlSize.Large) { close() }
-                for (each in confirmation.answers) {
-                    ActionButton(
-                        each.title, variant = each.variant, size = ControlSize.Large, margin = beside(start = 8.dp), disabled = each === last && !matches,
-                    ) { answer(each) }
+    Column(Modifier.fillMaxWidth()) {
+        SettingsBar(confirmation.title)
+        SettingsList(fits = true) {
+            group(
+                footerContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (confirmation.message.isNotEmpty()) {
+                            Text(confirmation.message, size = TextSize.Xs, color = palette.mutedForeground)
+                        }
+                        Text(typingPrompt(typed, palette), size = TextSize.Xs, color = palette.mutedForeground)
+                    }
+                },
+            ) {
+                row { SettingsField(typed, text, { text = it }, onSubmit = { last?.let(answer) }, ready = matches) }
+                for (other in confirmation.answers.dropLast(1)) {
+                    row { SettingsButton(other.title, destructive = other.variant == ButtonVariant.Danger) { answer(other) } }
                 }
             }
         }
+        last?.let { SettingsBottomButton(it.title, variant = it.variant, disabled = !matches) { answer(it) } }
     }
 }
 

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -71,12 +70,9 @@ fun ChatWelcome(modifier: Modifier = Modifier) {
     when {
         group != null -> Welcome(group.title, "", "Message everyone, or @mention one of them", modifier) {
             val side = symbolSide(IconSize.Hero)
-            Row(horizontalArrangement = Arrangement.spacedBy(-side * 0.3f)) {
-                for (face in group.faces) {
-                    Box(Modifier.background(LocalPalette.current.background, CircleShape).padding(side * 0.08f)) {
-                        BotFace(face.drawing, face.color, IconSize.Hero)
-                    }
-                }
+            // Each face hides the one before it along its own outline.
+            Row(horizontalArrangement = Arrangement.spacedBy(-side * 0.14f)) {
+                for (face in group.faces) BotFace(face.drawing, face.color, IconSize.Hero, backdrop = LocalPalette.current.background)
             }
         }
         bot != null -> {

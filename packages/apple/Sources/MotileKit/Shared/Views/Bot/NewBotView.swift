@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The face pickers: a row of shapes and a row of colours, alike buttons that light under the pointer
-/// and when chosen. The room between two is only seen: a press in it lands on one of them. A
+/// and are ringed when chosen. The room between two is only seen: a press in it lands on one of them. A
 /// phone's narrow screen takes each in two rows.
 struct BotFacePicker: View {
     @Environment(AppStore.self) private var store
@@ -21,21 +21,18 @@ struct BotFacePicker: View {
             row(BotShape.allCases, columns: 5) { option, margin in
                 ActionButton(
                     "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
-                    help: option.title, variant: Self.variant(option == shape), size: .large, selected: option == shape, margin: margin
+                    help: option.title, variant: .choice, size: .large, selected: option == shape, margin: margin
                 ) { shape = option }
             }
             row(BotColor.allCases, columns: 5) { option, margin in
                 ActionButton(
-                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: Self.variant(option == color), size: .large,
+                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: .choice, size: .large,
                     selected: option == color, margin: margin
                 ) { color = option }
             }
         }
         .task { store.loadBotFaces() }
     }
-
-    /// The chosen one fills a step above the light the others have under the pointer.
-    private static func variant(_ chosen: Bool) -> ButtonVariant { chosen ? .secondary : .ghost }
 
     private func swatch(_ fill: Color) -> some View {
         Circle()

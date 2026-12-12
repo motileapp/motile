@@ -552,10 +552,10 @@ impl Painter<'_> {
         self.items.push(line);
     }
 
-    /// The server's icon, `size` points wide and centred on `center`: Lucide's, or one of the two
-    /// Macs Lucide doesn't draw, stroked as Lucide's are.
+    /// The server's icon, `size` points wide and centred on `center`: Lucide's, or one of the
+    /// machines Lucide doesn't draw, stroked as Lucide's are.
     fn server_icon(&mut self, icon: &str, center: Point, size: f64, dim: f64) {
-        if let Some(data) = logos::mac(icon) {
+        if let Some(data) = logos::machine(icon) {
             let place = Rect::from_center_size(center, (size, size));
             let stroke = Stroke::new(Color::token("foreground"), 2.0 * size / LOGO_BOX).round();
             let paint = Paint { opacity: dim as f32, ..Paint::stroke(stroke) };

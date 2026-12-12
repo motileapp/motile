@@ -7,6 +7,7 @@ enum class ServerIcon(val raw: String, val label: String, val symbol: Symbol) {
     Server("server", "Server", Symbol.Server),
     MacMini("mac-mini", "Mac mini", Symbol.MacMini),
     MacStudio("mac-studio", "Mac Studio", Symbol.MacStudio),
+    DgxSpark("dgx-spark", "DGX Spark", Symbol.DgxSpark),
     Laptop("laptop", "Laptop", Symbol.Laptop),
     Monitor("monitor", "Desktop", Symbol.Monitor),
     PcCase("pc-case", "Tower", Symbol.PcCase),

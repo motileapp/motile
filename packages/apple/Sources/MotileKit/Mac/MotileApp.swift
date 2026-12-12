@@ -251,7 +251,7 @@ struct RootView: View {
         // The viewer's top bar lets clicks through, to move the window.
         .allowsHitTesting(store.viewing == nil && store.expandedPage == nil && store.screen.fullScreen == nil)
         .overlay { EscapeKey() }
-        .dropdowns()
+        .dropdowns(hung: Modals.shared.stack.isEmpty)
         .toolbar {
             if store.settings != nil {
                 ToolbarItem(placement: .navigation) {

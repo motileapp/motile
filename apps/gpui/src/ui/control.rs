@@ -49,6 +49,9 @@ pub enum Variant {
     Glass,
     /// What stops a dictation, a step above the composer and lit a step further.
     Stop,
+    /// One of a set of choices drawn alike, as a bot's faces: lit as a ghost button under the
+    /// pointer, and ringed in the words' colour when chosen.
+    Choice,
 }
 
 /// What a button shows before its words: a symbol, a picture of its own like a logo, or
@@ -119,7 +122,7 @@ impl Look {
             Variant::Success => c.success_foreground,
             Variant::Warning => c.warning_foreground,
             Variant::Waiting => c.pending_foreground,
-            Variant::Ghost => {
+            Variant::Ghost | Variant::Choice => {
                 if self.selected || lit {
                     c.foreground
                 } else if self.quiet {
@@ -161,6 +164,13 @@ impl Look {
             Variant::Waiting => filled(c.pending),
             Variant::Ghost => {
                 if self.selected || lit {
+                    self.ghost_lit(c)
+                } else {
+                    transparent_black()
+                }
+            }
+            Variant::Choice => {
+                if lit {
                     self.ghost_lit(c)
                 } else {
                     transparent_black()
@@ -209,13 +219,14 @@ impl Look {
         self.surface.layer(layer, c)
     }
 
-    /// The line around an outline button, a secondary one on a surface that edges its controls, or
-    /// a button over a picture.
+    /// The line around an outline button, a secondary one on a surface that edges its controls, a
+    /// button over a picture, or a chosen choice.
     pub fn border(&self, c: &Colors) -> Option<Hsla> {
         match self.variant {
             Variant::Outline => Some(self.surface.border(c)),
             Variant::Secondary if self.surface.edges_controls() => Some(self.surface.layer(Layer::ControlLit, c)),
             Variant::Overlay => Some(c.border_overlay_button),
+            Variant::Choice if self.selected => Some(c.foreground),
             _ => None,
         }
     }

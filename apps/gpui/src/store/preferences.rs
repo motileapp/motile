@@ -14,6 +14,7 @@ pub const STEERS: &str = "send.steers";
 pub const MANAGE_NEW_THREADS: &str = "providerLimits.manageNewThreads";
 pub const WORKING_SHELF: &str = "sidebar.workingShelf";
 pub const TURN_CHANGES: &str = "transcript.turnChanges";
+pub const AUTO_ARCHIVE_DAYS: &str = "threads.autoArchiveDays";
 pub const PANEL_LAUNCHER: &str = "panel.launcher";
 pub const LINEAR_FILTER: &str = "linear.filter";
 pub const LINEAR_CHOICES: &str = "linear.choices";

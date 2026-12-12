@@ -165,13 +165,14 @@ struct DropdownKeys: PreferenceKey {
 
 extension View {
     /// Draws the dropdown open inside it under its button, over everything else. A click or a tap
-    /// anywhere else only closes it, and so does Esc.
-    func dropdowns() -> some View {
+    /// anywhere else only closes it, and so does Esc. Only one of the layers that draw them draws
+    /// the `HungDropdown`, the one `hung` is true of.
+    func dropdowns(hung drawsHung: Bool = true) -> some View {
         overlayPreferenceValue(OpenDropdown.self) { open in
             if let open {
                 DropdownLayer(open: open)
                     .appearing()
-            } else if let hung = HungDropdown.shared.shown {
+            } else if drawsHung, let hung = HungDropdown.shared.shown {
                 DropdownLayer(hung: hung)
                     .appearing()
             }

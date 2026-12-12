@@ -5,7 +5,7 @@ use gpui_kit::*;
 
 use crate::store::Store;
 use crate::theme::{IconSize, TextSize, colors};
-use crate::ui::bot_face::{Mood, bot_face, face_color, moving_face};
+use crate::ui::bot_face::{Mood, backed_face, face_color, moving_face};
 
 const GAP: f32 = 12.;
 
@@ -14,14 +14,14 @@ pub fn chat_welcome(store: &Store, cx: &App) -> Option<Div> {
     let c = colors(cx);
     let side = IconSize::Hero.side();
     if let Some(group) = store.selected_group() {
-        let ring = side * 0.08;
+        // Each face hides the one before it along its own outline.
         let faces = div().flex().children(group.faces.iter().enumerate().map(|(index, face)| {
-            div()
-                .when(index > 0, |face| face.ml(px(-side * 0.3)))
-                .p(px(ring))
-                .rounded_full()
-                .bg(c.background)
-                .child(bot_face(&face.drawing, face_color(face.color, cx), side))
+            div().when(index > 0, |face| face.ml(px(-side * 0.14))).child(backed_face(
+                &face.drawing,
+                face_color(face.color, cx),
+                side,
+                c.background,
+            ))
         }));
         return Some(welcome(faces, &group.group.title, "", "Message everyone, or @mention one of them", cx));
     }

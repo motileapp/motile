@@ -150,6 +150,13 @@ enum DemoDriver {
         case "bot":
             guard let bot = store.bots.values.first(where: { $0.name.localizedCaseInsensitiveContains(rest) }) else { return }
             store.select(.thread(bot.chat.id))
+        case "groupchat" where rest.hasPrefix("new "):
+            // Makes a group chat of the bots named, as New Group Chat does: "groupchat new Ledger, Nap".
+            let names = rest.dropFirst(4).split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            let members = names.compactMap { name in store.bots.values.first { $0.name.localizedCaseInsensitiveContains(name) } }
+            store.openNewGroup(with: members.first)
+            store.newGroup?.members = members.map(\.id)
+            store.createGroup()
         case "groupchat":
             guard let group = store.groups.values.first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
             store.select(.thread(group.chatID))

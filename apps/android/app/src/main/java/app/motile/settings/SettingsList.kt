@@ -462,7 +462,9 @@ internal val urlKeyboard = plainKeyboard.copy(keyboardType = androidx.compose.ui
 
 /** What a page does with what was typed in it, under the page and above the keyboard. */
 @Composable
-fun SettingsBottomButton(title: String, pending: Boolean = false, disabled: Boolean = false, onClick: () -> Unit) {
+fun SettingsBottomButton(
+    title: String, variant: ButtonVariant = ButtonVariant.Primary, pending: Boolean = false, disabled: Boolean = false, onClick: () -> Unit,
+) {
     Box(
         Modifier
             .fillMaxWidth()
@@ -470,7 +472,7 @@ fun SettingsBottomButton(title: String, pending: Boolean = false, disabled: Bool
             .padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
         ActionButton(
-            title, variant = ButtonVariant.Primary, size = ControlSize.Large, round = true, fills = true, pending = pending, disabled = disabled,
+            title, variant = variant, size = ControlSize.Large, round = true, fills = true, pending = pending, disabled = disabled,
             onClick = onClick,
         )
     }

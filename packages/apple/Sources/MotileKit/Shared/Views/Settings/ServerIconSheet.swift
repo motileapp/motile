@@ -31,7 +31,7 @@ struct ServerIconSheet: View {
                     .font(.ui(.sm))
                     .foregroundStyle(Color.themeMutedForeground)
                     .padding(.top, 4)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: 5), spacing: Self.gap) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Self.gap), count: 4), spacing: Self.gap) {
                     ForEach(ServerIcon.allCases) { icon in
                         IconOption(title: icon.label, symbol: icon.symbol, mark: icon == server.detectedIcon ? Self.detected : nil, selected: icon == (picked ?? server.icon)) {
                             picked = icon

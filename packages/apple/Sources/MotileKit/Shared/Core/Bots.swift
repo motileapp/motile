@@ -579,8 +579,9 @@ struct BotFace: View {
         self.side = side
     }
 
-    init(drawing: FaceDrawing, color: BotColor, size: IconSize) {
+    init(drawing: FaceDrawing, color: BotColor, size: IconSize, backdrop: Color? = nil) {
         self.init(drawing: drawing, color: color, side: PlatformImage.symbolSide(size))
+        self.backdrop = backdrop
     }
 
     /// A `moving` face shows how the bot is with its eyes.
@@ -590,11 +591,19 @@ struct BotFace: View {
     }
 
     var mood = FaceMood.still
+    /// The colour of what the face lies on, if it hides what is behind it: its outline filled, with
+    /// a line's width of room around it.
+    var backdrop: Color?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let style = StrokeStyle(lineWidth: CGFloat(drawing.stroke) * side / CGFloat(drawing.size), lineCap: .round, lineJoin: .round)
+        let line = CGFloat(drawing.stroke) * side / CGFloat(drawing.size)
+        let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
         ZStack {
+            if let backdrop {
+                drawing.outline(side: side).fill(backdrop)
+                drawing.outline(side: side).stroke(backdrop, style: StrokeStyle(lineWidth: 3 * line, lineJoin: .round))
+            }
             drawing.outline(side: side).stroke(color.color, style: style)
             drawing.eyesPath(side: side).stroke(color.color, style: style)
                 .modifier(EyeMotion(mood: reduceMotion ? .still : mood, unit: side / CGFloat(drawing.size), middle: drawing.eyesMiddle))

@@ -125,6 +125,7 @@ fun DrawScope.drawSymbol(symbol: Symbol, side: Float, color: Color, trimmed: Boo
         }
         Symbol.MacMini -> stroked(macMini, side, drawn)
         Symbol.MacStudio -> stroked(macStudio, side, drawn)
+        Symbol.DgxSpark -> stroked(dgxSpark, side, drawn)
         Symbol.EffortLow -> level(1, side, drawn)
         Symbol.EffortMedium -> level(2, side, drawn)
         Symbol.EffortHigh -> level(3, side, drawn)
@@ -208,6 +209,7 @@ private fun logo(mark: Path, side: Float, share: Float): Path {
 
 private val macMini: Path by lazy { PathParser().parsePathString("M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01").toPath() }
 
+private val dgxSpark: Path by lazy { PathParser().parsePathString("M6 9v6m12-6v6M2 18V6a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z").toPath() }
 private val macStudio: Path by lazy { PathParser().parsePathString("M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2").toPath() }
 
 /** The round bot face, as the core draws it on its 24 grid: its outline and its eyes. */

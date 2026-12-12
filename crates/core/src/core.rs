@@ -26,8 +26,8 @@ use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, Bucket, ComputerUse, ComputerUseState,
     ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message, NewThread, PageAt,
-    Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadMatch,
-    ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
+    Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadChange,
+    ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -113,6 +113,8 @@ const ACCOUNT_CHECK_TICKS: u64 = 30;
 const BOT_TEXTS_TICKS: u64 = 5;
 /// How often the client looks for limits that have grown old, about once a minute.
 const LIMITS_CHECK_TICKS: u64 = 30;
+/// How often the client looks for read threads that have been quiet long enough to archive.
+const AUTO_ARCHIVE_TICKS: u64 = 30;
 /// The servers before this one don't keep what their agents spend.
 const USAGE_PROTOCOL: u32 = 10;
 /// The first protocol whose servers keep what was done.
@@ -737,6 +739,9 @@ struct Core {
     icons_asked: HashSet<String>,
     /// The threads asked to be deleted, until their servers say they are.
     deleting: HashSet<String>,
+    /// The threads this client asked to archive, with when they had gone quiet then, so a thread
+    /// is asked once until something happens in it again.
+    auto_archived: HashMap<String, f64>,
     /// The servers being deleted completely, until they leave the account's.
     deleting_servers: HashSet<String>,
     media: Arc<MediaCache>,
@@ -971,6 +976,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         ticks: 0,
         icons_asked: HashSet::new(),
         deleting: HashSet::new(),
+        auto_archived: HashMap::new(),
         deleting_servers: HashSet::new(),
         search: Search::default(),
         relay: Relay::default(),
@@ -1479,6 +1485,9 @@ impl Core {
                     for server_id in servers {
                         self.read_limits(&server_id);
                     }
+                }
+                if self.ticks.is_multiple_of(AUTO_ARCHIVE_TICKS) {
+                    self.auto_archive();
                 }
             }
         }
@@ -2568,6 +2577,43 @@ impl Core {
         if self.catch_up_servers("the preferences", |info| preferences::catch_up(info, &account).into_iter().collect())
         {
             self.emit_servers();
+        }
+    }
+
+    /// Archives the threads the user read on this device that have been quiet for as long as the
+    /// setting says.
+    fn auto_archive(&mut self) {
+        let Some(after) = preferences::auto_archive_after(&self.account_preferences()) else { return };
+        let at = now();
+        for server in &self.servers {
+            let Some(link) = server.link.clone().filter(|_| !server.removed && server.status.state == State::Connected)
+            else {
+                continue;
+            };
+            for thread in server.threads.values() {
+                if is_chat(thread) || self.open.contains_key(&thread.id) {
+                    continue;
+                }
+                let children = children_of(&server.threads, &thread.id);
+                let seen_at = self.cache.seen_at(&thread.id);
+                if !archives_itself(thread, seen_at, children.as_ref(), after, at) {
+                    continue;
+                }
+                let quiet = quiet_since(thread);
+                if self.auto_archived.insert(thread.id.clone(), quiet) == Some(quiet) {
+                    continue;
+                }
+                let request = Request::Update {
+                    thread_id: thread.id.clone(),
+                    change: ThreadChange { archived: Some(true), ..ThreadChange::default() },
+                };
+                let link = link.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = link.request(&request).await {
+                        tracing::warn!("couldn't archive a quiet thread: {error:#}");
+                    }
+                });
+            }
         }
     }
 
@@ -8429,6 +8475,27 @@ fn is_unread(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>)
     after_seen(thread.turn_ended_at, seen_at) && !thread.running && !thread.monitoring && !agents_work
 }
 
+/// A thread the user has read here, which nothing works on or waits in, and nothing has happened
+/// in for `after` seconds.
+fn archives_itself(thread: &Thread, seen_at: Option<f64>, children: Option<&Children>, after: f64, now: f64) -> bool {
+    let listed = thread.archived_at.is_none()
+        && thread.snoozed_until.is_none()
+        && thread.moved_to.is_none()
+        && thread.side_chat_of().is_none();
+    let waits = thread.needs_approval
+        || thread.asking.is_some()
+        || !thread.dialogs.is_empty()
+        || children.is_some_and(|children| !children.waiting.is_empty());
+    let idle = thread.agents == 0 && section_of(thread, children, false) == Section::Active;
+    let read = seen_at.is_some() && !is_unread(thread, seen_at, children);
+    listed && !waits && idle && read && now - quiet_since(thread) >= after
+}
+
+/// When something last happened in the thread, or it came back from the archive or a snooze.
+fn quiet_since(thread: &Thread) -> f64 {
+    thread.updated_at.max(thread.position).max(thread.woke_at.unwrap_or(0.0))
+}
+
 fn after_seen(at: Option<f64>, seen_at: Option<f64>) -> bool {
     matches!((at, seen_at), (Some(at), Some(seen)) if at > seen)
 }
@@ -8668,6 +8735,29 @@ mod tests {
             dialogs: Vec::new(),
             rev: 3,
         }
+    }
+
+    #[test]
+    fn only_a_read_idle_thread_quiet_for_long_enough_archives_itself() {
+        const DAY: f64 = 86_400.0;
+        let now = 10.0 * DAY;
+        let quiet = Thread { updated_at: DAY, position: DAY, turn_ended_at: Some(DAY), ..thread(false, false, false) };
+        let read = Some(2.0 * DAY);
+        let due = |thread: &Thread, seen_at| archives_itself(thread, seen_at, None, 7.0 * DAY, now);
+
+        assert!(due(&quiet, read));
+        let with_pull_request = Thread { watching: true, ..quiet.clone() };
+        assert!(due(&with_pull_request, read), "a pull request doesn't keep it");
+        assert!(!due(&quiet, None), "never opened here");
+        assert!(!due(&quiet, Some(0.5 * DAY)), "its last reply is unread");
+        assert!(!due(&Thread { updated_at: 4.0 * DAY, ..quiet.clone() }, read), "something happened since");
+        assert!(!due(&Thread { position: 4.0 * DAY, ..quiet.clone() }, read), "it came back from the archive");
+        assert!(!due(&Thread { snoozed_until: Some(now + DAY), ..quiet.clone() }, read));
+        assert!(!due(&Thread { archived_at: Some(DAY), ..quiet.clone() }, read));
+        assert!(!due(&Thread { running: true, ..quiet.clone() }, read));
+        assert!(!due(&Thread { monitoring: true, ..quiet.clone() }, read));
+        assert!(!due(&Thread { needs_approval: true, ..quiet.clone() }, read));
+        assert!(!due(&Thread { agents: 1, ..quiet.clone() }, read));
     }
 
     #[test]

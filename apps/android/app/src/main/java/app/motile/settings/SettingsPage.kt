@@ -46,6 +46,9 @@ import app.motile.layout.KeyboardFocus
 import app.motile.core.managesNewThreadsDescription
 import app.motile.core.turnChangesDescription
 import app.motile.core.workingShelfDescription
+import app.motile.core.autoArchiveChoices
+import app.motile.core.autoArchiveDescription
+import app.motile.core.autoArchiveLabel
 import app.motile.core.pullDefaultBranchCaption
 import app.motile.onboarding.ConnectServerView
 import app.motile.platform.Platform
@@ -127,6 +130,11 @@ private fun SettingsGroups.general(store: AppStore) {
                 SettingsItem("Working shelf", workingShelfDescription, lines = Int.MAX_VALUE)
                 Switch(store.workingShelf, store::changeWorkingShelf)
             }
+        }
+    }
+    group("auto-archive", header = "Threads", footer = autoArchiveDescription) {
+        row("auto-archive") {
+            SettingsPicker("Archive read threads", autoArchiveChoices.map { autoArchiveLabel(it) to it }, store.autoArchiveDays, onSelect = store::changeAutoArchiveDays)
         }
     }
     group("manage-new-threads", header = "Provider Limits") {
