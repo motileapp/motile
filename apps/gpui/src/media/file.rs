@@ -350,8 +350,10 @@ pub fn file_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mu
     let RowKind::File { media, size, alt, name } = &model.row.kind else { return div().into_any_element() };
     let file = SentFile { id: media.clone(), bytes: *size, alt: alt.clone(), name: name.clone() };
     let card_id = SharedString::from(format!("file-{}", model.row.id));
+    let (above, below) = crate::transcript::rows::box_margins(GAP, GAP, ctx, cx);
     div()
-        .py(px(GAP))
+        .pt(px(above))
+        .pb(px(below))
         .child(file_card(card_id, &ctx.store, &file, true, ctx.removed, window, cx).w_full().max_w(px(WIDEST)))
         .into_any_element()
 }

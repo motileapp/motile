@@ -427,7 +427,8 @@ pub fn media_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &m
         radius: Radius::LG,
         shown_in: Some(ShownIn { item: model.row.item.clone(), row: model.row.id.clone() }),
     };
-    div().py(px(GAP)).child(picture_box(shown, ctx, window, cx)).into_any_element()
+    let (above, below) = crate::transcript::rows::box_margins(GAP, GAP, ctx, cx);
+    div().pt(px(above)).pb(px(below)).child(picture_box(shown, ctx, window, cx)).into_any_element()
 }
 
 /// What a picture box shows: a reply's image or video, or an image a tool call showed its agent.

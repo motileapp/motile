@@ -127,7 +127,8 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
         .child(words)
         .child(div().ml(px(TILE_INSET - 4.)).child(button))
         .on_click(open);
-    div().py(px(CARD_GAP)).child(card).into_any_element()
+    let (above, below) = super::rows::box_margins(CARD_GAP, CARD_GAP, ctx, cx);
+    div().pt(px(above)).pb(px(below)).child(card).into_any_element()
 }
 
 /// Who of a group chat answers from here: its face and its name, as a sender's line.

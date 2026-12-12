@@ -47,6 +47,8 @@ const TAB_EDGE: f32 = (theme::TOP_BAR - ControlSize::Regular.height()) / 2.;
 const TAB_MARGIN: f32 = 1.;
 /// About as wide as a chat's tab with its title, below which its tabs show only their symbols.
 const CHAT_TAB_WIDTH: f32 = 100.;
+/// The line under a chat's tab that is open.
+const CHAT_UNDERLINE: f32 = 2.;
 pub(super) const BAR_HEIGHT: f32 = 40.;
 /// How far a button at either end of a bar is from the side: as far as from the top and bottom.
 pub(super) const BAR_BUTTON_INSET: f32 = (BAR_HEIGHT - ControlSize::Regular.height()) / 2.;
@@ -486,12 +488,14 @@ impl RightPanelView {
             lifted.and_then(|copy| self.tab_order.layer(copy, edges(0., TAB_MARGIN, 0., TAB_MARGIN), window, cx));
         let follow = self.tab_order.follow_pointer(cx.entity().downgrade(), TAB_ORDER);
         let leading = self.tab_inset.unwrap_or(TAB_EDGE);
+        // A chat's strip reaches a point onto the line under it, where its open tab's line lies.
+        let below = if closes { 0. } else { 1. };
         div()
             .absolute()
             .top_0()
             .left_0()
             .right(px(2. * TOOLBAR_WIDTH + 14. + self.trailing_room))
-            .h(px(theme::TOP_BAR))
+            .h(px(theme::TOP_BAR + below))
             .children(follow)
             .children(layer)
             .child(
@@ -500,6 +504,7 @@ impl RightPanelView {
                     .size_full()
                     .overflow_x_scroll()
                     .track_scroll(&self.strip)
+                    .pb(px(below))
                     .pl(px(leading - TAB_MARGIN))
                     .pr(px(TAB_EDGE - TAB_MARGIN))
                     .flex()
@@ -535,13 +540,16 @@ impl RightPanelView {
         // A side chat whose turn ended out of sight says so until it is shown.
         let shown = store.side_chat.as_ref().map(|shown| shown.thread_id.as_str());
         let unread = side_chat.is_some_and(|thread| thread.unread && Some(thread.id.as_str()) != shown);
+        // A symbol beside its title is the size that sits with text; alone, it is as large as the
+        // toolbar buttons' symbols beside it.
+        let size = if self.symbols_only { ControlSize::Regular.wordless_symbol() } else { IconSize::Sm };
         vec![
             div()
                 .relative()
-                .w(px(IconSize::Sm.side()))
+                .w(px(size.side()))
                 .flex()
                 .justify_center()
-                .child(icons::symbol(tab.symbol(), IconSize::Sm).text_color(tint))
+                .child(icons::symbol(tab.symbol(), size).text_color(tint))
                 .when(unread, |symbol| {
                     symbol.child(div().absolute().top(px(-1.)).right(px(-2.)).size(px(7.)).rounded_full().bg(c.success))
                 })
@@ -584,7 +592,11 @@ impl RightPanelView {
         let menu_store = self.store.clone();
         let close_help = self.store.read(cx).shortcuts.help("Close", "rightPanel.close");
         let closes = !self.store.read(cx).chat_open();
-        let light = Highlight::new().selected(active).small(true).inset(edges(0., TAB_MARGIN, 0., TAB_MARGIN));
+        // A chat's tabs can't be closed, so they don't look like the tabs that can: the open one
+        // is underlined, not lit, and only the pointer lights one.
+        let underlined = active && !closes;
+        let light =
+            Highlight::new().selected(active && closes).small(true).inset(edges(0., TAB_MARGIN, 0., TAB_MARGIN));
         let light = if dragging { light.hovered(false) } else { light.lit(hovering) };
         let close = if lit && closes {
             ActionButton::icon(SharedString::from(format!("close-{key}")), "x", close_help)
@@ -613,11 +625,28 @@ impl RightPanelView {
             .h(px(ControlSize::Regular.height()))
             .pl(px(9. + TAB_MARGIN))
             .pr(px(if closes { ControlSize::INSET_MARGIN } else { 9. } + TAB_MARGIN))
+            // A tab of its symbol alone is a square, as an icon button is.
+            .when(self.symbols_only, |chip| {
+                chip.w(px(ControlSize::Regular.height() + 2. * TAB_MARGIN)).px(px(TAB_MARGIN)).justify_center()
+            })
             .flex()
             .items_center()
             .gap(px(6.))
             .child(light.render(group, cx))
             .children(self.tab_face(tab, lit, close, closes, cx))
+            // The line lies on the line under the strip, as underlined tabs have it.
+            .when(underlined, |chip| {
+                chip.child(
+                    div()
+                        .absolute()
+                        .left(px(TAB_MARGIN))
+                        .right(px(TAB_MARGIN))
+                        .bottom(px(-TAB_EDGE - 1.))
+                        .h(px(CHAT_UNDERLINE))
+                        .rounded_full()
+                        .bg(colors(cx).foreground),
+                )
+            })
             .tooltip(crate::ui::tooltip(path.clone().unwrap_or_else(|| self.tab_title(tab, cx))))
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {

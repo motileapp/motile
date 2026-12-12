@@ -1233,7 +1233,7 @@ fun relist(before: ThreadInfo?, after: ThreadInfo?, changeList: (ThreadSection, 
 enum class ThreadSection(val raw: String) {
     Active("active"), Working("working"), Snoozed("snoozed"), Archived("archived"),
 
-    /** The bots and group chats that sleep. No thread is ever in it. */
+    /** The bots and group chats that rest. No thread is ever in it. */
     Sleeping("sleeping");
 
     val title: String
@@ -1242,7 +1242,7 @@ enum class ThreadSection(val raw: String) {
             Working -> "Working"
             Snoozed -> "Snoozed"
             Archived -> "Archived"
-            Sleeping -> "Sleeping"
+            Sleeping -> "Resting"
         }
 
     /** None for the active threads, which are the sidebar's own. */

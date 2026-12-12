@@ -272,34 +272,10 @@ impl Store {
         GatewayMark::of(server.runs_through_gateway(account, model.agent), server.runs_pinned(account, model.agent))
     }
 
-    /// What the model picker lists: each account with its agent's models, titled with its agent's
-    /// name, and named when its agent has more than one. Each agent's account that a new thread
-    /// would start on comes first. The Gateway account goes unnamed, as the gateway's symbol
-    /// follows its title.
-    pub fn composer_choices(
-        &self,
-        scope: &ComposerScope,
-    ) -> Vec<(String, Option<String>, AgentAccount, Vec<ModelInfo>)> {
+    /// What the model picker lists for the composer, as `model_choices` gives them.
+    pub fn composer_choices(&self, scope: &ComposerScope) -> Vec<ModelChoices> {
         let Some(server) = self.composer_server(scope) else { return Vec::new() };
-        let models = self.composer_models(scope);
-        let place = |account: &&AgentAccount| {
-            server.accounts_by_room.iter().position(|id| id == &account.id).unwrap_or(server.accounts_by_room.len())
-        };
-        AGENTS
-            .into_iter()
-            .filter(|agent| models.iter().any(|model| model.agent == *agent))
-            .flat_map(|agent| {
-                let mut accounts = server.accounts(agent);
-                accounts.sort_by_key(place);
-                accounts
-            })
-            .map(|account| {
-                let several = server.accounts(account.agent).len() > 1;
-                let name = (several && !account.gateway).then(|| account.name.clone());
-                let offered = models.iter().filter(|model| model.runs_under(account)).cloned().collect();
-                (agent_name(account.agent).to_string(), name, account.clone(), offered)
-            })
-            .collect()
+        model_choices(server, &self.composer_models(scope))
     }
 
     /// The effort the thread or the draft runs at: "" where the agent applies its own default.
@@ -340,4 +316,33 @@ impl Store {
         };
         fill.unwrap_or_else(ContextFill::empty)
     }
+}
+
+/// An account in the model picker: its agent's name, its own where its agent has more than one,
+/// the account, and the models it runs.
+pub type ModelChoices = (String, Option<String>, AgentAccount, Vec<ModelInfo>);
+
+/// What the model picker lists of the server's `models`: each account with its agent's models,
+/// titled with its agent's name, and named when its agent has more than one. Each agent's account
+/// that a new thread would start on comes first. The Gateway account goes unnamed, as the
+/// gateway's symbol follows its title.
+pub fn model_choices(server: &Server, models: &[ModelInfo]) -> Vec<ModelChoices> {
+    let place = |account: &&AgentAccount| {
+        server.accounts_by_room.iter().position(|id| id == &account.id).unwrap_or(server.accounts_by_room.len())
+    };
+    AGENTS
+        .into_iter()
+        .filter(|agent| models.iter().any(|model| model.agent == *agent))
+        .flat_map(|agent| {
+            let mut accounts = server.accounts(agent);
+            accounts.sort_by_key(place);
+            accounts
+        })
+        .map(|account| {
+            let several = server.accounts(account.agent).len() > 1;
+            let name = (several && !account.gateway).then(|| account.name.clone());
+            let offered = models.iter().filter(|model| model.runs_under(account)).cloned().collect();
+            (agent_name(account.agent).to_string(), name, account.clone(), offered)
+        })
+        .collect()
 }

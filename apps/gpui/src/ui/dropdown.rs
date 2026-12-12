@@ -1,16 +1,17 @@
 //! What drops from a button the app draws, as the Mac's `dropdown` modifier has it: under the
 //! button, or over it where it fits better there, lined up with its leading or its trailing edge
-//! and kept inside the window. `ChoiceDropdown` is a button with a short list to pick one from.
+//! and kept inside the window. `ChoiceDropdown` is a button with a short list to pick one from, or
+//! of things to do.
 
 use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::theme::{TextSize, colors};
+use crate::theme::{Opacity, TextSize, colors};
 use crate::ui::dropdown_list as list;
 use crate::ui::menu::Anchor;
-use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
+use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
 use crate::ui::{ActionButton, Variant, dropdown_card, icons};
 use crate::window_frame::content_bounds;
 
@@ -30,16 +31,6 @@ const MAX_WIDTH: f32 = 320.;
 /// inside the window where it would leave it.
 pub fn drop_from(button: Bounds<Pixels>, trailing: bool, window: &Window) -> Floating {
     Floating { button, trailing, area: content_bounds(window), children: Vec::new() }
-}
-
-impl Floating {
-    /// Keeps it inside `area` too, as a pane's dropdown stays in the pane.
-    pub fn within(mut self, area: Option<Bounds<Pixels>>) -> Self {
-        if let Some(area) = area {
-            self.area = self.area.intersect(&area);
-        }
-        self
-    }
 }
 
 /// The most a dropdown from `button` can be tall, on whichever side of it has more room; one
@@ -184,19 +175,36 @@ pub fn light(bounds: Bounds<Pixels>, margin: Edges<f32>) -> Bounds<Pixels> {
     )
 }
 
-/// One of what a `ChoiceDropdown` offers: its symbol or picture, its name, a line about it, and
-/// whether it is the one chosen.
+/// The navigator's items of a dropdown's rows: their names, and whether each can be picked.
+fn nav_items(labels: &[(SharedString, bool)]) -> Vec<NavItem<'_>> {
+    labels.iter().map(|(label, enabled)| NavItem::new(label.as_ref()).enabled(*enabled)).collect()
+}
+
+/// One of what a `ChoiceDropdown` offers: its symbol or picture, its name, a line about it,
+/// whether it is the one chosen, and whether it can be picked now.
 pub struct DropdownChoice {
     title: SharedString,
     detail: Option<SharedString>,
     icon: Option<AnyElement>,
     chosen: bool,
+    enabled: bool,
     choose: Run,
 }
 
 impl DropdownChoice {
     pub fn new(title: impl Into<SharedString>, chosen: bool, choose: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        Self { title: title.into(), detail: None, icon: None, chosen, choose: Rc::new(choose) }
+        Self { title: title.into(), detail: None, icon: None, chosen, enabled: true, choose: Rc::new(choose) }
+    }
+
+    /// One of a list of things to do, which none is chosen of.
+    pub fn action(title: impl Into<SharedString>, choose: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self::new(title, false, choose)
+    }
+
+    /// Whether it can be picked now; one that can't is dimmed, and the keys pass it by.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
     }
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
@@ -216,17 +224,20 @@ impl DropdownChoice {
 }
 
 /// A ghost button that drops a short list to pick one from, under a title, as the composer's
-/// strip offers its server and its workspace. Picking one, Esc or a press elsewhere closes it.
+/// strip offers its server and its workspace, or a symbol's button that drops a list of things to
+/// do (`actions`), as the sidebar's "+" does. Picking one, Esc or a press elsewhere closes it.
 #[derive(IntoElement)]
 pub struct ChoiceDropdown {
     id: ElementId,
     button: ActionButton,
-    title: SharedString,
+    title: Option<SharedString>,
+    /// Whether its rows keep room for the chosen one's check: not a list of things to do, whose
+    /// button is lit instead while it is open.
+    checks: bool,
     choices: Vec<DropdownChoice>,
     trailing: bool,
     shortcut: Option<&'static str>,
     on_close: Option<Run>,
-    within: Option<Bounds<Pixels>>,
 }
 
 /// Whether a `ChoiceDropdown` is open, where its button was drawn, and what has the keys while
@@ -247,7 +258,38 @@ impl ChoiceDropdown {
     ) -> Self {
         let id = id.into();
         let button = ActionButton::new(id.clone(), label).variant(Variant::Ghost).opens(true);
-        Self { id, button, title: title.into(), choices, trailing: false, shortcut: None, on_close: None, within: None }
+        Self {
+            id,
+            button,
+            title: Some(title.into()),
+            checks: true,
+            choices,
+            trailing: false,
+            shortcut: None,
+            on_close: None,
+        }
+    }
+
+    /// A button of the symbol alone that drops `actions`, each with its symbol, as the Mac app's
+    /// `ActionDropdown`.
+    pub fn actions(
+        id: impl Into<ElementId>,
+        symbol: &'static str,
+        help: impl Into<SharedString>,
+        actions: Vec<DropdownChoice>,
+    ) -> Self {
+        let id = id.into();
+        let button = ActionButton::icon(id.clone(), symbol, help);
+        Self {
+            id,
+            button,
+            title: None,
+            checks: false,
+            choices: actions,
+            trailing: false,
+            shortcut: None,
+            on_close: None,
+        }
     }
 
     /// Changes the button it drops from.
@@ -268,12 +310,6 @@ impl ChoiceDropdown {
         self
     }
 
-    /// Keeps it inside `area`, as the pane it is in, besides the window.
-    pub fn within(mut self, area: Option<Bounds<Pixels>>) -> Self {
-        self.within = area;
-        self
-    }
-
     /// What runs once it closes, as giving the keys back to what had them.
     pub fn on_close(mut self, on_close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_close = Some(Rc::new(on_close));
@@ -285,10 +321,17 @@ impl ChoiceDropdown {
         self.button.natural_width(window, cx)
     }
 
-    fn row(index: usize, choice: DropdownChoice, close: Run, nav: &Entity<Navigator>, cx: &App) -> Stateful<Div> {
+    fn row(
+        index: usize,
+        choice: DropdownChoice,
+        checks: bool,
+        close: Run,
+        nav: &Entity<Navigator>,
+        cx: &App,
+    ) -> Stateful<Div> {
         let c = colors(cx);
         let group = SharedString::from(format!("choice-{index}"));
-        let choose = choice.choose;
+        let (choose, enabled) = (choice.choose, choice.enabled);
         let row = list::row(("choice", index), group.clone(), cx);
         list::follow_pointer(row, nav, index)
             .when(choice.detail.is_some(), |row| row.py(px(list::DETAIL_PADDING)))
@@ -322,11 +365,14 @@ impl ChoiceDropdown {
                             })),
                     ),
             )
-            .child(list::check(choice.chosen).ml(px(4.)))
+            .when(checks, |row| row.child(list::check(choice.chosen).ml(px(4.))))
+            .when(!enabled, |row| row.opacity(c.opacity(Opacity::Disabled)))
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                choose(window, cx);
-                close(window, cx);
+                if enabled {
+                    choose(window, cx);
+                    close(window, cx);
+                }
             })
     }
 }
@@ -344,7 +390,8 @@ impl RenderOnce for ChoiceDropdown {
             let dropped = state.read(cx);
             (dropped.open, dropped.anchor.clone(), dropped.focus.clone(), dropped.nav.clone())
         };
-        let labels: Rc<Vec<SharedString>> = Rc::new(self.choices.iter().map(|choice| choice.title.clone()).collect());
+        let labels: Rc<Vec<(SharedString, bool)>> =
+            Rc::new(self.choices.iter().map(|choice| (choice.title.clone(), choice.enabled)).collect());
         let chosen = self.choices.iter().position(|choice| choice.chosen);
         let on_close = self.on_close.clone();
         let show = Rc::new({
@@ -366,7 +413,7 @@ impl RenderOnce for ChoiceDropdown {
             }
         });
         let margin = self.button.margin_edges();
-        let button = self.button.open(open).on_click({
+        let button = self.button.open(open).when(!self.checks, |button| button.selected(open)).on_click({
             let show = show.clone();
             move |_, window, cx| show(true, window, cx)
         });
@@ -380,11 +427,12 @@ impl RenderOnce for ChoiceDropdown {
                 Rc::new(move |window, cx| show(false, window, cx))
             };
             let chooses: Vec<Run> = self.choices.iter().map(|choice| choice.choose.clone()).collect();
+            let checks = self.checks;
             let rows = self
                 .choices
                 .into_iter()
                 .enumerate()
-                .map(|(index, choice)| Self::row(index, choice, close.clone(), &nav, cx));
+                .map(|(index, choice)| Self::row(index, choice, checks, close.clone(), &nav, cx));
             let card = list::padded(dropdown_card(div(), cx), list::EDGES, list::CARD)
                 .id("choice-dropdown")
                 .min_w(px(MIN_WIDTH))
@@ -393,7 +441,7 @@ impl RenderOnce for ChoiceDropdown {
                 .flex_col()
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(list::title(self.title, None, cx))
+                .children(self.title.map(|title| list::title(title, None, cx)))
                 .children(rows);
             let keys = {
                 let close = close.clone();
@@ -413,9 +461,7 @@ impl RenderOnce for ChoiceDropdown {
             let layer = backdrop("choice-dropdown-layer", move |window, cx| close(window, cx), window)
                 .track_focus(&focus)
                 .on_key_down(keys)
-                .child(
-                    drop_from(light(anchor.bounds(), margin), self.trailing, window).within(self.within).child(card),
-                );
+                .child(drop_from(light(anchor.bounds(), margin), self.trailing, window).child(card));
             over_content(layer, window)
         });
         div()

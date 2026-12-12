@@ -1,12 +1,10 @@
-//! The modals of bots and group chats, as the store asks for them: a bot's settings, a new
-//! routine, a new group chat, a group chat's settings, and asking before deleting either.
+//! The modals of bots and group chats, as the store asks for them: a new routine, a new group
+//! chat, and asking before deleting either. Their settings are pages in place of the chat.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::group_settings::{self, GroupSettingsSheet};
 use super::routine::{self, NewRoutineSheet};
-use super::settings::{self, BotSettingsSheet};
 use super::{MemberList, form_field, member_picker};
 use crate::store::Store;
 use crate::store::bots::NewGroupForm;
@@ -31,9 +29,7 @@ const NEW_GROUP_ORDER: Handlers<BotSheets, String> = Handlers {
 
 pub struct BotSheets {
     store: Entity<Store>,
-    settings: Option<Entity<BotSettingsSheet>>,
     routine: Option<Entity<NewRoutineSheet>>,
-    group_settings: Option<Entity<GroupSettingsSheet>>,
     /// The new group chat's members, while it is made.
     group_members: MemberList,
     /// The server the new group chat's members were picked of.
@@ -49,9 +45,7 @@ impl BotSheets {
         });
         Self {
             store,
-            settings: None,
             routine: None,
-            group_settings: None,
             group_members: MemberList::new(Vec::new()),
             group_server: None,
             _subscription: subscription,
@@ -66,23 +60,11 @@ impl BotSheets {
             self.group_members = MemberList::new(new_group.map(|form| form.members.clone()).unwrap_or_default());
             self.group_server = server;
         }
-        let editing = store.bots.editing.as_ref().and_then(|id| store.bot(id)).cloned();
         let routine = store.bots.new_routine.clone().filter(|id| store.bot(id).is_some());
-        let group = store.bots.editing_group.as_ref().and_then(|id| store.group(id)).cloned();
-        let shown = self.settings.as_ref().map(|sheet| sheet.read(cx).bot_id.clone());
-        if editing.as_ref().map(|view| &view.bot.id) != shown.as_ref() {
-            let store = self.store.clone();
-            self.settings = editing.map(|view| cx.new(|cx| BotSettingsSheet::new(store, &view, window, cx)));
-        }
         let shown = self.routine.as_ref().map(|sheet| sheet.read(cx).bot_id.clone());
         if routine != shown {
             let store = self.store.clone();
             self.routine = routine.map(|bot_id| cx.new(|cx| NewRoutineSheet::new(store, bot_id, window, cx)));
-        }
-        let shown = self.group_settings.as_ref().map(|sheet| sheet.read(cx).group_id.clone());
-        if group.as_ref().map(|view| &view.group.id) != shown.as_ref() {
-            let store = self.store.clone();
-            self.group_settings = group.map(|view| cx.new(|cx| GroupSettingsSheet::new(store, &view, window, cx)));
         }
     }
 
@@ -187,9 +169,7 @@ impl BotSheets {
 
 impl Render for BotSheets {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let settings = presented("bot-settings", self.settings.clone(), window, cx);
         let routine = presented("new-routine", self.routine.clone(), window, cx);
-        let group_settings = presented("group-settings", self.group_settings.clone(), window, cx);
         let new_group = presented("new-group", self.store.read(cx).bots.new_group.clone(), window, cx);
         let store = self.store.read(cx);
         let deleting = store.bots.deleting.as_ref().and_then(|id| store.bot(id)).map(|view| view.bot.clone());
@@ -199,17 +179,9 @@ impl Render for BotSheets {
         let deleting_group = presented("delete-group", deleting_group, window, cx);
         div()
             .absolute()
-            .when_some(settings, |sheets, (sheet, leaving)| {
-                let close = self.closing(|store| store.bots.editing = None);
-                sheets.child(modal("bot-settings", sheet, close).width(settings::WIDTH).leaving(leaving))
-            })
             .when_some(routine, |sheets, (sheet, leaving)| {
                 let close = self.closing(|store| store.bots.new_routine = None);
                 sheets.child(modal("new-routine", sheet, close).width(routine::WIDTH).leaving(leaving))
-            })
-            .when_some(group_settings, |sheets, (sheet, leaving)| {
-                let close = self.closing(|store| store.bots.editing_group = None);
-                sheets.child(modal("group-settings", sheet, close).width(group_settings::WIDTH).leaving(leaving))
             })
             .when_some(new_group, |sheets, (form, leaving)| {
                 let form = self.new_group(&form, window, cx);
@@ -226,6 +198,7 @@ impl Render for BotSheets {
                 let (store, close) = (self.store.clone(), self.closing(|store| store.bots.deleting = None));
                 let asked = Confirmation::new(format!("Delete {}?", bot.name))
                     .message("Its chat, its memory and its home folder are deleted. This can’t be undone.")
+                    .typed(format!("I want to delete {}", bot.name))
                     .answer(
                         Answer::new("Delete", move |_, cx| store.update(cx, |store, cx| store.delete_bot(&bot.id, cx)))
                             .danger(),

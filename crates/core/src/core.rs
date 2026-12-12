@@ -4394,6 +4394,10 @@ impl Core {
 
     /// Answers with the place of the image or video at `at` and how many the thread shows, once
     /// they are known.
+    ///
+    /// What is known already is sent again first: a thread stays open here for a while after the
+    /// client leaves it, and a client that forgot its images and videos when it left would
+    /// otherwise count them and never be sent them, since they aren't fetched again.
     fn media_around(&mut self, id: u64, thread_id: &str, at: MediaAt) {
         let Some(open) = self.open.get_mut(thread_id) else {
             return self.reply(id, Err("That thread isn't open.".into()));
@@ -4403,8 +4407,16 @@ impl Core {
             list.waiting.push((id, at.clone()));
             return self.fetch_media(thread_id, at);
         };
-        let reply = json!({ "total": list.total, "videos": list.videos, "index": place });
-        self.reply(id, Ok(reply));
+        let (total, videos) = (list.total, list.videos);
+        let mut runs = list.known_runs();
+        if runs.is_empty() {
+            runs.push((0, Vec::new()));
+        }
+        for (index, (start, media)) in runs.into_iter().enumerate() {
+            let thread_id = thread_id.to_string();
+            self.emit(Event::ThreadMedia { thread_id, total, videos, reset: index == 0, start, media });
+        }
+        self.reply(id, Ok(json!({ "total": total, "videos": videos, "index": place })));
         self.want_media(thread_id, place);
     }
 

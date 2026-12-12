@@ -122,7 +122,7 @@ enum ChipMention: Equatable {
         switch self {
         case .model(let model): .picture(model.agent.logo(size: .sm))
         case .server(let server): .symbol(server.icon.symbol)
-        case .member: .symbol(.bot)
+        case .member: .symbol(.botFace)
         }
     }
 

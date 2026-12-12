@@ -250,12 +250,13 @@ extension AppStore {
 
     func openGroupSettings(_ group: GroupInfo) {
         closePanel()
+        closeRoute()
         editingGroupID = group.id
     }
 
     /// What a group chat's menu offers, in groups a line divides.
     func groupActions(for group: GroupInfo) -> [[RowAction]] {
-        let sleep = group.isAsleep ? RowAction(title: "Wake") { self.wake(group) } : RowAction(title: "Sleep") { self.sleep(group, fromSidebar: true) }
+        let sleep = group.isAsleep ? RowAction(title: "Wake") { self.wake(group) } : RowAction(title: "Rest") { self.sleep(group, fromSidebar: true) }
         let mute = RowAction(title: group.muted ? "Unmute" : "Mute") { self.updateGroup(group, ["muted": !group.muted]) }
         let settings = RowAction(title: "Settings") { self.openGroupSettings(group) }
         return [[sleep, mute, settings], [RowAction(title: "Delete", destructive: true) { self.deletingGroup = group }]]
@@ -283,7 +284,9 @@ extension GroupInfo {
     }
 }
 
-/// A group chat's members' faces, overlapped, the first on top, as its avatar.
+/// A group chat's members' faces, overlapped, the first on top, as its avatar. Each face is cut
+/// out of those behind it, with a gap around its outline, so that it shows on any background: a
+/// row lit under the pointer or picked as well as the sidebar's own.
 struct GroupFaces: View {
     let faces: [GroupFace]
     let size: IconSize
@@ -295,15 +298,31 @@ struct GroupFaces: View {
         let drawn = Array(faces.prefix(shown))
         let face = drawn.count > 1 ? side * 0.7 : side
         let step = drawn.count > 1 ? (side - face) / CGFloat(drawn.count - 1) : 0
-        ZStack(alignment: .topLeading) {
-            ForEach(Array(drawn.enumerated().reversed()), id: \.element.id) { index, member in
-                BotFace(drawing: member.drawing, color: member.color, side: face)
-                    .padding(face * 0.06)
-                    .background(Circle().fill(Color.themeBackground))
-                    .offset(x: step * CGFloat(index), y: step * CGFloat(index))
+        // Room past the frame for a face's stroke, which reaches a little past the side.
+        let spill = face * 0.06
+        Canvas { context, _ in
+            let corner = { (index: Int) in CGFloat(index) * step + spill }
+            for (index, member) in drawn.enumerated().reversed() {
+                let line = CGFloat(member.drawing.stroke) * face / CGFloat(member.drawing.size)
+                let style = StrokeStyle(lineWidth: line, lineCap: .round, lineJoin: .round)
+                context.drawLayer { layer in
+                    let at = corner(index)
+                    let place = CGAffineTransform(translationX: at, y: at)
+                    let color = GraphicsContext.Shading.color(member.color.color)
+                    layer.stroke(member.drawing.outline(side: face).applying(place), with: color, style: style)
+                    layer.stroke(member.drawing.eyesPath(side: face).applying(place), with: color, style: style)
+                    layer.blendMode = .destinationOut
+                    for above in drawn.indices.prefix(index) {
+                        let at = corner(above)
+                        let outline = drawn[above].drawing.outline(side: face).applying(CGAffineTransform(translationX: at, y: at))
+                        layer.fill(outline, with: .color(.black))
+                        layer.stroke(outline, with: .color(.black), style: StrokeStyle(lineWidth: 3 * line, lineJoin: .round))
+                    }
+                }
             }
         }
-        .frame(width: side, height: side, alignment: .topLeading)
+        .frame(width: side + 2 * spill, height: side + 2 * spill)
+        .padding(-spill)
         .accessibilityHidden(true)
     }
 }

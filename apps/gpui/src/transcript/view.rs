@@ -203,15 +203,6 @@ impl TranscriptView {
         if self.side_chat { theme::PANEL_COMPOSER_PADDING + theme::COMPOSER_REACH } else { theme::CONTENT_PADDING }
     }
 
-    /// The widest the rows get: a messenger's column in a bot's or a group's chat.
-    fn column_width(&self, cx: &App) -> f32 {
-        let Some(thread_id) = self.model.read(cx).thread_id.as_deref() else { return theme::CONTENT_WIDTH };
-        match self.store.read(cx).threads.get(thread_id).is_some_and(|thread| thread.is_chat()) {
-            true => theme::CHAT_WIDTH,
-            false => theme::CONTENT_WIDTH,
-        }
-    }
-
     /// The transcript of a side chat, which no find bar covers and no way back leads from.
     pub fn of_side_chat(mut self) -> Self {
         self.side_chat = true;
@@ -919,7 +910,7 @@ impl Render for TranscriptView {
         self.model.update(cx, |model, _| model.set_started_by(started_by));
         self.show_bottom_inset(cx);
         self.show_find_cover(cx);
-        let column = self.column_width(cx);
+        let column = theme::CONTENT_WIDTH;
         let model = self.model.read(cx);
         let list_state = model.list.clone();
         let items = model.items.clone();
@@ -944,7 +935,7 @@ impl Render for TranscriptView {
             grown,
             rows: rows.clone(),
             width: (f32::from(list_state.viewport_bounds().size.width) - self.side_padding() * 2.)
-                .clamp(0., self.column_width(cx)),
+                .clamp(0., theme::CONTENT_WIDTH),
             agent: self.agent,
             removed,
             thread_id: model.thread_id.clone(),
@@ -1003,7 +994,7 @@ impl Render for TranscriptView {
                         fades_in = fresh.get(&model.row.id).map(|at| (model.row.id.clone(), *at));
                         light = outline.as_ref().filter(|(first, last, ..)| (*first..=*last).contains(&index)).map(
                             |(first, last, id, at)| {
-                                let (above, below) = rows::content_insets(model);
+                                let (above, below) = rows::content_insets(model, &ctx, cx);
                                 let top = (index == *first).then_some(above);
                                 let bottom = (index == *last).then_some(below);
                                 reply_outline(top, bottom, id, *at, cx)

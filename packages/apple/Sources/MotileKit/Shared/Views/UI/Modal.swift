@@ -19,6 +19,16 @@ struct Confirmation {
     var answers: [Answer] = []
     /// What the button that lets it go says.
     var dismissal = "Cancel"
+    /// Words the user types before the last answer can be picked, for what can't be undone and
+    /// would cost too much to do by mistake.
+    var typed: String?
+
+    /// Whether `text` is the words to type, as they were meant, whatever their case and the
+    /// spaces around them.
+    func matches(_ text: String) -> Bool {
+        guard let typed else { return true }
+        return text.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare(typed) == .orderedSame
+    }
 }
 
 struct Answer {
@@ -52,13 +62,31 @@ extension View {
         #if os(macOS)
         modal(item: item) { ConfirmationView(confirmation: confirmation($0)) }
         #else
-        background {
+        modifier(AskingAlert(item: item, confirmation: confirmation))
+                #endif
+    }
+}
+
+#if os(iOS)
+/// The system's alert that asks, or our own sheet for one that asks for words to type.
+private struct AskingAlert<Item: Identifiable>: ViewModifier {
+    @Binding var item: Item?
+    let confirmation: (Item) -> Confirmation
+
+    /// It asks for words, so it is our own sheet, which sets them apart.
+    private var typing: Bool {
+        item.map { confirmation($0).typed != nil } ?? false
+    }
+
+    func body(content: Content) -> some View {
+        content.background {
             Color.clear.alert(
-                item.wrappedValue.map { confirmation($0).title } ?? "",
-                isPresented: Binding { item.wrappedValue != nil } set: { if !$0 { item.wrappedValue = nil } },
-                presenting: item.wrappedValue
+                item.map { confirmation($0).title } ?? "",
+                isPresented: Binding { item != nil && !typing } set: { if !$0 { item = nil } },
+                presenting: item
             ) { shown in
-                ForEach(Array(confirmation(shown).answers.reversed().enumerated()), id: \.offset) { index, answer in
+                let asked = confirmation(shown)
+                ForEach(Array(asked.answers.reversed().enumerated()), id: \.offset) { index, answer in
                     if answer.variant == .danger {
                         Button(answer.title, role: .destructive, action: answer.action)
                     } else if index == 0 {
@@ -68,15 +96,22 @@ extension View {
                         Button(answer.title, action: answer.action)
                     }
                 }
-                Button(confirmation(shown).dismissal, role: .cancel) {}
+                Button(asked.dismissal, role: .cancel) {}
             } message: { shown in
                 Text(confirmation(shown).message)
             }
             .tint(nil)
         }
-        #endif
+        .sheet(isPresented: Binding { item != nil && typing } set: { if !$0 { item = nil } }) {
+            if let shown = item {
+                ConfirmationView(confirmation: confirmation(shown))
+                    .environment(\.closeModal, CloseModal { item = nil })
+                    .sheetSurface()
+            }
+        }
     }
 }
+#endif
 
 private struct Presented: Identifiable {
     var id: Int { 0 }

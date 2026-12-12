@@ -7,12 +7,12 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::Enter;
+use gpui_kit::component::input::{Enter, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::{Opacity, Radius, ShadowSize, TextSize, colors};
-use crate::ui::control::{ActionButton, Variant};
+use crate::ui::control::{ActionButton, InputField, Variant};
 use crate::ui::motion::{self, Tween};
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -169,6 +169,12 @@ pub struct Modal {
     leaving: bool,
 }
 
+/// The most a card is tall in this window. A card's form may take it as its own most, so that its
+/// fields scroll and its buttons stay on it in a short window.
+pub fn room(window: &Window) -> Pixels {
+    crate::window_frame::content_size(window).height - px(2. * MARGIN)
+}
+
 pub fn modal(
     id: impl Into<ElementId>,
     content: impl IntoElement,
@@ -263,7 +269,7 @@ impl RenderOnce for Modal {
             .opacity(shown)
             .when_some(self.width, |card, width| card.w(px(width)))
             .max_w(size.width - px(2. * MARGIN))
-            .max_h(size.height - px(2. * MARGIN))
+            .max_h(room(window))
             .bg(c.background)
             .rounded(px(Radius::XL))
             .border_1()
@@ -374,11 +380,25 @@ pub struct Confirmation {
     pub answers: Vec<Answer>,
     /// What the button that lets it go says.
     pub dismissal: SharedString,
+    /// Words the user types before the last answer can be picked, for what can't be undone and
+    /// would cost too much to do by mistake.
+    pub typed: Option<SharedString>,
 }
 
 impl Confirmation {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), message: SharedString::default(), answers: Vec::new(), dismissal: "Cancel".into() }
+        Self {
+            title: title.into(),
+            message: SharedString::default(),
+            answers: Vec::new(),
+            dismissal: "Cancel".into(),
+            typed: None,
+        }
+    }
+
+    pub fn typed(mut self, words: impl Into<SharedString>) -> Self {
+        self.typed = Some(words.into());
+        self
     }
 
     pub fn message(mut self, message: impl Into<SharedString>) -> Self {
@@ -403,7 +423,9 @@ const TEXT_WIDTH: f32 = 360.;
 const BUTTON_GAP: f32 = 8.;
 
 /// A confirmation as a modal: its title and message, the button that lets it go, then its
-/// answers. The button that lets it go is the primary one when there are no answers.
+/// answers. The button that lets it go is the primary one when there are no answers. One that asks
+/// for words to be typed has a field for them under its message, and its last answer can't be
+/// picked, by its button or by Return, until they are typed.
 pub fn confirmation(
     id: impl Into<ElementId>,
     confirmation: Confirmation,
@@ -411,39 +433,23 @@ pub fn confirmation(
     cx: &App,
 ) -> Modal {
     let c = colors(cx);
+    let id = id.into();
     let close: Run = Rc::new(on_close);
-    let lone = confirmation.answers.is_empty();
-    let count = confirmation.answers.len() + 1;
-    let dismiss = close.clone();
-    let mut buttons = vec![
-        ActionButton::new("dismissal", confirmation.dismissal)
-            .variant(if lone { Variant::Primary } else { Variant::Ghost })
-            .margin(crate::ui::sharing(BUTTON_GAP, 0, count))
-            .on_click(move |_, window, cx| dismiss(window, cx))
-            .into_any_element(),
-    ];
-    let mut on_return = close.clone();
-    for (index, answer) in confirmation.answers.into_iter().enumerate() {
-        let close = close.clone();
-        let action = answer.action;
-        let run: Run = Rc::new(move |window: &mut Window, cx: &mut App| {
-            action(window, cx);
-            close(window, cx);
-        });
-        on_return = run.clone();
-        buttons.push(
-            ActionButton::new(("answer", index), answer.title)
-                .variant(answer.variant)
-                .margin(crate::ui::sharing(BUTTON_GAP, index + 1, count))
-                .on_click(move |_, window, cx| run(window, cx))
-                .into_any_element(),
-        );
-    }
-    // Its width is the buttons', or the text's when they need less: the text adds no width of
-    // its own, so that it wraps rather than widens the card.
-    let content = div()
-        .p(px(20.))
-        .min_w(px(TEXT_WIDTH + 40.))
+    let answers: Vec<(SharedString, Variant, Run)> = confirmation
+        .answers
+        .into_iter()
+        .map(|answer| {
+            let (close, action) = (close.clone(), answer.action);
+            let run: Run = Rc::new(move |window: &mut Window, cx: &mut App| {
+                action(window, cx);
+                close(window, cx);
+            });
+            (answer.title, answer.variant, run)
+        })
+        .collect();
+    let on_return = answers.last().map_or_else(|| close.clone(), |(_, _, run)| run.clone());
+    // The text adds no width of its own, so that it wraps rather than widens the card.
+    let head = div()
         .flex()
         .flex_col()
         .child(
@@ -455,21 +461,130 @@ pub fn confirmation(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(confirmation.title),
         )
-        .when(!confirmation.message.is_empty(), |content| {
-            content.child(
-                div()
-                    .w_0()
-                    .min_w_full()
-                    .pt(px(6.))
-                    .text_size(TextSize::Sm)
-                    .line_height(px(18.))
-                    .text_color(c.muted_foreground)
-                    .child(confirmation.message),
-            )
-        })
-        .child(div().pt(px(22.)).flex().justify_end().children(buttons));
-    let on_close = close.clone();
-    modal(id, content, move |window, cx| on_close(window, cx)).on_return(move |window, cx| on_return(window, cx))
+        .when(!confirmation.message.is_empty(), |head| head.child(muted_text(confirmation.message, c)));
+    let typed = confirmation.typed.is_some();
+    let card = ConfirmationCard {
+        id: id.clone(),
+        head,
+        typed: confirmation.typed,
+        dismissal: confirmation.dismissal,
+        answers,
+        close: close.clone(),
+    };
+    let modal = modal(id, card, move |window, cx| close(window, cx));
+    // The words typed decide whether Return may pick the last answer, which the card sees as
+    // they change.
+    if typed { modal } else { modal.on_return(move |window, cx| on_return(window, cx)) }
+}
+
+/// A line of a confirmation's text under its title, wrapped to the card's width.
+fn muted_text(text: impl IntoElement, c: &crate::theme::Colors) -> Div {
+    div()
+        .w_0()
+        .min_w_full()
+        .pt(px(6.))
+        .text_size(TextSize::Sm)
+        .line_height(px(18.))
+        .text_color(c.muted_foreground)
+        .child(text)
+}
+
+/// Whether `text` is the words to type, as they were meant, whatever their case and the spaces
+/// around them.
+fn matches_typed(words: &str, text: &str) -> bool {
+    text.trim().to_lowercase() == words.trim().to_lowercase()
+}
+
+/// A confirmation's card: its title and message, the field for the words it asks for, and its
+/// buttons. Its width is the buttons', or the text's when they need less.
+#[derive(IntoElement)]
+struct ConfirmationCard {
+    id: ElementId,
+    head: Div,
+    typed: Option<SharedString>,
+    dismissal: SharedString,
+    answers: Vec<(SharedString, Variant, Run)>,
+    close: Run,
+}
+
+impl RenderOnce for ConfirmationCard {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = colors(cx);
+        let field = self.typed.map(|words| {
+            let key = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "typed".into());
+            let placeholder = words.clone();
+            let input = window.use_keyed_state(key.clone(), cx, move |window, cx| {
+                InputState::new(window, cx).placeholder(placeholder)
+            });
+            // The field has the keys once, as the card opens.
+            let focused_key = ElementId::NamedChild(std::sync::Arc::new(key), "focused".into());
+            let focused = window.use_keyed_state(focused_key, cx, |_, _| false);
+            if !*focused.read(cx) {
+                focused.update(cx, |focused, _| *focused = true);
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
+            (words, input)
+        });
+        let ready = field.as_ref().is_none_or(|(words, input)| matches_typed(words, &input.read(cx).value()));
+        let lone = self.answers.is_empty();
+        let count = self.answers.len() + 1;
+        let last = self.answers.len().saturating_sub(1);
+        let dismiss = self.close.clone();
+        let mut buttons = vec![
+            ActionButton::new("dismissal", self.dismissal)
+                .variant(if lone { Variant::Primary } else { Variant::Ghost })
+                .margin(crate::ui::sharing(BUTTON_GAP, 0, count))
+                .on_click(move |_, window, cx| dismiss(window, cx))
+                .into_any_element(),
+        ];
+        let picked = self.answers.last().map(|(_, _, run)| run.clone());
+        for (index, (title, variant, run)) in self.answers.into_iter().enumerate() {
+            buttons.push(
+                ActionButton::new(("answer", index), title)
+                    .variant(variant)
+                    .disabled(index == last && !ready)
+                    .margin(crate::ui::sharing(BUTTON_GAP, index + 1, count))
+                    .on_click(move |_, window, cx| run(window, cx))
+                    .into_any_element(),
+            );
+        }
+        let typing = field.map(|(words, input)| {
+            // The words stand out of the line that asks for them, which wraps as one text; the
+            // quotes around them stay as quiet as the rest.
+            let start = "Type “".len();
+            let stand_out = HighlightStyle {
+                color: Some(c.destructive),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            };
+            let prompt = StyledText::new(format!("Type “{words}” to confirm."))
+                .with_highlights([(start..start + words.len(), stand_out)]);
+            let pick = input.clone();
+            // Return in the field picks the last answer once the words are typed, and does nothing before.
+            let on_enter = move |_: &Enter, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if matches_typed(&words, &pick.read(cx).value())
+                    && let Some(run) = &picked
+                {
+                    run(window, cx);
+                }
+            };
+            div()
+                .flex()
+                .flex_col()
+                .child(muted_text(prompt, c))
+                .child(div().pt(px(12.)).child(InputField::new(&input)))
+                .on_action(on_enter)
+        });
+        div()
+            .p(px(20.))
+            .min_w(px(TEXT_WIDTH + 40.))
+            .flex()
+            .flex_col()
+            .child(self.head)
+            .children(typing)
+            .child(div().pt(px(22.)).flex().justify_end().children(buttons))
+    }
 }
 
 /// The alert of an error: its first sentence as the title when it is short, and the rest below
@@ -486,7 +601,14 @@ pub fn error_alert(message: &str) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    use super::error_alert;
+    use super::{error_alert, matches_typed};
+
+    #[test]
+    fn typed_words_match_whatever_their_case_and_the_spaces_around_them() {
+        assert!(matches_typed("I want to delete Scout", "  i want to DELETE scout "));
+        assert!(!matches_typed("I want to delete Scout", "I want to delete"));
+        assert!(!matches_typed("I want to delete Scout", "I want to  delete Scout"));
+    }
 
     #[test]
     fn an_error_is_titled_by_its_first_short_sentence() {

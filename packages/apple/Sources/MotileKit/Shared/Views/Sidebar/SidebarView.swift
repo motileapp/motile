@@ -129,7 +129,7 @@ struct SidebarView: View {
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
-                    ThreadPeek.shared.point(at: item?.thread, row: row, in: view, store: store)
+                    ThreadPeek.shared.point(at: item?.peeked, row: row, in: view, store: store)
                 }
             ) { item in
                 switch item {
@@ -366,6 +366,16 @@ private enum SidebarItem: Identifiable {
         }
     }
 
+    /// What its card, beside the row, is of.
+    var peeked: Peeked? {
+        switch self {
+        case .active(let thread), .shelved(let thread): .thread(thread.id)
+        case .bot(let bot), .slimBot(let bot): .bot(bot.id)
+        case .group(let group), .slimGroup(let group): .group(group.id)
+        default: nil
+        }
+    }
+
     /// The thread or the bot's chat the row lists, which moves among the others of its list.
     var listed: ThreadInfo? {
         switch self {
@@ -404,22 +414,17 @@ extension AppStore {
 }
 
 #if os(macOS)
-/// Makes a bot, adds a project or starts a thread, beside the sidebar's search.
+/// Creates a bot, adds a project or starts a thread, beside the sidebar's search.
 struct ProjectButtons: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         HStack(spacing: 0) {
-            ActionMenu(icon: .plus, help: "New bot or project") {
-                Button("New Bot") { store.openNewBot() }
-                    .disabled(store.botServers.isEmpty)
-                if !store.groupServers.isEmpty {
-                    Button("New Group Chat") { store.openNewGroup() }
-                }
-                Divider()
-                Button("Add a Project") { store.addProject() }
-                Button("Clone from GitHub") { store.cloneFromGitHub() }
-            }
+            ActionDropdown(icon: .plus, help: "New project, bot or group chat", actions: [
+                DropdownAction(title: "Add a Project", symbol: .folderPlus) { store.addProject() },
+                DropdownAction(title: "Create a Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
+                DropdownAction(title: "Create a Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },
+            ])
             ActionButton(
                 icon: .squarePen, help: "\(store.shortcuts.help("New thread", "chat.new")). ⇧-click starts one in this project"
             ) {

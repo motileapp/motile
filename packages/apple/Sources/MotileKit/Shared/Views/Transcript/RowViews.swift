@@ -97,6 +97,8 @@ struct TextSelection {
 
 class RowView: FlippedView {
     weak var owner: RowOwner?
+    /// The kind of row it was made for, which only rows of that kind take again once it is recycled.
+    fileprivate(set) var reuseKey = ""
     private(set) var rowID = ""
     private(set) var itemID = ""
     private(set) var nested = false
@@ -139,6 +141,17 @@ class RowView: FlippedView {
 
     /// Where what the row shows is, without the room that keeps it from the rows around it.
     var shownFrame: CGRect { bounds }
+
+    /// The room a card, a code box or a picture keeps above and below it: its own in a thread, and
+    /// in a chat a bubble's, so that what a bot says in a run stands as far apart as its bubbles.
+    func margins(above: CGFloat, below: CGFloat) -> (above: CGFloat, below: CGFloat) {
+        owner?.chat == true ? (ProseRowView.runGap, 0) : (above, below)
+    }
+
+    /// How wide a box that would take the column is: in a chat as wide as the widest bubble.
+    func boxWidth(_ width: CGFloat) -> CGFloat {
+        owner?.chat == true ? max(0, width - ChatBubble.besides) : width
+    }
 
     /// What the row says about its message, like when it was sent, is shown or faded out.
     var showsMeta = false
@@ -231,7 +244,14 @@ class RowView: FlippedView {
         return ceil(CGFloat(length) / perLine + 0.5) * Theme.proseLineHeight
     }
 
+    /// A view for the row's kind, which it keeps the reuse key of.
     static func make(for row: RowModel) -> RowView {
+        let view = view(for: row)
+        view.reuseKey = reuseKey(for: row)
+        return view
+    }
+
+    private static func view(for row: RowModel) -> RowView {
         switch row.kind {
         case .user: return UserRowView()
         case .prose: return ProseRowView()
@@ -694,8 +714,8 @@ final class ProseRowView: RowView {
     /// The room a row has around its text, which is what keeps two rows apart.
     static let gap: CGFloat = 9
     /// The room above a chat's bubble: little within a run of one speaker's, more where another speaks.
-    static let runGap: CGFloat = 3
-    static let speakerGap = scaled(10)
+    static let runGap = scaled(6)
+    static let speakerGap = scaled(18)
 
     private let text = RowTextView.make()
     private var found = FoundText()
@@ -978,10 +998,12 @@ final class CodeRowView: RowView {
         return max(widest, current)
     }
 
-    override func layout(width: CGFloat) -> CGFloat {
+    override func layout(width column: CGFloat) -> CGFloat {
+        let width = boxWidth(column)
         let bodyHeight = Self.bodyHeight(lines: lines)
         let height = CodeHeader.height + bodyHeight + Self.bottomPadding
-        surface.frame = CGRect(x: 0, y: 4, width: width, height: height)
+        let room = margins(above: 4, below: 10)
+        surface.frame = CGRect(x: 0, y: room.above, width: width, height: height)
         header.place(CGRect(x: 0, y: 0, width: width, height: CodeHeader.height))
         scroll.frame = CGRect(x: 0, y: 0, width: width, height: height)
         let advance = Theme.codeFont.letterWidth
@@ -989,7 +1011,7 @@ final class CodeRowView: RowView {
         text.sideInset = 14
         text.frame = CGRect(x: 0, y: CodeHeader.height, width: textWidth + 28, height: bodyHeight)
         scroll.setContent(content, size: CGSize(width: textWidth + 28, height: CodeHeader.height + bodyHeight))
-        return height + 14
+        return room.above + height + room.below
     }
 
     override var shownFrame: CGRect { surface.frame }
@@ -1020,8 +1042,8 @@ final class ToolRowView: RowView {
     /// The header reaches past the row's sides by as much room as its icon has above it, so
     /// that what it lights up stands out while the icon lines up with the text.
     private static let line = rowHeight - 2
-    /// In a chat a fold's words stand 4 points under the bubble of its answer.
-    private static let underBubble: CGFloat = 4 - (1 + (line - scaled(18)) / 2).rounded()
+    /// In a chat a fold's light, a point into its header, stands 4 points clear of the bubble of its answer.
+    private static let underBubble: CGFloat = 4 - 1
     private static let bleed = (line - iconSide) / 2
     private static let iconSize = IconSize.md
     private static let iconSide = PlatformImage.symbolSide(iconSize)

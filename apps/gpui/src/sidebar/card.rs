@@ -1,16 +1,20 @@
 //! What a thread is, beside its row in the sidebar: where it works, the model and the account as
-//! the composer shows them, and its pull request. It comes up once the pointer rests on a row,
-//! then goes at once to every row the pointer moves to, and shortly after it went away:
-//! `ThreadCard.swift`.
+//! the composer shows them, and its pull request. A bot's row has its card too, and a group chat's
+//! (`BotCards.swift`). It comes up once the pointer rests on a row, then goes at once to every row
+//! the pointer moves to, and shortly after it went away: `ThreadCard.swift`.
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use motile_core::bots::BotView;
+use motile_core::bots::groups::GroupView;
+
 use super::{ROW_INSET, Sidebar, row_margin};
 use crate::models::{ThreadInfo, last_component, shortened};
-use crate::theme::{IconSize, Surface, TextSize, colors};
+use crate::theme::{Colors, IconSize, Surface, TextSize, colors};
+use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::control::dotted;
 use crate::ui::logos;
 use crate::ui::{GatewayMark, divider_on, dropdown_card, icons, proxied_dotted};
@@ -29,6 +33,45 @@ const GAP: f32 = 4.;
 const MARGIN: f32 = 16.;
 /// Above the rows, under the menus and the modals.
 const PRIORITY: usize = 10;
+/// The most bots a group chat's card lists by name.
+const MEMBERS_SHOWN: usize = 5;
+
+/// A line of a card: its icon, and its words cut at their end or in their `middle`, with the
+/// gateway's mark after them where it has one.
+fn card_line(text: String, middle: bool, mark: GatewayMark, icon: AnyElement, c: &Colors) -> AnyElement {
+    let shown = div().min_w_0().text_size(TextSize::Xs).whitespace_nowrap().overflow_hidden();
+    let shown = if middle { shown.text_ellipsis_middle() } else { shown.text_ellipsis() };
+    div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .text_color(c.muted_foreground)
+        .child(icon)
+        .child(match mark {
+            GatewayMark::Hidden => shown.child(dotted(text, c)),
+            mark => proxied_dotted(text, mark, TextSize::Xs, ICON, c).text_size(TextSize::Xs),
+        })
+        .into_any_element()
+}
+
+fn line(text: String, icon: AnyElement, c: &Colors) -> AnyElement {
+    card_line(text, false, GatewayMark::Hidden, icon, c)
+}
+
+/// The card around what it shows, under its title on one line.
+fn framed(title: String, cx: &App) -> Div {
+    let c = colors(cx);
+    dropdown_card(div(), cx).max_w(px(MAX_WIDTH)).p(px(12.)).flex().flex_col().child(
+        div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).text_color(c.foreground).truncate().child(title),
+    )
+}
+
+/// The server's line: its symbol and its short name.
+fn server_line(store: &crate::store::Store, server_id: &str, cx: &App) -> Option<AnyElement> {
+    let server = store.server(Some(server_id))?;
+    Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON).into_any_element(), colors(cx)))
+}
 
 /// The card shown, beside the row it is for.
 struct Shown {
@@ -99,8 +142,17 @@ impl Sidebar {
         if !store.app_active || crate::ui::modal::is_open(cx) || crate::ui::menu::is_open(cx) {
             return None;
         }
-        let thread = store.threads.get(&shown.thread_id)?.clone();
-        let card = self.card(&thread, cx);
+        let thread = store.threads.get(&shown.thread_id)?;
+        // A bot's or a group chat's row is of its chat, whose card says what the bot or the group
+        // chat is.
+        let card = match (thread.bot_id(), thread.group_id()) {
+            (Some(bot_id), _) => bot_card(store.bot(bot_id)?, store, cx),
+            (_, Some(group_id)) => group_card(store.group(group_id)?, store, cx),
+            _ => {
+                let thread = thread.clone();
+                self.card(&thread, cx)
+            }
+        };
         let card = if shown.fading {
             card.with_animation(("thread-card", shown.serial), Animation::new(FADE), |card, delta| card.opacity(delta))
                 .into_any_element()
@@ -120,22 +172,8 @@ impl Sidebar {
         let store = self.store.read(cx);
         let project = store.project(Some(&thread.project_id)).map(|project| project.seen(thread));
         let server = store.server(Some(&thread.server_id));
-        let card_line = |text: String, middle: bool, mark: GatewayMark, icon: AnyElement| {
-            let shown = div().min_w_0().text_size(TextSize::Xs).whitespace_nowrap().overflow_hidden();
-            let shown = if middle { shown.text_ellipsis_middle() } else { shown.text_ellipsis() };
-            div()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .text_color(c.muted_foreground)
-                .child(icon)
-                .child(match mark {
-                    GatewayMark::Hidden => shown.child(dotted(text, c)),
-                    mark => proxied_dotted(text, mark, TextSize::Xs, ICON, c).text_size(TextSize::Xs),
-                })
-                .into_any_element()
-        };
+        let card_line =
+            |text: String, middle: bool, mark: GatewayMark, icon: AnyElement| card_line(text, middle, mark, icon, c);
         let line = |text: String, middle: bool, icon: AnyElement| card_line(text, middle, GatewayMark::Hidden, icon);
         let name = project.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| last_component(&thread.cwd));
         let checkout = match project.as_ref().and_then(|project| project.branch.clone().map(|branch| (project, branch)))
@@ -149,19 +187,7 @@ impl Sidebar {
             }
         };
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
-        dropdown_card(div(), cx)
-            .max_w(px(MAX_WIDTH))
-            .p(px(12.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(TextSize::Sm)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(c.foreground)
-                    .truncate()
-                    .child(thread.title.clone()),
-            )
+        framed(thread.title.clone(), cx)
             .child(
                 div()
                     .pt(px(10.))
@@ -193,4 +219,78 @@ impl Sidebar {
                 ))
             })
     }
+}
+
+/// What a bot is: what it is for, its model and its server, and the routine it runs or runs next.
+/// Its face and latest message are on the row already, and its home folder is a name only Motile
+/// uses.
+fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
+    let c = colors(cx);
+    let (agent, account) = (bot.bot.agent, &bot.bot.agent_account);
+    let model = store.label_of_model(bot.bot.model.as_deref(), account, agent, &bot.server_id);
+    let mark = store.gateway_mark_of(account, agent, &bot.server_id);
+    let routine = match (&bot.working, bot.bot.running) {
+        (Some(working), true) => Some(format!("Running {working}")),
+        _ => crate::transcript::mention_cards::next_routine(bot),
+    };
+    framed(bot.bot.name.clone(), cx)
+        .when(!bot.bot.description.is_empty(), |card| {
+            card.child(
+                div()
+                    .pt(px(4.))
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_foreground)
+                    .line_clamp(2)
+                    .child(bot.bot.description.clone()),
+            )
+        })
+        .child(
+            div()
+                .pt(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
+                .children(server_line(store, &bot.server_id, cx)),
+        )
+        .when_some(routine, |card, routine| {
+            card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(line(
+                routine,
+                icons::symbol("repeat", ICON).into_any_element(),
+                c,
+            ))
+        })
+}
+
+/// What a group chat is: its bots in the order they answer, whether it is closed, and its server.
+fn group_card(group: &GroupView, store: &crate::store::Store, cx: &App) -> Div {
+    let c = colors(cx);
+    let members = group.faces.iter().take(MEMBERS_SHOWN).map(|face| {
+        let face_icon = bot_face(&face.drawing, face_color(face.color, cx), ICON.side()).into_any_element();
+        line(face.name.clone(), face_icon, c)
+    });
+    let more = group.faces.len().saturating_sub(MEMBERS_SHOWN);
+    let closed = group.group.closed.then(|| {
+        div()
+            .flex()
+            .items_start()
+            .gap(px(8.))
+            .text_size(TextSize::Xs)
+            .text_color(c.muted_foreground)
+            .child(div().flex_shrink_0().child(icons::symbol("lock", ICON)))
+            .child(div().min_w_0().child("Fewer than two bots are left, so it can only be read."))
+    });
+    framed(group.group.title.clone(), cx).child(
+        div()
+            .pt(px(10.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .children(members)
+            .when(more > 0, |lines| {
+                lines.child(line(format!("{more} more"), icons::symbol("users", ICON).into_any_element(), c))
+            })
+            .children(closed)
+            .children(server_line(store, &group.server_id, cx)),
+    )
 }

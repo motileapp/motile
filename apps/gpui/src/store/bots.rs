@@ -9,11 +9,12 @@ use motile_core::api::Section;
 use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotSection, BotView};
 use motile_protocol::wire::{
-    Agent, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, NewBot, NewGroup, NewRoutine, Request,
+    Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, ModelInfo, NewBot,
+    NewGroup, NewRoutine, Request,
 };
 
 use super::{ComposerScope, Reply, Selection, Store, preferences};
-use crate::models::{ModelInfoExt, Server, ThreadInfo};
+use crate::models::{Server, ThreadInfo};
 
 /// What the store keeps of the bots and the group chats, and of the forms that make and change them.
 #[derive(Default)]
@@ -44,14 +45,53 @@ pub struct NewBotForm {
     pub color: BotColor,
     /// The server it is made on, where there is a choice.
     pub server_id: Option<String>,
+    /// The model picked for it, the account it runs under and its effort; until one is picked,
+    /// the composer's last choices on its server.
+    pub model: Option<String>,
+    pub agent_account: Option<String>,
+    pub effort: Option<String>,
+    pub access: Access,
+    /// Its model picker is open.
+    pub picking: bool,
     /// Its server is making it.
     pub creating: bool,
 }
 
 impl NewBotForm {
+    pub fn new(name: String, shape: BotShape, color: BotColor, server_id: Option<String>) -> Self {
+        Self {
+            name,
+            shape,
+            color,
+            server_id,
+            model: None,
+            agent_account: None,
+            effort: None,
+            access: Access::Auto,
+            picking: false,
+            creating: false,
+        }
+    }
+
     pub fn trimmed_name(&self) -> &str {
         self.name.trim()
     }
+
+    /// Makes it on another server, where the model picked for it may not run.
+    pub fn move_to(&mut self, server_id: Option<String>) {
+        self.server_id = server_id;
+        self.model = None;
+        self.agent_account = None;
+        self.effort = None;
+    }
+}
+
+/// What a new bot runs with: its model, the account it runs under, and its effort where the model
+/// offers a choice.
+pub struct NewBotRuns {
+    pub model: ModelInfo,
+    pub account: AgentAccount,
+    pub effort: Option<String>,
 }
 
 /// The group chat the New Group Chat form makes: two or more bots of one server.
@@ -297,7 +337,29 @@ impl Store {
         let server_id = self.bot_servers().first().map(|server| server.id.clone());
         let shape = BotShape::ALL[pick(BotShape::ALL.len())];
         let color = BotColor::ALL[pick(BotColor::ALL.len())];
-        self.bots.new_bot = Some(NewBotForm { name, shape, color, server_id, creating: false });
+        self.bots.new_bot = Some(NewBotForm::new(name, shape, color, server_id));
+    }
+
+    /// The server a new bot is made on: its own, or the first it can be made on.
+    pub fn new_bot_server(&self, form: &NewBotForm) -> Option<&Server> {
+        let first = self.bot_servers().first().map(|server| server.id.clone());
+        self.server(form.server_id.as_deref().or(first.as_deref()))
+    }
+
+    /// What a new bot runs with on `server`: what was picked for it, else the composer's last
+    /// choices there, else the first model offered. It keeps the account only where its model
+    /// runs under it.
+    pub fn new_bot_runs(&self, form: &NewBotForm, server: &Server) -> Option<NewBotRuns> {
+        let remembered = |key: String| self.preferences.string(&key);
+        let model = form.model.clone().or_else(|| remembered(preferences::new_model(&server.id)));
+        let account = form.agent_account.clone().or_else(|| remembered(preferences::new_agent_account(&server.id)));
+        let (model, account) = server.runs(model.as_deref(), account.as_deref())?;
+        let effort = form.effort.clone().or_else(|| remembered(preferences::new_effort(&server.id)));
+        let effort = (!model.efforts.is_empty()).then(|| match effort {
+            Some(effort) if model.efforts.contains(&effort) => effort,
+            _ => model.default_effort.clone().unwrap_or_default(),
+        });
+        Some(NewBotRuns { model: model.clone(), account: account.clone(), effort })
     }
 
     /// Makes the bot on its server with the composer's last choices there, and opens it once its
@@ -309,24 +371,22 @@ impl Store {
         if form.creating || name.is_empty() {
             return;
         }
-        let first = self.bot_servers().first().map(|server| server.id.clone());
-        let Some(server) = self.server(form.server_id.as_deref().or(first.as_deref())).cloned() else { return };
+        let Some(server) = self.new_bot_server(&form).cloned() else { return };
+        let Some(runs) = self.new_bot_runs(&form, &server) else { return };
         form.creating = true;
+        form.picking = false;
         if from_page {
             self.bots.new_bot = Some(form.clone());
         }
-        let model = self.preferences.string(&preferences::new_model(&server.id));
-        let offered = server.models.iter().find(|offer| offer.named(model.as_deref())).or(server.models.first());
-        let agent = offered.map_or(Agent::Claude, |offer| offer.agent);
         let bot = NewBot {
             id: Some(uuid::Uuid::new_v4().to_string()),
             name,
             face: BotFace { shape: form.shape, color: form.color },
-            agent,
-            agent_account: self.preferences.string(&preferences::new_agent_account(&server.id)),
-            model,
-            effort: self.preferences.string(&preferences::new_effort(&server.id)),
-            access: motile_protocol::wire::Access::Auto,
+            agent: runs.model.agent,
+            agent_account: Some(runs.account.id),
+            model: Some(runs.model.id),
+            effort: runs.effort,
+            access: form.access,
             time_zone: time_zone(),
         };
         let server_id = server.id.clone();
@@ -398,7 +458,10 @@ impl Store {
         self.request(&bot.server_id, Request::DeleteBot { bot_id: bot_id.to_string() });
     }
 
+    /// Opens the bot's settings, a page in place of the chat, for any other page shown.
     pub fn open_bot_settings(&mut self, bot_id: &str) {
+        self.close_panel();
+        self.close_route();
         self.bots.editing = Some(bot_id.to_string());
     }
 
@@ -615,7 +678,10 @@ impl Store {
         self.request(&group.server_id, Request::DeleteGroup { group_id: group_id.to_string() });
     }
 
+    /// Opens the group chat's settings, a page in place of the chat, for any other page shown.
     pub fn open_group_settings(&mut self, group_id: &str) {
+        self.close_panel();
+        self.close_route();
         self.bots.editing_group = Some(group_id.to_string());
     }
 }
@@ -623,7 +689,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::Access;
+    use motile_protocol::wire::Agent;
 
     fn bot(asleep_at: Option<f64>) -> Bot {
         Bot {

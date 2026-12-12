@@ -1,29 +1,37 @@
-//! The composer's picker: the agents down its side, the models of each account of the one picked
+//! The model picker: the agents down its side, the models of each account of the one picked
 //! under the account's name and the limits it has used, the chosen model's efforts and context
 //! windows beside them, and under all of them the access, which opens a menu of its own. A search
 //! goes through every agent's models, and finds each of its words in a model's name or its
-//! account's, in any order.
+//! account's, in any order. It chooses for a `PickerTarget`: the composer's thread, or a bot's
+//! settings.
 
 use gpui_kit::component::input::{
     Enter, Escape, InputEvent, InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveUp,
 };
+use std::rc::Rc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::limits::{self, ContextFill};
 use motile_core::model_search;
 use motile_protocol::wire::{Access, Agent, AgentAccount, ModelContext, ModelInfo};
 
-use super::{access_symbol, effort_label, effort_symbol};
-use crate::models::{ACCESSES, AGENTS, ComposerPickerPart, ModelInfoExt, access_detail, access_label, agent_name};
-use crate::store::{ComposerScope, Store};
-use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
-use crate::ui::dropdown::{GAP, backdrop, over_content};
+use super::{access_symbol, effort_label, effort_symbol, settings_divider, settings_part_sized};
+use crate::models::{
+    ACCESSES, AGENTS, ComposerPickerPart, ModelInfoExt, Server, access_detail, access_label, agent_name,
+};
+use crate::store::shortcuts::ShortcutContext;
+use crate::store::{ComposerScope, ModelChoices, Store};
+use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
+use crate::ui::control::Look;
+use crate::ui::dropdown::{GAP, backdrop, drop_from, over_content, room};
 use crate::ui::dropdown_list::{self as list, PADDING};
 use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
 use crate::ui::parts::{hidden_edges, with_edge_fades};
 use crate::ui::{
-    ActionButton, Chip, Highlight, KeyCaps, Segmented, divider_on, edges, even, icons, limit_pill, logos, tooltip,
+    ActionButton, Chip, GatewayMark, Highlight, KeyCaps, Segmented, Variant, divider_on, edges, even, icons,
+    limit_pill, logos, tooltip,
 };
 
 const RAIL_WIDTH: f32 = 44.;
@@ -48,6 +56,122 @@ const ACCESS_MENU_PADDING: (f32, f32) = (12., 14.);
 const ACCESS_TABS_OUTSET: f32 = 4.;
 /// Over the columns, just above the footer's button, as a menu opens above what opened it.
 const ACCESS_MENU_LIFT: f32 = PADDING + ControlSize::Regular.height() + GAP;
+
+/// What a model picker chooses for, and how it reads and changes it: the composer's thread or
+/// draft, or a bot's settings.
+pub trait PickerTarget {
+    /// The server whose models it offers.
+    fn server<'a>(&self, cx: &'a App) -> Option<&'a Server>;
+    fn choices(&self, cx: &App) -> Vec<ModelChoices>;
+    fn model(&self, cx: &App) -> Option<ModelInfo>;
+    fn account(&self, cx: &App) -> Option<AgentAccount>;
+    /// The effort it runs at, when its model offers a choice of them.
+    fn effort(&self, cx: &App) -> Option<String>;
+    fn access(&self, cx: &App) -> Access;
+    fn set_model(&self, model: &ModelInfo, account: &AgentAccount, cx: &mut App);
+    fn set_effort(&self, effort: &str, cx: &mut App);
+    fn set_access(&self, access: Access, cx: &mut App);
+    /// Closes the picker, and its access menu with it.
+    fn close(&self, cx: &mut App);
+    /// Whether it runs with a context window it chooses, where its model offers more than one.
+    fn chooses_context(&self) -> bool {
+        false
+    }
+    fn context(&self, _: &App) -> Option<ModelContext> {
+        None
+    }
+    fn set_context(&self, _: &ModelContext, _: &mut App) {}
+    /// How full its agent's context is, where it has one.
+    fn context_fill(&self, _: &App) -> Option<ContextFill> {
+        None
+    }
+    /// The composer it chooses for, whose picker the store opens, keys and closes.
+    fn scope(&self) -> Option<&ComposerScope> {
+        None
+    }
+}
+
+/// The thread or draft of a composer, which the store changes.
+pub struct ComposerTarget {
+    pub store: Entity<Store>,
+    pub scope: ComposerScope,
+}
+
+impl PickerTarget for ComposerTarget {
+    fn server<'a>(&self, cx: &'a App) -> Option<&'a Server> {
+        self.store.read(cx).composer_server(&self.scope)
+    }
+
+    fn choices(&self, cx: &App) -> Vec<ModelChoices> {
+        self.store.read(cx).composer_choices(&self.scope)
+    }
+
+    fn model(&self, cx: &App) -> Option<ModelInfo> {
+        self.store.read(cx).composer_model(&self.scope)
+    }
+
+    fn account(&self, cx: &App) -> Option<AgentAccount> {
+        self.store.read(cx).composer_account(&self.scope)
+    }
+
+    fn effort(&self, cx: &App) -> Option<String> {
+        self.store.read(cx).composer_effort(&self.scope)
+    }
+
+    fn access(&self, cx: &App) -> Access {
+        self.store.read(cx).composer_access(&self.scope)
+    }
+
+    fn set_model(&self, model: &ModelInfo, account: &AgentAccount, cx: &mut App) {
+        self.store.update(cx, |store, _| store.set_model(&self.scope, model, account));
+    }
+
+    fn set_effort(&self, effort: &str, cx: &mut App) {
+        self.store.update(cx, |store, _| store.set_effort(&self.scope, effort));
+    }
+
+    fn set_access(&self, access: Access, cx: &mut App) {
+        self.store.update(cx, |store, _| store.set_access(&self.scope, access));
+    }
+
+    fn close(&self, cx: &mut App) {
+        self.store.update(cx, |store, cx| {
+            store.composer_picker = None;
+            store.composer_access_open = false;
+            store.focus_composer(&self.scope);
+            cx.notify();
+        });
+    }
+
+    fn chooses_context(&self) -> bool {
+        true
+    }
+
+    fn context(&self, cx: &App) -> Option<ModelContext> {
+        self.store.read(cx).composer_context(&self.scope)
+    }
+
+    fn set_context(&self, context: &ModelContext, cx: &mut App) {
+        self.store.update(cx, |store, _| store.set_context(&self.scope, context));
+    }
+
+    fn context_fill(&self, cx: &App) -> Option<ContextFill> {
+        Some(self.store.read(cx).composer_context_fill(&self.scope))
+    }
+
+    fn scope(&self) -> Option<&ComposerScope> {
+        Some(&self.scope)
+    }
+}
+
+/// Where the picker opens against the button it opens from.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Opens {
+    /// Over it, its trailing edge on the button's, as from the composer.
+    Above,
+    /// Under it, or over it where there is more room, as a dropdown from a field, over the modals too.
+    Dropdown,
+}
 
 struct Group {
     title: String,
@@ -74,8 +198,11 @@ enum Setting {
     Context(ModelContext),
 }
 
-pub struct ComposerPicker {
+pub struct ModelPicker {
     store: Entity<Store>,
+    /// What it chooses for.
+    target: Rc<dyn PickerTarget>,
+    opens: Opens,
     query: Entity<InputState>,
     /// The agent whose models are listed while nothing is searched.
     agent: Option<Agent>,
@@ -90,22 +217,21 @@ pub struct ComposerPicker {
     settings_scroll: ScrollHandle,
     /// The button it opens from, whose presses are the button's to close it.
     button: Anchor,
-    /// The composer it opened from, whose thread it changes.
-    scope: ComposerScope,
     _subscriptions: Vec<Subscription>,
 }
 
-impl ComposerPicker {
+impl ModelPicker {
     pub fn new(
         store: Entity<Store>,
         button: Anchor,
-        scope: ComposerScope,
+        target: Rc<dyn PickerTarget>,
+        opens: Opens,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search models"));
         query.update(cx, |query, cx| query.focus(window, cx));
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
                 if !matches!(event, InputEvent::Change) {
                     return;
@@ -117,11 +243,18 @@ impl ComposerPicker {
             }),
             cx.observe_in(&store, window, |this, _, window, cx| this.follow_store(window, cx)),
         ];
-        let state = store.read(cx);
-        let part = state.composer_picker.unwrap_or(ComposerPickerPart::Model);
-        let agent = state.composer_model(&scope).map(|model| model.agent);
+        if target.scope().is_none() {
+            subscriptions.push(Self::take_keys(store.clone(), window, cx));
+        }
+        let part = match target.scope() {
+            Some(_) => store.read(cx).composer_picker.unwrap_or(ComposerPickerPart::Model),
+            None => ComposerPickerPart::Model,
+        };
+        let agent = target.model(cx).map(|model| model.agent);
         let mut picker = Self {
             store,
+            target,
+            opens,
             query,
             agent,
             part,
@@ -132,7 +265,6 @@ impl ComposerPicker {
             list: ScrollHandle::new(),
             settings_scroll: ScrollHandle::new(),
             button,
-            scope,
             _subscriptions: subscriptions,
         };
         picker.follow_store(window, cx);
@@ -141,9 +273,12 @@ impl ComposerPicker {
         picker
     }
 
-    /// Follows the keys that open it on another part, or its access menu, and takes the row ⌘1
-    /// to ⌘9 asked for.
+    /// Follows the keys that open the composer's picker on another part, or its access menu, and
+    /// takes the row ⌘1 to ⌘9 asked for.
     fn follow_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.target.scope().is_none() {
+            return cx.notify();
+        }
         let store = self.store.read(cx);
         let (part, access_open, jump) = (store.composer_picker, store.composer_access_open, store.composer_picker_jump);
         let step = store.composer_picker_provider_step;
@@ -162,24 +297,74 @@ impl ComposerPicker {
         }
         if let Some(jump) = jump {
             self.store.update(cx, |store, _| store.composer_picker_jump = None);
-            if let Some(row) = self.rows(cx).get(jump).cloned() {
-                self.choose(&row, cx);
-            }
+            self.jump(jump, cx);
         }
         if let Some(step) = step {
             self.store.update(cx, |store, _| store.composer_picker_provider_step = None);
-            let agents = self.agents(cx);
-            if !agents.is_empty() {
-                let index = self.agent.and_then(|agent| agents.iter().position(|item| *item == agent));
-                let next = index.map_or_else(
-                    || if step > 0 { 0 } else { agents.len() - 1 },
-                    |index| (index as isize + step).rem_euclid(agents.len() as isize) as usize,
-                );
-                self.open_access(false, cx);
-                self.pick_agent(agents[next], window, cx);
-            }
+            self.step_agent(step, window, cx);
         }
         cx.notify();
+    }
+
+    /// Chooses the row ⌘1 to ⌘9 asked for.
+    fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(row) = self.rows(cx).get(index).cloned() {
+            self.choose(&row, cx);
+        }
+    }
+
+    /// Lists the next agent's models, or the previous one's.
+    fn step_agent(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let agents = self.agents(cx);
+        if agents.is_empty() {
+            return;
+        }
+        let index = self.agent.and_then(|agent| agents.iter().position(|item| *item == agent));
+        let next = index.map_or_else(
+            || if step > 0 { 0 } else { agents.len() - 1 },
+            |index| (index as isize + step).rem_euclid(agents.len() as isize) as usize,
+        );
+        self.open_access(false, cx);
+        self.pick_agent(agents[next], window, cx);
+    }
+
+    /// The context its keys are looked up in: an open model picker's, with the keys in its search.
+    fn shortcut_context(store: &Store) -> ShortcutContext {
+        let mut context = store.shortcut_context(false, true);
+        if !context.contains(&"modelPickerOpen") {
+            context.push("modelPickerOpen");
+        }
+        context
+    }
+
+    /// Takes the model picker's keys in its window, for a picker the store doesn't open: one
+    /// over a modal, whose keys the window's shortcuts leave alone.
+    fn take_keys(store: Entity<Store>, window: &Window, cx: &mut Context<Self>) -> Subscription {
+        let (picker, home) = (cx.weak_entity(), window.window_handle());
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != home {
+                return;
+            }
+            let Some(press) = crate::keyboard::press_of(&event.keystroke) else { return };
+            let state = store.read(cx);
+            let context = Self::shortcut_context(state);
+            let Some(command) = state.shortcuts.command_for(&press, &context).map(String::from) else { return };
+            let jump = command.strip_prefix("modelPicker.jump.").and_then(|place| place.parse::<usize>().ok());
+            let step = match command.as_str() {
+                "modelPicker.previousProvider" => Some(-1),
+                "modelPicker.nextProvider" => Some(1),
+                _ => None,
+            };
+            if jump.is_none_or(|place| !(1..=9).contains(&place)) && step.is_none() {
+                return;
+            }
+            cx.stop_propagation();
+            let _ = picker.update(cx, |picker, cx| match (jump, step) {
+                (Some(place), _) => picker.jump(place - 1, cx),
+                (_, Some(step)) => picker.step_agent(step, window, cx),
+                _ => {}
+            });
+        })
     }
 
     fn words(&self, cx: &App) -> Vec<String> {
@@ -187,13 +372,13 @@ impl ComposerPicker {
     }
 
     fn groups(&self, cx: &App) -> Vec<Group> {
-        let store = self.store.read(cx);
         let words = self.words(cx);
-        let limits = store.composer_server(&self.scope).map(|server| server.account_limits.clone()).unwrap_or_default();
-        let next = store.composer_server(&self.scope).map(|server| server.next_accounts.clone()).unwrap_or_default();
+        let server = self.target.server(cx);
+        let limits = server.map(|server| server.account_limits.clone()).unwrap_or_default();
+        let next = server.map(|server| server.next_accounts.clone()).unwrap_or_default();
         let mut index = 0;
-        store
-            .composer_choices(&self.scope)
+        self.target
+            .choices(cx)
             .into_iter()
             .filter(|(_, _, account, _)| !words.is_empty() || self.agent.is_none_or(|agent| account.agent == agent))
             .filter_map(|(title, name, account, models)| {
@@ -229,20 +414,20 @@ impl ComposerPicker {
 
     /// The agents with models here, Claude Code's first.
     fn agents(&self, cx: &App) -> Vec<Agent> {
-        let choices = self.store.read(cx).composer_choices(&self.scope);
+        let choices = self.target.choices(cx);
         AGENTS.into_iter().filter(|agent| choices.iter().any(|(_, _, account, _)| account.agent == *agent)).collect()
     }
 
     fn settings(&self, cx: &App) -> Vec<Setting> {
-        let Some(model) = self.store.read(cx).composer_model(&self.scope) else { return Vec::new() };
+        let Some(model) = self.target.model(cx) else { return Vec::new() };
         let efforts = model.effort_choices().into_iter().map(Setting::Effort);
-        let contexts = model.contexts.iter().filter(|_| model.contexts.len() > 1).cloned().map(Setting::Context);
+        let chooses = self.target.chooses_context() && model.contexts.len() > 1;
+        let contexts = model.contexts.iter().filter(|_| chooses).cloned().map(Setting::Context);
         efforts.chain(contexts).collect()
     }
 
     fn short_name(&self, model: &ModelInfo, cx: &App) -> String {
-        let store = self.store.read(cx);
-        store.composer_server(&self.scope).map_or(model.name.clone(), |server| server.short_name(model).to_string())
+        self.target.server(cx).map_or(model.name.clone(), |server| server.short_name(model).to_string())
     }
 
     fn count(&self, column: ComposerPickerPart, cx: &App) -> usize {
@@ -255,10 +440,9 @@ impl ComposerPicker {
     }
 
     fn chosen_index(&self, column: ComposerPickerPart, cx: &App) -> Option<usize> {
-        let store = self.store.read(cx);
         match column {
             ComposerPickerPart::Model => {
-                let (model, account) = (store.composer_model(&self.scope), store.composer_account(&self.scope));
+                let (model, account) = (self.target.model(cx), self.target.account(cx));
                 self.rows(cx).iter().position(|row| {
                     Some(&row.model.id) == model.as_ref().map(|model| &model.id)
                         && Some(&row.account.id) == account.as_ref().map(|account| &account.id)
@@ -266,42 +450,41 @@ impl ComposerPicker {
             }
             ComposerPickerPart::Effort => {
                 let settings = self.settings(cx);
-                let effort = Setting::Effort(store.composer_effort(&self.scope).unwrap_or_default());
+                let effort = Setting::Effort(self.target.effort(cx).unwrap_or_default());
                 settings.iter().position(|setting| *setting == effort).or((!settings.is_empty()).then_some(0))
             }
             ComposerPickerPart::Access if self.access_open => {
-                ACCESSES.iter().position(|access| *access == store.composer_access(&self.scope))
+                ACCESSES.iter().position(|access| *access == self.target.access(cx))
             }
             ComposerPickerPart::Access => Some(0),
         }
     }
 
     fn close(&self, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, cx| {
-            store.composer_picker = None;
-            store.composer_access_open = false;
-            store.focus_composer(&self.scope);
-            cx.notify();
-        });
+        self.target.close(cx);
     }
 
     fn choose(&self, row: &ModelRow, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, _| store.set_model(&self.scope, &row.model, &row.account));
+        self.target.set_model(&row.model, &row.account, cx);
+        cx.notify();
     }
 
     fn pick(&self, setting: &Setting, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, _| match setting {
-            Setting::Effort(effort) => store.set_effort(&self.scope, effort),
-            Setting::Context(context) => store.set_context(&self.scope, context),
-        });
+        match setting {
+            Setting::Effort(effort) => self.target.set_effort(effort, cx),
+            Setting::Context(context) => self.target.set_context(context, cx),
+        }
+        cx.notify();
     }
 
     fn open_access(&mut self, open: bool, cx: &mut Context<Self>) {
         self.access_open = open;
-        self.store.update(cx, |store, cx| {
-            store.composer_access_open = open;
-            cx.notify();
-        });
+        if self.target.scope().is_some() {
+            self.store.update(cx, |store, cx| {
+                store.composer_access_open = open;
+                cx.notify();
+            });
+        }
         self.column = ComposerPickerPart::Access;
         self.nav.set(if open { self.chosen_index(ComposerPickerPart::Access, cx) } else { Some(0) });
         self.shown_access = None;
@@ -309,7 +492,7 @@ impl ComposerPicker {
     }
 
     fn set_access(&mut self, access: Access, cx: &mut Context<Self>) {
-        self.store.update(cx, |store, _| store.set_access(&self.scope, access));
+        self.target.set_access(access, cx);
         self.open_access(false, cx);
     }
 
@@ -422,10 +605,16 @@ impl ComposerPicker {
         self.close(cx);
     }
 
-    /// How tall the columns are: as tall as they go, in the room over the button.
+    /// How tall the columns are: as tall as they go, in the room over the button, or on the side
+    /// of it a dropdown takes.
     fn columns_height(&self, window: &Window) -> f32 {
-        let content = crate::window_frame::content_bounds(window);
-        let room = f32::from(self.button.bounds().top() - content.top()) - 3. * GAP;
+        let room = match self.opens {
+            Opens::Above => {
+                let content = crate::window_frame::content_bounds(window);
+                f32::from(self.button.bounds().top() - content.top()) - 3. * GAP
+            }
+            Opens::Dropdown => f32::from(room(self.button.bounds(), window)),
+        };
         (room - FOOTER_HEIGHT - 2.).clamp(SHORTEST, HEIGHT)
     }
 
@@ -511,9 +700,9 @@ impl ComposerPicker {
     fn model_row(&self, row: &ModelRow, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let chosen = store.composer_model(&self.scope).is_some_and(|model| model.id == row.model.id)
-            && store.composer_account(&self.scope).is_some_and(|account| account.id == row.account.id);
-        let context = store.shortcut_context(false, true);
+        let chosen = self.target.model(cx).is_some_and(|model| model.id == row.model.id)
+            && self.target.account(cx).is_some_and(|account| account.id == row.account.id);
+        let context = Self::shortcut_context(store);
         let key = (row.index < 9)
             .then(|| store.shortcuts.label_in(&format!("modelPicker.jump.{}", row.index + 1), &context))
             .flatten();
@@ -550,7 +739,7 @@ impl ComposerPicker {
 
     fn settings_column(&self, settings: &[Setting], cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let model = self.store.read(cx).composer_model(&self.scope);
+        let model = self.target.model(cx);
         let mut children: Vec<AnyElement> = Vec::new();
         for (index, setting) in settings.iter().enumerate() {
             if index == 0 && matches!(setting, Setting::Effort(_)) {
@@ -600,20 +789,16 @@ impl ComposerPicker {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let c = colors(cx);
-        let store = self.store.read(cx);
         let (title, symbol, default, chosen) = match setting {
             Setting::Effort(effort) => (
                 effort_label(effort),
                 Some(effort_symbol(effort)),
                 model.and_then(|model| model.default_effort.as_ref()) == Some(effort),
-                store.composer_effort(&self.scope).as_ref() == Some(effort),
+                self.target.effort(cx).as_ref() == Some(effort),
             ),
-            Setting::Context(context) => (
-                context.label.clone(),
-                None,
-                context.default,
-                store.composer_context(&self.scope).as_ref() == Some(context),
-            ),
+            Setting::Context(context) => {
+                (context.label.clone(), None, context.default, self.target.context(cx).as_ref() == Some(context))
+            }
         };
         let lit = self.column == ComposerPickerPart::Effort && self.nav.is_highlighted(index);
         let group = SharedString::from(format!("picker-setting-{index}"));
@@ -647,15 +832,15 @@ impl ComposerPicker {
 
     fn footer(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let current = self.store.read(cx).composer_access(&self.scope);
+        let current = self.target.access(cx);
         let open = self.access_open;
-        let fill = self.store.read(cx).composer_context_fill(&self.scope);
+        let fill = self.target.context_fill(cx);
         list::padded(div(), even(PADDING), list::on_line(false, true, true, true))
             .flex_shrink_0()
             .h(px(FOOTER_HEIGHT))
             .flex()
             .items_center()
-            .child(context_fill(&fill, cx).pl(px(list::ROW_PADDING)))
+            .when_some(fill, |footer, fill| footer.child(context_fill(&fill, cx).pl(px(list::ROW_PADDING))))
             .child(div().flex_1())
             .child(
                 ActionButton::new("picker-access", access_label(current))
@@ -700,7 +885,7 @@ impl ComposerPicker {
     /// named and told about under it.
     fn access_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
-        let current = self.store.read(cx).composer_access(&self.scope);
+        let current = self.target.access(cx);
         let shown = self.shown_access.unwrap_or(current);
         let selected = ACCESSES.iter().position(|access| *access == current).unwrap_or(0);
         let this = cx.entity().downgrade();
@@ -900,8 +1085,12 @@ fn context_fill(fill: &ContextFill, cx: &App) -> Div {
         })
 }
 
-impl Render for ComposerPicker {
+impl Render for ModelPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A modal under a dropdown takes the keys back until it finds the search in its tree.
+        if self.opens == Opens::Dropdown && !self.query.read(cx).focus_handle(cx).is_focused(window) {
+            self.query.update(cx, |query, cx| query.focus(window, cx));
+        }
         let c = colors(cx);
         let groups = self.groups(cx);
         let settings = self.settings(cx);
@@ -980,7 +1169,7 @@ impl Render for ComposerPicker {
 
 /// Lays the picker out over the button it opens from, its trailing edge on the button's, on a
 /// backdrop that takes the presses around it.
-pub fn placed(picker: Entity<ComposerPicker>, button: &Anchor, window: &Window) -> impl IntoElement {
+pub fn placed(picker: Entity<ModelPicker>, button: &Anchor, window: &Window) -> impl IntoElement {
     let bounds = button.bounds();
     let around = picker.clone();
     let layer =
@@ -993,4 +1182,115 @@ pub fn placed(picker: Entity<ComposerPicker>, button: &Anchor, window: &Window) 
                     .child(picker),
             );
     over_content(layer, window)
+}
+
+/// Lays the picker out as a dropdown from the field it opens from, over the modals too, on a
+/// backdrop that takes the presses around it.
+pub fn dropped(picker: Entity<ModelPicker>, field: &Anchor, window: &Window) -> impl IntoElement {
+    let around = picker.clone();
+    let layer =
+        backdrop("model-picker-layer", move |_, cx| around.update(cx, |picker, cx| picker.press_around(cx)), window)
+            .child(drop_from(field.bounds(), false, window).child(picker));
+    deferred(anchored().position(crate::window_frame::content_origin(window)).child(layer))
+        .with_priority(crate::ui::menu::PRIORITY)
+}
+
+/// The field a model picker opens from in a form, showing what the composer's settings button
+/// does: the agent's logo with the model's name, the effort, and the access.
+pub fn field(
+    id: impl Into<SharedString>,
+    target: &dyn PickerTarget,
+    size: ControlSize,
+    open: bool,
+    anchor: &Anchor,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    field_on(id, target, size, Surface::Background, open, anchor, on_click, cx)
+}
+
+/// A `field` on the given surface, like a settings card.
+#[allow(clippy::too_many_arguments)]
+pub fn field_on(
+    id: impl Into<SharedString>,
+    target: &dyn PickerTarget,
+    size: ControlSize,
+    surface: Surface,
+    open: bool,
+    anchor: &Anchor,
+    on_click: impl Fn(&mut Window, &mut App) + 'static,
+    cx: &App,
+) -> Stateful<Div> {
+    let c = colors(cx);
+    let mut look = Look::new(Variant::Secondary, size);
+    look.selected = open;
+    look.surface = surface;
+    let symbol = size.symbol();
+    let (model, server) = (target.model(cx), target.server(cx));
+    let account = target.account(cx).map(|account| account.id);
+    let account = account.as_deref();
+    let title = match (&model, server) {
+        (Some(model), Some(server)) => server.label(model, account),
+        (Some(model), None) => model.name.clone(),
+        (None, _) => "No agent".to_string(),
+    };
+    let gateway = match (&model, server) {
+        (Some(model), Some(server)) => {
+            GatewayMark::of(server.runs_through_gateway(account, model.agent), server.runs_pinned(account, model.agent))
+        }
+        _ => GatewayMark::Hidden,
+    };
+    let logo = model.as_ref().map(|model| logos::agent_icon(model.agent, symbol, cx));
+    let mark = |name: &'static str| Some(icons::symbol(name, symbol).into_any_element());
+    let divider = || settings_divider(surface.layer(Layer::ControlLitOnSelected, c));
+    let (effort, access) = (target.effort(cx), target.access(cx));
+    let lit = look.fill(true, c);
+    let id = id.into();
+    div()
+        .id(id)
+        .relative()
+        .w_full()
+        .min_w_0()
+        .h(px(size.height()))
+        .px(px(size.padding()))
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .rounded(px(look.radius()))
+        .bg(look.fill(false, c))
+        .hover(move |field| field.bg(lit))
+        .active(move |field| field.bg(lit))
+        .text_color(look.foreground(false, c))
+        .cursor_default()
+        .child(anchor.track())
+        .child(settings_part_sized(size, logo, Some(title), gateway, c))
+        .when_some(effort, |field, effort| {
+            field.child(divider()).child(settings_part_sized(
+                size,
+                mark(effort_symbol(&effort)),
+                Some(effort_label(&effort)),
+                GatewayMark::Hidden,
+                c,
+            ))
+        })
+        .child(divider())
+        .child(settings_part_sized(
+            size,
+            mark(access_symbol(access)),
+            Some(access_label(access).to_string()),
+            GatewayMark::Hidden,
+            c,
+        ))
+        .child(div().flex_1().min_w(px(size.gap())))
+        .child(div().flex().flex_shrink_0().mr(px(-size.chevron_outset())).child(
+            icons::trimmed_chevron(size.chevron()).text_color(look.chevron_color(false, false, c)).rotate(if open {
+                180.
+            } else {
+                0.
+            }),
+        ))
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            on_click(window, cx)
+        })
 }

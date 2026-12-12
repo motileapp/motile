@@ -70,7 +70,7 @@ struct SidebarScreen: View {
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
-                    ThreadPeek.shared.point(at: item?.bot == nil && item?.group == nil ? item?.thread : nil, row: row, in: view, store: store)
+                    ThreadPeek.shared.point(at: item?.peeked, row: row, in: view, store: store)
                 },
                 stretched: "gap",
                 stretchedLeast: ListDivider.height
@@ -121,15 +121,12 @@ struct SidebarScreen: View {
                 .accessibilityLabel("Motile")
             Spacer()
             Menu {
-                Button("New Bot") { store.openNewBot() }
+                MenuItem("Add a Project", symbol: .folderPlus) { store.addProject() }
+                    .disabled(store.servers.isEmpty)
+                MenuItem("Create a Bot", symbol: .botFace) { store.openNewBot() }
                     .disabled(store.botServers.isEmpty)
-                if !store.groupServers.isEmpty {
-                    Button("New Group Chat") { store.openNewGroup() }
-                }
-                Button("Add a Project") { store.addProject() }
-                    .disabled(store.servers.isEmpty)
-                Button("Clone from GitHub") { store.cloneFromGitHub() }
-                    .disabled(store.servers.isEmpty)
+                MenuItem("Create a Group Chat", symbol: .botGroup) { store.openNewGroup() }
+                    .disabled(store.botServers.isEmpty)
             } label: {
                 Image(.plus, size: .lg)
                     .foregroundStyle(Color.themeForeground)
@@ -307,21 +304,21 @@ struct SidebarScreen: View {
         }
     }
 
-    /// A bot is put to sleep as a thread is archived, and woken as one is brought back.
+    /// A bot rests as a thread is archived, and is woken as one is brought back.
     private func groupSwipeActions(_ group: GroupInfo) -> [SwipeAction] {
         guard !group.outOfReach else { return [] }
         if group.isAsleep {
-            return [.button(.sun, "Wake", tint: .themeMutedForeground) { store.wake(group) }]
+            return [.button(.undo2, "Wake", tint: .themeMutedForeground) { store.wake(group) }]
         }
-        return [.button(.moon, "Sleep", tint: .themeSuccess, leaves: true) { store.sleep(group, fromSidebar: true) }]
+        return [.button(.check, "Rest", tint: .themeSuccess, leaves: true) { store.sleep(group, fromSidebar: true) }]
     }
 
     private func botSwipeActions(_ bot: BotInfo) -> [SwipeAction] {
         guard !bot.deleting, !bot.outOfReach else { return [] }
         if bot.isAsleep {
-            return [.button(.sun, "Wake", tint: .themeMutedForeground) { store.wake(bot) }]
+            return [.button(.undo2, "Wake", tint: .themeMutedForeground) { store.wake(bot) }]
         }
-        return [.button(.moon, "Sleep", tint: .themeSuccess, leaves: true) { store.sleep(bot, fromSidebar: true) }]
+        return [.button(.check, "Rest", tint: .themeSuccess, leaves: true) { store.sleep(bot, fromSidebar: true) }]
     }
 
     private func sectionHeader(_ section: ThreadSection, count: Int) -> some View {
@@ -605,6 +602,13 @@ private enum SidebarItem: Identifiable {
         case .result(let result): result.chat
         default: nil
         }
+    }
+
+    /// What its card, beside the row under a pointer, is of.
+    var peeked: Peeked? {
+        if let bot { return .bot(bot.id) }
+        if let group { return .group(group.id) }
+        return thread.map { .thread($0.id) }
     }
 }
 #endif

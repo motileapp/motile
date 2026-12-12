@@ -53,7 +53,8 @@ private sealed interface MediaState {
 /** An image or a video a reply shows, in a box of its size. */
 @Composable
 fun MediaRow(row: RowModel, media: MediaContent) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { MediaBox(media, shownIn = ShownIn(row.itemID, row.id)) }
+    val (above, below) = margins(LocalTranscript.current.chat, 6.dp, 6.dp)
+    Box(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { MediaBox(media, shownIn = ShownIn(row.itemID, row.id)) }
 }
 
 /**

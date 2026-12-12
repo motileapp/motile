@@ -11,9 +11,9 @@ struct ThreadSettingsSheet: View {
     @State private var listed: Set<String> = []
     @State private var agent: Agent?
     @State private var tmpReasoning = false
-    private static let titleGap: CGFloat = 6
+    static let titleGap: CGFloat = 6
     /// The agent's logo in an account's header, and the gateway's symbol beside it.
-    private static let logoSize: IconSize = .sm
+    static let logoSize: IconSize = .sm
 
     var body: some View {
         @Bindable var store = store
@@ -78,73 +78,8 @@ struct ThreadSettingsSheet: View {
         }
     }
 
-    @ViewBuilder private var models: some View {
-        let current = store.composerModel(scope)
-        let account = store.composerAccount(scope)
-        ForEach(store.composerChoices(scope), id: \.account.id) { choices in
-            let id = choices.account.id
-            if !choices.models.isEmpty {
-                Section {
-                    ForEach(listed.contains(id) ? choices.models : []) { model in
-                        Button {
-                            store.setModel(model, account: choices.account, in: scope)
-                        } label: {
-                            HStack {
-                                Text(model.shortName)
-                                    .foregroundStyle(Color.themeForeground)
-                                Spacer()
-                                if model.id == current?.id && id == account?.id {
-                                    Image(.check, size: .md)
-                                        .foregroundStyle(Color.themeForeground)
-                                }
-                            }
-                        }
-                    }
-                } header: {
-                    Button {
-                        agent = choices.account.agent
-                        withAnimation { _ = listed.remove(id) ?? listed.insert(id).memberAfterInsert }
-                    } label: {
-                        VStack(alignment: .leading, spacing: 12) {
-                            HStack(spacing: Self.titleGap) {
-                                AgentIcon(agent: choices.account.agent, size: Self.logoSize)
-                                // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
-                                HStack(spacing: 0) {
-                                    Text(verbatim: choices.title)
-                                        .gatewayMarked(choices.account.gateway, fontSize: .lg, size: Self.logoSize)
-                                        .layoutPriority(1)
-                                    if let name = choices.name {
-                                        Text(verbatim: " · ")
-                                            .foregroundStyle(Color.themeMutedStrongerForeground)
-                                        Text(verbatim: name)
-                                            .truncationMode(.middle)
-                                    }
-                                    if let next = store.composerServer(scope)?.nextAccounts[id] {
-                                        Text(verbatim: " · ")
-                                            .foregroundStyle(Color.themeMutedStrongerForeground)
-                                        Text(verbatim: next)
-                                            .foregroundStyle(Color.themeMutedForeground)
-                                            .truncationMode(.middle)
-                                    }
-                                }
-                                .lineLimit(1)
-                                Spacer()
-                                Image(.chevronDown, size: .sm)
-                                    .rotationEffect(.degrees(listed.contains(id) ? 180 : 0))
-                            }
-                            if let windows = store.composerServer(scope)?.accountLimits[id], !windows.isEmpty {
-                                LimitPills(windows: windows)
-                                    .padding(.bottom, 8)
-                            }
-                        }
-                        .frame(minHeight: 32)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-                .listRowBackground(surface.color(.box))
-            }
-        }
+    private var models: some View {
+        ModelChoiceSections(target: store.composerPickerTarget(scope), listed: $listed, agent: $agent)
     }
 
     private var options: some View {
@@ -340,6 +275,142 @@ struct ChoiceList<Option: Hashable>: View {
         .background(Color.themeBackground.ignoresSafeArea())
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The models of each account under its agent's logo, its name and the limits it has used, an
+/// account's listed once its header is tapped: the thread settings', and a bot's.
+struct ModelChoiceSections: View {
+    @Environment(\.surface) private var surface
+    let target: ModelPickerTarget
+    /// The accounts whose models are listed. The others are only their names until they are tapped.
+    @Binding var listed: Set<String>
+    @Binding var agent: Agent?
+
+    var body: some View {
+        let current = target.model
+        let account = target.account
+        ForEach(target.choices, id: \.account.id) { choices in
+            let id = choices.account.id
+            if !choices.models.isEmpty {
+                Section {
+                    ForEach(listed.contains(id) ? choices.models : []) { model in
+                        Button {
+                            target.setModel(model, choices.account)
+                        } label: {
+                            HStack {
+                                Text(model.shortName)
+                                    .foregroundStyle(Color.themeForeground)
+                                Spacer()
+                                if model.id == current?.id && id == account?.id {
+                                    Image(.check, size: .md)
+                                        .foregroundStyle(Color.themeForeground)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Button {
+                        agent = choices.account.agent
+                        withAnimation { _ = listed.remove(id) ?? listed.insert(id).memberAfterInsert }
+                    } label: {
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: ThreadSettingsSheet.titleGap) {
+                                AgentIcon(agent: choices.account.agent, size: ThreadSettingsSheet.logoSize)
+                                // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
+                                HStack(spacing: 0) {
+                                    Text(verbatim: choices.title)
+                                        .gatewayMarked(choices.account.gateway, fontSize: .lg, size: ThreadSettingsSheet.logoSize)
+                                        .layoutPriority(1)
+                                    if let name = choices.name {
+                                        Text(verbatim: " · ")
+                                            .foregroundStyle(Color.themeMutedStrongerForeground)
+                                        Text(verbatim: name)
+                                            .truncationMode(.middle)
+                                    }
+                                    if let next = target.server?.nextAccounts[id] {
+                                        Text(verbatim: " · ")
+                                            .foregroundStyle(Color.themeMutedStrongerForeground)
+                                        Text(verbatim: next)
+                                            .foregroundStyle(Color.themeMutedForeground)
+                                            .truncationMode(.middle)
+                                    }
+                                }
+                                .lineLimit(1)
+                                Spacer()
+                                Image(.chevronDown, size: .sm)
+                                    .rotationEffect(.degrees(listed.contains(id) ? 180 : 0))
+                            }
+                            if let windows = target.server?.accountLimits[id], !windows.isEmpty {
+                                LimitPills(windows: windows)
+                                    .padding(.bottom, 8)
+                            }
+                        }
+                        .frame(minHeight: 32)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .listRowBackground(surface.color(.box))
+            }
+        }
+    }
+}
+
+/// A model's rows in a form: the model under its agent's logo, which opens the models as the
+/// thread settings list them, its reasoning and its access. A bot's settings, and the New Bot sheet.
+struct ModelSettingsRows: View {
+    let target: ModelPickerTarget
+    @State private var listed: Set<String> = []
+    @State private var agent: Agent?
+
+    var body: some View {
+        NavigationLink {
+            list
+        } label: {
+            LabeledContent("Model") {
+                HStack(spacing: 6) {
+                    if let model = target.model {
+                        AgentIcon(agent: model.agent, size: .md)
+                    }
+                    Text(target.modelLabel)
+                        .lineLimit(1)
+                }
+            }
+        }
+        if let model = target.model, !model.efforts.isEmpty {
+            let effort = target.effort ?? ""
+            NavigationLink {
+                ChoiceList(
+                    title: "Reasoning", options: model.effortChoices, chosen: effort, label: ComposerView.effortLabel,
+                    symbol: ComposerView.effortSymbol
+                ) { target.setEffort($0) }
+                .glassBackButton()
+            } label: {
+                LabeledContent("Reasoning") { SymbolValue(ComposerView.effortLabel(effort), symbol: ComposerView.effortSymbol(effort)) }
+            }
+        }
+        NavigationLink {
+            ChoiceList(title: "Access", options: Access.allCases, chosen: target.access, label: \.label, symbol: \.symbol) { target.setAccess($0) }
+                .glassBackButton()
+        } label: {
+            LabeledContent("Access") { SymbolValue(target.access.label, symbol: target.access.symbol) }
+        }
+    }
+
+    private var list: some View {
+        List {
+            ModelChoiceSections(target: target, listed: $listed, agent: $agent)
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color.themeBackground.ignoresSafeArea())
+        .navigationTitle("Model")
+        .navigationBarTitleDisplayMode(.inline)
+        .glassBackButton()
+        .onAppear {
+            if listed.isEmpty, let account = target.account?.id { listed = [account] }
+        }
     }
 }
 #endif

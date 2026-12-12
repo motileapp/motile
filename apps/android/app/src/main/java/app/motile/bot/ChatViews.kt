@@ -131,7 +131,7 @@ fun ClosedGroupBar(group: GroupInfo, modifier: Modifier = Modifier) {
     CompositionLocalProvider(LocalSurface provides Surface.Background) {
         Column(
             modifier
-                .widthIn(max = Theme.chatComposerWidth)
+                .widthIn(max = Theme.composerWidth)
                 .fillMaxWidth()
                 .composerSurface(RoundedCornerShape(ComposerView.radius), ShadowSize.Md),
         ) {

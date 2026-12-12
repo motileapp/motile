@@ -6,7 +6,7 @@
 pub mod attachments;
 pub mod children;
 pub mod dictation;
-mod picker;
+pub mod picker;
 mod questions;
 mod skills;
 mod strips;
@@ -26,7 +26,7 @@ use motile_core::api::Section;
 use motile_core::link::State;
 use motile_protocol::wire::{Access, Interruption};
 
-use self::picker::ComposerPicker;
+use self::picker::{ComposerTarget, ModelPicker, Opens};
 use self::strips::{
     BranchPicker, StripRoom, agents_strip, context_strip, interruption_strip, monitoring_strip, waiting_strip,
 };
@@ -137,7 +137,7 @@ pub struct Composer {
     branch_picker: Option<Entity<BranchPicker>>,
     /// The settings button's background, which the picker opens over.
     settings_anchor: Anchor,
-    picker: Option<Entity<ComposerPicker>>,
+    picker: Option<Entity<ModelPicker>>,
     placeholder_shown: String,
     /// Redraws the strips' times: every second while the agent monitors, every 30 seconds while
     /// an interruption says when the thread goes on.
@@ -157,8 +157,6 @@ pub struct Composer {
     skills_key: Option<((String, String), String)>,
     /// How wide the composer is, as the thread lays it out.
     pub width: f32,
-    /// Where it was last drawn, which the pane its dropdowns stay in reaches past by its padding.
-    drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
     skills: skills::SkillTyping,
     /// The microphone, which what dictation needs opens over, and that popover's keys.
     mic_bounds: TriggerBounds,
@@ -225,7 +223,6 @@ impl Composer {
             project_git: None,
             skills_key: None,
             width: theme::CONTENT_WIDTH,
-            drawn: Rc::default(),
             skills: skills::SkillTyping::after(picked),
             mic_bounds: cx.new(|_| None),
             box_top: Rc::default(),
@@ -359,7 +356,8 @@ impl Composer {
         }
         if wants_settings && self.picker.is_none() {
             let (store, button, scope) = (self.store.clone(), self.settings_anchor.clone(), self.scope.clone());
-            self.picker = Some(cx.new(|cx| ComposerPicker::new(store, button, scope, window, cx)));
+            let target = std::rc::Rc::new(ComposerTarget { store: store.clone(), scope });
+            self.picker = Some(cx.new(|cx| ModelPicker::new(store, button, target, Opens::Above, window, cx)));
         } else if !wants_settings {
             self.picker = None;
         }
@@ -686,10 +684,13 @@ impl Composer {
             )
             .when(dictating, |row| row.child(dictation::strip(&self.store, cx).flex_1().min_w_0()))
             .when(!dictating, |row| {
-                // A group chat's members answer each with its own model.
-                let in_group = self.scope == ComposerScope::Main && self.store.read(cx).selected_group().is_some();
+                // A bot runs the model its settings give it, and a group chat's members each their own.
+                let in_chat = self.scope == ComposerScope::Main && {
+                    let store = self.store.read(cx);
+                    store.selected_bot().is_some() || store.selected_group().is_some()
+                };
                 row.child(self.typing_area("controls-room", cx).flex_1().min_w(px(SPACER)).self_stretch()).when(
-                    !in_group,
+                    !in_chat,
                     |row| {
                         row.child(
                             div()
@@ -758,8 +759,7 @@ impl Composer {
         let group = SharedString::from("composer-settings");
         let symbol = ControlSize::Regular.symbol();
         let logo = model.as_ref().map(|model| logos::agent_icon(model.agent, symbol, cx));
-        let divider =
-            || div().flex_shrink_0().pl(px(ROOM_AFTER_WORDS)).pr(px(ROOM_BEFORE_SYMBOL)).child(composer_divider(c));
+        let divider = || settings_divider(c.border_composer_stronger);
         let store = self.store.clone();
         div()
             .id(id)
@@ -1163,12 +1163,21 @@ pub fn send_button(help: impl Into<SharedString>, variant: Variant, signals: boo
 /// The line between the parts of the composer's rows. It takes no room and no clicks, so the
 /// controls on either side of it reach its middle.
 pub fn composer_divider(c: &theme::Colors) -> Div {
+    divider_line(c.border_composer_stronger)
+}
+
+fn divider_line(color: Hsla) -> Div {
     div()
         .relative()
         .w(px(0.))
         .h(px(14.))
         .flex_shrink_0()
-        .child(div().absolute().top_0().bottom_0().left(px(-0.5)).w(px(1.)).bg(c.border_composer_stronger))
+        .child(div().absolute().top_0().bottom_0().left(px(-0.5)).w(px(1.)).bg(color))
+}
+
+/// The line between two parts of the settings button, in `color`.
+fn settings_divider(color: Hsla) -> Div {
+    div().flex_shrink_0().pl(px(ROOM_AFTER_WORDS)).pr(px(ROOM_BEFORE_SYMBOL)).child(divider_line(color))
 }
 
 /// Why the open thread's agent stopped before it finished, when its strip shows: the thread is
@@ -1197,7 +1206,17 @@ fn toggle_picker(store: &Entity<Store>, scope: &ComposerScope, cx: &mut App) {
 /// A part of the settings button: its symbol or picture, and its words when it has room for
 /// them, the symbol standing closer to the edge than words do, with words or without.
 fn settings_part(mark: Option<AnyElement>, title: Option<String>, gateway_mark: GatewayMark, c: &theme::Colors) -> Div {
-    let size = ControlSize::Regular;
+    settings_part_sized(ControlSize::Regular, mark, title, gateway_mark, c)
+}
+
+/// The same in a button of `size`.
+fn settings_part_sized(
+    size: ControlSize,
+    mark: Option<AnyElement>,
+    title: Option<String>,
+    gateway_mark: GatewayMark,
+    c: &theme::Colors,
+) -> Div {
     let square = |mark: AnyElement| {
         div().size(px(size.symbol().side())).flex_shrink_0().flex().items_center().justify_center().child(mark)
     };
@@ -1341,13 +1360,6 @@ pub fn choose_files(store: Entity<Store>, scope: ComposerScope, cx: &mut App) {
     .detach();
 }
 
-impl Composer {
-    /// The pane it lies in, as far as its dropdowns go.
-    fn pane(&self) -> Option<Bounds<Pixels>> {
-        self.drawn.get().map(|bounds| bounds.dilate(px(theme::COMPOSER_PADDING)))
-    }
-}
-
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
@@ -1414,12 +1426,12 @@ impl Render for Composer {
         // Under the skill menu, whose corners are the rounded ones, the strip is square.
         let top_radius = if skill_menu_open { 0. } else { strips::STRIP_RADIUS };
         let top_strip = top_strip.map(|strip| strip.rounded_t(px(top_radius)));
-        let widest = if main && store.chat_open() { theme::CHAT_COMPOSER_WIDTH } else { theme::COMPOSER_WIDTH };
-        let bot = store.selected_bot().filter(|_| main).cloned();
+        let widest = theme::COMPOSER_WIDTH;
         let closed_group = store.selected_group().filter(|group| main && group.group.members.len() < 2).cloned();
-        let bottom_strip = match bot {
-            Some(bot) => Some(strips::bot_strip(&self.store, &bot, self.pane(), cx).into_any_element()),
-            None => project.map(|project| {
+        // A bot's or a group's chat has no strip: where it runs is its settings'.
+        let bottom_strip = match store.chat_open() && main {
+            true => None,
+            false => project.map(|project| {
                 let picker = self.branch_picker.clone();
                 context_strip(
                     &self.store,
@@ -1460,14 +1472,12 @@ impl Render for Composer {
             self.strips.set((if shown_top { above } else { 0. }, if shown_bottom { below } else { 0. }));
         }
         let shadow = c.shadow(theme::ShadowSize::Lg, theme::Opacity::Shadow);
-        let drawn = self.drawn.clone();
         div()
             .w_full()
             .max_w(px(widest))
             .relative()
             .flex()
             .flex_col()
-            .child(canvas(move |bounds, _, _| drawn.set(Some(bounds)), |_, _, _, _| {}).absolute().size_full())
             // The wide shadow the box and its strips cast together, from their outlines behind them all.
             // The outlines keep the transcript under them from taking the pointer.
             .child(

@@ -155,9 +155,13 @@ struct NewRoutineForm: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New Routine")
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
-            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
-            .bottomButton("Create Routine", pending: creating, disabled: !complete) { submit() }
+            .toolbar {
+                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
+                ToolbarItem(placement: .confirmationAction) {
+                    SheetConfirmButton(help: "Create Routine", pending: creating) { submit() }
+                        .disabled(!complete)
+                }
+            }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

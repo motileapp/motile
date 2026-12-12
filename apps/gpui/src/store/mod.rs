@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use self::alerts::AlertToast;
-pub use self::composer::ComposerScope;
+pub use self::composer::{ComposerScope, ModelChoices, model_choices};
 pub use self::git::{CloneAs, PendingGit, Toast, stage_label};
 pub use self::projects::RepoListing;
 pub use self::pull_requests::PullRequests;

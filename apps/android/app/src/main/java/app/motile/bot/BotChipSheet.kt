@@ -36,15 +36,15 @@ class BotFacts(bot: BotInfo, store: AppStore, palette: Palette) {
         nextRoutine(bot)?.let { Row("Next", it) },
     )
 
-    private companion object {
-        fun state(bot: BotInfo): String = when {
-            bot.isAsleep -> "Asleep"
+    companion object {
+        private fun state(bot: BotInfo): String = when {
+            bot.isAsleep -> "Resting"
             bot.needsYou -> "Needs you"
             !bot.running -> "Idle"
             else -> bot.working?.let { "Running $it" } ?: "Working"
         }
 
-        fun tone(bot: BotInfo, palette: Palette): Color? = when {
+        private fun tone(bot: BotInfo, palette: Palette): Color? = when {
             bot.needsYou -> palette.warning
             bot.running -> palette.process
             else -> null

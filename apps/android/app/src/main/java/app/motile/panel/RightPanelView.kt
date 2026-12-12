@@ -138,7 +138,12 @@ fun PanelTabContent(active: PanelTab?) {
 
 @Composable
 fun PanelLine(modifier: Modifier = Modifier) {
-    Box(modifier.fillMaxWidth().height(1.dp).background(LocalPalette.current.border))
+    Box(modifier.fillMaxWidth().height(PanelLine.thickness).background(LocalPalette.current.border))
+}
+
+object PanelLine {
+    /** How thick the line is, which a chat's open tab has its underline lie on. */
+    val thickness = 1.dp
 }
 
 /** How far what a tab shows when it has nothing to show keeps from the panel's edges. */

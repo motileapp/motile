@@ -1,59 +1,153 @@
-//! A bot's settings: its face, name and description, its instructions, how its agent runs, and
-//! whether it alerts. The Mac app's `BotSettingsView`.
+//! A bot's settings, a page in place of its chat: its face, name and description, its
+//! instructions, how its agent runs, and whether it alerts. The Mac app's `BotSettingsView`.
+
+use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::bots::BotView;
 use motile_core::bots::face::drawing;
-use motile_protocol::wire::{Access, Bot, BotChange, BotColor, BotFace, BotFile, BotShape};
+use motile_protocol::wire::{
+    Access, Agent, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, ModelInfo,
+};
 
-use super::{FIELD_GAP, form_field, switch_row};
-use crate::composer::effort_label;
-use crate::models::{ACCESSES, AGENTS, ModelInfoExt, access_detail, access_label, agent_name};
+use super::PageFrame;
+use crate::composer::picker::{self, ModelPicker, Opens, PickerTarget};
+use crate::models::{Server, access_detail};
 use crate::panel::state::Loaded;
-use crate::store::Store;
-use crate::theme::{TextSize, colors};
+use crate::settings::layout::{self, Cut};
+use crate::store::{ModelChoices, Store, model_choices};
+use crate::theme::{ControlSize, Surface, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
-use crate::ui::{ActionButton, InputField, Select, Spinner, TextArea, sharing, text_area_state};
+use crate::ui::menu::Anchor;
+use crate::ui::{ActionButton, InputField, Spinner, Switch, TextArea, divider_on, text_area_state};
 
-pub const WIDTH: f32 = 560.;
-const FACE: f32 = 64.;
-const EFFORT_WIDTH: f32 = 140.;
+const FACE: f32 = 80.;
+/// How wide a row's field is, beside what the row is about.
+pub const FIELD_WIDTH: f32 = 300.;
 
-/// A model the bot can run, under one of its server's accounts.
-#[derive(Clone)]
-struct Choice {
-    id: String,
-    model: String,
-    account: String,
-    label: String,
-    efforts: Vec<String>,
-    default_effort: Option<String>,
-}
-
-impl Choice {
-    /// The effort it runs at: `effort` when it offers it, else its default.
-    fn effort(&self, effort: &str) -> String {
-        if self.efforts.is_empty() || self.efforts.iter().any(|offered| offered == effort) {
-            return effort.to_string();
-        }
-        self.default_effort.clone().or_else(|| self.efforts.first().cloned()).unwrap_or_default()
-    }
-}
-
-/// What the settings change, kept until they are saved.
+/// What the settings change of the bot's face and alerts, kept until they are saved.
 #[derive(Clone, PartialEq)]
 struct Draft {
     shape: BotShape,
     color: BotColor,
-    choice: Option<String>,
-    effort: String,
-    access: Access,
     muted: bool,
 }
 
-pub struct BotSettingsSheet {
+/// The model the settings give the bot, under an account of its agent, with its effort and
+/// access, kept until they are saved.
+#[derive(Clone, PartialEq)]
+struct ModelDraft {
+    agent: Agent,
+    account: String,
+    model: Option<String>,
+    effort: String,
+    access: Access,
+}
+
+/// The model draft, and whether its picker is open.
+struct ModelField {
+    draft: ModelDraft,
+    open: bool,
+}
+
+/// The settings' model draft, as the model picker reads and changes it.
+struct BotTarget {
+    store: Entity<Store>,
+    server_id: String,
+    field: Entity<ModelField>,
+}
+
+impl BotTarget {
+    fn draft<'a>(&self, cx: &'a App) -> &'a ModelDraft {
+        &self.field.read(cx).draft
+    }
+
+    /// The models the bot can run: every agent's, where its server moves bots between agents.
+    fn models(&self, cx: &App) -> Vec<ModelInfo> {
+        let Some(server) = self.server(cx) else { return Vec::new() };
+        let agent = self.draft(cx).agent;
+        let switches = server.switches_accounts();
+        server.models.iter().filter(|model| switches || model.agent == agent).cloned().collect()
+    }
+
+    fn change(&self, cx: &mut App, change: impl FnOnce(&mut ModelDraft)) {
+        self.field.update(cx, |field, cx| {
+            change(&mut field.draft);
+            cx.notify();
+        });
+    }
+}
+
+impl PickerTarget for BotTarget {
+    fn server<'a>(&self, cx: &'a App) -> Option<&'a Server> {
+        self.store.read(cx).server(Some(&self.server_id))
+    }
+
+    fn choices(&self, cx: &App) -> Vec<ModelChoices> {
+        let Some(server) = self.server(cx) else { return Vec::new() };
+        model_choices(server, &self.models(cx))
+    }
+
+    fn model(&self, cx: &App) -> Option<ModelInfo> {
+        let draft = self.draft(cx);
+        let offered: Vec<ModelInfo> = self.models(cx).into_iter().filter(|model| model.agent == draft.agent).collect();
+        Server::model(draft.model.as_deref(), Some(&draft.account), &offered).cloned()
+    }
+
+    fn account(&self, cx: &App) -> Option<AgentAccount> {
+        let model = self.model(cx)?;
+        self.server(cx)?.account(Some(&self.draft(cx).account), model.agent).cloned()
+    }
+
+    fn effort(&self, cx: &App) -> Option<String> {
+        let model = self.model(cx)?;
+        if model.efforts.is_empty() {
+            return None;
+        }
+        let effort = &self.draft(cx).effort;
+        if model.efforts.contains(effort) {
+            return Some(effort.clone());
+        }
+        Some(model.default_effort.clone().unwrap_or_default())
+    }
+
+    fn access(&self, cx: &App) -> Access {
+        self.draft(cx).access
+    }
+
+    /// Keeps the effort where the model offers it, else takes the model's default.
+    fn set_model(&self, model: &ModelInfo, account: &AgentAccount, cx: &mut App) {
+        let (model, account) = (model.clone(), account.id.clone());
+        self.change(cx, move |draft| {
+            if !model.efforts.is_empty() && !model.efforts.contains(&draft.effort) {
+                draft.effort = model.default_effort.clone().unwrap_or_default();
+            }
+            draft.agent = model.agent;
+            draft.account = account;
+            draft.model = Some(model.id);
+        });
+    }
+
+    fn set_effort(&self, effort: &str, cx: &mut App) {
+        let effort = effort.to_string();
+        self.change(cx, move |draft| draft.effort = effort);
+    }
+
+    fn set_access(&self, access: Access, cx: &mut App) {
+        self.change(cx, move |draft| draft.access = access);
+    }
+
+    fn close(&self, cx: &mut App) {
+        self.field.update(cx, |field, cx| {
+            field.open = false;
+            cx.notify();
+        });
+    }
+}
+
+pub struct BotSettingsRoute {
     store: Entity<Store>,
     pub bot_id: String,
     bot: Bot,
@@ -61,60 +155,40 @@ pub struct BotSettingsSheet {
     description: Entity<InputState>,
     instructions: Loaded<String>,
     edited: Option<Entity<TextareaState>>,
-    choices: Vec<Choice>,
     draft: Draft,
     opened: Draft,
+    model: Entity<ModelField>,
+    opened_model: ModelDraft,
+    /// The model picker, while it is open.
+    picker: Option<Entity<ModelPicker>>,
+    model_anchor: Anchor,
+    server_id: String,
     saving: bool,
+    pub frame: PageFrame,
+    focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
-/// The models the bot can run on its server, each with its account.
-fn choices(store: &Store, bot: &Bot, server_id: &str) -> Vec<Choice> {
-    let Some(server) = store.server(Some(server_id)) else { return Vec::new() };
-    let agents: Vec<_> = if server.switches_accounts() { AGENTS.to_vec() } else { vec![bot.agent] };
-    agents
-        .into_iter()
-        .flat_map(|agent| server.accounts(agent).into_iter().map(move |account| (agent, account)))
-        .flat_map(|(agent, account)| {
-            server.models.iter().filter(|model| model.runs_under(account)).map(move |model| Choice {
-                id: format!("{}/{}", account.id, model.id),
-                model: model.id.clone(),
-                account: account.id.clone(),
-                label: format!("{} · {}", agent_name(agent), server.label(model, Some(&account.id))),
-                efforts: model.effort_choices(),
-                default_effort: model.default_effort.clone(),
-            })
-        })
-        .collect()
-}
-
-impl BotSettingsSheet {
+impl BotSettingsRoute {
     pub fn new(store: Entity<Store>, view: &BotView, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let bot = view.bot.clone();
         let bot_id = bot.id.clone();
-        let choices = choices(store.read(cx), &bot, &view.server_id);
-        let picked = choices
-            .iter()
-            .find(|choice| choice.account == bot.agent_account && Some(&choice.model) == bot.model.as_ref())
-            .or_else(|| choices.iter().find(|choice| choice.account == bot.agent_account))
-            .or_else(|| choices.first());
-        let effort = bot.effort.clone().unwrap_or_default();
-        let draft = Draft {
-            shape: bot.face.shape,
-            color: bot.face.color,
-            choice: picked.map(|choice| choice.id.clone()),
-            effort: picked.map_or(effort.clone(), |choice| choice.effort(&effort)),
+        let draft = Draft { shape: bot.face.shape, color: bot.face.color, muted: bot.muted };
+        let model_draft = ModelDraft {
+            agent: bot.agent,
+            account: bot.agent_account.clone(),
+            model: bot.model.clone(),
+            effort: bot.effort.clone().unwrap_or_default(),
             access: bot.access,
-            muted: bot.muted,
         };
+        let model = cx.new(|_| ModelField { draft: model_draft.clone(), open: false });
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Name").default_value(bot.name.clone()));
         let description = cx
             .new(|cx| InputState::new(window, cx).placeholder("What it is for").default_value(bot.description.clone()));
-        name.update(cx, |name, cx| {
-            name.focus(window, cx);
-            name.select_all(window, cx);
-        });
-        let subscriptions = [&name, &description]
+        // The page has the keys, for ⌘S, until a field is clicked.
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        let mut subscriptions: Vec<Subscription> = [&name, &description]
             .into_iter()
             .map(|input| {
                 cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| match event {
@@ -124,11 +198,12 @@ impl BotSettingsSheet {
                 })
             })
             .collect();
-        let sheet = cx.weak_entity();
+        subscriptions.push(cx.observe_in(&model, window, |this, _, window, cx| this.follow_model(window, cx)));
+        let page = cx.weak_entity();
         store.update(cx, |store, _| {
             store.read_bot_file(&bot_id, BotFile::Instructions, move |_, read, cx| {
-                let _ = sheet.update(cx, |sheet, cx| {
-                    sheet.instructions = match read {
+                let _ = page.update(cx, |page, cx| {
+                    page.instructions = match read {
                         Ok(text) => Loaded::Ready(text),
                         Err(message) => Loaded::Failed(message),
                     };
@@ -144,16 +219,34 @@ impl BotSettingsSheet {
             description,
             instructions: Loaded::Loading,
             edited: None,
-            choices,
             opened: draft.clone(),
             draft,
+            model,
+            opened_model: model_draft,
+            picker: None,
+            model_anchor: Anchor::default(),
+            server_id: view.server_id.clone(),
             saving: false,
+            frame: PageFrame::new(),
+            focus,
             _subscriptions: subscriptions,
         }
     }
 
-    fn picked(&self) -> Option<&Choice> {
-        self.choices.iter().find(|choice| Some(&choice.id) == self.draft.choice.as_ref())
+    fn target(&self) -> BotTarget {
+        BotTarget { store: self.store.clone(), server_id: self.server_id.clone(), field: self.model.clone() }
+    }
+
+    /// Opens the model picker while the field asks for it.
+    fn follow_model(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.model.read(cx).open;
+        if open && self.picker.is_none() {
+            let (store, anchor, target) = (self.store.clone(), self.model_anchor.clone(), Rc::new(self.target()));
+            self.picker = Some(cx.new(|cx| ModelPicker::new(store, anchor, target, Opens::Dropdown, window, cx)));
+        } else if !open {
+            self.picker = None;
+        }
+        cx.notify();
     }
 
     /// What `update_bot` is sent: only what changed since the settings opened.
@@ -171,20 +264,19 @@ impl BotSettingsSheet {
         if (draft.shape, draft.color) != (opened.shape, opened.color) {
             change.face = Some(BotFace { shape: draft.shape, color: draft.color });
         }
-        if draft.choice != opened.choice
-            && let Some(picked) = self.picked()
-        {
-            change.model = Some(picked.model.clone());
-            change.agent_account = Some(picked.account.clone());
+        if draft.muted != opened.muted {
+            change.muted = Some(draft.muted);
+        }
+        let (draft, opened) = (&self.model.read(cx).draft, &self.opened_model);
+        if (&draft.model, &draft.account) != (&opened.model, &opened.account) {
+            change.model = draft.model.clone();
+            change.agent_account = Some(draft.account.clone());
         }
         if draft.effort != opened.effort {
             change.effort = Some(draft.effort.clone());
         }
         if draft.access != opened.access {
             change.access = Some(draft.access);
-        }
-        if draft.muted != opened.muted {
-            change.muted = Some(draft.muted);
         }
         change
     }
@@ -200,13 +292,14 @@ impl BotSettingsSheet {
         self.change(cx) != BotChange::default() || self.edited_instructions(cx).is_some()
     }
 
+    /// Saves what changed and leaves the page, once the instructions are written when they changed.
     fn save(&mut self, cx: &mut Context<Self>) {
-        if self.saving || self.name.read(cx).value().trim().is_empty() {
+        if self.saving || self.name.read(cx).value().trim().is_empty() || !self.changed(cx) {
             return;
         }
         let change = self.change(cx);
         let instructions = self.edited_instructions(cx);
-        let (bot_id, sheet) = (self.bot_id.clone(), cx.weak_entity());
+        let (bot_id, page) = (self.bot_id.clone(), cx.weak_entity());
         self.saving = instructions.is_some();
         self.store.update(cx, |store, cx| {
             if change != BotChange::default() {
@@ -217,8 +310,8 @@ impl BotSettingsSheet {
                 return cx.notify();
             };
             store.write_bot_file(&bot_id, BotFile::Instructions, text, move |store, written, cx| {
-                let _ = sheet.update(cx, |sheet, cx| {
-                    sheet.saving = false;
+                let _ = page.update(cx, |page, cx| {
+                    page.saving = false;
                     cx.notify();
                 });
                 if written {
@@ -227,13 +320,6 @@ impl BotSettingsSheet {
             });
         });
         cx.notify();
-    }
-
-    fn close(&self, cx: &mut App) {
-        self.store.update(cx, |store, cx| {
-            store.bots.editing = None;
-            cx.notify();
-        });
     }
 
     fn instructions_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -255,7 +341,7 @@ impl BotSettingsSheet {
                 let text = text.clone();
                 let placeholder = format!("Who {} is and how it works", self.bot.name);
                 if self.edited.is_none() {
-                    let state = text_area_state(placeholder, 4, 10, window, cx);
+                    let state = text_area_state(placeholder, 8, 24, window, cx);
                     state.update(cx, |state, cx| state.set_value(text, window, cx));
                     let changes = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
                         if matches!(event, InputEvent::Change) {
@@ -266,7 +352,7 @@ impl BotSettingsSheet {
                     self.edited = Some(state);
                 }
                 let Some(edited) = &self.edited else { return div().into_any_element() };
-                TextArea::new(edited).monospaced(true).into_any_element()
+                TextArea::new(edited).size(ControlSize::Large).monospaced(true).into_any_element()
             }
         }
     }
@@ -275,21 +361,18 @@ impl BotSettingsSheet {
         cx: &Context<Self>,
         update: impl Fn(&mut Draft, T) + 'static,
     ) -> impl Fn(T, &mut Window, &mut App) + 'static {
-        let sheet = cx.weak_entity();
+        let page = cx.weak_entity();
         move |value, _, cx| {
-            let _ = sheet.update(cx, |sheet, cx| {
-                update(&mut sheet.draft, value);
+            let _ = page.update(cx, |page, cx| {
+                update(&mut page.draft, value);
                 cx.notify();
             });
         }
     }
-}
 
-impl Render for BotSettingsSheet {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let instructions = self.instructions_field(window, cx);
-        let draft = self.draft.clone();
-        let tint = face_color(draft.color.token(), cx);
+    /// The face large in the middle, with its pickers under it.
+    fn face(&self, cx: &Context<Self>) -> AnyElement {
+        let draft = &self.draft;
         let picker = super::face_picker(
             "bot-settings",
             draft.shape,
@@ -298,128 +381,126 @@ impl Render for BotSettingsSheet {
             Self::pick(cx, |draft, color| draft.color = color),
             cx,
         );
-        let choices = self.choices.clone();
-        let picked = self.picked().cloned();
-        let model = Select::new(
-            "bot-model",
-            choices.iter().map(|choice| SharedString::from(choice.label.clone())).collect(),
-            choices.iter().position(|choice| Some(&choice.id) == draft.choice.as_ref()),
-        )
-        .on_select(Self::pick(cx, move |draft, index: usize| {
-            let Some(choice) = choices.get(index) else { return };
-            draft.choice = Some(choice.id.clone());
-            draft.effort = choice.effort(&draft.effort);
-        }));
-        let efforts = picked.map(|choice| choice.efforts).unwrap_or_default();
-        let reasoning = (!efforts.is_empty()).then(|| {
-            let selected = efforts.iter().position(|effort| *effort == draft.effort);
-            let labels = efforts.iter().map(|effort| SharedString::from(effort_label(effort))).collect();
-            let select =
-                Select::new("bot-effort", labels, selected).on_select(Self::pick(cx, move |draft, index: usize| {
-                    let Some(effort) = efforts.get(index) else { return };
-                    draft.effort = effort.clone();
-                }));
-            div().w(px(EFFORT_WIDTH)).flex_none().child(form_field("Reasoning", None, select, cx))
-        });
-        let access = Select::new(
-            "bot-access",
-            ACCESSES.iter().map(|access| SharedString::from(access_label(*access))).collect(),
-            ACCESSES.iter().position(|access| *access == draft.access),
-        )
-        .on_select(Self::pick(cx, |draft, index: usize| {
-            let Some(access) = ACCESSES.get(index) else { return };
-            draft.access = *access;
-        }));
-        let mute = switch_row(
-            "bot-muted",
-            "Mute",
-            "No alerts or notifications from it. It still works and shows what it says.",
-            draft.muted,
-            Self::pick(cx, |draft, muted| draft.muted = muted),
-            cx,
-        );
-        let fields = div()
-            .id("bot-settings-fields")
-            .max_h(px(640.))
-            .overflow_y_scroll()
-            .pb(px(4.))
+        div()
+            .py(px(8.))
             .flex()
             .flex_col()
-            .gap(px(FIELD_GAP))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(bot_face(&drawing(draft.shape), tint, FACE))
-                    .child(picker),
-            )
-            .child(form_field("Name", None, InputField::new(&self.name), cx))
-            .child(form_field(
-                "Description",
-                Some("What it is for, in a line. It shows under its name.".into()),
-                InputField::new(&self.description),
-                cx,
-            ))
-            .child(form_field(
-                "Instructions",
-                Some("AGENTS.md in its home folder, which it reads before every turn.".into()),
-                instructions,
-                cx,
-            ))
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap(px(12.))
-                    .child(div().flex_1().min_w_0().child(form_field("Model", None, model, cx)))
-                    .children(reasoning),
-            )
-            .child(form_field("Access", Some(access_detail(draft.access).into()), access, cx))
-            .child(mute);
-        let (store, bot_id) = (self.store.clone(), self.bot_id.clone());
-        let (cancel, save) = (cx.weak_entity(), cx.weak_entity());
-        let blank = self.name.read(cx).value().trim().is_empty();
-        let buttons = div()
-            .pt(px(20.))
-            .flex()
             .items_center()
-            .child(ActionButton::new("bot-delete", "Delete Bot").danger().on_click(move |_, _, cx| {
-                store.update(cx, |store, cx| {
-                    store.bots.editing = None;
-                    store.bots.deleting = Some(bot_id.clone());
+            .gap(px(20.))
+            .child(bot_face(&drawing(draft.shape), face_color(draft.color.token(), cx), FACE))
+            .child(picker)
+            .into_any_element()
+    }
+
+    fn profile(&self, cx: &Context<Self>) -> AnyElement {
+        let field = |input: &Entity<InputState>| {
+            div()
+                .w(px(FIELD_WIDTH))
+                .child(InputField::new(input).size(ControlSize::Large).surface(Surface::Card))
+                .into_any_element()
+        };
+        let rows = vec![
+            layout::row(vec![layout::label("Name", None, None, Cut::Wraps, cx)], vec![field(&self.name)])
+                .into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            layout::row(
+                vec![layout::label(
+                    "Description",
+                    Some("What it is for, in a line. It shows under its name.".into()),
+                    None,
+                    Cut::Wraps,
+                    cx,
+                )],
+                vec![field(&self.description)],
+            )
+            .into_any_element(),
+        ];
+        layout::group("bot.profile", "Profile", None, true, rows, cx)
+    }
+
+    fn agent(&self, cx: &Context<Self>) -> AnyElement {
+        let field = self.model.clone();
+        let model = picker::field_on(
+            "bot-model",
+            &self.target(),
+            ControlSize::Large,
+            Surface::Card,
+            self.picker.is_some(),
+            &self.model_anchor,
+            move |_, cx| {
+                field.update(cx, |field, cx| {
+                    field.open = !field.open;
                     cx.notify();
                 })
+            },
+            cx,
+        )
+        // As wide as what it shows.
+        .w_auto();
+        let access = self.model.read(cx).draft.access;
+        let label = layout::label("Model", Some(access_detail(access).into()), None, Cut::Wraps, cx);
+        let rows = vec![layout::row(vec![label], vec![model.into_any_element()]).into_any_element()];
+        layout::group("bot.agent", "Agent", None, true, rows, cx)
+    }
+
+    fn notifications(&self, cx: &Context<Self>) -> AnyElement {
+        let caption = "No alerts or notifications from it. It still works and shows what it says.";
+        let switch =
+            Switch::new("bot-muted", self.draft.muted).on_change(Self::pick(cx, |draft, muted| draft.muted = muted));
+        let rows = vec![
+            layout::switch_row(vec![layout::label("Mute", Some(caption.into()), None, Cut::Wraps, cx)], switch)
+                .into_any_element(),
+        ];
+        layout::group("bot.notifications", "Notifications", None, true, rows, cx)
+    }
+
+    /// Deleting the bot, which leaves the page for the question whether to.
+    fn delete(&self, cx: &Context<Self>) -> AnyElement {
+        let (store, bot_id) = (self.store.clone(), self.bot_id.clone());
+        let button = ActionButton::new("bot-delete", "Delete Bot").danger().large().on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.bots.editing = None;
+                store.bots.deleting = Some(bot_id.clone());
+                cx.notify();
+            })
+        });
+        let caption = "Its chat, its memory and its home folder are deleted. This can’t be undone.";
+        let label = layout::label(format!("Delete {}", self.bot.name), Some(caption.into()), None, Cut::Wraps, cx);
+        let rows = vec![layout::row(vec![label], vec![button.into_any_element()]).into_any_element()];
+        layout::group("bot.delete", "Delete", None, true, rows, cx)
+    }
+}
+
+impl Render for BotSettingsRoute {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let instructions = self.instructions_field(window, cx);
+        let caption = "AGENTS.md in its home folder, which it reads before every turn.";
+        let groups = vec![
+            self.face(cx),
+            self.profile(cx),
+            layout::group("bot.instructions", "Instructions", Some(caption), false, vec![instructions], cx),
+            self.agent(cx),
+            self.notifications(cx),
+            self.delete(cx),
+        ];
+        let page = cx.weak_entity();
+        let blank = self.name.read(cx).value().trim().is_empty();
+        let save = ActionButton::new("bot-settings-save", "Save")
+            .primary()
+            .pending(self.saving)
+            .disabled(blank || !self.changed(cx))
+            .on_click(move |_, _, cx| {
+                let _ = page.update(cx, |page, cx| page.save(cx));
+            });
+        self.frame
+            .render("bot-settings", format!("{} Settings", self.bot.name), save, groups, &self.store, cx)
+            .track_focus(&self.focus)
+            .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                if super::is_save(event) {
+                    this.save(cx);
+                    cx.stop_propagation();
+                }
             }))
-            .child(div().flex_1())
-            .child(ActionButton::new("bot-settings-cancel", "Cancel").ghost().margin(sharing(8., 0, 2)).on_click(
-                move |_, _, cx| {
-                    let _ = cancel.update(cx, |sheet, cx| sheet.close(cx));
-                },
-            ))
-            .child(
-                ActionButton::new("bot-settings-save", "Save")
-                    .primary()
-                    .pending(self.saving)
-                    .disabled(blank || !self.changed(cx))
-                    .margin(sharing(8., 1, 2))
-                    .on_click(move |_, _, cx| {
-                        let _ = save.update(cx, |sheet, cx| sheet.save(cx));
-                    }),
-            );
-        div()
-            .p(px(20.))
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .pb(px(16.))
-                    .text_size(TextSize::Lg)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("{} Settings", self.bot.name)),
-            )
-            .child(fields)
-            .child(buttons)
+            .children(self.picker.clone().map(|picker| picker::dropped(picker, &self.model_anchor, window)))
     }
 }

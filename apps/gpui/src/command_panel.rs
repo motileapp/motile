@@ -1015,18 +1015,17 @@ impl CommandPanel {
             .map(|server| {
                 let on = if several { format!(" on {}", server.short_name) } else { String::new() };
                 let title = if name.is_empty() { "Name the bot".to_string() } else { format!("Create {name}{on}") };
-                let form = NewBotForm {
-                    name: name.clone(),
-                    shape: BotShape::ALL[random_below(BotShape::ALL.len())],
-                    color: BotColor::ALL[random_below(BotColor::ALL.len())],
-                    server_id: Some(server.id.clone()),
-                    creating: false,
-                };
+                let form = NewBotForm::new(
+                    name.clone(),
+                    BotShape::ALL[random_below(BotShape::ALL.len())],
+                    BotColor::ALL[random_below(BotColor::ALL.len())],
+                    Some(server.id.clone()),
+                );
                 let mut item = Item::new(
                     format!("create-bot-{}", server.id),
                     title,
                     "A face of its own, and its greeting once it is made",
-                    ItemIcon::Symbol("bot"),
+                    ItemIcon::Symbol("bot-face"),
                     move |this, _, cx| {
                         let form = form.clone();
                         this.store.update(cx, |store, _| store.create_bot(Some(form)));
@@ -1119,7 +1118,7 @@ impl CommandPanel {
         let asleep = chat.asleep.is_some();
         let sleep = Item::new(
             "sleep",
-            if asleep { "Wake" } else { "Sleep" },
+            if asleep { "Wake" } else { "Rest" },
             title,
             ItemIcon::Symbol(if asleep { "sun" } else { "moon" }),
             |this, _, cx| this.store.update(cx, |store, cx| store.toggle_archived(cx)),
@@ -1283,17 +1282,18 @@ impl CommandPanel {
                 "new-bot",
                 "New bot",
                 "A persistent assistant with routines and memory",
-                ItemIcon::Symbol("bot"),
+                ItemIcon::Symbol("bot-face"),
                 |this, window, cx| this.name_bot(window, cx),
             )
             .keeps_open(),
         );
-        if !store.group_servers().is_empty() {
+        // Offered wherever a bot can be made: the picker says when a server needs another bot first.
+        if !store.bot_servers().is_empty() {
             items.push(Item::new(
                 "new-group",
                 "New group chat",
                 "Two or more bots of a server, in one chat",
-                ItemIcon::Symbol("users"),
+                ItemIcon::Symbol("bot-group"),
                 |this, _, cx| this.store.update(cx, |store, _| store.open_new_group(Vec::new())),
             ));
         }
@@ -2007,12 +2007,12 @@ fn is_repo_name(text: &str) -> bool {
     matches!(text.split_once('/'), Some((owner, name)) if allowed(owner) && allowed(name))
 }
 
-/// Whether a bot or a group chat sleeps, waits for the user or works, or else when it last said
+/// Whether a bot or a group chat rests, waits for the user or works, or else when it last said
 /// something.
 fn chat_state(store: &Store, chat_id: &str, needs_you: bool, last_at: Option<f64>) -> String {
     let chat = store.threads.get(chat_id);
     if chat.is_some_and(|chat| chat.asleep.is_some()) {
-        return "asleep".into();
+        return "resting".into();
     }
     if needs_you {
         return "needs you".into();

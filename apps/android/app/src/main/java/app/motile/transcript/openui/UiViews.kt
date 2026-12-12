@@ -79,6 +79,7 @@ import app.motile.theme.Surface
 import app.motile.theme.shadow
 import app.motile.transcript.ErrorRow
 import app.motile.transcript.LocalTranscript
+import app.motile.transcript.margins
 import app.motile.transcript.RowModel
 import app.motile.ui.lined
 import androidx.compose.ui.unit.sp
@@ -93,16 +94,18 @@ val LocalUiExtent = staticCompositionLocalOf { UiExtent(0f, 0f) }
 
 /**
  * A program's row: its views, from the tree core resolves, spaced from the paragraphs around it
- * as a prose table is, and what is wrong with it under them.
+ * as a prose table is, or in a chat as a bubble is, and what is wrong with it under them.
  */
 @Composable
 fun UiRow(row: RowModel, content: UiContent) {
     val store = LocalStore.current
-    val threadID = LocalTranscript.current.model.threadID ?: return
+    val actions = LocalTranscript.current
+    val threadID = actions.model.threadID ?: return
     val host = remember(threadID, row.id, content.limited) { UiHost(store, threadID, row.id, content.limited) }
     val tree = content.tree
     val errors = content.errors
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)) {
+    val (above, below) = margins(actions.chat, 4.dp, 10.dp)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
         val width = maxWidth.value
         Column(Modifier.fillMaxWidth()) {
             if (tree != null) {

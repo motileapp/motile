@@ -33,6 +33,7 @@ reply made up on the spot instead:
   `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
   memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
   "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
+  "write it out" answers with a long reply that uses lists, a quote and code,
   "use the screen" clicks through the computer use driver the server passes on and says what it
   answered ("for a while" keeps the screen three seconds more),
   "make a page", "make a diagram page" and "make a heatmap page" save a page with `save_page`, "make
@@ -2723,8 +2724,8 @@ def run_routine(turn, message):
 
 
 def answer_in_group(turn, name, message):
-    """A member's turn in a group chat: one line that names it, a few when asked at length, a
-    hand-over to the first other member when the message asks to hand over, and nothing to add when
+    """A member's turn in a group chat: one line that names it, a few when asked at length, Scout's
+    long reply when asked to write it out, a hand-over to the first other member when the message asks to hand over, and nothing to add when
     it is for another member only."""
     asked = re.match(r"It is your turn in the group chat, .+?\. (.+?) wrote:\n\n(.*)\n\nAnswer the group", message, re.S)
     sender, text = asked.group(1), asked.group(2).lower()
@@ -2737,12 +2738,47 @@ def answer_in_group(turn, name, message):
         turn.text(f"{name} here: I looked. Over to you, @{other.group(1)}.")
     elif sender != "The user":
         turn.text(f"{name} here: {sender} handed over to me, and I agree.")
+    elif "write it out" in text and name == "Scout":
+        turn.text(BOT_LONG_REPLY)
+    elif "write it out" in text:
+        turn.text(f"{name} here: Scout has it covered, nothing to add from me.")
     elif "at length" in text:
         turn.text(f"{name} here: the deploys from this morning all went out fine, but the second one built twice "
                   "as slowly as usual, so I'll keep an eye on its cache.")
     else:
         turn.text(f"{name} here: all good on my side.")
     turn.done()
+
+
+BOT_LONG_REPLY = '''The photo matters: the hooks themselves didn't come off the bed. In both prints, only the **tip of the short leg** lifted and turned into a blob. The reply below says that directly.
+
+**Draft:**
+
+> Hi, thanks for the feedback and especially the photo, it helps a lot!
+>
+> The photo shows that on both prints only the tip of the short hook came loose. The contact area there is tiny: if it lifts even a little, the nozzle drags it along. What usually helps:
+> - Wash the plate with warm water and dish soap (IPA alone often doesn't fully remove finger grease)
+> - A little glue stick where the hook tip sits
+> - Turn on a brim in the slicer, or add a small brim ear at the tip with the Brim Ears tool
+> - Print the first layer a bit slower
+>
+> I'll take another look at the profile at that spot too. If it works out, I'd love a quick update!
+
+Both prints failed at exactly the same spot, in two different filaments. So the profile itself probably needs a brim ear at that tip. The draft promises you'll look at it, so cut that line if you don't plan to.
+
+What I'd change in the profile:
+
+1. Add a 6 mm brim ear at the short leg's tip.
+2. Drop the first layer's speed to `50 mm/s`.
+3. Keep the rest as it is.
+
+```ini
+brim_type = ears
+brim_ears_max_angle = 125
+initial_layer_speed = 50
+```
+
+I can make these changes in the profile for you once you say so.'''
 
 
 def answer_as_bot(message):
@@ -2772,6 +2808,8 @@ def answer_as_bot(message):
     elif "work for a while" in said:
         time.sleep(2)
         turn.text("Done working.")
+    elif "write it out" in said:
+        turn.text(BOT_LONG_REPLY)
     elif "greet the user in one or two sentences" in said:
         turn.text(f"Hi, I'm {name}. What would you like me to do for you?")
     elif "save what matters to memory.md now" in said:

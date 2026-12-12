@@ -344,11 +344,13 @@ private struct DropdownLayer: View {
 /// Takes the keys before the shortcuts and the view with the keys see them, so that the dropdown's
 /// list gets them and Esc closes the dropdown and not what it lies on. Keys held with ⌘, ⌃ or ⌥
 /// go on.
-private struct DropdownKeyCatcher: NSViewRepresentable {
+struct DropdownKeyCatcher: NSViewRepresentable {
     let list: ((NavKey) -> NavOutcome)?
     let close: () -> Void
 
     final class Catcher: NSView {
+        /// How many dropdowns are open, so that what they lie on, as a modal, leaves Esc to them.
+        static var open = 0
         var take: (NavKey) -> Bool = { _ in false }
         private var monitor: Any?
 
@@ -356,6 +358,7 @@ private struct DropdownKeyCatcher: NSViewRepresentable {
 
         func start() {
             guard monitor == nil else { return }
+            Self.open += 1
             monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
                 guard let self, let key = NavKey(event), self.take(key) else { return event }
                 return nil
@@ -364,6 +367,7 @@ private struct DropdownKeyCatcher: NSViewRepresentable {
 
         func stop() {
             guard let monitor else { return }
+            Self.open -= 1
             NSEvent.removeMonitor(monitor)
             self.monitor = nil
         }

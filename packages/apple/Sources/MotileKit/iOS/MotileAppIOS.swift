@@ -193,7 +193,7 @@ struct MotileCommands: Commands {
             Button("New Bot") { store.openNewBot() }
                 .disabled(store.botServers.isEmpty)
             Button("New Group Chat") { store.openNewGroup() }
-                .disabled(store.groupServers.isEmpty)
+                .disabled(store.botServers.isEmpty)
             Button("Add a Project") { store.addProject() }
                 .disabled(store.servers.isEmpty)
             Button("Add a Server") { store.showsAddServer = true }

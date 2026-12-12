@@ -199,11 +199,7 @@ extension View {
                                 bottomInset: place.room.map {
                                     proxy.size.height - proxy[$0].minY + TranscriptView.composerGap - TranscriptView.overlayGap
                                 } ?? 0,
-                                bottomFade: place.box.map {
-                                    store.selectedChat && !ofAgent && sideChat == nil
-                                        ? proxy.size.height - proxy[$0].minY + TranscriptView.chatComposerFade
-                                        : proxy.size.height - proxy[$0].midY
-                                } ?? 0
+                                bottomFade: place.box.map { proxy.size.height - proxy[$0].midY } ?? 0
                             )
                         }
                         // Each is a view of its own, joined to its own model.

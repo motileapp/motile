@@ -63,7 +63,7 @@ struct BotRow: View, Equatable {
                 .foregroundStyle(Color.themeForeground)
                 .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
         } else if hovering && !bot.deleting && !bot.outOfReach {
-            ActionButton("Sleep", icon: .moon, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
+            ActionButton("Rest", icon: .check, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
                 store.sleep(bot, fromSidebar: true)
             }
             .fixedSize()
@@ -119,7 +119,7 @@ struct SlimBotRow: View, Equatable {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .overlay(alignment: .trailing) {
             if bot.isAsleep && !bot.deleting {
-                ActionButton(icon: .sun, help: "Wake", size: .inset) { store.wake(bot) }
+                ActionButton(icon: .undo2, help: "Wake", size: .inset) { store.wake(bot) }
                     .padding(.trailing, ControlSize.insetMargin)
                     .opacity(hovering ? 1 : 0)
                     .allowsHitTesting(hovering)

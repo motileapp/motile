@@ -54,13 +54,10 @@ import app.motile.theme.Theme
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Text
-import kotlin.math.ceil
-import kotlin.math.max
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.unit.Dp
 
 object ChatBubbleView {
     val padding = 14.dp
@@ -72,8 +69,8 @@ object ChatBubbleView {
 }
 
 /**
- * A chat's reply: its text in an outlined bubble as wide as the user's would be at most, which
- * hugs shorter text. In a group chat the member's name tops the first bubble of its run and its
+ * A chat's reply: its text in an outlined bubble that may take the whole column, and hugs shorter
+ * text. In a group chat the member's name tops the first bubble of its run and its
  * face stands left of the last, in the column the transcript leaves for the faces.
  */
 @Composable
@@ -86,7 +83,7 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
     val shape = RoundedCornerShape(ChatBubbleView.radius)
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = above.dp)) {
         val padding = ChatBubbleView.padding
-        val widest = (max(120.dp.value, maxWidth.value * 0.8f).coerceAtMost(maxWidth.value).dp - padding * 2).coerceAtLeast(0.dp)
+        val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
         val nameStyle = ChatBubbleView.nameStyle
         val width = remember(blocks, widest, member?.name, bubble.showsName, density) {
             with(density) {
@@ -100,6 +97,7 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
             }
         }
         val side = with(density) { padding.roundToPx() }
+        val room = ChatText.room(density)
         Box {
             Column(
                 Modifier
@@ -108,8 +106,8 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
                     .border(1.dp, palette.border, shape)
                     .padding(
                         start = with(density) { side.toDp() }, end = with(density) { side.toDp() },
-                        top = if (bubble.showsName && member != null) ChatText.nameTop.dp else density.upToPixel(ChatText.top),
-                        bottom = ChatText.bottom.dp,
+                        top = if (bubble.showsName && member != null) room.nameTop else room.top,
+                        bottom = room.bottom,
                     ),
             ) {
                 if (bubble.showsName && member != null) {
@@ -135,9 +133,6 @@ private fun Modifier.layoutAt(advance: Int): Modifier = layout { measurable, con
     val placeable = measurable.measure(constraints.copy(minWidth = advance, maxWidth = advance))
     layout(constraints.maxWidth, placeable.height) { placeable.place(0, 0) }
 }
-
-/** The value in points, rounded up to the device's pixel. */
-fun Density.upToPixel(value: Float): Dp = (ceil(value * density) / density).dp
 
 /** The blocks' widths set `limit` wide, or `limit` when one of them isn't text. */
 private fun Density.textInk(blocks: List<ProseBlock>, limit: Int, measure: (TextBlock, Int) -> TextLayoutResult): ChatInk {
@@ -173,7 +168,8 @@ fun PageCardRow(card: PageCard) {
     val pressed by source.collectIsPressedAsState()
     val shape = RoundedCornerShape(Radius.lg)
     val inset = (FileRow.cardHeight - FileRow.tileSide) / 2
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+    val (above, below) = margins(actions.chat, 6.dp, 6.dp)
+    Box(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
         Row(
             Modifier
                 .widthIn(max = FileRow.widest)

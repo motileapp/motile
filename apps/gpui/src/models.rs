@@ -691,6 +691,16 @@ impl Server {
             .or(offered.first())
     }
 
+    /// The model with that id, or the first offered, and the account it runs under: the one with
+    /// that id where the model runs under it, else the first of its agent's that does.
+    pub fn runs(&self, model: Option<&str>, account: Option<&str>) -> Option<(&ModelInfo, &AgentAccount)> {
+        let model = Server::model(model, account, &self.models)?;
+        let accounts = self.accounts(model.agent);
+        let named = accounts.iter().find(|offer| Some(offer.id.as_str()) == account && model.runs_under(offer));
+        let account = named.or_else(|| accounts.iter().find(|offer| model.runs_under(offer)))?;
+        Some((model, account))
+    }
+
     /// The model and account a draft keeps when it moves here from `other`: the model it shows
     /// there, when this server runs it too, on the same account if this server has it, or else on
     /// `remembered`, the one last chosen here.
@@ -1876,6 +1886,23 @@ mod tests {
         assert_eq!(mini.keeps(None, None, &book, None), None);
         assert_eq!(mini.keeps(Some("gone"), None, &book, None), None);
         assert_eq!(mini.keeps(Some("sonnet"), None, &book, None), Some(("sonnet".into(), "claude".into())));
+    }
+
+    #[test]
+    fn a_model_runs_under_the_account_asked_for_only_where_the_account_lists_it() {
+        let account = |id: &str| AgentAccount { id: id.into(), name: id.into(), ..new_account(Agent::Claude) };
+        let server = Server {
+            models: vec![model("opus", "work"), model("sonnet", "")],
+            agent_accounts: vec![account("claude"), account("work")],
+            ..studio()
+        };
+        let runs = |model, account| server.runs(model, account).map(|(model, to)| (model.id.as_str(), to.id.as_str()));
+        assert_eq!(runs(Some("opus"), Some("work")), Some(("opus", "work")));
+        assert_eq!(runs(Some("opus"), Some("claude")), Some(("opus", "work")));
+        assert_eq!(runs(Some("sonnet"), Some("work")), Some(("sonnet", "work")));
+        assert_eq!(runs(Some("sonnet"), Some("gone")), Some(("sonnet", "claude")));
+        assert_eq!(runs(None, None), Some(("sonnet", "claude")));
+        assert_eq!(Server { models: Vec::new(), ..server.clone() }.runs(None, None), None);
     }
 
     #[test]

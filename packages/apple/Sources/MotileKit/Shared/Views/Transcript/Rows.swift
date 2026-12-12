@@ -813,9 +813,9 @@ extension NSAttributedString.Key {
 }
 
 /// Turns the core's rows into attributed strings. Safe to call from any thread.
-/// The text of a chat's bubbles, the user's and the bots' alike, spaced by what it measures in
-/// ink: lines close together, a paragraph or the name above a step further, and as much room
-/// above the first line's tallest letters as below the last line's baseline.
+/// The text of the bubbles, the user's and the bots' alike. Its lines and paragraphs are as far
+/// apart as a reply's, and its bubble has as much room above the first line's tallest letters as
+/// below the last line's baseline.
 enum ChatText {
     static let font = Theme.proseFont
     /// A line's baseline and how far it reaches below it, on the screen's pixels, which `RowLayout`
@@ -823,18 +823,19 @@ enum ChatText {
     static let ascent = onPixels(font.ascender)
     static let descent = onPixels(-font.descender)
     static let lineHeight = ascent + descent
-    static let lineSpacing = onPixels(font.pointSize * 1.3) - lineHeight
+    /// A reply's, so that a bubble reads as a thread's reply does.
+    static let lineSpacing = Typesetter.proseLineSpacing
     /// How tall TextKit makes a line of the font by itself.
     #if os(macOS)
     static let textKitLineHeight = NSLayoutManager().defaultLineHeight(for: font)
     #else
     static let textKitLineHeight = font.lineHeight
     #endif
-    /// What a paragraph adds to the gap between lines, and the name above them.
-    static let step = scaled(5)
     static let inkPadding = scaled(13)
-    /// From the bubble's top to the text's, and from the text's bottom to the bubble's.
-    static let top = onPixels(inkPadding - (ascent - inkHeight(font)), .up)
+    /// From the bubble's top to the text's, and from the text's bottom to the bubble's. The top
+    /// rounds down, so that a line that can't sit right in the middle sits a little high, which
+    /// the eye takes for the middle, and not low.
+    static let top = onPixels(inkPadding - (ascent - inkHeight(font)), .down)
     static let bottom = inkPadding - descent
     /// From the baseline down to the next line's top.
     static let belowBaseline = descent + lineSpacing
@@ -886,7 +887,7 @@ enum Typesetter {
     private static let blockGap: CGFloat = 12
     private static let headingGap: CGFloat = 14
 
-    private static let proseLineSpacing: CGFloat = 7
+    static let proseLineSpacing: CGFloat = 7
 
     private static func bodyStyle(lineSpacing: CGFloat, paragraphSpacing: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
@@ -956,7 +957,7 @@ enum Typesetter {
             string: text,
             attributes: [
                 .font: ChatText.font, .foregroundColor: color, .motileChatLine: true,
-                .paragraphStyle: bodyStyle(lineSpacing: ChatText.lineSpacing, paragraphSpacing: ChatText.step),
+                .paragraphStyle: bodyStyle(lineSpacing: proseLineSpacing, paragraphSpacing: blockGap),
             ]
         )
         breakAsMarkdown(result)
@@ -1054,10 +1055,9 @@ enum Typesetter {
         }
     }
 
-    /// A reply's text; in a `chat`'s bubble it is spaced as the user's bubbles are.
+    /// A reply's text, spaced alike in a `chat`'s bubble.
     static func prose(_ json: JSON, chat: Bool = false) -> NSAttributedString {
-        let lineSpacing = chat ? ChatText.lineSpacing : proseLineSpacing
-        let blockGap = chat ? ChatText.step : Self.blockGap
+        let lineSpacing = proseLineSpacing
         let result = NSMutableAttributedString(
             string: json.string("text"),
             attributes: [.font: Theme.proseFont, .foregroundColor: chat ? Theme.foreground : Theme.mutedForeground, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
@@ -1091,7 +1091,7 @@ enum Typesetter {
                 let quote = CGFloat(para.int("quote")) * 14
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = lineSpacing
-                style.paragraphSpacing = chat ? ChatText.step : 6
+                style.paragraphSpacing = 6
                 style.headIndent = quote + depth * 22
                 style.firstLineHeadIndent = para.bool("marker") ? quote + (depth - 1) * 22 + 4 : style.headIndent
                 style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
@@ -1104,7 +1104,7 @@ enum Typesetter {
                 let depth = para.int("depth")
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = lineSpacing
-                style.paragraphSpacing = chat ? ChatText.step : 8
+                style.paragraphSpacing = 8
                 style.headIndent = CGFloat(depth) * 14
                 style.firstLineHeadIndent = style.headIndent
                 result.addAttributes(

@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -80,7 +81,8 @@ fun PanelScreen(beside: Boolean) {
                 )
             }
         }
-        Row(Modifier.fillMaxWidth().height(PanelTabStrip.height), verticalAlignment = Alignment.CenterVertically) {
+        // Over the line under it, where a chat's open tab has its underline.
+        Row(Modifier.fillMaxWidth().height(PanelTabStrip.height).zIndex(1f), verticalAlignment = Alignment.CenterVertically) {
             if (store.selectedChat) ChatTabStrip(tabs, Modifier.weight(1f)) else PanelTabStrip(tabs, Modifier.weight(1f))
             if (beside) PaneButtons()
         }

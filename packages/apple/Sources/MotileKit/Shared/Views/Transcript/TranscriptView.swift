@@ -152,11 +152,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Room above the first row, which the transcript fades out in, the find bar's, and the way
     /// back to the thread that started this one once the first row is the thread's first.
     private var topPadding: CGFloat { fadePadding + findCover + topLineage }
-    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + chatOverhang + topInset }
-    /// How far a phone's bar buttons hang below the bar, where a chat's rows are still gone.
-    private var chatOverhang: CGFloat { chat && Platform.scale > 1 ? 8 : 0 }
-    /// How far above the composer a chat's rows fade out.
-    static let chatComposerFade: CGFloat = 24
+    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + topInset }
 
     /// It shows in the panel, closer to the sides and the top, as the panel's composer is.
     var inPanel = false {
@@ -337,7 +333,7 @@ final class TranscriptView: FlippedView, RowOwner {
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(scroller)
-        fade.colors = [PlatformColor.clear, .black, .black, .clear, .clear].map(\.cgColor)
+        fade.colors = [PlatformColor.clear, .black, .black, .clear].map(\.cgColor)
         edge.backgroundColor = PlatformColor.black.cgColor
         fadeMask.addSublayer(fade)
         fadeMask.addSublayer(edge)
@@ -400,7 +396,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
     private var fullColumnWidth: CGFloat {
         let padding = inPanel ? Theme.panelComposerPadding + Theme.composerReach : Theme.contentPadding
-        return max(200, min(bounds.width - padding * 2, wide ? .infinity : chat ? Theme.chatWidth : Theme.contentWidth))
+        return max(200, min(bounds.width - padding * 2, wide ? .infinity : Theme.contentWidth))
     }
 
     private var columnWidth: CGFloat { fullColumnWidth - facesColumn }
@@ -445,12 +441,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private func layoutFade() {
         guard bounds.height > 0 else { return }
         scroller.setTopBar(height: topInset)
-        // A chat's faces and names would pass under the bar's buttons, so its rows are gone under it.
-        let fadeTop = TranscriptScroller.blursUnderTopBar && !chat ? [0, 0] : [topInset + chatOverhang, fadePadding]
+        let fadeTop = TranscriptScroller.blursUnderTopBar ? [0, 0] : [topInset, fadePadding]
         let fadeStart = max(fadePadding + topLineage, bounds.height - bottomFade)
-        // In a chat they are gone behind the composer too, from `bottomFade` being its top and the fade's height.
-        let fadeEnd = chat ? min(bounds.height, fadeStart + Self.chatComposerFade) : bounds.height
-        let stops = fadeTop + [fadeStart, fadeEnd, bounds.height]
+        let stops = fadeTop + [fadeStart, bounds.height]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fadeMask.frame = bounds
@@ -689,7 +682,7 @@ final class TranscriptView: FlippedView, RowOwner {
         for row in new {
             guard let view = views[row.id] else { continue }
             // The same id can become another kind of row, as when prose turns out to be code.
-            guard reuseKey(of: view) == RowView.reuseKey(for: row) else {
+            guard view.reuseKey == RowView.reuseKey(for: row) else {
                 recycle(row.id)
                 continue
             }
@@ -891,39 +884,12 @@ final class TranscriptView: FlippedView, RowOwner {
         stale.remove(id)
         view.clearSelection()
         view.recycled()
-        let key = reuseKey(of: view)
+        let key = view.reuseKey
         if (pool[key]?.count ?? 0) < Self.pooledPerKind {
             view.isHidden = true
             pool[key, default: []].append(view)
         } else {
             view.removeFromSuperview()
-        }
-    }
-
-    private func reuseKey(of view: RowView) -> String {
-        switch view {
-        case is UserRowView: "user"
-        case is ProseRowView: "prose"
-        case is CodeRowView: "code"
-        case is ProgramRowView: "program"
-        case is ToolRowView: "tool"
-        case is MediaRowView: "media"
-        case is FileRowView: "file"
-        case is ErrorRowView: "error"
-        case is ChangesRowView: "changes"
-        case is QueuedRowView: "queued"
-        case is HandoffRowView: "handoff"
-        case is CompactionRowView: "compaction"
-        case is ServerNoteRowView: "serverNote"
-        case is ShowScreenRowView: "showScreen"
-        case is NoteEndRowView: "noteEnd"
-        case is MovedRowView: "moved"
-        case is RoutineRowView: "routine"
-        case is PageCardRowView: "page"
-        case is MemberRowView: "member"
-        case is AgentRowView: "agent"
-        case is AgentsRowView: "agents"
-        default: "turnEnd"
         }
     }
 
@@ -1021,7 +987,9 @@ final class TranscriptView: FlippedView, RowOwner {
                     }
                 }
                 let lowered = index >= firstLowered ? workingRoom : 0
-                view.frame = CGRect(x: x, y: topPadding + y + lowered, width: width, height: heights[index])
+                // A chat's rows stand on whole pixels, so that a bubble's text sits where its bubble says.
+                let rowY = topPadding + y + lowered
+                view.frame = CGRect(x: x, y: chat ? ChatText.onPixels(rowY) : rowY, width: width, height: heights[index])
                 onScreen.insert(row.id)
                 y += heights[index]
                 index += 1

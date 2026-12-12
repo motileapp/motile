@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -117,6 +118,11 @@ fun DrawScope.drawSymbol(symbol: Symbol, side: Float, color: Color, trimmed: Boo
         Symbol.OpenSUSE -> drawPath(logo(openSUSELogo, side, share = 20f / 24), drawn)
         Symbol.AlpineLinux -> drawPath(logo(alpineLinuxLogo, side, share = 20f / 24), drawn)
         Symbol.NixOS -> drawPath(logo(nixOSLogo, side, share = 20f / 24), drawn)
+        Symbol.BotFace -> stroked(botFace, side, drawn)
+        Symbol.BotGroup -> {
+            scale(side / 24, side / 24, pivot = Offset.Zero) { drawPath(botGroupBack, drawn) }
+            stroked(botGroupFront, side, drawn)
+        }
         Symbol.MacMini -> stroked(macMini, side, drawn)
         Symbol.MacStudio -> stroked(macStudio, side, drawn)
         Symbol.EffortLow -> level(1, side, drawn)
@@ -203,6 +209,31 @@ private fun logo(mark: Path, side: Float, share: Float): Path {
 private val macMini: Path by lazy { PathParser().parsePathString("M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 16M4 16h16M6 10v2m4-2v2m8-1h.01").toPath() }
 
 private val macStudio: Path by lazy { PathParser().parsePathString("M4 17H3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-1M4 17l1.724 3.447a1 1 0 0 0 .894.553h10.764a1 1 0 0 0 .894-.553L20 17M4 17h16M6 11v2m4-2v2m4 0h2").toPath() }
+
+/** The round bot face, as the core draws it on its 24 grid: its outline and its eyes. */
+private val botFace: Path by lazy { PathParser().parsePathString("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0ZM14 11.2v3.4M17.4 11.2v3.4").toPath() }
+
+/** Bots together: a smaller round face in front, stroked as Lucide's icons are... */
+private val botGroupFront: Path by lazy { PathParser().parsePathString("M22 14.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0ZM16 13.9v2.5M18.6 13.9v2.5").toPath() }
+
+/**
+ * ...and behind it another face's outline, without eyes, cut where the front one stands with room between them, as Lucide's
+ * overlapping icons are: the stroke of its circle as a shape to fill, less a circle of 10 around the front face's centre.
+ */
+private val botGroupBack: Path by lazy {
+    val circle = android.graphics.Path().apply { addCircle(9f, 9f, 7f, android.graphics.Path.Direction.CW) }
+    val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2f
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    val outline = android.graphics.Path()
+    @Suppress("DEPRECATION") pen.getFillPath(circle, outline)
+    val room = android.graphics.Path().apply { addCircle(14.5f, 14.5f, 10f, android.graphics.Path.Direction.CW) }
+    outline.op(room, android.graphics.Path.Op.DIFFERENCE)
+    outline.asComposePath()
+}
 
 /** An SVG's path in a square of 24 stroked as Lucide's icons are: 2 wide with round ends and corners. */
 private fun DrawScope.stroked(path: Path, side: Float, color: Color) {

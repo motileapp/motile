@@ -21,6 +21,10 @@ enum Symbol: String {
     case blocks = "\u{e4fa}"
     case bookMarked = "\u{e3f1}"
     case bot = "\u{e1bb}"
+    /// A bot: the round face every bot can have, drawn as Lucide's icons are.
+    case botFace = "botFace"
+    /// Bots in a group chat: a face in front of another one's outline.
+    case botGroup = "botGroup"
     case botMessageSquare = "\u{e5ce}"
     case box = "\u{e061}"
     case braces = "\u{e36a}"
@@ -386,6 +390,23 @@ extension PlatformImage {
         return outline.copy(using: &placed) ?? outline
     }
 
+    /// The round bot face, as the core draws it on its 24 grid: its outline and its eyes.
+    private static let botFace = "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0ZM14 11.2v3.4M17.4 11.2v3.4"
+
+    /// A smaller round face in front, and behind it another face's outline, cut where the front
+    /// one stands with room between them, as Lucide's overlapping icons are.
+    private static func botGroup(side: CGFloat) -> CGPath {
+        let front = "M22 14.5a7.5 7.5 0 1 1-15 0a7.5 7.5 0 1 1 15 0ZM16 13.9v2.5M18.6 13.9v2.5"
+        let back = "M16 9a7 7 0 1 1-14 0a7 7 0 1 1 14 0Z"
+        let stroke = { (data: String) in SVGPath.path(data).copy(strokingWithWidth: 2, lineCap: .round, lineJoin: .round, miterLimit: 10) }
+        let room = CGPath(ellipseIn: CGRect(x: 14.5 - 10, y: 14.5 - 10, width: 20, height: 20), transform: nil)
+        let path = CGMutablePath()
+        path.addPath(stroke(back).subtracting(room))
+        path.addPath(stroke(front))
+        var placed = CGAffineTransform(translationX: 0, y: side).scaledBy(x: side / 24, y: -side / 24)
+        return path.copy(using: &placed) ?? path
+    }
+
     /// A rounded frame with Lucide's stroke, filled from its bottom with `parts` of three blocks cut
     /// by 2, in a square of 24. The fill's corners are concentric with the frame's.
     private static func level(_ parts: Int, side: CGFloat) -> CGPath {
@@ -430,6 +451,8 @@ extension PlatformImage {
         case .alpineLinux: logo(alpineLinuxLogo, side: side, share: 20 / 24)
         case .nixOS: logo(nixOSLogo, side: side, share: 20 / 24)
         case .ricrac: logo(ricracLogo, side: side, share: 20 / 24)
+        case .botFace: stroked(botFace, side: side)
+        case .botGroup: botGroup(side: side)
         case .macMini: stroked(macMini, side: side)
         case .macStudio: stroked(macStudio, side: side)
         case .effortLow: level(1, side: side)

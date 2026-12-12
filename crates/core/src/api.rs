@@ -932,7 +932,8 @@ pub enum Command {
     },
     /// Replies with how many images and videos the thread shows, as `{total, videos, index}`, and
     /// the place of the one at `at` among them, the oldest first, or none when it isn't one. Those
-    /// around it come with `thread_media`, and again whenever the thread's change.
+    /// around it come with `thread_media`, and again whenever the thread's change. Those known
+    /// already are sent again before the reply, so a client that forgot them has them back.
     MediaAround {
         thread_id: String,
         at: MediaAt,

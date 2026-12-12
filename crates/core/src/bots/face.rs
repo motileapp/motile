@@ -1,7 +1,8 @@
 //! A bot's face: its shape's outline and two eyes looking to the side, on a 24-unit grid, which every
 //! client strokes alike in the bot's colour.
 //!
-//! The cloud's and the drop's outlines are Lucide's, under the licence in `LICENSE-lucide`.
+//! The cloud's and the drop's outlines are Lucide's, under the licence in `LICENSE-lucide`. The cloud's
+//! right puff is larger than Lucide's, so that it stays clear of the eyes under it.
 
 use kurbo::{BezPath, Ellipse, PathEl, Point, RoundedRect, Shape};
 use motile_protocol::wire::BotShape;
@@ -60,9 +61,17 @@ fn outline(shape: BotShape) -> (BezPath, [f64; 3]) {
         }
         BotShape::Square => (RoundedRect::new(2.0, 2.0, 22.0, 22.0, 6.0).to_path(TOLERANCE), [14.0, 10.8, 3.6]),
         BotShape::Pill => (RoundedRect::new(2.0, 6.0, 22.0, 18.0, 6.0).to_path(TOLERANCE), [14.6, 10.3, 3.4]),
-        BotShape::Triangle => {
-            let corners = [(12.0, 2.5), (22.5, 21.0), (1.5, 21.0)].map(Point::from);
-            (rounded_polygon(&corners, 3.5), [12.8, 15.2, 3.0])
+        // A cone whose sides swell out, so that its eyes stay clear of them.
+        BotShape::Triangle => (
+            svg("M12 2.5C14.6 2.5 19.8 10.5 21.1 17.8Q21.67 21 18.8 21H5.2Q2.33 21 2.9 17.8C4.2 10.5 9.4 2.5 12 2.5Z"),
+            [12.6, 13.9, 3.0],
+        ),
+        // A house: upright walls under a pointed roof.
+        BotShape::Home => {
+            let corners =
+                [((12.0, 2.5), 3.0), ((21.5, 10.5), 2.5), ((21.5, 21.5), 4.5), ((2.5, 21.5), 4.5), ((2.5, 10.5), 2.5)]
+                    .map(|(corner, radius)| (Point::from(corner), radius));
+            (rounded_corners(&corners), [14.0, 12.8, 3.4])
         }
         BotShape::Hexagon => {
             let corner = |index: usize| {
@@ -72,13 +81,17 @@ fn outline(shape: BotShape) -> (BezPath, [f64; 3]) {
             let corners: Vec<Point> = (0..6).map(corner).collect();
             (rounded_polygon(&corners, 3.0), [13.8, 10.8, 3.6])
         }
-        BotShape::Cloud => (svg("M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"), [12.8, 12.6, 3.0]),
+        BotShape::Cloud => (svg("M16 19H9a7 7 0 1 1 4.9-12H16a6 6 0 1 1 0 12Z"), [12.8, 12.6, 3.0]),
         BotShape::Drop => (
             svg(
                 "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z",
             ),
             [12.7, 14.6, 2.6],
         ),
+        // A domed head over a hem that waves.
+        BotShape::Ghost => {
+            (svg("M2.5 12.5A9.5 9.5 0 0 1 21.5 12.5V21Q18.333 19 15.167 21T8.833 21T2.5 21Z"), [14.0, 11.6, 3.4])
+        }
     }
 }
 
@@ -88,12 +101,19 @@ fn svg(path: &str) -> BezPath {
 
 /// A polygon whose corners are rounded with a curve that starts and ends `radius` along its sides.
 fn rounded_polygon(corners: &[Point], radius: f64) -> BezPath {
-    let toward = |from: Point, to: Point| from + (to - from).normalize() * radius;
+    let corners: Vec<(Point, f64)> = corners.iter().map(|&corner| (corner, radius)).collect();
+    rounded_corners(&corners)
+}
+
+/// A polygon whose corners are each rounded with a curve that starts and ends its own radius
+/// along its sides.
+fn rounded_corners(corners: &[(Point, f64)]) -> BezPath {
+    let toward = |from: Point, to: Point, radius: f64| from + (to - from).normalize() * radius;
     let count = corners.len();
     let around = |index: usize| {
-        let corner = corners[index % count];
-        let before = toward(corner, corners[(index + count - 1) % count]);
-        let after = toward(corner, corners[(index + 1) % count]);
+        let (corner, radius) = corners[index % count];
+        let before = toward(corner, corners[(index + count - 1) % count].0, radius);
+        let after = toward(corner, corners[(index + 1) % count].0, radius);
         (corner, before, after)
     };
     let mut path = BezPath::new();
@@ -187,11 +207,11 @@ mod tests {
 
     #[test]
     fn a_rounded_corner_starts_and_ends_its_radius_along_the_sides() {
-        let face = drawing(BotShape::Triangle);
+        let face = drawing(BotShape::Home);
         let Some(Segment::Move { x, y }) = face.body.first().copied() else { panic!("an outline starts with a move") };
-        let toward = Point::new(22.5, 21.0) - Point::new(12.0, 2.5);
-        let expected = Point::new(12.0, 2.5) + toward.normalize() * 3.5;
+        let toward = Point::new(21.5, 10.5) - Point::new(12.0, 2.5);
+        let expected = Point::new(12.0, 2.5) + toward.normalize() * 3.0;
         assert_eq!((x, y), (round(expected.x), round(expected.y)));
-        assert_eq!(face.body.iter().filter(|segment| matches!(segment, Segment::Quad { .. })).count(), 3);
+        assert_eq!(face.body.iter().filter(|segment| matches!(segment, Segment::Quad { .. })).count(), 5);
     }
 }

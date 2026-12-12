@@ -55,17 +55,7 @@ impl RenderOnce for Swatch {
             .rounded_full()
             .relative()
             .cursor_default()
-            .child(
-                div()
-                    .absolute()
-                    .top(px(inset))
-                    .left(px(inset))
-                    .size(px(side - 2. * inset))
-                    .rounded_full()
-                    .bg(self.color)
-                    .border_1()
-                    .border_color(c.border_accent),
-            )
+            .child(swatch_dot(self.color, side - 2. * inset, cx).absolute().top(px(inset)).left(px(inset)))
             .when(self.selected, |swatch| {
                 swatch.child(div().absolute().inset_0().rounded_full().border(px(RING)).border_color(c.foreground))
             })
@@ -77,4 +67,9 @@ impl RenderOnce for Swatch {
                 })
             })
     }
+}
+
+/// A colour's dot, `side` wide, edged so that a pale one shows on the background.
+pub fn swatch_dot(color: Hsla, side: f32, cx: &App) -> Div {
+    div().flex_none().size(px(side)).rounded_full().bg(color).border_1().border_color(colors(cx).border_accent)
 }

@@ -102,21 +102,27 @@ struct ThreadPane: View {
                 }
             }
             .padding(.leading, titleInset)
-            // Room for the button that shows the right panel, which is at the window's edge.
-            .padding(.trailing, besidePanel ? 4 : ToolbarButton.width + 12)
+            // Room for the button that shows the right panel, which is at the window's edge. A
+            // chat's settings button touches it, so that no click falls between the two.
+            .padding(.trailing, besidePanel ? 4 : ToolbarButton.width + (chatSettings ? panelButtonsInset : 12))
             .frame(maxWidth: .infinity)
             .frame(height: proxy.safeAreaInsets.top)
             .offset(y: -proxy.safeAreaInsets.top)
         }
     }
 
+    /// The top bar ends with a bot's or a group chat's settings button.
+    private var chatSettings: Bool {
+        (store.selectedBot != nil && store.shownAgent == nil) || store.selectedGroup != nil
+    }
+
     /// The git button, or what stands in for it. It is left out while the right panel lies over it,
     /// so that a click on the panel's top bar never reaches it.
     @ViewBuilder private var gitControl: some View {
         if let bot = store.selectedBot, store.shownAgent == nil {
-            ActionButton("Settings", icon: .slidersHorizontal, help: "\(bot.name)'s settings", variant: .ghost) { store.openBotSettings(bot) }
+            ToolbarButton(symbol: .slidersHorizontal, help: "\(bot.name)'s settings") { store.openBotSettings(bot) }
         } else if let group = store.selectedGroup {
-            ActionButton("Settings", icon: .slidersHorizontal, help: "The group chat's settings", variant: .ghost) { store.openGroupSettings(group) }
+            ToolbarButton(symbol: .slidersHorizontal, help: "The group chat's settings") { store.openGroupSettings(group) }
         } else if let project = store.gitProject, let control = project.gitControl {
             GitButton(project: project, control: control)
         } else if let project = store.gitProject, store.canInitializeGit(of: project) {

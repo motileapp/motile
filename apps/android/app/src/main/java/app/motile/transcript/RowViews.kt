@@ -211,13 +211,15 @@ private fun avatarSide(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val line = remember(measurer, density) { measurer.measure("M", messageStyle).size.height }
-    return (ChatText.top + ChatText.bottom).dp + with(density) { line.toDp() }
+    val room = ChatText.room(density)
+    return room.top + room.bottom + with(density) { line.toDp() }
 }
 
-private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize, lineHeight = Typesetter.messageLineHeight)
+/** A message is set as a thread's reply is: its size, and its lines as far apart. */
+private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize, lineHeight = Theme.proseLineHeight)
 
 /**
- * A message's paragraphs, each a text of its own, as far apart as a chat bubble's, laid out as wide as their widest line and as wide as its ink. A lone line break stays
+ * A message's paragraphs, each a text of its own, as far apart as a reply's, laid out as wide as their widest line and as wide as its ink. A lone line break stays
  * in its paragraph. A match's place is from the first one's top.
  */
 @Composable
@@ -246,7 +248,7 @@ private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onC
         val advance = ink.advance.coerceIn(constraints.minWidth, constraints.maxWidth)
         val width = ink.ink.coerceIn(constraints.minWidth, constraints.maxWidth)
         val placeables = measurables.map { it.measure(Constraints.fixedWidth(advance)) }
-        val gap = ChatText.paragraphGap.dp.roundToPx()
+        val gap = Typesetter.BLOCK_GAP.dp.roundToPx()
         layout(width, placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)) {
             var y = 0
             for (placeable in placeables) {
@@ -307,8 +309,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val hasFiles = user.attachments.isNotEmpty()
     val open = actions.isExpanded(row.id)
     val cut = more && !open
-    val cutHeight = with(LocalDensity.current) { (Typesetter.messageLineHeight * Cut.LINES).toDp() }
-    val cutFade = with(LocalDensity.current) { (Typesetter.messageLineHeight * Cut.FADE_LINES).toDp() }
+    val cutHeight = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.LINES).toDp() }
+    val cutFade = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.FADE_LINES).toDp() }
     val chat = actions.chat
     Column(Modifier.fillMaxWidth().padding(top = if (chat) ChatBubble.speakerGap.dp else 14.dp), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(Bubble.radius)
@@ -321,10 +323,10 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                     .background(palette.backgroundSecondary, shape)
                     .padding(
                         start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
-                        top = if (hasFiles) Bubble.PADDING.dp else LocalDensity.current.upToPixel(ChatText.top),
+                        top = if (hasFiles) Bubble.PADDING.dp else ChatText.room(LocalDensity.current).top,
                         bottom = when {
                             more -> 0.dp
-                            hasText -> ChatText.bottom.dp
+                            hasText -> ChatText.room(LocalDensity.current).bottom
                             else -> Bubble.PADDING.dp
                         },
                     ),
@@ -438,7 +440,7 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
         Column(Modifier.bubbleWidth().dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
-                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else LocalDensity.current.upToPixel(ChatText.top)),
+                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else ChatText.room(LocalDensity.current).top),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (hasFiles) AttachedFiles(queued.attachments)
@@ -459,13 +461,18 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     }
 }
 
-/** The room a row keeps above and under what it shows, apart from the rows around it. */
-val RowModel.room: Pair<Dp, Dp>
-    get() = when (kind) {
-        is RowModel.Kind.Prose -> (3 + above).dp to (Typesetter.PROSE_GAP - 3).dp
-        is RowModel.Kind.Code -> 4.dp to 10.dp
-        else -> 0.dp to 0.dp
-    }
+/** The room a row keeps above and under what it shows, apart from the rows around it, in a `chat` or a thread. */
+fun RowModel.room(chat: Boolean): Pair<Dp, Dp> = when (kind) {
+    is RowModel.Kind.Prose -> (3 + above).dp to (Typesetter.PROSE_GAP - 3).dp
+    is RowModel.Kind.Code -> margins(chat, 4.dp, 10.dp)
+    else -> 0.dp to 0.dp
+}
+
+/**
+ * The room a code box, a card, a picture or a program keeps above and below it: its own in a thread, and in a `chat` a bubble's
+ * above it and none below, so that what a bot says in a run stands as far apart as its bubbles.
+ */
+fun margins(chat: Boolean, above: Dp, below: Dp): Pair<Dp, Dp> = if (chat) ChatBubble.runGap.dp to 0.dp else above to below
 
 /** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread, then Side Chat where it can have side chats. */
 @Composable
@@ -497,7 +504,7 @@ private fun ProseRow(row: RowModel, prose: ProseContent, bubble: ChatBubble?) {
             val content: @Composable () -> Unit = {
                 for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
             }
-            val (above, below) = row.room
+            val (above, below) = row.room(actions.chat)
             if (bubble != null) ChatBubbleView(bubble, blocks, row.above, content) else Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { content() }
         }
     }
@@ -646,7 +653,7 @@ private fun CodeRow(row: RowModel, content: CodeContent) {
     val typeset = content.text
     val text = remember(typeset, palette) { typeset.get(palette) }
     val found = actions.model.marks(row.id).within(0, text.length)
-    val (above, below) = row.room
+    val (above, below) = row.room(actions.chat)
     SelectionContainer {
         CodeBox(
             content.language, content.code, text, Modifier.padding(top = above, bottom = below), found = found,
@@ -698,7 +705,7 @@ private fun ToolRow(row: RowModel) {
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
     val underBubble = fold != null && actions.chat
-    val top = if (underBubble) Modifier.pulledUp(ToolRow.wordsTop - ToolRow.underBubble) else Modifier.padding(top = row.above.dp)
+    val top = if (underBubble) Modifier.padding(top = ToolRow.underBubble - 1.dp) else Modifier.padding(top = row.above.dp)
     Column(Modifier.fillMaxWidth().then(top)) {
         Box(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
             HighlightButton(
@@ -762,17 +769,8 @@ object ToolRow {
     val height = 36.dp
     /** The room between a fold's line and the rule under it, and between the rule and the row after. */
     val ruleGap = 4.dp
-    /** How far a line's words are from its top. */
-    val wordsTop = 1.dp + (height - 2.dp - scaled(18f).dp) / 2
-    /** How far a chat's fold has its words under the bubble of its answer. */
+    /** The room between the bubble of a chat's answer and the light of its fold under it, which is a point into the row. */
     val underBubble = 4.dp
-}
-
-/** Lays the content out `by` higher than it would be, taking that much less room. */
-private fun Modifier.pulledUp(by: Dp): Modifier = layout { measurable, constraints ->
-    val placeable = measurable.measure(constraints)
-    val pull = by.roundToPx()
-    layout(placeable.width, (placeable.height - pull).coerceAtLeast(0)) { placeable.place(0, -pull) }
 }
 
 /** The questions muted and their answers in the text's own colour, which stand out. */

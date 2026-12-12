@@ -78,7 +78,8 @@ final class PageCardRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        card.frame = CGRect(x: 0, y: Self.gap, width: min(width, FileCard.widest), height: Self.cardHeight)
+        let room = margins(above: Self.gap, below: Self.gap)
+        card.frame = CGRect(x: 0, y: room.above, width: min(width, FileCard.widest), height: Self.cardHeight)
         let bounds = card.bounds
         tile.frame = CGRect(x: Self.inset, y: Self.inset, width: Self.tileSide, height: Self.tileSide)
         icon.frame = tile.bounds
@@ -91,6 +92,6 @@ final class PageCardRowView: RowView {
         let top = ((bounds.height - Self.lineHeight * 2 - 2) / 2).rounded()
         title.frame = CGRect(x: x, y: top, width: max(0, end - x), height: Self.lineHeight)
         detail.frame = CGRect(x: x, y: top + Self.lineHeight + 2, width: max(0, end - x), height: Self.lineHeight)
-        return Self.height
+        return room.above + Self.cardHeight + room.below
     }
 }

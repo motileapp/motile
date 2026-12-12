@@ -20,13 +20,17 @@ struct ComposerSettings: View {
     var body: some View {
         let reach = ControlReach(size: .regular, wordless: false, margin: ComposerView.margin(trailing: 0))
         let open = store.composerPickerScope == scope ? store.composerPicker : nil
+        let target = store.composerPickerTarget(scope)
         Button { toggle(.model) } label: {
-            parts
+            ModelPickerParts(target: target, fit: fit)
                 .anchorPreference(key: OpenDropdown.self, value: .bounds) { anchor in
                     guard let open else { return nil }
-                    let picker = ComposerPicker(part: open, agent: store.composerModel(scope)?.agent)
-                        .environment(store)
-                        .environment(\.composerScope, scope)
+                    let accessOpen = Binding { store.composerAccessOpen } set: { store.composerAccessOpen = $0 }
+                    let picker = ModelPicker(part: open, agent: target.model?.agent, target: target, accessOpen: accessOpen) {
+                        store.composerPicker = nil
+                    }
+                    .environment(store)
+                    .environment(\.composerScope, scope)
                     return OpenDropdown.Shown(anchor: anchor, content: AnyView(picker), up: true, trailing: true) {
                         guard !store.composerAccessOpen else {
                             store.composerAccessOpen = false
@@ -48,6 +52,62 @@ struct ComposerSettings: View {
         .fixedSize()
     }
 
+    private func toggle(_ part: ComposerPickerPart) {
+        store.composerPickerScope = scope
+        store.composerPicker = store.composerPicker == nil ? part : nil
+        store.composerAccessOpen = store.composerPicker == .access
+    }
+}
+
+/// A field that names the model, the effort and the access, and opens the picker on them, as the
+/// composer's button does: for a form, such as a bot's settings.
+struct ModelPickerField: View {
+    @Environment(AppStore.self) private var store
+    let target: ModelPickerTarget
+    var size = ControlSize.regular
+    @State private var open = false
+    @State private var accessOpen = false
+
+    var body: some View {
+        Button {
+            accessOpen = false
+            open.toggle()
+        } label: {
+            HStack(spacing: 0) {
+                ModelPickerParts(target: target, size: size)
+                Spacer(minLength: 0)
+                Image(.chevronDown, size: size.chevron, trimmed: true)
+                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                    .padding(.trailing, size.padding - size.chevronOutset)
+            }
+            .frame(height: size.height)
+            .contentShape(Rectangle())
+            .anchorPreference(key: OpenDropdown.self, value: .bounds) { anchor in
+                guard open else { return nil }
+                let picker = ModelPicker(part: .model, agent: target.model?.agent, target: target, accessOpen: $accessOpen) { open = false }
+                    .environment(store)
+                return OpenDropdown.Shown(anchor: anchor, content: AnyView(picker)) {
+                    guard !accessOpen else { return accessOpen = false }
+                    open = false
+                } closeAll: {
+                    accessOpen = false
+                    open = false
+                }
+            }
+        }
+        .buttonStyle(ControlButtonStyle(look: ControlLook(variant: .secondary, size: size, selected: open)))
+        .disabled(target.choices.isEmpty)
+        .accessibilityLabel("Model, effort and access")
+    }
+}
+
+/// The model with its agent's logo, the effort with the context window and how full the context
+/// is, and the access, between dividers: what a model picker's button says.
+struct ModelPickerParts: View {
+    let target: ModelPickerTarget
+    var fit = ComposerSettingsFit.all
+    var size = ControlSize.regular
+
     /// The room on either side of a divider: after a part, and before the next part's symbol,
     /// which stands closer to its edge than words do. Both look 9 points wide.
     private static let roomAfter: CGFloat = 8
@@ -55,52 +115,51 @@ struct ComposerSettings: View {
     /// Between the effort's words and the context's ring, as between a symbol and its words.
     private static let ringGap: CGFloat = 5
 
-    private var parts: some View {
-        let model = store.composerModel(scope)
-        let effort = store.composerEffort(scope)
-        let context = store.composerContext(scope)?.label
-        let access = store.composerAccess(scope)
-        let fill = store.composerContextFill(scope)
+    var body: some View {
+        let model = target.model
+        let effort = target.effort
+        let context = target.context?.label
+        let access = target.access
         let modelTitle: String? = switch fit {
-        case _ where model == nil: store.composerModelLabel(scope)
+        case _ where model == nil: target.modelLabel
         case .shortModel: model?.shortName
         case .symbols: nil
-        default: store.composerModelLabel(scope)
+        default: target.modelLabel
         }
         // "Medium · 1M": the effort, and the context window where the model offers more than one.
         let effortTitle = fit < .noEffort ? [effort.map(ComposerView.effortLabel), context].compactMap { $0 }.joined(separator: " · ") : context
         return HStack(spacing: 0) {
-            part(modelTitle, icon: model.map { .picture(AnyView(AgentIcon(agent: $0.agent, size: ControlSize.regular.symbol))) },
-                 proxied: store.composerProxied(scope), pinned: store.composerPinned(scope))
+            part(modelTitle, icon: model.map { .picture(AnyView(AgentIcon(agent: $0.agent, size: size.symbol))) },
+                 proxied: target.proxied, pinned: target.pinned)
             if effort != nil || context != nil {
                 divider
                 HStack(spacing: Self.ringGap) {
                     part(effortTitle, icon: effort.map { .symbol(ComposerView.effortSymbol($0)) })
-                    if let percent = fill.usedPercent {
-                        ContextRing(usedPercent: percent, color: fill.tone.color, size: ControlSize.regular.symbol)
+                    if let percent = target.fill?.usedPercent, let fill = target.fill {
+                        ContextRing(usedPercent: percent, color: fill.tone.color, size: size.symbol)
                     }
                 }
             }
             divider
             part(fit < .noAccess ? access.label : nil, icon: .symbol(access.symbol))
         }
-        .padding(.horizontal, ControlSize.regular.padding)
+        .padding(.horizontal, size.padding)
     }
 
     /// A part: its symbol and its words, or its symbol alone, which stands as close to the edge.
     @ViewBuilder private func part(_ title: String?, icon: ControlIcon?, proxied: Bool = false, pinned: Bool = false) -> some View {
         if let title {
-            ControlLabel(title: title, icon: icon, size: .regular, gap: 5, padding: 0, proxied: proxied, pinned: pinned)
+            ControlLabel(title: title, icon: icon, size: size, gap: 5, padding: 0, proxied: proxied, pinned: pinned)
         } else {
             Group {
                 switch icon {
-                case .symbol(let symbol): Image(symbol, size: ControlSize.regular.symbol)
+                case .symbol(let symbol): Image(symbol, size: size.symbol)
                 case .picture(let picture), .pictures(let picture): picture
                 case nil: EmptyView()
                 }
             }
-            .padding(.leading, -ControlSize.regular.symbolOutset)
-            .frame(height: ControlSize.regular.height)
+            .padding(.leading, -size.symbolOutset)
+            .frame(height: size.height)
         }
     }
 
@@ -109,19 +168,14 @@ struct ComposerSettings: View {
             .padding(.leading, Self.roomAfter)
             .padding(.trailing, Self.roomBeforeSymbol)
     }
-
-    private func toggle(_ part: ComposerPickerPart) {
-        store.composerPickerScope = scope
-        store.composerPicker = store.composerPicker == nil ? part : nil
-        store.composerAccessOpen = store.composerPicker == .access
-    }
 }
 
 /// The agents down its side, the models of each account of the one picked under the account's
 /// name and the limits it has used, the chosen model's efforts and context windows beside them,
 /// and under all of them the access, which opens a menu of its own. A search goes through every agent's models, and finds each
-/// of its words in a model's name or its account's, in any order.
-private struct ComposerPicker: View {
+/// of its words in a model's name or its account's, in any order. It chooses for its `target`:
+/// the composer's thread or draft, or a bot's settings.
+struct ModelPicker: View {
     private static let railWidth: CGFloat = 44
     private static let listWidth: CGFloat = 272
     private static let settingsWidth: CGFloat = 200
@@ -138,13 +192,19 @@ private struct ComposerPicker: View {
     private static let railLight = EdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
 
     @Environment(AppStore.self) private var store
-    @Environment(\.composerScope) private var scope
     let part: ComposerPickerPart
+    let target: ModelPickerTarget
+    /// The access's menu, open over the picker.
+    @Binding var accessOpen: Bool
+    let close: () -> Void
     @State private var query = ""
     @State private var agent: Agent?
 
-    init(part: ComposerPickerPart, agent: Agent?) {
+    init(part: ComposerPickerPart, agent: Agent?, target: ModelPickerTarget, accessOpen: Binding<Bool>, close: @escaping () -> Void) {
         self.part = part
+        self.target = target
+        _accessOpen = accessOpen
+        self.close = close
         _agent = State(initialValue: agent)
     }
     @State private var column = ComposerPickerPart.model
@@ -210,7 +270,7 @@ private struct ComposerPicker: View {
         .overlay {
             // A press anywhere else in the picker closes the access menu only, as a menu open
             // inside a menu does.
-            if store.composerAccessOpen {
+            if accessOpen {
                 PressCatcherView { openAccess(false) }
             }
         }
@@ -218,7 +278,7 @@ private struct ComposerPicker: View {
         .dropdownCard()
         // Over the card rather than inside it, which would clip the menu's shadow.
         .overlay(alignment: .bottomTrailing) {
-            if store.composerAccessOpen {
+            if accessOpen {
                 accessMenu
                     .padding(.trailing, Self.padding)
                     .padding(.bottom, Self.accessMenuLift)
@@ -232,19 +292,19 @@ private struct ComposerPicker: View {
         .onChange(of: part) { _, part in
             enter(part, rows: rows, settings: settings, fromKeys: false)
         }
-        .onChange(of: store.composerAccessOpen) { _, open in
+        .onChange(of: accessOpen) { _, open in
             shownAccess = nil
             guard open else { return }
             enter(.access, rows: rows, settings: settings, fromKeys: false)
         }
         .onChange(of: store.composerPickerJump) { _, jump in
-            guard let jump else { return }
+            guard target.shortcuts, let jump else { return }
             store.composerPickerJump = nil
             guard rows.indices.contains(jump) else { return }
             choose(rows[jump])
         }
         .onChange(of: store.composerPickerProviderStep) { _, step in
-            guard let step else { return }
+            guard target.shortcuts, let step else { return }
             store.composerPickerProviderStep = nil
             let agents = self.agents
             guard !agents.isEmpty else { return }
@@ -255,7 +315,7 @@ private struct ComposerPicker: View {
             column = .model
             navigators[.model, default: Navigator()].set(0)
             scrollTarget = 0
-            store.composerAccessOpen = false
+            accessOpen = false
             searching = true
         }
     }
@@ -264,7 +324,7 @@ private struct ComposerPicker: View {
 
     private var groups: [Group] {
         let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let choices = store.composerChoices(scope).filter { searching || agent == nil || $0.account.agent == agent }
+        let choices = target.choices.filter { searching || agent == nil || $0.account.agent == agent }
         let candidates = choices.flatMap { choice in choice.models.map { (choice, $0) } }
         let found = searching
             ? Self.found(query, in: candidates.map { choice, model in [model.name, model.shortName, choice.account.name, choice.account.agent.name] })
@@ -279,8 +339,8 @@ private struct ComposerPicker: View {
                 return Row(account: choice.account, model: model, index: index)
             }
             guard !rows.isEmpty else { return nil }
-            let windows = store.composerServer(scope)?.accountLimits[choice.account.id] ?? []
-            let next = store.composerServer(scope)?.nextAccounts[choice.account.id]
+            let windows = target.server?.accountLimits[choice.account.id] ?? []
+            let next = target.server?.nextAccounts[choice.account.id]
             return Group(title: choice.title, name: choice.name, account: choice.account, windows: windows, next: next, rows: rows)
         }
     }
@@ -297,7 +357,7 @@ private struct ComposerPicker: View {
 
     /// The agents with models here, Claude Code's first.
     private var agents: [Agent] {
-        let offered = Set(store.composerChoices(scope).map(\.account.agent))
+        let offered = Set(target.choices.map(\.account.agent))
         return Agent.allCases.filter(offered.contains)
     }
 
@@ -427,8 +487,8 @@ private struct ComposerPicker: View {
     }
 
     private func modelRow(_ row: Row, items: [NavItem]) -> some View {
-        let chosen = row.model.id == store.composerModel(scope)?.id && row.account.id == store.composerAccount(scope)?.id
-        let key = row.index < 9 ? store.shortcuts.label("modelPicker.jump.\(row.index + 1)", in: store.shortcutContext(composerFocus: false, editableFocus: true)) : nil
+        let chosen = row.model.id == target.model?.id && row.account.id == target.account?.id
+        let key = target.shortcuts && row.index < 9 ? store.shortcuts.label("modelPicker.jump.\(row.index + 1)", in: store.shortcutContext(composerFocus: false, editableFocus: true)) : nil
         return HStack(spacing: DropdownList.gap) {
             AgentIcon(agent: row.model.agent, size: DropdownList.symbol)
             Text(row.model.shortName)
@@ -449,20 +509,20 @@ private struct ComposerPicker: View {
     }
 
     private func choose(_ row: Row) {
-        store.setModel(row.model, account: row.account, in: scope)
+        target.setModel(row.model, row.account)
     }
 
     // MARK: Effort and context window
 
     private var settings: [Setting] {
-        guard let model = store.composerModel(scope) else { return [] }
+        guard let model = target.model else { return [] }
         let efforts = model.efforts.isEmpty ? [] : model.effortChoices.map(Setting.effort)
-        let contexts = model.contexts.count > 1 ? model.contexts.map(Setting.context) : []
+        let contexts = target.contexts && model.contexts.count > 1 ? model.contexts.map(Setting.context) : []
         return efforts + contexts
     }
 
     private func settingsColumn(_ settings: [Setting]) -> some View {
-        let model = store.composerModel(scope)
+        let model = target.model
         return ScrollView {
             settingsList(settings, model: model)
         }
@@ -511,9 +571,9 @@ private struct ComposerPicker: View {
     private func settingRow(_ setting: Setting, index: Int, model: ModelInfo?, settings: [Setting]) -> some View {
         let (title, symbol, isDefault, chosen): (String, Symbol?, Bool, Bool) = switch setting {
         case .effort(let effort):
-            (ComposerView.effortLabel(effort), ComposerView.effortSymbol(effort), effort == model?.defaultEffort, effort == store.composerEffort(scope))
+            (ComposerView.effortLabel(effort), ComposerView.effortSymbol(effort), effort == model?.defaultEffort, effort == target.effort)
         case .context(let context):
-            (context.label, nil, context.isDefault, context == store.composerContext(scope))
+            (context.label, nil, context.isDefault, context == target.context)
         }
         return HStack(spacing: Self.checkGap) {
             HStack(spacing: DropdownList.gap) {
@@ -541,8 +601,8 @@ private struct ComposerPicker: View {
 
     private func pick(_ setting: Setting) {
         switch setting {
-        case .effort(let effort): store.setEffort(effort, in: scope)
-        case .context(let context): store.setContext(context, in: scope)
+        case .effort(let effort): target.setEffort(effort)
+        case .context(let context): target.setContext(context)
         }
     }
 
@@ -554,10 +614,12 @@ private struct ComposerPicker: View {
     private static let accessTabsOutset: CGFloat = 4
 
     private var footer: some View {
-        let current = store.composerAccess(scope)
-        let open = store.composerAccessOpen
+        let current = target.access
+        let open = accessOpen
         return HStack(spacing: 0) {
-            contextFill(store.composerContextFill(scope))
+            if let fill = target.fill {
+                contextFill(fill)
+            }
             Spacer(minLength: 0)
             ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, selected: open || column == .access, opens: true, open: open, tint: .themeForeground) {
                 openAccess(!open)
@@ -592,7 +654,7 @@ private struct ComposerPicker: View {
     /// The access modes as one row of their symbols, the one under the pointer or the arrow keys
     /// named and told about under it.
     private var accessMenu: some View {
-        let current = store.composerAccess(scope)
+        let current = target.access
         let shown = shownAccess ?? current
         return VStack(alignment: .leading, spacing: 8) {
             Text("Access")
@@ -621,20 +683,20 @@ private struct ComposerPicker: View {
 
     /// The access column's light counts the access modes only while their menu is open.
     private var litAccess: Access? {
-        guard column == .access, store.composerAccessOpen, let lit = navigators[.access]?.highlighted,
+        guard column == .access, accessOpen, let lit = navigators[.access]?.highlighted,
               Access.allCases.indices.contains(lit) else { return nil }
         return Access.allCases[lit]
     }
 
     private func openAccess(_ open: Bool) {
-        store.composerAccessOpen = open
+        accessOpen = open
         enter(.access, rows: [], settings: [], fromKeys: false)
         shownAccess = nil
     }
 
     private func setAccess(_ access: Access) {
-        store.setAccess(access, in: scope)
-        store.composerAccessOpen = false
+        target.setAccess(access)
+        accessOpen = false
     }
 
     // MARK: Keys
@@ -643,18 +705,18 @@ private struct ComposerPicker: View {
         switch column {
         case .model: rows.map(Self.item)
         case .effort: settings.map(Self.item)
-        case .access: store.composerAccessOpen ? Access.allCases.map { NavItem($0.label) } : [NavItem(store.composerAccess(scope).label)]
+        case .access: accessOpen ? Access.allCases.map { NavItem($0.label) } : [NavItem(target.access.label)]
         }
     }
 
     private func chosenIndex(in column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> Int? {
         switch column {
         case .model:
-            rows.firstIndex { $0.model.id == store.composerModel(scope)?.id && $0.account.id == store.composerAccount(scope)?.id }
+            rows.firstIndex { $0.model.id == target.model?.id && $0.account.id == target.account?.id }
         case .effort:
-            settings.firstIndex(of: .effort(store.composerEffort(scope) ?? "")) ?? (settings.isEmpty ? nil : 0)
+            settings.firstIndex(of: .effort(target.effort ?? "")) ?? (settings.isEmpty ? nil : 0)
         case .access:
-            store.composerAccessOpen ? Access.allCases.firstIndex(of: store.composerAccess(scope)) : 0
+            accessOpen ? Access.allCases.firstIndex(of: target.access) : 0
         }
     }
 
@@ -683,7 +745,7 @@ private struct ComposerPicker: View {
     /// The keys the search passes on: the column's navigator takes them, and → and ← go between
     /// the columns. While the access menu is open, they go through its modes instead.
     private func navigate(_ key: NavKey, mode: NavMode, rows: [Row], settings: [Setting]) -> Bool {
-        guard !store.composerAccessOpen else { return navigateAccess(key) }
+        guard !accessOpen else { return navigateAccess(key) }
         let items = items(of: column, rows: rows, settings: settings)
         switch navigators[column, default: Navigator()].key(key, items: items, mode: mode) {
         case .moved:
@@ -692,7 +754,7 @@ private struct ComposerPicker: View {
         case .activate(let index):
             pick(index, in: column, rows: rows, settings: settings)
         case .close:
-            store.composerPicker = nil
+            close()
         case .into:
             move(1, rows: rows, settings: settings)
         case .out:

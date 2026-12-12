@@ -82,8 +82,24 @@ extension View {
     }
 }
 
-/// Brings up the card of the thread whose row the pointer rests on. It waits a moment the first
-/// time, then goes at once to every row the pointer moves to, and shortly after it went away.
+/// What a sidebar row's card is of.
+enum Peeked {
+    case thread(String)
+    case bot(String)
+    case group(String)
+
+    func card(_ store: AppStore) -> AnyView {
+        switch self {
+        case .thread(let id): AnyView(ThreadCard(threadID: id).environment(store))
+        case .bot(let id): AnyView(BotCard(botID: id).environment(store))
+        case .group(let id): AnyView(GroupCard(groupID: id).environment(store))
+        }
+    }
+}
+
+/// Brings up the card of the thread, bot or group chat whose row the pointer rests on. It waits a
+/// moment the first time, then goes at once to every row the pointer moves to, and shortly after
+/// it went away.
 final class ThreadPeek {
     static let shared = ThreadPeek()
     private static let rest: TimeInterval = 0.3
@@ -102,14 +118,14 @@ final class ThreadPeek {
         #endif
     }
 
-    /// The pointer is on the thread's row, `row` in `view`, or on no thread's.
-    func point(at thread: ThreadInfo?, row: CGRect, in view: PlatformView, store: AppStore) {
+    /// The pointer is on the row of what `peeked` is, `row` in `view`, or on a row without a card.
+    func point(at peeked: Peeked?, row: CGRect, in view: PlatformView, store: AppStore) {
         waiting?.invalidate()
-        guard let thread, !Self.behindModal else {
+        guard let peeked, !Self.behindModal else {
             hide()
             return
         }
-        let content = AnyView(ThreadCard(threadID: thread.id).environment(store))
+        let content = peeked.card(store)
         guard card.isShown || Date().timeIntervalSince(hiddenAt) < Self.linger else {
             waiting = Timer.scheduledTimer(withTimeInterval: Self.rest, repeats: false) { [weak self, weak view] _ in
                 guard let self, let view else { return }

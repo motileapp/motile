@@ -1,11 +1,14 @@
-//! Bots and group chats: the New Bot page and what their settings show.
+//! Bots and group chats: the New Bot page, their settings pages and what they show.
 
-mod group_settings;
+pub mod group_settings;
 pub mod new_bot;
 mod routine;
-mod settings;
+pub mod settings;
 pub mod sheets;
 pub mod welcome;
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -13,14 +16,13 @@ use motile_core::bots::BotView;
 use motile_core::bots::face::drawing;
 use motile_protocol::wire::{BotColor, BotShape};
 
-use crate::theme::{IconSize, Radius, TextSize, colors};
+use crate::settings::layout;
+use crate::store::Store;
+use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::reorder::{Handlers, Reorder};
-use crate::ui::swatch::Swatch;
-use crate::ui::{ActionButton, PickMark, Switch, beside, edges, highlight};
-
-/// The room between a modal's fields.
-const FIELD_GAP: f32 = 18.;
+use crate::ui::swatch::swatch_dot;
+use crate::ui::{ActionButton, PickMark, edges, highlight, sharing};
 
 type Pick<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
@@ -29,7 +31,14 @@ pub fn title<T: std::fmt::Debug>(choice: T) -> String {
     format!("{choice:?}")
 }
 
-/// A row of colours and a row of shapes, the chosen one of each marked.
+/// The room between the face picker's buttons, and between its two rows.
+const PICK_GAP: f32 = 4.;
+const PICK_ROW_GAP: f32 = 12.;
+/// A colour's dot, as wide as a shape's face looks.
+const SWATCH: f32 = 19.;
+
+/// A row of colours and a row of shapes, the chosen one of each marked. Each button takes the
+/// presses of its half of the room around it.
 pub fn face_picker(
     id: &str,
     shape: BotShape,
@@ -41,29 +50,35 @@ pub fn face_picker(
     let (on_shape, on_color): (Pick<BotShape>, Pick<BotColor>) =
         (std::rc::Rc::new(on_shape), std::rc::Rc::new(on_color));
     let tint = face_color(color.token(), cx);
+    let pick_button = |name: String, picture: AnyElement, help: String, selected: bool, margin: Edges<f32>| {
+        ActionButton::new(SharedString::from(name), "")
+            .picture(picture)
+            .symbol_size(IconSize::Xl)
+            .help(help)
+            .ghost()
+            .large()
+            .selected(selected)
+            .margin(margin)
+    };
     let colors = BotColor::ALL.into_iter().enumerate().map(|(index, option)| {
         let pick = on_color.clone();
-        Swatch::new(SharedString::from(format!("{id}-color-{index}")), face_color(option.token(), cx), title(option))
-            .selected(option == color)
+        let margin = Edges { bottom: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotColor::ALL.len()) };
+        let dot = swatch_dot(face_color(option.token(), cx), SWATCH, cx).into_any_element();
+        pick_button(format!("{id}-color-{index}"), dot, title(option), option == color, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
     });
     let shapes = BotShape::ALL.into_iter().enumerate().map(|(index, option)| {
         let pick = on_shape.clone();
-        ActionButton::new(SharedString::from(format!("{id}-shape-{index}")), "")
-            .picture(bot_face(&drawing(option), tint, IconSize::Xl.side()))
-            .help(title(option))
-            .ghost()
-            .large()
-            .selected(option == shape)
-            .margin(beside(2., 2.))
+        let margin = Edges { top: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotShape::ALL.len()) };
+        let face = bot_face(&drawing(option), tint, IconSize::Xl.side()).into_any_element();
+        pick_button(format!("{id}-shape-{index}"), face, title(option), option == shape, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
     });
     div()
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(12.))
-        .child(div().flex().items_center().gap(px(4.)).children(colors))
+        .child(div().flex().items_center().children(colors))
         .child(div().flex().items_center().children(shapes))
 }
 
@@ -86,36 +101,118 @@ pub fn form_field(
         })
 }
 
-/// A setting that is on or off: its title and what it does, and the switch at the end.
-pub fn switch_row(
-    id: &str,
-    title: &str,
-    caption: &str,
-    on: bool,
-    change: impl Fn(bool, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> Div {
-    div()
-        .px(px(4.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).child(title.to_string()))
-                .child(
-                    div()
-                        .text_size(TextSize::Xs)
-                        .text_color(colors(cx).muted_stronger_foreground)
-                        .child(caption.to_string()),
+/// How far a chat's settings page's Save stands from the pane's right edge, past the window's
+/// buttons where the app draws them at its end.
+const PAGE_TRAILING: f32 = 14.;
+
+/// The frame of a chat's settings, a page in place of the chat as New Bot is: what it sets in the
+/// Settings page's column, scrolling and faded under the top bar, which holds the way back, the
+/// page's title and Save.
+#[derive(Default)]
+pub struct PageFrame {
+    /// How far the title starts from the pane's left edge: past the window's buttons when the
+    /// sidebar is hidden.
+    pub title_inset: f32,
+    /// The room the window's own buttons take at the top bar's end.
+    pub trailing_room: f32,
+    moving: Rc<Cell<bool>>,
+}
+
+impl PageFrame {
+    pub fn new() -> Self {
+        Self { title_inset: 20., ..Default::default() }
+    }
+
+    /// The page: Back, a line and `title` at the top bar's start, `save` at its end, and the
+    /// `groups` under it.
+    pub fn render(
+        &self,
+        id: &str,
+        title: String,
+        save: ActionButton,
+        groups: Vec<AnyElement>,
+        store: &Entity<Store>,
+        cx: &App,
+    ) -> Stateful<Div> {
+        let c = colors(cx);
+        let size = ControlSize::Regular;
+        let store = store.clone();
+        let back = ActionButton::new(SharedString::from(format!("{id}-back")), "Back")
+            .symbol("arrow-left")
+            .ghost()
+            .help("Back to the chat (Esc)")
+            .on_click(move |_, _, cx| {
+                store.update(cx, |store, cx| {
+                    store.close_route();
+                    cx.notify();
+                })
+            });
+        let top_bar = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(theme::TOP_BAR))
+            .pl(px(self.title_inset))
+            .pr(px(PAGE_TRAILING + self.trailing_room))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(size.padding()))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .ml(px(size.symbol_outset() - size.padding()))
+                            .mr(px(-size.padding()))
+                            .child(back),
+                    )
+                    .child(div().flex_shrink_0().w(px(1.)).h(px(14.)).bg(c.border))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(size.text_size())
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(title),
+                    ),
+            )
+            .child(div().flex_shrink_0().child(save));
+        div()
+            .id(SharedString::from(id.to_string()))
+            .occlude()
+            .size_full()
+            .relative()
+            .bg(c.background)
+            .text_color(c.foreground)
+            .child(
+                div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(
+                    div().id(SharedString::from(format!("{id}-scroll"))).size_full().overflow_y_scroll().child(
+                        layout::column(div().flex().flex_col().gap(px(layout::GROUP_GAP)).children(groups))
+                            .pt(px(layout::PAGE_PADDING))
+                            .pb(px(layout::END_ROOM)),
+                    ),
                 ),
-        )
-        .child(Switch::new(SharedString::from(id.to_string()), on).on_change(change))
+            )
+            .child(crate::settings::top_fade(c.background))
+            .child(crate::ui::window_drag_strip(
+                SharedString::from(format!("{id}-top-bar")),
+                theme::TOP_BAR,
+                &self.moving,
+            ))
+            .child(top_bar)
+    }
+}
+
+/// Whether the key press is ⌘S, which saves a chat's settings.
+pub fn is_save(event: &KeyDownEvent) -> bool {
+    let (key, modifiers) = (&event.keystroke.key, &event.keystroke.modifiers);
+    key == "s" && modifiers.secondary() && !modifiers.shift && !modifiers.alt
 }
 
 /// The answer order's word, "first" to "sixth".

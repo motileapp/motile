@@ -34,7 +34,7 @@ data class SkillRow(
     )
 
     companion object {
-        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.Bot, mention = MemberMention(member))
+        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.BotFace, mention = MemberMention(member))
     }
 }
 

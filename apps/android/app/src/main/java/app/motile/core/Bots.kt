@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** The shapes a bot's face can have, in the New Bot sheet's order. */
 enum class BotShape(val raw: String) {
-    Circle("circle"), Blob("blob"), Square("square"), Pill("pill"), Triangle("triangle"), Hexagon("hexagon"), Cloud("cloud"), Drop("drop");
+    Circle("circle"), Blob("blob"), Square("square"), Pill("pill"), Triangle("triangle"), Home("home"), Hexagon("hexagon"), Cloud("cloud"), Drop("drop"), Ghost("ghost");
 
     val title: String get() = raw.replaceFirstChar { it.uppercase() }
 
@@ -364,10 +364,25 @@ data class NewBot(
     val color: BotColor = BotColor.entries.random(),
     /** The server it is made on, where there is a choice. */
     val serverID: String? = null,
+    /** The model it runs, under which account and at which effort, once picked in the sheet. Until then the composer's last choices on its server. */
+    val model: String? = null,
+    val agentAccount: String? = null,
+    val effort: String? = null,
+    /** How much it may do without asking. */
+    val access: Access = Access.Auto,
     /** Its server is making it. */
     val creating: Boolean = false,
 ) {
     val trimmedName: String get() = name.trim()
+}
+
+/** The model a bot runs, its account and its effort, null where the model has none. */
+data class BotRuns(val model: ModelInfo?, val account: AgentAccount?, val effort: String?)
+
+/** The effort a bot runs `model` at: `effort` where the model offers it, else the model's default, else its first. */
+fun botEffort(effort: String, model: ModelInfo?): String {
+    if (model == null || effort in model.effortChoices) return effort
+    return model.defaultEffort ?: model.effortChoices.firstOrNull() ?: ""
 }
 
 /** The group chat the New Group Chat sheet makes. */

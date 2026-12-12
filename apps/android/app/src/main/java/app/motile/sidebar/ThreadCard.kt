@@ -136,11 +136,18 @@ private fun LevelWithFirstLine(wraps: Boolean, icon: @Composable () -> Unit) {
     Box(Modifier.height(with(LocalDensity.current) { line.toDp() }), contentAlignment = Alignment.Center) { icon() }
 }
 
-/** The thread whose card shows, and its row in the window. */
-data class Peek(val threadID: String, val row: Rect)
+/** What a card beside a row is of: a thread, a bot or a group chat. */
+sealed interface Peeked {
+    data class Thread(val id: String) : Peeked
+    data class Bot(val id: String) : Peeked
+    data class Group(val id: String) : Peeked
+}
+
+/** What the card that shows is of, and its row in the window. */
+data class Peek(val peeked: Peeked, val row: Rect)
 
 /**
- * Brings up the card of the thread whose row the pointer rests on. It waits a moment the first
+ * Brings up the card of the thread, bot or group chat whose row the pointer rests on. It waits a moment the first
  * time, then goes at once to every row the pointer moves to, and shortly after it went away.
  */
 @Stable
@@ -150,11 +157,11 @@ class ThreadPeek {
     private var waiting: Job? = null
     private var hiddenAt = 0L
 
-    /** The pointer is on the thread's row, `row` in the window, or on no thread's. */
-    fun point(threadID: String?, row: Rect, scope: CoroutineScope) {
+    /** The pointer is on the row of what is `peeked`, `row` in the window, or on no row with a card. */
+    fun point(peeked: Peeked?, row: Rect, scope: CoroutineScope) {
         waiting?.cancel()
-        if (threadID == null) return hide()
-        val peek = Peek(threadID, row)
+        if (peeked == null) return hide()
+        val peek = Peek(peeked, row)
         if (shown != null || SystemClock.uptimeMillis() - hiddenAt < LINGER) {
             shown = peek
             return
@@ -178,11 +185,15 @@ class ThreadPeek {
     }
 }
 
-/** Tells `peek` when a pointer comes onto the row and leaves it. */
+/** Tells `peek` when a pointer comes onto the thread's row and leaves it. */
 @Composable
-fun Modifier.peeks(threadID: String?, peek: ThreadPeek): Modifier {
+fun Modifier.peeks(threadID: String?, peek: ThreadPeek): Modifier = peeks(threadID?.let(Peeked::Thread), peek)
+
+/** Tells `peek` when a pointer comes onto the row of what is `peeked` and leaves it. */
+@Composable
+fun Modifier.peeks(peeked: Peeked?, peek: ThreadPeek): Modifier {
     val scope = rememberCoroutineScope()
-    val id by rememberUpdatedState(threadID)
+    val id by rememberUpdatedState(peeked)
     var bounds by remember { mutableStateOf(Rect.Zero) }
     return onGloballyPositioned { bounds = it.boundsInWindow() }
         .pointerInput(peek) {
@@ -203,7 +214,7 @@ fun Modifier.peeks(threadID: String?, peek: ThreadPeek): Modifier {
 private val cardMargin = 16.dp
 private val cardGap = 4.dp
 
-/** The card beside its row: level with the row's top, lifted where it would pass the window's bottom. */
+/** The card beside its row, of a thread, a bot or a group chat: level with the row's top, lifted where it would pass the window's bottom. */
 @Composable
 fun ThreadPeekCard(peek: ThreadPeek) {
     val shown = peek.shown ?: return
@@ -220,7 +231,11 @@ fun ThreadPeekCard(peek: ThreadPeek) {
     LaunchedEffect(Unit) { alpha.animateTo(1f, tween(100)) }
     Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         Box(Modifier.graphicsLayer { this.alpha = alpha.value }.padding(cardMargin)) {
-            ThreadCard(shown.threadID)
+            when (val peeked = shown.peeked) {
+                is Peeked.Thread -> ThreadCard(peeked.id)
+                is Peeked.Bot -> BotCard(peeked.id)
+                is Peeked.Group -> GroupCard(peeked.id)
+            }
         }
     }
 }

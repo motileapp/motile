@@ -71,6 +71,8 @@ import app.motile.composer.ComposerView
 import app.motile.composer.MovedThreadBar
 import app.motile.composer.UnlinkedThreadBar
 import app.motile.core.AppStore
+import app.motile.core.openBotSettings
+import app.motile.core.openGroupSettings
 import app.motile.core.Toast
 import app.motile.core.PanelPage
 import app.motile.core.Project
@@ -282,7 +284,11 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
             val project = store.gitProject
             val control = project?.gitControl
             val base = store.draftBaseToPull
+            val bot = store.selectedBot?.takeIf { !agentShown }
+            val group = store.selectedGroup
             when {
+                bot != null -> GlassButton(Symbol.SlidersHorizontal, "${bot.name}'s settings", onClick = { store.openBotSettings(bot) }, bare = true)
+                group != null -> GlassButton(Symbol.SlidersHorizontal, "The group chat's settings", onClick = { store.openGroupSettings(group) }, bare = true)
                 project != null && control != null -> GitButton(project, control)
                 project != null && store.canInitializeGit(project) -> InitializeGitButton(project)
                 base != null -> PullBaseButton(base)

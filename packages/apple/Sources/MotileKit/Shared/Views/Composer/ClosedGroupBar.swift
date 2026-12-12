@@ -35,7 +35,7 @@ struct ClosedGroupBar: View {
         .composerSurface(in: RoundedRectangle(cornerRadius: ComposerView.radius, style: .continuous), shadow: .md)
         .anchorPreference(key: ComposerPlace.self, value: .bounds) { ComposerPlace.Value(box: $0) }
         .composerOutlineShadow()
-        .frame(maxWidth: Theme.chatComposerWidth)
+        .frame(maxWidth: Theme.composerWidth)
     }
 
     /// How far the words stand from the box's side, as the composer's text does.

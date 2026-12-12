@@ -8,18 +8,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -125,18 +123,35 @@ private fun eyeMotion(mood: FaceMood): EyeMotion? {
 @Composable
 fun GroupFaces(faces: List<GroupFace>, size: IconSize, modifier: Modifier = Modifier, shown: Int = 3) = GroupFaces(faces, symbolSide(size), modifier, shown)
 
+/**
+ * The faces from the back one to the front one, each in a layer of its own, where every face in front of it is cut out of it
+ * with a line's width of room around its outline, so what lies under the faces shows between them, on any row.
+ */
 @Composable
 fun GroupFaces(faces: List<GroupFace>, side: Dp, modifier: Modifier = Modifier, shown: Int = 3) {
     val drawn = faces.take(shown)
     val face = if (drawn.size > 1) side * 0.7f else side
     val step = if (drawn.size > 1) (side - face) / (drawn.size - 1) else side * 0f
-    val background = Theme.colors.background
-    Box(modifier.size(side).clearAndSetSemantics {}) {
-        drawn.withIndex().reversed().forEach { (index, member) ->
-            val ring = if (drawn.size > 1) face * 0.06f else face * 0f
-            Box(Modifier.offset(step * index - ring, step * index - ring).background(background, CircleShape).padding(ring)) {
-                BotFace(member.drawing, member.color, face)
+    val palette = Theme.colors
+    Canvas(modifier.size(side).clearAndSetSemantics {}) {
+        val faceSide = face.toPx()
+        val stepSide = step.toPx()
+        // Room past the frame for a face's stroke, which reaches a little past the side.
+        val spill = faceSide * 0.06f
+        val layer = Rect(-spill, -spill, size.width + spill, size.height + spill)
+        val outlines = drawn.map { it.drawing.outline(faceSide) }
+        for (index in drawn.indices.reversed()) {
+            val member = drawn[index]
+            val line = member.drawing.stroke * faceSide / member.drawing.size
+            drawContext.canvas.saveLayer(layer, Paint())
+            drawFace(member.drawing, member.color.color(palette), Offset(stepSide * index, stepSide * index), faceSide)
+            for (above in 0 until index) {
+                translate(stepSide * above, stepSide * above) {
+                    drawPath(outlines[above], Color.Black, blendMode = BlendMode.DstOut)
+                    drawPath(outlines[above], Color.Black, style = Stroke(3 * line, join = StrokeJoin.Round), blendMode = BlendMode.DstOut)
+                }
             }
+            drawContext.canvas.restore()
         }
     }
 }

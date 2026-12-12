@@ -15,6 +15,7 @@ use gpui_kit::*;
 
 use crate::composer::Composer;
 use crate::composer::children::agent_bar;
+use crate::main_view::{PANEL_BUTTONS_INSET, toolbar_button};
 use crate::models::{AgentViewExt, Project};
 use crate::store::{ComposerScope, PanelPage, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
@@ -134,7 +135,7 @@ impl ThreadPane {
 
     /// How wide the pane is, which decides how much the composer's controls say.
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        let widest = if self.store.read(cx).chat_open() { theme::CHAT_COMPOSER_WIDTH } else { theme::COMPOSER_WIDTH };
+        let widest = theme::COMPOSER_WIDTH;
         let composer = (width - 2. * theme::COMPOSER_PADDING).min(widest);
         self.composer.update(cx, |view, cx| {
             if (view.width - composer).abs() > 0.5 {
@@ -155,7 +156,9 @@ impl ThreadPane {
         let title = self.title(cx);
         let git_project = store.git_project();
         let chat_title = self.chat_title(cx);
-        let control: Option<AnyElement> = if let Some(button) = self.chat_settings_button(cx) {
+        let settings = self.chat_settings_button(cx);
+        let chat_settings = settings.is_some();
+        let control: Option<AnyElement> = if let Some(button) = settings {
             Some(button.into_any_element())
         } else if let Some(button) = crate::git::git_button(&self.store, &self.git_menu, cx) {
             Some(button)
@@ -173,8 +176,13 @@ impl ThreadPane {
             .right_0()
             .h(px(theme::TOP_BAR))
             .pl(px(self.title_inset))
-            // Room for the button that shows the right panel, which is at the window's edge.
-            .pr(px(if self.beside_panel { 4. } else { TOOLBAR_WIDTH + 12. + self.trailing_room }))
+            // Room for the button that shows the right panel, which is at the window's edge. A
+            // chat's settings button touches it, so that no click falls between the two.
+            .pr(px(if self.beside_panel {
+                4.
+            } else {
+                TOOLBAR_WIDTH + if chat_settings { PANEL_BUTTONS_INSET } else { 12. } + self.trailing_room
+            }))
             .flex()
             .items_center()
             .gap(px(8.))
@@ -279,31 +287,25 @@ impl ThreadPane {
         if let Some(bot) = store.selected_bot() {
             let bot_id = bot.bot.id.clone();
             return Some(
-                ActionButton::new("chat-settings", "Settings")
-                    .symbol("sliders-horizontal")
-                    .ghost()
-                    .help(format!("{}'s settings", bot.bot.name))
-                    .on_click(move |_, _, cx| {
+                toolbar_button("chat-settings", "sliders-horizontal", format!("{}'s settings", bot.bot.name)).on_click(
+                    move |_, _, cx| {
                         handle.update(cx, |store, cx| {
                             store.open_bot_settings(&bot_id);
                             cx.notify();
                         })
-                    }),
+                    },
+                ),
             );
         }
         let group_id = store.selected_group()?.group.id.clone();
-        Some(
-            ActionButton::new("chat-settings", "Settings")
-                .symbol("sliders-horizontal")
-                .ghost()
-                .help("The group chat's settings")
-                .on_click(move |_, _, cx| {
-                    handle.update(cx, |store, cx| {
-                        store.open_group_settings(&group_id);
-                        cx.notify();
-                    })
-                }),
-        )
+        Some(toolbar_button("chat-settings", "sliders-horizontal", "The group chat's settings").on_click(
+            move |_, _, cx| {
+                handle.update(cx, |store, cx| {
+                    store.open_group_settings(&group_id);
+                    cx.notify();
+                })
+            },
+        ))
     }
 
     /// Before the title, the way back to the thread from the agent shown in its place, or to the
