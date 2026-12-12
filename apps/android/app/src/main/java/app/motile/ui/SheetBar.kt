@@ -10,14 +10,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Symbol
-import app.motile.theme.LocalForeground
 import app.motile.theme.LocalPalette
 import app.motile.theme.IconSize
 import app.motile.theme.TextSize
@@ -40,7 +38,7 @@ private val buttonEdge: Dp
 private val iconGap = 8.dp
 
 /**
- * A sheet's bar, as Android's: the way back when there is one, the title at the start, in `titleColor` when it has one, after the
+ * A sheet's bar, as Android's: the way back when there is one, the title at the start, after the
  * `icon` of what the sheet shows when it has one, and the actions at the end, on no glass. A sheet closes by its handle, the back gesture or a press
  * outside it, so the bar has no button for that.
  */
@@ -48,7 +46,6 @@ private val iconGap = 8.dp
 fun SheetBar(
     title: String,
     modifier: Modifier = Modifier,
-    titleColor: Color? = null,
     subtitle: String? = null,
     back: (() -> Unit)? = null,
     icon: (@Composable (IconSize) -> Unit)? = null,
@@ -66,7 +63,7 @@ fun SheetBar(
         ) {
             icon?.invoke(iconSize(text = titleSize))
             Column {
-                Text(title, Modifier.semantics { heading() }, size = titleSize, weight = FontWeight.SemiBold, color = titleColor ?: LocalForeground.current, maxLines = 1)
+                Text(title, Modifier.semantics { heading() }, size = titleSize, weight = FontWeight.SemiBold, maxLines = 1)
                 subtitle?.let { Text(it, size = TextSize.Xs, color = LocalPalette.current.mutedForeground, maxLines = 1) }
             }
         }
