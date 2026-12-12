@@ -10,7 +10,7 @@ use super::rows::row_light;
 use super::shelves::toggle_stats;
 use super::{Shelf, Sidebar, row_margin};
 use crate::models::ThreadInfo;
-use crate::store::Selection;
+use crate::store::{Selection, SidebarList};
 use crate::ui::Reorder;
 use crate::ui::reorder::Handlers;
 use motile_core::api::Section;
@@ -28,7 +28,7 @@ pub(super) const THREAD_ORDER: Handlers<Sidebar, Moving> = Handlers {
             .map(|plan| {
                 plan.row_threads
                     .iter()
-                    .map(|row| row.clone().filter(|(section, _)| *section == thread.section).map(|(_, id)| id))
+                    .map(|row| row.clone().filter(|(list, _)| *list == SidebarList::of(&thread)).map(|(_, id)| id))
                     .collect()
             })
             .unwrap_or_default();
@@ -82,7 +82,7 @@ impl Sidebar {
             .map(|(top, height)| Bounds { origin: point(px(0.), px(*top)), size: size(width, px(*height)) })
             .collect();
         self.reorder.measure_content(bounds);
-        let list = Some(thread.section);
+        let list = Some(SidebarList::of(&thread));
         let first = plan.movable.iter().position(|movable| *movable == list).unwrap_or(index);
         let last = plan.movable.iter().rposition(|movable| *movable == list).unwrap_or(index);
         let hovered = self.hovering(&row_key(&thread));

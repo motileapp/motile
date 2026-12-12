@@ -16,7 +16,7 @@ import {
   ShieldIcon,
   type LucideIcon,
 } from "lucide-react"
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { ChatRow } from "./chat"
 import type { Chat } from "./chats"
 import { AgentIcon, ProjectIcon, ServerMark } from "./icons"
@@ -46,7 +46,7 @@ export function Sidebar({
 }: {
   actions: ReactNode
   threads: Thread[]
-  /** The bots' chats and group chats, listed after the newest thread. */
+  /** The bots' chats and group chats, listed above the threads, each under a line while both are there. */
   chats: Chat[]
   selectedId: string
   elapsed: (since: number) => string
@@ -55,6 +55,8 @@ export function Sidebar({
   onPoint: (thread: Thread | ShelvedThread | null, row?: HTMLElement) => void
 }) {
   const [search, setSearch] = useState("")
+  const [botsOpen, setBotsOpen] = useState(true)
+  const [threadsOpen, setThreadsOpen] = useState(true)
   const [workingOpen, setWorkingOpen] = useState(true)
   const [snoozedOpen, setSnoozedOpen] = useState(false)
   const [archivedOpen, setArchivedOpen] = useState(false)
@@ -68,6 +70,22 @@ export function Sidebar({
   const results = searchResults(threads, query, found)
   const active = threads.filter((thread) => !isWorking(thread))
   const working = threads.filter(isWorking)
+  /** The bots and the threads each sit under a line only while both are there. */
+  const shelves = chats.length > 0 && active.length > 0
+  const threadRows = active.map((thread) => (
+    <ThreadRow
+      key={thread.id}
+      thread={thread}
+      selected={thread.id === selectedId}
+      elapsed={elapsed}
+      onSelect={() => {
+        onPoint(null)
+        setRevealed(null)
+        onSelect(thread.id)
+      }}
+      onPoint={onPoint}
+    />
+  ))
 
   // What was found for the search before stays while it fits, until the messages are searched.
   const changeSearch = (text: string) => {
@@ -153,34 +171,52 @@ export function Sidebar({
             {searching ? "Searching messages" : "No threads found"}
           </p>
         )}
-        {!query &&
-          active.map((thread, index) => (
-            <Fragment key={thread.id}>
-              <ThreadRow
-                thread={thread}
-                selected={thread.id === selectedId}
-                elapsed={elapsed}
+        {!query && shelves && (
+          <>
+            <Section
+              title="Bots"
+              count={chats.length}
+              open={botsOpen}
+              onToggle={() => setBotsOpen(!botsOpen)}
+            >
+              {chats.map((chat) => (
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  selected={chat.id === selectedId}
+                  onSelect={() => {
+                    setRevealed(null)
+                    onSelect(chat.id)
+                  }}
+                />
+              ))}
+            </Section>
+            <Section
+              title="Threads"
+              count={active.length}
+              open={threadsOpen}
+              onToggle={() => setThreadsOpen(!threadsOpen)}
+            >
+              {threadRows}
+            </Section>
+          </>
+        )}
+        {!query && !shelves && (
+          <>
+            {chats.map((chat) => (
+              <ChatRow
+                key={chat.id}
+                chat={chat}
+                selected={chat.id === selectedId}
                 onSelect={() => {
-                  onPoint(null)
                   setRevealed(null)
-                  onSelect(thread.id)
+                  onSelect(chat.id)
                 }}
-                onPoint={onPoint}
               />
-              {index === 0 &&
-                chats.map((chat) => (
-                  <ChatRow
-                    key={chat.id}
-                    chat={chat}
-                    selected={chat.id === selectedId}
-                    onSelect={() => {
-                      setRevealed(null)
-                      onSelect(chat.id)
-                    }}
-                  />
-                ))}
-            </Fragment>
-          ))}
+            ))}
+            {threadRows}
+          </>
+        )}
         {!query && (working.length > 0 || snoozedThreads.length > 0 || archivedThreads.length > 0) && (
           <>
           <div className="min-h-[11px] flex-1" />
@@ -493,7 +529,7 @@ const isWorking = (thread: Thread) =>
   thread.status.kind === "monitoring" ||
   thread.status.kind === "agents"
 
-/** A part of the list at its bottom: its line, laid out as a row, with its name lit only under the pointer, how
+/** A shelf of the list: its line, laid out as a row, with its name lit only under the pointer, how
  * many threads it holds, always the quietest, a line and its chevron, then its rows. */
 function Section({
   title,

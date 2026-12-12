@@ -1,6 +1,6 @@
-//! The lines of the working, the snoozed and the archived threads in the list, and the shelf of
-//! the servers under it: a line that opens into a list, which the line above it makes taller or
-//! shorter. The offer to undo archiving, snoozing or deleting threads, or discarding a draft, stands
+//! The lines of the awake bots, the active, the working, the snoozed and the archived threads in
+//! the list, and the shelf of the servers under it: a line that opens into a list, which the line above it makes
+//! taller or shorter. The offer to undo archiving, snoozing or deleting threads, or discarding a draft, stands
 //! above the servers.
 
 use std::time::Duration;
@@ -17,7 +17,7 @@ use super::updates::ServerUpdateStatus;
 use super::{BUTTON_OUTSET, DONE_ROW_HEIGHT, ROW_GAP, ROW_PADDING, SIDEBAR_EDGE, Shelf, Sidebar, row_margin};
 use crate::models::{Server, ThreadInfo, section_label};
 use crate::prefs::Prefs;
-use crate::store::{Store, UndoNotice};
+use crate::store::{BOTS_EXPANDED, SidebarList, Store, THREADS_EXPANDED, UndoNotice};
 use crate::theme::{self, IconSize, Opacity, TextSize, colors};
 use crate::ui::{Highlight, divider, ease_out, icons, tabular_numbers, tooltip};
 
@@ -36,6 +36,8 @@ impl Shelf {
 
     fn height_key(self) -> &'static str {
         match self {
+            Shelf::Bots => "sidebar.botsHeight",
+            Shelf::Threads => "sidebar.threadsHeight",
             Shelf::Working => "sidebar.workingHeight",
             Shelf::Sleeping => "sidebar.sleepingHeight",
             Shelf::Snoozed => "sidebar.snoozedHeight",
@@ -46,6 +48,8 @@ impl Shelf {
 
     fn expanded_key(self) -> &'static str {
         match self {
+            Shelf::Bots => BOTS_EXPANDED,
+            Shelf::Threads => THREADS_EXPANDED,
             Shelf::Working => "sidebar.workingExpanded",
             Shelf::Sleeping => "sidebar.sleepingExpanded",
             Shelf::Snoozed => "sidebar.snoozedExpanded",
@@ -54,22 +58,26 @@ impl Shelf {
         }
     }
 
-    /// Whether the part is open. The working threads and the sleeping bots are, until the user
-    /// closes them.
+    /// Whether the part is open. The awake bots, the active and the working threads and the
+    /// sleeping bots are, until the user closes them.
     pub fn expanded(self, prefs: &Prefs) -> bool {
-        prefs.get(self.expanded_key()).unwrap_or(matches!(self, Shelf::Working | Shelf::Sleeping))
+        let open = matches!(self, Shelf::Bots | Shelf::Threads | Shelf::Working | Shelf::Sleeping);
+        prefs.get(self.expanded_key()).unwrap_or(open)
     }
 
     pub fn open(self, prefs: &mut Prefs, open: bool) {
         prefs.set(self.expanded_key(), open);
     }
 
-    /// The part of the list a thread is in: a sleeping chat's, or its section's.
+    /// The part of the list a thread is in: an awake chat's, a sleeping chat's, or its section's.
     pub fn of_thread(thread: &ThreadInfo) -> Option<Shelf> {
         if thread.asleep.is_some() {
             return Some(Shelf::Sleeping);
         }
-        Shelf::of(thread.section)
+        if SidebarList::of(thread) == SidebarList::Bots {
+            return Some(Shelf::Bots);
+        }
+        Some(Shelf::of(thread.section).unwrap_or(Shelf::Threads))
     }
 
     /// The part of the list the threads of a section are in.
@@ -84,6 +92,8 @@ impl Shelf {
 
     fn title(self) -> &'static str {
         match self {
+            Shelf::Bots => "Bots",
+            Shelf::Threads => "Threads",
             Shelf::Working => section_label(Section::Working).0,
             Shelf::Sleeping => "Resting",
             Shelf::Snoozed => section_label(Section::Snoozed).0,
@@ -93,6 +103,8 @@ impl Shelf {
 
     pub fn threads(self, store: &Store) -> &[ThreadInfo] {
         match self {
+            Shelf::Bots => store.bot_chats(),
+            Shelf::Threads => store.active_threads(),
             Shelf::Working => store.working_threads(),
             Shelf::Sleeping => store.sleeping_chats(),
             Shelf::Snoozed => store.snoozed_threads(),
@@ -103,6 +115,8 @@ impl Shelf {
 
     pub fn group(self) -> &'static str {
         match self {
+            Shelf::Bots => "bots-shelf",
+            Shelf::Threads => "threads-shelf",
             Shelf::Working => "working-shelf",
             Shelf::Sleeping => "sleeping-shelf",
             Shelf::Snoozed => "snoozed-shelf",
@@ -113,6 +127,8 @@ impl Shelf {
 
     fn resize_id(self) -> &'static str {
         match self {
+            Shelf::Bots => "bots-resize",
+            Shelf::Threads => "threads-resize",
             Shelf::Working => "working-resize",
             Shelf::Sleeping => "sleeping-resize",
             Shelf::Snoozed => "snoozed-resize",
@@ -133,6 +149,8 @@ impl Shelf {
 
     fn list_id(self) -> &'static str {
         match self {
+            Shelf::Bots => "bots-list",
+            Shelf::Threads => "threads-list",
             Shelf::Working => "working-list",
             Shelf::Sleeping => "sleeping-list",
             Shelf::Snoozed => "snoozed-list",
@@ -371,14 +389,18 @@ impl Sidebar {
         .into_any_element()
     }
 
-    /// The working, the snoozed or the archived threads' line in the list, which opens and closes
-    /// them. It is laid out as a row is: the gap around it is its own. Its symbol and its name
+    /// The awake bots', the active, the working, the snoozed or the archived threads' line in the
+    /// list, which opens and closes them. It is laid out as a row is: the gap around it is its own. Its symbol and its name
     /// light up only under the pointer, never because it is open; its count stays the quietest.
     pub(super) fn section_row(&self, shelf: Shelf, cx: &mut Context<Self>) -> AnyElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let starting = if shelf == Shelf::Working { store.starting_drafts().len() } else { 0 };
-        let (count, expanded) = (starting + shelf.threads(store).len(), shelf.expanded(&store.prefs));
+        let drafts = match shelf {
+            Shelf::Working => store.starting_drafts().len(),
+            Shelf::Threads => store.listed_drafts().len(),
+            _ => 0,
+        };
+        let (count, expanded) = (drafts + shelf.threads(store).len(), shelf.expanded(&store.prefs));
         let key = shelf.group();
         let lit = self.hovering(key);
         let title = shelf.title();

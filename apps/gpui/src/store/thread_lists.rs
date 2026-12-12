@@ -1,6 +1,6 @@
 //! The threads of each part of the sidebar, each in the order it lists them. They leave out the
 //! threads agents started, on this server or another, which their parents show. The bots' and the
-//! group chats' chats are among them, the sleeping ones on a list of their own.
+//! group chats' chats are among them, the awake ones and the sleeping ones on lists of their own.
 
 use motile_core::api::Section;
 
@@ -8,6 +8,7 @@ use crate::models::ThreadInfo;
 
 #[derive(Default)]
 pub(super) struct ThreadLists {
+    pub bots: Vec<ThreadInfo>,
     pub active: Vec<ThreadInfo>,
     pub working: Vec<ThreadInfo>,
     pub snoozed: Vec<ThreadInfo>,
@@ -20,9 +21,14 @@ impl ThreadLists {
         let mut listed: Vec<ThreadInfo> = threads.filter(|thread| thread.in_sidebar()).cloned().collect();
         listed.sort_by(ThreadInfo::listed_order);
         let of = |section: Section| {
-            listed.iter().filter(|thread| thread.asleep.is_none() && thread.section == section).cloned().collect()
+            listed
+                .iter()
+                .filter(|thread| !on_bots_shelf(thread) && thread.asleep.is_none() && thread.section == section)
+                .cloned()
+                .collect()
         };
         Self {
+            bots: listed.iter().filter(|thread| on_bots_shelf(thread)).cloned().collect(),
             active: of(Section::Active),
             working: of(Section::Working),
             snoozed: of(Section::Snoozed),
@@ -64,6 +70,9 @@ impl ThreadLists {
         if thread.asleep.is_some() {
             return &mut self.sleeping;
         }
+        if on_bots_shelf(thread) {
+            return &mut self.bots;
+        }
         match thread.section {
             Section::Active => &mut self.active,
             Section::Working => &mut self.working,
@@ -71,6 +80,11 @@ impl ThreadLists {
             Section::Archived => &mut self.archived,
         }
     }
+}
+
+/// An awake bot's or group chat's chat, which the Bots shelf above the threads lists.
+pub(super) fn on_bots_shelf(thread: &ThreadInfo) -> bool {
+    thread.asleep.is_none() && thread.section == Section::Active && thread.is_chat()
 }
 
 /// Where the thread is, or would go, in a list in the sidebar's order.
@@ -150,6 +164,27 @@ mod tests {
         assert!(lists.active.is_empty());
         lists.change(Some(&started), None);
         assert!(lists.active.is_empty());
+    }
+
+    #[test]
+    fn awake_bots_and_group_chats_have_a_list_of_their_own_until_they_work() {
+        let chat = |id: &str, project: &str, position| {
+            let mut chat = thread(id, position);
+            chat.thread.project_id = project.into();
+            chat
+        };
+        let (bot, listed, group) = (chat("bot", "bot:b", 3.), thread("thread", 2.), chat("group", "group:g", 1.));
+        let mut lists = ThreadLists::of([&bot, &listed, &group].into_iter());
+        assert_eq!(ids(&lists.bots), ["bot", "group"]);
+        assert_eq!(ids(&lists.active), ["thread"]);
+
+        let working = ThreadInfo { section: Section::Working, ..bot.clone() };
+        lists.change(Some(&bot), Some(&working));
+        assert_eq!(ids(&lists.bots), ["group"]);
+        assert_eq!(ids(&lists.working), ["bot"]);
+        lists.change(Some(&working), Some(&bot));
+        assert_eq!(ids(&lists.bots), ["bot", "group"]);
+        assert!(lists.working.is_empty());
     }
 
     #[test]

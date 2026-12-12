@@ -508,6 +508,11 @@ final class AppStore {
         }
     }
     static let workingShelfKey = "sidebar.workingShelf"
+    /// Whether the Bots and the Threads shelves at the top are open, as the sidebar keeps them.
+    var botsShelfExpanded: Bool { defaults.object(forKey: AppStore.botsExpandedKey) as? Bool ?? true }
+    var threadsShelfExpanded: Bool { defaults.object(forKey: AppStore.threadsExpandedKey) as? Bool ?? true }
+    static let botsExpandedKey = "sidebar.botsExpanded"
+    static let threadsExpandedKey = "sidebar.threadsExpanded"
     /// Whether a finished turn ends with the files it changed. The core leaves them out itself.
     var showsTurnChanges: Bool {
         get { preferences.bool(AppStore.turnChangesKey, or: true) }
@@ -3859,7 +3864,7 @@ final class AppStore {
         guard case .thread(let open) = selection, threads.contains(where: { $0.id == open }) else { return }
         // A thread left opens a thread beside it, not a bot's or a group's chat.
         let fromChat = isChat(open)
-        let listed = (listedActive + listedWorking).filter { fromChat || !isChat($0.id) }
+        let listed = (listedBots + listedActive + listedWorking).filter { fromChat || !isChat($0.id) }
         let position = listed.firstIndex { $0.id == open } ?? 0
         let remaining = listed.filter { thread in !threads.contains { $0.id == thread.id } }
         let next = remaining.isEmpty ? nil : remaining[min(position, remaining.count - 1)]
@@ -3920,13 +3925,19 @@ final class AppStore {
     /// Whether the user can move the thread among the others of its list: the active or the
     /// working ones.
     func moves(_ thread: ThreadInfo) -> Bool {
-        guard let list = movableList(thread.section), list.count > 1 else { return false }
+        guard let list = movableList(of: thread), list.count > 1 else { return false }
         return !onRemovedServer(thread) && server(thread.serverID)?.movesThreads == true
     }
 
-    private func movableList(_ section: ThreadSection) -> [ThreadInfo]? {
-        switch section {
-        case .active: listedActive
+    /// The list the thread moves among in the sidebar: the Bots shelf for an awake bot's or group
+    /// chat's chat, else its section.
+    func movesAmong(_ thread: ThreadInfo) -> String {
+        thread.section == .active && isChat(thread.id) ? "bots" : thread.section.rawValue
+    }
+
+    private func movableList(of thread: ThreadInfo) -> [ThreadInfo]? {
+        switch thread.section {
+        case .active: isChat(thread.id) ? listedBots : listedActive
         case .working: listedWorking
         case .snoozed, .archived, .sleeping: nil
         }

@@ -109,6 +109,7 @@ import app.motile.bot.ClosedGroupBar
 import app.motile.bot.chatTitleMenu
 import app.motile.core.selectedChat
 import app.motile.core.listedActive
+import app.motile.core.listedBots
 import app.motile.core.listedWorking
 
 private val composerBottomGap = 8.dp
@@ -309,7 +310,7 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
  * while one monitors.
  */
 private fun AppStore.attention(palette: Palette): Color? {
-    val others = (listedActive + listedWorking).filter { selection != Selection.Thread(it.id) }
+    val others = (listedBots + listedActive + listedWorking).filter { selection != Selection.Thread(it.id) }
     others.firstNotNullOfOrNull { it.attentionColor(palette) }?.let { return it }
     if (others.any { it.working || it.gitStage != null }) return palette.process
     if (others.none { it.monitoring }) return null

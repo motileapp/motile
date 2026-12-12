@@ -109,6 +109,9 @@ import kotlinx.coroutines.flow.drop
 import app.motile.core.BotInfo
 import app.motile.core.GroupInfo
 import app.motile.core.listedActive
+import app.motile.core.listedBots
+import app.motile.core.showsTopShelves
+import app.motile.core.isChat
 import app.motile.core.listedWorking
 import app.motile.core.listedSleeping
 import app.motile.core.botOfChat
@@ -149,12 +152,17 @@ private sealed interface SidebarItem {
         override val id: String get() = "header:${section.raw}"
     }
 
+    /** The line of the Bots or the Threads shelf at the top. */
+    data class TopHeader(val shelf: TopShelf, val count: Int) : SidebarItem {
+        override val id: String get() = "header:${shelf.raw}"
+    }
+
     /** A slim row has an id of its own, or the list keeps the thread's active row for it. */
     data class Slim(val thread: ThreadInfo) : SidebarItem {
         override val id: String get() = "slim:${thread.id}"
     }
 
-    /** An awake bot, among the active threads. */
+    /** An awake bot, on the Bots shelf. */
     data class Bot(val bot: BotInfo) : SidebarItem {
         override val id: String get() = bot.chatID
     }
@@ -205,7 +213,7 @@ private sealed interface SidebarItem {
 }
 
 /**
- * The sidebar: the drafts, every active thread on every server, the working, the snoozed and the
+ * The sidebar: the awake bots, the drafts, every active thread on every server, the working, the snoozed and the
  * archived ones, the servers and the account. On a phone it lies under the thread (`underThread`), which comes back over it
  * when something is opened; in a wide window it is a column beside it.
  */
@@ -214,6 +222,8 @@ fun SidebarScreen(underThread: Boolean) {
     val store = LocalStore.current
     val drawer = LocalDrawer.current
     val focus = LocalFocusManager.current
+    var botsExpanded by remember { mutableStateOf(store.botsShelfExpanded) }
+    var threadsExpanded by remember { mutableStateOf(store.threadsShelfExpanded) }
     var archivedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.doneExpanded")) }
     var workingExpanded by remember { mutableStateOf(Preferences.optionalBool("sidebar.workingExpanded") ?: true) }
     var snoozedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.snoozedExpanded")) }
@@ -234,6 +244,7 @@ fun SidebarScreen(underThread: Boolean) {
     val peek = remember { ThreadPeek() }
 
     val searching = store.isSearchingThreads
+    val bots = if (searching) emptyList() else store.listedBots
     val active = if (searching) emptyList() else store.listedActive
     val starting = if (searching) emptyList() else store.startingDrafts
     val sections = if (searching) emptyList() else listOf(
@@ -250,7 +261,7 @@ fun SidebarScreen(underThread: Boolean) {
     val highlightedID = results.getOrNull(highlighted.index)?.id
     /** Only keys steer the results, so without a keyboard none is lit. */
     val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
-    val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, active, starting, sections, ::expanded)
+    val items = if (searching) searchItems(results, store.messageSearch.searching) else items(store, bots, active, starting, sections, ::expanded) { if (it == TopShelf.Bots) botsExpanded else threadsExpanded }
     val shown = reorder.arranged(items) { it.id }
     KeepsTop(list, shown.map { it.id }, moving = reorder.key != null)
     val gapIndex by rememberUpdatedState(shown.indexOf(SidebarItem.Gap))
@@ -259,7 +270,8 @@ fun SidebarScreen(underThread: Boolean) {
 
     /** The rows the thread's row moves among: those of its list. */
     fun moving(thread: ThreadInfo): Moving {
-        fun inList(item: SidebarItem) = item.listedThread?.takeIf { it.section == thread.section }
+        val among = store.movesAmong(thread)
+        fun inList(item: SidebarItem) = item.listedThread?.takeIf { store.movesAmong(it) == among }
         return Moving(
             keys = { shown.map { it.id } },
             movable = { items.filter { item -> inList(item)?.let(store::moves) == true }.map { it.id }.toSet() },
@@ -275,6 +287,13 @@ fun SidebarScreen(underThread: Boolean) {
             else -> archivedExpanded = expanded
         }
         Preferences.set(if (section == ThreadSection.Archived) "sidebar.doneExpanded" else "sidebar.${section.raw}Expanded", expanded)
+    }
+
+    fun expanded(shelf: TopShelf) = if (shelf == TopShelf.Bots) botsExpanded else threadsExpanded
+
+    fun setExpanded(shelf: TopShelf, expanded: Boolean) {
+        if (shelf == TopShelf.Bots) botsExpanded = expanded else threadsExpanded = expanded
+        Preferences.set(if (shelf == TopShelf.Bots) AppStore.BOTS_EXPANDED_KEY else AppStore.THREADS_EXPANDED_KEY, expanded)
     }
 
     fun setServersExpanded(expanded: Boolean) {
@@ -369,11 +388,13 @@ fun SidebarScreen(underThread: Boolean) {
         snapshotFlow { store.serversExpandedRequests }.drop(1).collect { serversExpanded = true }
     }
     LaunchedEffect(store.revealedThreadID) {
-        val section = store.revealedThreadID?.let(store::shelf) ?: return@LaunchedEffect
-        setExpanded(section, true)
+        val revealed = store.revealedThreadID ?: return@LaunchedEffect
+        store.shelf(revealed)?.let { return@LaunchedEffect setExpanded(it, true) }
+        setExpanded(if (store.isChat(revealed)) TopShelf.Bots else TopShelf.Threads, true)
     }
     LaunchedEffect(store.expandStep) {
         val step = store.expandStep ?: return@LaunchedEffect
+        TopShelf.entries.firstOrNull { it.raw == step.removePrefix("-") }?.let { return@LaunchedEffect setExpanded(it, !step.startsWith("-")) }
         val section = ThreadSection.entries.firstOrNull { it.raw == step.removePrefix("-") } ?: return@LaunchedEffect
         setExpanded(section, !step.startsWith("-"))
     }
@@ -481,8 +502,11 @@ fun SidebarScreen(underThread: Boolean) {
                         }
                         SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
                         SidebarItem.Gap -> Box(Modifier.fillMaxWidth().height(listDividerHeight))
-                        is SidebarItem.Header -> SectionHeader(item.section, item.count, expanded(item.section)) {
+                        is SidebarItem.Header -> SectionHeader(item.section.title, item.count, expanded(item.section)) {
                             setExpanded(item.section, !expanded(item.section))
+                        }
+                        is SidebarItem.TopHeader -> SectionHeader(item.shelf.title, item.count, expanded(item.shelf)) {
+                            setExpanded(item.shelf, !expanded(item.shelf))
                         }
                         is SidebarItem.Slim -> {
                             val thread = item.thread
@@ -579,19 +603,31 @@ fun SidebarScreen(underThread: Boolean) {
     ThreadPrompts(renaming, deleting, endRenaming = { renaming = null }, endDeleting = { deleting = null })
 }
 
-/** The drafts, the active threads, and under them the working, the snoozed and the archived ones: each a line that opens into their list. The working one lists the drafts being sent first. */
+/**
+ * The awake bots and group chats, then the drafts and the active threads, each under a line while both are there, and under them the working, the snoozed
+ * and the archived ones: each a line that opens into their list. The working one lists the drafts being sent first.
+ */
 private fun items(
     store: AppStore,
+    bots: List<ThreadInfo>,
     active: List<ThreadInfo>,
     starting: List<ListedDraft>,
     sections: List<Pair<ThreadSection, List<ThreadInfo>>>,
     expanded: (ThreadSection) -> Boolean,
+    shelfExpanded: (TopShelf) -> Boolean,
 ): List<SidebarItem> = buildList {
-    // An empty row would stand first in the list without being seen, which leaves the list unable to tell it is at its top.
-    if (store.listedDrafts.isNotEmpty()) add(SidebarItem.Drafts)
-    active.forEach { add(store.item(it)) }
-    if (active.isEmpty()) add(SidebarItem.Empty)
-    if (store.offersNewThread(store.listedDrafts, active)) add(SidebarItem.NewThread)
+    val drafts = store.listedDrafts
+    val shelves = showsTopShelves(bots, active, drafts)
+    if (shelves) add(SidebarItem.TopHeader(TopShelf.Bots, bots.size))
+    if (!shelves || shelfExpanded(TopShelf.Bots)) bots.forEach { add(store.item(it)) }
+    if (shelves) add(SidebarItem.TopHeader(TopShelf.Threads, drafts.size + active.size))
+    if (!shelves || shelfExpanded(TopShelf.Threads)) {
+        // An empty row would stand first in the list without being seen, which leaves the list unable to tell it is at its top.
+        if (drafts.isNotEmpty()) add(SidebarItem.Drafts)
+        active.forEach { add(SidebarItem.Active(it)) }
+        if (bots.isEmpty() && active.isEmpty()) add(SidebarItem.Empty)
+        if (store.offersNewThread(drafts, bots + active)) add(SidebarItem.NewThread)
+    }
     val shown = sections.filter { (section, threads) -> threads.isNotEmpty() || (section == ThreadSection.Working && starting.isNotEmpty()) }
     if (shown.isNotEmpty()) add(SidebarItem.Gap)
     shown.forEach { (section, threads) ->
@@ -605,9 +641,15 @@ private fun items(
     }
 }
 
-/** A thread's row among the active ones, or a bot's or a group chat's in its place. */
-private fun AppStore.item(thread: ThreadInfo): SidebarItem =
-    botOfChat(thread.id)?.let(SidebarItem::Bot) ?: groupOfChat(thread.id)?.let(SidebarItem::Group) ?: SidebarItem.Active(thread)
+/** A bot's or a group chat's row on the Bots shelf. */
+private fun AppStore.item(chat: ThreadInfo): SidebarItem =
+    botOfChat(chat.id)?.let(SidebarItem::Bot) ?: groupOfChat(chat.id)?.let(SidebarItem::Group) ?: SidebarItem.Active(chat)
+
+/** The shelves at the top while a bot is awake: the bots and the group chats, and the threads under them. */
+private enum class TopShelf(val raw: String, val title: String) {
+    Bots("bots", "Bots"),
+    Threads("threads", "Threads"),
+}
 
 /**
  * Lays the list out top down, but while all of it fits, with the room it leaves above the gap's
@@ -758,9 +800,9 @@ private fun MovableRow(
 }
 
 @Composable
-private fun SectionHeader(section: ThreadSection, count: Int, expanded: Boolean, toggle: () -> Unit) {
+private fun SectionHeader(title: String, count: Int, expanded: Boolean, toggle: () -> Unit) {
     HighlightButton(onClick = toggle, modifier = Modifier.fillMaxWidth().height(lineHeight), radius = Radius.md, inset = rowMargin, opaque = true) {
-        SectionLine(section, count, expanded, Modifier.fillMaxSize().padding(rowMargin).padding(horizontal = sidebarEdge - sidebarRowInset))
+        SectionLine(title, count, expanded, Modifier.fillMaxSize().padding(rowMargin).padding(horizontal = sidebarEdge - sidebarRowInset))
     }
 }
 

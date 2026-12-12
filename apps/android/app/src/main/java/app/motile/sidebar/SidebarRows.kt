@@ -650,12 +650,12 @@ fun StateRing(tint: Color) {
 
 /** The line of a part of the sidebar: its name, how many threads it holds, always the quietest, and the chevron that opens and closes it. */
 @Composable
-fun SectionLine(section: ThreadSection, count: Int, expanded: Boolean, modifier: Modifier = Modifier) {
+fun SectionLine(title: String, count: Int, expanded: Boolean, modifier: Modifier = Modifier) {
     val palette = Theme.colors
     val lit = LocalRow.current != null
     val color = if (lit) palette.foreground else palette.mutedForeground
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(section.title, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1)
+        Text(title, size = TextSize.Xs, weight = FontWeight.Medium, color = color, maxLines = 1)
         Text("$count", style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongestForeground)
         ThemeDivider(Modifier.weight(1f).padding(horizontal = 3.dp))
         SidebarChevron(expanded, lit)
