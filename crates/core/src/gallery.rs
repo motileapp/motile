@@ -1,4 +1,4 @@
-use motile_protocol::wire::{Item, Media};
+use motile_protocol::wire::{Item, ItemKind, Media};
 use serde::{Deserialize, Serialize};
 
 use crate::render::rows::{Row, RowKind, file_name, rendered};
@@ -45,7 +45,9 @@ pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
 
 /// Whether the item shows an image or a video the gallery has.
 pub fn has_media(item: &Item) -> bool {
-    item.parent.is_none() && item.media.iter().any(|media| !media.file)
+    item.parent.is_none()
+        && matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. })
+        && item.media.iter().any(|media| !media.file)
 }
 
 fn shows(row: &Row, id: &str) -> bool {
@@ -119,6 +121,20 @@ mod tests {
         assert_eq!(ids(&shown), [("a.png", "u/0"), ("s.png", "r/1"), ("c.mp4", "r/3")]);
         assert!(shown[2].video);
         assert_eq!((shown[0].name.as_str(), shown[0].at), ("a.png", 1.0));
+    }
+
+    #[test]
+    fn leaves_out_what_tool_calls_showed_their_agent() {
+        let screenshot = item(
+            "t",
+            1,
+            json!({
+                "type": "tool", "media": [media("s.png", "/out/shot.png")],
+                "call": { "id": "t", "name": "screenshot", "input": "{}", "output": null, "status": "succeeded" },
+            }),
+        );
+
+        assert!(gallery(&[screenshot], "/tmp").is_empty());
     }
 
     #[test]

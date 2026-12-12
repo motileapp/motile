@@ -226,7 +226,7 @@ pub(crate) fn from_text<T: serde::de::DeserializeOwned>(text: &str) -> Option<T>
 /// How many images and videos the item shows, not counting plain files, and how many of those are
 /// videos. An agent's items show none of the thread's.
 fn media_counts(item: &Item) -> (u32, u32) {
-    if item.parent.is_some() {
+    if item.parent.is_some() || !matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. }) {
         return (0, 0);
     }
     let shown = item.media.iter().filter(|media| !media.file);
@@ -1194,13 +1194,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_threads_media_is_counted_by_item_leaving_out_files_and_its_agents() {
+    fn a_threads_media_is_counted_by_message_leaving_out_files_tool_calls_and_its_agents() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("motile.db");
         let media = |id: &str, video: bool, file: bool| serde_json::json!({ "id": id, "src": id, "video": video, "file": file, "size": 1 });
         let item = |id: &str, seq: u64, media: Vec<serde_json::Value>, parent: Option<&str>| -> Item {
             serde_json::from_value(serde_json::json!({
                 "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": "assistant", "text": "", "media": media, "parent": parent,
+            }))
+            .unwrap()
+        };
+        let tool = |id: &str, seq: u64| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": "tool", "media": [media("shot.png", false, false)],
+                "call": {"id": id, "name": "screenshot", "input": "{}", "output": null, "status": "succeeded"},
             }))
             .unwrap()
         };
@@ -1220,6 +1227,7 @@ mod tests {
                 item("a", 0, vec![media("a.png", false, false), media("notes.txt", false, true)], None),
                 item("b", 1, vec![], None),
                 item("c", 2, vec![media("c.png", false, false)], Some("agent")),
+                tool("screenshot", 3),
             ];
             for item in before {
                 connection
@@ -1237,6 +1245,7 @@ mod tests {
             .save_item("t", &item("d", 3, vec![media("d.mp4", true, false), media("e.png", false, false)], None))
             .unwrap();
         store.save_item("t", &item("a", 0, vec![], None)).unwrap();
+        store.save_item("t", &tool("click", 4)).unwrap();
 
         assert_eq!(store.media_counts("t").unwrap(), [("d".to_string(), 2, 1)]);
     }

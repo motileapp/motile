@@ -4461,7 +4461,8 @@ impl Core {
     /// that can't count them, or none at all, leaves them to what this device has of the thread.
     fn media_fetched(&mut self, thread_id: &str, at: MediaAt, result: Result<Answer, String>) {
         let Some(open) = self.open.get(thread_id) else { return };
-        let (cwd, rev, counted) = (open.transcript.cwd().to_string(), open.rev, open.media.as_ref().and_then(|list| list.rev));
+        let (cwd, rev, counted) =
+            (open.transcript.cwd().to_string(), open.rev, open.media.as_ref().and_then(|list| list.rev));
         if let Err(error) = &result {
             tracing::debug!(thread_id, "couldn't fetch the thread's media: {error}");
         }
