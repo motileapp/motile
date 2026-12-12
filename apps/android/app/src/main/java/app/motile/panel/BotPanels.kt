@@ -1,0 +1,309 @@
+package app.motile.panel
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.motile.LocalStore
+import app.motile.core.BotInfo
+import app.motile.core.GroupFace
+import app.motile.core.GroupInfo
+import app.motile.core.PageInfo
+import app.motile.core.RoutineInfo
+import app.motile.core.Selection
+import app.motile.core.bot
+import app.motile.core.deleteRoutine
+import app.motile.core.objects
+import app.motile.core.openGroupSettings
+import app.motile.core.openPage
+import app.motile.core.readBotFile
+import app.motile.core.runRoutine
+import app.motile.core.setRoutine
+import app.motile.core.writeBotFile
+import app.motile.platform.Platform
+import app.motile.platform.Symbol
+import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
+import app.motile.theme.LocalPalette
+import app.motile.theme.TextSize
+import app.motile.ui.ActionButton
+import app.motile.ui.BotFace
+import app.motile.ui.ButtonVariant
+import app.motile.ui.ContextMenuArea
+import app.motile.ui.HighlightButton
+import app.motile.ui.Icon
+import app.motile.ui.Switch
+import app.motile.ui.Text
+import app.motile.ui.TextArea
+import app.motile.ui.beside
+import app.motile.core.JSON
+
+/** A chat's tabs, always the same few, sharing the strip: with their titles beside their icons where they fit, else under them. */
+@Composable
+fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
+    val panel = LocalStore.current.rightPanel
+    BoxWithConstraints(modifier.fillMaxHeight().padding(horizontal = PanelTabStrip.edge - PanelTabChip.margin), contentAlignment = Alignment.CenterStart) {
+        val stacked = maxWidth / tabs.tabs.size.coerceAtLeast(1) < ChatTab.besideWidth
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            for (tab in tabs.tabs) {
+                val active = tab == tabs.active
+                HighlightButton(
+                    onClick = { panel.activate(tab) }, modifier = Modifier.weight(1f).semantics { contentDescription = tab.title },
+                    selected = active, faded = true, small = true, inset = PaddingValues(horizontal = PanelTabChip.margin),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (stacked) {
+                        Column(
+                            Modifier.padding(horizontal = PanelTabChip.margin).heightIn(min = ControlSize.Regular.height).padding(vertical = 2.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(tab.symbol, IconSize.Sm)
+                            Text(tab.title, size = TextSize.Xxs, weight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        Row(
+                            Modifier.padding(horizontal = 9.dp).heightIn(min = ControlSize.Regular.height),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(tab.symbol, IconSize.Sm)
+                            Text(tab.title, size = TextSize.Xs, weight = FontWeight.Medium, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private object ChatTab {
+    /** The width a tab needs for its title beside its icon. */
+    val besideWidth = 96.dp
+}
+
+/** A bot's routines: what each does by itself and when, switched on or off, and the way to a new one. */
+@Composable
+fun BotRoutinesSurface(bot: BotInfo) {
+    val store = LocalStore.current
+    Column(Modifier.fillMaxSize()) {
+        PanelBar {
+            Text(if (bot.routines.size == 1) "1 routine" else "${bot.routines.size} routines", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
+            Spacer(Modifier.weight(1f))
+            ActionButton("New", Symbol.Plus, help = "New routine", variant = ButtonVariant.Ghost, disabled = bot.deleting || bot.outOfReach) {
+                store.newRoutineBotID = bot.id
+            }
+        }
+        if (bot.routines.isEmpty()) return PanelMessage("No routines yet. Ask ${bot.name} to do something on a schedule, or make one here.")
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+            items(bot.routines, key = { it.id }) { RoutineRow(bot, it) }
+        }
+    }
+}
+
+/** A routine: its symbol, its name, when it runs, how it last went and when it runs next, and its switch. A hold offers to run or delete it. */
+@Composable
+private fun RoutineRow(bot: BotInfo, routine: RoutineInfo) {
+    val store = LocalStore.current
+    val palette = LocalPalette.current
+    val line = (Platform.scale * 20).dp
+    ContextMenuArea(
+        items = {
+            item("Run Now", disabled = routine.running) { store.runRoutine(routine, bot) }
+            if (!routine.builtIn) item("Delete", destructive = true) { store.deleteRoutine(routine, bot) }
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
+                Icon(routine.symbol, IconSize.Md, color = if (routine.enabled) palette.foreground else palette.mutedStrongerForeground)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        routine.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
+                        color = if (routine.enabled) palette.foreground else palette.mutedForeground,
+                    )
+                }
+                Text(routine.triggerText, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2)
+                val status = when {
+                    routine.paused -> palette.warning
+                    routine.running -> palette.process
+                    else -> palette.mutedStrongerForeground
+                }
+                Text(routine.statusLine, size = TextSize.Xs, color = status, maxLines = 2)
+            }
+            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
+                Switch(routine.enabled, { store.setRoutine(routine, bot, it) })
+            }
+        }
+    }
+}
+
+/** A bot's pages, the latest changed first; a tap opens one. */
+@Composable
+fun BotPagesSurface(bot: BotInfo) {
+    val store = LocalStore.current
+    Column(Modifier.fillMaxSize()) {
+        PanelBar {
+            Text(if (bot.pages.size == 1) "1 page" else "${bot.pages.size} pages", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
+            Spacer(Modifier.weight(1f))
+        }
+        if (bot.pages.isEmpty()) return PanelMessage("No pages yet. Ask ${bot.name} to make one, like a dashboard it keeps current.")
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
+            items(bot.pages, key = { it.id }) { page ->
+                val open = store.openPage?.let { it.botID == bot.id && it.slug == page.slug } == true
+                PageRow(page, open) { store.openPage(page.slug, bot) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageRow(page: PageInfo, open: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val line = (Platform.scale * 20).dp
+    HighlightButton(onClick, Modifier.fillMaxWidth().semantics { contentDescription = "${page.title}, ${page.updatedText}" }, selected = open, inset = panelRowMargin) {
+        Row(Modifier.padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) { Icon(Symbol.LayoutDashboard, IconSize.Md) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
+                    Text(page.title, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+                }
+                if (page.description.isNotEmpty()) Text(page.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+                Text(page.updatedText, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** What a bot's memory is, as it was last read. */
+private sealed interface Memory {
+    data object Loading : Memory
+    data class Failed(val message: String) : Memory
+    /** The text and its blocks as the core sets them, coloured once they are shown, in the appearance shown. */
+    data class Ready(val text: String, val blocks: List<JSON>) : Memory
+}
+
+/** A bot's `MEMORY.md`, shown as it reads, and edited in place. */
+@Composable
+fun BotMemorySurface(bot: BotInfo) {
+    val store = LocalStore.current
+    var memory by remember(bot.id) { mutableStateOf<Memory>(Memory.Loading) }
+    var draft by remember(bot.id) { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    var asked by remember { mutableIntStateOf(0) }
+    val ready = memory as? Memory.Ready
+    fun show(text: String) {
+        store.core.send("markdown", mapOf("text" to text), read = { it.objects("blocks") }) { result ->
+            memory = Memory.Ready(text, result.getOrNull() ?: emptyList())
+        }
+    }
+    LaunchedEffect(bot.id, asked) {
+        store.readBotFile(bot, "memory") { result ->
+            result.onSuccess(::show).onFailure { memory = Memory.Failed(it.message ?: "Couldn't read the memory.") }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        PanelBar {
+            Text("MEMORY.md", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
+            Spacer(Modifier.weight(1f))
+            val editing = draft
+            if (editing != null) {
+                ActionButton("Cancel", variant = ButtonVariant.Ghost, margin = beside(end = panelBarGap)) { draft = null }
+                ActionButton("Save", variant = ButtonVariant.Primary, pending = saving, disabled = editing == ready?.text) {
+                    saving = true
+                    store.writeBotFile(bot, "memory", editing) { saved ->
+                        saving = false
+                        if (!saved) return@writeBotFile
+                        draft = null
+                        show(editing)
+                    }
+                }
+            } else {
+                ActionButton(icon = Symbol.RotateCw, help = "Read the memory again", margin = beside(end = panelBarGap)) { asked += 1 }
+                ActionButton(icon = Symbol.Pencil, help = "Edit the memory", disabled = ready == null) { draft = ready?.text ?: "" }
+            }
+        }
+        draft?.let { editing ->
+            return@Column TextArea("What ${bot.name} remembers", editing, { draft = it }, Modifier.fillMaxWidth().padding(12.dp), fills = true)
+        }
+        when (val shown = memory) {
+            Memory.Loading -> PanelLoading()
+            is Memory.Failed -> PanelMessage(shown.message, failed = true)
+            is Memory.Ready -> if (shown.text.isBlank()) {
+                PanelMessage("${bot.name} remembers nothing yet. Tell it to remember something, or edit its memory.")
+            } else {
+                SelectionContainer {
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+                        val palette = LocalPalette.current
+                        PullRequestTextView(remember(shown, palette) { PullRequestText.blocks(shown.blocks, strong = true) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A group chat's bots, in the order they answer; a tap opens one's own chat. */
+@Composable
+fun GroupMembersSurface(group: GroupInfo) {
+    val store = LocalStore.current
+    Column(Modifier.fillMaxSize()) {
+        PanelBar {
+            Text(if (group.faces.size == 1) "1 member" else "${group.faces.size} members", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
+            Spacer(Modifier.weight(1f))
+            ActionButton(icon = Symbol.Pencil, help = "Change the members") { store.openGroupSettings(group) }
+        }
+        if (group.faces.isEmpty()) return PanelMessage("No bots are left in this group chat.")
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
+            items(group.faces, key = { it.botID }) { face ->
+                MemberRow(face, store.bot(face.botID), group.speakingName == face.name) {
+                    store.bot(face.botID)?.let { store.select(Selection.Thread(it.chatID)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberRow(face: GroupFace, bot: BotInfo?, speaking: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val detail = if (speaking) "Answering" else bot?.description?.takeIf { it.isNotEmpty() }
+    HighlightButton(onClick, Modifier.fillMaxWidth().semantics { contentDescription = face.name }, inset = panelRowMargin) {
+        Row(
+            Modifier.padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BotFace(face.drawing, face.color, IconSize.Xl)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(face.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+                detail?.let { Text(it, size = TextSize.Xs, color = if (speaking) palette.process else palette.mutedForeground, maxLines = 1) }
+            }
+        }
+    }
+}

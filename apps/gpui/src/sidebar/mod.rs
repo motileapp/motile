@@ -4,6 +4,7 @@
 //! under them: the Mac app's `SidebarView.swift`. While it searches, it is one flat list of what
 //! was found.
 
+mod bots;
 mod card;
 mod dictation;
 mod drag;
@@ -30,6 +31,9 @@ pub use self::footer::SidebarFooter;
 use self::list::{Layout, RecycledList, place};
 use self::rows::{EMPTY_LINE_HEIGHT, LIST_DIVIDER, THREAD_ROW_HEIGHT};
 use self::search::RESULT_ROW_HEIGHT;
+/// An awake bot's or group chat's row: as tall as what the search finds.
+const CHAT_ROW_HEIGHT: f32 = RESULT_ROW_HEIGHT;
+pub use self::bots::chat_menu;
 pub use self::stats::{mark_symbol, show_stats, stats_card};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
@@ -38,7 +42,7 @@ use crate::store::{ComposerScope, ListedDraft, SearchResult, Store, UndoNotice, 
 use crate::theme::{self, ControlSize, Layer, colors};
 use crate::thread::prompts::ThreadPrompts;
 use crate::ui::menu::Menu;
-use crate::ui::{ActionButton, InputField, InputVariant, Reorder, divider, edges};
+use crate::ui::{ActionButton, ActionMenu, InputField, InputVariant, Reorder, divider, edges};
 
 /// The space between the rows' highlights, and around each one: it looks empty but is the row's.
 const ROW_GAP: f32 = 2.;
@@ -99,6 +103,9 @@ fn snooze_menu(store: &Entity<Store>, thread_id: &str) -> Menu {
 pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, thread_id: &str, cx: &App) -> Option<Menu> {
     let state = store.read(cx);
     let thread = state.threads.get(thread_id).filter(|thread| !thread.deleting)?;
+    if thread.is_chat() {
+        return chat_menu(store, thread_id, cx);
+    }
     if state.on_removed_server(thread) {
         let (delete, id) = (prompts.downgrade(), thread_id.to_string());
         return Some(Menu::new().danger_item("Delete", move |_, cx| {
@@ -229,6 +236,7 @@ fn stop_press(control: impl IntoElement) -> AnyElement {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Shelf {
     Working,
+    Sleeping,
     Snoozed,
     Archived,
     Servers,
@@ -445,7 +453,10 @@ impl Sidebar {
         }
         if revealed != self.revealed_seen {
             self.revealed_seen = revealed.clone();
-            let shelf = revealed.as_ref().and_then(|id| store.read(cx).shelf_of(id)).and_then(Shelf::of);
+            let shelf = revealed.as_ref().and_then(|id| match store.read(cx).threads.get(id) {
+                Some(thread) => Shelf::of_thread(thread),
+                None => store.read(cx).shelf_of(id).and_then(Shelf::of),
+            });
             if let Some(shelf) = shelf {
                 store.update(cx, |store, _| shelf.open(&mut store.prefs, true));
             }
@@ -534,7 +545,8 @@ impl Sidebar {
         thread_menu(&self.store, &self.prompts, &thread_id, cx)
     }
 
-    /// The search, with the buttons that add a project and start a thread beside it.
+    /// The search, with the menu that makes a bot or adds a project and the button that starts a
+    /// thread beside it.
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let shortcuts = &self.store.read(cx).shortcuts;
         let help = format!(
@@ -542,7 +554,7 @@ impl Sidebar {
             shortcuts.help("New thread", "chat.new"),
             shortcuts.shift_click()
         );
-        let (add_project, new_thread) = (self.store.clone(), self.store.clone());
+        let (new_menu, new_thread) = (self.store.clone(), self.store.clone());
         div()
             .px(px(ROW_INSET))
             .pt(px(2.))
@@ -559,14 +571,9 @@ impl Sidebar {
             .child(
                 div()
                     .flex()
-                    .child(ActionButton::icon("add-project", "folder-plus", "Add a project").on_click(
-                        move |_, _, cx| {
-                            add_project.update(cx, |store, cx| {
-                                store.add_project();
-                                cx.notify();
-                            })
-                        },
-                    ))
+                    .child(ActionMenu::icon("new-menu", "plus", "New bot or project", move |_, cx| {
+                        bots::new_menu(&new_menu, cx)
+                    }))
                     .child(ActionButton::icon("new-thread", "square-pen", help).on_click(move |event, _, cx| {
                         let shift = event.modifiers().shift;
                         new_thread.update(cx, |store, cx| {
@@ -665,7 +672,13 @@ impl Sidebar {
             items.len() - 1
         });
         items.extend(sections);
-        let heights = items.iter().map(|item| Self::item_height(*item, drafts.len())).collect();
+        let heights = items
+            .iter()
+            .map(|item| match *item {
+                Item::Active(index) if active.get(index).is_some_and(ThreadInfo::is_chat) => CHAT_ROW_HEIGHT + ROW_GAP,
+                _ => Self::item_height(*item, drafts.len()),
+            })
+            .collect();
         let row_thread = |item: &Item| match *item {
             Item::Active(index) => active.get(index),
             Item::Shelved(shelf, index) => shelf.threads(store).get(index),

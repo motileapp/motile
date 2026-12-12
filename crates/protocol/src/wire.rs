@@ -195,6 +195,613 @@ impl Thread {
     }
 }
 
+/// A long-lived agent of a server, with one endless chat, its memory and a home folder of its own. Its
+/// chat is a transcript as a thread's is, addressed by `chat_id` wherever a request names a thread,
+/// but it is never listed or sent as a thread.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Bot {
+    pub id: String,
+    pub chat_id: String,
+    pub name: String,
+    /// One line: what it is for. The bot may set it itself.
+    #[serde(default)]
+    pub description: String,
+    pub face: BotFace,
+    /// The IANA time zone its routines keep, the one of the client that created it.
+    pub time_zone: String,
+    /// Its home folder on the server, where its agent works and keeps `AGENTS.md` and `MEMORY.md`.
+    pub home: String,
+    pub agent: Agent,
+    #[serde(default)]
+    pub agent_account: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub access: Access,
+    pub created_at: f64,
+    pub updated_at: f64,
+    /// Set while it sleeps: the sidebar keeps it apart until it wakes, by the user or by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep_at: Option<f64>,
+    /// It sends no alerts or pushes of any kind.
+    #[serde(default)]
+    pub muted: bool,
+    /// Where the sidebar lists it among the active threads, the highest first, as a thread's.
+    pub position: f64,
+    /// Where it is listed among the working threads while it works.
+    pub working_position: f64,
+    pub running: bool,
+    pub needs_approval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<Ask>,
+    /// When its last turn with something for the user ended, for telling the user what they haven't seen.
+    pub turn_ended_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<Interruption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogs: Vec<Dialog>,
+    /// The start of its latest reply, once it has said anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<BotMessage>,
+    /// The chat's revision; a client whose copy is older has catching up to do.
+    pub rev: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routines: Vec<Routine>,
+    /// The routine whose run is the turn that runs now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running_routine: Option<String>,
+    /// The pages it keeps, the latest changed first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pages: Vec<Page>,
+    /// Its computer use has a screen of its own, as on a Linux server, which `WatchScreen` with its
+    /// id shows. Otherwise it shares the server's one screen with the other bots.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_screen: bool,
+    /// It holds the server's one screen for its computer use, which the other bots wait for.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_screen: bool,
+}
+
+impl Bot {
+    /// Its chat as a thread, for what works on any transcript alike. It is never listed as one.
+    pub fn chat(&self) -> Thread {
+        Thread {
+            id: self.chat_id.clone(),
+            title: self.name.clone(),
+            project_id: bot_project_id(&self.id),
+            cwd: self.home.clone(),
+            agent: self.agent,
+            agent_account: self.agent_account.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+            access: self.access,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            archived_at: None,
+            snoozed_until: None,
+            woke_at: None,
+            position: self.position,
+            working_position: self.working_position,
+            running: self.running,
+            monitoring: false,
+            needs_approval: self.needs_approval,
+            asking: self.asking,
+            agents: 0,
+            turn_ended_at: self.turn_ended_at,
+            pull_request: None,
+            watching: false,
+            git_stage: None,
+            interruption: self.interruption,
+            parent: None,
+            moved_to: None,
+            moved_from: None,
+            terminals: Vec::new(),
+            dialogs: self.dialogs.clone(),
+            rev: self.rev,
+        }
+    }
+}
+
+/// What a bot does by itself, on a schedule or when what a check returns changes.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    /// What the bot is told when it runs.
+    pub prompt: String,
+    pub trigger: Trigger,
+    pub enabled: bool,
+    /// The IANA time zone its times are in, the bot's unless it was given another.
+    pub time_zone: String,
+    #[serde(default)]
+    pub missed: MissedRuns,
+    /// The runs that failed in a row. Three pause it.
+    #[serde(default)]
+    pub failures: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_run_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RoutineRun>,
+    /// Made with the bot, as "Tidy memory" is: it can be switched off, not deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub built_in: bool,
+    pub created_at: f64,
+}
+
+/// When a routine runs. A time is "HH:MM" in the routine's time zone.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Trigger {
+    Daily {
+        at: String,
+    },
+    Weekly {
+        days: Vec<Day>,
+        at: String,
+    },
+    Every {
+        minutes: u32,
+    },
+    /// The server runs the check every so often, and the bot only when what it returns changed.
+    Watch {
+        check: WatchCheck,
+        every_minutes: u32,
+    },
+    /// A trigger of a newer server, which never runs here.
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum Day {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl Day {
+    pub const ALL: [Self; 7] = [Self::Mon, Self::Tue, Self::Wed, Self::Thu, Self::Fri, Self::Sat, Self::Sun];
+
+    /// Monday is 0.
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|day| *day == self).unwrap_or_default()
+    }
+}
+
+/// What a watch looks at: a command run in the bot's home folder, or a page fetched.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum WatchCheck {
+    Command(String),
+    Url(String),
+}
+
+impl WatchCheck {
+    pub fn text(&self) -> &str {
+        match self {
+            Self::Command(text) | Self::Url(text) => text,
+        }
+    }
+}
+
+/// What a routine does about a run it missed while its server was off or asleep.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MissedRuns {
+    /// Runs once when the server notices, however many it missed.
+    #[default]
+    RunOnce,
+    Skip,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct RoutineRun {
+    pub at: f64,
+    /// In seconds.
+    pub took: f64,
+    pub outcome: RunOutcome,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum RunOutcome {
+    Done,
+    /// The bot found nothing worth telling the user: the run is quiet.
+    NothingNew,
+    Failed,
+    /// It waited too long for the user, or was stopped.
+    Skipped,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct NewRoutine {
+    /// The id the client gave it, a UUID, so that a create that comes again makes nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub prompt: String,
+    pub trigger: Trigger,
+    /// The bot's when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(default)]
+    pub missed: MissedRuns,
+}
+
+/// What to change of a routine; `None` leaves it as it is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct RoutineChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<Trigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_zone: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub missed: Option<MissedRuns>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
+}
+
+/// A page a bot builds and keeps current: an OpenUI program, `pages/<slug>.oui` in its home folder,
+/// that the clients show apart from the chat.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Page {
+    pub id: String,
+    /// What names it within its bot: lowercase letters, digits and dashes.
+    pub slug: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub updated_at: f64,
+    /// The routine whose run saved it last; none when the bot did in its chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_by: Option<String>,
+    /// Counts its saves, from 1.
+    pub version: u64,
+}
+
+/// The start of what a bot last said, and when.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct BotMessage {
+    pub text: String,
+    pub at: f64,
+}
+
+/// How a bot looks: an outlined shape in a colour, with two eyes.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct BotFace {
+    pub shape: BotShape,
+    pub color: BotColor,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BotShape {
+    Blob,
+    Square,
+    Pill,
+    Triangle,
+    Hexagon,
+    Cloud,
+    Drop,
+    /// What a shape of a newer server is drawn as.
+    #[default]
+    #[serde(other)]
+    Circle,
+}
+
+impl BotShape {
+    pub const ALL: [Self; 8] =
+        [Self::Circle, Self::Blob, Self::Square, Self::Pill, Self::Triangle, Self::Hexagon, Self::Cloud, Self::Drop];
+}
+
+/// Each is a theme token, `bot-<colour>`.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BotColor {
+    Brown,
+    Red,
+    Orange,
+    Amber,
+    Green,
+    Teal,
+    #[default]
+    Blue,
+    Purple,
+    Pink,
+    #[serde(other)]
+    Gray,
+}
+
+impl BotColor {
+    pub const ALL: [Self; 10] = [
+        Self::Brown,
+        Self::Red,
+        Self::Orange,
+        Self::Amber,
+        Self::Green,
+        Self::Teal,
+        Self::Blue,
+        Self::Purple,
+        Self::Pink,
+        Self::Gray,
+    ];
+
+    /// The theme token it is drawn in.
+    pub fn token(self) -> &'static str {
+        match self {
+            Self::Brown => "bot-brown",
+            Self::Red => "bot-red",
+            Self::Orange => "bot-orange",
+            Self::Amber => "bot-amber",
+            Self::Green => "bot-green",
+            Self::Teal => "bot-teal",
+            Self::Blue => "bot-blue",
+            Self::Purple => "bot-purple",
+            Self::Pink => "bot-pink",
+            Self::Gray => "bot-gray",
+        }
+    }
+}
+
+/// The project a bot's chat counts its usage and activity under, which no project of the server
+/// has: `bot:<id>`.
+pub fn bot_project_id(bot_id: &str) -> String {
+    format!("{BOT_PROJECT_PREFIX}{bot_id}")
+}
+
+/// The bot whose chat `project_id` is the project of.
+pub fn bot_of_project(project_id: &str) -> Option<&str> {
+    project_id.strip_prefix(BOT_PROJECT_PREFIX)
+}
+
+const BOT_PROJECT_PREFIX: &str = "bot:";
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct NewBot {
+    /// The id the client gave it, a UUID, so that a create that comes again makes nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    pub name: String,
+    pub face: BotFace,
+    pub agent: Agent,
+    #[serde(default)]
+    pub agent_account: Option<String>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    #[serde(default = "auto_access")]
+    pub access: Access,
+    /// The IANA time zone of the client that creates it.
+    pub time_zone: String,
+}
+
+fn auto_access() -> Access {
+    Access::Auto
+}
+
+/// Settings of a bot to change; `None` leaves one as it is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct BotChange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<BotFace>,
+    /// An empty model means the agent's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// An empty effort means the model's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
+    /// Moves its chat to another account, of its agent or of another, as `ThreadChange` does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_position: Option<f64>,
+}
+
+/// A file of a bot's home folder that the clients read and write.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum BotFile {
+    /// `AGENTS.md`, its instructions.
+    Instructions,
+    /// `MEMORY.md`.
+    Memory,
+}
+
+impl BotFile {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Instructions => "AGENTS.md",
+            Self::Memory => "MEMORY.md",
+        }
+    }
+}
+
+/// The user and two or more bots of a server in one chat. Its chat is a transcript as a bot's is,
+/// addressed by `chat_id`, never listed or sent as a thread. Each member answers in a turn of its
+/// own, with its own agent, account and home folder.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct GroupChat {
+    pub id: String,
+    pub chat_id: String,
+    /// The title the user gave it, or else its members' names: "Scout & Ledger".
+    pub title: String,
+    /// The user named it; otherwise `title` follows the members' names.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub titled: bool,
+    /// Its bots, in the order they answer.
+    pub members: Vec<String>,
+    pub created_at: f64,
+    pub updated_at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep_at: Option<f64>,
+    #[serde(default)]
+    pub muted: bool,
+    pub position: f64,
+    pub working_position: f64,
+    /// A member answers now, or will once the one before it has.
+    pub running: bool,
+    /// The member whose turn runs now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaking: Option<String>,
+    pub needs_approval: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<Ask>,
+    pub turn_ended_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<Interruption>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dialogs: Vec<Dialog>,
+    /// The start of what a member last said, and who.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<GroupMessage>,
+    pub rev: u64,
+    /// Fewer than two of its members are left: it can be read, and takes no more messages.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+}
+
+impl GroupChat {
+    /// Its chat as a thread, for what works on any transcript alike. It is never listed as one.
+    pub fn chat(&self) -> Thread {
+        Thread {
+            id: self.chat_id.clone(),
+            title: self.title.clone(),
+            project_id: group_project_id(&self.id),
+            cwd: String::new(),
+            agent: Agent::Claude,
+            agent_account: String::new(),
+            model: None,
+            effort: None,
+            access: Access::Auto,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+            archived_at: None,
+            snoozed_until: None,
+            woke_at: None,
+            position: self.position,
+            working_position: self.working_position,
+            running: self.running,
+            monitoring: false,
+            needs_approval: self.needs_approval,
+            asking: self.asking,
+            agents: 0,
+            turn_ended_at: self.turn_ended_at,
+            pull_request: None,
+            watching: false,
+            git_stage: None,
+            interruption: self.interruption,
+            parent: None,
+            moved_to: None,
+            moved_from: None,
+            terminals: Vec::new(),
+            dialogs: self.dialogs.clone(),
+            rev: self.rev,
+        }
+    }
+}
+
+/// The start of what a member of a group chat last said, and which member said it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct GroupMessage {
+    pub text: String,
+    pub at: f64,
+    pub bot_id: String,
+    /// Its name as it said it.
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct NewGroup {
+    /// The id the client gave it, a UUID, so that a create that comes again makes nothing more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Its members' names when not given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Two or more bots of the server, in the order they answer.
+    pub members: Vec<String>,
+}
+
+/// What to change of a group chat; `None` leaves it as it is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct GroupChange {
+    /// An empty title goes back to the members' names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// Two or more bots of the server, in the order they answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub members: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub working_position: Option<f64>,
+}
+
+/// The project a group chat's chat is of, as the clients keep it: `group:<id>`. Its members' turns
+/// count their usage under their own bots.
+pub fn group_project_id(group_id: &str) -> String {
+    format!("{GROUP_PROJECT_PREFIX}{group_id}")
+}
+
+pub fn group_of_project(project_id: &str) -> Option<&str> {
+    project_id.strip_prefix(GROUP_PROJECT_PREFIX)
+}
+
+const GROUP_PROJECT_PREFIX: &str = "group:";
+
+/// The members a message @mentions, by their names, in the order it first names each. A name is
+/// matched whole and in any case, the longest that fits: "@Scout" names Scout, "@Scouting" no one.
+pub fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> Vec<&'a str> {
+    let lower = text.to_lowercase();
+    let names: Vec<(&str, String)> =
+        members.iter().map(|(bot_id, name)| (bot_id.as_str(), name.to_lowercase())).collect();
+    let mut found: Vec<&'a str> = Vec::new();
+    for (at, _) in lower.match_indices('@') {
+        let rest = &lower[at + 1..];
+        let whole = |name: &String| {
+            !name.is_empty()
+                && rest.starts_with(name.as_str())
+                && !rest[name.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
+        };
+        let named = names.iter().filter(|(_, name)| whole(name)).max_by_key(|(_, name)| name.len());
+        if let Some(&(bot_id, _)) = named
+            && !found.contains(&bot_id)
+        {
+            found.push(bot_id);
+        }
+    }
+    found
+}
+
+/// The title of a group chat nobody named: its members' names, "Scout & Ledger", "Scout, Ledger &
+/// Painter".
+pub fn members_title(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} & {last}", rest.join(", ")),
+    }
+}
+
 /// Why a thread's agent stopped before it finished.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -265,6 +872,10 @@ pub struct Item {
     /// that agent's transcript, not to the thread's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// Who said or did this when the chat's own agent didn't: the member of a group chat whose turn
+    /// it is of.
+    #[serde(default, skip_serializing_if = "Actor::is_unknown")]
+    pub actor: Actor,
     /// The state the user left the programs of an assistant item in, by the index of each
     /// program's block. Only the clients read it. A copy passed on by a server older than protocol
     /// 34 has lost it, as it has `context` and `programs`, until every server is updated.
@@ -384,6 +995,27 @@ pub enum ItemKind {
         notice: AgentNotice,
         text: String,
     },
+    /// A bot saved what matters to its memory as its context filled, and goes on in a new session.
+    MemorySaved,
+    /// A bot's routine ran from here: the bot's items that follow are its run's, until the turn
+    /// ends. `outcome` comes once it has ended.
+    RoutineRun {
+        routine_id: String,
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outcome: Option<RunOutcome>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at: Option<f64>,
+    },
+    /// A member of a group chat answers from here: the items that follow are its turn's, until the
+    /// turn ends. `quiet` once it had nothing to add, which leaves its turn out of the chat.
+    MemberTurn {
+        bot_id: String,
+        name: String,
+        face: BotFace,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
+    },
     /// An item of a newer server.
     #[serde(other)]
     Unknown,
@@ -451,6 +1083,11 @@ pub enum Actor {
     Server {
         #[serde(default)]
         reason: ServerReason,
+    },
+    /// A bot of the server, as a member of a group chat, by its name then.
+    Bot {
+        bot_id: String,
+        name: String,
     },
     /// Kept before actors were, or by a newer server.
     #[default]
@@ -900,6 +1537,9 @@ pub enum Request {
     WatchScreen {
         width: u32,
         height: u32,
+        /// The bot whose screen of its own to show in place of the server's, where bots have one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        bot_id: Option<String>,
     },
     /// A shell in the thread's folder, `cols` by `rows`, kept by the server until it is closed or
     /// ends: the stream carries `terminal::TerminalUpdate`s back and `terminal::TerminalInput`s
@@ -982,6 +1622,101 @@ pub enum Request {
     },
     Delete {
         thread_id: String,
+    },
+    /// Makes a bot, its home folder and its chat, whose first turn has it greet the user.
+    /// `BotCreated` answers, with the bot as it is then; one with that id already answers the same.
+    CreateBot {
+        bot: NewBot,
+    },
+    UpdateBot {
+        bot_id: String,
+        change: BotChange,
+    },
+    /// Puts the bot to sleep. It goes on with its routines, and wakes by itself once it has
+    /// something for the user or needs them.
+    SleepBot {
+        bot_id: String,
+    },
+    WakeBot {
+        bot_id: String,
+    },
+    /// Removes the bot, its chat and its home folder.
+    DeleteBot {
+        bot_id: String,
+    },
+    /// Makes a group chat of two or more of the server's bots. `GroupCreated` answers; one with that
+    /// id already answers the same.
+    CreateGroup {
+        group: NewGroup,
+    },
+    UpdateGroup {
+        group_id: String,
+        change: GroupChange,
+    },
+    SleepGroup {
+        group_id: String,
+    },
+    WakeGroup {
+        group_id: String,
+    },
+    /// Removes the group chat and its chat. Its bots stay.
+    DeleteGroup {
+        group_id: String,
+    },
+    /// A file of the bot's home folder. `BotFile` answers with its text.
+    ReadBotFile {
+        bot_id: String,
+        file: BotFile,
+    },
+    WriteBotFile {
+        bot_id: String,
+        file: BotFile,
+        text: String,
+    },
+    /// `Routines` answers.
+    ListRoutines {
+        bot_id: String,
+    },
+    /// `RoutineCreated` answers; one with that id already answers the same.
+    CreateRoutine {
+        bot_id: String,
+        routine: NewRoutine,
+    },
+    UpdateRoutine {
+        bot_id: String,
+        routine_id: String,
+        change: RoutineChange,
+    },
+    EnableRoutine {
+        bot_id: String,
+        routine_id: String,
+        enabled: bool,
+    },
+    /// A built-in routine can only be switched off.
+    DeleteRoutine {
+        bot_id: String,
+        routine_id: String,
+    },
+    /// Runs it now, after the turn that runs.
+    RunRoutine {
+        bot_id: String,
+        routine_id: String,
+    },
+    /// `Pages` answers.
+    ListPages {
+        bot_id: String,
+    },
+    /// The page's program and state; `PageProgram` answers. Its `Query` and `Mutation` tools run
+    /// with `UiTool` on the bot's chat, as a program of the chat's does.
+    GetPage {
+        bot_id: String,
+        slug: String,
+    },
+    /// Keeps the state the user left the page's program in, as `SetUi` does for a reply's.
+    SetPageUi {
+        bot_id: String,
+        slug: String,
+        state: Value,
     },
     AddProject {
         path: String,
@@ -2016,6 +2751,12 @@ pub struct ThreadMatch {
     /// The removed server the thread is a copy of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// The bot whose chat `thread_id` is, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// The group chat whose chat `thread_id` is, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
 }
 
 /// One of an agent's accounts on a server: the folder its CLI keeps the sign-in in.
@@ -3656,6 +4397,12 @@ pub enum Message {
         /// and these were deleted meanwhile.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         removed: Option<Vec<String>>,
+        /// Every bot of the server, whatever the cursor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bots: Vec<Bot>,
+        /// Every group chat of the server, whatever the cursor.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<GroupChat>,
     },
     /// The server's details, whenever its update moves on.
     Server {
@@ -3670,6 +4417,43 @@ pub enum Message {
     },
     ThreadDeleted {
         thread_id: String,
+    },
+    BotUpsert {
+        bot: Bot,
+    },
+    BotDeleted {
+        bot_id: String,
+    },
+    GroupUpsert {
+        group: GroupChat,
+    },
+    GroupDeleted {
+        group_id: String,
+    },
+    GroupCreated {
+        group: GroupChat,
+    },
+    BotCreated {
+        bot: Bot,
+    },
+    BotFile {
+        text: String,
+    },
+    Routines {
+        routines: Vec<Routine>,
+    },
+    RoutineCreated {
+        routine: Routine,
+    },
+    Pages {
+        pages: Vec<Page>,
+    },
+    /// A page with its program, and the state the user left it in.
+    PageProgram {
+        page: Page,
+        program: String,
+        #[serde(default, skip_serializing_if = "Value::is_null")]
+        state: Value,
     },
 
     /// First answer to `Open`. With `reset` the client's copy can't be caught up and is thrown
@@ -4040,7 +4824,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (8, "a1820ab885a9c8bc".to_string()),
+            (8, "f5d3b063f6c74322".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -4062,6 +4846,20 @@ mod tests {
     }
 
     #[test]
+    fn a_message_mentions_the_members_it_names_whole_in_the_order_it_names_them() {
+        let members = [
+            ("scout".to_string(), "Scout".to_string()),
+            ("ledger".to_string(), "Ledger".to_string()),
+            ("big".to_string(), "Scout Two".to_string()),
+        ];
+        assert_eq!(mentioned("@ledger, then @Scout: and @scout again", &members), ["ledger", "scout"]);
+        assert_eq!(mentioned("ask @Scout Two", &members), ["big"]);
+        assert!(mentioned("@Scouting, ledger and a@ b", &members).is_empty());
+        assert_eq!(members_title(&["Scout".into(), "Ledger".into()]), "Scout & Ledger");
+        assert_eq!(members_title(&["Scout".into(), "Ledger".into(), "Nap".into()]), "Scout, Ledger & Nap");
+    }
+
+    #[test]
     fn items_are_flat_tagged_objects() {
         let item = Item {
             id: "a".into(),
@@ -4071,6 +4869,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: BTreeMap::new(),
             kind: ItemKind::Assistant { text: "hi".into() },
         };

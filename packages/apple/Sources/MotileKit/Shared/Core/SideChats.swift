@@ -32,7 +32,7 @@ final class SideChat {
 extension AppStore {
     /// Whether the open thread can have side chats: one no agent started, on a server that knows them.
     var startsSideChats: Bool {
-        guard let thread = selectedThread, thread.parentID == nil, !onRemovedServer(thread) else { return false }
+        guard let thread = selectedThread, thread.parentID == nil, !selectedChat, !onRemovedServer(thread) else { return false }
         return server(thread.serverID)?.sideChats == true
     }
 

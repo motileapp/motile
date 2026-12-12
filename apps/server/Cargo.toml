@@ -24,6 +24,7 @@ hex.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 imagesize = "0.15"
 iroh.workspace = true
+jiff = "1"
 libc.workspace = true
 lru = "0.18"
 notify = "9"
@@ -31,7 +32,7 @@ object_store = { version = "0.14", default-features = false, features = ["aws-ba
 pulldown-cmark = { version = "0.13", default-features = false }
 rand = "0.10"
 resvg = { version = "0.50", default-features = false }
-rmcp = { version = "3.5", features = ["server", "macros", "transport-streamable-http-server"] }
+rmcp = { version = "3.5", features = ["server", "client", "macros", "transport-streamable-http-server"] }
 rusqlite.workspace = true
 rustix-openpty = "0.2"
 serde.workspace = true

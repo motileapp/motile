@@ -89,6 +89,21 @@ import app.motile.ui.ButtonVariant
 import app.motile.ui.Confirmation
 import app.motile.ui.Text
 import app.motile.usage.UsageSheet
+import app.motile.core.BotInfo
+import app.motile.core.GroupInfo
+import app.motile.core.bot
+import app.motile.core.group
+import app.motile.core.shownPage
+import app.motile.core.goBackFromPage
+import app.motile.core.deleteBot
+import app.motile.core.deleteGroup
+import app.motile.bot.NewBotSheet
+import app.motile.bot.BotSettingsSheet
+import app.motile.bot.NewRoutineSheet
+import app.motile.bot.NewGroupSheet
+import app.motile.bot.GroupSettingsSheet
+import app.motile.bot.BotChipSheet
+import app.motile.bot.BotPageScreen
 
 /** The store the views show, given to them all. */
 val LocalStore = staticCompositionLocalOf<AppStore> { error("No store") }
@@ -107,11 +122,22 @@ private sealed interface RootSheet {
     data class ServerStats(val server: Server) : RootSheet
     data class Model(val mentioned: MentionedModel) : RootSheet
     data class MoveThread(val thread: ThreadInfo, val to: String?) : RootSheet
+    data object NewBot : RootSheet
+    data class BotSettings(val bot: BotInfo) : RootSheet
+    data class NewRoutine(val bot: BotInfo) : RootSheet
+    data object NewGroup : RootSheet
+    data class GroupSettings(val group: GroupInfo) : RootSheet
+    data class BotCard(val bot: BotInfo) : RootSheet
 }
 
 private val AppStore.sheet: RootSheet?
     get() {
         committingProject?.let { return RootSheet.Commit(it) }
+        if (newBot != null) return RootSheet.NewBot
+        bot(editingBotID)?.let { return RootSheet.BotSettings(it) }
+        bot(newRoutineBotID)?.let { return RootSheet.NewRoutine(it) }
+        if (newGroup != null) return RootSheet.NewGroup
+        group(editingGroupID)?.let { return RootSheet.GroupSettings(it) }
         if (showsAddServer) return RootSheet.AddServer
         panel?.let { return RootSheet.Panel(it) }
         if (settings != null) return RootSheet.Settings
@@ -123,12 +149,18 @@ private val AppStore.sheet: RootSheet?
         server(statsServerID)?.let { return RootSheet.ServerStats(it) }
         mentionedModel?.let { return RootSheet.Model(it) }
         movingThread?.let { choice -> anyThread(choice.threadID)?.let { return RootSheet.MoveThread(it, choice.to) } }
+        bot(chipBotID)?.let { return RootSheet.BotCard(it) }
         return null
     }
 
 private fun AppStore.closeSheet() {
     when {
         committingProject != null -> committingProject = null
+        newBot != null -> newBot = null
+        editingBotID != null -> editingBotID = null
+        newRoutineBotID != null -> newRoutineBotID = null
+        newGroup != null -> newGroup = null
+        editingGroupID != null -> editingGroupID = null
         showsAddServer -> showsAddServer = false
         panel != null -> closePanel()
         settings != null -> closeSettings()
@@ -139,6 +171,7 @@ private fun AppStore.closeSheet() {
         statsServerID != null -> statsServerID = null
         mentionedModel != null -> mentionedModel = null
         movingThread != null -> movingThread = null
+        chipBotID != null -> chipBotID = null
         else -> {
             showsThreadSettings = false
             showsBranches = false
@@ -226,6 +259,14 @@ fun Root(store: AppStore) {
                 EngagedWindow { key(page) { ExpandedPageCover(page) } }
             }
         }
+        store.shownPage?.let { page ->
+            Dialog(
+                onDismissRequest = { store.goBackFromPage() },
+                properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+            ) {
+                EngagedWindow { BotPageScreen(page) }
+            }
+        }
         store.screen.fullScreen?.let { serverID ->
             Dialog(
                 onDismissRequest = { store.screen.fullScreen = null },
@@ -251,6 +292,18 @@ fun Root(store: AppStore) {
             Confirmation(
                 "Close the terminal?", "“${closing.program}” is still running in it.",
                 listOf(Answer("Close", ButtonVariant.Danger) { store.terminals.closeAnyway(closing) }),
+            )
+        }
+        Asking(store.deletingBot, onDismiss = { store.deletingBot = null }) { bot ->
+            Confirmation(
+                "Delete ${bot.name}?", "Its chat, its memory and its home folder are deleted. This can’t be undone.",
+                listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteBot(bot) }),
+            )
+        }
+        Asking(store.deletingGroup, onDismiss = { store.deletingGroup = null }) { group ->
+            Confirmation(
+                "Delete ${group.title}?", "Its chat is deleted. Its bots stay.",
+                listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteGroup(group) }),
             )
         }
         Asking(store.stopping, onDismiss = { store.stopping = null }) { stopping ->
@@ -297,6 +350,12 @@ private fun Sheets(store: AppStore) {
                     is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)
                     is RootSheet.Model -> ModelSheet(sheet.mentioned)
                     is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
+                    RootSheet.NewBot -> NewBotSheet()
+                    is RootSheet.BotSettings -> BotSettingsSheet(sheet.bot)
+                    is RootSheet.NewRoutine -> NewRoutineSheet(sheet.bot)
+                    RootSheet.NewGroup -> NewGroupSheet()
+                    is RootSheet.GroupSettings -> GroupSettingsSheet(sheet.group)
+                    is RootSheet.BotCard -> BotChipSheet(sheet.bot)
                 }
             }
         }

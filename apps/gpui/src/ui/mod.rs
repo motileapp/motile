@@ -2,6 +2,7 @@
 //! them: the light under the pointer, the controls, modals, and the icons of agents and projects.
 
 pub mod agent_avatar;
+pub mod bot_face;
 pub mod control;
 pub mod date_field;
 pub mod dropdown;

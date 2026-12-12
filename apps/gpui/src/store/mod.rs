@@ -5,6 +5,8 @@ mod account;
 pub mod actions;
 mod alerts;
 mod attachments;
+mod bot_panel;
+pub mod bots;
 mod commands;
 mod composer;
 pub mod dictation;
@@ -18,6 +20,7 @@ pub mod integrations;
 pub mod linear;
 pub mod links;
 pub mod mcp_servers;
+pub mod pages;
 pub mod preferences;
 mod project_moves;
 mod projects;
@@ -393,6 +396,10 @@ pub struct Store {
     pub no_projects: Vec<Project>,
     pub threads: HashMap<String, ThreadInfo>,
     lists: ThreadLists,
+    /// The bots and the group chats; their chats are among `threads`.
+    pub bots: bots::Bots,
+    /// The bot's page that is open.
+    pub pages: pages::Pages,
     /// The threads the custom snooze modal is open for.
     pub custom_snooze: Option<CustomSnooze>,
     /// The account the sign-in sheet signs in again, for the thread whose error asked.
@@ -603,6 +610,8 @@ impl Store {
             no_projects: Vec::new(),
             threads: HashMap::new(),
             lists: ThreadLists::default(),
+            bots: bots::Bots::default(),
+            pages: pages::Pages::default(),
             custom_snooze: None,
             signing_in_thread: None,
             updating_by_hand: None,
@@ -1036,6 +1045,7 @@ impl Store {
                 }
             }
             Event::UiPatch { thread_id, row_id, ops } => {
+                self.patch_page(&thread_id, &row_id, &ops, cx);
                 for transcript in self.transcripts() {
                     if transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                         transcript.update(cx, |transcript, cx| {
@@ -1069,6 +1079,16 @@ impl Store {
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
             Event::Badge { count } => self.notifier.badge(count),
             Event::Work { .. } => {}
+            Event::Bots { server_id, bots } => self.apply_bots(&server_id, bots, cx),
+            Event::BotUpsert { bot } => self.upsert_bot(*bot),
+            Event::BotDeleted { bot_id } => self.remove_bot(&bot_id, cx),
+            Event::Groups { server_id, groups } => self.apply_groups(&server_id, groups, cx),
+            Event::GroupUpsert { group } => self.upsert_group(*group),
+            Event::GroupDeleted { group_id } => self.remove_group(&group_id, cx),
+            Event::Page { server_id, bot_id, chat_id, row_id, page, ui } => {
+                self.apply_page(server_id, bot_id, chat_id, row_id, *page, *ui, cx)
+            }
+            Event::PageGone { bot_id, slug, message } => self.page_gone(bot_id, slug, message, cx),
             // Read by their JSON, as the clients and the core agree on it.
             event @ (Event::VoiceSettings { .. }
             | Event::VoiceProjectWords { .. }
@@ -1398,6 +1418,9 @@ impl Store {
     /// The folder the right panel looks into: the one the open thread works in, or the project's
     /// when the open draft's thread would start there.
     pub fn panel_target(&self) -> Option<PanelTarget> {
+        if self.chat_open() {
+            return self.chat_panel_target();
+        }
         let thread = self.selected_thread();
         let project =
             self.thread_project().or_else(|| self.project(self.selected_draft()?.project_id.as_deref()).cloned())?;

@@ -29,7 +29,7 @@ struct ChoiceDropdown: View {
             }
         }
         .padding(DropdownList.edges)
-        .frame(minWidth: 200, alignment: .leading)
+        .frame(minWidth: 200, maxWidth: Self.maxWidth, alignment: .leading)
         .fixedSize()
         .dropdownCard()
         .onAppear {
@@ -60,6 +60,7 @@ struct ChoiceDropdown: View {
                         Text(detail)
                             .font(.ui(.xs))
                             .foregroundStyle(Color.themeMutedForeground)
+                            .truncationMode(.middle)
                     }
                 }
                 .lineLimit(1)
@@ -71,6 +72,9 @@ struct ChoiceDropdown: View {
         .padding(.vertical, choice.detail == nil ? 0 : 8)
         .dropdownRow()
     }
+
+    /// The widest it grows, past which a long detail, such as a path, is cut in its middle.
+    private static let maxWidth: CGFloat = 320
 
     /// The icon stands beside the title's line, above the line under it.
     private static let titleLine = PlatformFont.ui(.sm).textLineHeight

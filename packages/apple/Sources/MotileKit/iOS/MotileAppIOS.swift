@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = push
+        if UITraitCollection.current.displayScale > 0 { ChatText.pixelsPerPoint = UITraitCollection.current.displayScale }
         RowTextView.warmUp()
         // The system's glass bar buttons ignore the tint, so the way back is drawn in the foreground.
         let back = PlatformImage.symbol(.chevronLeft, size: .lg).withTintColor(Theme.foreground, renderingMode: .alwaysOriginal)
@@ -189,6 +190,10 @@ struct MotileCommands: Commands {
                 .shortcut("rightPanel.close", in: keys)
                 .disabled(!store.rightPanel.isOpen)
             Divider()
+            Button("New Bot") { store.openNewBot() }
+                .disabled(store.botServers.isEmpty)
+            Button("New Group Chat") { store.openNewGroup() }
+                .disabled(store.groupServers.isEmpty)
             Button("Add a Project") { store.addProject() }
                 .disabled(store.servers.isEmpty)
             Button("Add a Server") { store.showsAddServer = true }
@@ -242,6 +247,12 @@ private enum RootSheet: Identifiable {
     case serverStats(Server)
     case model(MentionedModel)
     case moveThread(MoveThreadChoice)
+    case newBot
+    case botSettings(BotInfo)
+    case newRoutine(BotInfo)
+    case newGroup
+    case groupSettings(GroupInfo)
+    case botCard(BotInfo)
 
     var id: String {
         switch self {
@@ -257,6 +268,12 @@ private enum RootSheet: Identifiable {
         case .serverStats(let server): "server-stats-\(server.id)"
         case .model(let mentioned): "model-\(mentioned.id)"
         case .moveThread(let choice): "move-\(choice.id)"
+        case .newBot: "new-bot"
+        case .botSettings(let bot): "bot-settings-\(bot.id)"
+        case .newRoutine(let bot): "new-routine-\(bot.id)"
+        case .newGroup: "new-group"
+        case .groupSettings(let group): "group-settings-\(group.id)"
+        case .botCard(let bot): "bot-card-\(bot.id)"
         }
     }
 }
@@ -314,6 +331,18 @@ struct RootView: View {
                     ModelSheet(mentioned: mentioned)
                 case .moveThread(let choice):
                     MoveThreadSheet(choice: choice)
+                case .newBot:
+                    NewBotSheet()
+                case .botSettings(let bot):
+                    BotSettingsView(bot: bot)
+                case .newRoutine(let bot):
+                    NewRoutineForm(bot: bot)
+                case .newGroup:
+                    NewGroupView()
+                case .groupSettings(let group):
+                    GroupSettingsView(group: group)
+                case .botCard(let bot):
+                    BotChipSheet(bot: bot)
                 }
             }
             .sheetSurface()
@@ -325,9 +354,15 @@ struct RootView: View {
                     .environment(store)
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { store.shownPage != nil }, set: { if !$0 { store.closePage() } })) {
+            if let page = store.shownPage {
+                BotPageScreen(page: page)
+                    .environment(store)
+            }
+        }
         .fullScreenCover(isPresented: Binding(get: { store.screen.fullScreen != nil }, set: { if !$0 { store.screen.fullScreen = nil } })) {
-            if let serverID = store.screen.fullScreen {
-                ScreenFullScreenCover(serverID: serverID)
+            if let screenID = store.screen.fullScreen {
+                ScreenFullScreenCover(screenID: screenID)
                     .environment(store)
             }
         }
@@ -341,12 +376,19 @@ struct RootView: View {
         }
         .asking(Binding { store.programConfirm } set: { if $0 == nil { store.closeProgramConfirm() } }) { $0.confirmation(store) }
         .asking(Binding { store.stopping } set: { store.stopping = $0 }) { $0.confirmation(store) }
+        .asking(Binding { store.deletingBot } set: { store.deletingBot = $0 }) { $0.deletion(store) }
+        .asking(Binding { store.deletingGroup } set: { store.deletingGroup = $0 }) { $0.deletion(store) }
     }
 
     private var sheet: Binding<RootSheet?> {
         Binding {
             if let project = store.committingProject { return .commit(project) }
             if let choice = store.movingThread { return .moveThread(choice) }
+            if store.newBot != nil { return .newBot }
+            if let bot = store.bot(store.editingBotID) { return .botSettings(bot) }
+            if let bot = store.bot(store.newRoutineBotID) { return .newRoutine(bot) }
+            if store.newGroup != nil { return .newGroup }
+            if let group = store.group(store.editingGroupID) { return .groupSettings(group) }
             if store.showsAddServer { return .addServer }
             if let page = store.panel { return .panel(page) }
             if store.settings != nil { return .settings }
@@ -356,12 +398,18 @@ struct RootView: View {
             if let request = store.signingInThread { return .signIn(request) }
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
+            if let bot = store.bot(store.chipBotID) { return .botCard(bot) }
             if let mentioned = store.mentionedModel { return .model(mentioned) }
             return nil
         } set: { new in
             guard new == nil else { return }
             if store.committingProject != nil { return store.committingProject = nil }
             if store.movingThread != nil { return store.movingThread = nil }
+            if store.newBot != nil { return store.newBot = nil }
+            if store.editingBotID != nil { return store.editingBotID = nil }
+            if store.newRoutineBotID != nil { return store.newRoutineBotID = nil }
+            if store.newGroup != nil { return store.newGroup = nil }
+            if store.editingGroupID != nil { return store.editingGroupID = nil }
             if store.showsAddServer { return store.showsAddServer = false }
             if store.panel != nil { return store.closePanel() }
             if store.settings != nil { return store.closeSettings() }
@@ -370,6 +418,7 @@ struct RootView: View {
             if store.signingInThread != nil { return store.signingInThread = nil }
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }
+            if store.chipBotID != nil { return store.chipBotID = nil }
             if store.mentionedModel != nil { return store.mentionedModel = nil }
             store.showsThreadSettings = false
             store.showsBranches = false

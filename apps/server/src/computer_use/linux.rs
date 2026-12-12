@@ -24,6 +24,7 @@ const DESKTOP_VARIABLES: [&str; 8] = [
     "XDG_SESSION_DESKTOP",
     "DESKTOP_SESSION",
 ];
+/// The server's own screen's; the bots' own screens take `super::bots::DISPLAYS`.
 const DISPLAYS: std::ops::RangeInclusive<u32> = 90..=99;
 const SIZE: &str = "1920x1080x24";
 const STARTS_WITHIN: Duration = Duration::from_secs(10);
@@ -44,14 +45,31 @@ pub struct Screen {
     /// `:N` when it is the server's own.
     pub own_display: Option<String>,
     /// The display server, its session bus and its window manager, which stop with it.
-    _processes: Vec<Child>,
+    processes: Vec<Child>,
+    /// The number of its own display, whose socket and lock a killed X server leaves behind.
+    number: Option<u32>,
+}
+
+impl Drop for Screen {
+    fn drop(&mut self) {
+        for process in &mut self.processes {
+            let _ = process.start_kill();
+        }
+        let Some(number) = self.number else { return };
+        let _ = std::fs::remove_file(socket_of(number));
+        let _ = std::fs::remove_file(lock_of(number));
+    }
 }
 
 pub async fn screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
-    match desktop() {
-        Some(variables) => Ok(Screen { variables, own_display: None, _processes: Vec::new() }),
-        None => own_screen(runtime, path).await,
+    if let Some(variables) = desktop() {
+        return Ok(Screen { variables, own_display: None, processes: Vec::new(), number: None });
     }
+    if let Some(missing) = MissingPackages::find(path) {
+        return Err(missing.into());
+    }
+    let number = DISPLAYS.into_iter().find(|number| display_is_free(*number)).context("No display is free.")?;
+    own_screen(number, runtime, path).await
 }
 
 /// The variables of a signed-in X11 desktop of this user: the server's own, when it was started
@@ -102,49 +120,66 @@ fn parse_environ(bytes: &[u8]) -> HashMap<String, String> {
     pairs.collect()
 }
 
-/// An X server of the server's own, with a session bus for the accessibility bus to start on and a
-/// window manager to raise and focus windows.
-async fn own_screen(runtime: &Path, path: &str) -> anyhow::Result<Screen> {
-    if let Some(missing) = MissingPackages::find(path) {
-        return Err(missing.into());
-    }
-    let number = DISPLAYS.into_iter().find(|number| display_is_free(*number)).context("No display is free.")?;
-    let display = format!(":{number}");
-    let bus = runtime.join("bus");
-    let _ = std::fs::remove_file(&bus);
-    let address = format!("unix:path={}", bus.display());
-    let mut variables = vec![
-        ("DISPLAY".to_string(), display.clone()),
-        ("DBUS_SESSION_BUS_ADDRESS".to_string(), address.clone()),
+/// What reaches a screen of the server's own on display `number`, whose session bus is in `runtime`.
+pub fn own_variables(number: u32, runtime: &Path) -> Vec<(String, String)> {
+    let address = format!("unix:path={}", runtime.join("bus").display());
+    vec![
+        ("DISPLAY".to_string(), format!(":{number}")),
+        ("DBUS_SESSION_BUS_ADDRESS".to_string(), address),
         ("XDG_SESSION_TYPE".to_string(), "x11".to_string()),
         // Qt apps only say what they show to an accessibility bus they were told about.
         ("QT_LINUX_ACCESSIBILITY_ALWAYS_ON".to_string(), "1".to_string()),
         (OWN_SCREEN.to_string(), "1".to_string()),
-    ];
-    let mut processes = Vec::new();
+    ]
+}
+
+/// An X server of the server's own on display `number`, with a session bus for the accessibility
+/// bus to start on and a window manager to raise and focus windows.
+pub async fn own_screen(number: u32, runtime: &Path, path: &str) -> anyhow::Result<Screen> {
+    if let Some(missing) = MissingPackages::find(path) {
+        return Err(missing.into());
+    }
+    let display = format!(":{number}");
+    let bus = runtime.join("bus");
+    let _ = std::fs::remove_file(&bus);
+    let address = format!("unix:path={}", bus.display());
+    let variables = own_variables(number, runtime);
+    // Made first, so that a screen that fails as it starts stops and leaves its display free.
+    let mut screen =
+        Screen { variables, own_display: Some(display.clone()), processes: Vec::new(), number: Some(number) };
+    let processes = &mut screen.processes;
     let server = ["-screen", "0", SIZE, "-nolisten", "tcp"];
     processes.push(start("Xvfb", std::iter::once(display.as_str()).chain(server), path, &[])?);
-    wait_for(&PathBuf::from(format!("/tmp/.X11-unix/X{number}")), &mut processes[0]).await?;
+    wait_for(&socket_of(number), &mut processes[0]).await?;
     let session = ["--session", "--nofork", "--nopidfile"];
     let bus_argument = format!("--address={address}");
     processes.push(start("dbus-daemon", session.into_iter().chain([bus_argument.as_str()]), path, &[])?);
     wait_for(&bus, &mut processes[1]).await?;
-    processes.push(start("openbox", std::iter::empty(), path, &variables)?);
+    processes.push(start("openbox", std::iter::empty(), path, &screen.variables)?);
     let painted = display.clone();
     if let Ok(Err(error)) = tokio::task::spawn_blocking(move || crate::screen::wallpaper::paint(&painted)).await {
         tracing::warn!("The screen's wallpaper wasn't set: {error:#}");
     }
     let accessible = ["set", "org.gnome.desktop.interface", "toolkit-accessibility", "true"];
-    let set = Command::new("gsettings").args(accessible).envs(variables.clone()).env("PATH", path).status().await;
+    let set =
+        Command::new("gsettings").args(accessible).envs(screen.variables.clone()).env("PATH", path).status().await;
     if !set.is_ok_and(|status| status.success()) {
         // GTK apps then need to be told by their environment.
-        variables.push(("GTK_MODULES".to_string(), "gail:atk-bridge".to_string()));
+        screen.variables.push(("GTK_MODULES".to_string(), "gail:atk-bridge".to_string()));
     }
-    Ok(Screen { variables, own_display: Some(display), _processes: processes })
+    Ok(screen)
 }
 
-fn display_is_free(number: u32) -> bool {
-    !Path::new(&format!("/tmp/.X11-unix/X{number}")).exists() && !Path::new(&format!("/tmp/.X{number}-lock")).exists()
+pub fn display_is_free(number: u32) -> bool {
+    !socket_of(number).exists() && !lock_of(number).exists()
+}
+
+fn socket_of(number: u32) -> PathBuf {
+    PathBuf::from(format!("/tmp/.X11-unix/X{number}"))
+}
+
+fn lock_of(number: u32) -> PathBuf {
+    PathBuf::from(format!("/tmp/.X{number}-lock"))
 }
 
 /// The packages a screen of the server's own lacks.

@@ -323,9 +323,9 @@ final class ComposerNSTextView: PointerTextView {
 
     /// A skill's chip is copied as its `$name`.
     override func writeSelection(to pboard: NSPasteboard, type: NSPasteboard.PasteboardType) -> Bool {
-        guard type == .string, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
+        guard type.isPlainText, let storage = textStorage else { return super.writeSelection(to: pboard, type: type) }
         let selected = storage.attributedSubstring(from: selectedRange())
-        return pboard.setString(selected.withSkillNames, forType: .string)
+        return pboard.setString(selected.withSkillNames, forType: type)
     }
 
     override var readablePasteboardTypes: [NSPasteboard.PasteboardType] {

@@ -17,10 +17,13 @@ data class SkillRow(
     val symbol: Symbol,
     /** The link to the thread it is, which picking it writes in place of the word typed. */
     val link: String? = null,
-    /** The model or the server it is, whose mention picking it writes in place of the word typed. */
+    /** The model, the server or the group chat's member it is, whose mention picking it writes in place of the word typed. */
     val mention: ChipMention? = null,
 ) {
     val id: String get() = name
+
+    /** The member of a group chat it @mentions. */
+    val member: GroupFace? get() = (mention as? MemberMention)?.face
 
     /** One of Motile's own commands, like `/side`, whose chip is the primary colour's. */
     val command: Boolean get() = source == "Motile"
@@ -29,11 +32,18 @@ data class SkillRow(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
         Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"), ChipMention.of(json),
     )
+
+    companion object {
+        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.Bot, mention = MemberMention(member))
+    }
 }
 
-/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file of the thread's folder a reply points at, or a model or a server a message names. */
+/**
+ * What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file
+ * of the thread's folder a reply points at, a model or a server a message names, or a group chat's member an @mention names.
+ */
 enum class ChipKind {
-    Skill, Command, Thread, Quote, Reply, File, Model, Server;
+    Skill, Command, Thread, Quote, Reply, File, Model, Server, Member;
 
     /** A link's chip, which is one as soon as the link is whole. */
     val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server
@@ -75,15 +85,18 @@ data class SkillSpan(
 
     val end: Int get() = start + length
 
+    /** The member of a group chat it @mentions. */
+    val member: GroupFace? get() = (mention as? MemberMention)?.face
+
     companion object {
-        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's or a server's mention. */
+        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a member's mention. */
         fun mayBeIn(text: String): Boolean =
-            text.contains('$') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
+            text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
                 text.contains("model:") || text.contains("](motile://server/")
     }
 }
 
-/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, the link to a thread, or a model's or a server's mention. */
+/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, the link to a thread, or a model's, a server's or a member's mention. */
 data class SkillPick(
     val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val mention: ChipMention? = null,
 )
@@ -113,6 +126,8 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         skillMenuDismissed = null
         return closeSkillMenu()
     }
+    val group = selectedGroup?.takeIf { scope == ComposerScope.Main }
+    if (group != null) return showMentionMenu(beforeCursor, group)
     val project = composerProject(scope) ?: return closeSkillMenu()
     val account = composerAccount(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
@@ -139,6 +154,17 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         skillMenu = menu
         if (waiting != null) pickSkill()
     }
+}
+
+/** The group chat's members that fit the `@word` typed, which the client finds itself. */
+private fun AppStore.showMentionMenu(beforeCursor: String, group: GroupInfo) {
+    val menu = mentionMenu(beforeCursor, group)
+    if (menu?.typed != skillMenuDismissed) skillMenuDismissed = null
+    val shown = skillMenu?.rows?.map { it.name }
+    closeSkillMenu()
+    if (skillMenuDismissed != null || menu == null) return
+    if (menu.rows.map { it.name } != shown) skillHighlight = 0
+    skillMenu = menu
 }
 
 /** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */
@@ -186,6 +212,10 @@ fun AppStore.pickLitSkill(orElse: (() -> Unit)?) {
 fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
+    picked.member?.let { member ->
+        skillPick = SkillPick((skillPick?.id ?: 0) + 1, member.botID, member.name, ChipKind.Member, mention = picked.mention)
+        return closeSkillMenu()
+    }
     val kind = when {
         picked.mention != null -> picked.mention.kind
         picked.link != null -> ChipKind.Thread

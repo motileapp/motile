@@ -33,6 +33,7 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
         thread: None,
         file: None,
         quote: None,
+        member: None,
         model: None,
         server: Some(ChipServer {
             id: mention.key.to_string(),

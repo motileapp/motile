@@ -342,7 +342,7 @@ enum ProgramViews {
         case .searchImage, .image: ProgramImageView()
         case .icon: ProgramIconView()
         case .table: ProgramTableView()
-        case .chart: ProgramChartView()
+        case .chart, .diagram, .heatmap: ProgramChartView()
         case .svg, .math: ProgramSceneView()
         case .flashcard: ProgramFlashcardView()
         case .celebration: ProgramCelebrationView()
@@ -394,6 +394,8 @@ enum ProgramViews {
         case .icon: "icon"
         case .table: "table"
         case .chart: "chart"
+        case .diagram: "diagram"
+        case .heatmap: "heatmap"
         case .map: "map"
         case .mapMarker: "mapMarker"
         case .youTube: "youTube"

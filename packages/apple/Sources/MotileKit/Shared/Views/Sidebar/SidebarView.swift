@@ -43,6 +43,7 @@ struct SidebarView: View {
     @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
     @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
     @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
+    @AppStorage("sidebar.sleepingExpanded") private var sleepingExpanded = true
     /// The list's height as last laid out, which the gap over the sections is worked out from.
     @State private var listHeight: CGFloat = 0
     @State private var renaming: ThreadInfo?
@@ -56,9 +57,10 @@ struct SidebarView: View {
         let results = store.searchResults
         let searching = store.isSearchingThreads
         let lists = SidebarLists(
-            active: searching ? [] : store.activeThreads, working: searching ? [] : store.workingThreads,
+            active: searching ? [] : store.listedActive, working: searching ? [] : store.listedWorking,
             starting: searching ? [] : store.startingDrafts,
-            snoozed: searching ? [] : store.snoozedThreads, archived: searching ? [] : store.archivedThreads
+            snoozed: searching ? [] : store.snoozedThreads, archived: searching ? [] : store.archivedThreads,
+            sleeping: searching ? [] : store.listedSleeping
         )
         let projects = store.projectsByID
         let selection = store.selection
@@ -107,6 +109,8 @@ struct SidebarView: View {
                 clicked: { item in
                     switch item {
                     case .active(let thread), .shelved(let thread): store.select(.thread(thread.id))
+                    case .bot(let bot), .slimBot(let bot): store.select(.thread(bot.chatID))
+                    case .group(let group), .slimGroup(let group): store.select(.thread(group.chatID))
                     case .starting(let listed): store.select(.draft(listed.id))
                     case .result(let result): store.openSearchResult(result)
                     case .header(let section, _): expanded(section).wrappedValue.toggle()
@@ -116,12 +120,12 @@ struct SidebarView: View {
                 rowInset: NSEdgeInsets(top: rowMargin.top, left: rowMargin.leading, bottom: rowMargin.bottom, right: rowMargin.trailing),
                 rowRadius: 8,
                 movable: { item in
-                    guard !searching, let thread = item.thread, store.moves(thread) else { return nil }
+                    guard !searching, let thread = item.listed, store.moves(thread) else { return nil }
                     return thread.section
                 },
                 moved: { item, index in
-                    guard let thread = item.thread else { return }
-                    store.move(thread, to: index, among: items.map { $0.thread?.section == thread.section ? $0.thread : nil })
+                    guard let thread = item.listed else { return }
+                    store.move(thread, to: index, among: items.map { $0.listed?.section == thread.section ? $0.listed : nil })
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
@@ -140,18 +144,34 @@ struct SidebarView: View {
                         jump: places[thread.id].flatMap(store.jumpHint), open: { store.select($0) }
                     )
                     .equatable()
+                case .bot(let bot):
+                    BotRow(bot: bot, selected: selection == .thread(bot.chatID), jump: places[bot.chatID].flatMap(store.jumpHint)) { store.select($0) }
+                        .equatable()
+                case .slimBot(let bot):
+                    SlimBotRow(bot: bot, selected: selection == .thread(bot.chatID)) { store.select($0) }
+                        .equatable()
+                case .group(let group):
+                    GroupRow(group: group, selected: selection == .thread(group.chatID), jump: places[group.chatID].flatMap(store.jumpHint)) {
+                        store.select($0)
+                    }
+                    .equatable()
+                case .slimGroup(let group):
+                    SlimGroupRow(group: group, selected: selection == .thread(group.chatID)) { store.select($0) }
+                        .equatable()
                 case .result(let result):
                     let index = results.firstIndex { $0.id == result.id } ?? 0
                     SearchResultRow(result: result, highlighted: index == highlighted.index, jump: places[result.id].flatMap(store.jumpHint))
                     .contextMenu {
                         if let thread = result.thread { ThreadMenu(thread: thread, rename: beginRename, delete: { deleting = $0 }) }
+                        if let bot = result.bot { RowActionItems(groups: store.botActions(for: bot)) }
+                        if let group = result.group { RowActionItems(groups: store.groupActions(for: group)) }
                     }
                 case .empty:
                     Group {
                         if searching {
                             SearchEmptyLine(size: .xs)
                         } else {
-                            Text(store.allThreads.isEmpty ? "No threads yet" : "No active threads")
+                            Text(store.allThreads.isEmpty && store.bots.isEmpty ? "No threads yet" : "No active threads")
                                 .font(.ui(.xs))
                                 .foregroundStyle(Color.themeMutedStrongerForeground)
                         }
@@ -204,7 +224,7 @@ struct SidebarView: View {
     /// archived ones, each under its line. A gap holds those at the bottom while everything fits.
     private func items(drafts: [ListedDraft], lists: SidebarLists) -> [SidebarItem] {
         var items: [SidebarItem] = drafts.isEmpty ? [] : [.drafts]
-        items += lists.active.map(SidebarItem.active)
+        items += lists.active.map { thread in store.bot(ofChat: thread.id).map(SidebarItem.bot) ?? store.group(ofChat: thread.id).map(SidebarItem.group) ?? .active(thread) }
         if lists.active.isEmpty { items.append(.empty) }
         if store.offersNewThread(drafts: drafts, active: lists.active) { items.append(.newThread) }
         var shelved: [SidebarItem] = []
@@ -213,7 +233,9 @@ struct SidebarView: View {
             let starting = section == .working ? lists.starting : []
             shelved.append(.header(section, starting.count + threads.count))
             guard expanded(section).wrappedValue else { continue }
-            shelved += starting.map(SidebarItem.starting) + threads.map(SidebarItem.shelved)
+            shelved += starting.map(SidebarItem.starting) + threads.map { thread in
+                store.bot(ofChat: thread.id).map(SidebarItem.slimBot) ?? store.group(ofChat: thread.id).map(SidebarItem.slimGroup) ?? .shelved(thread)
+            }
         }
         guard !shelved.isEmpty else { return items }
         let insets = 4 - rowGap / 2 + 2
@@ -232,6 +254,7 @@ struct SidebarView: View {
         switch section {
         case .working: $workingExpanded
         case .snoozed: $snoozedExpanded
+        case .sleeping: $sleepingExpanded
         default: $archivedExpanded
         }
     }
@@ -247,9 +270,10 @@ struct SidebarView: View {
         switch item {
         case .drafts: CGFloat(drafts) * (DraftRow.height + rowGap) + ListDivider.height
         case .active: ThreadRow.height + rowGap
+        case .bot, .group: BotRow.height + rowGap
         case .gap(let height): height
         case .header: SectionHeaderRow.height
-        case .shelved, .starting: doneRowHeight + rowGap
+        case .shelved, .starting, .slimBot, .slimGroup: doneRowHeight + rowGap
         case .result: SearchResultRow.height + rowGap
         case .empty: Self.emptyLineHeight + 2 * (6 + rowGap / 2)
         case .newThread: doneRowHeight + rowGap
@@ -289,10 +313,12 @@ private struct SidebarLists {
     let starting: [ListedDraft]
     let snoozed: [ThreadInfo]
     let archived: [ThreadInfo]
+    /// The sleeping bots' chats.
+    let sleeping: [ThreadInfo]
 
     /// The parts on shelves at the bottom, the ones that hold threads or starting drafts.
     var shelves: [(section: ThreadSection, threads: [ThreadInfo])] {
-        [(ThreadSection.working, working), (.snoozed, snoozed), (.archived, archived)]
+        [(ThreadSection.working, working), (.sleeping, sleeping), (.snoozed, snoozed), (.archived, archived)]
             .filter { !$0.1.isEmpty || ($0.0 == .working && !starting.isEmpty) }
     }
 }
@@ -309,11 +335,21 @@ private enum SidebarItem: Identifiable {
     case shelved(ThreadInfo)
     /// A draft being sent, whose thread takes its row once it is there.
     case starting(ListedDraft)
+    /// An awake bot among the active threads.
+    case bot(BotInfo)
+    /// A working or sleeping bot, on its shelf.
+    case slimBot(BotInfo)
+    /// An awake group chat among the active threads.
+    case group(GroupInfo)
+    /// A working or sleeping group chat, on its shelf.
+    case slimGroup(GroupInfo)
 
     var id: String {
         switch self {
         case .drafts: "drafts"
         case .active(let thread), .shelved(let thread): thread.id
+        case .bot(let bot), .slimBot(let bot): bot.chatID
+        case .group(let group), .slimGroup(let group): group.chatID
         case .starting(let listed): listed.id
         case .result(let result): "result:\(result.id)"
         case .empty: "empty"
@@ -327,6 +363,15 @@ private enum SidebarItem: Identifiable {
         switch self {
         case .active(let thread), .shelved(let thread): thread
         default: nil
+        }
+    }
+
+    /// The thread or the bot's chat the row lists, which moves among the others of its list.
+    var listed: ThreadInfo? {
+        switch self {
+        case .bot(let bot), .slimBot(let bot): bot.chat
+        case .group(let group), .slimGroup(let group): group.chat
+        default: thread
         }
     }
 
@@ -359,13 +404,22 @@ extension AppStore {
 }
 
 #if os(macOS)
-/// Adds a project or starts a thread, beside the sidebar's search.
+/// Makes a bot, adds a project or starts a thread, beside the sidebar's search.
 struct ProjectButtons: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         HStack(spacing: 0) {
-            ActionButton(icon: .folderPlus, help: "Add a project") { store.addProject() }
+            ActionMenu(icon: .plus, help: "New bot or project") {
+                Button("New Bot") { store.openNewBot() }
+                    .disabled(store.botServers.isEmpty)
+                if !store.groupServers.isEmpty {
+                    Button("New Group Chat") { store.openNewGroup() }
+                }
+                Divider()
+                Button("Add a Project") { store.addProject() }
+                Button("Clone from GitHub") { store.cloneFromGitHub() }
+            }
             ActionButton(
                 icon: .squarePen, help: "\(store.shortcuts.help("New thread", "chat.new")). ⇧-click starts one in this project"
             ) {

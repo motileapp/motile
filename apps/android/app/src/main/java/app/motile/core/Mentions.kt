@@ -1,6 +1,6 @@
 package app.motile.core
 
-/** A model or a server a message names, whose chip shows the agent's logo or the server's icon and opens its card. */
+/** A model, a server or a group chat's member a message names, whose chip shows the agent's logo, the server's icon or the bot's face and opens its card. */
 sealed interface ChipMention {
     val kind: ChipKind
 
@@ -12,10 +12,11 @@ sealed interface ChipMention {
 
     companion object {
         /** The mention a menu row or a chip of the core names. */
-        fun of(json: JSON): ChipMention? = ModelMention.of(json.obj("model")) ?: ServerMention.of(json.obj("server"))
+        fun of(json: JSON): ChipMention? =
+            ModelMention.of(json.obj("model")) ?: ServerMention.of(json.obj("server")) ?: json.obj("member")?.let { MemberMention(GroupFace.of(it)) }
 
         /** The mention a chip's [mark] names. */
-        fun ofMark(mark: String): ChipMention? = ModelMention.ofMark(mark) ?: ServerMention.ofMark(mark)
+        fun ofMark(mark: String): ChipMention? = ModelMention.ofMark(mark) ?: ServerMention.ofMark(mark) ?: MemberMention.ofMark(mark)
     }
 }
 
@@ -70,6 +71,31 @@ data class ServerMention(val id: String, val icon: ServerIcon, override val writ
             val address = mark.substringBefore(' ').removePrefix(PREFIX)
             if ('/' !in address) return null
             return ServerMention(address.substringBefore('/'), ServerIcon.of(address.substringAfter('/')), mark.substringAfter(' ', ""))
+        }
+    }
+}
+
+/**
+ * A group chat's member a message @mentions, which the core finds among the chat's members and the composer offers itself. Its chip
+ * is in the bot's colour with its face, and opens the bot's sheet. The faces chips have named are kept by their bots' ids, so that a
+ * chip's [mark] names its bot alone.
+ */
+data class MemberMention(val face: GroupFace) : ChipMention {
+    override val kind: ChipKind get() = ChipKind.Member
+    override val written: String get() = "@${face.name}"
+    override val mark: String get() = "$PREFIX${face.botID} $written"
+
+    init {
+        known[face.botID] = face
+    }
+
+    companion object {
+        private const val PREFIX = "motile://member/"
+        private val known = java.util.concurrent.ConcurrentHashMap<String, GroupFace>()
+
+        fun ofMark(mark: String): MemberMention? {
+            if (!mark.startsWith(PREFIX)) return null
+            return known[mark.substringBefore(' ').removePrefix(PREFIX)]?.let(::MemberMention)
         }
     }
 }

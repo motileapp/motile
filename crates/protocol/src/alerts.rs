@@ -83,6 +83,12 @@ pub struct Alert {
     /// What the notification says under the thread's title: "Needs your approval · Run greet.py".
     pub body: String,
     pub at: f64,
+    /// The bot whose chat `thread_id` is, which the alert opens: `thread_title` is its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// The group chat whose chat `thread_id` is, which the alert opens: `thread_title` is its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
 }
 
 pub struct NewAlert {
@@ -92,6 +98,8 @@ pub struct NewAlert {
     pub thread_title: String,
     pub project: String,
     pub detail: Option<String>,
+    pub bot_id: Option<String>,
+    pub group_id: Option<String>,
 }
 
 impl Alert {
@@ -111,6 +119,8 @@ impl Alert {
             detail,
             body,
             at,
+            bot_id: new.bot_id,
+            group_id: new.group_id,
         }
     }
 }
@@ -172,6 +182,12 @@ pub struct WorkItem {
     pub state: WorkState,
     /// When it came to this state.
     pub since: f64,
+    /// The bot whose chat `thread_id` is, which the item opens: `title` is its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    /// The group chat whose chat `thread_id` is, which the item opens: `title` is its title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
 }
 
 /// What a server's agents are doing: the threads that work or wait for the user, and those that
@@ -363,6 +379,8 @@ mod tests {
             thread_title: "Fix the login".into(),
             project: "motile".into(),
             detail: detail.map(String::from),
+            bot_id: None,
+            group_id: None,
         };
         Alert::new(new, "a".into(), 1.0)
     }
@@ -427,6 +445,8 @@ mod tests {
             project: String::new(),
             state,
             since,
+            bot_id: None,
+            group_id: None,
         };
         let mut items: Vec<WorkItem> = (0..8).map(|id| item(id, WorkState::Working, id as f64)).collect();
         items.push(item(8, WorkState::Finished, 99.0));

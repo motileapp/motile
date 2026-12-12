@@ -118,6 +118,7 @@ import kotlin.math.pow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import app.motile.core.selectedChat
 
 /** What a row needs from the transcript around it. */
 val LocalTranscript = staticCompositionLocalOf<TranscriptActions> { error("No transcript") }
@@ -184,6 +185,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
 
     /** The transcript is the open thread's, not an agent's or a side chat's. */
     val ofThread: Boolean get() = model === store.transcript
+
+    /** A bot's or a group's chat, whose messages sit as close as a messenger's. */
+    val chat: Boolean get() = ofThread && store.selectedChat
+
+    /** The room left of a group chat's rows, where its members' faces stand beside their bubbles. */
+    val facesColumn: Dp get() = if (ofThread && store.selectedGroup != null) ChatBubbleView.facesColumn else 0.dp
 
     /** Shows what the turn that ended with the item changed, with the file at `path` in view. */
     fun openDiff(itemID: String, path: String?) {
@@ -327,6 +334,8 @@ object TranscriptView {
     val overlayGap = 16.dp
     /** The room above the first row, which the rows fade out in. */
     val topFade = 20.dp
+    /** How far the bar's buttons hang below the bar, where a chat's rows are still gone. */
+    val chatOverhang = 8.dp
     /** How far the jump buttons are from the composer and from the top bar. */
     val jumpButtonGap = 10.dp
     val jumpButtonSide = 38.dp
@@ -641,7 +650,10 @@ fun TranscriptView(
         },
     ) {
         val padding = if (inPanel) Theme.panelComposerPadding + Theme.composerReach else Theme.contentPadding
-        val side = max(padding.value, ((maxWidth - Theme.contentWidth) / 2).value).dp
+        val column = if (actions.chat) Theme.chatWidth else Theme.contentWidth
+        val side = max(padding.value, ((maxWidth - column) / 2).value).dp
+        val faces = actions.facesColumn
+        val overhang = if (actions.chat && !inPanel) TranscriptView.chatOverhang else 0.dp
         val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
         val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
         CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves) {
@@ -649,14 +661,14 @@ fun TranscriptView(
                 Modifier
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
-                    .fades(top, topFade, bottomFade)
+                    .fades(top + overhang, topFade, bottomFade)
                     .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
                 contentPadding = PaddingValues(
-                    start = side + contentPadding.calculateStartPadding(direction),
+                    start = side + faces + contentPadding.calculateStartPadding(direction),
                     end = side + contentPadding.calculateEndPadding(direction),
-                    top = top + topFade + findCover,
+                    top = top + overhang + topFade + findCover,
                     bottom = bottom,
                 ),
             ) {

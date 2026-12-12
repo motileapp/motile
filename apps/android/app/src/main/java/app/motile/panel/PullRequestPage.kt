@@ -307,8 +307,9 @@ sealed interface PullRequestText {
         /** The panel's text size, as it is on the Mac. */
         val SIZE = TextSize.Sm
 
-        fun blocks(json: List<JSON>): List<PullRequestText> = json.map { block ->
-            if (block.string("kind") == "code") Code(ProseSetter.code(block.string("code"), block.ints("spans"))) else Prose(ProseSetter.prose(block))
+        /** The blocks, their text in the muted colour, or in the text's own when `strong`. */
+        fun blocks(json: List<JSON>, strong: Boolean = false): List<PullRequestText> = json.map { block ->
+            if (block.string("kind") == "code") Code(ProseSetter.code(block.string("code"), block.ints("spans"))) else Prose(ProseSetter.prose(block, strong))
         }
     }
 }
@@ -395,10 +396,10 @@ private object ProseSetter {
         else -> BLOCK_GAP
     }
 
-    fun prose(json: JSON): List<ProsePart> {
+    fun prose(json: JSON, strong: Boolean = false): List<ProsePart> {
         val palette = Theme.palette
         val text = json.string("text")
-        val whole = styled(json, text, palette)
+        val whole = styled(json, text, palette, if (strong) palette.foreground else palette.mutedForeground)
         val paras = json.objects("paras").filter { para ->
             val start = para.int("start")
             val len = para.int("len")
@@ -471,11 +472,11 @@ private object ProseSetter {
     private fun lineHeight(spacing: Float, size: TextUnit = bodySize): TextUnit = (size.value * 1.2f + spacing * factor).sp
 
     /** The whole text with its fonts, colours, code and links, which its paragraphs are cut from. */
-    private fun styled(json: JSON, text: String, palette: Palette): AnnotatedString = buildAnnotatedString {
+    private fun styled(json: JSON, text: String, palette: Palette, body: Color): AnnotatedString = buildAnnotatedString {
         append(text)
         val length = text.length
         fun inRange(start: Int, len: Int) = start >= 0 && len > 0 && start + len <= length
-        addStyle(SpanStyle(fontSize = bodySize, color = palette.mutedForeground), 0, length)
+        addStyle(SpanStyle(fontSize = bodySize, color = body), 0, length)
         val headings = mutableListOf<IntRange>()
         for (para in json.objects("paras")) {
             val start = para.int("start")

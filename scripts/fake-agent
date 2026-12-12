@@ -28,6 +28,22 @@ reply made up on the spot instead:
 - "ask a few questions": a turn that asks three questions at once, one with a recommended option and
   one that takes several, and says what it was told.
 - "plan the hello": a turn that presents a plan and, once that is approved, carries it out.
+- As a bot (its system prompt says it is one): the hidden first prompt gets a greeting, "remember …"
+  adds a line to `MEMORY.md`, "you are for …" sets its description with `update_bot` and rewrites
+  `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
+  memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
+  "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
+  "use the screen" clicks through the computer use driver the server passes on and says what it
+  answered ("for a while" keeps the screen three seconds more),
+  "make a page", "make a diagram page" and "make a heatmap page" save a page with `save_page`, "make
+  a broken page" saves one Motile can't draw and then fixes it, "delete the page" deletes the one
+  changed longest ago, a routine's run ("The routine "…"
+  runs now") calls `nothing_new` when it says "nothing", fails when it says "fail", runs greet.py,
+  asking first under supervised access, when it says "greet.py", updates the CI health page when it
+  says "page" and reports otherwise, and anything else gets a short reply.
+- As a member of a group chat (its turn's prompt says so): one line that names it ("Scout here: …");
+  when the message says "hand over", it @mentions the first other member, who answers after it; when
+  it says "only <another member>", it calls `nothing_new`, which the chat leaves out.
 - "show the screenshot": a turn that writes `screenshot.png` in its folder, reads it, and shows it in the reply.
 - "send the screenshot along the way": a turn that writes `screenshot.png`, sends it to the user
   with `send_to_user`, runs the tests and ends with a short reply.
@@ -128,7 +144,8 @@ its own. A message that starts one has it say that it followed the skill: Claude
 starts with `/name`, Codex's text names `$name`.
 
 A prompt that tells what the thread said before ends with its message after "User message:", which
-is what picks its turn. "crash before taking this" has it exit before it takes the prompt. With
+is what picks its turn. "crash before taking this" has it exit before it takes the prompt; in a group
+chat, "Scout, crash before taking this" has only Scout's exit. With
 FAKE_AGENT_SESSIONS_FILE every new session gets an id of its own, kept in that file, and a session
 to resume that isn't there is refused, as Claude Code and Codex refuse one. A session forked from
 another (`--fork-session`, `thread/fork`) gets an id of its own. Claude Code takes the MCP
@@ -161,6 +178,7 @@ asks the user to pick one. `acp --login` signs in as `auth login` does, in `--ge
 `fake-signed-out` file there has `authenticate` refuse, as with no sign-in.
 """
 import base64
+import datetime
 import json
 import os
 import queue
@@ -578,9 +596,16 @@ def read_prompt():
     message = prompts.get()
     if message is None:
         sys.exit(0)
-    if "crash before taking this" in message_of(text_of(message["message"]["content"])):
+    if crashes(message_of(text_of(message["message"]["content"]))):
         sys.exit(1)
     return take(message)
+
+
+def crashes(said):
+    """Whether the prompt has it exit before it takes it: in a group chat, only the member it names."""
+    member = re.match(r"It is your turn in the group chat, (.+?)\.", said)
+    asked = f"{member.group(1)}, crash before taking this" if member else "crash before taking this"
+    return asked in said
 
 
 def argument(name):
@@ -771,6 +796,8 @@ class Turn:
             output, is_error = "The user refused this.", True
         if callable(output):
             output = output(answer)
+        if isinstance(output, tuple):
+            output, is_error = output
         result = {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error}
         emit({"type": "user", "message": {"content": [result]}})
         self.told += take_waiting()
@@ -1005,7 +1032,13 @@ REVIEW = "`greet.py` is fine. I'd add a docstring to `greet` and a test for an e
 
 def motile(tool, arguments):
     """Calls a tool of your server's `motile` MCP server, as Claude Code does, and returns its answer."""
-    server = json.loads(argument("--mcp-config"))["mcpServers"]["motile"]
+    return motile_result(tool, arguments)[0]
+
+
+def motile_result(tool, arguments, name="motile"):
+    """Calls a tool of the MCP server `name` your server gave, `motile` unless told: its answer, and
+    whether it is an error."""
+    server = json.loads(argument("--mcp-config"))["mcpServers"][name]
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
                "MCP-Protocol-Version": "2025-06-18", "Authorization": os.environ.get("MOTILE_MCP_AUTHORIZATION", "")}
 
@@ -1018,7 +1051,7 @@ def motile(tool, arguments):
     post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
           "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}})
     answer = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
-    return answer["result"]["content"][0]["text"]
+    return answer["result"]["content"][0]["text"], answer["result"].get("isError", False)
 
 
 def call_motile(turn, tool, arguments):
@@ -1026,8 +1059,8 @@ def call_motile(turn, tool, arguments):
     answered = {}
 
     def output(_):
-        answered["text"] = motile(tool, arguments)
-        return answered["text"]
+        answered["text"], failed = motile_result(tool, arguments)
+        return answered["text"], failed
 
     turn.tool(f"mcp__motile__{tool}", arguments, output, seconds=0.05)
     try:
@@ -2561,6 +2594,179 @@ def follow_skill(name, arguments):
     turn.done()
 
 
+# A bot's agent is told its name and that it is a bot.
+BOT_NAME = re.search(r"You are (.+?), a bot on the user's server", argument("--append-system-prompt") or "")
+BOT_TURN = "00000000-0000-4000-8000-0000000b0700"
+
+
+def remember(line):
+    """Adds a line to the bot's `MEMORY.md`, shown as Claude Code shows an edit."""
+    path = os.path.join(os.getcwd(), "MEMORY.md")
+    with open(path, "a") as f:
+        f.write(f"- {line}\n")
+    return path
+
+
+CI_RUNS = ('[{day: "Mon", passed: 41, failed: 2}, {day: "Tue", passed: 38, failed: 5}, '
+           '{day: "Wed", passed: 44, failed: 1}, {day: "Thu", passed: 40, failed: 3}, {day: "Fri", passed: 47, failed: 0}]')
+
+PAGES = {
+    "make a page": ("ci-health", "CI health", "Builds and tests of the last week",
+                    'root = Card([Title("CI health", "md"), Caption("Runs of the last 5 days"), '
+                    'Chart("bar", runs, "day", ["failed", "passed"], null, null, true), '
+                    'Table(["Workflow", "Runs", "Failed"], [["Checks", 120, 4], ["Release", 18, 1], ["Demo", 72, 6]])])\n'
+                    f'runs = {CI_RUNS}'),
+    "make a diagram page": ("pipeline", "Release pipeline", "How a change ships",
+                            'root = Card([Title("Release pipeline", "md"), Diagram(steps, flow)])\n'
+                            'steps = [{id: "push", label: "Push", tone: "info"}, {id: "checks", label: "Checks", detail: "fmt, clippy, tests"}, '
+                            '{id: "demo", label: "Demo"}, {id: "release", label: "Release", tone: "success"}]\n'
+                            'flow = [{from: "push", to: "checks"}, {from: "checks", to: "demo"}, {from: "checks", to: "release", label: "green"}, '
+                            '{from: "demo", to: "release"}]'),
+    "make a heatmap page": ("activity", "Activity", "Commits of the last 12 weeks",
+                            'root = Card([Title("Activity", "md"), Heatmap(days, null, null, "success", "commits")])\n'
+                            'days = [' + ", ".join(
+                                f'{{date: "{datetime.date(2026, 9, 7) + datetime.timedelta(days=day)}", value: {(day * 7) % 5}}}'
+                                for day in range(84)) + ']'),
+}
+
+
+def save_page(turn, said):
+    """Saves the page the message asks for with `save_page`, and says so."""
+    slug, title, description, program = next(page for asked, page in PAGES.items() if asked in said)
+    saved = call_motile(turn, "save_page", {"slug": slug, "title": title, "description": description,
+                                            "program": program})
+    turn.text(f"I made the page “{saved.get('title', title)}”.")
+
+
+def save_a_broken_page(turn):
+    """Saves a page whose program Motile can't draw, is told why, and saves it again fixed."""
+    broken = 'root = Card([Title("Deploys", "md"), Sparkline([1, 2, 3])])'
+    call_motile(turn, "save_page", {"slug": "deploys", "title": "Deploys", "program": broken})
+    fixed = 'root = Card([Title("Deploys", "md"), Chart("line", [{day: "Mon", deploys: 3}, {day: "Tue", deploys: 5}])])'
+    call_motile(turn, "save_page", {"slug": "deploys", "title": "Deploys", "program": fixed})
+    turn.text("The first program had a component Motile doesn't know; I fixed it and saved the page.")
+
+
+def use_the_screen(turn, said):
+    """Clicks on the screen through the computer use driver the server passes on, and says what it
+    answered. "For a while" keeps the screen a few seconds longer before the turn ends."""
+    answered = {}
+
+    def output(_):
+        answered["text"], failed = motile_result("click", {"x": 10, "y": 20}, "cua-driver")
+        return answered["text"], failed
+
+    turn.tool("mcp__cua-driver__click", {"x": 10, "y": 20}, output, seconds=0.05)
+    if "for a while" in said:
+        time.sleep(3)
+    turn.text(f"The screen said: {answered['text']}")
+
+
+def run_routine(turn, message):
+    """A run of one of the bot's routines: quiet when its prompt says "nothing", failed when it
+    says "fail", the CI health page updated when it says "page", otherwise a short report."""
+    said = message.lower()
+    routine = re.match(r'The routine "(.+?)" runs now', message).group(1)
+    if "fail" in said:
+        turn.text("The deploys couldn't be reached.")
+        emit({"type": "result", "subtype": "error_during_execution", "is_error": True, "duration_ms": 1,
+              "errors": ["The deploys couldn't be reached."]})
+        return
+    if "greet.py" in said:
+        asks = "default" in sys.argv
+        ran = turn.tool("Bash", {"command": "python3 greet.py", "description": "Run greet.py"}, "Hello, world!",
+                        ask=asks)
+        turn.text(f"{routine}: greet.py printed Hello, world!" if ran else f"{routine}: I didn't run greet.py.")
+    elif "page" in said:
+        slug, title, description, program = PAGES["make a page"]
+        call_motile(turn, "save_page", {"slug": slug, "title": title, "description": description,
+                                        "program": program.replace("47, failed: 0", "52, failed: 1")})
+        turn.text(f"{routine}: I updated the CI health page.")
+    elif "nothing" in said:
+        call_motile(turn, "nothing_new", {})
+        turn.text("Nothing new.")
+    else:
+        turn.text(f"{routine}: all 3 deploys went out fine.")
+    turn.done()
+
+
+def answer_in_group(turn, name, message):
+    """A member's turn in a group chat: one line that names it, a few when asked at length, a
+    hand-over to the first other member when the message asks to hand over, and nothing to add when
+    it is for another member only."""
+    asked = re.match(r"It is your turn in the group chat, .+?\. (.+?) wrote:\n\n(.*)\n\nAnswer the group", message, re.S)
+    sender, text = asked.group(1), asked.group(2).lower()
+    other = re.search(r"as @(.+?), and it answers after you", argument("--append-system-prompt") or "")
+    only = re.search(r"\bonly @?([\w-]+)", text)
+    if only and only.group(1) != name.lower():
+        call_motile(turn, "nothing_new", {})
+        turn.text("Nothing to add.")
+    elif "hand over" in text and sender == "The user" and other:
+        turn.text(f"{name} here: I looked. Over to you, @{other.group(1)}.")
+    elif sender != "The user":
+        turn.text(f"{name} here: {sender} handed over to me, and I agree.")
+    elif "at length" in text:
+        turn.text(f"{name} here: the deploys from this morning all went out fine, but the second one built twice "
+                  "as slowly as usual, so I'll keep an eye on its cache.")
+    else:
+        turn.text(f"{name} here: all good on my side.")
+    turn.done()
+
+
+def answer_as_bot(message):
+    name = BOT_NAME.group(1)
+    said = message.lower()
+    turn = Turn(BOT_TURN)
+    if message.startswith("It is your turn in the group chat"):
+        return answer_in_group(turn, name, message)
+    if message.startswith('The routine "'):
+        return run_routine(turn, message)
+    if "every morning at 9" in said:
+        trigger = {"kind": "daily", "at": "09:00"}
+        call_motile(turn, "create_routine", {"name": "Check the deploys", "trigger": trigger,
+                                              "prompt": "Check last night's deploys and tell me how they went."})
+        turn.text("I'll check the deploys every morning at 9:00.")
+    elif "make a broken page" in said:
+        save_a_broken_page(turn)
+    elif "delete the page" in said:
+        listed = call_motile(turn, "list_pages", {})
+        slug = listed[-1]["slug"] if isinstance(listed, list) and listed else "ci-health"
+        call_motile(turn, "delete_page", {"slug": slug})
+        turn.text("I deleted the page.")
+    elif any(asked in said for asked in PAGES):
+        save_page(turn, said)
+    elif "use the screen" in said:
+        use_the_screen(turn, said)
+    elif "work for a while" in said:
+        time.sleep(2)
+        turn.text("Done working.")
+    elif "greet the user in one or two sentences" in said:
+        turn.text(f"Hi, I'm {name}. What would you like me to do for you?")
+    elif "save what matters to memory.md now" in said:
+        path = remember("Saved before a new session.")
+        turn.tool("Edit", {"file_path": path, "old_string": "", "new_string": "Saved."}, "The file was updated.")
+        turn.text("Saved to memory.")
+    elif "remember " in said:
+        fact = message[said.index("remember ") + len("remember "):].strip().rstrip(".")
+        path = remember(fact)
+        turn.tool("Edit", {"file_path": path, "old_string": "", "new_string": fact}, "The file was updated.")
+        turn.text("I'll remember that.")
+    elif "you are for " in said:
+        purpose = message[said.index("you are for ") + len("you are for "):].strip().rstrip(".")
+        description = purpose[:1].upper() + purpose[1:]
+        call_motile(turn, "update_bot", {"description": description})
+        with open(os.path.join(os.getcwd(), "AGENTS.md"), "w") as f:
+            f.write(f"You are {name}. You are for {purpose}.\n")
+        turn.text(f"Got it: I'm for {purpose}. I wrote that down in my instructions.")
+    elif "fill your context" in said:
+        turn._context = lambda: {"input_tokens": 6, "cache_read_input_tokens": 170000,
+                                 "cache_creation_input_tokens": 0, "output_tokens": 180}
+        turn.text("My context is nearly full now.")
+    else:
+        turn.text(f"Got it. {message.strip()}")
+    turn.done()
+
+
 # The prompt the turn that runs answers.
 prompt_now = [prompt]
 
@@ -2590,6 +2796,8 @@ def answer(prompt):
     if prompt.strip() == "/compact":
         return compact()
     said = message_of(prompt).lower()
+    if BOT_NAME and "which color" not in said:
+        return answer_as_bot(message_of(prompt))
     names = [command["name"] for command in claude_commands() if not command.get("builtin")]
     started = re.search(r"(?:\A|\n\n)/([\w:-]+)[ \t]*(.*)\Z", message_of(prompt), re.S)
     if started and started.group(1) in names:

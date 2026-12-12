@@ -9,15 +9,19 @@ use std::time::Duration;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_protocol::wire::{GitHubState, Repo, RestartWhen};
+use motile_core::bots::FaceDrawing;
+use motile_protocol::wire::{BotColor, BotShape, GitHubState, Repo, RestartWhen};
 
 use crate::models::{
     FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
     waiting_phrase,
 };
+use crate::panel::state::PanelTab;
+use crate::store::bots::NewBotForm;
 use crate::store::settings::SettingsSection;
 use crate::store::{AddingProject, ComposerScope, PanelPage, Store};
 use crate::theme::{Colors, ControlSize, IconSize, Layer, Opacity, Radius, ShadowSize, Surface, TextSize, colors};
+use crate::ui::bot_face::{bot_face, face_color, group_faces};
 use crate::ui::parts::with_edge_fades;
 use crate::ui::{ActionButton, InputField, InputVariant, KeyCaps, Spinner, icons, logos};
 
@@ -46,6 +50,10 @@ enum ItemIcon {
     Project(Box<Option<Project>>),
     /// The image itself, as the project's icon would show it.
     Image(Box<(ProjectImage, Project)>),
+    /// A bot's face, in its colour's token.
+    Face(Box<FaceDrawing>, &'static str),
+    /// A group chat's members' faces, overlapped.
+    Faces(Vec<(FaceDrawing, &'static str)>),
 }
 
 struct Item {
@@ -156,6 +164,8 @@ pub struct CommandPanel {
     store: Entity<Store>,
     pub start: PanelPage,
     pages: Vec<PanelPage>,
+    /// The last page names a new bot: the commands' page again, as the store has no page of it.
+    naming_bot: bool,
     query: Entity<InputState>,
     highlighted: usize,
     /// The folders under the path typed on the folder page. Missing while they are asked for.
@@ -202,6 +212,7 @@ impl CommandPanel {
             store,
             start: start.clone(),
             pages: vec![start],
+            naming_bot: false,
             query,
             highlighted: 0,
             listing: None,
@@ -290,17 +301,32 @@ impl CommandPanel {
         let mut narrows = true;
         let section = |title: &str, items: Vec<Item>| Section { title: title.to_string(), items };
         let sections = match self.page() {
+            _ if self.naming_bot => {
+                narrows = false;
+                vec![section("New bot", self.new_bot_items(cx))]
+            }
             PanelPage::Projects | PanelPage::DraftProject => {
                 let mut items = self.project_items(cx);
                 items.push(self.add_project());
                 vec![section("Without a Project", self.no_project_items(cx)), section("Projects", items)]
             }
-            PanelPage::Threads => vec![section("Threads", self.thread_items(cx))],
+            PanelPage::Threads => {
+                let mut items = self.bot_items(cx);
+                items.extend(self.group_items(cx));
+                items.extend(self.thread_items(cx));
+                vec![section("Threads", items)]
+            }
             PanelPage::Commands => {
-                let mut sections =
-                    vec![section("This thread", self.thread_commands(cx)), section("Commands", self.commands(cx))];
+                let mut sections = vec![
+                    section("This bot", self.bot_commands(cx)),
+                    section("This group", self.group_commands(cx)),
+                    section("This thread", self.thread_commands(cx)),
+                    section("Commands", self.commands(cx)),
+                ];
                 // Searching from here looks through everything.
                 if !query.is_empty() {
+                    sections.push(section("Bots", self.bot_items(cx)));
+                    sections.push(section("Group Chats", self.group_items(cx)));
                     sections.push(section("Threads", self.thread_items(cx)));
                     sections.push(section("Start a thread in", self.project_items(cx)));
                     sections.push(section("Without a Project", self.no_project_items(cx)));
@@ -813,6 +839,7 @@ impl CommandPanel {
         started.sort_by(|one, other| other.updated_at.total_cmp(&one.updated_at));
         store
             .all_threads()
+            .filter(|thread| !thread.is_chat())
             .chain(started)
             .map(|thread| {
                 let project = store.project(Some(&thread.project_id)).cloned();
@@ -857,7 +884,7 @@ impl CommandPanel {
     /// What can be done with the open thread.
     fn thread_commands(&self, cx: &App) -> Vec<Item> {
         let store = self.store.read(cx);
-        let Some(thread) = store.changeable_thread() else { return Vec::new() };
+        let Some(thread) = store.changeable_thread().filter(|thread| !thread.is_chat()) else { return Vec::new() };
         let mut items = Vec::new();
         if store.right_panel.shown_agent.is_none() {
             let find = Item::new(
@@ -971,6 +998,237 @@ impl CommandPanel {
         items
     }
 
+    /// Opens the page that names a new bot.
+    fn name_bot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pages.push(PanelPage::Commands);
+        self.naming_bot = true;
+        self.arrive(window, cx);
+    }
+
+    /// A bot named as typed, on each server it can be made on, and the page that picks its face.
+    fn new_bot_items(&self, cx: &App) -> Vec<Item> {
+        let name = self.query_text(cx).trim().to_string();
+        let servers = self.store.read(cx).bot_servers();
+        let several = servers.len() > 1;
+        let mut items: Vec<Item> = servers
+            .iter()
+            .map(|server| {
+                let on = if several { format!(" on {}", server.short_name) } else { String::new() };
+                let title = if name.is_empty() { "Name the bot".to_string() } else { format!("Create {name}{on}") };
+                let form = NewBotForm {
+                    name: name.clone(),
+                    shape: BotShape::ALL[random_below(BotShape::ALL.len())],
+                    color: BotColor::ALL[random_below(BotColor::ALL.len())],
+                    server_id: Some(server.id.clone()),
+                    creating: false,
+                };
+                let mut item = Item::new(
+                    format!("create-bot-{}", server.id),
+                    title,
+                    "A face of its own, and its greeting once it is made",
+                    ItemIcon::Symbol("bot"),
+                    move |this, _, cx| {
+                        let form = form.clone();
+                        this.store.update(cx, |store, _| store.create_bot(Some(form)));
+                    },
+                );
+                item.off = name.is_empty();
+                item
+            })
+            .collect();
+        items.push(Item::new(
+            "choose-face",
+            "Choose a face…",
+            "Its colour and shape, then its name",
+            ItemIcon::Symbol("palette"),
+            move |this, _, cx| {
+                let name = name.clone();
+                this.store.update(cx, |store, _| store.open_new_bot(name));
+            },
+        ));
+        items
+    }
+
+    /// The bots, awake first, each with what it said last.
+    fn bot_items(&self, cx: &App) -> Vec<Item> {
+        let store = self.store.read(cx);
+        store
+            .listed_bots()
+            .into_iter()
+            .map(|bot| {
+                let said = if bot.preview.is_empty() { "Bot".to_string() } else { bot.preview.clone() };
+                let state = chat_state(store, &bot.bot.chat_id, bot.needs_you, bot.last_at);
+                let chat_id = bot.bot.chat_id.clone();
+                let mut item = Item::new(
+                    format!("bot-{}", bot.bot.id),
+                    bot.bot.name.clone(),
+                    format!("{said} · {state}"),
+                    ItemIcon::Face(Box::new(bot.drawing.clone()), bot.color),
+                    move |this, _, cx| {
+                        let id = chat_id.clone();
+                        this.store.update(cx, |store, cx| store.reveal_thread(id, cx));
+                    },
+                );
+                item.detail_parts = vec![said, state];
+                item
+            })
+            .collect()
+    }
+
+    /// The group chats, awake first, each with who said what last.
+    fn group_items(&self, cx: &App) -> Vec<Item> {
+        let store = self.store.read(cx);
+        store
+            .listed_groups()
+            .into_iter()
+            .map(|group| {
+                let said = if group.preview.is_empty() { group.subtitle.clone() } else { group.preview.clone() };
+                let state = chat_state(store, &group.group.chat_id, group.needs_you, group.last_at);
+                let chat_id = group.group.chat_id.clone();
+                let faces = group.faces.iter().map(|member| (member.drawing.clone(), member.color)).collect();
+                let mut item = Item::new(
+                    format!("group-{}", group.group.id),
+                    group.group.title.clone(),
+                    format!("{said} · {state}"),
+                    ItemIcon::Faces(faces),
+                    move |this, _, cx| {
+                        let id = chat_id.clone();
+                        this.store.update(cx, |store, cx| store.reveal_thread(id, cx));
+                    },
+                );
+                item.detail_parts = vec![said, state];
+                item
+            })
+            .collect()
+    }
+
+    /// Finding in the open chat, and stopping its turn while one runs.
+    fn chat_commands(store: &Store, title: &str, stop_title: &str) -> Vec<Item> {
+        let Some(chat) = store.changeable_thread() else { return Vec::new() };
+        let find =
+            Item::new("find", "Search in chat", chat.title.clone(), ItemIcon::Symbol("search"), |this, _, cx| {
+                this.store.update(cx, |store, cx| store.open_find(None, None, cx))
+            });
+        let mut items = vec![find.keys(store.shortcuts.label("find.open"))];
+        if chat.busy() {
+            let stop = Item::new("stop", stop_title, title, ItemIcon::Symbol("circle-stop"), |this, _, cx| {
+                this.store.update(cx, |store, cx| store.stop_thread(cx))
+            });
+            items.push(stop.keys(store.shortcuts.label("thread.stop")));
+        }
+        let asleep = chat.asleep.is_some();
+        let sleep = Item::new(
+            "sleep",
+            if asleep { "Wake" } else { "Sleep" },
+            title,
+            ItemIcon::Symbol(if asleep { "sun" } else { "moon" }),
+            |this, _, cx| this.store.update(cx, |store, cx| store.toggle_archived(cx)),
+        );
+        items.push(sleep.keys(store.shortcuts.label("thread.done")));
+        items
+    }
+
+    /// The tabs of the open chat's panel, each opened from here.
+    fn tab_items(tabs: Vec<PanelTab>, detail: &str) -> Vec<Item> {
+        tabs.into_iter()
+            .map(|tab| {
+                let (id, title, symbol) = (format!("tab-{}", tab.id()), tab.title(), tab.symbol());
+                Item::new(id, title, detail, ItemIcon::Symbol(symbol), move |this, _, cx| {
+                    let tab = tab.clone();
+                    this.store.update(cx, |store, _| store.open_tab(tab));
+                })
+            })
+            .collect()
+    }
+
+    /// What can be done with the open bot: what its menu offers, its pages and its panel's tabs.
+    fn bot_commands(&self, cx: &App) -> Vec<Item> {
+        let store = self.store.read(cx);
+        if store.right_panel.shown_agent.is_some() {
+            return Vec::new();
+        }
+        let Some(bot) = store.selected_bot().filter(|bot| !bot.deleting) else { return Vec::new() };
+        let (id, name) = (bot.bot.id.clone(), bot.bot.name.clone());
+        let mut items = Self::chat_commands(store, &name, "Stop the agent");
+        let (muted, mute_id) = (bot.bot.muted, id.clone());
+        items.push(Item::new(
+            "mute",
+            if muted { "Unmute" } else { "Mute" },
+            name.clone(),
+            ItemIcon::Symbol(if muted { "bell" } else { "bell-off" }),
+            move |this, _, cx| this.store.update(cx, |store, _| store.set_bot_muted(&mute_id, !muted)),
+        ));
+        let settings_id = id.clone();
+        items.push(Item::new(
+            "bot-settings",
+            "Settings",
+            format!("{name}'s face, instructions and agent"),
+            ItemIcon::Symbol("sliders-horizontal"),
+            move |this, _, cx| this.store.update(cx, |store, _| store.open_bot_settings(&settings_id)),
+        ));
+        for page in &bot.pages {
+            let (bot_id, slug) = (id.clone(), page.page.slug.clone());
+            items.push(Item::new(
+                format!("page-{}", page.page.slug),
+                format!("Open {}", page.page.title),
+                page.updated_text.clone(),
+                ItemIcon::Symbol("layout-dashboard"),
+                move |this, _, cx| this.store.update(cx, |store, cx| store.open_page(&bot_id, &slug, cx)),
+            ));
+        }
+        if let Some(open) = store.pages.open.as_ref().filter(|open| open.bot_id == id) {
+            let title = open.page.as_ref().map(|page| page.page.title.clone()).unwrap_or_default();
+            items.push(Item::new("close-page", "Close the page", title, ItemIcon::Symbol("x"), |this, _, cx| {
+                this.store.update(cx, |store, _| store.close_page())
+            }));
+        }
+        items.extend(Self::tab_items(PanelTab::bot(store.shows_screen()), &name));
+        items.push(Item::new(
+            "delete-bot",
+            "Delete",
+            format!("{name}, its chat, memory and home folder"),
+            ItemIcon::Symbol("trash-2"),
+            move |this, _, cx| this.store.update(cx, |store, _| store.bots.deleting = Some(id.clone())),
+        ));
+        items
+    }
+
+    /// What can be done with the open group chat: what its menu offers, and its panel's tabs.
+    fn group_commands(&self, cx: &App) -> Vec<Item> {
+        let store = self.store.read(cx);
+        if store.right_panel.shown_agent.is_some() {
+            return Vec::new();
+        }
+        let Some(group) = store.selected_group() else { return Vec::new() };
+        let (id, title) = (group.group.id.clone(), group.group.title.clone());
+        let mut items = Self::chat_commands(store, &title, "Stop the agents");
+        let (muted, mute_id) = (group.group.muted, id.clone());
+        items.push(Item::new(
+            "mute",
+            if muted { "Unmute" } else { "Mute" },
+            title.clone(),
+            ItemIcon::Symbol(if muted { "bell" } else { "bell-off" }),
+            move |this, _, cx| this.store.update(cx, |store, _| store.set_group_muted(&mute_id, !muted)),
+        ));
+        let settings_id = id.clone();
+        items.push(Item::new(
+            "group-settings",
+            "Settings",
+            format!("{title}'s title and members"),
+            ItemIcon::Symbol("sliders-horizontal"),
+            move |this, _, cx| this.store.update(cx, |store, _| store.open_group_settings(&settings_id)),
+        ));
+        items.extend(Self::tab_items(PanelTab::group(), &title));
+        items.push(Item::new(
+            "delete-group",
+            "Delete",
+            format!("{title} and its chat"),
+            ItemIcon::Symbol("trash-2"),
+            move |this, _, cx| this.store.update(cx, |store, _| store.bots.deleting_group = Some(id.clone())),
+        ));
+        items
+    }
+
     /// The servers that run an older version than the newest release. One whose agents work is
     /// updated once they finish, or now, with their threads going on after.
     fn server_updates(&self, cx: &App) -> Vec<Item> {
@@ -1022,9 +1280,28 @@ impl CommandPanel {
         );
         items.push(
             Item::new(
+                "new-bot",
+                "New bot",
+                "A persistent assistant with routines and memory",
+                ItemIcon::Symbol("bot"),
+                |this, window, cx| this.name_bot(window, cx),
+            )
+            .keeps_open(),
+        );
+        if !store.group_servers().is_empty() {
+            items.push(Item::new(
+                "new-group",
+                "New group chat",
+                "Two or more bots of a server, in one chat",
+                ItemIcon::Symbol("users"),
+                |this, _, cx| this.store.update(cx, |store, _| store.open_new_group(Vec::new())),
+            ));
+        }
+        items.push(
+            Item::new(
                 "go-to-thread",
-                "Go to thread",
-                format!("{} threads", store.threads.len()),
+                "Go to…",
+                go_to_detail(store),
                 ItemIcon::Symbol("message-square-text"),
                 |this, window, cx| this.open(PanelPage::Threads, window, cx),
             )
@@ -1087,6 +1364,7 @@ impl CommandPanel {
         if self.pages.len() < 2 {
             return;
         }
+        self.naming_bot = false;
         self.pages.pop();
         self.arrive(window, cx);
     }
@@ -1301,8 +1579,11 @@ impl CommandPanel {
     // Parts
 
     fn prompt(&self, cx: &App) -> String {
+        if self.naming_bot {
+            return "Bot name".into();
+        }
         match self.page() {
-            PanelPage::Commands => "Search threads, projects and commands".into(),
+            PanelPage::Commands => "Search chats, projects and commands".into(),
             PanelPage::Projects => "Start a thread in".into(),
             PanelPage::DraftProject => "Search projects".into(),
             PanelPage::Threads => "Go to thread".into(),
@@ -1481,6 +1762,16 @@ impl CommandPanel {
             ItemIcon::Symbol(name) => icons::symbol(name, ROW_ICON).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::GitHub => logos::github_mark(ROW_ICON, cx).text_color(c.muted_foreground).into_any_element(),
             ItemIcon::Project(project) => logos::project_icon(project.as_ref().as_ref(), ROW_ICON, cx),
+            ItemIcon::Face(drawing, color) => {
+                bot_face(drawing, face_color(color, cx), ROW_ICON.side()).into_any_element()
+            }
+            ItemIcon::Faces(faces) => {
+                let faces: Vec<(FaceDrawing, Hsla)> =
+                    faces.iter().map(|(drawing, color)| (drawing.clone(), face_color(color, cx))).collect();
+                let backdrop =
+                    if lit { SURFACE.color(c).blend(SURFACE.layer(Layer::Row, c)) } else { SURFACE.color(c) };
+                group_faces(&faces, ROW_ICON.side(), backdrop).into_any_element()
+            }
             ItemIcon::Image(image) => {
                 let (image, project) = image.as_ref();
                 match self.store.update(cx, |store, _| store.project_image_file(project, image)) {
@@ -1716,6 +2007,27 @@ fn is_repo_name(text: &str) -> bool {
     matches!(text.split_once('/'), Some((owner, name)) if allowed(owner) && allowed(name))
 }
 
+/// Whether a bot or a group chat sleeps, waits for the user or works, or else when it last said
+/// something.
+fn chat_state(store: &Store, chat_id: &str, needs_you: bool, last_at: Option<f64>) -> String {
+    let chat = store.threads.get(chat_id);
+    if chat.is_some_and(|chat| chat.asleep.is_some()) {
+        return "asleep".into();
+    }
+    if needs_you {
+        return "needs you".into();
+    }
+    if chat.is_some_and(ThreadInfo::working) {
+        return "working".into();
+    }
+    last_at.map_or_else(|| "new".into(), ago)
+}
+
+/// A number from 0 to `below`, for a new bot's face.
+fn random_below(below: usize) -> usize {
+    uuid::Uuid::new_v4().as_bytes()[0] as usize % below
+}
+
 fn divider(c: &Colors) -> Div {
     div().h(px(1.)).w_full().flex_shrink_0().bg(SURFACE.border(c))
 }
@@ -1770,4 +2082,14 @@ impl Render for CommandPanel {
         )
         .with_priority(1)
     }
+}
+
+/// What Go To lists: "12 threads · 2 bots · 1 group".
+fn go_to_detail(store: &Store) -> String {
+    let threads = store.threads.values().filter(|thread| !thread.is_chat()).count();
+    let counted = |count: usize, one: &str| format!("{count} {one}{}", if count == 1 { "" } else { "s" });
+    let (bots, groups) = (store.bots.bots.len(), store.bots.groups.len());
+    let parts = [(threads, "thread"), (bots, "bot"), (groups, "group")];
+    let shown = parts.iter().enumerate().filter(|(index, (count, _))| *index == 0 || *count > 0);
+    shown.map(|(_, (count, one))| counted(*count, one)).collect::<Vec<_>>().join(" · ")
 }

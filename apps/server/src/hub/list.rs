@@ -1,5 +1,6 @@
 //! The thread list the clients follow: whole on `Subscribe`, and on `SubscribeAfter` only the
 //! threads that changed since the `Welcome` the client last had, when this run of the server gave it.
+//! The bots and the group chats come whole with every `Welcome`, and their chats never as threads.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -67,7 +68,11 @@ impl Hub {
             let threads = self.lock_threads();
             match &changed {
                 Some(changed) => changed.iter().filter_map(|id| Some((id.clone(), threads.get(id)?.clone()))).collect(),
-                None => threads.iter().map(|(id, slot)| (id.clone(), slot.clone())).collect(),
+                None => threads
+                    .iter()
+                    .filter(|(_, slot)| !slot.is_chat())
+                    .map(|(id, slot)| (id.clone(), slot.clone()))
+                    .collect(),
             }
         };
         // A thread that is busy is listed as last announced, which the updates go on from.
@@ -85,7 +90,9 @@ impl Hub {
         let stored = self.projects.lock().await.clone();
         let hub = self.clone();
         let projects = tokio::task::spawn_blocking(move || hub.projects_of(&stored)).await.unwrap_or_default();
-        ListSubscription { first: Message::Welcome { server, threads, projects, cursor: Some(now), removed }, updates }
+        let (bots, groups) = (self.bots(), self.groups());
+        let first = Message::Welcome { server, threads, projects, cursor: Some(now), removed, bots, groups };
+        ListSubscription { first, updates }
     }
 }
 

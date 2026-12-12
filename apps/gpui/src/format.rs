@@ -86,6 +86,13 @@ pub fn date(seconds: f64, template: &'static str, fallback: &str) -> String {
     })
 }
 
+/// Whether the user's region writes times on a 12-hour clock.
+pub fn hour12() -> bool {
+    let afternoon = Local::now().date_naive().and_hms_opt(13, 0, 0);
+    let afternoon = afternoon.and_then(|time| Local.from_local_datetime(&time).single());
+    afternoon.is_some_and(|time| !date(time.timestamp() as f64, "j", "%H").contains("13"))
+}
+
 /// The day weeks start on in the user's region, 1 for Sunday to 7 for Saturday.
 pub fn first_weekday() -> u32 {
     system::first_weekday().unwrap_or(1)

@@ -50,6 +50,8 @@ pub struct RichText {
     /// The names on chips, a skill's or a thread's, drawn on a chip's box with room left for it
     /// around them.
     skills: Vec<(Range<usize>, Kind)>,
+    /// What leads the @mentions' chips among `skills`: their bots' faces.
+    faces: Vec<(Range<usize>, skill_chip::Lead)>,
     /// The runs it was given, which the current match of finding recolours.
     runs: Option<Vec<TextRun>>,
     /// What finding in the thread found, on boxes behind it, and whether each is the current match.
@@ -61,6 +63,8 @@ pub struct RichText {
     /// It lies in a control, whose cursor it keeps in place of the I-beam.
     in_control: bool,
     on_quote: Option<Quoting>,
+    /// As wide as its widest line rather than as the room it wraps in, as a bubble's text is.
+    fitted: bool,
     /// Where it comes in the window's text, which a copied selection keeps to.
     order: u64,
 }
@@ -175,6 +179,9 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
             copied.push_str(&file.written);
         } else if let Some(quote) = crate::transcript::quotes::parse(url) {
             copied.push_str(&quote.written);
+        } else if crate::transcript::mention_cards::is_member(url) {
+            let name = &text[link.clone()];
+            copied.push_str(&format!("@{}", name.trim_matches(['\u{a0}', '\u{202f}', ' '])));
         } else if words == url || words == bare {
             copied.push_str(words);
         } else {
@@ -187,6 +194,12 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
 }
 
 impl RichText {
+    /// What leads the @mention's chip over `name`: its bot's face, or the bot symbol.
+    fn face(&self, name: &Range<usize>) -> skill_chip::Lead {
+        let face = self.faces.iter().find(|(range, _)| range == name).map(|(_, lead)| lead.clone());
+        face.unwrap_or(skill_chip::Lead::Symbol(Kind::Member.symbol()))
+    }
+
     /// Text in the window's text style.
     pub fn new(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Self {
         let text = text.into();
@@ -212,6 +225,8 @@ impl RichText {
             tint: Hsla::transparent_black(),
             tint_glyphs: None,
             skills: Vec::new(),
+            faces: Vec::new(),
+            fitted: false,
             runs: None,
             found: Vec::new(),
             row: None,
@@ -241,6 +256,13 @@ impl RichText {
         self
     }
 
+    /// Takes the width of its widest line, without the space a line ends in, rather than the room
+    /// it wraps in.
+    pub fn fitted(mut self) -> Self {
+        self.fitted = true;
+        self
+    }
+
     /// Offers to quote a selection, at the top of its menu.
     pub fn quote(mut self, on_quote: Option<Quoting>) -> Self {
         self.on_quote = on_quote;
@@ -266,6 +288,11 @@ impl RichText {
 
     pub fn skills(mut self, names: Vec<(Range<usize>, Kind)>) -> Self {
         self.skills = names;
+        self
+    }
+
+    pub fn faces(mut self, faces: Vec<(Range<usize>, skill_chip::Lead)>) -> Self {
+        self.faces = faces;
         self
     }
 
@@ -552,7 +579,8 @@ impl Element for RichText {
             copied.links = self.links.clone();
         }
         let styled = std::mem::replace(&mut self.styled, StyledText::new(""));
-        self.styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips());
+        let styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips());
+        self.styled = if self.fitted { styled.with_fitted_width() } else { styled };
         let (layout_id, ()) = self.styled.request_layout(global_id, inspector_id, window, cx);
         (layout_id, kept)
     }
@@ -632,7 +660,7 @@ impl Element for RichText {
             }
             let opened = matches!(
                 kind,
-                Kind::Thread | Kind::Quote | Kind::Reply | Kind::File | Kind::Model(_) | Kind::Server(_)
+                Kind::Thread | Kind::Quote | Kind::Reply | Kind::File | Kind::Model(_) | Kind::Server(_) | Kind::Member
             )
             .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
             .flatten();
@@ -643,14 +671,17 @@ impl Element for RichText {
                     match kind {
                         Kind::Thread => (crate::transcript::thread_links::lead(url, window, cx), lit),
                         Kind::Model(agent) => (crate::ui::logos::agent_lead(agent, window, cx), lit),
+                        Kind::Member => (self.face(&name), lit),
                         _ => (skill_chip::Lead::Symbol(kind.symbol()), lit),
                     }
                 }
+                None if kind == Kind::Member => (self.face(&name), false),
                 None => (skill_chip::Lead::Symbol(kind.symbol()), false),
             };
             let last = pieces.len() - 1;
+            let tight = skill_chip::punctuated(&self.text[name.end..]);
             for (index, piece) in pieces.into_iter().enumerate() {
-                let ends = skill_chip::Ends { start: index == 0, end: index == last };
+                let ends = skill_chip::Ends { start: index == 0, end: index == last, tight };
                 skill_chip::paint_box(piece, layout.line_height(), ends, kind, &lead, lit, window, cx);
             }
         }
@@ -742,8 +773,8 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
         .collect()
 }
 
-/// Whether the address is a chip's: a thread's, a reply's, a file's, a model's or a server's, which
-/// opens in the app.
+/// Whether the address is a chip's: a thread's, a reply's, a file's, a model's, a server's or a
+/// group chat member's, which opens in the app.
 fn is_chip(url: &str) -> bool {
     url.starts_with(motile_protocol::thread_links::SCHEME)
         || crate::transcript::mention_cards::opens(url)
@@ -1165,6 +1196,13 @@ mod tests {
         let chip = 4..text.len() - 4;
         let links = [(chip, crate::transcript::file_links::address(&file))];
         assert_eq!(with_links(text, 0..text.len(), &links), "see src/hub.rs:4 now");
+    }
+
+    #[test]
+    fn a_copy_writes_a_mentions_chip_with_its_at() {
+        let text = "ask \u{a0}Ledger now";
+        let links = [(4..text.len() - 4, crate::transcript::mention_cards::member_url("b1"))];
+        assert_eq!(with_links(text, 0..text.len(), &links), "ask @Ledger now");
     }
 
     #[test]

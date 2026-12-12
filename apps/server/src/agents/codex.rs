@@ -98,21 +98,20 @@ const COMPUTER_USE_TIMEOUT_SECS: u64 = 10 * 60;
 /// The computer use driver as a server Codex starts. The tools that only look never ask; those
 /// that act ask as the thread's access says, and full access lets them through, since Codex
 /// would otherwise refuse what it can't ask about.
-fn computer_use_server(driver: &DriverAccess, access: Access) -> Value {
+fn computer_use_server(driver: &DriverAccess, access: Access, headers: &Value) -> Value {
     let variables: serde_json::Map<String, Value> =
         driver.variables.iter().map(|(name, value)| (name.clone(), json!(value))).collect();
     let looking: serde_json::Map<String, Value> = computer_use::LOOKING_TOOLS
         .iter()
         .map(|tool| (tool.to_string(), json!({"approval_mode": "approve"})))
         .collect();
-    let mut server = json!({
-        "command": driver.command,
-        "args": driver.arguments,
-        "env": variables,
-        "tool_timeout_sec": COMPUTER_USE_TIMEOUT_SECS,
-        "disabled_tools": computer_use::HIDDEN_TOOLS,
-        "tools": looking,
-    });
+    let mut server = match &driver.through {
+        Some(url) => json!({"url": url, "http_headers": headers}),
+        None => json!({"command": driver.command, "args": driver.arguments, "env": variables}),
+    };
+    server["tool_timeout_sec"] = json!(COMPUTER_USE_TIMEOUT_SECS);
+    server["disabled_tools"] = json!(computer_use::HIDDEN_TOOLS);
+    server["tools"] = json!(looking);
     if access == Access::Full {
         server["default_tools_approval_mode"] = json!("approve");
     }
@@ -283,7 +282,8 @@ impl Parser {
             }
             servers.insert(crate::mcp::SERVER_NAME.to_string(), server(&mcp.url));
             if let Some(driver) = &mcp.computer_use {
-                servers.insert(computer_use::SERVER_NAME.to_string(), computer_use_server(driver, turn.access));
+                let driver = computer_use_server(driver, turn.access, &headers);
+                servers.insert(computer_use::SERVER_NAME.to_string(), driver);
             }
             thread["config"] = json!({"mcp_servers": servers});
         }
@@ -852,6 +852,7 @@ mod tests {
             fork: false,
             handoff: None,
             mcp: None,
+            bot: None,
             gateway_token: None,
             config_folder: None,
         }
@@ -1042,6 +1043,7 @@ mod tests {
             token: "thread-token".into(),
             mcp_servers: vec![],
             computer_use: None,
+            bot: None,
         };
         for session_id in [None, Some("existing-session")] {
             for gateway_token in [None, Some("thread-token")] {
@@ -1089,6 +1091,7 @@ mod tests {
             media: vec![],
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind: motile_protocol::wire::ItemKind::User {
                 text: "Earlier".into(),
@@ -1112,12 +1115,15 @@ mod tests {
             variables: vec![("CUA_DRIVER_RS_HOME".into(), "/data/computer-use/state".into())],
             screen: vec![],
             own_display: None,
+            through: None,
+            lent: false,
         };
         let mcp = crate::mcp::McpAccess {
             url: "http://127.0.0.1:9/mcp".into(),
             token: "secret".into(),
             mcp_servers: vec![],
             computer_use: Some(driver),
+            bot: None,
         };
         let server = |access| {
             let asked = written(&parser(Turn { mcp: Some(&mcp), ..turn(access) }).parse(r#"{"id":1,"result":{}}"#));
@@ -1142,6 +1148,7 @@ mod tests {
             token: "secret".into(),
             mcp_servers,
             computer_use: None,
+            bot: None,
         };
         let mut parser = parser(Turn { handoff: Some(&handoff), mcp: Some(&mcp), ..turn(Access::Full) });
         let asked = written(&parser.parse(r#"{"id":1,"result":{}}"#));

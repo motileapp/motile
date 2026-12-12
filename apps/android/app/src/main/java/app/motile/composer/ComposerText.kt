@@ -194,7 +194,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             ChipKind.Thread, ChipKind.Quote, ChipKind.Reply -> pick.link ?: return
             ChipKind.Command -> "/" + pick.name
             ChipKind.Skill, ChipKind.File -> "$" + pick.name
-            ChipKind.Model, ChipKind.Server -> pick.mention?.written ?: return
+            ChipKind.Model, ChipKind.Server, ChipKind.Member -> pick.mention?.written ?: return
         }
         replace(word.first, word.last + 1, "$written ")
         chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.kind, pick.mention)
@@ -271,12 +271,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
     fun output(palette: Palette) = OutputTransformation {
         val written = asCharSequence().toString()
         for (chip in chips(written).asReversed()) {
-            val styles = SkillChip.styles(palette, chip.kind)
             val shown = SkillChip.shown(chip.label, chip.kind)
             replace(chip.start, chip.end, shown)
-            addStyle(styles.first, chip.start, chip.start + shown.length)
-            addStyle(styles.second, chip.start + 1, chip.start + 2)
-            addStyle(SkillChip.leadStyle, chip.start, chip.start + 1)
+            addStyle(SkillChip.style(palette, chip.kind, chip.mention), chip.start, chip.start + shown.length)
+            for ((style, from, to) in SkillChip.rooms(shown.length)) addStyle(style, chip.start + from, chip.start + to)
         }
         val heard = store.dictation.pending(scope)
         if (heard.isEmpty()) return@OutputTransformation

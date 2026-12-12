@@ -1125,7 +1125,7 @@ data class ThreadInfo(
     /** What its list is in order of, the highest first: when it was archived, how soon it wakes, or else its position. Active threads keep their place when something happens in them. */
     val listedAt: Double
         get() = when (section) {
-            ThreadSection.Archived -> archivedAt ?: 0.0
+            ThreadSection.Archived, ThreadSection.Sleeping -> archivedAt ?: 0.0
             ThreadSection.Snoozed -> -(snoozedUntil ?: 0.0)
             ThreadSection.Active -> position
             ThreadSection.Working -> workingPosition
@@ -1227,7 +1227,10 @@ fun relist(before: ThreadInfo?, after: ThreadInfo?, changeList: (ThreadSection, 
 
 /** The part of the sidebar a thread is listed in. */
 enum class ThreadSection(val raw: String) {
-    Active("active"), Working("working"), Snoozed("snoozed"), Archived("archived");
+    Active("active"), Working("working"), Snoozed("snoozed"), Archived("archived"),
+
+    /** The bots and group chats that sleep. No thread is ever in it. */
+    Sleeping("sleeping");
 
     val title: String
         get() = when (this) {
@@ -1235,6 +1238,7 @@ enum class ThreadSection(val raw: String) {
             Working -> "Working"
             Snoozed -> "Snoozed"
             Archived -> "Archived"
+            Sleeping -> "Sleeping"
         }
 
     /** None for the active threads, which are the sidebar's own. */
@@ -1244,6 +1248,7 @@ enum class ThreadSection(val raw: String) {
             Working -> Symbol.CircleDashed
             Snoozed -> Symbol.AlarmClock
             Archived -> Symbol.Archive
+            Sleeping -> Symbol.Moon
         }
 
     companion object {

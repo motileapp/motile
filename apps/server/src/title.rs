@@ -332,6 +332,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         }

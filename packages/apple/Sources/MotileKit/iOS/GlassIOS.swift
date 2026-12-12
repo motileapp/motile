@@ -161,6 +161,8 @@ extension UIView {
 /// A sheet's title with the icon of what it shows before it, where the system's inline title stands.
 struct SheetTitle<Icon: View>: ToolbarContent {
     let title: String
+    /// The title's colour: a bot's, for a bot's sheet.
+    var tint = Color.themeForeground
     @ViewBuilder let icon: Icon
 
     var body: some ToolbarContent {
@@ -171,7 +173,7 @@ struct SheetTitle<Icon: View>: ToolbarContent {
                     .font(.headline)
                     .lineLimit(1)
             }
-            .foregroundStyle(Color.themeForeground)
+            .foregroundStyle(tint)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
         }

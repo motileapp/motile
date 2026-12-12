@@ -4,11 +4,14 @@
 //! symbol, and so is a thread it links to, with its project's icon, a reply it quotes or answers,
 //! with the quote's or the reply's symbol, and a file of the thread's folder a reply points at, with
 //! the file's icon. A model a message names is one in the text's colour, with its agent's logo, and
-//! so is a server it names, with the server's icon.
+//! so is a server it names, with the server's icon. A group chat's member an @mention names is one
+//! in its bot's colour, with the member's face.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_protocol::wire::Agent;
+
+use motile_core::bots::FaceDrawing;
 
 use crate::theme::{Colors, IconSize, Opacity, Radius, TextSize, colors};
 use crate::ui::icons;
@@ -27,6 +30,8 @@ pub enum Kind {
     Model(Agent),
     /// A server, by its icon.
     Server(&'static str),
+    /// A group chat's member, in its bot's colour.
+    Member,
 }
 
 impl Kind {
@@ -40,6 +45,7 @@ impl Kind {
             Self::File => "file-text",
             Self::Model(_) => SYMBOL,
             Self::Server(icon) => icon,
+            Self::Member => "bot",
         }
     }
 
@@ -47,13 +53,13 @@ impl Kind {
         match self {
             Self::Skill => c.skill,
             Self::Command | Self::Thread | Self::Quote | Self::Reply | Self::File => c.process,
-            Self::Model(_) | Self::Server(_) => c.foreground,
+            Self::Model(_) | Self::Server(_) | Self::Member => c.foreground,
         }
     }
 
-    /// A model's or a server's, in the text's colour.
+    /// A model's, a server's or a member's, in the text's colour unless a member's bot's is given.
     fn is_mention(self) -> bool {
-        matches!(self, Self::Model(_) | Self::Server(_))
+        matches!(self, Self::Model(_) | Self::Server(_) | Self::Member)
     }
 
     /// Its wash, `lit` at `lit_tint` for the coloured kinds. A model's and a server's are in the
@@ -74,13 +80,14 @@ impl Kind {
     }
 }
 
-/// What a chip draws before its name: a symbol in its colour, an agent's logo in the agent's, or a
-/// project's icon or a logo in its own.
+/// What a chip draws before its name: a symbol in its colour, an agent's logo in the agent's, a
+/// project's icon or a logo in its own, or a member's face in its bot's.
 #[derive(Clone)]
 pub enum Lead {
     Symbol(&'static str),
     Logo(SharedString, Hsla),
     Image(std::sync::Arc<RenderImage>),
+    Face(FaceDrawing, Hsla),
 }
 
 pub const SYMBOL_SIZE: IconSize = IconSize::Sm;
@@ -104,6 +111,11 @@ pub fn room() -> (f32, f32) {
     (MARGIN + lead(), PADDING + MARGIN)
 }
 
+/// The room after a chip's name that punctuation follows.
+pub fn tight_room() -> f32 {
+    ICON_INSET
+}
+
 /// How far the name's baseline lies below that of a name centred on a line, to lie on the
 /// baseline of text of `text` centred on the same line.
 fn name_drop(text: TextSize, cx: &App) -> Pixels {
@@ -116,33 +128,48 @@ fn name_drop(text: TextSize, cx: &App) -> Pixels {
     middle(text) - middle(TEXT_SIZE)
 }
 
+/// A member's chip's edge and wash, in its bot's colour as the coloured kinds' are in theirs, `lit`
+/// at `lit_tint`.
+fn toned(c: &Colors, tone: Hsla, lit: bool, lit_tint: Opacity) -> (Hsla, Hsla) {
+    (c.at(tone, Opacity::ColorTintChart), c.at(tone, if lit { lit_tint } else { Opacity::ColorTint }))
+}
+
 /// The chip in the composer's text of `text`, `height` tall, its name on the text's baseline. A
-/// thread's shows `lead`, its project's icon.
+/// thread's shows `lead`, its project's icon, and a member's its face, on a wash of `tone`. A
+/// `tight` one is followed by punctuation, which stands against it.
+#[allow(clippy::too_many_arguments)]
 pub fn chip(
     label: SharedString,
     kind: Kind,
     lead: Option<AnyElement>,
+    tone: Option<Hsla>,
     selected: bool,
+    tight: bool,
     height: Pixels,
     text: TextSize,
     cx: &App,
 ) -> Div {
     let c = colors(cx);
-    let color = kind.color(c);
+    let color = tone.unwrap_or_else(|| kind.color(c));
+    let (edge, wash) = match tone {
+        Some(tone) => toned(c, tone, selected, Opacity::ColorTintStronger),
+        None => (kind.edge(c), kind.wash(c, selected, Opacity::ColorTintStronger)),
+    };
     let lead = lead.unwrap_or_else(|| icons::symbol(kind.symbol(), SYMBOL_SIZE).text_color(color).into_any_element());
     div()
-        .mx(px(MARGIN))
+        .ml(px(MARGIN))
+        .when(!tight, |chip| chip.mr(px(MARGIN)))
         .h(height)
         .flex()
         .items_center()
         .gap(px(GAP))
         // The border is inside the box, so the padding is the inset less the border.
         .pl(px(ICON_INSET - 1.))
-        .pr(px(PADDING))
+        .pr(px(if tight { ICON_INSET - 1. } else { PADDING }))
         .rounded(px(Radius::XS))
         .border_1()
-        .border_color(kind.edge(c))
-        .bg(kind.wash(c, selected, Opacity::ColorTintStronger))
+        .border_color(edge)
+        .bg(wash)
         .child(lead)
         .child(
             // As tall as the box inside the border, which leaves it unrounded, on a line that puts
@@ -164,6 +191,8 @@ pub fn chip(
 pub struct Ends {
     pub start: bool,
     pub end: bool,
+    /// Punctuation follows it, which stands as close to its name as its icon to its start.
+    pub tight: bool,
 }
 
 /// The box a piece of a chip's name from `from` to `to` is drawn on, on a line `line_height` tall
@@ -172,7 +201,7 @@ fn box_bounds(from: Pixels, to: Pixels, top: Pixels, line_height: Pixels, ends: 
     let height = px(HEIGHT);
     let top = top + (line_height - height) / 2.;
     let left = from - px(if ends.start { lead() } else { PADDING });
-    let right = to + px(PADDING);
+    let right = to + px(if ends.end && ends.tight { ICON_INSET } else { PADDING });
     Bounds::from_corners(point(left, top), point(right, top + height))
 }
 
@@ -193,8 +222,10 @@ pub fn paint_box(
     let c = colors(cx);
     let color = kind.color(c);
     let bounds = box_bounds(from, to, top, line_height, ends);
-    let edge = kind.edge(c);
-    let wash = kind.wash(c, lit, Opacity::ColorTintChart);
+    let (edge, wash) = match lead {
+        Lead::Face(_, tone) if kind == Kind::Member => toned(c, *tone, lit, Opacity::ColorTintChart),
+        _ => (kind.edge(c), kind.wash(c, lit, Opacity::ColorTintChart)),
+    };
     let (start, end) = (round(ends.start), round(ends.end));
     let corners = Corners { top_left: start, bottom_left: start, top_right: end, bottom_right: end };
     let line = |real: bool| if real { px(1.) } else { px(0.) };
@@ -215,7 +246,17 @@ pub fn paint_box(
         Lead::Image(image) => {
             let _ = window.paint_image(place, place, Corners::default(), image.clone(), 0, false);
         }
+        Lead::Face(drawing, tint) => crate::ui::bot_face::paint_face_in(drawing, *tint, place, window),
     }
+}
+
+/// Whether what follows a chip, past the room after it, starts with punctuation, which stands
+/// against its box as against a word.
+pub fn punctuated(after: &str) -> bool {
+    let after = after.trim_start_matches(['\u{a0}', '\u{202f}']);
+    after.chars().next().is_some_and(|next| {
+        next.is_ascii_punctuation() && !matches!(next, '(' | '[' | '{' | '"' | '\'' | '@' | '$' | '#')
+    })
 }
 
 fn round(real: bool) -> Pixels {

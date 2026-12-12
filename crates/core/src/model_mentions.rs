@@ -67,6 +67,7 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
         thread: None,
         file: None,
         quote: None,
+        member: None,
         model: Some(ChipModel {
             agent: mention.agent,
             id: mention.model.to_string(),

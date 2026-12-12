@@ -8,7 +8,7 @@ import UIKit
 /// server's pointer, a tap clicks, two fingers scroll or tap to right click, a pinch zooms in and
 /// a hold then a drag drags. Once tapped it takes a hardware keyboard's keys.
 struct ScreenPicture: UIViewRepresentable {
-    let serverID: String
+    let screenID: String
     let screenSize: CGSize?
     var focus: ScreenFocus?
     let control: ScreenControl
@@ -22,12 +22,12 @@ struct ScreenPicture: UIViewRepresentable {
         control.picture = view
         view.input = input
         view.screenSize = screenSize
-        view.serverID = serverID
+        view.screenID = screenID
         view.focus = focus
     }
 
     static func dismantleUIView(_ view: ScreenPictureView, coordinator: ()) {
-        view.serverID = nil
+        view.screenID = nil
     }
 }
 
@@ -43,9 +43,9 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         didSet { if focus != oldValue { setNeedsLayout() } }
     }
     private var zoomedFocus: ScreenFocus?
-    var serverID: String? {
+    var screenID: String? {
         didSet {
-            guard serverID != oldValue else { return }
+            guard screenID != oldValue else { return }
             if let oldValue { ScreenStreams.shared.stream(oldValue).detach(display) }
             attach()
         }
@@ -85,8 +85,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     }
 
     private func attach() {
-        guard let serverID else { return }
-        let stream = ScreenStreams.shared.stream(serverID)
+        guard let screenID else { return }
+        let stream = ScreenStreams.shared.stream(screenID)
         if window != nil { stream.attach(display) } else { stream.detach(display) }
     }
 
@@ -310,7 +310,7 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var host: UIView?
     private var controller: AVPictureInPictureController?
     private var possible: NSKeyValueObservation?
-    private var serverID: String?
+    private var screenID: String?
     private weak var store: AppStore?
     /// The views showing the screen it is ready for.
     private var shownBy: Set<UUID> = []
@@ -323,9 +323,9 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
     private var active: Bool { controller?.isPictureInPictureActive == true }
 
     /// Gets ready while `view` shows the server's screen, from the frames it is sent.
-    func prepare(_ serverID: String, by view: UUID, store: AppStore) {
+    func prepare(_ screenID: String, by view: UUID, store: AppStore) {
         shownBy.insert(view)
-        guard self.serverID != serverID, !active else { return }
+        guard self.screenID != screenID, !active else { return }
         tearDown()
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard AVPictureInPictureController.isPictureInPictureSupported(), let window else { return }
@@ -338,9 +338,9 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
         host.layer.addSublayer(display)
         window.addSubview(host)
         self.host = host
-        self.serverID = serverID
+        self.screenID = screenID
         self.store = store
-        ScreenStreams.shared.stream(serverID).attach(display)
+        ScreenStreams.shared.stream(screenID).attach(display)
         let controller = AVPictureInPictureController(contentSource: .init(sampleBufferDisplayLayer: display, playbackDelegate: self))
         controller.delegate = self
         controller.requiresLinearPlayback = true
@@ -353,17 +353,17 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
     }
 
     /// Starts at once when it is ready, or as soon as it is.
-    func start(_ serverID: String, store: AppStore) {
+    func start(_ screenID: String, store: AppStore) {
         guard !active else { return }
         threadID = store.panelTarget?.threadID
-        if self.serverID != serverID || controller == nil {
-            prepare(serverID, by: viewer, store: store)
+        if self.screenID != screenID || controller == nil {
+            prepare(screenID, by: viewer, store: store)
             shownBy.remove(viewer)
         }
         guard let controller else { return store.showFailure("Picture in picture can't start here.") }
         try? AVAudioSession.sharedInstance().setActive(true)
-        let size = store.screen.shown[serverID]?.size ?? CGSize(width: 16, height: 10)
-        store.screen.watch(viewer, serverID: serverID, pixels: CGSize(width: Self.width, height: Self.width * size.height / size.width), background: true)
+        let size = store.screen.shown[screenID]?.size ?? CGSize(width: 16, height: 10)
+        store.screen.watch(viewer, screenID: screenID, pixels: CGSize(width: Self.width, height: Self.width * size.height / size.width), background: true)
         if controller.isPictureInPicturePossible { return controller.startPictureInPicture() }
         possible = controller.observe(\.isPictureInPicturePossible, options: [.new]) { [weak self] controller, _ in
             guard controller.isPictureInPicturePossible else { return }
@@ -386,12 +386,12 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
         possible = nil
         controller?.stopPictureInPicture()
         controller = nil
-        if let serverID { ScreenStreams.shared.stream(serverID).detach(display) }
+        if let screenID { ScreenStreams.shared.stream(screenID).detach(display) }
         store?.screen.unwatch(viewer)
         host?.removeFromSuperview()
         display.removeFromSuperlayer()
         host = nil
-        serverID = nil
+        screenID = nil
     }
 
     func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
@@ -413,8 +413,8 @@ final class ScreenPictureInPicture: NSObject, AVPictureInPictureControllerDelega
     func pictureInPictureController(
         _ controller: AVPictureInPictureController, restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void
     ) {
-        if let store, let serverID, let threadID, store.selectedThread?.id != threadID {
-            store.openThread(serverId: serverID, threadId: threadID)
+        if let store, let screenID, let threadID, store.selectedThread?.id != threadID {
+            store.openThread(serverId: ScreenID.server(screenID), threadId: threadID)
         }
         store?.rightPanel.open(.screen)
         completionHandler(true)

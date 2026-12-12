@@ -913,16 +913,17 @@ impl Link {
         }
     }
 
-    /// Shows the server's screen `width` by `height` at most, telling `each` every packet and sending
-    /// it `inputs`, until the server or the inputs stop.
+    /// Shows the server's screen, or `bot_id`'s screen of its own, `width` by `height` at most,
+    /// telling `each` every packet and sending it `inputs`, until the server or the inputs stop.
     pub async fn watch_screen(
         &self,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        bot_id: Option<String>,
         mut inputs: mpsc::UnboundedReceiver<ScreenInput>,
         mut each: impl FnMut(Packet),
     ) -> anyhow::Result<()> {
-        let (mut send, mut recv) = self.connection().await?.open(&Request::WatchScreen { width, height }).await?;
+        let request = Request::WatchScreen { width, height, bot_id };
+        let (mut send, mut recv) = self.connection().await?.open(&request).await?;
         let writing = tokio::spawn(async move {
             while let Some(input) = inputs.recv().await {
                 if motile_protocol::frame::write_frame(&mut send, &input).await.is_err() {
@@ -1121,6 +1122,8 @@ mod tests {
                                 projects: Vec::new(),
                                 cursor: None,
                                 removed: None,
+                                bots: Vec::new(),
+                                groups: Vec::new(),
                             };
                             motile_protocol::frame::write_frame(&mut send, &welcome).await.unwrap();
                         }
@@ -1163,6 +1166,8 @@ mod tests {
                                     projects: Vec::new(),
                                     cursor: None,
                                     removed: None,
+                                    bots: Vec::new(),
+                                    groups: Vec::new(),
                                 }
                             }
                             Request::Ping => Message::Pong,
@@ -1210,6 +1215,8 @@ mod tests {
                                     projects: Vec::new(),
                                     cursor: None,
                                     removed: None,
+                                    bots: Vec::new(),
+                                    groups: Vec::new(),
                                 }
                             }
                             Request::WatchSkills => {
@@ -1284,6 +1291,8 @@ mod tests {
                                         projects: Vec::new(),
                                         cursor: None,
                                         removed: None,
+                                        bots: Vec::new(),
+                                        groups: Vec::new(),
                                     }
                                 }
                                 Request::Ping => Message::Pong,

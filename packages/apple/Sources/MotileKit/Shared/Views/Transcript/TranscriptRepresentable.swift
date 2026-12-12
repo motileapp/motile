@@ -6,6 +6,8 @@ struct TranscriptRepresentable {
     let store: AppStore
     var ofAgent = false
     var sideChat: SideChat?
+    /// The bot's page, whose program is a transcript of one row.
+    var page: OpenPage?
     /// The height of what covers the top of the transcript.
     var topInset: CGFloat = 0
     /// The height of what floats over the end of the transcript.
@@ -13,22 +15,27 @@ struct TranscriptRepresentable {
     /// How far up from its bottom the transcript fades out.
     var bottomFade: CGFloat = 0
 
-    private var model: TranscriptModel { sideChat?.transcript ?? (ofAgent ? store.agentTranscript : store.transcript) }
+    private var model: TranscriptModel { page?.transcript ?? sideChat?.transcript ?? (ofAgent ? store.agentTranscript : store.transcript) }
+    /// The open thread's own transcript, not one shown beside it.
+    private var ofThread: Bool { !ofAgent && sideChat == nil && page == nil }
     /// The thread the transcript's queued messages and side chats are of, when it isn't the open one.
     private var besideThread: String? { sideChat?.threadID }
 
     private func make(_ coordinator: Coordinator) -> TranscriptView {
         let view = TranscriptView()
         let (store, model, besideThread) = (store, model, besideThread)
-        view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
+        view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
         view.inPanel = sideChat != nil
+        view.wide = page != nil
+        view.chat = ofThread && store.selectedChat
+        view.facesColumn = facesColumn
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
         view.bottomInset = bottomInset
         view.bottomFade = bottomFade
-        view.measuresAhead = !ofAgent && sideChat == nil
+        view.measuresAhead = ofThread
         view.onNeedHighlight = { rowIDs in
             guard let threadID = model.threadID else { return }
             store.core.send("highlight", ["thread_id": threadID, "row_ids": rowIDs])
@@ -59,8 +66,9 @@ struct TranscriptRepresentable {
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
         view.onOpenThreadOn = { threadID, serverID in store.openThread(threadID, on: serverID) }
         view.onOpenThreadLink = { link in store.openLinked(link) }
+        view.onOpenPage = { slug, botID in store.openPage(slug, ofChat: model.threadID, botID: botID) }
         view.onOpenQuoteLink = { quote in store.openQuote(quote) }
-        if !ofAgent && sideChat == nil {
+        if ofThread {
             view.onQuote = { words, rowID in store.quote(words, ofRow: rowID) }
             view.onReply = { rowID in store.reply(toTurnEnding: rowID) }
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
@@ -83,6 +91,8 @@ struct TranscriptRepresentable {
                 return AnyView(ModelCard(mention: mentioned, serverID: serverID).environment(store))
             case .server(let mentioned):
                 return store.server(mentioned.id).map { AnyView(ServerStatsCard(server: $0).environment(store)) }
+            case .member(let mentioned):
+                return store.bot(mentioned.botID).map { AnyView(BotChipCard(botID: $0.id).environment(store)) }
             }
             #endif
         }
@@ -95,7 +105,7 @@ struct TranscriptRepresentable {
             guard let threadID = model.threadID else { return }
             store.core.send("load_tool_call", ["thread_id": threadID, "item_id": itemID])
         }
-        if !ofAgent {
+        if !ofAgent && page == nil {
             view.onLoadGap = { rowID in
                 guard let threadID = model.threadID else { return }
                 store.core.send("load_gap", ["thread_id": threadID, "row_id": rowID])
@@ -145,9 +155,11 @@ struct TranscriptRepresentable {
     }
 
     private func update(_ view: TranscriptView) {
-        view.startedBy = ofAgent || sideChat != nil ? nil : store.parentThread?.id
+        view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
         view.inPanel = sideChat != nil
+        view.chat = ofThread && store.selectedChat
+        view.facesColumn = facesColumn
         view.topInset = topInset
         view.findCover = findCover
         view.topTaken = findCover > 0 || store.openToast != nil || store.showsFinding
@@ -155,7 +167,9 @@ struct TranscriptRepresentable {
         view.bottomFade = bottomFade
     }
 
-    private var findCover: CGFloat { !ofAgent && sideChat == nil && store.find.shown ? FindBar.cover : 0 }
+    private var findCover: CGFloat { ofThread && store.find.shown ? FindBar.cover : 0 }
+
+    private var facesColumn: CGFloat { ofThread && store.selectedGroup != nil ? ChatBubble.facesColumn : 0 }
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -185,7 +199,11 @@ extension View {
                                 bottomInset: place.room.map {
                                     proxy.size.height - proxy[$0].minY + TranscriptView.composerGap - TranscriptView.overlayGap
                                 } ?? 0,
-                                bottomFade: place.box.map { proxy.size.height - proxy[$0].midY } ?? 0
+                                bottomFade: place.box.map {
+                                    store.selectedChat && !ofAgent && sideChat == nil
+                                        ? proxy.size.height - proxy[$0].minY + TranscriptView.chatComposerFade
+                                        : proxy.size.height - proxy[$0].midY
+                                } ?? 0
                             )
                         }
                         // Each is a view of its own, joined to its own model.

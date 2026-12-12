@@ -190,7 +190,7 @@ fn close(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
         }
         let closed = store.update(cx, |store, cx| {
             cx.notify();
-            if store.settings.section.is_some() || store.shows_usage {
+            if store.route_shown() {
                 store.close_route();
                 return true;
             }

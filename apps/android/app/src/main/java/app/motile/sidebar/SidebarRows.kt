@@ -552,7 +552,7 @@ fun SlimThreadRow(
 
 /** Covers what lies under it with the colour the row is lit in. */
 @Composable
-private fun OnRowSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+internal fun OnRowSurface(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val surface = LocalSurface.current
     val row = LocalRow.current ?: Surface.Layer.Row
     Box(modifier.background(surface.color(row)).padding(start = 6.dp)) { content() }
@@ -619,10 +619,10 @@ private const val readOnlyHelp = "Its server is unlinked, so this thread can onl
 private fun capitalized(text: String): String = text.split(" ").joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
 
 /** A status's symbol, beside its words. */
-private val statusSymbol = iconSize(text = TextSize.Xs)
+internal val statusSymbol = iconSize(text = TextSize.Xs)
 
 @Composable
-private fun StatusLabel(text: String, color: Color, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
+internal fun StatusLabel(text: String, color: Color, modifier: Modifier = Modifier, icon: @Composable () -> Unit) {
     CompositionLocalProvider(LocalForeground provides color) {
         Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
             icon()

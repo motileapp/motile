@@ -9,28 +9,33 @@ import {
   MicIcon,
   PlusIcon,
   ShieldOffIcon,
+  SparklesIcon,
   SquareTerminalIcon,
 } from "lucide-react"
 import { Fragment, useRef, useState, type ReactNode } from "react"
 import {
   AgentIcon,
   ContextRing,
-  EffortHighIcon,
+  EffortIcon,
   MenuChevron,
   ProjectIcon,
   ServerMark,
 } from "./icons"
-import { shortName, type Thread } from "./threads"
+import type { Chat } from "./chats"
+import { shortName, type Status, type Thread } from "./threads"
 import { cn } from "@/lib/utils"
 
 export function Composer({
   thread,
+  chat,
   elapsed,
   onSend,
   onAnswer,
   onStop,
 }: {
   thread: Thread
+  /** The bot's chat or group chat written in, in the thread's place. */
+  chat?: Chat
   elapsed: (since: number) => string
   onSend: (text: string) => void
   onAnswer: (allow: boolean) => void
@@ -38,8 +43,8 @@ export function Composer({
 }) {
   const [text, setText] = useState("")
   const input = useRef<HTMLTextAreaElement>(null)
-  const status = thread.status
-  const working = thread.items
+  const status: Status = chat ? { kind: "idle", ago: chat.ago } : thread.status
+  const working = (chat ? [] : thread.items)
     .flatMap((item) => (item.kind === "agents" ? item.agents : []))
     .filter((run) => run.state === "working")
   const send = () => {
@@ -49,7 +54,9 @@ export function Composer({
   }
 
   return (
-    <div className="mx-auto w-full max-w-[796px]">
+    <div
+      className={cn("mx-auto w-full", chat ? "max-w-[708px]" : "max-w-[796px]")}
+    >
       {status.kind === "monitoring" && (
         <Strip edge="top">
           <EyeIcon className="mr-1 ml-[10.5px] size-3.5 shrink-0 text-foreground" />
@@ -126,7 +133,11 @@ export function Composer({
             send()
           }}
           placeholder={
-            status.kind === "working" ? "Send a follow-up" : "Ask anything"
+            chat
+              ? `Message ${chat.name}`
+              : status.kind === "working"
+                ? "Send a follow-up"
+                : "Ask anything"
           }
           className="block w-full resize-none bg-transparent px-3.5 pt-3 text-(length:--type-md) leading-5 outline-none placeholder:text-muted-stronger-foreground pointer-coarse:text-(length:--type-lg)"
         />
@@ -140,28 +151,49 @@ export function Composer({
           <span className="mx-[3px] flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
             <PlusIcon className="size-[18px]" />
           </span>
-          <span className="mr-1 ml-auto flex h-8 cursor-default items-center rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-border-composer hover:text-foreground">
-            <Setting icon={<AgentIcon agent={thread.agent} size={14} />}>
-              <Dotted text={thread.model} />
-            </Setting>
-            <SettingDivider />
-            <Setting icon={<EffortHighIcon />}>High</Setting>
-            <span className="ml-[5px] flex">
-              <ContextRing usedPercent={CONTEXT_USED} />
+          {chat?.group ? (
+            <span className="ml-auto" />
+          ) : chat ? (
+            <span className="mr-1 ml-auto flex h-8 cursor-default items-center rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-border-composer hover:text-foreground">
+              <Setting icon={<AgentIcon agent="claude" size={14} />}>
+                <Dotted text={chat.model} />
+              </Setting>
+              <SettingDivider />
+              <Setting icon={<EffortIcon level={2} />}>
+                <Dotted text="Medium · 1M" />
+              </Setting>
+              <span className="ml-[5px] flex">
+                <ContextRing usedPercent={CONTEXT_USED} />
+              </span>
+              <SettingDivider />
+              <Setting icon={<SparklesIcon className="size-3.5" />}>
+                Auto
+              </Setting>
             </span>
-            <SettingDivider />
-            <Setting
-              icon={
-                thread.approval ? (
-                  <LockIcon className="size-3.5" />
-                ) : (
-                  <ShieldOffIcon className="size-3.5" />
-                )
-              }
-            >
-              {thread.approval ? "Supervised" : "Full access"}
-            </Setting>
-          </span>
+          ) : (
+            <span className="mr-1 ml-auto flex h-8 cursor-default items-center rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-border-composer hover:text-foreground">
+              <Setting icon={<AgentIcon agent={thread.agent} size={14} />}>
+                <Dotted text={thread.model} />
+              </Setting>
+              <SettingDivider />
+              <Setting icon={<EffortIcon level={3} />}>High</Setting>
+              <span className="ml-[5px] flex">
+                <ContextRing usedPercent={CONTEXT_USED} />
+              </span>
+              <SettingDivider />
+              <Setting
+                icon={
+                  thread.approval ? (
+                    <LockIcon className="size-3.5" />
+                  ) : (
+                    <ShieldOffIcon className="size-3.5" />
+                  )
+                }
+              >
+                {thread.approval ? "Supervised" : "Full access"}
+              </Setting>
+            </span>
+          )}
           <span className="mr-1 flex size-8 cursor-default items-center justify-center rounded-full text-foreground hover:bg-border-composer">
             <MicIcon className="size-4" />
           </span>
@@ -180,34 +212,48 @@ export function Composer({
           </button>
         </div>
       </div>
-      <Strip edge="bottom">
-        <span className="ml-3.5 flex items-center gap-1.5 font-medium">
-          <ServerMark server={thread.server} />
-          {shortName(thread.server)}
-        </span>
-        <span className="mx-2.5 h-3 w-px bg-border-composer-stronger" />
-        <span className="flex items-center gap-1.5 font-medium">
-          <ProjectIcon project={thread.project} />
-          {thread.project.name}
-        </span>
-        <span className="ml-auto flex items-center gap-1.5 font-medium">
-          {thread.worktree ? (
-            <FolderGit2Icon className="size-3.5" />
-          ) : (
-            <FolderIcon className="size-3.5" />
-          )}
-          {thread.worktree ? "Worktree" : "Local checkout"}
-        </span>
-        <span className="ml-2.5 h-3 w-px bg-border-composer-stronger" />
-        <span className="mr-[2px] flex items-center">
-          <Control
-            icon={<GitBranchIcon className="size-3.5" />}
-            plain={!!thread.worktree}
-          >
-            {thread.branch}
+      {chat && !chat.group && (
+        <Strip edge="bottom">
+          <span className="ml-3.5 flex items-center gap-1.5 font-medium">
+            <ServerMark server={chat.server} />
+            {shortName(chat.server)}
+          </span>
+          <span className="mx-2.5 h-3 w-px bg-border-composer-stronger" />
+          <Control icon={<FolderIcon className="size-3.5" />}>
+            {chat.name}&apos;s folder
           </Control>
-        </span>
-      </Strip>
+        </Strip>
+      )}
+      {!chat && (
+        <Strip edge="bottom">
+          <span className="ml-3.5 flex items-center gap-1.5 font-medium">
+            <ServerMark server={thread.server} />
+            {shortName(thread.server)}
+          </span>
+          <span className="mx-2.5 h-3 w-px bg-border-composer-stronger" />
+          <span className="flex items-center gap-1.5 font-medium">
+            <ProjectIcon project={thread.project} />
+            {thread.project.name}
+          </span>
+          <span className="ml-auto flex items-center gap-1.5 font-medium">
+            {thread.worktree ? (
+              <FolderGit2Icon className="size-3.5" />
+            ) : (
+              <FolderIcon className="size-3.5" />
+            )}
+            {thread.worktree ? "Worktree" : "Local checkout"}
+          </span>
+          <span className="ml-2.5 h-3 w-px bg-border-composer-stronger" />
+          <span className="mr-[2px] flex items-center">
+            <Control
+              icon={<GitBranchIcon className="size-3.5" />}
+              plain={!!thread.worktree}
+            >
+              {thread.branch}
+            </Control>
+          </span>
+        </Strip>
+      )}
     </div>
   )
 }
@@ -255,7 +301,9 @@ function Setting({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 
 /** The line between two of its parts, as far from the words before it as from the symbol after it. */
 function SettingDivider() {
-  return <span className="mr-[13px] ml-2 h-3.5 w-px bg-border-composer-stronger" />
+  return (
+    <span className="mr-[13px] ml-2 h-3.5 w-px bg-border-composer-stronger" />
+  )
 }
 
 /** A strip above or under the composer, narrower than it, with its outer corners rounded. */
@@ -302,7 +350,9 @@ function Command({ text }: { text: string }) {
 export function Dotted({ text }: { text: string }) {
   return text.split(" · ").map((part, index) => (
     <Fragment key={index}>
-      {index > 0 && <span className="text-muted-strongest-foreground"> · </span>}
+      {index > 0 && (
+        <span className="text-muted-strongest-foreground"> · </span>
+      )}
       {part}
     </Fragment>
   ))

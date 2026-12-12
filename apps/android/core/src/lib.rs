@@ -150,12 +150,17 @@ extern "C" fn screen_frame(
     }
 }
 
-fn ask_keyframe(server_id: &str) {
+fn ask_keyframe(screen_id: &str) {
+    let (server_id, bot_id) = match screen_id.split_once('/') {
+        Some((server_id, bot_id)) => (server_id, Some(bot_id)),
+        None => (screen_id, None),
+    };
     let command = serde_json::json!({
         // The app numbers its commands from 1, so no answer waits for this one.
         "id": 0,
         "type": "screen_input",
         "server_id": server_id,
+        "bot_id": bot_id,
         "input": { "type": "keyframe" },
     });
     let Ok(command) = CString::new(command.to_string()) else { return };

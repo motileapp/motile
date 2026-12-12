@@ -32,11 +32,12 @@ const UNDO_HEIGHT: f32 = 1. + DONE_ROW_HEIGHT + 8.;
 
 impl Shelf {
     /// The parts of the list under the active threads, in the order they stand.
-    pub const THREADS: [Shelf; 3] = [Shelf::Working, Shelf::Snoozed, Shelf::Archived];
+    pub const THREADS: [Shelf; 4] = [Shelf::Working, Shelf::Sleeping, Shelf::Snoozed, Shelf::Archived];
 
     fn height_key(self) -> &'static str {
         match self {
             Shelf::Working => "sidebar.workingHeight",
+            Shelf::Sleeping => "sidebar.sleepingHeight",
             Shelf::Snoozed => "sidebar.snoozedHeight",
             Shelf::Archived => "sidebar.doneHeight",
             Shelf::Servers => "sidebar.serversHeight",
@@ -46,19 +47,29 @@ impl Shelf {
     fn expanded_key(self) -> &'static str {
         match self {
             Shelf::Working => "sidebar.workingExpanded",
+            Shelf::Sleeping => "sidebar.sleepingExpanded",
             Shelf::Snoozed => "sidebar.snoozedExpanded",
             Shelf::Archived => "sidebar.doneExpanded",
             Shelf::Servers => "sidebar.serversExpanded",
         }
     }
 
-    /// Whether the part is open. The working threads are, until the user closes them.
+    /// Whether the part is open. The working threads and the sleeping bots are, until the user
+    /// closes them.
     pub fn expanded(self, prefs: &Prefs) -> bool {
-        prefs.get(self.expanded_key()).unwrap_or(self == Shelf::Working)
+        prefs.get(self.expanded_key()).unwrap_or(matches!(self, Shelf::Working | Shelf::Sleeping))
     }
 
     pub fn open(self, prefs: &mut Prefs, open: bool) {
         prefs.set(self.expanded_key(), open);
+    }
+
+    /// The part of the list a thread is in: a sleeping chat's, or its section's.
+    pub fn of_thread(thread: &ThreadInfo) -> Option<Shelf> {
+        if thread.asleep.is_some() {
+            return Some(Shelf::Sleeping);
+        }
+        Shelf::of(thread.section)
     }
 
     /// The part of the list the threads of a section are in.
@@ -71,17 +82,19 @@ impl Shelf {
         }
     }
 
-    fn section(self) -> Section {
+    fn title(self) -> &'static str {
         match self {
-            Shelf::Working => Section::Working,
-            Shelf::Snoozed => Section::Snoozed,
-            Shelf::Archived | Shelf::Servers => Section::Archived,
+            Shelf::Working => section_label(Section::Working).0,
+            Shelf::Sleeping => "Sleeping",
+            Shelf::Snoozed => section_label(Section::Snoozed).0,
+            Shelf::Archived | Shelf::Servers => section_label(Section::Archived).0,
         }
     }
 
     pub fn threads(self, store: &Store) -> &[ThreadInfo] {
         match self {
             Shelf::Working => store.working_threads(),
+            Shelf::Sleeping => store.sleeping_chats(),
             Shelf::Snoozed => store.snoozed_threads(),
             Shelf::Archived => store.archived_threads(),
             Shelf::Servers => &[],
@@ -91,6 +104,7 @@ impl Shelf {
     pub fn group(self) -> &'static str {
         match self {
             Shelf::Working => "working-shelf",
+            Shelf::Sleeping => "sleeping-shelf",
             Shelf::Snoozed => "snoozed-shelf",
             Shelf::Archived => "archived-shelf",
             Shelf::Servers => "servers-shelf",
@@ -100,6 +114,7 @@ impl Shelf {
     fn resize_id(self) -> &'static str {
         match self {
             Shelf::Working => "working-resize",
+            Shelf::Sleeping => "sleeping-resize",
             Shelf::Snoozed => "snoozed-resize",
             Shelf::Archived => "archived-resize",
             Shelf::Servers => "servers-resize",
@@ -119,6 +134,7 @@ impl Shelf {
     fn list_id(self) -> &'static str {
         match self {
             Shelf::Working => "working-list",
+            Shelf::Sleeping => "sleeping-list",
             Shelf::Snoozed => "snoozed-list",
             Shelf::Archived => "archived-list",
             Shelf::Servers => "servers-list",
@@ -365,7 +381,7 @@ impl Sidebar {
         let (count, expanded) = (starting + shelf.threads(store).len(), shelf.expanded(&store.prefs));
         let key = shelf.group();
         let lit = self.hovering(key);
-        let (title, _) = section_label(shelf.section());
+        let title = shelf.title();
         let color = if lit { c.foreground } else { c.muted_foreground };
         let margin = row_margin();
         let handle = self.store.clone();

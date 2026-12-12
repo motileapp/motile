@@ -2,6 +2,7 @@
 //! either, the agents the thread started, its side chats and its images and videos.
 
 pub mod actions;
+pub mod bot;
 pub mod code_find;
 pub mod code_view;
 pub mod line_comment;

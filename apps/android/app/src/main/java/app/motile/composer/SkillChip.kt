@@ -29,13 +29,14 @@ import app.motile.R
 import app.motile.core.ChipMention
 import app.motile.core.ChipKind
 import app.motile.core.ChipQuote
+import app.motile.core.MemberMention
 import app.motile.core.ModelMention
 import app.motile.core.ServerMention
 import app.motile.core.SkillSpan
 import app.motile.core.linkAddress
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
-import app.motile.theme.IconSize
+import app.motile.platform.scaled
 import app.motile.theme.Opacity
 import app.motile.theme.Palette
 import app.motile.theme.Radius
@@ -43,13 +44,14 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.at
 import app.motile.theme.fontSize
-import app.motile.theme.symbolSide
 import app.motile.ui.ImageFiles
 import app.motile.ui.color
+import app.motile.ui.drawFace
 import app.motile.ui.drawSymbol
 import app.motile.ui.symbol
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /**
@@ -58,14 +60,13 @@ import kotlin.math.roundToInt
  * side chat command a message starts with is one in the working colour, with the side chat's symbol,
  * and a thread it links to one in the working colour too, with its project's icon and its title. A
  * reply it quotes or answers is one like a thread's, with the quote's or the reply's symbol, a
- * file a reply points at one with the file symbol, and a model a message names one in the text's
- * colour, with its agent's logo, and so is a server it names, with the server's icon.
+ * file a reply points at one with the file symbol, a model a message names one in the text's
+ * colour, with its agent's logo, and so is a server it names, with the server's icon. A group chat's
+ * member it @mentions is one in the bot's colour, with its face.
  */
 object SkillChip {
     val symbol = Symbol.Box
     private val textSize = TextSize.Sm
-    /** The room the symbol's character keeps in the text, before the name. */
-    private val symbolSize = IconSize.Sm
     val radius = Radius.xs
     /** Measures the system's font, which the text around a chip is in. */
     private val measure = Paint()
@@ -92,11 +93,14 @@ object SkillChip {
         ChipKind.File -> Symbol.FileText
         ChipKind.Model -> symbol
         ChipKind.Server -> Symbol.Server
+        ChipKind.Member -> Symbol.Bot
     }
 
-    private fun Palette.chipColor(kind: ChipKind) = when (kind) {
+    /** A chip's colour: a member's is its bot's. */
+    private fun Palette.chipColor(kind: ChipKind, mention: ChipMention? = null): Color = when (kind) {
         ChipKind.Skill -> skill
         ChipKind.Model, ChipKind.Server -> foreground
+        ChipKind.Member -> (mention as? MemberMention)?.face?.color?.color(this) ?: foreground
         else -> process
     }
 
@@ -123,25 +127,44 @@ object SkillChip {
         Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = ResourcesCompat.getFont(Platform.context, R.font.lucide) }
     }
 
-    /** How far the icon's square stands from the box's left, top and bottom alike. */
-    private const val iconInset = 3f
+    /** How far the icon's square stands from the box's left, top and bottom alike, the room after it and after the name, in points. */
+    private val iconInset = scaled(3f)
+    private val gap = scaled(4f)
+    private val padding = scaled(5f)
+
+    /** The spacing that makes a character `width` points wide in text `size` points tall. */
+    private fun spaced(character: String, width: Float, size: Float): SpanStyle {
+        val advance = Paint().apply { textSize = 100f }.measureText(character) / 100f
+        return SpanStyle(letterSpacing = (width / size - advance).em)
+    }
+
+    /** The icon's side: the box's height, the message font's ascent to its descent, less the inset above and below. */
+    private val iconSide: Float by lazy {
+        val height = Paint().apply { textSize = 100f }.fontMetrics?.let { (it.descent - it.ascent) / 100f } ?: FONT_HEIGHT
+        height * Theme.proseSize.value - iconInset * 2
+    }
 
     /**
-     * The style of the room before the chip's icon, its first character: a narrow space, spaced to
-     * [iconInset] wide. A letter's spacing falls half before it and half after, inside the chip's box.
+     * The room of the chip's characters, from its start: the narrow space before the icon is as wide as the icon with the room
+     * before and after it, and the symbol's character and the space after it are set so small that they take next to none and
+     * the line keeps the text's height. The narrow space at its end is the padding after the name.
      */
-    val leadStyle: SpanStyle by lazy {
-        val narrow = Paint().apply { textSize = 100f }.measureText(narrowSpace.toString()) / 100f
-        SpanStyle(letterSpacing = (iconInset / textSize.fontSize.value - narrow).em)
-    }
+    fun rooms(shownLength: Int): List<Triple<SpanStyle, Int, Int>> =
+        listOf(Triple(leadRoom, 0, 1), Triple(tiny, 1, 3), Triple(endRoom, shownLength - 1, shownLength))
 
-    /** The style of what the chip shows, and of its symbol, the second character of it. */
-    fun styles(palette: Palette, kind: ChipKind = ChipKind.Skill): Pair<SpanStyle, SpanStyle> {
-        val text = SpanStyle(color = palette.chipColor(kind), fontSize = textSize.fontSize, fontWeight = FontWeight.Normal)
-        // The symbol's character only keeps the room for the icon, which the box draws.
-        val mark = SpanStyle(fontFamily = lucide, fontSize = symbolSide(symbolSize).value.sp, color = Color.Transparent)
-        return text to mark
+    private val leadRoom by lazy {
+        val tinyAdvance = TINY_SIZE + Paint().apply { textSize = 100f }.measureText(noBreakSpace.toString()) / 100f * TINY_SIZE
+        spaced(narrowSpace.toString(), iconInset + iconSide + gap - tinyAdvance, textSize.fontSize.value)
     }
+    private const val TINY_SIZE = 1f
+    /** The system font's ascent to descent, per point, where it can't be measured, as in the tests. */
+    private const val FONT_HEIGHT = 1.17f
+    private val tiny = SpanStyle(fontFamily = lucide, fontSize = TINY_SIZE.sp, color = Color.Transparent)
+    private val endRoom by lazy { spaced(narrowSpace.toString(), padding, textSize.fontSize.value) }
+
+    /** The style of what the chip shows. */
+    fun style(palette: Palette, kind: ChipKind = ChipKind.Skill, mention: ChipMention? = null): SpanStyle =
+        SpanStyle(color = palette.chipColor(kind, mention), fontSize = textSize.fontSize, fontWeight = FontWeight.Normal)
 
     /** The part of a chip on one line: from `left` to `right` on `line`, with the chip's real start or end, or a side a line break cut open. */
     data class Piece(val line: Int, val left: Float, val right: Float, val starts: Boolean, val ends: Boolean)
@@ -171,24 +194,25 @@ object SkillChip {
         layout: TextLayoutResult, start: Int, end: Int, scrolled: Float, palette: Palette, dark: Boolean,
         kind: ChipKind = ChipKind.Skill, name: String? = null, mention: ChipMention? = null, lit: Boolean = false,
     ) {
-        val wash = palette.chipColor(kind).at(wash(kind, lit), dark)
-        val edge = palette.chipColor(kind).at(edge(kind), dark)
+        val color = palette.chipColor(kind, mention)
+        val wash = color.at(wash(kind, lit), dark)
+        val edge = color.at(edge(kind), dark)
         measure.textSize = (layout.layoutInput.style.fontSize.takeIf { it.isSpecified } ?: Theme.proseSize).toPx()
         val font = measure.fontMetrics
         val corner = radius.toPx()
-        val stroke = 1.dp.toPx()
+        val stroke = 1.dp.roundToPx().coerceAtLeast(1).toFloat()
         val half = stroke / 2
         val room = iconInset.dp.toPx()
         val open = corner + stroke
         for (piece in pieces(layout, start, end)) {
             val baseline = layout.getLineBaseline(piece.line) - scrolled
-            val top = baseline + font.ascent
-            val bottom = baseline + font.descent
+            val top = (baseline + font.ascent).roundToInt().toFloat()
+            val bottom = top + ceil(font.descent - font.ascent)
             if (piece.right <= piece.left || bottom <= top) continue
-            val shownLeft = if (piece.starts) piece.left else piece.left - room
-            val shownRight = if (piece.ends) piece.right else piece.right + room
-            val left = if (piece.starts) piece.left else shownLeft - open
-            val right = if (piece.ends) piece.right else shownRight + open
+            val shownLeft = (if (piece.starts) piece.left else piece.left - room).roundToInt().toFloat()
+            val shownRight = (if (piece.ends) piece.right else piece.right + room).roundToInt().toFloat()
+            val left = if (piece.starts) shownLeft else shownLeft - open
+            val right = if (piece.ends) shownRight else shownRight + open
             clipRect(shownLeft, top, shownRight, bottom) {
                 drawRoundRect(wash, Offset(left, top), Size(right - left, bottom - top), CornerRadius(corner))
                 drawRoundRect(
@@ -198,17 +222,20 @@ object SkillChip {
             }
             if (!piece.starts || start + 1 >= end) continue
             val inset = iconInset.dp.toPx()
+            val origin = Offset(shownLeft + inset, top + inset)
             val side = bottom - top - inset * 2
-            if (mention is ModelMention) {
-                translate(piece.left + inset, top + inset) { drawSymbol(mention.agent.symbol, side, mention.agent.color(palette)) }
-                continue
+            when (mention) {
+                is ModelMention -> translate(origin.x, origin.y) { drawSymbol(mention.agent.symbol, side, mention.agent.color(palette)) }
+                is MemberMention -> drawFace(mention.face.drawing, color, origin, side)
+                else -> {
+                    val icon = when {
+                        mention is ServerMention -> ThreadIcon(mention.icon.symbol)
+                        kind == ChipKind.Thread -> name?.let(threadIcon)
+                        else -> null
+                    } ?: ThreadIcon(symbol(kind))
+                    drawIcon(icon, origin, side, color)
+                }
             }
-            val icon = when {
-                mention is ServerMention -> ThreadIcon(mention.icon.symbol)
-                kind == ChipKind.Thread -> name?.let(threadIcon)
-                else -> null
-            } ?: ThreadIcon(symbol(kind))
-            drawIcon(icon, Offset(piece.left + inset, top + inset), side, palette.chipColor(kind))
         }
     }
 
@@ -234,7 +261,7 @@ object SkillChip {
     }
 }
 
-/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link or a model's or a server's mention, where it is in the text as written. */
+/** A skill's `$name` in the composer's text that shows as a chip, the side chat command's, a thread's link or a model's, a server's or a member's mention, where it is in the text as written. */
 data class ChipRange(
     val start: Int, val written: String, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val mention: ChipMention? = null,
 ) {
@@ -249,7 +276,7 @@ data class ChipRange(
     val span: SkillSpan get() = SkillSpan(
         start, written.length, name, label, kind,
         url = if (kind == ChipKind.Thread) linkAddress(written) else null,
-        written = written.takeIf { kind.isLink },
+        written = written.takeIf { kind.isLink || kind == ChipKind.Member },
         quote = ChipQuote.of(written),
         mention = mention,
     )

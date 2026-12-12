@@ -41,6 +41,8 @@ import app.motile.ui.ButtonVariant
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.roundToInt
+import app.motile.core.AppStore
+import app.motile.core.ComposerScope
 
 private val sideInset = 14.dp
 private val topInset = 4.dp
@@ -58,9 +60,9 @@ fun ComposerRows(collapsed: Boolean, micRoom: Dp = 0.dp, text: @Composable () ->
     val expanded by animateFloatAsState(if (collapsed) 0f else 1f, tween(220, easing = FastOutSlowInEasing), label = "rows")
     Layout(contents = listOf(text, { controls(1 - expanded) }, { SettingsRoom() })) { (texts, rows, rooms), constraints ->
         val width = constraints.maxWidth
-        val room = rooms.first().measure(Constraints())
+        val roomWidth = rooms.firstOrNull()?.measure(Constraints())?.width ?: 0
         val leading = lerp(collapsedTextStart.toPx(), sideInset.toPx(), expanded)
-        val trailing = lerp(ComposerView.sendRoom.toPx() + micRoom.toPx() + room.width, sideInset.toPx(), expanded)
+        val trailing = lerp(ComposerView.sendRoom.toPx() + micRoom.toPx() + roomWidth, sideInset.toPx(), expanded)
         val textWidth = max(0, (width - leading - trailing).roundToInt())
         val textPlaced = texts.first().measure(Constraints(minWidth = textWidth, maxWidth = textWidth))
         val row = rows.first().measure(Constraints(minWidth = width, maxWidth = width))
@@ -100,6 +102,7 @@ fun ComposerTouchControls(compactness: Float) {
 private fun Settings(compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
+    if (store.answersEachWithItsModel(scope)) return
     val label = store.composerModelLabel(scope)
     val short = store.composerModel(scope)?.shortName ?: label
     FirstThatFits(
@@ -115,6 +118,7 @@ private fun Settings(compactness: Float) {
 @Composable
 private fun SettingsRoom() {
     val store = LocalStore.current
+    if (store.answersEachWithItsModel(LocalComposerScope.current)) return
     SettingsButton(store.composerModelLabel(LocalComposerScope.current), effortShown = true, server = true, compactness = 1f)
 }
 
@@ -174,3 +178,6 @@ fun ContextRing(usedPercent: Double, color: Color, size: IconSize) {
 
 /** Between the context ring's two arcs, from one round end to the other. */
 private val RingSplit = 1.dp
+
+/** A group chat's members answer each with its own model, so its composer has no settings. */
+private fun AppStore.answersEachWithItsModel(scope: ComposerScope): Boolean = scope == ComposerScope.Main && selectedGroup != null

@@ -41,6 +41,7 @@ import app.motile.ui.Icon
 import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
 import kotlin.math.min
+import app.motile.ui.BotFace
 
 /**
  * The skills that fit the word being typed, on top of the composer as one of its strips: the best
@@ -81,7 +82,7 @@ fun SkillMenuStrip(menu: SkillMenu, modifier: Modifier = Modifier) {
             .height(height)
             .verticalScroll(scroll)
             .padding(vertical = inset)
-            .semantics { contentDescription = "Skills" },
+            .semantics { contentDescription = if (store.selectedGroup != null) "Members" else "Skills" },
     ) {
         menu.rows.forEachIndexed { index, row ->
             HighlightButton(
@@ -108,7 +109,9 @@ private fun SkillMenuRow(row: SkillRow) {
         }
         val store = LocalStore.current
         val thread = row.link?.let { ThreadLink.of(it) }?.let { store.anyThread(it.threadID) }
+        val member = row.member
         when {
+            member != null -> BotFace(member.drawing, member.color, iconSize(text = TextSize.Sm))
             row.mention is ModelMention -> AgentIcon(row.mention.agent, size = iconSize(text = TextSize.Sm))
             row.mention is ServerMention -> Icon(row.mention.icon.symbol, iconSize(text = TextSize.Sm), color = palette.foreground)
             thread != null -> ProjectIcon(store.project(thread.projectID), size = iconSize(text = TextSize.Sm))
@@ -119,10 +122,12 @@ private fun SkillMenuRow(row: SkillRow) {
             Text(row.label, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
             Text(row.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
         }
-        Chip(
-            row.source,
-            icon = Symbol.lucide(row.sourceSymbol),
-            picture = if (row.sourceSymbol == "motile") ({ MarkSymbol(IconSize.Xs, LocalForeground.current) }) else null,
-        )
+        if (row.source.isNotEmpty()) {
+            Chip(
+                row.source,
+                icon = Symbol.lucide(row.sourceSymbol),
+                picture = if (row.sourceSymbol == "motile") ({ MarkSymbol(IconSize.Xs, LocalForeground.current) }) else null,
+            )
+        }
     }
 }

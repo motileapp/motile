@@ -73,9 +73,10 @@ struct ComposerTouchControls: View {
                 .accessibilityHidden(!dictating)
             }
             ZStack {
+                // A group chat's members answer each with its own model.
                 settings
-                    .opacity(dictating ? 0 : 1)
-                    .allowsHitTesting(!dictating)
+                    .opacity(dictating || inGroup ? 0 : 1)
+                    .allowsHitTesting(!dictating && !inGroup)
                 if dictating {
                     DictationBar()
                 }
@@ -84,6 +85,8 @@ struct ComposerTouchControls: View {
             ComposerSendButtons()
         }
     }
+
+    private var inGroup: Bool { scope == .main && store.selectedGroup != nil }
 
     /// A narrow row names the model without its account, then leaves out the server, then the effort,
     /// so that the send button always has its place.
@@ -134,12 +137,21 @@ struct ComposerSettingsButton: View {
     }
 }
 
-/// As wide as the settings are compact, unseen, for the collapsed text to end before them.
+/// As wide as the settings are compact, unseen, for the collapsed text to end before them. A group
+/// chat shows none.
 struct ComposerSettingsRoom: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
 
     var body: some View {
+        if scope == .main && store.selectedGroup != nil {
+            Color.clear.frame(width: 0, height: 0)
+        } else {
+            room
+        }
+    }
+
+    private var room: some View {
         ComposerSettingsButton(title: store.composerModelLabel(scope), effort: true, server: true, compact: true)
             .opacity(0)
             .allowsHitTesting(false)

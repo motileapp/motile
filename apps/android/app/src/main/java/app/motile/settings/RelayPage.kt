@@ -31,7 +31,7 @@ fun RelayPage() {
 
     SettingsScreen("Relay") {
         Column(Modifier.fillMaxSize()) {
-            SettingsList(Modifier.weight(1f)) {
+            SettingsList(Modifier.weight(1f), fadesEdges = true) {
                 group(
                     footer = "Every device of your account uses this iroh relay in place of Motile's. Leave it empty to go back to it.",
                     failure = error,

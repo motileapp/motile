@@ -1,0 +1,463 @@
+package app.motile.core
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.motile.panel.PanelTab
+import app.motile.platform.Platform
+import app.motile.transcript.RowModel
+import app.motile.ui.MenuBuilder
+import java.util.TimeZone
+import java.util.UUID
+
+/** The bot's page that is open. Its program is a transcript of one row, the core's `page` row of the bot's chat, so that it runs, changes and is drawn as a program in the chat is. */
+class OpenPage(val botID: String, val serverID: String, val slug: String, val fromPanel: Boolean) {
+    var page by mutableStateOf<PageInfo?>(null)
+        private set
+    val transcript = TranscriptModel()
+    var rowID = ""
+        private set
+
+    fun show(page: PageInfo, row: RowModel, chatID: String) {
+        if (this.page != page) this.page = page
+        if (transcript.threadID != chatID) transcript.begin(chatID, live = true)
+        rowID = row.id
+        transcript.apply(true, 0, 0, listOf(row), earlier = false)
+    }
+}
+
+/** The open thread is a bot's chat or a group chat. */
+val AppStore.selectedChat: Boolean get() = selectedBot != null || selectedGroup != null
+
+/** Whether the thread is a bot's or a group's chat. */
+fun AppStore.isChat(id: String): Boolean = id in botIDsByChat || id in groupIDsByChat
+
+fun AppStore.botOfChat(chatID: String?): BotInfo? = chatID?.let { botIDsByChat[it] }?.let { bots[it] }
+
+fun AppStore.bot(id: String?): BotInfo? = id?.let { bots[it] }
+
+fun AppStore.groupOfChat(chatID: String?): GroupInfo? = chatID?.let { groupIDsByChat[it] }?.let { groups[it] }
+
+fun AppStore.group(id: String?): GroupInfo? = id?.let { groups[it] }
+
+private fun merged(threads: List<ThreadInfo>, chats: List<ThreadInfo>): List<ThreadInfo> =
+    if (chats.isEmpty()) threads else (threads + chats).sortedWith(ThreadInfo.order)
+
+/** The active threads and the awake bots' and group chats' chats, as the sidebar lists them together. */
+val AppStore.listedActive: List<ThreadInfo> get() = merged(activeThreads, activeBots.map { it.chat } + activeGroups.map { it.chat })
+
+/** The working threads and the working bots' and group chats' chats, as the working shelf lists them. */
+val AppStore.listedWorking: List<ThreadInfo> get() = merged(workingThreads, workingBots.map { it.chat } + workingGroups.map { it.chat })
+
+/** The sleeping bots' and group chats' chats, the latest asleep first. */
+val AppStore.listedSleeping: List<ThreadInfo>
+    get() {
+        val bots = sleepingBots.map { (it.asleepAt ?: 0.0) to it.chat }
+        val groups = sleepingGroups.map { (it.asleepAt ?: 0.0) to it.chat }
+        if (groups.isEmpty()) return bots.map { it.second }
+        return (bots + groups).sortedByDescending { it.first }.map { it.second }
+    }
+
+// Bots
+
+fun AppStore.applyBots(new: List<BotInfo>, serverID: String) {
+    val kept = bots.filterValues { it.serverID != serverID }.toMutableMap()
+    for (bot in new) kept[bot.id] = bot
+    setBots(kept)
+    afterChatsChanged()
+}
+
+fun AppStore.upsertBot(bot: BotInfo) {
+    if (bots[bot.id] == bot) return
+    setBot(bot)
+    markOpenThreadSeen()
+}
+
+fun AppStore.setBot(bot: BotInfo) = setBots(bots + (bot.id to bot))
+
+fun AppStore.removeBot(id: String) {
+    val bot = bots[id] ?: return
+    setBots(bots - id)
+    rightPanel.forget(bot.chatID)
+    if (editingBotID == id) editingBotID = null
+    if (openPage?.botID == id) closePage()
+    if (selection == Selection.Thread(bot.chatID)) openEmptyDraft()
+}
+
+/** Puts every bot where the sidebar lists it, and changes only the lists that changed. */
+fun AppStore.setBots(new: Map<String, BotInfo>) {
+    bots = new
+    botIDsByChat = new.values.associate { it.chatID to it.id }
+    val listed = new.values.map { if (workingShelf) it else it.unshelved }.sortedWith(compareByDescending<BotInfo> { it.listedAt }.thenByDescending { it.id })
+    val active = listed.filter { it.section == ChatSection.Active }
+    val working = listed.filter { it.section == ChatSection.Working }
+    val sleeping = listed.filter { it.section == ChatSection.Asleep }
+    if (active != activeBots) activeBots = active
+    if (working != workingBots) workingBots = working
+    if (sleeping != sleepingBots) sleepingBots = sleeping
+    showSelectedThread()
+}
+
+/** After a server's bots or group chats came: what was open and is gone gives way, and what was open before the client last closed opens. */
+private fun AppStore.afterChatsChanged() {
+    (selection as? Selection.Thread)?.let { if (anyThread(it.id) == null) openEmptyDraft() }
+    markOpenThreadSeen()
+    restoreSelection()
+}
+
+/** The faces the New Bot sheet offers, asked of the core once. */
+fun AppStore.loadBotFaces() {
+    if (botFaces.isNotEmpty()) return
+    core.send("bot_faces") { result ->
+        val answer = result.getOrNull() ?: return@send
+        botFaces = answer.objects("faces").mapNotNull { face -> BotShape.of(face.string("shape"))?.let { it to FaceDrawing.of(face.obj("drawing")) } }.toMap()
+    }
+}
+
+/** The servers a bot can be made on: the connected ones, the composer's first. */
+val AppStore.botServers: List<Server>
+    get() {
+        val current = composerServer?.id
+        return servers.filter { it.state == Server.State.Connected }.sortedBy { if (it.id == current) 0 else 1 }
+    }
+
+/** Opens the New Bot sheet. */
+fun AppStore.openNewBot(name: String = "") {
+    closeRoute()
+    closePanel()
+    loadBotFaces()
+    newBot = NewBot(name = name, serverID = botServers.firstOrNull()?.id)
+}
+
+/** Makes the New Bot sheet's bot. */
+fun AppStore.createBot() {
+    val bot = newBot ?: return
+    if (bot.creating || bot.trimmedName.isEmpty()) return
+    newBot = bot.copy(creating = true)
+    createBot(bot) { made -> newBot = if (made) null else newBot?.copy(creating = false) }
+}
+
+/** Makes the bot on its server with the composer's last choices there, and opens it once its server has it. Its greeting comes from the server. */
+fun AppStore.createBot(bot: NewBot, done: (Boolean) -> Unit = {}) {
+    if (bot.trimmedName.isEmpty()) return done(false)
+    val server = server(bot.serverID ?: botServers.firstOrNull()?.id) ?: return done(false)
+    val model = preferences.string(AccountPreferences.newModel(server.id))
+    val agent = (server.models.firstOrNull { it.named(model) } ?: server.models.firstOrNull())?.agent ?: Agent.Claude
+    val request = mapOf(
+        "id" to UUID.randomUUID().toString().lowercase(), "name" to bot.trimmedName,
+        "face" to mapOf("shape" to bot.shape.raw, "color" to bot.color.raw), "agent" to agent.raw, "time_zone" to TimeZone.getDefault().id,
+        "model" to model, "agent_account" to preferences.string(AccountPreferences.newAgentAccount(server.id)),
+        "effort" to preferences.string(AccountPreferences.newEffort(server.id)),
+    )
+    core.send("request", mapOf("server_id" to server.id, "request" to mapOf("type" to "create_bot", "bot" to request))) { result ->
+        result.onSuccess { answer ->
+            val made = BotInfo.of(JsonObjectWith(answer.obj("bot") ?: EmptyJSON, "server_id", server.id))
+            if (bots[made.id] == null) setBot(made)
+            done(true)
+            show(Selection.Thread(made.chatID))
+            focusComposer()
+        }.onFailure {
+            done(false)
+            alert(result)
+        }
+    }
+}
+
+/** The object with `key` set to `value` where it has none. */
+@Suppress("FunctionName")
+internal fun JsonObjectWith(json: JSON, key: String, value: String): JSON =
+    if (json.containsKey(key)) json else kotlinx.serialization.json.JsonObject(json + (key to kotlinx.serialization.json.JsonPrimitive(value)))
+
+/** Changes the bot's settings on its server. */
+fun AppStore.updateBot(bot: BotInfo, change: Map<String, Any?>) = request(bot.serverID, mapOf("type" to "update_bot", "bot_id" to bot.id, "change" to change))
+
+fun AppStore.sleep(bot: BotInfo, fromSidebar: Boolean = false) {
+    if (bot.isAsleep) return
+    if (fromSidebar) leave(listOf(bot.chat))
+    request(bot.serverID, mapOf("type" to "sleep_bot", "bot_id" to bot.id))
+}
+
+fun AppStore.wake(bot: BotInfo) = request(bot.serverID, mapOf("type" to "wake_bot", "bot_id" to bot.id))
+
+fun AppStore.setMuted(bot: BotInfo, muted: Boolean) = updateBot(bot, mapOf("muted" to muted))
+
+/** Deletes the bot once the user said so, with its chat and its home folder. */
+fun AppStore.deleteBot(bot: BotInfo) {
+    if (editingBotID == bot.id) editingBotID = null
+    leave(listOf(bot.chat))
+    request(bot.serverID, mapOf("type" to "delete_bot", "bot_id" to bot.id))
+}
+
+fun AppStore.setRoutine(routine: RoutineInfo, bot: BotInfo, enabled: Boolean) =
+    request(bot.serverID, mapOf("type" to "enable_routine", "bot_id" to bot.id, "routine_id" to routine.id, "enabled" to enabled))
+
+fun AppStore.runRoutine(routine: RoutineInfo, bot: BotInfo) =
+    request(bot.serverID, mapOf("type" to "run_routine", "bot_id" to bot.id, "routine_id" to routine.id))
+
+fun AppStore.deleteRoutine(routine: RoutineInfo, bot: BotInfo) =
+    request(bot.serverID, mapOf("type" to "delete_routine", "bot_id" to bot.id, "routine_id" to routine.id))
+
+/** Makes a routine for the bot. `done` says whether its server took it. */
+fun AppStore.createRoutine(routine: Map<String, Any?>, bot: BotInfo, done: (Boolean) -> Unit) {
+    val made = routine + ("id" to UUID.randomUUID().toString().lowercase())
+    request(bot.serverID, mapOf("type" to "create_routine", "bot_id" to bot.id, "routine" to made), done = { done(true) }, failed = { done(false) })
+}
+
+/** Reads the bot's `AGENTS.md` (`instructions`) or `MEMORY.md` (`memory`). */
+fun AppStore.readBotFile(bot: BotInfo, file: String, done: (Result<String>) -> Unit) {
+    val request = mapOf("type" to "read_bot_file", "bot_id" to bot.id, "file" to file)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result -> done(result.map { it.string("text") }) }
+}
+
+fun AppStore.writeBotFile(bot: BotInfo, file: String, text: String, done: (Boolean) -> Unit) {
+    val request = mapOf("type" to "write_bot_file", "bot_id" to bot.id, "file" to file, "text" to text)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        if (result.isFailure) alert(result)
+        done(result.isSuccess)
+    }
+}
+
+fun AppStore.openBotSettings(bot: BotInfo) {
+    closePanel()
+    if (Platform.panelCoversThread) rightPanel.isOpen = false
+    editingBotID = bot.id
+}
+
+/** What a bot's menu offers, in groups a line divides. */
+fun MenuBuilder.botMenu(store: AppStore, bot: BotInfo) {
+    if (bot.deleting) return
+    if (bot.isAsleep) item("Wake") { store.wake(bot) } else item("Sleep") { store.sleep(bot, fromSidebar = true) }
+    item(if (bot.muted) "Unmute" else "Mute") { store.setMuted(bot, !bot.muted) }
+    item("Settings") { store.openBotSettings(bot) }
+    if (store.groupableBots(bot.serverID).size >= 2) {
+        divider()
+        item("New Group Chat") { store.openNewGroup(bot) }
+    }
+    divider()
+    item("Delete", destructive = true) { store.deletingBot = bot }
+}
+
+// Group chats
+
+fun AppStore.applyGroups(new: List<GroupInfo>, serverID: String) {
+    val kept = groups.filterValues { it.serverID != serverID }.toMutableMap()
+    for (group in new) kept[group.id] = group
+    setGroups(kept)
+    afterChatsChanged()
+}
+
+fun AppStore.upsertGroup(group: GroupInfo) {
+    if (groups[group.id] == group) return
+    setGroup(group)
+    markOpenThreadSeen()
+}
+
+fun AppStore.setGroup(group: GroupInfo) = setGroups(groups + (group.id to group))
+
+fun AppStore.removeGroup(id: String) {
+    val group = groups[id] ?: return
+    setGroups(groups - id)
+    rightPanel.forget(group.chatID)
+    if (editingGroupID == id) editingGroupID = null
+    if (selection == Selection.Thread(group.chatID)) openEmptyDraft()
+}
+
+/** Puts every group chat where the sidebar lists it, beside the bots. */
+fun AppStore.setGroups(new: Map<String, GroupInfo>) {
+    groups = new
+    groupIDsByChat = new.values.associate { it.chatID to it.id }
+    val listed = new.values.map { if (workingShelf) it else it.unshelved }.sortedWith(compareByDescending<GroupInfo> { it.listedAt }.thenByDescending { it.id })
+    val active = listed.filter { it.section == ChatSection.Active }
+    val working = listed.filter { it.section == ChatSection.Working }
+    val sleeping = listed.filter { it.section == ChatSection.Asleep }
+    if (active != activeGroups) activeGroups = active
+    if (working != workingGroups) workingGroups = working
+    if (sleeping != sleepingGroups) sleepingGroups = sleeping
+    showSelectedThread()
+}
+
+/** The bots a group chat can be made of: those of the server, awake or asleep. */
+fun AppStore.groupableBots(serverID: String?): List<BotInfo> =
+    bots.values.filter { it.serverID == serverID && !it.deleting }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+/** The servers with two bots or more, the composer's first. */
+val AppStore.groupServers: List<Server> get() = botServers.filter { groupableBots(it.id).size >= 2 }
+
+/** Opens the New Group Chat sheet, with `bot` picked when it is given. */
+fun AppStore.openNewGroup(bot: BotInfo? = null) {
+    closeRoute()
+    closePanel()
+    newGroup = NewGroup(
+        serverID = bot?.serverID ?: groupServers.firstOrNull()?.id,
+        members = listOfNotNull(bot?.id),
+    )
+}
+
+/** Makes the group chat on its server and opens it once its server has it. */
+fun AppStore.createGroup() {
+    val new = newGroup ?: return
+    val serverID = new.serverID ?: return
+    if (new.creating || new.members.size < 2) return
+    newGroup = new.copy(creating = true)
+    val group = mapOf("id" to UUID.randomUUID().toString().lowercase(), "members" to new.members)
+    core.send("request", mapOf("server_id" to serverID, "request" to mapOf("type" to "create_group", "group" to group))) { result ->
+        result.onSuccess { answer ->
+            val made = GroupInfo.of(JsonObjectWith(answer.obj("group") ?: EmptyJSON, "server_id", serverID))
+            if (groups[made.id] == null) setGroup(made)
+            newGroup = null
+            show(Selection.Thread(made.chatID))
+            focusComposer()
+        }.onFailure {
+            newGroup = newGroup?.copy(creating = false)
+            alert(result)
+        }
+    }
+}
+
+fun AppStore.updateGroup(group: GroupInfo, change: Map<String, Any?>) =
+    request(group.serverID, mapOf("type" to "update_group", "group_id" to group.id, "change" to change))
+
+fun AppStore.sleep(group: GroupInfo, fromSidebar: Boolean = false) {
+    if (group.isAsleep) return
+    if (fromSidebar) leave(listOf(group.chat))
+    request(group.serverID, mapOf("type" to "sleep_group", "group_id" to group.id))
+}
+
+fun AppStore.wake(group: GroupInfo) = request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id))
+
+/** Deletes the group chat once the user said so. Its bots stay. */
+fun AppStore.deleteGroup(group: GroupInfo) {
+    if (editingGroupID == group.id) editingGroupID = null
+    leave(listOf(group.chat))
+    request(group.serverID, mapOf("type" to "delete_group", "group_id" to group.id))
+}
+
+fun AppStore.openGroupSettings(group: GroupInfo) {
+    closePanel()
+    if (Platform.panelCoversThread) rightPanel.isOpen = false
+    editingGroupID = group.id
+}
+
+/** What a group chat's menu offers, in groups a line divides. */
+fun MenuBuilder.groupMenu(store: AppStore, group: GroupInfo) {
+    if (group.isAsleep) item("Wake") { store.wake(group) } else item("Sleep") { store.sleep(group, fromSidebar = true) }
+    item(if (group.muted) "Unmute" else "Mute") { store.updateGroup(group, mapOf("muted" to !group.muted)) }
+    item("Settings") { store.openGroupSettings(group) }
+    divider()
+    item("Delete", destructive = true) { store.deletingGroup = group }
+}
+
+/** Sleeps or wakes the open bot or group chat, as archiving does a thread. Whether one was open. */
+fun AppStore.toggleChatAsleep(): Boolean {
+    selectedBot?.let { bot ->
+        if (bot.isAsleep) wake(bot) else sleep(bot, fromSidebar = true)
+        return true
+    }
+    selectedGroup?.let { group ->
+        if (group.isAsleep) wake(group) else sleep(group, fromSidebar = true)
+        return true
+    }
+    return false
+}
+
+/** The members whose names fit the `@word` that ends `beforeCursor`, as the composer's menu. */
+fun AppStore.mentionMenu(beforeCursor: String, group: GroupInfo): SkillMenu? {
+    val at = beforeCursor.lastIndexOf('@')
+    if (at < 0) return null
+    val typed = beforeCursor.substring(at)
+    if (typed.any { it.isWhitespace() } || (at > 0 && !beforeCursor[at - 1].isWhitespace())) return null
+    val word = typed.drop(1).lowercase()
+    val rows = group.faces.filter { word.isEmpty() || it.name.lowercase().startsWith(word) }.map { SkillRow.of(it, bots[it.botID]?.description ?: "") }
+    return rows.takeIf { it.isNotEmpty() }?.let { SkillMenu(typed, it) }
+}
+
+// Pages
+
+/** Opens the bot's page over its chat; it takes the place of whichever of its pages was open. */
+fun AppStore.openPage(slug: String, bot: BotInfo) {
+    openPage?.let { if (it.botID == bot.id && it.slug == slug) return }
+    if (selectedBot?.id != bot.id) select(Selection.Thread(bot.chatID))
+    openPage?.let { if (it.botID != bot.id) core.send("close_page", mapOf("bot_id" to it.botID)) }
+    val fromPanel = rightPanel.isOpen && Platform.panelCoversThread
+    if (fromPanel) rightPanel.isOpen = false
+    openPage = OpenPage(bot.id, bot.serverID, slug, fromPanel)
+    core.send("open_page", mapOf("server_id" to bot.serverID, "bot_id" to bot.id, "slug" to slug))
+}
+
+/** Opens a page of the chat's bot, or of the group chat's member that saved it. */
+fun AppStore.openPage(slug: String, chatID: String?, botID: String?) {
+    val bot = bot(botID) ?: botOfChat(chatID) ?: return
+    openPage(slug, bot)
+}
+
+fun AppStore.closePage() {
+    val open = openPage ?: return
+    openPage = null
+    core.send("close_page", mapOf("bot_id" to open.botID))
+}
+
+/** Closes the page back to where it was opened from: the panel's Pages, or the chat. */
+fun AppStore.goBackFromPage() {
+    val fromPanel = openPage?.fromPanel == true
+    closePage()
+    if (fromPanel) rightPanel.open(PanelTab.Pages)
+}
+
+/** The open page, while its bot's chat is the open thread. */
+val AppStore.shownPage: OpenPage?
+    get() {
+        val open = openPage ?: return null
+        return if (selectedBot?.id == open.botID) open else null
+    }
+
+/** Takes the open page's program, off the main thread, and shows it. */
+fun AppStore.takePage(event: JSON): (() -> Unit)? {
+    val botID = event.string("bot_id")
+    val chatID = event.string("chat_id")
+    val rowID = event.string("row_id")
+    val ui = event.obj("ui") ?: return null
+    val page = PageInfo.of(event.obj("page") ?: EmptyJSON)
+    val json = kotlinx.serialization.json.JsonObject(
+        ui + mapOf(
+            "id" to kotlinx.serialization.json.JsonPrimitive(rowID), "item" to kotlinx.serialization.json.JsonPrimitive(rowID),
+            "kind" to kotlinx.serialization.json.JsonPrimitive("ui"),
+        ),
+    )
+    val row = RowModel.parse(json) ?: return null
+    return {
+        openPage?.takeIf { it.botID == botID && it.slug == page.slug }?.show(page, row, chatID)
+    }
+}
+
+fun AppStore.pageGone(botID: String, slug: String, message: String) {
+    val open = openPage ?: return
+    if (open.botID != botID || open.slug != slug) return
+    openPage = null
+    if (message.isNotEmpty()) show(Toast(title = message, failed = true))
+}
+
+/** A link to a bot or a group chat as a link to its chat, which is what opens. One not known here keeps its id, which opens nothing. */
+fun AppStore.chatLink(url: String): ThreadLink? {
+    ChatLink.of(url)?.let { link ->
+        val chatID = when (link.kind) {
+            ChatLink.Kind.Bot -> bots[link.id]?.chatID
+            ChatLink.Kind.Group -> groups[link.id]?.chatID
+        }
+        return ThreadLink(link.serverID, chatID ?: link.id)
+    }
+    return null
+}
+
+/** A link to a bot, `motile://bot/<server>/<bot>`, or to a group chat, `motile://group/<server>/<group>`. */
+data class ChatLink(val kind: Kind, val serverID: String, val id: String) {
+    enum class Kind(val scheme: String) { Bot("motile://bot/"), Group("motile://group/") }
+
+    companion object {
+        fun of(url: String): ChatLink? {
+            val kind = Kind.entries.firstOrNull { url.startsWith(it.scheme) } ?: return null
+            val parts = url.removePrefix(kind.scheme).split('/')
+            if (parts.size != 2 || parts.any { it.isEmpty() }) return null
+            return ChatLink(kind, parts[0], parts[1])
+        }
+    }
+}

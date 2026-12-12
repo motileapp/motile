@@ -610,7 +610,7 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// Opens the card of the model or the server a chip names, under the chip's place in the view, and says when it closes.
+    /// Opens the card of the model, the server or the member a chip names, under the chip's place in the view, and says when it closes.
     var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
@@ -700,8 +700,9 @@ final class RowTextView: PointerTextView {
 
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard super.writeSelection(to: pboard, types: types) else { return false }
-        guard let text = pboard.string(forType: .string), text.contains("\u{2028}") else { return true }
-        pboard.setString(TextSystem.withLineBreaks(text), forType: .string)
+        guard types.contains(where: \.isPlainText), let storage = textStorage else { return true }
+        let selected = selectedRanges.map { storage.attributedSubstring(from: $0.rangeValue).withSkillNames }
+        pboard.setString(TextSystem.withLineBreaks(selected.joined(separator: "\n")), forType: .string)
         return true
     }
 
@@ -761,7 +762,7 @@ final class RowTextView: PointerTextView {
         needsDisplay = true
     }
 
-    /// Opens a model's or a server's chip's card, with the chip lit until it closes.
+    /// Opens a model's, a server's or a member's chip's card, with the chip lit until it closes.
     private func openCard(of mention: ChipMention, at range: NSRange, place: CGRect) {
         guard let manager = layoutManager as? DecoratingLayoutManager, let onMentionLink else { return }
         manager.heldChip = range
@@ -957,8 +958,10 @@ final class TranscriptScroller: NSView {
         document.frame = NSRect(x: 0, y: 0, width: width, height: height)
     }
 
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
     func scroll(to y: CGFloat) {
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: y))
+        let scale = scrollView.window?.backingScaleFactor ?? 2
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: (y * scale).rounded() / scale))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
@@ -1075,5 +1078,10 @@ enum MediaFiles {
         }
         return candidate
     }
+}
+
+extension NSPasteboard.PasteboardType {
+    /// Plain text, as a text view asks for it: by its old name too.
+    var isPlainText: Bool { self == .string || rawValue == "NSStringPboardType" }
 }
 #endif

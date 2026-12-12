@@ -1,0 +1,674 @@
+//! The bots and the group chats of every server. Each one's chat is kept among the threads, so
+//! that it opens, sends, stops and shows as a thread does, and is listed beside them; what only a
+//! thread has never applies to it. The Mac app's `Bots.swift`.
+
+use std::collections::HashMap;
+
+use gpui_kit::prelude::*;
+use motile_core::api::Section;
+use motile_core::bots::groups::GroupView;
+use motile_core::bots::{BotSection, BotView};
+use motile_protocol::wire::{
+    Agent, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, NewBot, NewGroup, NewRoutine, Request,
+};
+
+use super::{ComposerScope, Reply, Selection, Store, preferences};
+use crate::models::{ModelInfoExt, Server, ThreadInfo};
+
+/// What the store keeps of the bots and the group chats, and of the forms that make and change them.
+#[derive(Default)]
+pub struct Bots {
+    pub bots: HashMap<String, BotView>,
+    pub groups: HashMap<String, GroupView>,
+    /// The New Bot page, while it is open.
+    pub new_bot: Option<NewBotForm>,
+    /// The bot whose settings are open.
+    pub editing: Option<String>,
+    /// The bot the New Routine form makes a routine for.
+    pub new_routine: Option<String>,
+    /// The bot that waits for the user to say it may be deleted.
+    pub deleting: Option<String>,
+    /// The New Group Chat form, while it is open.
+    pub new_group: Option<NewGroupForm>,
+    /// The group chat whose settings are open.
+    pub editing_group: Option<String>,
+    /// The group chat that waits for the user to say it may be deleted.
+    pub deleting_group: Option<String>,
+}
+
+/// The bot the New Bot page makes.
+#[derive(Clone, PartialEq, Debug)]
+pub struct NewBotForm {
+    pub name: String,
+    pub shape: BotShape,
+    pub color: BotColor,
+    /// The server it is made on, where there is a choice.
+    pub server_id: Option<String>,
+    /// Its server is making it.
+    pub creating: bool,
+}
+
+impl NewBotForm {
+    pub fn trimmed_name(&self) -> &str {
+        self.name.trim()
+    }
+}
+
+/// The group chat the New Group Chat form makes: two or more bots of one server.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct NewGroupForm {
+    pub server_id: Option<String>,
+    /// The bots picked, in the order they answer.
+    pub members: Vec<String>,
+    pub creating: bool,
+}
+
+/// A number from 0 to `below`, for a new bot's face.
+fn pick(below: usize) -> usize {
+    let bytes = uuid::Uuid::new_v4();
+    bytes.as_bytes()[0] as usize % below
+}
+
+/// The client's IANA time zone, which a new bot keeps its routines in.
+pub fn time_zone() -> String {
+    iana_time_zone::get_timezone().unwrap_or_else(|_| "UTC".into())
+}
+
+/// The bot's chat as the threads keep it, in the part of the sidebar the bot is in.
+pub fn bot_chat(view: &BotView) -> ThreadInfo {
+    let asleep = view.section == BotSection::Asleep;
+    ThreadInfo {
+        thread: view.bot.chat(),
+        server_id: view.server_id.clone(),
+        unread: view.unread,
+        woke: false,
+        section: if view.section == BotSection::Working { Section::Working } else { Section::Active },
+        deleting: view.deleting,
+        children: None,
+        moved: None,
+        read_only: false,
+        out_of_reach: view.out_of_reach,
+        asleep: asleep.then(|| view.bot.asleep_at.unwrap_or(view.bot.updated_at)),
+    }
+}
+
+/// The group chat's chat as the threads keep it, in the part of the sidebar the group is in.
+pub fn group_chat(view: &GroupView) -> ThreadInfo {
+    let asleep = view.section == BotSection::Asleep;
+    ThreadInfo {
+        thread: view.group.chat(),
+        server_id: view.server_id.clone(),
+        unread: view.unread,
+        woke: false,
+        section: if view.section == BotSection::Working { Section::Working } else { Section::Active },
+        deleting: false,
+        children: None,
+        moved: None,
+        read_only: false,
+        out_of_reach: view.out_of_reach,
+        asleep: asleep.then(|| view.group.asleep_at.unwrap_or(view.group.updated_at)),
+    }
+}
+
+impl Store {
+    // The core's events
+
+    /// All of a server's bots, in place of what it had.
+    pub(super) fn apply_bots(&mut self, server_id: &str, views: Vec<BotView>, cx: &mut Context<Self>) {
+        let gone: Vec<String> = self
+            .bots
+            .bots
+            .values()
+            .filter(|old| old.server_id == server_id && !views.iter().any(|view| view.bot.id == old.bot.id))
+            .map(|old| old.bot.id.clone())
+            .collect();
+        for id in gone {
+            self.remove_bot(&id, cx);
+        }
+        for view in views {
+            self.put_bot(view);
+        }
+        self.mark_open_thread_seen();
+        self.restore_selection(cx);
+    }
+
+    pub(super) fn upsert_bot(&mut self, view: BotView) {
+        if self.bots.bots.get(&view.bot.id) == Some(&view) {
+            return;
+        }
+        self.put_bot(view);
+        self.mark_open_thread_seen();
+    }
+
+    fn put_bot(&mut self, view: BotView) {
+        let chat = bot_chat(&view);
+        let id = chat.id.clone();
+        self.bots.bots.insert(view.bot.id.clone(), view);
+        self.set_thread(Some(chat), &id);
+    }
+
+    pub(super) fn remove_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.bots.bots.remove(bot_id) else { return };
+        for id in [&mut self.bots.editing, &mut self.bots.new_routine, &mut self.bots.deleting] {
+            if id.as_deref() == Some(bot_id) {
+                *id = None;
+            }
+        }
+        self.bot_gone(bot_id, cx);
+        self.remove_thread(&view.bot.chat_id, cx);
+    }
+
+    pub(super) fn apply_groups(&mut self, server_id: &str, views: Vec<GroupView>, cx: &mut Context<Self>) {
+        let gone: Vec<String> = self
+            .bots
+            .groups
+            .values()
+            .filter(|old| old.server_id == server_id && !views.iter().any(|view| view.group.id == old.group.id))
+            .map(|old| old.group.id.clone())
+            .collect();
+        for id in gone {
+            self.remove_group(&id, cx);
+        }
+        for view in views {
+            self.put_group(view);
+        }
+        self.mark_open_thread_seen();
+        self.restore_selection(cx);
+    }
+
+    pub(super) fn upsert_group(&mut self, view: GroupView) {
+        if self.bots.groups.get(&view.group.id) == Some(&view) {
+            return;
+        }
+        self.put_group(view);
+        self.mark_open_thread_seen();
+    }
+
+    fn put_group(&mut self, view: GroupView) {
+        let chat = group_chat(&view);
+        let id = chat.id.clone();
+        self.bots.groups.insert(view.group.id.clone(), view);
+        self.set_thread(Some(chat), &id);
+    }
+
+    pub(super) fn remove_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let Some(view) = self.bots.groups.remove(group_id) else { return };
+        for id in [&mut self.bots.editing_group, &mut self.bots.deleting_group] {
+            if id.as_deref() == Some(group_id) {
+                *id = None;
+            }
+        }
+        self.remove_thread(&view.group.chat_id, cx);
+    }
+
+    // Lookups
+
+    pub fn bot(&self, id: &str) -> Option<&BotView> {
+        self.bots.bots.get(id)
+    }
+
+    pub fn group(&self, id: &str) -> Option<&GroupView> {
+        self.bots.groups.get(id)
+    }
+
+    /// The bot whose chat this is.
+    pub fn bot_of_chat(&self, chat_id: &str) -> Option<&BotView> {
+        self.threads.get(chat_id)?.bot_id().and_then(|id| self.bots.bots.get(id))
+    }
+
+    /// The group chat whose chat this is.
+    pub fn group_of_chat(&self, chat_id: &str) -> Option<&GroupView> {
+        self.threads.get(chat_id)?.group_id().and_then(|id| self.bots.groups.get(id))
+    }
+
+    /// The open bot.
+    pub fn selected_bot(&self) -> Option<&BotView> {
+        self.selected_thread()?.bot_id().and_then(|id| self.bots.bots.get(id))
+    }
+
+    /// The open group chat.
+    pub fn selected_group(&self) -> Option<&GroupView> {
+        self.selected_thread()?.group_id().and_then(|id| self.bots.groups.get(id))
+    }
+
+    /// Whether a bot or a group chat is open, in place of a thread.
+    pub fn chat_open(&self) -> bool {
+        self.selected_thread().is_some_and(ThreadInfo::is_chat)
+    }
+
+    /// The sleeping bots' and group chats' chats, the last to fall asleep first.
+    pub fn sleeping_chats(&self) -> &[ThreadInfo] {
+        &self.lists.sleeping
+    }
+
+    /// Every bot, awake first as the sidebar lists them, then the sleeping ones.
+    pub fn listed_bots(&self) -> Vec<&BotView> {
+        self.listed_threads()
+            .chain(self.sleeping_chats())
+            .filter_map(|chat| chat.bot_id().and_then(|id| self.bots.bots.get(id)))
+            .collect()
+    }
+
+    /// Every group chat, awake first as the sidebar lists them, then the sleeping ones.
+    pub fn listed_groups(&self) -> Vec<&GroupView> {
+        self.listed_threads()
+            .chain(self.sleeping_chats())
+            .filter_map(|chat| chat.group_id().and_then(|id| self.bots.groups.get(id)))
+            .collect()
+    }
+
+    /// The bots of a server, by name, for picking a group chat's members.
+    pub fn bots_of_server(&self, server_id: &str) -> Vec<&BotView> {
+        let mut bots: Vec<&BotView> =
+            self.bots.bots.values().filter(|view| view.server_id == server_id && !view.deleting).collect();
+        bots.sort_by_key(|bot| bot.bot.name.to_lowercase());
+        bots
+    }
+
+    /// The servers a bot can be made on: the connected ones, the composer's first.
+    pub fn bot_servers(&self) -> Vec<&Server> {
+        let current = self.composer_server(&ComposerScope::Main).map(|server| server.id.clone());
+        let mut servers: Vec<&Server> = self.live_servers().filter(|server| server.connected()).collect();
+        servers.sort_by_key(|server| Some(&server.id) != current.as_ref());
+        servers
+    }
+
+    /// The servers a group chat can be made on: the connected ones with two bots or more.
+    pub fn group_servers(&self) -> Vec<&Server> {
+        self.bot_servers().into_iter().filter(|server| self.bots_of_server(&server.id).len() >= 2).collect()
+    }
+
+    /// The line under a bot's name in its header: what it is for, and its server.
+    pub fn bot_subtitle(&self, bot: &BotView) -> String {
+        let server = self.server(Some(&bot.server_id)).map(|server| server.short_name.as_str());
+        [bot.bot.description.as_str(), server.unwrap_or_default()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    }
+
+    // Making and changing bots
+
+    /// Opens the New Bot page, named as given.
+    pub fn open_new_bot(&mut self, name: String) {
+        self.close_route();
+        self.set_panel_open(false);
+        let server_id = self.bot_servers().first().map(|server| server.id.clone());
+        let shape = BotShape::ALL[pick(BotShape::ALL.len())];
+        let color = BotColor::ALL[pick(BotColor::ALL.len())];
+        self.bots.new_bot = Some(NewBotForm { name, shape, color, server_id, creating: false });
+    }
+
+    /// Makes the bot on its server with the composer's last choices there, and opens it once its
+    /// server has it; its greeting comes from the server. Without `form`, the New Bot page's.
+    pub fn create_bot(&mut self, form: Option<NewBotForm>) {
+        let from_page = form.is_none();
+        let Some(mut form) = form.or_else(|| self.bots.new_bot.clone()) else { return };
+        let name = form.trimmed_name().to_string();
+        if form.creating || name.is_empty() {
+            return;
+        }
+        let first = self.bot_servers().first().map(|server| server.id.clone());
+        let Some(server) = self.server(form.server_id.as_deref().or(first.as_deref())).cloned() else { return };
+        form.creating = true;
+        if from_page {
+            self.bots.new_bot = Some(form.clone());
+        }
+        let model = self.preferences.string(&preferences::new_model(&server.id));
+        let offered = server.models.iter().find(|offer| offer.named(model.as_deref())).or(server.models.first());
+        let agent = offered.map_or(Agent::Claude, |offer| offer.agent);
+        let bot = NewBot {
+            id: Some(uuid::Uuid::new_v4().to_string()),
+            name,
+            face: BotFace { shape: form.shape, color: form.color },
+            agent,
+            agent_account: self.preferences.string(&preferences::new_agent_account(&server.id)),
+            model,
+            effort: self.preferences.string(&preferences::new_effort(&server.id)),
+            access: motile_protocol::wire::Access::Auto,
+            time_zone: time_zone(),
+        };
+        let server_id = server.id.clone();
+        self.request_then(&server.id, Request::CreateBot { bot }, move |store, reply: Reply, cx| {
+            let made = reply.map(|answer| serde_json::from_value::<Bot>(answer["bot"].clone()));
+            match made {
+                Ok(Ok(bot)) => {
+                    if !store.bots.bots.contains_key(&bot.id) {
+                        store.put_bot(motile_core::bots::view(&server_id, &bot, None, false, None));
+                    }
+                    if from_page {
+                        store.bots.new_bot = None;
+                    }
+                    store.select(Selection::Thread(bot.chat_id.clone()), cx);
+                    store.sidebar.revealed_thread_id = Some(bot.chat_id);
+                    store.focus_composer(&ComposerScope::Main);
+                }
+                Ok(Err(error)) => {
+                    store.stop_creating_bot(from_page);
+                    store.fail(error.to_string());
+                }
+                Err(error) => {
+                    store.stop_creating_bot(from_page);
+                    store.fail(error);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn stop_creating_bot(&mut self, from_page: bool) {
+        if let Some(form) = self.bots.new_bot.as_mut().filter(|_| from_page) {
+            form.creating = false;
+        }
+    }
+
+    /// Changes the bot's settings on its server.
+    pub fn update_bot(&mut self, bot_id: &str, change: BotChange) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        self.request(&server_id, Request::UpdateBot { bot_id: bot_id.to_string(), change });
+    }
+
+    /// Puts the bot to sleep: from the sidebar, the open one gives way to the next one listed.
+    pub fn sleep_bot(&mut self, bot_id: &str, from_sidebar: bool, cx: &mut Context<Self>) {
+        let Some(bot) = self.bot(bot_id).filter(|bot| bot.bot.asleep_at.is_none()).cloned() else { return };
+        if from_sidebar && let Some(chat) = self.threads.get(&bot.bot.chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.request(&bot.server_id, Request::SleepBot { bot_id: bot_id.to_string() });
+    }
+
+    pub fn wake_bot(&mut self, bot_id: &str) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        self.request(&server_id, Request::WakeBot { bot_id: bot_id.to_string() });
+    }
+
+    pub fn set_bot_muted(&mut self, bot_id: &str, muted: bool) {
+        self.update_bot(bot_id, BotChange { muted: Some(muted), ..Default::default() });
+    }
+
+    /// Deletes the bot once the user said so, with its chat and its home folder.
+    pub fn delete_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        let Some(bot) = self.bot(bot_id).cloned() else { return };
+        self.bots.deleting = None;
+        self.bots.editing = None;
+        if let Some(chat) = self.threads.get(&bot.bot.chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.request(&bot.server_id, Request::DeleteBot { bot_id: bot_id.to_string() });
+    }
+
+    pub fn open_bot_settings(&mut self, bot_id: &str) {
+        self.bots.editing = Some(bot_id.to_string());
+    }
+
+    /// Sleeps the open bot or group chat, or wakes it: what Archive does for a thread.
+    pub fn toggle_chat_asleep(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(bot) = self.selected_bot().map(|bot| (bot.bot.id.clone(), bot.bot.asleep_at.is_some())) {
+            match bot.1 {
+                true => self.wake_bot(&bot.0),
+                false => self.sleep_bot(&bot.0, true, cx),
+            }
+            return true;
+        }
+        if let Some(group) =
+            self.selected_group().map(|group| (group.group.id.clone(), group.group.asleep_at.is_some()))
+        {
+            match group.1 {
+                true => self.wake_group(&group.0),
+                false => self.sleep_group(&group.0, true, cx),
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Moves a bot's or a group chat's chat among the threads of its list, to `position`.
+    pub(super) fn move_chat(&mut self, chat: &ThreadInfo, position: f64) {
+        let working = chat.section == Section::Working;
+        if let Some(bot_id) = chat.bot_id() {
+            let change = match working {
+                true => BotChange { working_position: Some(position), ..Default::default() },
+                false => BotChange { position: Some(position), ..Default::default() },
+            };
+            return self.update_bot(bot_id, change);
+        }
+        if let Some(group_id) = chat.group_id() {
+            let change = match working {
+                true => GroupChange { working_position: Some(position), ..Default::default() },
+                false => GroupChange { position: Some(position), ..Default::default() },
+            };
+            self.update_group(group_id, change);
+        }
+    }
+
+    // A bot's routines and files
+
+    pub fn enable_routine(&mut self, bot_id: &str, routine_id: &str, enabled: bool) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let (bot_id, routine_id) = (bot_id.to_string(), routine_id.to_string());
+        self.request(&server_id, Request::EnableRoutine { bot_id, routine_id, enabled });
+    }
+
+    pub fn run_routine(&mut self, bot_id: &str, routine_id: &str) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let (bot_id, routine_id) = (bot_id.to_string(), routine_id.to_string());
+        self.request(&server_id, Request::RunRoutine { bot_id, routine_id });
+    }
+
+    pub fn delete_routine(&mut self, bot_id: &str, routine_id: &str) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let (bot_id, routine_id) = (bot_id.to_string(), routine_id.to_string());
+        self.request(&server_id, Request::DeleteRoutine { bot_id, routine_id });
+    }
+
+    /// Makes a routine for the bot. `done` hears whether its server took it.
+    pub fn create_routine(
+        &mut self,
+        bot_id: &str,
+        mut routine: NewRoutine,
+        done: impl FnOnce(&mut Store, bool, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        routine.id = Some(uuid::Uuid::new_v4().to_string());
+        let request = Request::CreateRoutine { bot_id: bot_id.to_string(), routine };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let made = reply.is_ok();
+            if let Err(error) = reply {
+                store.fail(error);
+            }
+            done(store, made, cx);
+            cx.notify();
+        });
+    }
+
+    /// Reads the bot's `AGENTS.md` or `MEMORY.md`.
+    pub fn read_bot_file(
+        &mut self,
+        bot_id: &str,
+        file: BotFile,
+        then: impl FnOnce(&mut Store, Result<String, String>, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        self.request_then(
+            &server_id,
+            Request::ReadBotFile { bot_id: bot_id.to_string(), file },
+            move |store, reply, cx| {
+                let text = reply
+                    .map(|answer| answer["text"].as_str().unwrap_or_default().to_string())
+                    .map_err(|error| error.message);
+                then(store, text, cx);
+                cx.notify();
+            },
+        );
+    }
+
+    /// Writes the bot's `AGENTS.md` or `MEMORY.md`. `done` hears whether it was written.
+    pub fn write_bot_file(
+        &mut self,
+        bot_id: &str,
+        file: BotFile,
+        text: String,
+        done: impl FnOnce(&mut Store, bool, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::WriteBotFile { bot_id: bot_id.to_string(), file, text };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let written = reply.is_ok();
+            if let Err(error) = reply {
+                store.fail(error);
+            }
+            done(store, written, cx);
+            cx.notify();
+        });
+    }
+
+    // Group chats
+
+    /// Opens the New Group Chat form, with `members` picked, on their server or the first one
+    /// that has two bots.
+    pub fn open_new_group(&mut self, members: Vec<String>) {
+        let server_id = members
+            .first()
+            .and_then(|id| self.bot(id))
+            .map(|bot| bot.server_id.clone())
+            .or_else(|| self.group_servers().first().map(|server| server.id.clone()));
+        self.bots.new_group = Some(NewGroupForm { server_id, members, creating: false });
+    }
+
+    /// Makes the group chat of the form's bots and opens it once its server has it.
+    pub fn create_group(&mut self) {
+        let Some(form) = self.bots.new_group.as_mut() else { return };
+        let Some(server_id) = form.server_id.clone() else { return };
+        if form.creating || form.members.len() < 2 {
+            return;
+        }
+        form.creating = true;
+        let group = NewGroup { id: Some(uuid::Uuid::new_v4().to_string()), title: None, members: form.members.clone() };
+        let server = server_id.clone();
+        self.request_then(&server_id, Request::CreateGroup { group }, move |store, reply, cx| {
+            let made =
+                reply.map(|answer| serde_json::from_value::<motile_protocol::wire::GroupChat>(answer["group"].clone()));
+            match made {
+                Ok(Ok(group)) => {
+                    if !store.bots.groups.contains_key(&group.id) {
+                        let bots: HashMap<String, Bot> =
+                            store.bots.bots.values().map(|view| (view.bot.id.clone(), view.bot.clone())).collect();
+                        store.put_group(motile_core::bots::groups::view(&server, &group, &bots, None, false));
+                    }
+                    store.bots.new_group = None;
+                    store.select(Selection::Thread(group.chat_id.clone()), cx);
+                    store.sidebar.revealed_thread_id = Some(group.chat_id);
+                    store.focus_composer(&ComposerScope::Main);
+                }
+                Ok(Err(error)) => {
+                    store.stop_creating_group();
+                    store.fail(error.to_string());
+                }
+                Err(error) => {
+                    store.stop_creating_group();
+                    store.fail(error);
+                }
+            }
+            cx.notify();
+        });
+    }
+
+    fn stop_creating_group(&mut self) {
+        if let Some(form) = self.bots.new_group.as_mut() {
+            form.creating = false;
+        }
+    }
+
+    pub fn update_group(&mut self, group_id: &str, change: GroupChange) {
+        let Some(server_id) = self.group(group_id).map(|group| group.server_id.clone()) else { return };
+        self.request(&server_id, Request::UpdateGroup { group_id: group_id.to_string(), change });
+    }
+
+    pub fn sleep_group(&mut self, group_id: &str, from_sidebar: bool, cx: &mut Context<Self>) {
+        let Some(group) = self.group(group_id).filter(|group| group.group.asleep_at.is_none()).cloned() else {
+            return;
+        };
+        if from_sidebar && let Some(chat) = self.threads.get(&group.group.chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.request(&group.server_id, Request::SleepGroup { group_id: group_id.to_string() });
+    }
+
+    pub fn wake_group(&mut self, group_id: &str) {
+        let Some(server_id) = self.group(group_id).map(|group| group.server_id.clone()) else { return };
+        self.request(&server_id, Request::WakeGroup { group_id: group_id.to_string() });
+    }
+
+    pub fn set_group_muted(&mut self, group_id: &str, muted: bool) {
+        self.update_group(group_id, GroupChange { muted: Some(muted), ..Default::default() });
+    }
+
+    /// Deletes the group chat once the user said so. Its bots stay.
+    pub fn delete_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let Some(group) = self.group(group_id).cloned() else { return };
+        self.bots.deleting_group = None;
+        self.bots.editing_group = None;
+        if let Some(chat) = self.threads.get(&group.group.chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.request(&group.server_id, Request::DeleteGroup { group_id: group_id.to_string() });
+    }
+
+    pub fn open_group_settings(&mut self, group_id: &str) {
+        self.bots.editing_group = Some(group_id.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use motile_protocol::wire::Access;
+
+    fn bot(asleep_at: Option<f64>) -> Bot {
+        Bot {
+            id: "scout".into(),
+            chat_id: "chat".into(),
+            name: "Scout".into(),
+            description: String::new(),
+            face: BotFace { shape: BotShape::Circle, color: BotColor::Blue },
+            time_zone: "UTC".into(),
+            home: "/home/me/.motile/bots/scout".into(),
+            agent: Agent::Claude,
+            agent_account: String::new(),
+            model: None,
+            effort: None,
+            access: Access::Auto,
+            created_at: 1.,
+            updated_at: 2.,
+            asleep_at,
+            muted: false,
+            position: 3.,
+            working_position: 3.,
+            running: false,
+            needs_approval: false,
+            asking: None,
+            turn_ended_at: None,
+            interruption: None,
+            dialogs: Vec::new(),
+            latest: None,
+            rev: 0,
+            routines: Vec::new(),
+            running_routine: None,
+            pages: Vec::new(),
+            own_screen: false,
+            holds_screen: false,
+        }
+    }
+
+    #[test]
+    fn a_bots_chat_is_its_chat_named_as_it_and_asleep_while_it_sleeps() {
+        let awake = bot_chat(&motile_core::bots::view("studio", &bot(None), None, false, None));
+        assert_eq!((awake.id.as_str(), awake.title.as_str(), awake.bot_id()), ("chat", "Scout", Some("scout")));
+        assert_eq!((awake.section, awake.asleep, awake.listed_at()), (Section::Active, None, 3.));
+        assert!(awake.is_chat());
+
+        let asleep = bot_chat(&motile_core::bots::view("studio", &bot(Some(9.)), None, false, None));
+        assert_eq!((asleep.asleep, asleep.listed_at()), (Some(9.), 9.));
+    }
+}

@@ -22,6 +22,7 @@ impl Hub {
         parent_id: &str,
         new_thread: &NewThread,
     ) -> anyhow::Result<SideChatStart> {
+        self.refuse_bot_chat(parent_id)?;
         let parent = self.thread(parent_id).await.context("That thread is no longer on your server.")?;
         if parent.side_chat_of().is_some() {
             bail!("A side chat can't start a side chat of its own.");

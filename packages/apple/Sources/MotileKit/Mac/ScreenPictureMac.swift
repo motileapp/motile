@@ -6,7 +6,7 @@ import SwiftUI
 /// The server's screen, drawn by the stream's layer, which takes the pointer and, once clicked,
 /// every key, as Screen Sharing does.
 struct ScreenPicture: NSViewRepresentable {
-    let serverID: String
+    let screenID: String
     let screenSize: CGSize?
     let control: ScreenControl
     let input: (JSON) -> Void
@@ -18,11 +18,11 @@ struct ScreenPicture: NSViewRepresentable {
     func updateNSView(_ view: ScreenPictureView, context: Context) {
         view.input = input
         view.screenSize = screenSize
-        view.serverID = serverID
+        view.screenID = screenID
     }
 
     static func dismantleNSView(_ view: ScreenPictureView, coordinator: ()) {
-        view.serverID = nil
+        view.screenID = nil
     }
 }
 
@@ -31,9 +31,9 @@ final class ScreenPictureView: NSView {
     var input: (JSON) -> Void = { _ in }
     /// The size of the server's screen, which the picture is fitted to.
     var screenSize: CGSize?
-    var serverID: String? {
+    var screenID: String? {
         didSet {
-            guard serverID != oldValue else { return }
+            guard screenID != oldValue else { return }
             if let oldValue { ScreenStreams.shared.stream(oldValue).detach(display) }
             attach()
         }
@@ -70,8 +70,8 @@ final class ScreenPictureView: NSView {
     }
 
     private func attach() {
-        guard let serverID else { return }
-        let stream = ScreenStreams.shared.stream(serverID)
+        guard let screenID else { return }
+        let stream = ScreenStreams.shared.stream(screenID)
         if window != nil { stream.attach(display) } else { stream.detach(display) }
     }
 
@@ -231,12 +231,12 @@ enum ScreenWindows {
     private static var windows: [String: NSPanel] = [:]
     private static let start = CGSize(width: 640, height: 400)
 
-    static func open(_ serverID: String, store: AppStore) {
-        if let window = windows[serverID] { return window.orderFront(nil) }
+    static func open(_ screenID: String, store: AppStore) {
+        if let window = windows[screenID] { return window.orderFront(nil) }
         let window = ScreenWindow(
             contentRect: CGRect(origin: .zero, size: start), styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
             backing: .buffered, defer: false)
-        window.title = store.server(serverID)?.shortName ?? "Screen"
+        window.title = store.server(ScreenID.server(screenID))?.shortName ?? "Screen"
         window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         window.hidesOnDeactivate = false
@@ -244,37 +244,37 @@ enum ScreenWindows {
         window.isReleasedWhenClosed = false
         window.backgroundColor = Theme.background
         window.contentMinSize = ScreenFloatGeometry.minimum
-        window.contentView = NSHostingView(rootView: ScreenWindowContent(serverID: serverID, window: window).environment(store))
+        window.contentView = NSHostingView(rootView: ScreenWindowContent(screenID: screenID, window: window).environment(store))
         window.center()
-        window.serverID = serverID
-        windows[serverID] = window
+        window.screenID = screenID
+        windows[screenID] = window
         window.orderFront(nil)
     }
 
-    fileprivate static func closed(_ serverID: String) {
-        windows[serverID] = nil
+    fileprivate static func closed(_ screenID: String) {
+        windows[screenID] = nil
     }
 }
 
 private final class ScreenWindow: NSPanel {
-    var serverID = ""
+    var screenID = ""
 
     override func close() {
         super.close()
-        ScreenWindows.closed(serverID)
+        ScreenWindows.closed(screenID)
     }
 }
 
 /// A popped out screen, whose window keeps the screen's shape.
 private struct ScreenWindowContent: View {
     @Environment(AppStore.self) private var store
-    let serverID: String
+    let screenID: String
     let window: NSWindow
     @State private var control = ScreenControl()
 
     var body: some View {
-        let size = store.screen.shown[serverID]?.size
-        ScreenBody(serverID: serverID, place: .window, control: control)
+        let size = store.screen.shown[screenID]?.size
+        ScreenBody(screenID: screenID, place: .window, control: control)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.themeBackground)
             .onChange(of: size, initial: true) {

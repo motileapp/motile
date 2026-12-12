@@ -198,6 +198,10 @@ impl Cache {
         );
     }
 
+    pub fn forget(&self, key: &str) {
+        let _ = self.connection().execute("DELETE FROM kv WHERE key = ?1", [key]);
+    }
+
     /// Forgets everything, as signing out does.
     pub fn clear(&self) {
         let _ = self.connection().execute_batch(
@@ -872,6 +876,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: parent.map(String::from),
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         };
@@ -918,6 +923,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         };
@@ -970,6 +976,7 @@ mod tests {
                 media: Vec::new(),
                 files: Vec::new(),
                 parent: None,
+                actor: Default::default(),
                 ui: Default::default(),
                 kind,
             }
@@ -997,6 +1004,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind: ItemKind::Assistant { text: "Done".into() },
         };

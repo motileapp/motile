@@ -292,6 +292,7 @@ pub fn chips(text: &str, skills: &[Skill], named: &Named, side_chats: bool) -> V
             thread: None,
             file: None,
             quote: None,
+            member: None,
             model: None,
             server: None,
         },

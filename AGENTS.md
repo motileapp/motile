@@ -173,6 +173,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
   server's screen: its pinned release, the screen it uses on Linux, the macOS permissions it needs.
+  `computer_use/bots.rs` is the bots': a screen of each one's own on Linux, the Mac's lent to one at
+  a time, through the server's `/bot/cua-driver`.
 - `terminal.rs`, `terminal/`: the threads' terminals: the user's login shell behind a pseudo-terminal,
   run by `alacritty_terminal` on the server, so a client is sent only the rows that changed.
 - `screen.rs`, `screen/`: the server's screen for the clients. On a Mac, ScreenCaptureKit and
@@ -489,12 +491,27 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "hit the limit" | Is stopped by the usage limit, which resets `FAKE_AGENT_RESET` seconds later |
 | "lose the sign-in" | Fails as its sign-in expired, and so does every turn after until the agent signs in again; `login --device-auth` signs Codex in as `codex login --device-auth` does |
 | "agents hit the limit" | Is stopped by the usage limit while two agents it started work, which it stops after the turn (Claude Code) |
-| "crash before taking this" | Exits before it takes the prompt (Claude Code) |
+| "crash before taking this" | Exits before it takes the prompt (Claude Code); in a group chat, "Scout, crash before taking this" only Scout's does |
 | "show the ui <name>" | Shows the program `fixtures/openui/<name>.oui`, streamed |
 | "show the dashboard" | Shows a program that reads `git_log` and `usage` with `Query` |
 | "ask with a form" | Shows a form that sends its values with `@ToAssistant`; told them, says what they are |
 | "show a broken ui" | Shows a program with an unknown component and a missing prop; told its errors, replies with a patch that fixes them (Claude Code) |
 | "$ship-it", "$review" | Says it followed the skill: the project's in `.claude/skills` (`.agents/skills` for Codex), or one it makes up |
+| A bot's hidden first turn | Greets the user as the bot and asks what it should do |
+| "remember …" (a bot) | Adds the line to the bot's `MEMORY.md` |
+| "you are for …" (a bot) | Sets the bot's description with `update_bot` and rewrites its `AGENTS.md` |
+| "fill your context" (a bot) | Answers with its context nearly full, which has the server save its memory and start a new session |
+| "… every morning at 9" (a bot) | Makes the routine "Check the deploys", daily at 9:00, with `create_routine` |
+| "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
+| "make a page", "make a diagram page", "make a heatmap page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`) |
+| "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
+| "delete the page" (a bot) | Deletes the page changed longest ago with `delete_page` |
+| "use the screen" (a bot) | Clicks through the computer use driver and says what the screen said; "for a while" keeps it on three seconds longer |
+| A routine's run (a bot) | Calls `nothing_new` when the routine's prompt says "nothing", fails when it says "fail", updates the "CI health" page when it says "page", runs greet.py when it says "greet.py" (asking first under supervised access), and otherwise reports that the deploys went out fine |
+| Anything else (a bot) | Answers with a short reply; "which color" asks as above |
+| A member's turn in a group chat (a bot) | Answers in one line that names it, "Scout here: …"; "at length", in a few lines |
+| "hand over" (a group chat's member, from the user) | @mentions the first other member, who answers after it |
+| "only <another member>" (a group chat's member) | Calls `nothing_new`, which the chat leaves out |
 
 As `claude auth login` and `agy acp --login` it takes any code without "wrong" in it.
 

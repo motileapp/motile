@@ -1259,7 +1259,7 @@ struct ThreadInfo: Equatable, Identifiable {
     /// or else its position. Active threads keep their place when something happens in them.
     var listedAt: Double {
         switch section {
-        case .archived: archivedAt ?? 0
+        case .archived, .sleeping: archivedAt ?? 0
         case .snoozed: -(snoozedUntil ?? 0)
         case .active: position
         case .working: workingPosition
@@ -1339,6 +1339,8 @@ enum ThreadSection: String {
     case working
     case snoozed
     case archived
+    /// The bots that sleep. No thread is ever in it.
+    case sleeping
 
     var title: String {
         switch self {
@@ -1346,6 +1348,7 @@ enum ThreadSection: String {
         case .working: "Working"
         case .snoozed: "Snoozed"
         case .archived: "Archived"
+        case .sleeping: "Sleeping"
         }
     }
 
@@ -1356,6 +1359,7 @@ enum ThreadSection: String {
         case .working: .circleDashed
         case .snoozed: .alarmClock
         case .archived: .archive
+        case .sleeping: .moon
         }
     }
 }

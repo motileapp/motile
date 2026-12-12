@@ -14,8 +14,8 @@ use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
     Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
-    QUESTION_TOOL, Queued, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall, ToolStatus,
-    TurnChanges, is_pull_request_news,
+    QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall,
+    ToolStatus, TurnChanges, is_pull_request_news,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -28,6 +28,8 @@ use super::computer_use;
 use super::highlight::{self, Incremental, Spans};
 use super::markdown::{self, Block, ParaKind, Prose};
 use super::openui::UiRow;
+use crate::bots::groups::MemberView;
+use crate::bots::pages;
 
 /// Tool output beyond this is cut; nobody reads more of it in a chat.
 const MAX_OUTPUT_CHARS: usize = 20_000;
@@ -88,7 +90,7 @@ impl MessageAvatar {
             Actor::Agent { agent: Agent::Claude, .. } => Self::Claude,
             Actor::Agent { agent: Agent::Codex, .. } => Self::Codex,
             Actor::Agent { agent: Agent::Antigravity, .. } => Self::Antigravity,
-            Actor::Server { .. } | Actor::User { .. } | Actor::Unknown => Self::None,
+            Actor::Server { .. } | Actor::User { .. } | Actor::Bot { .. } | Actor::Unknown => Self::None,
         }
     }
 
@@ -256,9 +258,48 @@ pub enum RowKind {
         from: HandoffLabel,
         to: HandoffLabel,
     },
-    /// The agent summarized its conversation so far: "Context compacted · 21k → 2.9k tokens".
+    /// A line across the transcript that says what happened: "Context compacted · 21k → 2.9k
+    /// tokens", "Memory saved · new session", or a bot's routine made, "Created routine · Check the deploys".
     Compaction {
         label: String,
+    },
+    /// A bot's routine ran from here. A quiet run, one that found nothing new, folds what the bot
+    /// did under the row, which opens it.
+    Routine {
+        name: String,
+        /// When it started.
+        at: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        outcome: Option<RunOutcome>,
+        /// "1m 40s", "no change", "failed" or "skipped"; empty while it runs.
+        detail: String,
+        folds: bool,
+        open: bool,
+    },
+    /// A page a bot saved: its title, its description or when it was updated, and Open, which
+    /// opens the page by its `slug`. `bot_id` is the member of a group chat that saved it, whose
+    /// page it is; in a bot's own chat it is the chat's bot.
+    Page {
+        slug: String,
+        title: String,
+        text: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        bot_id: Option<String>,
+    },
+    /// A chat's messages go on from here after a while or on another day: "Today 9:41",
+    /// "Yesterday 18:02", "Monday 9:41", "Nov 7, 9:41".
+    Time {
+        at: f64,
+        /// "Today 9:41", on the device's clock as `SetClock` says.
+        label: String,
+    },
+    /// A member of a group chat answers from here: its face and name above what it says.
+    Member {
+        bot_id: String,
+        name: String,
+        drawing: crate::bots::FaceDrawing,
+        /// The colour token its face is drawn in, as `bot-blue`.
+        color: &'static str,
     },
     /// A message the server sent the agent by itself, as a line across the transcript that opens
     /// onto what the agent read: "Server restarted". `opens_screen` when it is of the server's screen.
@@ -844,13 +885,21 @@ pub struct Transcript {
     gaps: Vec<Range<u64>>,
 }
 
-/// The agents a thread's agent started, as they are now.
+/// The agents a thread's agent started, as they are now, and whether it is a chat.
 #[derive(Default)]
 struct Started {
     /// By the thread each works in.
     views: HashMap<String, AgentView>,
     /// How those threads are doing, by their ids.
     threads: HashMap<String, ThreadState>,
+    /// A bot's chat, with no members, or a group chat's, with its members.
+    chat: Option<Vec<MemberView>>,
+}
+
+impl Started {
+    fn members(&self) -> &[MemberView] {
+        self.chat.as_deref().unwrap_or_default()
+    }
 }
 
 /// Code that came without highlighting: a code row, or the code paragraph `para` of a prose row.
@@ -1167,9 +1216,30 @@ impl Transcript {
         self.agents = Started {
             views: views.filter_map(|view| Some((view.thread_id.clone()?, view))).collect(),
             threads: threads.clone(),
+            chat: self.agents.chat.take(),
         };
         for (item, rendered) in self.items.iter().zip(&mut self.rendered) {
             if matches!(item.kind, ItemKind::Notice { .. }) || starts_agent(item) {
+                *rendered = render(item, &self.cwd, &self.agents, None);
+            }
+        }
+        self.show()
+    }
+
+    /// Writes its times again, as the clock they are written on changed.
+    pub fn retime(&mut self) -> Option<Splice> {
+        self.show()
+    }
+
+    /// Makes the transcript a chat's, whose replies are bubbles: a bot's with no `members`, a group
+    /// chat's with its members, whose @mentions are chips. None is a thread's.
+    pub fn set_chat(&mut self, chat: Option<Vec<MemberView>>) -> Option<Splice> {
+        if chat == self.agents.chat {
+            return None;
+        }
+        self.agents.chat = chat;
+        for (item, rendered) in self.items.iter().zip(&mut self.rendered) {
+            if matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. }) {
                 *rendered = render(item, &self.cwd, &self.agents, None);
             }
         }
@@ -1197,7 +1267,8 @@ impl Transcript {
     /// Works out the rows to show and returns how they differ from the ones shown before.
     fn show(&mut self) -> Option<Splice> {
         self.link_programs();
-        let mut shown = present(&self.items, &self.rendered, &self.opened, self.settled);
+        let chat = self.agents.chat.is_some();
+        let mut shown = present(&self.items, &self.rendered, &self.opened, self.settled, chat);
         if self.changes_hidden {
             shown.retain(|row| !matches!(row.kind, RowKind::Changes { .. }));
         }
@@ -1211,6 +1282,9 @@ impl Transcript {
         }
         name_servers(&mut shown, &self.places);
         name_mentions(&mut shown, &self.places);
+        if let Some(members) = &self.agents.chat {
+            as_chat(&mut shown, &self.items, members);
+        }
         if self.frozen {
             shown.iter_mut().for_each(stop_clock);
         }
@@ -1435,6 +1509,7 @@ fn present<'a>(
     rendered: &'a [Vec<Row>],
     opened: &HashSet<String>,
     settled: bool,
+    chat: bool,
 ) -> Vec<Cow<'a, Row>> {
     let mut shown = Vec::new();
     let mut start = 0;
@@ -1447,8 +1522,14 @@ fn present<'a>(
             continue;
         }
         let next_turn = (start + 1..items.len()).find(|&index| {
-            matches!(items[index].kind, ItemKind::User { .. } | ItemKind::Notice { .. } | ItemKind::Handoff { .. })
-                || is_turn_end(&items[index - 1])
+            matches!(
+                items[index].kind,
+                ItemKind::User { .. }
+                    | ItemKind::Notice { .. }
+                    | ItemKind::Handoff { .. }
+                    | ItemKind::RoutineRun { .. }
+                    | ItemKind::MemberTurn { .. }
+            ) || is_turn_end(&items[index - 1])
         });
         let end = next_turn.unwrap_or(items.len());
         let went_on = !items[start..end].iter().any(is_turn_end);
@@ -1459,6 +1540,7 @@ fn present<'a>(
             ended_after: items[end..]
                 .first()
                 .filter(|next| went_on && !is_handoff(next) && items[end..].iter().any(is_turn_end)),
+            chat,
         };
         present_turn(&items[start..end], &rendered[start..end], part, opened, &mut shown);
         start = end;
@@ -1496,6 +1578,8 @@ struct Part<'a> {
     last: bool,
     /// The message the agent took after this part, once the turn that went on with it has ended.
     ended_after: Option<&'a Item>,
+    /// A chat's turn folds what it did under its answer.
+    chat: bool,
 }
 
 /// A turn is the user's message and what the agent did until it ended, or what an agent that
@@ -1507,7 +1591,23 @@ fn present_turn<'a>(
     opened: &HashSet<String>,
     shown: &mut Vec<Cow<'a, Row>>,
 ) {
-    let work_start = usize::from(matches!(items[0].kind, ItemKind::User { .. } | ItemKind::Notice { .. }));
+    let routine = rendered[0].first().filter(|row| matches!(row.kind, RowKind::Routine { .. }));
+    if let Some(routine) = routine
+        && present_routine(routine, &rendered[1..], opened, shown)
+    {
+        return;
+    }
+    // A member of a group chat that had nothing to add leaves nothing of its turn.
+    if matches!(items[0].kind, ItemKind::MemberTurn { quiet: true, .. }) {
+        return;
+    }
+    let starts = |item: &Item| {
+        matches!(
+            item.kind,
+            ItemKind::User { .. } | ItemKind::Notice { .. } | ItemKind::RoutineRun { .. } | ItemKind::MemberTurn { .. }
+        )
+    };
+    let work_start = usize::from(starts(&items[0]));
     for rows in &rendered[..work_start] {
         present_message(rows, opened, shown);
     }
@@ -1522,6 +1622,8 @@ fn present_turn<'a>(
     // Once the turn has ended well, what led up to its last message folds away. So does all of
     // what the agent did before the user said more.
     let fold = match (ended, answer, part.ended_after) {
+        // A chat folds only what its bot really did, not a reply that took a moment.
+        _ if part.chat && !items[work_start..].iter().any(is_work) => None,
         (Some((summary, at)), Some(answer), _) if !failed && answer > work_start => {
             let duration_ms = if part.took_message { since_start(at) } else { summary.duration_ms };
             Some((duration_ms, summary.stopped, answer))
@@ -1539,15 +1641,19 @@ fn present_turn<'a>(
     });
 
     let mut index = work_start;
+    let mut folded_at = None;
     if let Some((duration_ms, stopped, shown_from)) = fold {
         let id = format!("{}/fold", items[work_start].id);
         let open = opened.contains(&id);
+        folded_at = Some((shown.len(), open, shown_from));
         let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
         shown.push(Cow::Owned(Row { id, item: items[work_start].id.clone(), nested: false, kind, after: None }));
         // What the user answered and what the agent sent them stay in view, and so do the agents
         // it started, which the user goes on to.
         if !open {
-            let kept = (work_start..shown_from).filter(|&at| asks_user(&items[at]) || sends_to_user(&items[at]));
+            let kept = (work_start..shown_from).filter(|&at| {
+                asks_user(&items[at]) || sends_to_user(&items[at]) || shows_page(&items[at]) || is_bot_event(&items[at])
+            });
             shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
             let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
             present_agents(&started, rendered, opened, shown);
@@ -1563,21 +1669,33 @@ fn present_turn<'a>(
             continue;
         }
         if !is_work(&items[index]) {
-            if let Some((at, end)) = changes_at
+            if let Some((at, end)) = changes_at.filter(|_| !part.chat)
                 && at == index
             {
                 shown.extend(changes_row(&items[end], opened).map(Cow::Owned));
             }
+            let answer_from = shown.len();
             shown.extend(rendered[index].iter().map(|row| match &row.kind {
                 RowKind::TurnEnd { .. } if fold.is_some() => Cow::Owned(folded(row)),
                 _ => Cow::Borrowed(row),
             }));
+            if let Some((at, open, _)) =
+                folded_at.filter(|&(.., from)| part.chat && index == from && answer == Some(from))
+            {
+                let fold_rows = if open { answer_from - at } else { 1 };
+                shown[at..].rotate_left(fold_rows);
+            }
             index += 1;
             continue;
         }
         let run_end = (index..items.len()).find(|&next| !is_work(&items[next])).unwrap_or(items.len());
         let run = &rendered[index..run_end];
+        let in_open_fold = folded_at.is_some_and(|(_, open, from)| open && index < from);
         index = run_end;
+        // A chat shows what its bot did only in its turn's open fold.
+        if part.chat && !in_open_fold {
+            continue;
+        }
         if run.len() < 2 {
             shown.extend(run.iter().flatten().map(Cow::Borrowed));
             continue;
@@ -1598,6 +1716,27 @@ fn present_turn<'a>(
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
         }
     }
+}
+
+/// Shows the routine's row. A quiet run shows the rest of its rows only while the row is open, and
+/// says so: the turn has been presented.
+fn present_routine<'a>(
+    routine: &'a Row,
+    rest: &'a [Vec<Row>],
+    opened: &HashSet<String>,
+    shown: &mut Vec<Cow<'a, Row>>,
+) -> bool {
+    let RowKind::Routine { folds: true, .. } = routine.kind else { return false };
+    let open = opened.contains(&routine.id);
+    let mut row = routine.clone();
+    if let RowKind::Routine { open: shows, .. } = &mut row.kind {
+        *shows = open;
+    }
+    shown.push(Cow::Owned(row));
+    if open {
+        shown.extend(rest.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
+    }
+    true
 }
 
 /// The row that says what the turn changed, for the item that ends a turn which changed something.
@@ -1693,6 +1832,36 @@ fn sends_to_user(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if call.sent_to_user().is_some())
 }
 
+fn shows_page(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Tool { call } if pages::saved(call).is_some())
+}
+
+fn is_bot_event(item: &Item) -> bool {
+    matches!(&item.kind, ItemKind::Tool { call } if bot_event(call).is_some())
+}
+
+/// What a bot's call that changed its routines or pages did, said as a line across its chat.
+fn bot_event(call: &ToolCall) -> Option<String> {
+    if call.status != ToolStatus::Succeeded {
+        return None;
+    }
+    let tool = call.name.strip_prefix("mcp__motile__")?;
+    let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
+    let output: Value = call.output.as_deref().and_then(|output| serde_json::from_str(output).ok()).unwrap_or_default();
+    let name = output["name"].as_str().or(input["name"].as_str()).map(str::trim).filter(|name| !name.is_empty());
+    let (done, what) = match tool {
+        "create_routine" => ("Created routine", name),
+        "update_routine" if input["enabled"] == Value::Bool(false) => ("Switched off routine", name),
+        "update_routine" if input["enabled"] == Value::Bool(true) => ("Switched on routine", name),
+        "update_routine" => ("Changed routine", name),
+        "delete_routine" => ("Deleted a routine", None),
+        "delete_page" => ("Deleted page", input["slug"].as_str()),
+        "update_bot" => ("Updated description", None),
+        _ => return None,
+    };
+    Some(what.map_or(done.to_string(), |what| format!("{done} · {what}")))
+}
+
 fn starts_agent(item: &Item) -> bool {
     matches!(&item.kind, ItemKind::Tool { call } if agents::starts_agent(call))
 }
@@ -1776,6 +1945,8 @@ fn is_work(item: &Item) -> bool {
             ![PLAN_TOOL, QUESTION_TOOL].contains(&call.name.as_str())
                 && !agents::starts_agent(call)
                 && call.sent_to_user().is_none()
+                && pages::saved(call).is_none()
+                && bot_event(call).is_none()
         }
         ItemKind::Thinking { .. } => true,
         _ => false,
@@ -1911,6 +2082,21 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
     {
         return render_markdown(item, &message, streaming);
     }
+    if let ItemKind::Tool { call } = &item.kind
+        && let Some(page) = pages::saved(call)
+    {
+        let text = pages::card_text(&page, motile_protocol::now(), &chrono::Local, super::clock::hour12());
+        let bot_id = match &item.actor {
+            Actor::Bot { bot_id, .. } => Some(bot_id.clone()),
+            _ => None,
+        };
+        return vec![row(0, RowKind::Page { slug: page.slug, title: page.title, text, bot_id })];
+    }
+    if let ItemKind::Tool { call } = &item.kind
+        && let Some(label) = bot_event(call)
+    {
+        return vec![row(0, RowKind::Compaction { label })];
+    }
     match &item.kind {
         ItemKind::User { text, by: Actor::Server { reason }, .. } => {
             let (label, icon, tone) = server_note(text, *reason);
@@ -1928,7 +2114,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let attachments = attached(attachments, &item.media);
             let text = with_side_chats(text, side_chats);
             let links = markdown::links_in(&text);
-            let skills = skill_chips(&text, skills);
+            let skills = with_mentions(skill_chips(&text, skills), &text, started.members());
             let collapsible = collapses(&text, &skills);
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
@@ -1936,7 +2122,15 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
             vec![row(0, kind)]
         }
-        ItemKind::Assistant { text } => render_markdown(item, text, streaming),
+        ItemKind::Assistant { text } => {
+            let mut rows = render_markdown(item, text, streaming);
+            for row in rows.iter_mut().filter(|_| !started.members().is_empty()) {
+                if let RowKind::Prose { prose } = &mut row.kind {
+                    markdown::mark_mentions(prose, started.members());
+                }
+            }
+            rows
+        }
         ItemKind::Thinking { text } => vec![row(0, RowKind::Thinking { text: text.clone() })],
         // A plan is read like a reply, not opened like a tool call.
         ItemKind::Tool { call } if call.name == PLAN_TOOL => {
@@ -1976,6 +2170,30 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         ItemKind::Compaction { before, after } => {
             vec![row(0, RowKind::Compaction { label: compaction_label(*before, *after) })]
         }
+        ItemKind::MemorySaved => vec![row(0, RowKind::Compaction { label: MEMORY_SAVED.to_string() })],
+        ItemKind::RoutineRun { name, outcome, ended_at, .. } => {
+            let took = ended_at.map_or(0.0, |ended_at| ended_at - item.created_at);
+            let detail = outcome.map(|outcome| crate::bots::routines::outcome_text(outcome, took)).unwrap_or_default();
+            let folds = *outcome == Some(RunOutcome::NothingNew);
+            let kind = RowKind::Routine {
+                name: name.clone(),
+                at: item.created_at,
+                outcome: *outcome,
+                detail,
+                folds,
+                open: false,
+            };
+            vec![row(0, kind)]
+        }
+        ItemKind::MemberTurn { bot_id, name, face, .. } => vec![row(
+            0,
+            RowKind::Member {
+                bot_id: bot_id.clone(),
+                name: name.clone(),
+                drawing: crate::bots::drawing(face.shape),
+                color: face.color.token(),
+            },
+        )],
         ItemKind::Notice { notice, .. } => {
             let now = started.views.get(&notice.thread_id).filter(|now| agents::worked_since(now, item.created_at));
             let agent = match now {
@@ -2049,6 +2267,9 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
     }));
 }
 
+/// Where a bot saved its memory as its context filled and went on in a new session.
+const MEMORY_SAVED: &str = "Memory saved · new session";
+
 fn compaction_label(before: Option<u64>, after: Option<u64>) -> String {
     let count = crate::gateway::count;
     match (before, after) {
@@ -2113,12 +2334,82 @@ pub struct SkillChip {
     /// The reply a quote's or an answer's chip brings into sight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quote: Option<ChipQuote>,
+    /// The member of the group chat an @mention's chip names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<ChipMember>,
     /// The model a model's chip names, whose card it opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<ChipModel>,
     /// The server a server's chip names, whose card it opens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<ChipServer>,
+}
+
+/// The member of a group chat an @mention names: its face and name.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ChipMember {
+    pub bot_id: String,
+    pub name: String,
+    pub drawing: Box<crate::bots::FaceDrawing>,
+    /// The colour token its face is drawn in, as `bot-blue`.
+    pub color: String,
+}
+
+/// The @mentions of `text` that name a member of `members`, the longest name that fits, as chips
+/// over the `@` and the name.
+pub fn mention_chips(text: &str, members: &[MemberView]) -> Vec<SkillChip> {
+    let lower = text.to_lowercase();
+    // Lowering changes the length of a few letters; then no place in it is one in the text.
+    if lower.len() != text.len() {
+        return Vec::new();
+    }
+    let ends_word = |rest: &str| !rest.starts_with(|c: char| c.is_alphanumeric() || c == '_');
+    let mut chips = Vec::new();
+    for (at, _) in lower.match_indices('@') {
+        let starts_word = text[..at].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let rest = &lower[at + 1..];
+        let named = members
+            .iter()
+            .filter(|member| {
+                let name = member.name.to_lowercase();
+                !name.is_empty() && rest.starts_with(&name) && ends_word(&rest[name.len()..])
+            })
+            .max_by_key(|member| member.name.len());
+        let Some(member) = named.filter(|_| starts_word) else { continue };
+        let range = at..at + 1 + member.name.len();
+        chips.push(SkillChip {
+            start: markdown::utf16_len(&text[..range.start]),
+            len: markdown::utf16_len(&text[range]),
+            name: member.bot_id.clone(),
+            label: member.name.clone(),
+            command: false,
+            thread: None,
+            file: None,
+            quote: None,
+            member: Some(ChipMember {
+                bot_id: member.bot_id.clone(),
+                name: member.name.clone(),
+                drawing: Box::new(member.drawing.clone()),
+                color: member.color.to_string(),
+            }),
+            model: None,
+            server: None,
+        });
+    }
+    chips
+}
+
+/// The chips with the @mentions of `members` in `text` among them, but those inside another chip.
+pub fn with_mentions(mut chips: Vec<SkillChip>, text: &str, members: &[MemberView]) -> Vec<SkillChip> {
+    let inside = |at: u32| chips.iter().any(|chip| (chip.start..chip.start + chip.len).contains(&at));
+    let mentions: Vec<SkillChip> =
+        mention_chips(text, members).into_iter().filter(|chip| !inside(chip.start)).collect();
+    if mentions.is_empty() {
+        return chips;
+    }
+    chips.extend(mentions);
+    chips.sort_by_key(|chip| chip.start);
+    chips
 }
 
 /// The server a chip names: its id, the icon it shows, and the mention as the text writes it.
@@ -2190,6 +2481,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         thread: None,
         file: None,
         quote: None,
+        member: None,
         model: None,
         server: None,
     });
@@ -2207,6 +2499,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
         }),
         file: None,
         quote: None,
+        member: None,
         model: None,
         server: None,
     });
@@ -2225,6 +2518,7 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
             item_id: pointer.item_id.clone(),
             written: text[pointer.range.clone()].to_string(),
         }),
+        member: None,
         model: None,
         server: None,
     });
@@ -2236,6 +2530,137 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let mut chips: Vec<SkillChip> = skills.chain(threads).chain(quoted).chain(models).chain(servers).collect();
     chips.sort_by_key(|chip| chip.start);
     chips
+}
+
+/// A reply of a chat drawn as a bubble: in a group chat, the member's name tops the first of a run
+/// of the same member's bubbles and its face sits beside the last.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Bubble {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<ChipMember>,
+    pub first: bool,
+    pub last: bool,
+}
+
+/// Makes the rows a chat's: its replies bubbles, in runs of the same speaker that another speaker's
+/// bubble or a message of the user's ends, with no line under each turn, and the time above a
+/// message after a pause or on another day. A member's line stays only where its turn has no bubble.
+fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]) {
+    let by_id: HashMap<&str, &Item> = items.iter().map(|item| (item.id.as_str(), item)).collect();
+    shown.retain(|row| !matches!(row.kind, RowKind::TurnEnd { is_error: false, .. }));
+    let speaker = |row: &Row| -> Option<Option<String>> {
+        let item = by_id.get(row.item.as_str())?;
+        let reply =
+            !row.nested && matches!(row.kind, RowKind::Prose { .. }) && matches!(item.kind, ItemKind::Assistant { .. });
+        reply.then(|| match &item.actor {
+            Actor::Bot { bot_id, .. } => Some(bot_id.clone()),
+            _ => None,
+        })
+    };
+    let speakers: Vec<Option<Option<String>>> = shown.iter().map(|row| speaker(row)).collect();
+    let bubbles: Vec<usize> = (0..shown.len()).filter(|&index| speakers[index].is_some()).collect();
+    let messages_before: Vec<usize> = shown
+        .iter()
+        .scan(0, |count, row| {
+            *count += usize::from(matches!(row.kind, RowKind::User { .. } | RowKind::Queued { .. }));
+            Some(*count)
+        })
+        .collect();
+    for (at, &index) in bubbles.iter().enumerate() {
+        let same =
+            |other: usize| speakers[other] == speakers[index] && messages_before[other] == messages_before[index];
+        let first = at == 0 || !same(bubbles[at - 1]);
+        let last = at + 1 == bubbles.len() || !same(bubbles[at + 1]);
+        let member = speakers[index]
+            .as_ref()
+            .and_then(|bot_id| members.iter().find(|member| Some(&member.bot_id) == bot_id.as_ref()));
+        let member = member.map(|member| ChipMember {
+            bot_id: member.bot_id.clone(),
+            name: member.name.clone(),
+            drawing: Box::new(member.drawing.clone()),
+            color: member.color.to_string(),
+        });
+        if let RowKind::Prose { prose } = &mut shown[index].to_mut().kind {
+            prose.bubble = Some(Bubble { member, first, last });
+        }
+    }
+    let turns = member_turns(items);
+    let answered: HashSet<&str> =
+        bubbles.iter().filter_map(|&index| turns.get(shown[index].item.as_str()).copied()).collect();
+    shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
+    supersede_pages(shown);
+    put_times(shown, &by_id);
+}
+
+/// A page's card shows only where it was last saved; before that it is a line that says so.
+fn supersede_pages(shown: &mut [Cow<'_, Row>]) {
+    let mut latest = HashSet::new();
+    for row in shown.iter_mut().rev() {
+        let RowKind::Page { slug, title, .. } = &row.kind else { continue };
+        if latest.insert(slug.clone()) {
+            continue;
+        }
+        let label = format!("Updated page · {title}");
+        row.to_mut().kind = RowKind::Compaction { label };
+    }
+}
+
+/// The member's turn each item is of, by the id of the `MemberTurn` item that starts it.
+fn member_turns(items: &[Item]) -> HashMap<&str, &str> {
+    let mut turn = None;
+    let mut turns = HashMap::new();
+    for item in items {
+        match item.kind {
+            ItemKind::MemberTurn { .. } => turn = Some(item.id.as_str()),
+            ItemKind::User { .. } => turn = None,
+            _ => {}
+        }
+        if let Some(turn) = turn {
+            turns.insert(item.id.as_str(), turn);
+        }
+    }
+    turns
+}
+
+/// The time above a chat's first message, and above one that comes an hour or more after the one
+/// before it or on another day.
+fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) {
+    const PAUSE: f64 = 60.0 * 60.0;
+    let day = |at: f64| {
+        chrono::DateTime::from_timestamp(at as i64, 0).map(|time| time.with_timezone(&chrono::Local).date_naive())
+    };
+    let mut before: Option<f64> = None;
+    let mut index = 0;
+    while index < shown.len() {
+        let row = &shown[index];
+        let starts = !row.nested
+            && match &row.kind {
+                RowKind::Prose { prose } => prose.bubble.as_ref().is_some_and(|bubble| bubble.first),
+                kind => matches!(
+                    kind,
+                    RowKind::User { .. }
+                        | RowKind::Routine { .. }
+                        | RowKind::Page { .. }
+                        | RowKind::Compaction { .. }
+                        | RowKind::Member { .. }
+                ),
+            };
+        let Some(at) = by_id.get(row.item.as_str()).map(|item| item.created_at).filter(|_| starts) else {
+            index += 1;
+            continue;
+        };
+        let apart = before.is_none_or(|before| at - before >= PAUSE || day(at) != day(before));
+        before = Some(at);
+        if apart {
+            let id = format!("{}/time", row.item);
+            let label = super::clock::chat_time(at, motile_protocol::now(), &chrono::Local);
+            let kind = RowKind::Time { at, label };
+            let time = Row { id, item: row.item.clone(), nested: false, kind, after: None };
+            shown.insert(index, Cow::Owned(time));
+            index += 1;
+        }
+        index += 1;
+    }
 }
 
 /// A message's text with the side chats it pointed at before side chats were links, linked after it.
@@ -2545,6 +2970,7 @@ mod tests {
             media: Vec::new(),
             files: Vec::new(),
             parent: None,
+            actor: Default::default(),
             ui: Default::default(),
             kind,
         }
@@ -3140,6 +3566,12 @@ mod tests {
                 let summary: Vec<&str> = summary.iter().map(|count| count.text.as_str()).collect();
                 format!("({title}: {}){}", summary.join(" · "), if *open { " open" } else { "" })
             }
+            RowKind::Routine { name, detail, open, .. } => {
+                format!("routine {name} · {detail}{}", if *open { " open" } else { "" })
+            }
+            RowKind::Page { slug, title, text, .. } => format!("page {slug}: {title} · {text}"),
+            RowKind::Member { name, .. } => format!("member {name}"),
+            RowKind::Time { .. } => "time".to_string(),
             _ => "other".to_string(),
         });
         rows.collect()
@@ -3402,6 +3834,116 @@ mod tests {
             item("e", 4, ItemKind::TurnEnd { summary: Default::default() }),
         ]);
         assert_eq!(outline(&transcript), ["user", "fold", "(Review: Working)", "It works on it.", "end folded"]);
+    }
+
+    fn routine_run(id: &str, seq: u64, outcome: Option<RunOutcome>) -> Item {
+        let ended_at = outcome.map(|_| 100.0);
+        item(
+            id,
+            seq,
+            ItemKind::RoutineRun { routine_id: "r".into(), name: "Check the deploys".into(), outcome, ended_at },
+        )
+    }
+
+    #[test]
+    fn a_routine_run_starts_with_its_line_and_a_quiet_one_folds_under_it() {
+        let run = |outcome| {
+            let mut transcript = Transcript::new("");
+            transcript.load(vec![
+                item("u", 0, said("Hi")),
+                assistant("a0", 1, "Hello."),
+                item("e0", 2, ItemKind::TurnEnd { summary: summary() }),
+                routine_run("r", 3, outcome),
+                call("t", 4, "Bash", serde_json::json!({"command": "gh run list"}), ToolStatus::Succeeded),
+                assistant("a1", 5, "All went out."),
+                item("e1", 6, ItemKind::TurnEnd { summary: summary() }),
+            ]);
+            transcript
+        };
+        let reported = run(Some(RunOutcome::Done));
+        assert_eq!(
+            outline(&reported),
+            ["user", "Hello.", "end", "routine Check the deploys · 1m 40s", "fold", "All went out.", "end folded"]
+        );
+        assert_eq!(outline(&run(None))[3], "routine Check the deploys · ");
+
+        let mut quiet = run(Some(RunOutcome::NothingNew));
+        assert_eq!(outline(&quiet), ["user", "Hello.", "end", "routine Check the deploys · no change"]);
+        let routine = quiet.rows()[3].id.clone();
+        quiet.toggle(&routine);
+        let open = outline(&quiet);
+        assert_eq!(
+            open[3..],
+            ["routine Check the deploys · no change open", "  Ran gh run list", "All went out.", "end"]
+        );
+        assert!(quiet.rows()[4..].iter().all(|row| row.nested), "what it did shows under it");
+    }
+
+    #[test]
+    fn each_member_of_a_group_chat_answers_under_its_face_and_one_with_nothing_to_add_leaves_nothing() {
+        use motile_protocol::wire::{BotColor, BotFace, BotShape};
+        let member = |id: &str, seq, bot_id: &str, name: &str, quiet| {
+            let face = BotFace { shape: BotShape::Square, color: BotColor::Amber };
+            item(id, seq, ItemKind::MemberTurn { bot_id: bot_id.into(), name: name.into(), face, quiet })
+        };
+        let by = |mut item: Item, bot_id: &str, name: &str| {
+            item.actor = Actor::Bot { bot_id: bot_id.into(), name: name.into() };
+            item
+        };
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("How are the deploys? @Ledger, the invoices?")),
+            member("m1", 1, "scout", "Scout", false),
+            by(assistant("a1", 2, "Scout: all green."), "scout", "Scout"),
+            by(item("e1", 3, ItemKind::TurnEnd { summary: summary() }), "scout", "Scout"),
+            member("m2", 4, "nap", "Nap", true),
+            by(assistant("a2", 5, "Nothing to add."), "nap", "Nap"),
+            by(item("e2", 6, ItemKind::TurnEnd { summary: summary() }), "nap", "Nap"),
+            member("m3", 7, "ledger", "Ledger", false),
+            by(assistant("a3", 8, "Ledger: two are due."), "ledger", "Ledger"),
+            by(item("e3", 9, ItemKind::TurnEnd { summary: summary() }), "ledger", "Ledger"),
+        ]);
+        assert_eq!(
+            outline(&transcript),
+            ["user", "member Scout", "Scout: all green.", "end", "member Ledger", "Ledger: two are due.", "end"]
+        );
+        let RowKind::Member { bot_id, color, drawing, .. } = &transcript.rows()[4].kind else { panic!() };
+        assert_eq!((bot_id.as_str(), *color), ("ledger", "bot-amber"));
+        assert_eq!(*drawing, crate::bots::drawing(BotShape::Square));
+    }
+
+    #[test]
+    fn a_saved_page_is_a_card_past_the_fold_and_a_refused_one_a_tool_call() {
+        let done = ToolStatus::Succeeded;
+        let program = serde_json::json!({"slug": "ci-health", "title": "CI health", "program": "root = Card([])"});
+        let mut saved = call("t1", 2, pages::SAVE_PAGE_TOOL, program.clone(), done);
+        let ItemKind::Tool { call: saved_call } = &mut saved.kind else { unreachable!() };
+        let page = serde_json::json!({"id": "p", "slug": "ci-health", "title": "CI health",
+            "description": "Builds and tests of the last week", "updated_at": 1.0, "version": 2});
+        saved_call.output = Some(page.to_string());
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![
+            item("u", 0, said("Make a page")),
+            call("t0", 1, "Bash", serde_json::json!({"command": "gh run list"}), done),
+            saved,
+            call("t2", 3, pages::SAVE_PAGE_TOOL, program, ToolStatus::Failed),
+            assistant("a", 4, "It's saved."),
+            item("e", 5, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        assert_eq!(
+            outline(&transcript),
+            [
+                "user",
+                "fold",
+                "page ci-health: CI health · Builds and tests of the last week",
+                "It's saved.",
+                "end folded"
+            ]
+        );
+        transcript.toggle(&transcript.rows()[1].id.clone());
+        let open = outline(&transcript);
+        let page = "page ci-health: CI health · Builds and tests of the last week";
+        assert_eq!(open[2..5], ["Ran gh run list", page, "Used motile: save_page"]);
     }
 
     #[test]
@@ -4138,6 +4680,165 @@ mod tests {
 
         let mcp = tool("mcp__linear__get_issue", serde_json::json!({"id": "UNB-1"}), ToolStatus::Failed);
         assert_eq!((mcp.verb.as_str(), mcp.target.as_str()), ("Used", "linear: get_issue"));
+    }
+
+    #[test]
+    fn a_group_chat_s_mentions_of_its_members_are_chips_in_messages_and_replies() {
+        let member = |bot_id: &str, name: &str| MemberView {
+            bot_id: bot_id.into(),
+            name: name.into(),
+            drawing: crate::bots::drawing(motile_protocol::wire::BotShape::Blob),
+            color: motile_protocol::wire::BotColor::Blue.token(),
+        };
+        let mut transcript = Transcript::new("/srv");
+        transcript.load(vec![
+            item("u", 0, said("@Scout check, mail@scout.dev and @Nobody")),
+            assistant("a", 1, "Over to you, @ledger. `@Scout` stays code."),
+        ]);
+        let chips = |transcript: &Transcript| -> Vec<(u32, u32, String)> {
+            let rows = transcript.rows().iter();
+            let chips = rows.flat_map(|row| match &row.kind {
+                RowKind::User { skills, .. } => skills.clone(),
+                RowKind::Prose { prose } => prose.chips.clone(),
+                _ => Vec::new(),
+            });
+            chips.filter_map(|chip| Some((chip.start, chip.len, chip.member?.bot_id))).collect()
+        };
+        assert!(chips(&transcript).is_empty(), "only a group chat's members are chips");
+
+        assert!(transcript.set_chat(Some(vec![member("s", "Scout"), member("l", "Ledger")])).is_some());
+        assert_eq!(chips(&transcript), [(0, 6, "s".to_string()), (13, 7, "l".to_string())]);
+        let reply = transcript.rows().iter().find_map(|row| match &row.kind {
+            RowKind::Prose { prose } => Some(prose.text.clone()),
+            _ => None,
+        });
+        assert_eq!(reply.as_deref(), Some("Over to you, \u{a0}ledger. @Scout stays code."), "the @ is the face's room");
+        assert!(transcript.set_chat(Some(vec![member("s", "Scout"), member("l", "Ledger")])).is_none());
+    }
+
+    #[test]
+    fn a_chat_s_replies_are_bubbles_in_runs_with_the_time_above_after_a_pause_and_its_work_under_them() {
+        use motile_protocol::wire::{BotColor, BotFace, BotShape};
+        let at = |mut item: Item, created_at: f64| {
+            item.created_at = created_at;
+            item
+        };
+        let member = |id: &str, seq, bot_id: &str, name: &str| {
+            let face = BotFace { shape: BotShape::Square, color: BotColor::Amber };
+            at(
+                item(id, seq, ItemKind::MemberTurn { bot_id: bot_id.into(), name: name.into(), face, quiet: false }),
+                10.0,
+            )
+        };
+        let by = |mut item: Item, bot_id: &str| {
+            item.actor = Actor::Bot { bot_id: bot_id.into(), name: bot_id.into() };
+            at(item, 10.0)
+        };
+        let face = |bot_id: &str| MemberView {
+            bot_id: bot_id.into(),
+            name: bot_id.into(),
+            drawing: crate::bots::drawing(BotShape::Blob),
+            color: BotColor::Blue.token(),
+        };
+        let mut routine = call(
+            "t",
+            2,
+            "mcp__motile__create_routine",
+            serde_json::json!({"name": "Check the deploys"}),
+            ToolStatus::Succeeded,
+        );
+        routine.created_at = 10.0;
+        let mut transcript = Transcript::new("");
+        transcript.set_chat(Some(vec![face("scout"), face("ledger")]));
+        transcript.load(vec![
+            at(item("u", 0, said("Watch the deploys, and the invoices?")), 10.0),
+            member("m1", 1, "scout", "Scout"),
+            by(routine, "scout"),
+            by(assistant("a1", 3, "On it."), "scout"),
+            by(item("e1", 4, ItemKind::TurnEnd { summary: summary() }), "scout"),
+            member("m2", 5, "ledger", "Ledger"),
+            by(assistant("a2", 6, "Two are due."), "ledger"),
+            by(item("e2", 7, ItemKind::TurnEnd { summary: summary() }), "ledger"),
+            at(item("u2", 8, said("Thanks")), 10.0 + 2.0 * 3600.0),
+        ]);
+        let bubbles = |transcript: &Transcript| -> Vec<(String, Option<String>, bool, bool)> {
+            let rows = transcript.rows().iter();
+            rows.filter_map(|row| match &row.kind {
+                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| {
+                    let member = bubble.member.as_ref().map(|member| member.bot_id.clone());
+                    (prose.text.clone(), member, bubble.first, bubble.last)
+                }),
+                _ => None,
+            })
+            .collect()
+        };
+        assert_eq!(
+            outline(&transcript),
+            ["time", "user", "Created routine · Check the deploys", "On it.", "Two are due.", "time", "user"],
+            "a turn that only made a routine has no fold"
+        );
+        assert_eq!(
+            bubbles(&transcript),
+            [
+                ("On it.".into(), Some("scout".into()), true, true),
+                ("Two are due.".into(), Some("ledger".into()), true, true)
+            ]
+        );
+
+        let mut bot = Transcript::new("");
+        bot.set_chat(Some(Vec::new()));
+        bot.load(vec![item("u", 0, said("Hi")), assistant("a1", 1, "Hello."), assistant("a2", 2, "What should I do?")]);
+        assert_eq!(outline(&bot), ["time", "user", "Hello.", "What should I do?"]);
+        assert_eq!(
+            bubbles(&bot),
+            [("Hello.".into(), None, true, false), ("What should I do?".into(), None, false, true)]
+        );
+
+        let mut working = Transcript::new("");
+        working.set_chat(Some(Vec::new()));
+        let read = call("t", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded);
+        working.load(vec![item("u", 0, said("Look")), read]);
+        assert_eq!(outline(&working), ["time", "user"], "a chat doesn't show the calls its bot makes");
+        working.upsert(assistant("a", 2, "Done."), true);
+        working.upsert(item("e", 3, ItemKind::TurnEnd { summary: summary() }), true);
+        assert_eq!(outline(&working), ["time", "user", "Done.", "fold"]);
+        working.toggle(&working.rows()[3].id.clone());
+        assert_eq!(outline(&working), ["time", "user", "Done.", "fold open", "Read a.rs"]);
+
+        let saved = |id: &str, seq| {
+            let input = serde_json::json!({"slug": "ci-health", "title": "CI health", "program": "root = Card([])"});
+            let mut saved = call(id, seq, pages::SAVE_PAGE_TOOL, input, ToolStatus::Succeeded);
+            let ItemKind::Tool { call } = &mut saved.kind else { unreachable!() };
+            let page = serde_json::json!({"id": "p", "slug": "ci-health", "title": "CI health", "description": "Builds",
+                "updated_at": 1.0, "version": 2});
+            call.output = Some(page.to_string());
+            saved
+        };
+        let mut pages = Transcript::new("");
+        pages.set_chat(Some(Vec::new()));
+        pages.load(vec![
+            item("u1", 0, said("Make a page")),
+            saved("p1", 1),
+            assistant("a1", 2, "Saved."),
+            item("e1", 3, ItemKind::TurnEnd { summary: summary() }),
+            item("u2", 4, said("Update it")),
+            saved("p2", 5),
+            assistant("a2", 6, "Updated."),
+            item("e2", 7, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        assert_eq!(
+            outline(&pages),
+            [
+                "time",
+                "user",
+                "Updated page · CI health",
+                "Saved.",
+                "user",
+                "page ci-health: CI health · Builds",
+                "Updated."
+            ],
+            "only the latest save of a page is its card"
+        );
     }
 
     #[test]

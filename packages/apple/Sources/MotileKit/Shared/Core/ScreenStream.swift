@@ -3,8 +3,8 @@ import CMotileCore
 import CoreMedia
 import Foundation
 
-/// The frames of the watched servers' screens, which the core hands over on a thread of its own:
-/// one stream for each server, which every view that shows the screen draws from.
+/// The frames of the watched screens, which the core hands over on a thread of its own:
+/// one stream for each screen, which every view that shows the screen draws from.
 final class ScreenStreams {
     static let shared = ScreenStreams()
 
@@ -18,32 +18,32 @@ final class ScreenStreams {
         motile_screen_frames(screenFrame, nil)
     }
 
-    func stream(_ serverID: String) -> ScreenStream {
+    func stream(_ screenID: String) -> ScreenStream {
         lock.withLock {
-            if let stream = streams[serverID] { return stream }
-            let stream = ScreenStream(serverID: serverID)
-            streams[serverID] = stream
+            if let stream = streams[screenID] { return stream }
+            let stream = ScreenStream(screenID: screenID)
+            streams[screenID] = stream
             return stream
         }
     }
 
-    fileprivate func received(_ serverID: String, _ data: Data, keyframe: Bool, at timestamp: UInt64) {
-        stream(serverID).take(data, keyframe: keyframe, at: timestamp)
+    fileprivate func received(_ screenID: String, _ data: Data, keyframe: Bool, at timestamp: UInt64) {
+        stream(screenID).take(data, keyframe: keyframe, at: timestamp)
     }
 }
 
 private func screenFrame(
-    _ serverID: UnsafePointer<CChar>?, _ data: UnsafePointer<UInt8>?, _ length: UInt, _ timestamp: UInt64, _ keyframe: Bool,
+    _ screenID: UnsafePointer<CChar>?, _ data: UnsafePointer<UInt8>?, _ length: UInt, _ timestamp: UInt64, _ keyframe: Bool,
     _ context: UnsafeMutableRawPointer?
 ) {
-    guard let serverID, let data else { return }
-    ScreenStreams.shared.received(String(cString: serverID), Data(bytes: data, count: Int(length)), keyframe: keyframe, at: timestamp)
+    guard let screenID, let data else { return }
+    ScreenStreams.shared.received(String(cString: screenID), Data(bytes: data, count: Int(length)), keyframe: keyframe, at: timestamp)
 }
 
 /// A server's screen as H.264 in Annex B form, turned into sample buffers that the layers showing
 /// it decode in hardware. Everything but attaching a layer happens on its own queue.
 final class ScreenStream {
-    let serverID: String
+    let screenID: String
     private let queue: DispatchQueue
     private var format: CMVideoFormatDescription?
     private var parameterSets: [Data] = []
@@ -70,8 +70,8 @@ final class ScreenStream {
         }
     }
 
-    init(serverID: String) {
-        self.serverID = serverID
+    init(screenID: String) {
+        self.screenID = screenID
         queue = DispatchQueue(label: "app.motile.screen", qos: .userInteractive)
     }
 
@@ -144,8 +144,8 @@ final class ScreenStream {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - askedKeyframe > Self.keyframeEvery else { return }
         askedKeyframe = now
-        let serverID = serverID
-        DispatchQueue.main.async { ScreenStreams.shared.askKeyframe?(serverID) }
+        let screenID = screenID
+        DispatchQueue.main.async { ScreenStreams.shared.askKeyframe?(screenID) }
     }
 }
 

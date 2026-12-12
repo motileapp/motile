@@ -128,6 +128,8 @@ indirect enum UiKind {
     case icon(Icon)
     case table(Table)
     case chart(Chart)
+    case diagram(Diagram)
+    case heatmap(Heatmap)
     case map(Map)
     case mapMarker(MapMarker)
     case youTube(YouTube)
@@ -231,6 +233,10 @@ indirect enum UiKind {
             self = .table(Table(json: json))
         case "Chart":
             self = .chart(Chart(json: json))
+        case "Diagram":
+            self = .diagram(Diagram(json: json))
+        case "Heatmap":
+            self = .heatmap(Heatmap(json: json))
         case "Map":
             self = .map(Map(json: json))
         case "MapMarker":
@@ -881,6 +887,22 @@ indirect enum UiKind {
     }
 
     struct Chart {
+        let canvas: UiCanvas
+
+        init(json: JSON) {
+            canvas = UiCanvas(json: json["canvas"] as? JSON ?? [:])
+        }
+    }
+
+    struct Diagram {
+        let canvas: UiCanvas
+
+        init(json: JSON) {
+            canvas = UiCanvas(json: json["canvas"] as? JSON ?? [:])
+        }
+    }
+
+    struct Heatmap {
         let canvas: UiCanvas
 
         init(json: JSON) {

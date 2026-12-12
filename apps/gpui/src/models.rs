@@ -825,6 +825,8 @@ pub struct ThreadInfo {
     pub read_only: bool,
     /// Its server is out of reach: this is how it was when the client last reached it.
     pub out_of_reach: bool,
+    /// When the bot or the group chat whose chat it is fell asleep, while it sleeps.
+    pub asleep: Option<f64>,
 }
 
 /// What a thread whose server is out of reach shows.
@@ -843,6 +845,7 @@ impl From<ThreadView> for ThreadInfo {
             moved: view.moved,
             read_only: view.read_only,
             out_of_reach: view.out_of_reach,
+            asleep: None,
         }
     }
 }
@@ -863,6 +866,21 @@ impl ThreadInfo {
     /// The agent's process is still there, working or monitoring.
     pub fn busy(&self) -> bool {
         self.running || self.monitoring
+    }
+
+    /// The bot whose chat it is.
+    pub fn bot_id(&self) -> Option<&str> {
+        motile_protocol::wire::bot_of_project(&self.project_id)
+    }
+
+    /// The group chat whose chat it is.
+    pub fn group_id(&self) -> Option<&str> {
+        motile_protocol::wire::group_of_project(&self.project_id)
+    }
+
+    /// It is a bot's chat or a group chat's, which is never listed or acted on as a thread.
+    pub fn is_chat(&self) -> bool {
+        self.bot_id().is_some() || self.group_id().is_some()
     }
 
     /// The thread whose agent started this one. The sidebar lists only threads without one.
@@ -927,6 +945,9 @@ impl ThreadInfo {
     /// What its list is in order of, the highest first: when it was archived, how soon it wakes,
     /// or else its position. Active threads keep their place when something happens in them.
     pub fn listed_at(&self) -> f64 {
+        if let Some(asleep) = self.asleep {
+            return asleep;
+        }
         match self.section {
             Section::Archived => self.archived_at.unwrap_or(0.),
             Section::Snoozed => -self.snoozed_until.unwrap_or(0.),

@@ -115,6 +115,9 @@ enum Theme {
     /// How far the composer reaches past the transcript on each side.
     static let composerReach: CGFloat = Platform.scale > 1 ? 6 : 14
     static let composerWidth = contentWidth + composerReach * 2
+    /// The widest a bot's or a group's chat gets, a messenger's column.
+    static let chatWidth: CGFloat = 680
+    static let chatComposerWidth = chatWidth + composerReach * 2
     static let composerPadding = contentPadding - composerReach
     /// How far a side chat's composer keeps from the panel's sides and bottom, and its transcript
     /// from the top.
@@ -462,12 +465,31 @@ extension View {
     }
 }
 
+extension View {
+    /// What scrolls under a bar is covered there, not shown through its buttons.
+    @ViewBuilder func solidTopEdge() -> some View {
+        if #available(iOS 26, *) {
+            scrollEdgeEffectStyle(.hard, for: .top)
+        } else {
+            self
+        }
+    }
+
+    /// A sheet's bar, opaque on the sheet's background, so that nothing shows under its buttons.
+    /// Goes inside the sheet's navigation stack.
+    func solidBar() -> some View {
+        toolbarBackground(Color.themeBackground, for: .navigationBar)
+            .toolbarBackgroundVisibility(.visible, for: .navigationBar)
+    }
+}
+
 private struct SheetSurface: ViewModifier {
     @Environment(\.dismiss) private var dismiss
 
     func body(content: Content) -> some View {
         content
             .presentationBackground(Color.themeBackground)
+            .solidTopEdge()
             .environment(\.surface, .background)
             .environment(\.closeModal, CloseModal { dismiss() })
     }

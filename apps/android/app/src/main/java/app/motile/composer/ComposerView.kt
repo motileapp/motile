@@ -73,6 +73,7 @@ import app.motile.ui.Icon
 import app.motile.ui.MenuBuilder
 import app.motile.ui.Text
 import kotlinx.coroutines.delay
+import app.motile.core.selectedChat
 
 /**
  * Where messages are written. A strip above says what the agent waits for, what the agents it
@@ -137,7 +138,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
 
     CompositionLocalProvider(LocalSurface provides Surface.Background) {
         Box(modifier, contentAlignment = Alignment.BottomCenter) {
-            Box(Modifier.widthIn(max = Theme.composerWidth).fillMaxWidth()) {
+            Box(Modifier.widthIn(max = if (main && store.selectedChat) Theme.chatComposerWidth else Theme.composerWidth).fillMaxWidth()) {
                 // Behind the composer and its strip, so its open edge tucks under theirs.
                 val menu = store.skillMenu?.takeIf { store.skillMenuScope == scope }
                 if (menu != null) SkillMenuStrip(menu, Modifier.fillMaxWidth().hangingAbove())
@@ -195,7 +196,9 @@ private fun ComposerBox(model: ComposerTextModel, focus: FocusRequester, press: 
     val scope = model.scope
     val shape = RoundedCornerShape(ComposerView.radius)
     val dictation = store.dictation
-    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty() && dictation.pending(scope).isEmpty()
+    // A bot's chat keeps its text above its buttons, which name its model in full.
+    val cramped = scope == ComposerScope.Main && store.selectedBot != null
+    val collapsed = !model.focused && store.draft(scope).isEmpty() && store.attachments(scope).isEmpty() && dictation.pending(scope).isEmpty() && !cramped
     val listening = collapsed && dictation.phase(scope) != null
     val place = remember { ComposerPlace() }
     Column(
@@ -231,6 +234,8 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
     if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex or Antigravity"
     if (store.asking(scope) != null) return "Type your own answer"
     if (store.composerActivity(scope).running && store.composerThread(scope) != null) return "Send a follow-up"
+    if (main) store.selectedBot?.let { return "Message ${it.name}" }
+    if (main) store.selectedGroup?.let { return "Message ${it.title}" }
     return if (main) "Ask anything" else "Ask on the side"
 }
 

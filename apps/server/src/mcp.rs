@@ -14,12 +14,19 @@ use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use motile_protocol::wire::{Agent, HandoffEnd, Item, ItemKind};
+use motile_protocol::wire::{
+    Actor, Agent, Day, HandoffEnd, Item, ItemKind, MissedRuns, NewRoutine, RoutineChange, RunOutcome, Trigger,
+    WatchCheck,
+};
 use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, MetaObject, ServerCapabilities, ServerConfig};
+use rmcp::model::{
+    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult, MetaObject,
+    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+};
 use rmcp::schemars::{self, JsonSchema};
+use rmcp::service::{RequestContext, RoleServer};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -60,6 +67,28 @@ pub const TOOLS: [&str; 23] = [
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
 ];
+/// The tools a bot's agent has, as it names them.
+pub const BOT_TOOLS: [&str; 14] = [
+    "mcp__motile__read_thread",
+    "mcp__motile__openui_guide",
+    "mcp__motile__check_ui",
+    "mcp__motile__send_to_user",
+    "mcp__motile__update_bot",
+    "mcp__motile__list_routines",
+    "mcp__motile__create_routine",
+    "mcp__motile__update_routine",
+    "mcp__motile__delete_routine",
+    "mcp__motile__nothing_new",
+    "mcp__motile__save_page",
+    "mcp__motile__list_pages",
+    "mcp__motile__read_page",
+    "mcp__motile__delete_page",
+];
+/// Where the threads' agents and the bots' reach their tools.
+pub const THREADS_PATH: &str = "/mcp";
+pub const BOTS_PATH: &str = "/bot";
+/// Where a bot's agent reaches the computer use driver, which the server passes its calls on to.
+pub const BOT_DRIVER_PATH: &str = "/bot/cua-driver";
 /// What Claude Code reads its `Authorization` header from.
 pub const AUTHORIZATION_VARIABLE: &str = "MOTILE_MCP_AUTHORIZATION";
 /// Longer than the longest an agent's call waits, so that the agent's own client never gives up
@@ -79,29 +108,61 @@ pub struct McpAccess {
     pub mcp_servers: Vec<(String, String)>,
     /// The computer use driver, while it runs.
     pub computer_use: Option<crate::computer_use::DriverAccess>,
+    /// The bot whose chat the agent works in, which has the bots' tools in place of the threads'.
+    pub bot: Option<crate::bots::BotBrief>,
+}
+
+impl McpAccess {
+    /// The motile tools the agent uses without asking.
+    pub fn tools(&self) -> &'static [&'static str] {
+        match self.bot {
+            Some(_) => &BOT_TOOLS,
+            None => &TOOLS,
+        }
+    }
 }
 
 /// The threads' tokens, kept only as their hashes, by the thread each is for.
 #[derive(Default)]
-pub struct Tokens(std::sync::Mutex<HashMap<[u8; 32], String>>);
+pub struct Tokens(std::sync::Mutex<HashMap<[u8; 32], Holder>>);
+
+/// The thread a token is for, and whether that is a bot's chat, whose agent has the bot's tools only.
+#[derive(Clone)]
+struct Holder {
+    thread_id: String,
+    bot: bool,
+}
 
 impl Tokens {
     pub fn mint(&self, thread_id: &str) -> String {
+        self.mint_for(thread_id, false)
+    }
+
+    /// A token for the agent of a bot's chat.
+    pub fn mint_bot(&self, chat_id: &str) -> String {
+        self.mint_for(chat_id, true)
+    }
+
+    fn mint_for(&self, thread_id: &str, bot: bool) -> String {
         let token = hex::encode(rand::random::<[u8; 32]>());
-        self.lock().insert(hash(&token), thread_id.to_string());
+        self.lock().insert(hash(&token), Holder { thread_id: thread_id.to_string(), bot });
         token
     }
 
     /// The thread the token is for.
     pub fn thread_of(&self, token: &str) -> Option<String> {
+        self.lock().get(&hash(token)).map(|holder| holder.thread_id.clone())
+    }
+
+    fn holder(&self, token: &str) -> Option<Holder> {
         self.lock().get(&hash(token)).cloned()
     }
 
     pub fn forget(&self, thread_id: &str) {
-        self.lock().retain(|_, kept| kept != thread_id);
+        self.lock().retain(|_, kept| kept.thread_id != thread_id);
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], String>> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<[u8; 32], Holder>> {
         self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
@@ -119,10 +180,19 @@ pub async fn serve(hub: Weak<Hub>, tokens: Arc<Tokens>) -> anyhow::Result<u16> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("The thread reader can't listen.")?;
     let port = listener.local_addr()?.port();
     let config = StreamableHttpServerConfig::default().with_legacy_session_mode(false).with_json_response(true);
-    let tools = move || Ok(Tools { hub: hub.clone(), tool_router: Tools::tool_router() });
-    let service = StreamableHttpService::new(tools, Arc::new(LocalSessionManager::default()), config);
-    let app =
-        axum::Router::new().route_service("/mcp", service).layer(middleware::from_fn_with_state(tokens, authorize));
+    let threads = hub.clone();
+    let tools = move || Ok(Tools { hub: threads.clone(), tool_router: Tools::tool_router() });
+    let service = StreamableHttpService::new(tools, Arc::new(LocalSessionManager::default()), config.clone());
+    let bots = hub.clone();
+    let bot_tools = move || Ok(BotTools { hub: bots.clone(), tool_router: BotTools::tool_router() });
+    let bot_service = StreamableHttpService::new(bot_tools, Arc::new(LocalSessionManager::default()), config.clone());
+    let bot_driver = move || Ok(BotDriver { hub: hub.clone() });
+    let driver_service = StreamableHttpService::new(bot_driver, Arc::new(LocalSessionManager::default()), config);
+    let app = axum::Router::new()
+        .route_service(THREADS_PATH, service)
+        .route_service(BOTS_PATH, bot_service)
+        .route_service(BOT_DRIVER_PATH, driver_service)
+        .layer(middleware::from_fn_with_state(tokens, authorize));
     tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, app).await {
             tracing::error!("the thread reader stopped: {error:#}");
@@ -134,10 +204,14 @@ pub async fn serve(hub: Weak<Hub>, tokens: Arc<Tokens>) -> anyhow::Result<u16> {
 async fn authorize(State(tokens): State<Arc<Tokens>>, mut request: Request, next: Next) -> Response {
     let given = request.headers().get(header::AUTHORIZATION).and_then(|value| value.to_str().ok());
     let token = given.and_then(|value| value.strip_prefix("Bearer "));
-    let Some(thread_id) = token.and_then(|token| tokens.thread_of(token)) else {
+    let Some(holder) = token.and_then(|token| tokens.holder(token)) else {
         return StatusCode::UNAUTHORIZED.into_response();
     };
-    request.extensions_mut().insert(Caller(thread_id));
+    let paths: &[&str] = if holder.bot { &[BOTS_PATH, BOT_DRIVER_PATH] } else { &[THREADS_PATH] };
+    if !paths.contains(&request.uri().path()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    request.extensions_mut().insert(Caller(holder.thread_id));
     next.run(request).await
 }
 
@@ -200,10 +274,7 @@ impl Tools {
         meta = always_loaded()
     )]
     async fn send_to_user(&self, Parameters(request): Parameters<SendToUser>) -> CallToolResult {
-        if request.message.trim().is_empty() {
-            return CallToolResult::error(vec![ContentBlock::text("The message is empty.")]);
-        }
-        CallToolResult::success(vec![ContentBlock::text("Shown to the user.")])
+        sent_to_user(&request)
     }
 
     /// Reads a thread of this server: its messages, or everything that happened in it, a page at
@@ -222,11 +293,7 @@ impl Tools {
     /// once in a thread.
     #[tool(name = "openui_guide", annotations(title = "Read the OpenUI guide", read_only_hint = true))]
     async fn openui_guide(&self, Parameters(request): Parameters<OpenuiGuide>) -> CallToolResult {
-        let page = request.page.unwrap_or(1);
-        match ui::guide_page(page) {
-            Some(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
-            None => CallToolResult::error(vec![ContentBlock::text(format!("The guide has no page {page}."))]),
-        }
+        guide_page(&request)
     }
 
     /// Checks an openui-lang program, with or without its fence, as Motile's clients will read it:
@@ -240,11 +307,7 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<CheckUi>,
     ) -> CallToolResult {
-        let checked = async {
-            let items = self.hub()?.store().program_items(&caller(&parts)?)?;
-            Ok(ui::check(&request.program, ui::latest(&items).as_deref()))
-        };
-        answered(checked.await)
+        answered(checked(self.hub(), &parts, &request))
     }
 
     /// The servers of the user's account: whether yours links to each, so that you can use it with
@@ -499,6 +562,424 @@ impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
+}
+
+fn sent_to_user(request: &SendToUser) -> CallToolResult {
+    if request.message.trim().is_empty() {
+        return CallToolResult::error(vec![ContentBlock::text("The message is empty.")]);
+    }
+    CallToolResult::success(vec![ContentBlock::text("Shown to the user.")])
+}
+
+fn guide_page(request: &OpenuiGuide) -> CallToolResult {
+    let page = request.page.unwrap_or(1);
+    match ui::guide_page(page) {
+        Some(text) => CallToolResult::success(vec![ContentBlock::text(text)]),
+        None => CallToolResult::error(vec![ContentBlock::text(format!("The guide has no page {page}."))]),
+    }
+}
+
+fn checked(hub: anyhow::Result<Arc<Hub>>, parts: &Parts, request: &CheckUi) -> anyhow::Result<Value> {
+    let items = hub?.store().program_items(&caller(parts)?)?;
+    Ok(serde_json::to_value(ui::check(&request.program, ui::latest(&items).as_deref()))?)
+}
+
+/// The tools of a bot's agent, on `BOTS_PATH`: no thread, project or agent tools.
+#[derive(Clone)]
+struct BotTools {
+    hub: Weak<Hub>,
+    tool_router: ToolRouter<Self>,
+}
+
+impl BotTools {
+    fn hub(&self) -> anyhow::Result<Arc<Hub>> {
+        self.hub.upgrade().context("Your server is stopping.")
+    }
+}
+
+#[tool_router]
+impl BotTools {
+    /// Shows the user a Markdown message in your chat, exactly as written, before your turn ends.
+    /// Use it for what the user must see in full mid-turn, such as a screenshot, a draft, or what a
+    /// question you are about to ask refers to. Images, videos, files and programs in it show as in a
+    /// reply. Don't repeat it in your reply.
+    #[tool(
+        name = "send_to_user",
+        annotations(title = "Send a message to the user", read_only_hint = true),
+        meta = always_loaded()
+    )]
+    async fn send_to_user(&self, Parameters(request): Parameters<SendToUser>) -> CallToolResult {
+        sent_to_user(&request)
+    }
+
+    /// Reads your chat with the user: its messages, or everything that happened in it, a page at a
+    /// time. `thread_id` is ignored: it is always your own chat.
+    #[tool(name = "read_thread", annotations(title = "Read your chat", read_only_hint = true))]
+    async fn read_thread(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<ReadThread>,
+    ) -> CallToolResult {
+        let read = async {
+            let (hub, chat_id) = (self.hub()?, caller(&parts)?);
+            hub.read_own_chat(chat_id, request).await
+        };
+        answered(read.await)
+    }
+
+    /// How to write an openui-lang program: the language, Motile's components and functions, the
+    /// tools a program calls and examples, in pages. Read every page before you write a program,
+    /// once in a session.
+    #[tool(name = "openui_guide", annotations(title = "Read the OpenUI guide", read_only_hint = true))]
+    async fn openui_guide(&self, Parameters(request): Parameters<OpenuiGuide>) -> CallToolResult {
+        guide_page(&request)
+    }
+
+    /// Checks an openui-lang program, with or without its fence, as Motile's clients will read it:
+    /// whether it is valid, its errors with hints, the names it references and never defines
+    /// (`unresolved`) and the statements root can't reach (`orphans`). One with no root statement
+    /// is a patch, checked merged over your chat's latest program.
+    #[tool(name = "check_ui", annotations(title = "Check a program", read_only_hint = true))]
+    async fn check_ui(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<CheckUi>,
+    ) -> CallToolResult {
+        answered(checked(self.hub(), &parts, &request))
+    }
+
+    /// Sets your one-line description, which the user sees under your name: what you are for.
+    #[tool(name = "update_bot", annotations(title = "Update your description"))]
+    async fn update_bot(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<UpdateBot>,
+    ) -> CallToolResult {
+        let updated = async {
+            let (hub, chat_id) = (self.hub()?, caller(&parts)?);
+            hub.describe_bot(&chat_id, &request.description).await?;
+            Ok(json!({"description": request.description.trim()}))
+        };
+        answered(updated.await)
+    }
+
+    /// Your routines: what each tells you, when it runs, whether it is on, and how its last run went.
+    #[tool(name = "list_routines", annotations(title = "List your routines", read_only_hint = true))]
+    async fn list_routines(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        let listed = async { Ok(self.hub()?.routines_of_chat(&caller(&parts)?)?.1) };
+        answered(listed.await)
+    }
+
+    /// Makes a routine: a prompt you are given by yourself, on a schedule or when what a command or
+    /// a page returns changes. Times are in the user's time zone unless you name another.
+    #[tool(name = "create_routine", annotations(title = "Make a routine"))]
+    async fn create_routine(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<CreateRoutine>,
+    ) -> CallToolResult {
+        let created = async {
+            let hub = self.hub()?;
+            let (bot_id, _) = hub.routines_of_chat(&caller(&parts)?)?;
+            let new = NewRoutine {
+                id: None,
+                name: request.name,
+                prompt: request.prompt,
+                trigger: request.trigger.into(),
+                time_zone: request.time_zone,
+                missed: request.missed.map(Into::into).unwrap_or_default(),
+            };
+            hub.create_routine(&bot_id, new)
+        };
+        answered(created.await)
+    }
+
+    /// Changes a routine of yours, or switches it on or off. What you leave out stays as it is.
+    #[tool(name = "update_routine", annotations(title = "Change a routine"))]
+    async fn update_routine(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<UpdateRoutine>,
+    ) -> CallToolResult {
+        let updated = async {
+            let hub = self.hub()?;
+            let (bot_id, _) = hub.routines_of_chat(&caller(&parts)?)?;
+            let change = RoutineChange {
+                name: request.name,
+                prompt: request.prompt,
+                trigger: request.trigger.map(Into::into),
+                time_zone: request.time_zone,
+                missed: request.missed.map(Into::into),
+                enabled: request.enabled,
+            };
+            hub.update_routine(&bot_id, &request.id, change)?;
+            let routines = hub.routines(&bot_id)?;
+            routines.into_iter().find(|routine| routine.id == request.id).context("The routine is gone.")
+        };
+        answered(updated.await)
+    }
+
+    /// Deletes a routine of yours. "Tidy memory" can only be switched off.
+    #[tool(name = "delete_routine", annotations(title = "Delete a routine", destructive_hint = true))]
+    async fn delete_routine(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<RoutineId>,
+    ) -> CallToolResult {
+        let deleted = async {
+            let hub = self.hub()?;
+            let (bot_id, _) = hub.routines_of_chat(&caller(&parts)?)?;
+            hub.delete_routine(&bot_id, &request.id)?;
+            Ok(json!({"deleted": request.id}))
+        };
+        answered(deleted.await)
+    }
+
+    /// Ends the routine's run that runs now quietly: you found nothing worth telling the user. The
+    /// run folds away in your chat and the user isn't alerted. Then end your turn with one short line.
+    #[tool(name = "nothing_new", annotations(title = "Nothing new"))]
+    async fn nothing_new(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        let quiet = async {
+            self.hub()?.nothing_new(&caller(&parts)?).await?;
+            Ok(json!({"quiet": true}))
+        };
+        answered(quiet.await)
+    }
+
+    /// Saves a page: an openui-lang program the user opens apart from your chat, kept as
+    /// pages/<slug>.oui in your home folder. Build one when the user wants something to look at
+    /// again, and keep it current from your routines. It is checked first, as check_ui checks a
+    /// program; one with errors isn't saved and they come back to fix. A program with no root
+    /// statement is a patch, merged over the page's program. Its Query and Mutation tools run in
+    /// your home folder whenever the user opens it.
+    #[tool(name = "save_page", annotations(title = "Save a page"))]
+    async fn save_page(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<SavePage>,
+    ) -> CallToolResult {
+        let saved = async {
+            let hub = self.hub()?;
+            let bot_id = hub.bot_of_page_tools(&caller(&parts)?)?;
+            let draft = crate::pages::PageDraft {
+                slug: request.slug,
+                title: request.title,
+                description: request.description.unwrap_or_default(),
+                program: request.program,
+            };
+            hub.save_page(&bot_id, draft)
+        };
+        answered(saved.await)
+    }
+
+    /// Your pages: their slugs, titles, descriptions, when each was saved and by which routine.
+    #[tool(name = "list_pages", annotations(title = "List your pages", read_only_hint = true))]
+    async fn list_pages(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        let listed = async {
+            let hub = self.hub()?;
+            hub.pages(&hub.bot_of_page_tools(&caller(&parts)?)?)
+        };
+        answered(listed.await)
+    }
+
+    /// A page of yours with its program, to change it.
+    #[tool(name = "read_page", annotations(title = "Read a page", read_only_hint = true))]
+    async fn read_page(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<PageSlug>,
+    ) -> CallToolResult {
+        let read = async {
+            let hub = self.hub()?;
+            let (page, program) = hub.read_page(&hub.bot_of_page_tools(&caller(&parts)?)?, &request.slug)?;
+            Ok(json!({"page": page, "program": program}))
+        };
+        answered(read.await)
+    }
+
+    /// Deletes a page of yours and its program.
+    #[tool(name = "delete_page", annotations(title = "Delete a page", destructive_hint = true))]
+    async fn delete_page(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(request): Parameters<PageSlug>,
+    ) -> CallToolResult {
+        let deleted = async {
+            let hub = self.hub()?;
+            hub.delete_page(&hub.bot_of_page_tools(&caller(&parts)?)?, &request.slug)?;
+            Ok(json!({"deleted": request.slug}))
+        };
+        answered(deleted.await)
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for BotTools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+}
+
+/// The computer use driver of a bot's agent, on `BOT_DRIVER_PATH`: the server passes its calls on to
+/// the bot's screen.
+#[derive(Clone)]
+struct BotDriver {
+    hub: Weak<Hub>,
+}
+
+impl ServerHandler for BotDriver {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, rmcp::ErrorData> {
+        let listed = async { self.hub.upgrade().context("Your server is stopping.")?.bot_driver_tools().await };
+        let tools = listed.await.map_err(|error| rmcp::ErrorData::internal_error(format!("{error:#}"), None))?;
+        Ok(ListToolsResult::with_all_items(tools))
+    }
+
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, rmcp::ErrorData> {
+        let called = async {
+            let hub = self.hub.upgrade().context("Your server is stopping.")?;
+            let caller = context.extensions.get::<Parts>().context("The caller has no thread.").and_then(caller)?;
+            hub.call_bot_driver(&caller, request).await
+        };
+        Ok(called
+            .await
+            .unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]).into()))
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CreateRoutine {
+    /// A short name the user sees, such as "Check the deploys".
+    pub name: String,
+    /// What you are told when it runs: what to do, and what to tell the user.
+    pub prompt: String,
+    pub trigger: TriggerInput,
+    /// An IANA time zone, such as Europe/London, for the times; the user's when left out.
+    pub time_zone: Option<String>,
+    /// What to do about a run missed while the server was off: run once when it is back (the
+    /// default), or skip it.
+    pub missed: Option<MissedInput>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UpdateRoutine {
+    /// The routine's id, from list_routines.
+    pub id: String,
+    pub name: Option<String>,
+    pub prompt: Option<String>,
+    pub trigger: Option<TriggerInput>,
+    pub time_zone: Option<String>,
+    pub missed: Option<MissedInput>,
+    /// Switches it on or off.
+    pub enabled: Option<bool>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct RoutineId {
+    /// The routine's id, from list_routines.
+    pub id: String,
+}
+
+/// When a routine runs. Times are "HH:MM", 24-hour.
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum TriggerInput {
+    /// Every day at a time.
+    Daily { at: String },
+    /// On some days of the week at a time; days are "mon" … "sun".
+    Weekly { days: Vec<DayInput>, at: String },
+    /// Every so many minutes.
+    Every { minutes: u32 },
+    /// Every so many minutes the server runs a shell command in your home folder, or fetches a
+    /// page, and runs the routine only when what it returns changed, telling you what it returned.
+    /// Give `command` or `url`.
+    Watch { command: Option<String>, url: Option<String>, every_minutes: u32 },
+}
+
+impl From<TriggerInput> for Trigger {
+    fn from(input: TriggerInput) -> Self {
+        match input {
+            TriggerInput::Daily { at } => Self::Daily { at },
+            TriggerInput::Weekly { days, at } => Self::Weekly { days: days.into_iter().map(Into::into).collect(), at },
+            TriggerInput::Every { minutes } => Self::Every { minutes },
+            TriggerInput::Watch { url: Some(url), every_minutes, .. } => {
+                Self::Watch { check: WatchCheck::Url(url), every_minutes }
+            }
+            TriggerInput::Watch { command, every_minutes, .. } => {
+                Self::Watch { check: WatchCheck::Command(command.unwrap_or_default()), every_minutes }
+            }
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum DayInput {
+    Mon,
+    Tue,
+    Wed,
+    Thu,
+    Fri,
+    Sat,
+    Sun,
+}
+
+impl From<DayInput> for Day {
+    fn from(input: DayInput) -> Self {
+        Day::ALL[input as usize]
+    }
+}
+
+#[derive(Deserialize, JsonSchema, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub enum MissedInput {
+    RunOnce,
+    Skip,
+}
+
+impl From<MissedInput> for MissedRuns {
+    fn from(input: MissedInput) -> Self {
+        match input {
+            MissedInput::RunOnce => Self::RunOnce,
+            MissedInput::Skip => Self::Skip,
+        }
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct SavePage {
+    /// What names the page: lowercase letters, digits and dashes, such as "ci-health". Saving
+    /// under a slug you have already replaces that page.
+    pub slug: String,
+    /// A few words the user sees, such as "CI health".
+    pub title: String,
+    /// One short line under the title: what it shows.
+    pub description: Option<String>,
+    /// The openui-lang program, with or without its fence.
+    pub program: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct PageSlug {
+    /// The page's slug, from list_pages.
+    pub slug: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct UpdateBot {
+    /// One short line, such as "Watches the deploys and tells you when one fails".
+    pub description: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -909,7 +1390,10 @@ fn described(item: &Item) -> (&'static str, &'static str, String) {
         ItemKind::User { text, context, programs, side_chats, .. } => {
             ("user", "done", crate::thread_links::told(ui::told(text, context.as_ref(), programs), side_chats))
         }
-        ItemKind::Assistant { text } => ("assistant", "done", text.clone()),
+        ItemKind::Assistant { text } => match &item.actor {
+            Actor::Bot { name, .. } => ("assistant", "done", format!("{name}: {text}")),
+            _ => ("assistant", "done", text.clone()),
+        },
         ItemKind::Thinking { text } => ("thinking", "done", text.clone()),
         ItemKind::Tool { call } if let Some(message) = call.sent_to_user() => ("assistant", "done", message),
         ItemKind::Tool { call } => {
@@ -930,6 +1414,20 @@ fn described(item: &Item) -> (&'static str, &'static str, String) {
         ItemKind::Compaction { before, after } => {
             let tokens = |count: &Option<u64>| count.map_or("?".to_string(), |count| count.to_string());
             ("compaction", "done", format!("Context compacted from {} to {} tokens", tokens(before), tokens(after)))
+        }
+        ItemKind::MemorySaved => ("memory_saved", "done", "Memory saved; a new session started".to_string()),
+        ItemKind::RoutineRun { name, outcome, .. } => {
+            let how = outcome.map_or("running", |outcome| match outcome {
+                RunOutcome::Done => "done",
+                RunOutcome::NothingNew => "nothing new",
+                RunOutcome::Failed => "failed",
+                RunOutcome::Skipped => "skipped",
+            });
+            ("routine_run", "done", format!("The routine \"{name}\" ran: {how}"))
+        }
+        ItemKind::MemberTurn { name, quiet, .. } => {
+            let how = if *quiet { "had nothing to add" } else { "answered" };
+            ("member_turn", "done", format!("{name} {how}"))
         }
         ItemKind::Unknown => ("unknown", "done", String::new()),
     }
@@ -996,6 +1494,8 @@ mod tests {
             reports: false,
             started_by: None,
             started_on: None,
+            bot_id: None,
+            group_id: None,
         };
         store.save_thread(&stored).unwrap();
         let call = |name: &str, input: &str| ToolCall {
@@ -1033,6 +1533,7 @@ mod tests {
                 media: vec![],
                 files: Vec::new(),
                 parent: None,
+                actor: Default::default(),
                 ui: Default::default(),
                 kind,
             };

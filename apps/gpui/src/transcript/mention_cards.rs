@@ -1,26 +1,37 @@
-//! What a model's or a server's chip opens under it. A model's, as the Mac's `ModelCard.swift`: the
-//! model with its agent's logo, what the open thread's server runs it with, and the mention that
-//! names it. A server's is the card its line in the sidebar opens, of what its machine does. The
-//! chip stays lit while it is open.
+//! What a model's, a server's or a group chat member's chip opens under it. A model's, as the Mac's
+//! `ModelCard.swift`: the model with its agent's logo, what the open thread's server runs it with,
+//! and the mention that names it. A server's is the card its line in the sidebar opens, of what its
+//! machine does. A member's, as the Mac's `BotChipCard`, is its bot's. The chip stays lit while it
+//! is open.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_protocol::model_mentions::written;
 use motile_protocol::server_mentions::SCHEME as SERVER_SCHEME;
+use motile_protocol::thread_links::bot_url;
 use motile_protocol::wire::{Agent, ModelInfo};
 
 use crate::models::{ModelInfoExt, agent_name};
 use crate::store::Store;
-use crate::theme::{IconSize, Radius, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::ui::bot_face::{Mood, face_color, moving_face};
 use crate::ui::dropdown::{backdrop, drop_from, over_content, room};
 use crate::ui::{dropdown_card, icons, logos};
 
 pub const MODEL_SCHEME: &str = "motile://model/";
+/// What a group chat member's @mention chip stands for, by its bot.
+pub const MEMBER_SCHEME: &str = "motile-member:";
 
 const WIDTH: f32 = 300.;
 const LOGO_BOX: f32 = 32.;
 /// Every line's icon, beside its 12-point text.
 const ICON: IconSize = IconSize::Sm;
+const MEMBER_CARD_WIDTH: f32 = 300.;
+const MEMBER_EDGE: f32 = 14.;
+const MEMBER_FACT_GAP: f32 = 8.;
+const MEMBER_DESCRIPTION_LINES: usize = 3;
+const MEMBER_FACE: IconSize = IconSize::Xxl;
+const SETTINGS_SIZE: ControlSize = ControlSize::Regular;
 
 #[derive(Default)]
 struct MentionCards {
@@ -37,9 +48,18 @@ struct Open {
     focus: FocusHandle,
 }
 
-/// Whether the address is a model's or a server's chip's, which opens its card.
+/// Whether the address is a model's, a server's or a member's chip's, which opens its card.
 pub fn opens(url: &str) -> bool {
-    url.starts_with(MODEL_SCHEME) || url.starts_with(SERVER_SCHEME)
+    url.starts_with(MODEL_SCHEME) || url.starts_with(SERVER_SCHEME) || is_member(url)
+}
+
+/// The address a member's chip opens its bot's card by.
+pub fn member_url(bot_id: &str) -> String {
+    format!("{MEMBER_SCHEME}{bot_id}")
+}
+
+pub fn is_member(url: &str) -> bool {
+    url.starts_with(MEMBER_SCHEME)
 }
 
 /// The address a server's chip opens its card by.
@@ -118,13 +138,18 @@ fn parse(url: &str) -> Option<(Agent, &str)> {
 /// closes.
 pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyElement> {
     let open = cx.try_global::<MentionCards>()?.open.as_ref()?;
-    let card = match server_of(&open.url) {
-        Some(server_id) => {
+    let member = open.url.strip_prefix(MEMBER_SCHEME);
+    let card = match (member, server_of(&open.url)) {
+        (Some(bot_id), _) => {
+            let state = store.read(cx);
+            member_details(state, state.bot(bot_id)?, cx)
+        }
+        (None, Some(server_id)) => {
             let state = store.read(cx);
             let server = state.server(Some(server_id)).filter(|_| shows_stats(state, server_id))?;
             crate::sidebar::stats_card(store, server, room(open.chip, window), cx)
         }
-        None => {
+        (None, None) => {
             let (agent, model) = parse(&open.url)?;
             let state = store.read(cx);
             let server_id = state.selected_thread().map(|thread| thread.server_id.clone());
@@ -228,6 +253,134 @@ fn details(store: &Store, server_id: Option<&str>, agent: Agent, model: &str, cx
         .gap(px(12.))
         .child(header)
         .child(div().flex().flex_col().gap(px(8.)).children(lines))
+}
+
+/// A bot's card, as the Mac's `BotChipCard`: its face, name and what it is for, a line, how it
+/// is, its model and its next routine, and the ways to its settings and its chat.
+fn member_details(store: &Store, bot: &motile_core::bots::BotView, cx: &App) -> Div {
+    let c = colors(cx);
+    let tint = face_color(bot.color, cx);
+    let (state, state_color) = member_state(bot, cx);
+    let model = store.label_of_model(bot.bot.model.as_deref(), &bot.bot.agent_account, bot.bot.agent, &bot.server_id);
+    let next = bot
+        .routines
+        .iter()
+        .filter(|routine| routine.next_text.is_some() && routine.routine.next_run_at.is_some())
+        .min_by(|a, b| a.routine.next_run_at.unwrap_or(f64::MAX).total_cmp(&b.routine.next_run_at.unwrap_or(f64::MAX)))
+        .map(|routine| {
+            let when = routine.next_text.as_deref().unwrap_or_default();
+            format!("{} · {}", routine.routine.name, when.strip_prefix("Next: ").unwrap_or(when))
+        });
+    let fact =
+        |label: &'static str, value: String, tone: Hsla| {
+            div()
+                .flex()
+                .gap(px(MEMBER_FACT_GAP))
+                .text_size(TextSize::Sm)
+                .whitespace_nowrap()
+                .child(div().flex_none().text_color(c.muted_foreground).child(label))
+                .child(
+                    div().flex_1().min_w_0().flex().justify_end().child(
+                        div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(tone).child(value),
+                    ),
+                )
+        };
+    let description = if bot.bot.description.is_empty() { "Bot".to_string() } else { bot.bot.description.clone() };
+    let header = div()
+        .p(px(MEMBER_EDGE))
+        // The settings button lies in its corner.
+        .pr(px(settings_inset() + SETTINGS_SIZE.height() + 8.))
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .child(moving_face(&bot.drawing, tint, MEMBER_FACE.side(), Mood::of(bot)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .text_size(TextSize::Sm)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(tint)
+                        .truncate()
+                        .child(bot.bot.name.clone()),
+                )
+                .child(
+                    div()
+                        .text_size(TextSize::Xs)
+                        .text_color(c.muted_stronger_foreground)
+                        .line_clamp(MEMBER_DESCRIPTION_LINES)
+                        .child(description),
+                ),
+        );
+    let facts = div()
+        .p(px(MEMBER_EDGE))
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .child(fact("State", state, state_color))
+        .child(fact("Model", model, c.foreground))
+        .when_some(next, |facts, next| facts.child(fact("Next", next, c.foreground)));
+    let (bot_id, url) = (bot.bot.id.clone(), bot_url(&bot.server_id, &bot.bot.id));
+    let help = format!("{}'s settings", bot.bot.name);
+    let settings = crate::ui::ActionButton::icon("member-card-settings", "sliders-horizontal", help)
+        .size(SETTINGS_SIZE)
+        .surface(Surface::Popover)
+        .on_click(card_action(move |store, _| store.open_bot_settings(&bot_id)));
+    let open = crate::ui::ActionButton::new("member-card-open", "Open Chat")
+        .symbol("message-square")
+        .primary()
+        .size(ControlSize::Regular)
+        .fills(true)
+        .on_click(card_action(move |store, cx| store.open_link(&url, cx)));
+    crate::ui::dropdown_card(div(), cx)
+        .relative()
+        .w(px(MEMBER_CARD_WIDTH))
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(crate::ui::divider_on(Surface::Popover, cx))
+        .child(facts)
+        .child(div().px(px(MEMBER_EDGE)).pb(px(MEMBER_EDGE)).child(open))
+        .child(div().absolute().top(px(settings_inset())).right(px(settings_inset())).child(settings))
+}
+
+/// How far the settings button stands from the card's top and right, concentric with its corner.
+fn settings_inset() -> f32 {
+    crate::ui::dropdown_list::RADIUS - SETTINGS_SIZE.radius()
+}
+
+/// A button of the card: it closes the card and does `action` to the store.
+fn card_action(
+    action: impl Fn(&mut Store, &mut Context<Store>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    move |_, _, cx| {
+        close(cx);
+        let Some(entity) = super::thread_links::store(cx) else { return };
+        entity.update(cx, |store, cx| {
+            action(store, cx);
+            cx.notify();
+        });
+    }
+}
+
+/// What the bot does now, in the colour the Mac's card says it in.
+fn member_state(bot: &motile_core::bots::BotView, cx: &App) -> (String, Hsla) {
+    let c = colors(cx);
+    if bot.bot.asleep_at.is_some() {
+        return ("Asleep".to_string(), c.muted_foreground);
+    }
+    if bot.needs_you {
+        return ("Needs you".to_string(), c.warning);
+    }
+    if !bot.bot.running {
+        return ("Idle".to_string(), c.foreground);
+    }
+    (bot.working.as_ref().map_or("Working".to_string(), |routine| format!("Running {routine}")), c.process)
 }
 
 #[cfg(test)]

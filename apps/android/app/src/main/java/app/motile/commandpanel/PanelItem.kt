@@ -2,6 +2,8 @@ package app.motile.commandpanel
 
 import app.motile.platform.Symbol
 import app.motile.core.Project as ProjectInfo
+import app.motile.core.BotInfo
+import app.motile.core.GroupInfo
 import app.motile.core.ProjectImage
 
 internal class PanelSection(val title: String, val items: List<PanelItem>)
@@ -12,6 +14,8 @@ internal sealed interface PanelIcon {
     data class Project(val project: ProjectInfo?) : PanelIcon
     /** The image itself, as the project's icon would show it. */
     data class Image(val image: ProjectImage, val project: ProjectInfo) : PanelIcon
+    data class Bot(val bot: BotInfo) : PanelIcon
+    data class Group(val group: GroupInfo) : PanelIcon
 }
 
 internal class PanelItem(

@@ -15,7 +15,8 @@ use motile_protocol::wire::PointedFile;
 
 use super::file_links;
 use super::highlight::Spans;
-use super::rows::{ChipFile, ChipThread, SkillChip};
+use super::rows::{Bubble, ChipFile, ChipThread, SkillChip, mention_chips};
+use crate::bots::groups::MemberView;
 
 /// A prose block is closed at the next top-level boundary once it is this long, so that no
 /// single row of the transcript is expensive to lay out.
@@ -60,6 +61,9 @@ pub struct Prose {
     /// points at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<SkillChip>,
+    /// A chat's reply is a bubble.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bubble: Option<Bubble>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -242,6 +246,32 @@ pub fn links_in(text: &str) -> Vec<Link> {
 
 pub fn utf16_len(text: &str) -> u32 {
     text.encode_utf16().count() as u32
+}
+
+/// Makes the @mentions of `members` in the prose chips, the `@` the room for the face, but those in
+/// code, a link or another chip.
+pub fn mark_mentions(prose: &mut Prose, members: &[MemberView]) {
+    let within = |at: u32, start: u32, len: u32| (start..start + len).contains(&at);
+    let taken = |at: u32| {
+        prose.chips.iter().any(|chip| within(at, chip.start, chip.len))
+            || prose.links.iter().any(|link| within(at, link.start, link.len))
+            || prose.runs.iter().any(|&[start, len, style]| style & CODE != 0 && within(at, start, len))
+    };
+    let mentions: Vec<SkillChip> =
+        mention_chips(&prose.text, members).into_iter().filter(|chip| !taken(chip.start)).collect();
+    if mentions.is_empty() {
+        return;
+    }
+    let mut at = 0;
+    let mut text = String::with_capacity(prose.text.len() + mentions.len());
+    for c in prose.text.chars() {
+        let mentioned = c == '@' && mentions.iter().any(|chip| chip.start == at);
+        text.push(if mentioned { CHIP_ROOM } else { c });
+        at += c.len_utf16() as u32;
+    }
+    prose.text = text;
+    prose.chips.extend(mentions);
+    prose.chips.sort_by_key(|chip| chip.start);
 }
 
 impl Builder<'_> {
@@ -634,6 +664,7 @@ impl Builder<'_> {
                             thread,
                             file: None,
                             quote: None,
+                            member: None,
                             model: None,
                             server: None,
                         });
@@ -687,6 +718,7 @@ impl Builder<'_> {
             thread: None,
             file: Some(file),
             quote: None,
+            member: None,
             model: None,
             server: None,
         });

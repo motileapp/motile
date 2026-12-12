@@ -24,6 +24,8 @@ use crate::ui::{Chip, Spinner, icons, skill_chip};
 
 const ROW_HEIGHT: f32 = 32.;
 const INSET: f32 = 4.;
+/// The room between the members to mention and the composer under them.
+const MENTION_GAP: f32 = 8.;
 /// As many rows as show before the rest scroll, the last cut in half to say there are more.
 const SHOWN_ROWS: f32 = 7.5;
 /// The fewest rows shown, however little room there is.
@@ -106,6 +108,27 @@ impl Composer {
         }
     }
 
+    /// Punctuation typed after the space a picked chip left stands against the chip, as it would
+    /// against a word.
+    pub(super) fn tighten_after_chip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text.read(cx);
+        let (value, cursor) = (text.value(), text.cursor());
+        let spaced = |end: usize| {
+            let after = value.get(end..)?.strip_prefix(' ')?;
+            crate::ui::skill_chip::punctuated(after).then_some(end)
+        };
+        let Some(space) =
+            text.tokens().iter().find_map(|kept| spaced(kept.range().end)).filter(|space| *space < cursor)
+        else {
+            return;
+        };
+        self.text.update(cx, |text, cx| {
+            text.set_selected_range(space..space + 1, cx);
+            text.replace("", window, cx);
+            text.set_selected_range(cursor - 1..cursor - 1, cx);
+        });
+    }
+
     /// Makes chips of the text's `$name`s of skills and threads' links: those a space or a line
     /// follows, and with `at_end` the one that ends the text too.
     fn chipify(&mut self, at_end: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -155,6 +178,7 @@ impl Composer {
             PickKind::Skill => skill_token(&pick.name, pick.label, false),
             PickKind::Command => skill_token(&pick.name, pick.label, true),
             PickKind::Thread(link) | PickKind::Model(link) | PickKind::Server(link) => token(link, pick.label),
+            PickKind::Mention(bot_id) => mention_token(&pick.name, &bot_id),
         };
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
@@ -171,6 +195,7 @@ impl Composer {
         let c = colors(cx);
         let skills = &self.store.read(cx).skills;
         let ours = skills.scope == self.scope;
+        let mentions = skills.menu.as_ref().is_some_and(|menu| menu.rows.iter().any(|row| row.member.is_some()));
         let content = match skills.menu.as_ref().filter(|_| ours) {
             Some(menu) => Some(self.skill_list(Rc::new(menu.rows.clone()), skills.highlight, cx)),
             None if ours && skills.loading => Some(loading_row(cx)),
@@ -182,7 +207,10 @@ impl Composer {
                 .occlude()
                 .shadow(c.shadow(theme::ShadowSize::Lg, theme::Opacity::Shadow))
                 .child(div().flex_1().min_w_0().child(content));
-            div().absolute().bottom_0().left_0().right_0().child(strip)
+            // The members to mention float apart from the composer, as a menu of their own.
+            let strip =
+                strip.when(mentions, |strip| strip.mb_0().pb_0().border_b_1().rounded(px(strips::STRIP_RADIUS)));
+            div().absolute().bottom(px(if mentions { MENTION_GAP } else { 0. })).left_0().right_0().child(strip)
         });
         let room = self.skills.room.clone();
         let measure = canvas(
@@ -222,10 +250,17 @@ impl Composer {
     fn skill_row(&self, index: usize, row: &SkillRow, lit: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = colors(cx);
         let click = self.store.clone();
-        // Motile's own commands, the servers, the models and the threads aren't skills, and say what
-        // they are.
+        // Motile's own commands, the members, the servers, the models and the threads aren't
+        // skills, and say what they are.
         let size = IconSize::text(skill_chip::TEXT_SIZE);
+        let face = || match crate::transcript::thread_links::bot_lead(row.member.as_deref().unwrap_or_default(), cx) {
+            skill_chip::Lead::Face(drawing, color) => {
+                crate::ui::bot_face::bot_face(&drawing, color, size.side()).into_any_element()
+            }
+            _ => icons::symbol(skill_chip::Kind::Member.symbol(), size).text_color(c.foreground).into_any_element(),
+        };
         let lead = match (&row.model, &row.link, row.source.as_str()) {
+            _ if row.member.is_some() => face(),
             _ if let Some(server) = &row.server => icons::symbol(crate::models::server_icon_named(&server.icon), size)
                 .text_color(c.foreground)
                 .into_any_element(),
@@ -282,16 +317,17 @@ impl Composer {
                             .truncate()
                             .child(row.description.clone()),
                     )
-                    .child(div().w(px(8.)).flex_none())
-                    .child(
-                        Chip::new(row.source.clone())
-                            .icon(match row.source_symbol.as_str() {
-                                "motile" => "icons/motile-symbol.svg".to_string(),
-                                symbol => symbol.to_string(),
-                            })
-                            .surface(Surface::Composer)
-                            .row(lit.then_some(Layer::Row)),
-                    ),
+                    .when(!row.source.is_empty(), |line| {
+                        line.child(div().w(px(8.)).flex_none()).child(
+                            Chip::new(row.source.clone())
+                                .icon(match row.source_symbol.as_str() {
+                                    "motile" => "icons/motile-symbol.svg".to_string(),
+                                    symbol => symbol.to_string(),
+                                })
+                                .surface(Surface::Composer)
+                                .row(lit.then_some(Layer::Row)),
+                        )
+                    }),
             )
     }
 }
@@ -323,11 +359,20 @@ fn skill_token(name: &str, label: impl Into<SharedString>, command: bool) -> Inl
     token(format!("{}{name}", if command { '/' } else { '$' }), label)
 }
 
-/// A chip of `spans`: a server's or a model's stands for its mention, a thread's, a quote's or an
-/// answer's for its link.
+/// A group chat member's chip, which stands for its `@name` and knows its bot by its id.
+fn mention_token(name: &str, bot_id: &str) -> InlineToken {
+    InlineToken::new(crate::transcript::mention_cards::member_url(bot_id), format!("@{name}"))
+        .with_label(name.to_string())
+}
+
+/// A chip of `spans`: a server's or a model's stands for its mention, a member's for its `@name`,
+/// a thread's, a quote's or an answer's for its link.
 fn span_token(span: SkillSpan) -> InlineToken {
     if let Some(server) = span.server {
         return token(server.written, span.label);
+    }
+    if let Some(member) = span.member {
+        return mention_token(&member.name, &member.bot_id);
     }
     match (span.model, span.quote, span.thread) {
         (Some(model), _, _) => token(model.written, span.label),
@@ -353,6 +398,7 @@ fn skill_chip(text: &str, range: Range<usize>, token: &InlineToken, cx: &App) ->
         thread: None,
         file: None,
         quote: None,
+        member: None,
         model: None,
         server: None,
     })
@@ -365,15 +411,43 @@ fn thread_address(link: &str) -> String {
 }
 
 /// The address of the thread a chip links to, if it is a thread's.
-pub(super) fn thread_url(token: &InlineToken) -> Option<String> {
+fn thread_url(token: &InlineToken) -> Option<String> {
     let text = token.text();
     let link = motile_protocol::thread_links::links(text).into_iter().next()?;
     Some(motile_protocol::thread_links::url(link.server, link.thread_id))
 }
 
-/// What the chip stands for, by what it writes: `/name`, a model's or a server's mention, a quote's,
-/// an answer's or a thread's link, or `$name`.
+/// What a chip leads with in place of its kind's symbol, a model's agent logo, a thread's project
+/// icon or a member's face, and the colour a member's chip is washed in.
+pub(super) fn chip_lead(token: &InlineToken, kind: skill_chip::Kind, cx: &App) -> (Option<AnyElement>, Option<Hsla>) {
+    let side = skill_chip::SYMBOL_SIZE;
+    match kind {
+        skill_chip::Kind::Model(agent) => (Some(crate::ui::logos::agent_icon(agent, side, cx)), None),
+        skill_chip::Kind::Thread => {
+            let icon = thread_url(token)
+                .map(|url| crate::transcript::thread_links::icon(&url, side, kind.color(colors(cx)), cx));
+            (icon, None)
+        }
+        skill_chip::Kind::Member => match token
+            .id()
+            .strip_prefix(crate::transcript::mention_cards::MEMBER_SCHEME)
+            .map(|bot_id| crate::transcript::thread_links::bot_lead(bot_id, cx))
+        {
+            Some(skill_chip::Lead::Face(drawing, color)) => {
+                (Some(crate::ui::bot_face::bot_face(&drawing, color, side.side()).into_any_element()), Some(color))
+            }
+            _ => (None, None),
+        },
+        _ => (None, None),
+    }
+}
+
+/// What the chip stands for: a member by its bot, or by what it writes: `/name`, a model's or a
+/// server's mention, a quote's, an answer's or a thread's link, or `$name`.
 pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
+    if crate::transcript::mention_cards::is_member(token.id()) {
+        return skill_chip::Kind::Member;
+    }
     let text = token.text();
     if let Some(mention) = motile_protocol::model_mentions::mentions(text).first().filter(|it| it.range.start == 0) {
         return skill_chip::Kind::Model(mention.agent);

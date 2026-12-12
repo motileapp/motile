@@ -50,6 +50,40 @@ pub fn parse(url: &str) -> Option<(Option<&str>, &str)> {
     }
 }
 
+/// Where a bot opens: `motile://bot/<server>/<bot>`.
+pub const BOT_SCHEME: &str = "motile://bot/";
+
+pub fn bot_url(server: &str, bot_id: &str) -> String {
+    format!("{BOT_SCHEME}{server}/{bot_id}")
+}
+
+/// The server and the bot a bot's address names.
+pub fn parse_bot(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix(BOT_SCHEME)?;
+    let (server, bot) = rest.split_once('/')?;
+    let segment = |part: &str| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (segment(server) && segment(bot)).then_some((server, bot))
+}
+
+/// Where a group chat opens: `motile://group/<server>/<group>`.
+pub const GROUP_SCHEME: &str = "motile://group/";
+
+pub fn group_url(server: &str, group_id: &str) -> String {
+    format!("{GROUP_SCHEME}{server}/{group_id}")
+}
+
+/// The server and the group chat a group chat's address names.
+pub fn parse_group(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix(GROUP_SCHEME)?;
+    let (server, group) = rest.split_once('/')?;
+    let segment = |part: &str| {
+        !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    };
+    (segment(server) && segment(group)).then_some((server, group))
+}
+
 /// The thread links written in `text`, in order.
 pub fn links(text: &str) -> Vec<ThreadLink<'_>> {
     scheme_links(text, SCHEME)
@@ -85,6 +119,28 @@ pub fn scheme_links<'a>(text: &'a str, scheme: &str) -> Vec<(Range<usize>, &'a s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bots_address_names_its_server_and_the_bot() {
+        let url = bot_url("s1", "b-1");
+
+        assert_eq!(url, "motile://bot/s1/b-1");
+        assert_eq!(parse_bot(&url), Some(("s1", "b-1")));
+        assert_eq!(parse_bot("motile://bot/b-1"), None);
+        assert_eq!(parse_bot("motile://bot/s1/b 1"), None);
+        assert_eq!(parse("motile://bot/s1/b-1"), None);
+    }
+
+    #[test]
+    fn a_group_chats_address_names_its_server_and_the_group() {
+        let url = group_url("s1", "g-1");
+
+        assert_eq!(url, "motile://group/s1/g-1");
+        assert_eq!(parse_group(&url), Some(("s1", "g-1")));
+        assert_eq!(parse_group("motile://group/g-1"), None);
+        assert_eq!(parse_bot(&url), None);
+        assert_eq!(parse(&url), None);
+    }
 
     #[test]
     fn a_link_names_a_thread_of_a_server_or_of_the_message_s_own() {

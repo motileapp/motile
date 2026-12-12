@@ -11,6 +11,7 @@ struct SidebarScreen: View {
     @AppStorage("sidebar.doneExpanded") private var archivedExpanded = false
     @AppStorage("sidebar.workingExpanded") private var workingExpanded = true
     @AppStorage("sidebar.snoozedExpanded") private var snoozedExpanded = false
+    @AppStorage("sidebar.sleepingExpanded") private var sleepingExpanded = true
     @AppStorage("sidebar.serversExpanded") private var serversExpanded = false
     @State private var renaming: ThreadInfo?
     @State private var deleting: ThreadInfo?
@@ -25,9 +26,10 @@ struct SidebarScreen: View {
 
     var body: some View {
         let searching = store.isSearchingThreads
-        let active = searching ? [] : store.activeThreads
+        let active = searching ? [] : store.listedActive
         let sections: [(section: ThreadSection, threads: [ThreadInfo])] = searching ? [] : [
-            (.working, store.workingThreads), (.snoozed, store.snoozedThreads), (.archived, store.archivedThreads),
+            (.working, store.listedWorking), (.sleeping, store.listedSleeping), (.snoozed, store.snoozedThreads),
+            (.archived, store.archivedThreads),
         ]
         let results = store.searchResults
         // Only keys steer the results, so without a keyboard none is lit.
@@ -61,12 +63,14 @@ struct SidebarScreen: View {
                     store.move(thread, to: index, among: items.map { $0.listedThread?.section == thread.section ? $0.listedThread : nil })
                 },
                 menu: { item in
+                    if let bot = item.bot { return store.botActions(for: bot) }
+                    if let group = item.group { return store.groupActions(for: group) }
                     guard let thread = item.thread else { return [] }
                     return store.rowActions(for: thread, rename: beginRename, delete: { deleting = $0 })
                 },
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
-                    ThreadPeek.shared.point(at: item?.thread, row: row, in: view, store: store)
+                    ThreadPeek.shared.point(at: item?.bot == nil && item?.group == nil ? item?.thread : nil, row: row, in: view, store: store)
                 },
                 stretched: "gap",
                 stretchedLeast: ListDivider.height
@@ -116,6 +120,25 @@ struct SidebarScreen: View {
                 .accessibilityAddTraits(.isImage)
                 .accessibilityLabel("Motile")
             Spacer()
+            Menu {
+                Button("New Bot") { store.openNewBot() }
+                    .disabled(store.botServers.isEmpty)
+                if !store.groupServers.isEmpty {
+                    Button("New Group Chat") { store.openNewGroup() }
+                }
+                Button("Add a Project") { store.addProject() }
+                    .disabled(store.servers.isEmpty)
+                Button("Clone from GitHub") { store.cloneFromGitHub() }
+                    .disabled(store.servers.isEmpty)
+            } label: {
+                Image(.plus, size: .lg)
+                    .foregroundStyle(Color.themeForeground)
+                    .frame(width: GlassButtonStyle.side, height: GlassButtonStyle.side)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .glassButton(in: Circle())
+            .accessibilityLabel("New bot or project")
             Button {
                 store.openPanel(.commands)
             } label: {
@@ -140,7 +163,7 @@ struct SidebarScreen: View {
         active: [ThreadInfo], starting: [ListedDraft], sections: [(section: ThreadSection, threads: [ThreadInfo])]
     ) -> [SidebarItem] {
         var items: [SidebarItem] = [.drafts]
-        items += active.map(SidebarItem.active)
+        items += active.map { store.bot(ofChat: $0.id).map(SidebarItem.bot) ?? store.group(ofChat: $0.id).map(SidebarItem.group) ?? .active($0) }
         if active.isEmpty { items.append(.empty) }
         if store.offersNewThread(drafts: store.listedDrafts, active: active) {
             items.append(.newThread)
@@ -153,7 +176,9 @@ struct SidebarScreen: View {
             let starting = section == .working ? starting : []
             items.append(.header(section, starting.count + threads.count))
             guard expanded(section).wrappedValue else { continue }
-            items += starting.map(SidebarItem.starting) + threads.map(SidebarItem.slim)
+            items += starting.map(SidebarItem.starting) + threads.map {
+                store.bot(ofChat: $0.id).map(SidebarItem.slimBot) ?? store.group(ofChat: $0.id).map(SidebarItem.slimGroup) ?? .slim($0)
+            }
         }
         return items
     }
@@ -162,6 +187,7 @@ struct SidebarScreen: View {
         switch section {
         case .working: $workingExpanded
         case .snoozed: $snoozedExpanded
+        case .sleeping: $sleepingExpanded
         default: $archivedExpanded
         }
     }
@@ -199,6 +225,24 @@ struct SidebarScreen: View {
             } else {
                 row.rowSwipe(swipeActions(thread), isOpen: swipe(item.id, swiped: shown.swiped))
             }
+        case .bot(let bot):
+            BotRow(bot: bot, selected: selection == .thread(bot.chatID), open: open)
+                .equatable()
+                .rowSwipe(botSwipeActions(bot), isOpen: swipe(item.id, swiped: shown.swiped))
+        case .slimBot(let bot):
+            SlimBotRow(bot: bot, selected: selection == .thread(bot.chatID), open: open)
+                .equatable()
+                .frame(height: slimRowHeight)
+                .rowSwipe(botSwipeActions(bot), isOpen: swipe(item.id, swiped: shown.swiped))
+        case .group(let group):
+            GroupRow(group: group, selected: selection == .thread(group.chatID), open: open)
+                .equatable()
+                .rowSwipe(groupSwipeActions(group), isOpen: swipe(item.id, swiped: shown.swiped))
+        case .slimGroup(let group):
+            SlimGroupRow(group: group, selected: selection == .thread(group.chatID), open: open)
+                .equatable()
+                .frame(height: slimRowHeight)
+                .rowSwipe(groupSwipeActions(group), isOpen: swipe(item.id, swiped: shown.swiped))
         case .result(let result):
             SearchResultRow(result: result, highlighted: result.id == shown.highlighted, open: openSearchResult)
         case .empty:
@@ -206,7 +250,7 @@ struct SidebarScreen: View {
                 if store.isSearchingThreads {
                     SearchEmptyLine(size: .sm)
                 } else {
-                    Text(store.allThreads.isEmpty ? "No threads yet" : "No active threads")
+                    Text(store.allThreads.isEmpty && store.bots.isEmpty ? "No threads yet" : "No active threads")
                         .font(.ui(.sm))
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                 }
@@ -258,7 +302,26 @@ struct SidebarScreen: View {
             return [.button(.alarmClockOff, "Wake", tint: .themeWarning) { store.wake([thread.id]) }]
         case .archived:
             return [.button(.undo2, "Unarchive", tint: .themeMutedForeground) { store.setArchived([thread.id], archived: false) }]
+        case .sleeping:
+            return []
         }
+    }
+
+    /// A bot is put to sleep as a thread is archived, and woken as one is brought back.
+    private func groupSwipeActions(_ group: GroupInfo) -> [SwipeAction] {
+        guard !group.outOfReach else { return [] }
+        if group.isAsleep {
+            return [.button(.sun, "Wake", tint: .themeMutedForeground) { store.wake(group) }]
+        }
+        return [.button(.moon, "Sleep", tint: .themeSuccess, leaves: true) { store.sleep(group, fromSidebar: true) }]
+    }
+
+    private func botSwipeActions(_ bot: BotInfo) -> [SwipeAction] {
+        guard !bot.deleting, !bot.outOfReach else { return [] }
+        if bot.isAsleep {
+            return [.button(.sun, "Wake", tint: .themeMutedForeground) { store.wake(bot) }]
+        }
+        return [.button(.moon, "Sleep", tint: .themeSuccess, leaves: true) { store.sleep(bot, fromSidebar: true) }]
     }
 
     private func sectionHeader(_ section: ThreadSection, count: Int) -> some View {
@@ -472,6 +535,10 @@ private enum SidebarItem: Identifiable {
     case gap
     case header(ThreadSection, Int)
     case slim(ThreadInfo)
+    case bot(BotInfo)
+    case slimBot(BotInfo)
+    case group(GroupInfo)
+    case slimGroup(GroupInfo)
     /// A draft being sent, whose thread takes its row once it is there.
     case starting(ListedDraft)
 
@@ -486,6 +553,10 @@ private enum SidebarItem: Identifiable {
         case .header(let section, _): "header:\(section.rawValue)"
         // A slim row has an id of its own, or the list keeps the thread's active row for it.
         case .slim(let thread): "slim:\(thread.id)"
+        case .bot(let bot): bot.chatID
+        case .slimBot(let bot): "slim:\(bot.chatID)"
+        case .group(let group): group.chatID
+        case .slimGroup(let group): "slim:\(group.chatID)"
         case .starting(let listed): "slim:\(listed.id)"
         }
     }
@@ -499,6 +570,24 @@ private enum SidebarItem: Identifiable {
     var listedThread: ThreadInfo? {
         switch self {
         case .active(let thread), .slim(let thread): thread
+        case .bot(let bot), .slimBot(let bot): bot.chat
+        case .group(let group), .slimGroup(let group): group.chat
+        default: nil
+        }
+    }
+
+    var group: GroupInfo? {
+        switch self {
+        case .group(let group), .slimGroup(let group): group
+        case .result(let result): result.group
+        default: nil
+        }
+    }
+
+    var bot: BotInfo? {
+        switch self {
+        case .bot(let bot), .slimBot(let bot): bot
+        case .result(let result): result.bot
         default: nil
         }
     }
@@ -511,7 +600,9 @@ private enum SidebarItem: Identifiable {
     var thread: ThreadInfo? {
         switch self {
         case .active(let thread), .slim(let thread): thread
-        case .result(let result): result.thread
+        case .bot(let bot), .slimBot(let bot): bot.chat
+        case .group(let group), .slimGroup(let group): group.chat
+        case .result(let result): result.chat
         default: nil
         }
     }

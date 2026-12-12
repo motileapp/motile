@@ -205,6 +205,8 @@ pub fn node(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Sta
         | UiKind::YouTube { .. } => media::media(node, cx, window, app),
         UiKind::Math { .. }
         | UiKind::Chart { .. }
+        | UiKind::Diagram { .. }
+        | UiKind::Heatmap { .. }
         | UiKind::Flashcard { .. }
         | UiKind::Celebration { .. }
         | UiKind::Svg { .. }

@@ -23,6 +23,7 @@ use motile_protocol::screen::{Frame, Packet, ScreenInfo, ScreenInput, ScreenStat
 use tokio::sync::{mpsc, watch};
 
 use crate::computer_use::ComputerUse;
+use crate::computer_use::bots::Watching;
 pub use encode::{Encoder, fit};
 
 /// Names a folder that makes the screen a moving test picture, for the tests and the dev apps. It
@@ -281,49 +282,88 @@ impl Screen {
     }
 
     /// Shows the screen to a client and takes its input, until either end stops.
-    pub async fn serve(&self, width: u32, height: u32, mut send: SendStream, recv: RecvStream) -> anyhow::Result<()> {
-        let feed = Feed::new(width, height);
-        let backend = match self.start(feed.clone()) {
-            Ok(backend) => backend,
-            Err(error) => {
-                let update = ScreenUpdate::Error { message: format!("{error:#}") };
-                write_packet(&mut send, &Packet::Update(update)).await?;
-                send.finish()?;
-                return Ok(());
-            }
-        };
-        let (to_backend, for_backend) = std::sync::mpsc::channel::<ToBackend>();
-        let driving =
-            std::thread::Builder::new().name("screen-input".into()).spawn(move || drive(backend, &for_backend))?;
-        let (packets, mut sent) = mpsc::channel::<Packet>(1);
-        let encoding = {
-            let feed = feed.clone();
-            std::thread::Builder::new().name("screen-encoder".into()).spawn(move || encode_loop(&feed, &packets))?
-        };
-        let mut reading = tokio::spawn(read_inputs(recv, feed.clone(), to_backend));
-        let ended = loop {
-            tokio::select! {
-                packet = sent.recv() => {
-                    let Some(packet) = packet else { break Ok(()) };
-                    let failed = matches!(packet, Packet::Update(ScreenUpdate::Error { .. }));
-                    if let Err(error) = write_packet(&mut send, &packet).await {
-                        break Err(error.into());
-                    }
-                    if failed {
-                        break Ok(());
-                    }
-                }
-                _ = &mut reading => break Ok(()),
-                _ = send.stopped() => break Ok(()),
-            }
-        };
-        feed.close();
-        reading.abort();
-        drop(sent);
-        let _ = tokio::task::spawn_blocking(move || (encoding.join(), driving.join())).await;
-        let _ = send.finish();
-        ended
+    pub async fn serve(&self, width: u32, height: u32, send: SendStream, recv: RecvStream) -> anyhow::Result<()> {
+        serve_from(width, height, send, recv, |feed| self.start(feed)).await
     }
+
+    /// Shows a bot's screen of its own, which `watching` reaches, or why it can't.
+    pub async fn serve_bot(
+        &self,
+        bot_id: &str,
+        watching: anyhow::Result<Watching>,
+        width: u32,
+        height: u32,
+        send: SendStream,
+        recv: RecvStream,
+    ) -> anyhow::Result<()> {
+        let start = |feed: Arc<Feed>| -> anyhow::Result<Box<dyn Backend>> {
+            let watching = watching.as_ref().map_err(|error| anyhow::anyhow!("{error:#}"))?;
+            if let Some(folder) = &self.stand_in {
+                let folder = folder.join("bots").join(bot_id);
+                std::fs::create_dir_all(&folder)?;
+                return fake::start(folder, feed);
+            }
+            #[cfg(target_os = "linux")]
+            return linux::start(watching.variables.clone(), feed);
+            #[cfg(not(target_os = "linux"))]
+            {
+                let _ = watching;
+                anyhow::bail!("The bots share this server's screen.")
+            }
+        };
+        serve_from(width, height, send, recv, start).await
+    }
+}
+
+/// Shows what `start` captures to a client and takes its input, until either end stops.
+async fn serve_from(
+    width: u32,
+    height: u32,
+    mut send: SendStream,
+    recv: RecvStream,
+    start: impl FnOnce(Arc<Feed>) -> anyhow::Result<Box<dyn Backend>>,
+) -> anyhow::Result<()> {
+    let feed = Feed::new(width, height);
+    let backend = match start(feed.clone()) {
+        Ok(backend) => backend,
+        Err(error) => {
+            let update = ScreenUpdate::Error { message: format!("{error:#}") };
+            write_packet(&mut send, &Packet::Update(update)).await?;
+            send.finish()?;
+            return Ok(());
+        }
+    };
+    let (to_backend, for_backend) = std::sync::mpsc::channel::<ToBackend>();
+    let driving =
+        std::thread::Builder::new().name("screen-input".into()).spawn(move || drive(backend, &for_backend))?;
+    let (packets, mut sent) = mpsc::channel::<Packet>(1);
+    let encoding = {
+        let feed = feed.clone();
+        std::thread::Builder::new().name("screen-encoder".into()).spawn(move || encode_loop(&feed, &packets))?
+    };
+    let mut reading = tokio::spawn(read_inputs(recv, feed.clone(), to_backend));
+    let ended = loop {
+        tokio::select! {
+            packet = sent.recv() => {
+                let Some(packet) = packet else { break Ok(()) };
+                let failed = matches!(packet, Packet::Update(ScreenUpdate::Error { .. }));
+                if let Err(error) = write_packet(&mut send, &packet).await {
+                    break Err(error.into());
+                }
+                if failed {
+                    break Ok(());
+                }
+            }
+            _ = &mut reading => break Ok(()),
+            _ = send.stopped() => break Ok(()),
+        }
+    };
+    feed.close();
+    reading.abort();
+    drop(sent);
+    let _ = tokio::task::spawn_blocking(move || (encoding.join(), driving.join())).await;
+    let _ = send.finish();
+    ended
 }
 
 /// What the backend is told, on a thread of its own: its input can wait on the screen.

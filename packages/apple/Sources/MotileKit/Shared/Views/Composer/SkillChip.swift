@@ -13,10 +13,11 @@ import UIKit
 /// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
 /// a file of the thread's folder a reply points at, with the file symbol. A model a message names
 /// is one in the text's colour, with its agent's logo in the agent's colour, and so is a server it
-/// names, with the server's icon.
+/// names, with the server's icon. A group chat's member it names is one in its bot's colour, with
+/// the bot's face.
 enum SkillChip {
     enum Kind {
-        case skill, command, thread, quote, reply, file, model, server
+        case skill, command, thread, quote, reply, file, model, server, member
 
         var symbol: Symbol {
             switch self {
@@ -28,6 +29,7 @@ enum SkillChip {
             case .file: .fileText
             case .model: .box
             case .server: .server
+            case .member: .bot
             }
         }
 
@@ -42,15 +44,31 @@ enum SkillChip {
         var color: PlatformColor {
             switch self {
             case .skill: Theme.skill
-            case .model, .server: Theme.foreground
+            case .model, .server, .member: Theme.foreground
             default: Theme.process
             }
+        }
+
+        /// The chip's colour: its bot's, for a member's.
+        func color(mention: ChipMention?) -> PlatformColor {
+            guard let tone = SkillChip.memberTone(mention) else { return color }
+            return tone
+        }
+
+        fileprivate func wash(lit: Bool, mention: ChipMention?) -> PlatformColor {
+            guard let tone = SkillChip.memberTone(mention) else { return wash(lit: lit) }
+            return Theme.thinned(tone, lit ? .colorTintChart : .colorTint)
+        }
+
+        fileprivate func edge(mention: ChipMention?) -> PlatformColor {
+            guard let tone = SkillChip.memberTone(mention) else { return edge }
+            return Theme.thinned(tone, .colorTintChart)
         }
 
         fileprivate func wash(lit: Bool) -> PlatformColor {
             let washes = switch self {
             case .skill: SkillChip.skillWashes
-            case .model, .server: SkillChip.modelWashes
+            case .model, .server, .member: SkillChip.modelWashes
             default: SkillChip.commandWashes
             }
             return washes[lit ? 1 : 0]
@@ -59,7 +77,7 @@ enum SkillChip {
         fileprivate var edge: PlatformColor {
             switch self {
             case .skill: SkillChip.skillEdge
-            case .model, .server: SkillChip.modelEdge
+            case .model, .server, .member: SkillChip.modelEdge
             default: SkillChip.commandEdge
             }
         }
@@ -75,6 +93,15 @@ enum SkillChip {
     /// doesn't, whose chip keeps a thread's symbol.
     static var threadIcon: (String) -> Icon? = { _ in nil }
 
+    /// The face of the bot a member's chip names, which the store knows.
+    static var memberFace: (String) -> (drawing: FaceDrawing, color: BotColor)? = { _ in nil }
+
+    /// The colour of the bot a member's chip names: the store's, or the one the chip came with.
+    static func memberTone(_ mention: ChipMention?) -> PlatformColor? {
+        guard case .member(let member) = mention else { return nil }
+        return (memberFace(member.botID)?.color ?? member.color).flatMap { Theme.named($0.token) }
+    }
+
     static let font = PlatformFont.ui(.sm, weight: .regular)
     static let symbol = Kind.skill.symbol
     static let padding: CGFloat = 5
@@ -89,7 +116,7 @@ enum SkillChip {
     private static let skillEdge = Theme.thinned(Theme.skill, .colorTintChart)
     private static let commandWashes = [Theme.thinned(Theme.process, .colorTint), Theme.thinned(Theme.process, .colorTintChart)]
     private static let commandEdge = Theme.thinned(Theme.process, .colorTintChart)
-    /// A model's and a server's, in the text's colour, which the coloured kinds' opacities leave too strong.
+    /// A model's, a server's and an unknown bot's member's, in the text's colour, which the coloured kinds' opacities leave too strong.
     private static let modelWashes = [Theme.thinned(Theme.foreground, .chipTint), Theme.thinned(Theme.foreground, .chipTintLit)]
     private static let modelEdge = Theme.thinned(Theme.foreground, .chipEdge)
 
@@ -132,14 +159,17 @@ enum SkillChip {
         let whole = CGRect(x: left, y: rect.minY, width: (cutAfter ? rect.maxX + reach : rect.maxX) - left, height: rect.height)
         context.saveGState()
         context.clip(to: rect)
-        kind.wash(lit: lit).drawn.setFill()
+        kind.wash(lit: lit, mention: mention).drawn.setFill()
         RoundedBox.fill(whole, radius: radius)
-        kind.edge.drawn.setStroke()
+        kind.edge(mention: mention).drawn.setStroke()
         RoundedBox.stroke(whole.insetBy(dx: 0.5, dy: 0.5), radius: radius - 0.5)
         context.restoreGState()
         guard !cutBefore else { return }
         let side = iconSide(in: rect.height)
         let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
+        if case .member(let member) = mention, let face = memberFace(member.botID) {
+            return drawFace(face.drawing, color: face.color, in: place)
+        }
         let icon = switch kind {
         case .thread: thread.flatMap(threadIcon)
         case .model, .server: mention?.icon
@@ -147,8 +177,8 @@ enum SkillChip {
         }
         switch icon {
         case .picture(let image): drawPicture(image, in: place)
-        case .symbol(let symbol): drawSymbol(symbol, in: place, color: kind.color)
-        case nil: drawSymbol(kind.symbol, in: place, color: kind.color)
+        case .symbol(let symbol): drawSymbol(symbol, in: place, color: kind.color(mention: mention))
+        case nil: drawSymbol(kind.symbol, in: place, color: kind.color(mention: mention))
         }
     }
 
@@ -160,6 +190,19 @@ enum SkillChip {
         context.addPath(path)
         context.setFillColor(color.drawn.cgColor)
         context.fillPath()
+        context.restoreGState()
+    }
+
+    private static func drawFace(_ drawing: FaceDrawing, color: BotColor, in place: CGRect) {
+        guard let context = Platform.drawing else { return }
+        context.saveGState()
+        context.translateBy(x: place.minX, y: place.minY)
+        context.addPath(drawing.path(side: place.width).cgPath)
+        context.setLineWidth(CGFloat(drawing.stroke) * place.width / CGFloat(drawing.size))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setStrokeColor((Theme.named(color.token) ?? Theme.foreground).drawn.cgColor)
+        context.strokePath()
         context.restoreGState()
     }
 
@@ -176,7 +219,7 @@ enum SkillChip {
     static func draw(_ label: String, kind: Kind, thread: String? = nil, mention: ChipMention? = nil, in rect: CGRect, beside text: PlatformFont) {
         let box = rect.insetBy(dx: margin, dy: 0)
         drawBox(in: box, kind: kind, thread: thread, mention: mention)
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color.drawn]
+        let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: kind.color(mention: mention).drawn]
         // Without the line fragment origin, the rect's origin is the baseline.
         let baseline = CGRect(x: box.minX + lead(in: box.height), y: onPixel(box.maxY + text.descender), width: box.width, height: 0)
         (label as NSString).draw(with: baseline, options: [], attributes: attributes, context: nil)
@@ -229,7 +272,8 @@ enum SkillChip {
     }
 
     private static func chipAttributes(_ span: SkillSpan) -> [NSAttributedString.Key: Any] {
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: span.kind.color, .motileSkill: span.written]
+        let color = span.kind.color(mention: span.mention)
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .motileSkill: span.written]
         attributes[.motileThread] = span.thread
         attributes[.motileFile] = span.file?.path
         attributes[.motileQuoteLink] = span.quote?.written
@@ -248,7 +292,16 @@ enum SkillChip {
         let space = ("\u{00A0}" as NSString).size(withAttributes: [.font: textFont]).width
         let lead = lead(in: height(beside: Typesetter.messageFont))
         text.addAttributes([.font: textFont, .kern: max(0, margin + lead - space)], range: NSRange(location: range.location, length: 1))
-        text.addAttribute(.kern, value: padding + margin, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
+        let after = punctuated(text, after: range) ? iconInset : padding + margin
+        text.addAttribute(.kern, value: after, range: NSRange(location: NSMaxRange(range) - 1, length: 1))
+    }
+
+    /// Punctuation right after a chip, which stands against its box as it would against a word: the
+    /// box ends as close after the name as its icon stands from its start.
+    private static func punctuated(_ text: NSAttributedString, after range: NSRange) -> Bool {
+        guard NSMaxRange(range) < text.length else { return false }
+        let next = (text.string as NSString).character(at: NSMaxRange(range))
+        return Unicode.Scalar(next).map(CharacterSet.punctuationCharacters.contains) ?? false
     }
 }
 
@@ -281,8 +334,12 @@ extension NSString {
 extension NSAttributedString {
     /// The text with each chip written as it stands in the text again, a skill's `$name` or a
     /// thread's link: the composer's, and a message's.
-    var withSkillNames: String {
-        let text = NSMutableString(string: string)
+    var withSkillNames: String { skillsWritten.string }
+
+    /// The text with each chip written as it stands in the text again, keeping the attributes
+    /// around it, such as a table's.
+    var skillsWritten: NSAttributedString {
+        let text = NSMutableAttributedString(attributedString: self)
         var chips: [(NSRange, String)] = []
         let all = NSRange(location: 0, length: length)
         enumerateAttribute(.attachment, in: all) { value, range, _ in
@@ -296,7 +353,7 @@ extension NSAttributedString {
         for (range, written) in chips.sorted(by: { $0.0.location > $1.0.location }) {
             text.replaceCharacters(in: range, with: written)
         }
-        return text as String
+        return text
     }
 
     /// The composer's chips, where they stand in `withSkillNames`.

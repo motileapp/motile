@@ -2,6 +2,7 @@ package app.motile.transcript
 
 import app.motile.core.ChipKind
 import app.motile.core.ChipMention
+import app.motile.core.MemberMention
 import app.motile.core.ModelMention
 import app.motile.core.ServerMention
 import app.motile.composer.SkillChip
@@ -402,10 +403,10 @@ fun MarkedText(
     val palette = LocalPalette.current
     val dark = LocalDark.current
     val marks = remember(text) {
-        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model, TextMarks.server)
+        listOf(TextMarks.code, TextMarks.skill, TextMarks.thread, TextMarks.quote, TextMarks.reply, TextMarks.file, TextMarks.model, TextMarks.server, TextMarks.member)
             .flatMap { text.getStringAnnotations(it, 0, text.length) }
     }
-    val mentions = remember(marks) { marks.filter { it.tag == TextMarks.model || it.tag == TextMarks.server } }
+    val mentions = remember(marks) { marks.filter { it.tag in TextMarks.mentions } }
     val transcript = if (mentions.isEmpty()) null else LocalTranscript.current
     val store = transcript?.store
     val shown = remember(text, found, palette) {
@@ -429,6 +430,7 @@ fun MarkedText(
             val open = when (mark.tag) {
                 TextMarks.server -> store?.statsServerID == ServerMention.ofMark(mark.item)?.id
                 TextMarks.model -> store?.mentionedModel?.mention == ModelMention.ofMark(mark.item)
+                TextMarks.member -> store?.chipBotID != null && store.chipBotID == (ChipMention.ofMark(mark.item) as? MemberMention)?.face?.botID
                 else -> false
             }
             drawMark(laid, mark.start, mark.end, chipKind(mark.tag), mark.item, palette, dark, mark.start == lit || open)
@@ -559,6 +561,7 @@ private fun chipKind(tag: String): ChipKind? = when (tag) {
     TextMarks.file -> ChipKind.File
     TextMarks.model -> ChipKind.Model
     TextMarks.server -> ChipKind.Server
+    TextMarks.member -> ChipKind.Member
     else -> null
 }
 
@@ -567,7 +570,7 @@ private fun DrawScope.drawMark(
 ) {
     if (end <= start || end > layout.layoutInput.text.length) return
     if (chip != null) {
-        val mention = if (chip == ChipKind.Model || chip == ChipKind.Server) ChipMention.ofMark(name) else null
+        val mention = if (chip == ChipKind.Model || chip == ChipKind.Server || chip == ChipKind.Member) ChipMention.ofMark(name) else null
         return with(SkillChip) { drawBox(layout, start, end, 0f, palette, dark, chip, name, mention, lit) }
     }
     val fontSize = Theme.inlineCodeFont.fontSize.toPx()

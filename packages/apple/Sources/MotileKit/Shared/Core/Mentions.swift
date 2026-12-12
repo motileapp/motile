@@ -57,16 +57,43 @@ struct ServerMention: Equatable {
     }
 }
 
-/// A model or a server a message names, whose chip shows the agent's logo or the server's icon and
-/// opens its card.
+/// A member of a group chat a message names, `@Scout`, which the core finds in a group chat and the
+/// composer and the transcript show as a chip in its bot's colour, with its face. It opens the bot's card.
+struct MemberMention: Equatable {
+    let botID: String
+    let name: String
+    /// The bot's colour, as the chip came with it.
+    let color: BotColor?
+
+    fileprivate static let prefix = "motile://bot/"
+
+    var written: String { "@" + name }
+
+    init(botID: String, name: String, color: BotColor? = nil) {
+        self.botID = botID
+        self.name = name
+        self.color = color
+    }
+
+    init?(json: JSON?) {
+        guard let json, !json.string("bot_id").isEmpty else { return nil }
+        let color = BotColor(rawValue: json.string("color").replacingOccurrences(of: "bot-", with: ""))
+        self.init(botID: json.string("bot_id"), name: json.string("name"), color: color)
+    }
+}
+
+/// A model, a server or a group chat's member a message names, whose chip shows the agent's logo,
+/// the server's icon or the bot's face and opens its card.
 enum ChipMention: Equatable {
     case model(ModelMention)
     case server(ServerMention)
+    case member(MemberMention)
 
     var kind: SkillChip.Kind {
         switch self {
         case .model: .model
         case .server: .server
+        case .member: .member
         }
     }
 
@@ -74,14 +101,17 @@ enum ChipMention: Equatable {
         switch self {
         case .model(let model): model.written
         case .server(let server): server.written
+        case .member(let member): member.written
         }
     }
 
-    /// What a chip's text keeps to say what it names: the model's address, or the server's with its icon.
+    /// What a chip's text keeps to say what it names: the model's address, the server's with its
+    /// icon, or the member's bot's.
     var address: String {
         switch self {
         case .model(let model): model.address
         case .server(let server): ServerMention.prefix + server.id + "/" + server.icon.rawValue
+        case .member(let member): MemberMention.prefix + member.botID
         }
     }
 
@@ -92,6 +122,7 @@ enum ChipMention: Equatable {
         switch self {
         case .model(let model): .picture(model.agent.logo(size: .sm))
         case .server(let server): .symbol(server.icon.symbol)
+        case .member: .symbol(.bot)
         }
     }
 
@@ -101,6 +132,8 @@ enum ChipMention: Equatable {
             self = .model(model)
         } else if let server = ServerMention(json: json.object("server")) {
             self = .server(server)
+        } else if let member = MemberMention(json: json.object("member")) {
+            self = .member(member)
         } else {
             return nil
         }
@@ -112,6 +145,11 @@ enum ChipMention: Equatable {
             self = .model(model)
             return
         }
+        if address.hasPrefix(MemberMention.prefix) {
+            let name = written.hasPrefix("@") ? String(written.dropFirst()) : written
+            self = .member(MemberMention(botID: String(address.dropFirst(MemberMention.prefix.count)), name: name))
+            return
+        }
         guard address.hasPrefix(ServerMention.prefix) else { return nil }
         let parts = address.dropFirst(ServerMention.prefix.count).split(separator: "/", maxSplits: 1)
         guard parts.count == 2 else { return nil }
@@ -120,7 +158,7 @@ enum ChipMention: Equatable {
 }
 
 extension NSAttributedString {
-    /// The model or the server whose chip is at the index.
+    /// The model, the server or the member whose chip is at the index.
     func chipMention(at index: Int) -> ChipMention? {
         guard index < length, let address = attribute(.motileMention, at: index, effectiveRange: nil) as? String else { return nil }
         return ChipMention(address: address, written: attribute(.motileSkill, at: index, effectiveRange: nil) as? String ?? "")

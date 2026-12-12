@@ -16,7 +16,9 @@ import {
   ShieldIcon,
   type LucideIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState, type ReactNode } from "react"
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react"
+import { ChatRow } from "./chat"
+import type { Chat } from "./chats"
 import { AgentIcon, ProjectIcon, ServerMark } from "./icons"
 import { ServerStatsCard } from "./server-stats"
 import {
@@ -36,6 +38,7 @@ const serversReach = `${serversPaths.size > 1 ? "Mixed" : servers[0].path} · ${
 export function Sidebar({
   actions,
   threads,
+  chats,
   selectedId,
   elapsed,
   onSelect,
@@ -43,6 +46,8 @@ export function Sidebar({
 }: {
   actions: ReactNode
   threads: Thread[]
+  /** The bots' chats and group chats, listed after the newest thread. */
+  chats: Chat[]
   selectedId: string
   elapsed: (since: number) => string
   onSelect: (id: string) => void
@@ -149,19 +154,32 @@ export function Sidebar({
           </p>
         )}
         {!query &&
-          active.map((thread) => (
-            <ThreadRow
-              key={thread.id}
-              thread={thread}
-              selected={thread.id === selectedId}
-              elapsed={elapsed}
-              onSelect={() => {
-                onPoint(null)
-                setRevealed(null)
-                onSelect(thread.id)
-              }}
-              onPoint={onPoint}
-            />
+          active.map((thread, index) => (
+            <Fragment key={thread.id}>
+              <ThreadRow
+                thread={thread}
+                selected={thread.id === selectedId}
+                elapsed={elapsed}
+                onSelect={() => {
+                  onPoint(null)
+                  setRevealed(null)
+                  onSelect(thread.id)
+                }}
+                onPoint={onPoint}
+              />
+              {index === 0 &&
+                chats.map((chat) => (
+                  <ChatRow
+                    key={chat.id}
+                    chat={chat}
+                    selected={chat.id === selectedId}
+                    onSelect={() => {
+                      setRevealed(null)
+                      onSelect(chat.id)
+                    }}
+                  />
+                ))}
+            </Fragment>
           ))}
         {!query && (working.length > 0 || snoozedThreads.length > 0 || archivedThreads.length > 0) && (
           <>

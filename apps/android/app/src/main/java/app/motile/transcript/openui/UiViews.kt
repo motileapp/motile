@@ -183,6 +183,8 @@ fun UiNodeView(node: UiNode) {
         is UiKind.Icon -> UiIcon(node, kind)
         is UiKind.Table -> UiTable(node, kind)
         is UiKind.Chart -> UiCanvasView(node, kind.canvas)
+        is UiKind.Diagram -> UiCanvasView(node, kind.canvas)
+        is UiKind.Heatmap -> UiCanvasView(node, kind.canvas)
         is UiKind.Map -> UiMap(node, kind)
         is UiKind.MapMarker -> Unit
         is UiKind.YouTube -> UiYouTube(node, kind)

@@ -39,6 +39,16 @@ extension Theme {
     static let successForeground = tone(0xffffff, 0xffffff)
     static let warning = tone(0xc74f0a, 0xe98538)
     static let warningForeground = tone(0xffffff, 0xffffff)
+    static let botBrown = tone(0x8b6038, 0xc8a27a)
+    static let botRed = tone(0xbc3c3c, 0xff7a7a)
+    static let botOrange = tone(0xab4f12, 0xff9f5a)
+    static let botAmber = tone(0x896306, 0xffc857)
+    static let botGreen = tone(0x167946, 0x75ffb3)
+    static let botTeal = tone(0x0a766c, 0x5ee6d0)
+    static let botBlue = tone(0x2a65ce, 0x6fa8ff)
+    static let botPurple = tone(0x7a4ed3, 0xb48cff)
+    static let botPink = tone(0xb7367e, 0xff85c8)
+    static let botGray = tone(0x676976, 0xa0a0a8)
     static let pending = tone(0x947100, 0xd3b142)
     static let pendingForeground = tone(0xffffff, 0xffffff)
     static let process = tone(0x0284c7, 0x2aa9e5)
@@ -183,6 +193,16 @@ extension Theme {
         case "success-foreground": successForeground
         case "warning": warning
         case "warning-foreground": warningForeground
+        case "bot-brown": botBrown
+        case "bot-red": botRed
+        case "bot-orange": botOrange
+        case "bot-amber": botAmber
+        case "bot-green": botGreen
+        case "bot-teal": botTeal
+        case "bot-blue": botBlue
+        case "bot-purple": botPurple
+        case "bot-pink": botPink
+        case "bot-gray": botGray
         case "pending": pending
         case "pending-foreground": pendingForeground
         case "process": process
@@ -327,6 +347,16 @@ extension Color {
     static let themeSuccessForeground = Color(platform: Theme.successForeground)
     static let themeWarning = Color(platform: Theme.warning)
     static let themeWarningForeground = Color(platform: Theme.warningForeground)
+    static let themeBotBrown = Color(platform: Theme.botBrown)
+    static let themeBotRed = Color(platform: Theme.botRed)
+    static let themeBotOrange = Color(platform: Theme.botOrange)
+    static let themeBotAmber = Color(platform: Theme.botAmber)
+    static let themeBotGreen = Color(platform: Theme.botGreen)
+    static let themeBotTeal = Color(platform: Theme.botTeal)
+    static let themeBotBlue = Color(platform: Theme.botBlue)
+    static let themeBotPurple = Color(platform: Theme.botPurple)
+    static let themeBotPink = Color(platform: Theme.botPink)
+    static let themeBotGray = Color(platform: Theme.botGray)
     static let themePending = Color(platform: Theme.pending)
     static let themePendingForeground = Color(platform: Theme.pendingForeground)
     static let themeProcess = Color(platform: Theme.process)

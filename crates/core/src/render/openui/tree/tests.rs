@@ -654,14 +654,14 @@ root = Col([Card([Title("Fixed")]), Text("" + $n), Input($n)])"#,
 #[test]
 fn every_component_resolves_to_its_own_kind() {
     let library = motile_openui::motile::library();
-    let program = r#"root = Col([Col([]), Row([]), Box(), Grid([]), Card([]), Carousel([]), Popover("a", "b"), Divider(), Spacer(), Title("t"), Text("t"), Caption("c"), Label("l"), Badge("b"), Link("l", "https://a.b"), List([]), ListItem("i"), Markdown("m"), Quote("q"), Code("c"), Math("x"), Button("b"), IconButton("x"), Pressable([]), Input(""), TextArea(""), Select("", []), SegmentedControl("", []), Slider(1, 0, 2), Checkbox(false, "c"), RadioGroup("", []), DatePicker(""), Timer(1), Form([]), SearchImage("q"), Image("https://a.b/c.png", "a"), Icon("x"), Table([], []), Chart("bar", []), Map([]), MapMarker("m", 1, 2), YouTube("v"), Flashcard("a", "b"), Celebration(false), Svg([], "0 0 1 1"), G([]), Circle(1, 1, 1), Ellipse(1, 1, 1, 1), Rect(1, 1, 1, 1), Line(1, 1, 1, 1), Path("M0 0"), Polyline("0,0"), Polygon("0,0"), SvgText("t", 1, 1), HtmlView("<p>")])"#;
+    let program = r#"root = Col([Col([]), Row([]), Box(), Grid([]), Card([]), Carousel([]), Popover("a", "b"), Divider(), Spacer(), Title("t"), Text("t"), Caption("c"), Label("l"), Badge("b"), Link("l", "https://a.b"), List([]), ListItem("i"), Markdown("m"), Quote("q"), Code("c"), Math("x"), Button("b"), IconButton("x"), Pressable([]), Input(""), TextArea(""), Select("", []), SegmentedControl("", []), Slider(1, 0, 2), Checkbox(false, "c"), RadioGroup("", []), DatePicker(""), Timer(1), Form([]), SearchImage("q"), Image("https://a.b/c.png", "a"), Icon("x"), Table([], []), Chart("bar", []), Diagram([], []), Heatmap([]), Map([]), MapMarker("m", 1, 2), YouTube("v"), Flashcard("a", "b"), Celebration(false), Svg([], "0 0 1 1"), G([]), Circle(1, 1, 1), Ellipse(1, 1, 1, 1), Rect(1, 1, 1, 1), Line(1, 1, 1, 1), Path("M0 0"), Polyline("0,0"), Polygon("0,0"), SvgText("t", 1, 1), HtmlView("<p>")])"#;
     let tree = tree(program);
     let names: Vec<String> = children(&tree)
         .iter()
         .map(|node| serde_json::to_value(node).unwrap()["component"].as_str().unwrap().to_owned())
         .collect();
     let expected: Vec<String> = library.components().map(|component| component.name.clone()).collect();
-    assert_eq!(names.len(), 55);
+    assert_eq!(names.len(), 57);
     let mut sorted_names = names.clone();
     let mut sorted_expected = expected;
     sorted_names.sort();

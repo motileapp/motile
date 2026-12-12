@@ -48,6 +48,8 @@ import app.motile.ui.PullRequestLabel
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.rowText
+import app.motile.ui.BotFace
+import app.motile.ui.GroupFaces
 import app.motile.ui.steers
 
 /** The field the sidebar searches its threads with. `capsule` leaves out its background and height, for a field that lies on a glass capsule and reaches its trailing end. */
@@ -115,10 +117,13 @@ fun SearchResultRow(
     val project = when (result) {
         is SearchResult.Draft -> store.project(result.listed.draft.projectID)
         is SearchResult.Thread -> store.project(result.thread.projectID)?.seen(result.thread)
+        is SearchResult.Bot, is SearchResult.Group -> null
     }
     val title = when (result) {
         is SearchResult.Draft -> result.listed.preview
         is SearchResult.Thread -> result.thread.title
+        is SearchResult.Bot -> result.bot.name
+        is SearchResult.Group -> result.group.title
     }
     val isDone = result.threadInfo?.isArchived == true
     HighlightButton(onClick = { open(result) }, modifier = modifier, radius = Radius.md, lit = highlighted, inset = rowMargin, opaque = true, onLongClick = onLongClick) {
@@ -130,7 +135,11 @@ fun SearchResultRow(
         ) {
             Row(Modifier.height(scaled(22f).dp), verticalAlignment = Alignment.CenterVertically) {
                 val lit = LocalRow.current != null
-                ProjectIcon(project, Modifier.opacity(Opacity.Disabled, on = isDone && !lit), size = iconSize(text = TextSize.Sm))
+                when (result) {
+                    is SearchResult.Bot -> BotFace(result.bot, iconSize(text = TextSize.Sm))
+                    is SearchResult.Group -> GroupFaces(result.group.faces, iconSize(text = TextSize.Sm))
+                    else -> ProjectIcon(project, Modifier.opacity(Opacity.Disabled, on = isDone && !lit), size = iconSize(text = TextSize.Sm))
+                }
                 Text(
                     title, Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
                     color = rowText(unlit = if (isDone) palette.mutedStrongerForeground else palette.mutedForeground),
@@ -139,10 +148,16 @@ fun SearchResultRow(
                     ResultStatus(result, jump)
                 }
             }
-            val found = (result as? SearchResult.Thread)?.match
+            val found = result.found
             val detail = Modifier.fillMaxWidth().height(scaled(18f).dp)
+            val bot = (result as? SearchResult.Bot)?.bot
+            val group = (result as? SearchResult.Group)?.group
             if (found != null) {
-                Text(excerpt(found, palette), detail, size = TextSize.Xs, maxLines = 1)
+                Text(excerpt(found, bot?.name ?: group?.title, palette), detail, size = TextSize.Xs, maxLines = 1)
+            } else if (group != null) {
+                Text(group.preview.ifEmpty { group.subtitle }, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedStrongerForeground)
+            } else if (bot != null) {
+                Text(bot.preview.ifEmpty { "Bot" }, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedStrongerForeground)
             } else {
                 val place = project?.name ?: result.threadInfo?.let { lastComponent(it.cwd) } ?: "No project"
                 Text(place, detail, size = TextSize.Xs, maxLines = 1, color = palette.mutedStrongerForeground)
@@ -173,14 +188,16 @@ private fun ResultStatus(result: SearchResult, jump: String?) {
                 else -> ThreadStatus(thread)
             }
         }
+        is SearchResult.Bot -> if (jump != null) CompositionLocalProvider(LocalForeground provides palette.foreground) { KeyCaps(listOf(jump)) } else BotStatus(result.bot)
+        is SearchResult.Group -> if (jump != null) CompositionLocalProvider(LocalForeground provides palette.foreground) { KeyCaps(listOf(jump)) } else GroupStatus(result.group)
     }
 }
 
 /** Who wrote the message, then the message with what was searched for set off. */
-private fun excerpt(found: MessageMatch, palette: Palette): AnnotatedString = buildAnnotatedString {
+private fun excerpt(found: MessageMatch, by: String?, palette: Palette): AnnotatedString = buildAnnotatedString {
     val size = TextSize.Xs.fontSize
     withStyle(SpanStyle(color = palette.mutedForeground, fontWeight = FontWeight.Medium, fontSize = size)) {
-        append(if (found.byUser) "You: " else "Agent: ")
+        append(if (found.byUser) "You: " else "${by ?: "Agent"}: ")
     }
     for (part in found.parts) {
         val style = if (part.matched) {

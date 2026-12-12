@@ -43,107 +43,117 @@ class Palette private constructor(colors: List<Color>) {
     val successForeground: Color = colors[34]
     val warning: Color = colors[35]
     val warningForeground: Color = colors[36]
-    val pending: Color = colors[37]
-    val pendingForeground: Color = colors[38]
-    val process: Color = colors[39]
-    val processForeground: Color = colors[40]
-    val merged: Color = colors[41]
-    val mergedForeground: Color = colors[42]
-    val pink: Color = colors[43]
-    val skill: Color = colors[44]
-    val findMatch: Color = colors[45]
-    val findCurrent: Color = colors[46]
-    val findCurrentForeground: Color = colors[47]
-    val border: Color = colors[48]
-    val borderCard: Color = colors[49]
-    val borderInput: Color = colors[50]
-    val borderPopover: Color = colors[51]
-    val borderOverlayButton: Color = colors[52]
-    val input: Color = colors[53]
-    val segment: Color = colors[54]
-    val segmentAccent: Color = colors[55]
-    val segmentSelected: Color = colors[56]
-    val composer: Color = colors[57]
-    val composerAccentWeaker: Color = colors[58]
-    val composerAccent: Color = colors[59]
-    val composerAccentStronger: Color = colors[60]
-    val glassAccentWeaker: Color = colors[61]
-    val glassAccent: Color = colors[62]
-    val glassAccentStronger: Color = colors[63]
-    val glass: Color = colors[64]
-    val accentWithOpacity: Color = colors[65]
-    val accentTinted: Color = colors[66]
-    val borderComposer: Color = colors[67]
-    val borderComposerStronger: Color = colors[68]
-    val borderComposerStrongest: Color = colors[69]
-    val borderAccent: Color = colors[70]
-    val canvasDot: Color = colors[71]
-    val ring: Color = colors[72]
-    val overlay: Color = colors[73]
-    val shadow: Color = colors[74]
-    val chart1: Color = colors[75]
-    val chart2: Color = colors[76]
-    val chart3: Color = colors[77]
-    val chart4: Color = colors[78]
-    val chart5: Color = colors[79]
-    val chart6: Color = colors[80]
-    val mapLand: Color = colors[81]
-    val mapGreen: Color = colors[82]
-    val mapPark: Color = colors[83]
-    val mapCampus: Color = colors[84]
-    val mapWater: Color = colors[85]
-    val mapWaterway: Color = colors[86]
-    val mapBuilding: Color = colors[87]
-    val mapStreet: Color = colors[88]
-    val mapRoad: Color = colors[89]
-    val mapFerry: Color = colors[90]
-    val markupRed: Color = colors[91]
-    val markupYellow: Color = colors[92]
-    val markupGreen: Color = colors[93]
-    val markupBlue: Color = colors[94]
-    val markupWhite: Color = colors[95]
-    val markupInk: Color = colors[96]
-    val claude: Color = colors[97]
-    val openai: Color = colors[98]
-    val antigravity: Color = colors[99]
-    val antigravityYellow: Color = colors[100]
-    val antigravityLemon: Color = colors[101]
-    val antigravityAmber: Color = colors[102]
-    val antigravityRed: Color = colors[103]
-    val antigravityGreen: Color = colors[104]
-    val antigravityPeriwinkle: Color = colors[105]
-    val googleBlue: Color = colors[106]
-    val googleRed: Color = colors[107]
-    val googleYellow: Color = colors[108]
-    val googleGreen: Color = colors[109]
-    val linear: Color = colors[110]
-    val windowClose: Color = colors[111]
-    val windowMinimize: Color = colors[112]
-    val windowZoom: Color = colors[113]
-    val syntaxComment: Color = colors[114]
-    val syntaxKeyword: Color = colors[115]
-    val syntaxString: Color = colors[116]
-    val syntaxConstant: Color = colors[117]
-    val syntaxFunction: Color = colors[118]
-    val syntaxType: Color = colors[119]
-    val syntaxTag: Color = colors[120]
-    val terminalBlack: Color = colors[121]
-    val terminalRed: Color = colors[122]
-    val terminalGreen: Color = colors[123]
-    val terminalYellow: Color = colors[124]
-    val terminalBlue: Color = colors[125]
-    val terminalMagenta: Color = colors[126]
-    val terminalCyan: Color = colors[127]
-    val terminalWhite: Color = colors[128]
-    val terminalBrightBlack: Color = colors[129]
-    val terminalBrightRed: Color = colors[130]
-    val terminalBrightGreen: Color = colors[131]
-    val terminalBrightYellow: Color = colors[132]
-    val terminalBrightBlue: Color = colors[133]
-    val terminalBrightMagenta: Color = colors[134]
-    val terminalBrightCyan: Color = colors[135]
-    val terminalBrightWhite: Color = colors[136]
-    val terminalSelection: Color = colors[137]
+    val botBrown: Color = colors[37]
+    val botRed: Color = colors[38]
+    val botOrange: Color = colors[39]
+    val botAmber: Color = colors[40]
+    val botGreen: Color = colors[41]
+    val botTeal: Color = colors[42]
+    val botBlue: Color = colors[43]
+    val botPurple: Color = colors[44]
+    val botPink: Color = colors[45]
+    val botGray: Color = colors[46]
+    val pending: Color = colors[47]
+    val pendingForeground: Color = colors[48]
+    val process: Color = colors[49]
+    val processForeground: Color = colors[50]
+    val merged: Color = colors[51]
+    val mergedForeground: Color = colors[52]
+    val pink: Color = colors[53]
+    val skill: Color = colors[54]
+    val findMatch: Color = colors[55]
+    val findCurrent: Color = colors[56]
+    val findCurrentForeground: Color = colors[57]
+    val border: Color = colors[58]
+    val borderCard: Color = colors[59]
+    val borderInput: Color = colors[60]
+    val borderPopover: Color = colors[61]
+    val borderOverlayButton: Color = colors[62]
+    val input: Color = colors[63]
+    val segment: Color = colors[64]
+    val segmentAccent: Color = colors[65]
+    val segmentSelected: Color = colors[66]
+    val composer: Color = colors[67]
+    val composerAccentWeaker: Color = colors[68]
+    val composerAccent: Color = colors[69]
+    val composerAccentStronger: Color = colors[70]
+    val glassAccentWeaker: Color = colors[71]
+    val glassAccent: Color = colors[72]
+    val glassAccentStronger: Color = colors[73]
+    val glass: Color = colors[74]
+    val accentWithOpacity: Color = colors[75]
+    val accentTinted: Color = colors[76]
+    val borderComposer: Color = colors[77]
+    val borderComposerStronger: Color = colors[78]
+    val borderComposerStrongest: Color = colors[79]
+    val borderAccent: Color = colors[80]
+    val canvasDot: Color = colors[81]
+    val ring: Color = colors[82]
+    val overlay: Color = colors[83]
+    val shadow: Color = colors[84]
+    val chart1: Color = colors[85]
+    val chart2: Color = colors[86]
+    val chart3: Color = colors[87]
+    val chart4: Color = colors[88]
+    val chart5: Color = colors[89]
+    val chart6: Color = colors[90]
+    val mapLand: Color = colors[91]
+    val mapGreen: Color = colors[92]
+    val mapPark: Color = colors[93]
+    val mapCampus: Color = colors[94]
+    val mapWater: Color = colors[95]
+    val mapWaterway: Color = colors[96]
+    val mapBuilding: Color = colors[97]
+    val mapStreet: Color = colors[98]
+    val mapRoad: Color = colors[99]
+    val mapFerry: Color = colors[100]
+    val markupRed: Color = colors[101]
+    val markupYellow: Color = colors[102]
+    val markupGreen: Color = colors[103]
+    val markupBlue: Color = colors[104]
+    val markupWhite: Color = colors[105]
+    val markupInk: Color = colors[106]
+    val claude: Color = colors[107]
+    val openai: Color = colors[108]
+    val antigravity: Color = colors[109]
+    val antigravityYellow: Color = colors[110]
+    val antigravityLemon: Color = colors[111]
+    val antigravityAmber: Color = colors[112]
+    val antigravityRed: Color = colors[113]
+    val antigravityGreen: Color = colors[114]
+    val antigravityPeriwinkle: Color = colors[115]
+    val googleBlue: Color = colors[116]
+    val googleRed: Color = colors[117]
+    val googleYellow: Color = colors[118]
+    val googleGreen: Color = colors[119]
+    val linear: Color = colors[120]
+    val windowClose: Color = colors[121]
+    val windowMinimize: Color = colors[122]
+    val windowZoom: Color = colors[123]
+    val syntaxComment: Color = colors[124]
+    val syntaxKeyword: Color = colors[125]
+    val syntaxString: Color = colors[126]
+    val syntaxConstant: Color = colors[127]
+    val syntaxFunction: Color = colors[128]
+    val syntaxType: Color = colors[129]
+    val syntaxTag: Color = colors[130]
+    val terminalBlack: Color = colors[131]
+    val terminalRed: Color = colors[132]
+    val terminalGreen: Color = colors[133]
+    val terminalYellow: Color = colors[134]
+    val terminalBlue: Color = colors[135]
+    val terminalMagenta: Color = colors[136]
+    val terminalCyan: Color = colors[137]
+    val terminalWhite: Color = colors[138]
+    val terminalBrightBlack: Color = colors[139]
+    val terminalBrightRed: Color = colors[140]
+    val terminalBrightGreen: Color = colors[141]
+    val terminalBrightYellow: Color = colors[142]
+    val terminalBrightBlue: Color = colors[143]
+    val terminalBrightMagenta: Color = colors[144]
+    val terminalBrightCyan: Color = colors[145]
+    val terminalBrightWhite: Color = colors[146]
+    val terminalSelection: Color = colors[147]
 
     companion object {
         val light = Palette(
@@ -185,6 +195,16 @@ class Palette private constructor(colors: List<Color>) {
                 Color(0xFFFFFFFF),
                 Color(0xFFC74F0A),
                 Color(0xFFFFFFFF),
+                Color(0xFF8B6038),
+                Color(0xFFBC3C3C),
+                Color(0xFFAB4F12),
+                Color(0xFF896306),
+                Color(0xFF167946),
+                Color(0xFF0A766C),
+                Color(0xFF2A65CE),
+                Color(0xFF7A4ED3),
+                Color(0xFFB7367E),
+                Color(0xFF676976),
                 Color(0xFF947100),
                 Color(0xFFFFFFFF),
                 Color(0xFF0284C7),
@@ -328,6 +348,16 @@ class Palette private constructor(colors: List<Color>) {
                 Color(0xFFFFFFFF),
                 Color(0xFFE98538),
                 Color(0xFFFFFFFF),
+                Color(0xFFC8A27A),
+                Color(0xFFFF7A7A),
+                Color(0xFFFF9F5A),
+                Color(0xFFFFC857),
+                Color(0xFF75FFB3),
+                Color(0xFF5EE6D0),
+                Color(0xFF6FA8FF),
+                Color(0xFFB48CFF),
+                Color(0xFFFF85C8),
+                Color(0xFFA0A0A8),
                 Color(0xFFD3B142),
                 Color(0xFFFFFFFF),
                 Color(0xFF2AA9E5),
@@ -472,6 +502,16 @@ class Palette private constructor(colors: List<Color>) {
         "success-foreground" -> successForeground
         "warning" -> warning
         "warning-foreground" -> warningForeground
+        "bot-brown" -> botBrown
+        "bot-red" -> botRed
+        "bot-orange" -> botOrange
+        "bot-amber" -> botAmber
+        "bot-green" -> botGreen
+        "bot-teal" -> botTeal
+        "bot-blue" -> botBlue
+        "bot-purple" -> botPurple
+        "bot-pink" -> botPink
+        "bot-gray" -> botGray
         "pending" -> pending
         "pending-foreground" -> pendingForeground
         "process" -> process

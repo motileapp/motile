@@ -19,7 +19,7 @@ import app.motile.theme.LocalPalette
 /**
  * A box to write more than a line in, in a field's frame. It is `lines` tall while empty, grows with
  * what is written up to `maxLines`, and scrolls past that. One that `fills` is as tall as there is
- * room instead. Return is a line break.
+ * room instead. A `bare` one has no frame, for a row that is its frame. Return is a line break.
  */
 @Composable
 fun TextArea(
@@ -32,6 +32,7 @@ fun TextArea(
     lines: Int = 3,
     maxLines: Int = 12,
     fills: Boolean = false,
+    bare: Boolean = false,
     focusRequester: FocusRequester? = null,
 ) {
     val palette = LocalPalette.current
@@ -45,7 +46,7 @@ fun TextArea(
         },
         modifier = modifier
             .then(if (fills) Modifier.fillMaxHeight() else Modifier)
-            .fieldFrame(size)
+            .fieldFrame(size, filled = !bare)
             .focusRequester(focus)
             .onFocusChanged { KeyboardFocus.editable = it.isFocused },
         enabled = LocalEnabled.current,

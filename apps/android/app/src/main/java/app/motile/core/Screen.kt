@@ -12,7 +12,23 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
 import kotlin.math.max
 
-/** How a watched server's screen stands, as the core's `screen` event says. */
+/** A screen a client watches: its server's, named by the server, or a bot's own, `<server>/<bot>`. */
+object ScreenID {
+    fun of(server: String, bot: String?): String = if (bot == null) server else "$server/$bot"
+
+    fun server(screenID: String): String = screenID.substringBefore('/')
+
+    fun bot(screenID: String): String? = screenID.substringAfter('/', "").ifEmpty { null }
+
+    /** A request to the core about the screen, with `fields`. */
+    fun request(screenID: String, fields: Map<String, Any?>): Map<String, Any?> = buildMap {
+        putAll(fields)
+        put("server_id", server(screenID))
+        bot(screenID)?.let { put("bot_id", it) }
+    }
+}
+
+/** How a watched screen stands, as the core's `screen` event says. Its `serverID` is the screen's id. */
 data class ScreenShown(
     val serverID: String,
     val status: Status,
@@ -39,7 +55,7 @@ data class ScreenShown(
 
     companion object {
         fun of(json: JSON) = ScreenShown(
-            serverID = json.string("server_id"),
+            serverID = json.optionalString("screen_id") ?: json.string("server_id"),
             status = Status.of(json.string("status")),
             width = json.int("width"),
             height = json.int("height"),
@@ -129,12 +145,12 @@ class ScreenModel {
             for (serverID in watched.keys - wanted.keys) {
                 watched.remove(serverID)
                 forget(serverID)
-                store?.core?.send("watch_screen", mapOf("server_id" to serverID, "on" to false))
+                store?.core?.send("watch_screen", ScreenID.request(serverID, mapOf("on" to false)))
             }
             for ((serverID, size) in wanted) {
                 if (watched[serverID] == size) continue
                 watched[serverID] = size
-                store?.core?.send("watch_screen", mapOf("server_id" to serverID, "on" to true, "width" to size.width, "height" to size.height))
+                store?.core?.send("watch_screen", ScreenID.request(serverID, mapOf("on" to true, "width" to size.width, "height" to size.height)))
             }
         }
     }
@@ -150,9 +166,9 @@ class ScreenModel {
     fun retry(serverID: String) {
         val size = watched[serverID] ?: return
         val core = store?.core ?: return
-        core.send("watch_screen", mapOf("server_id" to serverID, "on" to false))
+        core.send("watch_screen", ScreenID.request(serverID, mapOf("on" to false)))
         forget(serverID)
-        core.send("watch_screen", mapOf("server_id" to serverID, "on" to true, "width" to size.width, "height" to size.height))
+        core.send("watch_screen", ScreenID.request(serverID, mapOf("on" to true, "width" to size.width, "height" to size.height)))
     }
 
     // What the server says
@@ -196,7 +212,7 @@ class ScreenModel {
     /** What the user does to the screen: a `ScreenInput`. */
     fun input(serverID: String, input: Map<String, Any?>) {
         if (serverID !in watched) return
-        store?.core?.send("screen_input", mapOf("server_id" to serverID, "input" to input))
+        store?.core?.send("screen_input", ScreenID.request(serverID, mapOf("input" to input)))
     }
 
     /** A key of a keyboard with keys, shortcuts too, sent to the screen that has the keys. False when none has them or the key isn't one the screen takes, as Back. */

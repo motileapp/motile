@@ -158,13 +158,14 @@ struct CommandPanel: View {
         case .commands: "Commands"
         case .projects: "New Thread"
         case .draftProject: "Project"
-        case .threads: "Threads"
+        case .threads: "Go To"
         case .servers, .sources: "Add a Project"
         case .newProject: "New Project"
         case .github: "Your GitHub"
         case .githubSetup: "GitHub"
         case .folder: "Local Folder"
         case .icon: "Project Icon"
+        case .newBot: "New Bot"
         }
     }
 
@@ -215,10 +216,10 @@ struct CommandPanel: View {
 
     private func prompt(_ page: PanelPage) -> String {
         switch page {
-        case .commands: "Search threads, projects and commands"
+        case .commands: "Search chats, projects and commands"
         case .projects: "Start a thread in"
         case .draftProject: "Search projects"
-        case .threads: "Go to thread"
+        case .threads: "Go to a chat or thread"
         case .servers: "Add a project on"
         case .sources: "Add a project"
         case .newProject: "Project name"
@@ -226,6 +227,7 @@ struct CommandPanel: View {
         case .githubSetup: "Set up GitHub"
         case .folder(let id): "Path on \(serverName(id))"
         case .icon(let id): "Search the images in \(store.project(id)?.name ?? "the project")"
+        case .newBot: "Bot name"
         }
     }
 
@@ -365,16 +367,22 @@ struct CommandPanel: View {
                 PanelSection(title: "Without a Project", items: noProjectItems(pick: pick)),
                 PanelSection(title: "Projects", items: projectItems(shortcuts: Platform.name == "macos", pick: pick) + [addProject]),
             ]
-        case .threads: sections = [PanelSection(title: "Threads", items: threadItems)]
+        case .threads: sections = [PanelSection(title: "Chats and Threads", items: botItems + groupItems + threadItems)]
         case .commands:
             // On iOS the sheet hides the thread, so its actions stay on the thread's screen, all but finding in it.
             if Platform.name == "macos" {
-                sections = [PanelSection(title: "This thread", items: threadCommands), PanelSection(title: "Commands", items: commands)]
+                sections = [
+                    PanelSection(title: "This bot", items: botCommands), PanelSection(title: "This group", items: groupCommands),
+                    PanelSection(title: "This thread", items: threadCommands),
+                    PanelSection(title: "Commands", items: commands),
+                ]
             } else {
                 sections = [PanelSection(title: "Commands", items: (findItem.map { [$0] } ?? []) + commands)]
             }
             // Searching from here looks through everything.
             if !query.isEmpty {
+                sections.append(PanelSection(title: "Bots", items: botItems))
+                sections.append(PanelSection(title: "Group Chats", items: groupItems))
                 sections.append(PanelSection(title: "Threads", items: threadItems))
                 sections.append(PanelSection(title: "Start a thread in", items: projectItems(shortcuts: false) { store.startNewThread(in: $0) }))
                 sections.append(PanelSection(title: "Without a Project", items: noProjectItems { store.startNewThread(in: $0) }))
@@ -398,6 +406,9 @@ struct CommandPanel: View {
             narrows = false
         case .icon(let id):
             sections = [PanelSection(title: "Icon for \(store.project(id)?.name ?? "the project")", items: iconItems(id))]
+            narrows = false
+        case .newBot:
+            sections = [PanelSection(title: "New bot", items: newBotItems)]
             narrows = false
         }
         var index = 0
@@ -522,6 +533,27 @@ struct CommandPanel: View {
         return item
     }
 
+    /// A bot named as typed, on each server it can be made on, and the page that picks its face.
+    private var newBotItems: [PanelItem] {
+        let name = query.trimmingCharacters(in: .whitespaces)
+        let servers = store.botServers
+        var items = servers.map { server in
+            let on = servers.count > 1 ? " on \(server.shortName)" : ""
+            var item = PanelItem(
+                id: "create-bot-\(server.id)", title: name.isEmpty ? "Name the bot" : "Create \(name)\(on)",
+                detail: "A face of its own, and its greeting once it is made", icon: .symbol(.bot)
+            ) {
+                store.createBot(NewBot(name: name, serverID: server.id))
+            }
+            item.off = name.isEmpty
+            return item
+        }
+        items.append(PanelItem(id: "choose-face", title: "Choose a face…", detail: "Its colour and shape, then its name", icon: .symbol(.palette)) {
+            store.openNewBot(named: name)
+        })
+        return items
+    }
+
     /// Opens the project that has the folder, or adds the folder as one.
     private func takenItem(_ taken: ProjectTaken) -> PanelItem {
         let path = store.server(taken.serverID)?.shown(taken.path) ?? taken.path
@@ -635,6 +667,42 @@ struct CommandPanel: View {
         return items
     }
 
+    /// "5 threads · 4 bots · 2 groups": what Go To lists, the bots and groups only when there are some.
+    private var goToDetail: String {
+        let threads = store.threads.count + store.startedThreads.count
+        let counted = [(threads, "thread"), (store.bots.count, "bot"), (store.groups.count, "group")]
+            .enumerated()
+            .filter { $0.offset == 0 || $0.element.0 > 0 }
+            .map { "\($0.element.0) \($0.element.1)\($0.element.0 == 1 ? "" : "s")" }
+        return counted.joined(separator: " · ")
+    }
+
+    /// The bots, awake first, each with what it said last.
+    private var botItems: [PanelItem] {
+        (store.activeBots + store.workingBots + store.sleepingBots).map { bot in
+            let state = bot.isAsleep ? "asleep" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
+            let said = bot.preview.isEmpty ? "Bot" : bot.preview
+            var item = PanelItem(id: "bot-\(bot.id)", title: bot.name, detail: "\(said) · \(state)", icon: .bot(bot)) {
+                store.reveal(bot.chatID)
+            }
+            item.detailParts = [said, state]
+            return item
+        }
+    }
+
+    /// The group chats, awake first, each with who said what last.
+    private var groupItems: [PanelItem] {
+        (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group in
+            let state = group.isAsleep ? "asleep" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
+            let said = group.preview.isEmpty ? group.subtitle : group.preview
+            var item = PanelItem(id: "group-\(group.id)", title: group.title, detail: "\(said) · \(state)", icon: .group(group)) {
+                store.reveal(group.chatID)
+            }
+            item.detailParts = [said, state]
+            return item
+        }
+    }
+
     /// The threads, then the ones agents started, each saying which thread started it. Side chats
     /// stay with their threads.
     private var threadItems: [PanelItem] {
@@ -653,7 +721,8 @@ struct CommandPanel: View {
     /// Finding in the thread the main screen shows, named in its detail. An agent shown in its place has none.
     private var findItem: PanelItem? {
         guard let thread = store.selectedThread, store.shownAgent == nil else { return nil }
-        var find = PanelItem(id: "find", title: "Search in thread", detail: thread.title, icon: .symbol(.search)) { store.openFind() }
+        let title = store.selectedChat ? "Search in chat" : "Search in thread"
+        var find = PanelItem(id: "find", title: title, detail: thread.title, icon: .symbol(.search)) { store.openFind() }
         find.keys = store.shortcuts.label("find.open")
         return find
     }
@@ -679,9 +748,77 @@ struct CommandPanel: View {
         }
     }
 
+    /// What can be done with the open bot: what its menu offers, and its panel's tabs.
+    private var botCommands: [PanelItem] {
+        guard let bot = store.selectedBot, !bot.deleting, store.shownAgent == nil else { return [] }
+        var items = findItem.map { [$0] } ?? []
+        if bot.chat.busy {
+            var stop = PanelItem(id: "stop", title: "Stop the agent", detail: bot.name, icon: .symbol(.circleStop)) { store.stop() }
+            stop.keys = store.shortcuts.label("thread.stop")
+            items.append(stop)
+        }
+        var sleep = PanelItem(id: "sleep", title: bot.isAsleep ? "Wake" : "Sleep", detail: bot.name, icon: .symbol(bot.isAsleep ? .sun : .moon)) {
+            store.toggleArchived()
+        }
+        sleep.keys = store.shortcuts.label("thread.done")
+        items.append(sleep)
+        items.append(PanelItem(id: "mute", title: bot.muted ? "Unmute" : "Mute", detail: bot.name, icon: .symbol(bot.muted ? .bell : .bellOff)) {
+            store.setMuted(bot, !bot.muted)
+        })
+        items.append(PanelItem(id: "bot-settings", title: "Settings", detail: "\(bot.name)'s face, instructions and agent", icon: .symbol(.slidersHorizontal)) {
+            store.openBotSettings(bot)
+        })
+        items += bot.pages.map { page in
+            PanelItem(id: "page-\(page.slug)", title: "Open \(page.title)", detail: page.updatedText, icon: .symbol(.layoutDashboard)) {
+                store.openPage(page.slug, of: bot)
+            }
+        }
+        if store.openPage?.botID == bot.id {
+            items.append(PanelItem(id: "close-page", title: "Close the page", detail: store.openPage?.page?.title ?? "", icon: .symbol(.x)) {
+                store.closePage()
+            })
+        }
+        items += PanelTab.bot(screen: store.showsScreen).map { tab in
+            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: bot.name, icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
+        }
+        items.append(PanelItem(id: "delete-bot", title: "Delete", detail: "\(bot.name), its chat, memory and home folder", icon: .symbol(.trash2)) {
+            store.deletingBot = bot
+        })
+        return items
+    }
+
+    /// What can be done with the open group chat: what its menu offers, and its panel's tabs.
+    private var groupCommands: [PanelItem] {
+        guard let group = store.selectedGroup, store.shownAgent == nil else { return [] }
+        var items = findItem.map { [$0] } ?? []
+        if group.chat.busy {
+            var stop = PanelItem(id: "stop", title: "Stop the agents", detail: group.title, icon: .symbol(.circleStop)) { store.stop() }
+            stop.keys = store.shortcuts.label("thread.stop")
+            items.append(stop)
+        }
+        var sleep = PanelItem(id: "sleep", title: group.isAsleep ? "Wake" : "Sleep", detail: group.title, icon: .symbol(group.isAsleep ? .sun : .moon)) {
+            store.toggleArchived()
+        }
+        sleep.keys = store.shortcuts.label("thread.done")
+        items.append(sleep)
+        items.append(PanelItem(id: "mute", title: group.muted ? "Unmute" : "Mute", detail: group.title, icon: .symbol(group.muted ? .bell : .bellOff)) {
+            store.updateGroup(group, ["muted": !group.muted])
+        })
+        items.append(PanelItem(id: "group-settings", title: "Settings", detail: "\(group.title)'s title and members", icon: .symbol(.slidersHorizontal)) {
+            store.openGroupSettings(group)
+        })
+        items += PanelTab.group.map { tab in
+            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: group.title, icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
+        }
+        items.append(PanelItem(id: "delete-group", title: "Delete", detail: "\(group.title) and its chat", icon: .symbol(.trash2)) {
+            store.deletingGroup = group
+        })
+        return items
+    }
+
     /// What can be done with the open thread.
     private var threadCommands: [PanelItem] {
-        guard let thread = store.selectedThread, !store.onRemovedServer(thread), !thread.deleting else { return [] }
+        guard let thread = store.selectedThread, !store.selectedChat, !store.onRemovedServer(thread), !thread.deleting else { return [] }
         var items = findItem.map { [$0] } ?? []
         if store.startsSideChats {
             items.append(PanelItem(id: "side-chat", title: "New side chat", detail: thread.title, icon: .symbol(.messagesSquare)) {
@@ -742,11 +879,20 @@ struct CommandPanel: View {
             item.keys = store.shortcuts.label(command)
             return item
         }
+        let group = store.groupServers.isEmpty ? [] : [
+            PanelItem(id: "new-group", title: "New group chat", detail: "Two or more bots of a server, in one chat", icon: .symbol(.users)) {
+                store.openNewGroup()
+            }
+        ]
         let always: [PanelItem] = [
             keyed(PanelItem(id: "new-thread", title: "New thread", detail: "Choose a project to start in", icon: .symbol(.squarePen), keepsOpen: true) {
                 open(.projects)
             }, "chat.new"),
-            keyed(PanelItem(id: "go-to-thread", title: "Go to thread", detail: "\(store.threads.count + store.startedThreads.count) threads", icon: .symbol(.messageSquareText), keepsOpen: true) {
+            PanelItem(id: "new-bot", title: "New bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.bot), keepsOpen: true) {
+                open(.newBot)
+            },
+        ] + group + [
+            keyed(PanelItem(id: "go-to-thread", title: "Go to…", detail: goToDetail, icon: .symbol(.messageSquareText), keepsOpen: true) {
                 open(.threads)
             }, "threadPicker.toggle"),
             addProject,
@@ -931,7 +1077,7 @@ private extension PanelPage {
     /// It asks for something to be typed rather than searched.
     var isTyped: Bool {
         switch self {
-        case .newProject, .folder: true
+        case .newProject, .folder, .newBot: true
         default: false
         }
     }
@@ -949,6 +1095,8 @@ private struct PanelItem: Identifiable {
         case project(Project?)
         /// The image itself, as the project's icon would show it.
         case image(ProjectImage, of: Project)
+        case bot(BotInfo)
+        case group(GroupInfo)
     }
 
     let id: String
@@ -1138,6 +1286,10 @@ private struct PanelRow: View {
             ProjectIcon(project: project, size: Self.iconSize)
         case .image(let image, let project):
             ProjectImageIcon(image: image, project: project, size: Self.iconSize)
+        case .bot(let bot):
+            BotFace(bot: bot, size: Self.iconSize)
+        case .group(let group):
+            GroupFaces(faces: group.faces, size: Self.iconSize)
         }
     }
 }

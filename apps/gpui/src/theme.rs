@@ -487,6 +487,9 @@ pub const CONTENT_PADDING: f32 = 38.;
 pub const COMPOSER_REACH: f32 = 14.;
 pub const COMPOSER_WIDTH: f32 = CONTENT_WIDTH + COMPOSER_REACH * 2.;
 pub const COMPOSER_PADDING: f32 = CONTENT_PADDING - COMPOSER_REACH;
+/// The widest a bot's or a group's chat gets, a messenger's column.
+pub const CHAT_WIDTH: f32 = 680.;
+pub const CHAT_COMPOSER_WIDTH: f32 = CHAT_WIDTH + COMPOSER_REACH * 2.;
 /// How far a side chat's composer keeps from the panel's sides and bottom, and its transcript
 /// from the top.
 pub const PANEL_COMPOSER_PADDING: f32 = 12.;

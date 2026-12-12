@@ -253,6 +253,58 @@ struct ContextStrip: View {
 }
 #endif
 
+#if os(macOS)
+/// Where a bot works, under its composer: its server and its home folder.
+struct BotContextStrip: View {
+    @Environment(AppStore.self) private var store
+    let bot: BotInfo
+    @State private var folderOpen = false
+
+    var body: some View {
+        let server = store.server(bot.serverID)
+        HStack(spacing: 0) {
+            if let server {
+                label(server.shortName, icon: .picture(AnyView(ServerSymbol(server: server, size: ControlSize.regular.symbol))))
+                    .padding(ComposerStrip.firstMargin)
+                    .tooltip("On \(server.shortName)")
+                ComposerDivider()
+            }
+            folder(home: server?.home ?? "", margin: server == nil ? ComposerStrip.firstMargin : ComposerStrip.middleMargin)
+            Spacer(minLength: 8)
+        }
+        .modifier(ComposerStrip(edge: .bottom))
+    }
+
+    /// Its home folder by a short name, with the path in its menu.
+    private func folder(home: String, margin: EdgeInsets) -> some View {
+        let title = bot.home == home ? "Home" : "\(bot.name)'s folder"
+        return ActionButton(title, icon: .folder, help: "\(bot.name)'s home folder", variant: .ghost, opens: true, open: folderOpen, margin: margin) {
+            folderOpen.toggle()
+        }
+        .dropdown(folderOpen, inset: margin, close: { folderOpen = false }) {
+            ChoiceDropdown(
+                title: title,
+                choices: [
+                    DropdownChoice(id: "memory", title: "Open Memory", detail: "MEMORY.md in its folder", icon: .symbol(.brain)) {
+                        store.rightPanel.open(.memory)
+                    },
+                    DropdownChoice(
+                        id: "copy", title: "Copy Path", detail: ThreadFolderLabel.shortened(bot.home, home: home), icon: .symbol(.copy)
+                    ) { Platform.copy(bot.home) },
+                ],
+                close: { folderOpen = false }
+            )
+        }
+    }
+
+    private func label(_ title: String, icon: ControlIcon) -> some View {
+        ControlLabel(title: title, icon: icon, size: .regular)
+            .truncationMode(.middle)
+            .foregroundStyle(Color.themeMutedForeground)
+    }
+}
+#endif
+
 /// The line between the parts of the composer's rows. It takes no room and no clicks, so the
 /// controls on either side of it reach its middle.
 struct ComposerDivider: View {

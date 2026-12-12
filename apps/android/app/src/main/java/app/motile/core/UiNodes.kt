@@ -846,6 +846,30 @@ sealed interface UiKind {
         }
     }
 
+    data class Diagram(
+        val canvas: UiCanvas,
+    ) : UiKind {
+        companion object {
+            fun from(json: JSON): Diagram {
+                return Diagram(
+                    canvas = UiCanvas.from(json["canvas"].uiObject() ?: EmptyJSON),
+                )
+            }
+        }
+    }
+
+    data class Heatmap(
+        val canvas: UiCanvas,
+    ) : UiKind {
+        companion object {
+            fun from(json: JSON): Heatmap {
+                return Heatmap(
+                    canvas = UiCanvas.from(json["canvas"].uiObject() ?: EmptyJSON),
+                )
+            }
+        }
+    }
+
     data class Map(
         val pins: kotlin.collections.List<UiMapPin>,
         val route: UiRouteKind,
@@ -1133,6 +1157,8 @@ sealed interface UiKind {
             "Icon" -> Icon.from(json)
             "Table" -> Table.from(json)
             "Chart" -> Chart.from(json)
+            "Diagram" -> Diagram.from(json)
+            "Heatmap" -> Heatmap.from(json)
             "Map" -> Map.from(json)
             "MapMarker" -> MapMarker.from(json)
             "YouTube" -> YouTube.from(json)

@@ -55,6 +55,14 @@ struct PanelContent: View {
             MediaSurface(threadID: target.threadID)
         } else if active == .screen, let target = store.panelTarget {
             ScreenSurface(target: target)
+        } else if active == .memory, let bot = store.selectedBot {
+            BotMemorySurface(bot: bot).id(bot.id)
+        } else if active == .routines, let bot = store.selectedBot {
+            BotRoutinesSurface(bot: bot)
+        } else if active == .pages, let bot = store.selectedBot {
+            BotPagesSurface(bot: bot)
+        } else if active == .members, let group = store.selectedGroup {
+            GroupMembersSurface(group: group)
         } else if let reason = active?.looksInFolder == true ? store.folderUnavailable : store.panelUnavailable {
             PanelMessage(text: reason)
         } else if let target = store.panelTarget {
@@ -66,6 +74,8 @@ struct PanelContent: View {
             case .agents: AgentsSurface()
             case .media: MediaSurface(threadID: target.threadID)
             case .screen: ScreenSurface(target: target)
+            case .memory, .routines, .pages: PanelMessage(text: "Only a bot has these.")
+            case .members: PanelMessage(text: "Only a group chat has members.")
             case .pullRequest: PullRequestSurface(target: target)
             case .pullRequestNumber(let number): PullRequestSurface(target: target, number: number).id(number)
             case .pullRequests: PullRequestListSurface(target: target)
@@ -221,17 +231,50 @@ struct PanelTabStrip: View {
     @State private var reorder = Reorder(.horizontal)
 
     var body: some View {
+        if store.selectedChat {
+            chatStrip
+        } else {
+            strip
+        }
+    }
+
+    /// A chat's tabs are always the same few, so they all show: with their titles where they fit,
+    /// on a phone with each title under its icon, and otherwise as icons that name themselves.
+    private var chatStrip: some View {
+        ViewThatFits(in: .horizontal) {
+            chatTabs(.full)
+            #if os(iOS)
+            chatTabs(.stacked)
+            #endif
+            chatTabs(.icon)
+        }
+        .padding(.leading, leading - PanelTabChip.margin)
+        .padding(.trailing, edge - PanelTabChip.margin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private func chatTabs(_ shape: PanelTabChip.Shape) -> some View {
+        HStack(spacing: 0) {
+            ForEach(tabs.tabs) { tab in
+                PanelTabChip(tab: tab, active: tab == tabs.active, shape: shape)
+            }
+        }
+        // On the Mac each tab is as wide as it needs; on iOS they share the strip.
+        .fixedSize(horizontal: Platform.scale == 1, vertical: false)
+    }
+
+    private var strip: some View {
         let ids = tabs.tabs.map(\.id)
-        ScrollViewReader { strip in
+        return ScrollViewReader { strip in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     if !tabs.isBlank {
                         ForEach(reorder.arranged(tabs.tabs, by: \.id)) { tab in
                             PanelTabChip(tab: tab, active: tab == tabs.active, reorder: reorder)
-                                .reorderable(tab.id, in: reorder, menu: PanelTabChip.menu(tab, in: store.rightPanel))
+                                .reorderable(tab.id, in: reorder, menu: !store.selectedChat ? PanelTabChip.menu(tab, in: store.rightPanel) : [])
                         }
                     }
-                    if store.panelUnavailable == nil, !tabs.isBlank {
+                    if store.panelUnavailable == nil, !tabs.isBlank, !store.selectedChat {
                         // Opened after the tap, as iOS slides a button that its own tap moves.
                         ActionButton(icon: .plus, help: "New tab", margin: .beside(leading: PanelTabChip.margin)) {
                             DispatchQueue.main.async { store.rightPanel.openBlank() }
@@ -286,7 +329,17 @@ struct PanelTabChip: View {
     let active: Bool
     /// The strip the tab is moved in, whose hold is no press.
     var reorder: Reorder?
+    var shape = Shape.full
     @State private var hovering = false
+
+    enum Shape {
+        /// Its icon and its title side by side.
+        case full
+        /// Its title under its icon, as a phone's tab bar has them.
+        case stacked
+        /// Its icon alone, which names it when the pointer rests on it.
+        case icon
+    }
     @Environment(\.surface) private var surface
 
     static let height = ControlSize.regular.height
@@ -301,26 +354,34 @@ struct PanelTabChip: View {
 
     var body: some View {
         let panel = store.rightPanel
+        let fills = store.selectedChat && Platform.scale > 1
         HStack(spacing: 6) {
-            // A side chat whose turn ended since it was shown says so, as its thread would. Any
-            // other icon is in the tab's colour, muted while the tab isn't shown.
-            if store.isUnread(tab) {
-                Image(tab.symbol, size: .sm)
-                    .foregroundStyle(Color.themeSuccess)
+            if shape == .stacked {
+                VStack(spacing: 1) {
+                    icon
+                    Text(store.title(of: tab))
+                        .font(.ui(.xxs, weight: .medium))
+                        .lineLimit(1)
+                }
             } else {
-                Image(tab.symbol, size: .sm)
+                icon
+                    .accessibilityLabel(store.title(of: tab))
             }
-            Text(store.title(of: tab))
-                .font(.ui(.xs, weight: .medium))
-                .lineLimit(1)
-                .truncationMode(.middle)
-            Color.clear
-                .frame(width: Self.closeSize, height: Self.closeSize)
+            if shape == .full {
+                Text(store.title(of: tab))
+                    .font(.ui(.xs, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            if !store.selectedChat {
+                Color.clear
+                    .frame(width: Self.closeSize, height: Self.closeSize)
+            }
         }
-        .padding(.leading, 9)
-        .padding(.trailing, Self.closeMargin)
+        .padding(.leading, shape == .full ? 9 : 6)
+        .padding(.trailing, !store.selectedChat ? Self.closeMargin : shape == .full ? 9 : 6)
         .frame(height: Self.height)
-        .frame(maxWidth: 180, alignment: .leading)
+        .frame(maxWidth: fills ? .infinity : 180, alignment: fills ? .center : .leading)
         .padding(.vertical, Self.reach)
         .padding(.horizontal, Self.margin)
         .button(
@@ -333,14 +394,27 @@ struct PanelTabChip: View {
             panel.activate(tab)
         }
         .overlay(alignment: .trailing) {
-            ActionButton(icon: .x, help: store.shortcuts.help("Close", "rightPanel.close"), size: .inset, symbolSize: ControlSize.inset.smallSymbol) { panel.close(tab) }
-                .environment(\.row, active ? .controlLit : .control)
-                .padding(.trailing, Self.closeMargin + Self.margin)
-                .opacity(hovering || active ? 1 : 0)
+            if !store.selectedChat {
+                ActionButton(icon: .x, help: store.shortcuts.help("Close", "rightPanel.close"), size: .inset, symbolSize: ControlSize.inset.smallSymbol) { panel.close(tab) }
+                    .environment(\.row, active ? .controlLit : .control)
+                    .padding(.trailing, Self.closeMargin + Self.margin)
+                    .opacity(hovering || active ? 1 : 0)
+            }
         }
         .padding(.vertical, -Self.reach)
         .onHover { hovering = $0 }
         .tooltip(tab.path ?? store.title(of: tab))
+    }
+
+    /// A side chat whose turn ended since it was shown says so, as its thread would. Any other
+    /// icon is in the tab's colour, muted while the tab isn't shown.
+    @ViewBuilder private var icon: some View {
+        if store.isUnread(tab) {
+            Image(tab.symbol, size: .sm)
+                .foregroundStyle(Color.themeSuccess)
+        } else {
+            Image(tab.symbol, size: .sm)
+        }
     }
 
     static func menu(_ tab: PanelTab, in panel: RightPanel) -> [ReorderMenuItem] {

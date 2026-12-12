@@ -30,7 +30,7 @@ struct SkillMenuStrip: View {
             }
         }
         .modifier(ComposerStrip(edge: .top, height: nil))
-        .accessibilityLabel("Skills")
+        .accessibilityLabel(store.selectedGroup != nil ? "Members" : "Skills")
     }
 
     private func list(_ menu: SkillMenu) -> some View {
@@ -95,7 +95,9 @@ private struct SkillMenuRow: View {
         HStack(spacing: 8) {
             // Motile's own commands and the threads aren't skills, and say what they are.
             let skill = row.source != "Motile" && row.link == nil && row.mention == nil
-            if case .model(let model) = row.mention {
+            if let member = row.member {
+                BotFace(drawing: member.drawing, color: member.color, size: .md)
+            } else if case .model(let model) = row.mention {
                 AgentIcon(agent: model.agent, size: .md)
             } else if case .server(let server) = row.mention {
                 Image(server.icon.symbol, size: .md)
@@ -117,8 +119,10 @@ private struct SkillMenuRow: View {
             description(size: .sm)
             #endif
             Spacer(minLength: 8)
-            Chip(row.source, icon: Symbol(lucide: row.sourceSymbol), picture: row.sourceSymbol == "motile" ? AnyView(MarkSymbol(size: .xs)) : nil)
-                .fixedSize()
+            if !row.source.isEmpty {
+                Chip(row.source, icon: Symbol(lucide: row.sourceSymbol), picture: row.sourceSymbol == "motile" ? AnyView(MarkSymbol(size: .xs)) : nil)
+                    .fixedSize()
+            }
         }
         .padding(.horizontal, 10)
         .frame(height: SkillMenuStrip.rowHeight)

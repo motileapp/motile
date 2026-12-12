@@ -1,5 +1,5 @@
-//! In place of the composer's box for a thread whose server was unlinked, or that went on on
-//! another server: the box, saying why the thread can only be read, with the ways on from it under
+//! In place of the composer's box for a thread whose server was unlinked, that went on on another
+//! server, or a group chat with fewer than two bots left: the box, saying why the thread can only be read, with the ways on from it under
 //! that.
 
 use gpui_kit::prelude::*;
@@ -140,4 +140,60 @@ fn name_chip(name: String, color: Hsla, cx: &App) -> Div {
         .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .child(name)
+}
+
+/// A group chat with fewer than two bots left: its chat stays to read, and adding a bot goes on.
+pub fn closed_group_box(
+    store: &Entity<Store>,
+    group: &motile_core::bots::groups::GroupView,
+    cx: &App,
+) -> impl IntoElement {
+    let c = colors(cx);
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .text_color(c.foreground)
+        .child(icons::symbol("users", IconSize::Sm))
+        .child(
+            div()
+                .min_w_0()
+                .text_size(TEXT_SIZE)
+                .font_weight(FontWeight::MEDIUM)
+                .truncate()
+                .child("This group chat has fewer than two bots left."),
+        );
+    let (store, group_id) = (store.clone(), group.group.id.clone());
+    let add = ActionButton::new("closed-group-add", "Add a Bot")
+        .help("Change the group chat's members")
+        .primary()
+        .round(true)
+        .surface(Surface::Composer)
+        .margin(margin(4., 8.))
+        .on_click(move |_, _, cx| {
+            store.update(cx, |store, cx| {
+                store.open_group_settings(&group_id);
+                cx.notify();
+            })
+        });
+    div()
+        .id("closed-group-box")
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .pt(px(TEXT_INSET - 1.))
+        .bg(c.composer)
+        .rounded(px(RADIUS))
+        .border_1()
+        .border_color(c.border_composer)
+        .shadow(c.shadow(theme::ShadowSize::Md, theme::Opacity::Shadow))
+        .child(title.px(px(TEXT_INSET - 1.)))
+        .child(
+            div()
+                .px(px(TEXT_INSET - 1.))
+                .text_size(TEXT_SIZE)
+                .text_color(c.muted_foreground)
+                .child("Add a bot to it to go on, or read what was said."),
+        )
+        .child(div().flex().justify_end().child(add))
 }

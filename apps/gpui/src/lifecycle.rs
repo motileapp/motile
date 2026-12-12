@@ -1,6 +1,7 @@
 //! Tells the core when the computer wakes or changes networks, so that it dials again the moment
 //! the client is back instead of waiting to find out, and looks for a new release on waking if the
-//! last look was a while ago. Coming to the front is told by the store.
+//! last look was a while ago, and which clock the user's region keeps. Coming to the front is told
+//! by the store.
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedSender;
@@ -17,6 +18,7 @@ enum Signal {
 }
 
 pub fn start(store: &Entity<Store>, cx: &mut App) {
+    store.update(cx, |store, _| store.send(clock()));
     let (sender, mut signals) = futures::channel::mpsc::unbounded();
     watch(sender);
     let store = store.downgrade();
@@ -38,6 +40,7 @@ pub fn start(store: &Entity<Store>, cx: &mut App) {
             let sent = store.update(cx, |store, cx| {
                 store.send(command);
                 if woke {
+                    store.send(clock());
                     store.updater.check_if_due(cx);
                 }
             });
@@ -47,6 +50,11 @@ pub fn start(store: &Entity<Store>, cx: &mut App) {
         }
     })
     .detach();
+}
+
+/// Whether the core writes times on a 12-hour clock, as the user's region does.
+fn clock() -> Command {
+    Command::SetClock { hour12: crate::format::hour12() }
 }
 
 /// iroh's network monitor, which also says when the computer woke.

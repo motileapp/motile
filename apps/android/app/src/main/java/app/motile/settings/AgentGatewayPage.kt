@@ -380,7 +380,7 @@ private fun SignInSheet(signIn: GatewaySignIn) {
                 group(footer = signIn.text, failure = signIn.error) {
                     row { CommandBox(signIn.url, Modifier.fillMaxWidth(), link = signIn.url, open = gateway::openPage) }
                     row {
-                        SettingsRow {
+                        FieldRow {
                             Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
                                 InputField(
                                     "Paste the code", code, { code = it }, variant = InputVariant.Bare, size = ControlSize.Large, monospaced = true,

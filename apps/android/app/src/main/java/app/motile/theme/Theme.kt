@@ -130,10 +130,13 @@ object Theme {
     // Layout
     /** The widest a page's content gets: the transcript's, the settings' and the usage's. */
     val contentWidth: Dp = 768.dp
+    /** A bot's or a group's chat is narrower, as a messenger's. */
+    val chatWidth: Dp = 680.dp
     val contentPadding: Dp = 16.dp
     /** How far the composer reaches past the transcript on each side. */
     val composerReach: Dp = 6.dp
     val composerWidth: Dp = contentWidth + composerReach * 2
+    val chatComposerWidth: Dp = chatWidth + composerReach * 2
     val composerPadding: Dp = contentPadding - composerReach
     /** How far a side chat's composer keeps from the panel's sides and bottom, and its transcript from the top. */
     val panelComposerPadding: Dp = 12.dp

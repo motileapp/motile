@@ -132,6 +132,8 @@ enum PanelPage: Hashable {
     case folder(String)
     /// The folders and images of the project's server, to make one its icon.
     case icon(String)
+    /// A name, to make a bot with.
+    case newBot
 }
 
 /// A project that a server is making or cloning.
@@ -436,8 +438,50 @@ final class AppStore {
     /// work, and a view that looks up a listed thread doesn't hear of them.
     private(set) var startedThreads: [String: ThreadInfo] = [:]
 
-    /// A thread by its id, a listed one or one an agent started.
-    func anyThread(_ id: String) -> ThreadInfo? { threads[id] ?? startedThreads[id] }
+    /// Every server's bots, by id.
+    var bots: [String: BotInfo] = [:]
+    /// The bot of each bot's chat, by the chat's id.
+    @ObservationIgnored var botIDsByChat: [String: String] = [:]
+    /// The bots as the sidebar lists them: the awake ones among the active threads, the ones that
+    /// work among the working ones, and the sleeping ones on a shelf of their own.
+    var activeBots: [BotInfo] = []
+    var workingBots: [BotInfo] = []
+    var sleepingBots: [BotInfo] = []
+    /// The open bot, kept apart from `bots` so that the views that show it change with it alone.
+    private(set) var selectedBot: BotInfo?
+    /// The faces the New Bot page offers, once the core has drawn them.
+    var botFaces: [BotShape: FaceDrawing] = [:]
+    /// The bot being made, on the New Bot page or sheet.
+    var newBot: NewBot?
+    /// The bot whose settings are open.
+    var editingBotID: String?
+    /// The bot whose @mention chip was tapped, which its sheet shows on iOS.
+    var chipBotID: String?
+    /// The bot the New Routine form makes a routine for.
+    var newRoutineBotID: String?
+    /// The bot that waits for the user to say it may be deleted.
+    var deletingBot: BotInfo?
+    /// The bot's page that is open, beside its chat on a Mac and over it on a phone.
+    var openPage: OpenPage?
+    /// Every server's group chats, by id, listed beside the bots.
+    var groups: [String: GroupInfo] = [:]
+    @ObservationIgnored var groupIDsByChat: [String: String] = [:]
+    var activeGroups: [GroupInfo] = []
+    var workingGroups: [GroupInfo] = []
+    var sleepingGroups: [GroupInfo] = []
+    /// The open group chat.
+    private(set) var selectedGroup: GroupInfo?
+    /// The group chat being made, in the New Group Chat picker.
+    var newGroup: NewGroup?
+    /// The group chat whose settings are open.
+    var editingGroupID: String?
+    /// The group chat that waits for the user to say it may be deleted.
+    var deletingGroup: GroupInfo?
+
+    /// A thread by its id, a listed one, one an agent started, a bot's chat or a group chat's.
+    func anyThread(_ id: String) -> ThreadInfo? {
+        threads[id] ?? startedThreads[id] ?? botIDsByChat[id].flatMap { bots[$0]?.chat } ?? groupIDsByChat[id].flatMap { groups[$0]?.chat }
+    }
 
     /// The agents the thread's agent has started: the open thread's as they come, another's as it
     /// showed them last, and the open one's too until they come again. `agents` is read first, as
@@ -460,6 +504,7 @@ final class AppStore {
         set {
             preferences.set(AppStore.workingShelfKey, newValue)
             setThreads(everyThread)
+            setBots(bots)
         }
     }
     static let workingShelfKey = "sidebar.workingShelf"
@@ -628,6 +673,7 @@ final class AppStore {
         loadPreferences()
         rightPanel.store = self
         SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
+        SkillChip.memberFace = { [weak self] in self?.bots[$0].map { ($0.drawing, $0.color) } }
         screen.store = self
         terminals.store = self
         dictation.store = self
@@ -792,6 +838,26 @@ final class AppStore {
         case "thread_deleted":
             let threadID = event.string("thread_id")
             return { [weak self] in self?.removeThread(threadID) }
+        case "bots":
+            let serverID = event.string("server_id")
+            let bots = event.objects("bots").map(BotInfo.init(json:))
+            return { [weak self] in self?.apply(bots: bots, serverID: serverID) }
+        case "groups":
+            let serverID = event.string("server_id")
+            let groups = event.objects("groups").map(GroupInfo.init(json:))
+            return { [weak self] in self?.apply(groups: groups, serverID: serverID) }
+        case "group_upsert":
+            let group = GroupInfo(json: event.object("group") ?? [:])
+            return { [weak self] in self?.upsert(group) }
+        case "group_deleted":
+            let groupID = event.string("group_id")
+            return { [weak self] in self?.removeGroup(groupID) }
+        case "bot_upsert":
+            let bot = BotInfo(json: event.object("bot") ?? [:])
+            return { [weak self] in self?.upsert(bot) }
+        case "bot_deleted":
+            let botID = event.string("bot_id")
+            return { [weak self] in self?.removeBot(botID) }
         case "projects":
             let serverID = event.string("server_id")
             let projects = event.objects("projects").map { Project(json: $0, serverID: serverID) }
@@ -951,10 +1017,16 @@ final class AppStore {
             }
             return { [weak self] in
                 guard let self else { return }
+                if let page = self.openPage, page.transcript.threadID == threadID { page.transcript.replace(rowID: rowID, with: remake) }
                 if self.transcript.threadID == threadID { self.transcript.replace(rowID: rowID, with: remake) }
                 if self.agentTranscript.threadID == threadID { self.agentTranscript.replace(rowID: rowID, with: remake) }
                 if let sideChat = self.sideChat, sideChat.threadID == threadID { sideChat.transcript.replace(rowID: rowID, with: remake) }
             }
+        case "page":
+            return takePage(event)
+        case "page_gone":
+            let (botID, slug, message) = (event.string("bot_id"), event.string("slug"), event.string("message"))
+            return { [weak self] in self?.pageGone(botID: botID, slug: slug, message: message) }
         case "ui_confirm":
             let confirm = ProgramConfirm(
                 threadID: event.string("thread_id"), rowID: event.string("row_id"), callID: (event["call_id"] as? NSNumber)?.uint64Value ?? 0,
@@ -1140,7 +1212,7 @@ final class AppStore {
 
     /// A reply in the open thread, or in the side chat the panel shows, has been seen once Motile
     /// is in front.
-    private func markOpenThreadSeen() {
+    func markOpenThreadSeen() {
         guard Platform.isActive else { return }
         let shownSideChat = sideChat.flatMap { $0.opened && rightPanel.isOpen ? anyThread($0.threadID) : nil }
         for thread in [selectedThread, shownSideChat].compactMap(\.self) where thread.unread || thread.woke {
@@ -1206,6 +1278,14 @@ final class AppStore {
 
     /// Changes one thread, and moves it in its list only when its place there changed.
     private func setThread(_ thread: ThreadInfo?, id: String) {
+        if let botID = botIDsByChat[id], let bot = bots[botID] {
+            guard let thread else { return }
+            return setBot(bot.with(chat: thread))
+        }
+        if let groupID = groupIDsByChat[id], let group = groups[groupID] {
+            guard let thread else { return }
+            return setGroup(group.with(chat: thread))
+        }
         guard deletions[id] == nil else {
             deletedThreads[id] = thread
             if thread == nil { deletions[id] = nil }
@@ -1242,13 +1322,19 @@ final class AppStore {
         case .working: change(&workingThreads)
         case .snoozed: change(&snoozedThreads)
         case .archived: change(&archivedThreads)
+        case .sleeping: break
         }
     }
 
     /// Keeps `selectedThread` and `parentThread` as the threads have them, assigned only when they change.
-    private func showSelectedThread() {
+    func showSelectedThread() {
         let selected: ThreadInfo? = if case .thread(let id) = selection { anyThread(id) } else { nil }
         if selectedThread != selected { selectedThread = selected }
+        let bot = bot(ofChat: selected?.id)
+        if selectedBot != bot { selectedBot = bot }
+        let group = group(ofChat: selected?.id)
+        if selectedGroup != group { selectedGroup = group }
+        if let open = openPage, open.botID != bot?.id { closePage() }
         let parent = selected?.parentID.flatMap { anyThread($0) }
         if parentThread != parent { parentThread = parent }
     }
@@ -1456,6 +1542,16 @@ final class AppStore {
     /// The folder the right panel looks into: the one the open thread works in, or the project's
     /// for the open draft.
     var panelTarget: PanelTarget? {
+        if let bot = selectedBot {
+            return PanelTarget(
+                key: bot.chatID, serverID: bot.serverID, projectID: "", threadID: bot.chatID, name: bot.name, hasFolder: false, repository: false,
+                worktree: false, awaitsWorktree: false, pullRequest: nil, botScreen: bot.ownScreen ? bot.id : nil)
+        }
+        if let group = selectedGroup {
+            return PanelTarget(
+                key: group.chatID, serverID: group.serverID, projectID: "", threadID: group.chatID, name: group.title, hasFolder: false,
+                repository: false, worktree: false, awaitsWorktree: false, pullRequest: nil)
+        }
         guard let project = threadProject ?? project(selectedDraft?.projectID) else { return nil }
         let folder = project.noProject ? selectedThread?.cwd : project.worktree?.path
         let awaitsWorktree = selectedThread == nil && draftUsesWorktree
@@ -1572,14 +1668,14 @@ final class AppStore {
     func popOutScreen(from place: ScreenPlace) {
         guard let target = panelTarget else { return }
         #if os(macOS)
-        ScreenWindows.open(target.serverID, store: self)
+        ScreenWindows.open(target.screenID, store: self)
         switch place {
         case .tab: rightPanel.removeScreen()
         case .float: screen.closeFloat(target.key)
         case .window, .fullScreen: break
         }
         #else
-        ScreenPictureInPicture.shared.start(target.serverID, store: self)
+        ScreenPictureInPicture.shared.start(target.screenID, store: self)
         #endif
     }
 
@@ -1981,7 +2077,7 @@ final class AppStore {
     }
 
     /// Opens the thread that was open when the client was last closed, once it is known.
-    private func restoreSelection() {
+    func restoreSelection() {
         guard let wanted = lastSelection, anyThread(wanted) != nil else { return }
         lastSelection = nil
         guard let draft = selectedDraft, preview(of: draft) == nil, !isSending(draft) else { return }
@@ -2117,12 +2213,13 @@ final class AppStore {
         }
     }
 
-    /// Opens the sheet of what a chip names on iOS: a server's of what its machine does, or a
-    /// model's as `serverID`, the thread's server, runs it. A server the client doesn't know opens nothing.
+    /// Opens the sheet of what a chip names on iOS: a server's of what its machine does, a model's
+    /// as `serverID`, the thread's server, runs it, or a member's bot's. A server the client doesn't know opens nothing.
     func showSheet(of mention: ChipMention, serverID: String) {
         switch mention {
         case .model(let model): mentionedModel = MentionedModel(mention: model, serverID: serverID)
         case .server(let server): statsServerID = self.server(server.id)?.id
+        case .member(let member): chipBotID = bot(member.botID)?.id
         }
     }
 
@@ -2338,6 +2435,13 @@ final class AppStore {
     /// Opens the panel on the ways to add a project, after the servers when there is a choice.
     func addProject() {
         openPanel(addProjectPage)
+    }
+
+    /// Opens the panel on the server's GitHub repositories, after the servers when there is a choice.
+    func cloneFromGitHub() {
+        guard case .sources(let id) = addProjectPage, startsProjects(server(id)) else { return addProject() }
+        let state = github[id] ?? defaults.string(forKey: "github-\(id)").flatMap(GitHubState.init)
+        openPanel(state == nil || state == .ready ? .github(id) : .githubSetup(id))
     }
 
     var addProjectPage: PanelPage {
@@ -2973,15 +3077,16 @@ final class AppStore {
         showsUsage = true
     }
 
-    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, restores the
-    /// maximized right panel, or hides a right panel that only has its blank tab. Nothing while
+    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, closes a
+    /// bot's page, restores the maximized right panel, or hides a right panel that only has its blank tab. Nothing while
     /// the command panel, the viewer or the branches have it.
     var escapes: (() -> Void)? {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
         if dictation.shown { return { [self] in dictation.cancel() } }
-        if settings != nil || showsUsage { return { [self] in closeRoute() } }
+        if settings != nil || showsUsage || newBot != nil { return { [self] in closeRoute() } }
         if let code = codeFindWithKeys, code.shown { return { code.close() } }
         if find.active { return { [self] in closeFind() } }
+        if shownPage != nil { return { [self] in closePage() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }
         if rightPanel.isOpen, rightPanel.tabs.isBlank { return { [self] in rightPanel.isOpen = false } }
         return nil
@@ -2991,6 +3096,7 @@ final class AppStore {
     func closeRoute() {
         closeSettings()
         showsUsage = false
+        newBot = nil
     }
 
     // MARK: Command panel
@@ -3023,6 +3129,7 @@ final class AppStore {
         lastSelection = nil
         showsUsage = false
         let reopens = selectedThread != nil && openThreadID == nil
+        newBot = nil
         guard new != selection || reopens else { return }
         closeFind()
         if let open = openThreadID {
@@ -3177,7 +3284,7 @@ final class AppStore {
     }
 
     /// Where the client goes when what was open is gone.
-    private func openEmptyDraft() {
+    func openEmptyDraft() {
         select(.draft(emptyDraft().id))
     }
 
@@ -3195,7 +3302,7 @@ final class AppStore {
         showUndo(UndoNotice(kind: .discard(draft, at: index, wasOpen: wasOpen), threadIDs: [], text: "Discarded"))
         guard wasOpen else { return }
         if let next = threadDrafts.last(where: { !isSending($0) }) { return select(.draft(next.id)) }
-        if let next = listedThreads.first { return select(.thread(next.id)) }
+        if let next = (listedActive + listedWorking).first(where: { !isChat($0.id) }) { return select(.thread(next.id)) }
         openEmptyDraft()
     }
 
@@ -3686,7 +3793,7 @@ final class AppStore {
     /// archived.
     func setArchived(_ ids: [String], archived: Bool, fromSidebar: Bool = false) {
         let changed = ids.compactMap { anyThread($0) }.filter {
-            $0.isArchived != archived && !(archived && $0.unfinished) && !onRemovedServer($0)
+            botIDsByChat[$0.id] == nil && $0.isArchived != archived && !(archived && $0.unfinished) && !onRemovedServer($0)
         }
         guard !changed.isEmpty else { return }
         if archived, fromSidebar { leave(changed) }
@@ -3731,13 +3838,15 @@ final class AppStore {
     }
 
     func snoozes(_ thread: ThreadInfo) -> Bool {
-        !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
+        botIDsByChat[thread.id] == nil && !onRemovedServer(thread) && !thread.deleting && server(thread.serverID)?.snoozes == true
     }
 
     /// Leaves the open thread when it is put away, for the next one the sidebar lists.
-    private func leave(_ threads: [ThreadInfo]) {
+    func leave(_ threads: [ThreadInfo]) {
         guard case .thread(let open) = selection, threads.contains(where: { $0.id == open }) else { return }
-        let listed = listedThreads
+        // A thread left opens a thread beside it, not a bot's or a group's chat.
+        let fromChat = isChat(open)
+        let listed = (listedActive + listedWorking).filter { fromChat || !isChat($0.id) }
         let position = listed.firstIndex { $0.id == open } ?? 0
         let remaining = listed.filter { thread in !threads.contains { $0.id == thread.id } }
         let next = remaining.isEmpty ? nil : remaining[min(position, remaining.count - 1)]
@@ -3789,6 +3898,8 @@ final class AppStore {
     }
 
     func toggleArchived() {
+        if let bot = selectedBot { return bot.isAsleep ? wake(bot) : sleep(bot, fromSidebar: true) }
+        if let group = selectedGroup { return group.isAsleep ? wake(group) : sleep(group, fromSidebar: true) }
         guard let thread = selectedThread, !onRemovedServer(thread), !thread.deleting else { return }
         setArchived([thread.id], archived: !thread.isArchived)
     }
@@ -3802,9 +3913,9 @@ final class AppStore {
 
     private func movableList(_ section: ThreadSection) -> [ThreadInfo]? {
         switch section {
-        case .active: activeThreads
-        case .working: workingThreads
-        case .snoozed, .archived: nil
+        case .active: listedActive
+        case .working: listedWorking
+        case .snoozed, .archived, .sleeping: nil
         }
     }
 
@@ -3828,6 +3939,12 @@ final class AppStore {
         case (let above?, let below?): position = (above.listedAt + below.listedAt) / 2
         }
         guard position != thread.listedAt else { return }
+        if let bot = bot(ofChat: thread.id) {
+            return updateBot(bot, [thread.section == .working ? "working_position" : "position": position])
+        }
+        if let group = group(ofChat: thread.id) {
+            return updateGroup(group, [thread.section == .working ? "working_position" : "position": position])
+        }
         guard thread.section == .working else {
             update(thread, ["position": position]) { $0.position = position }
             return

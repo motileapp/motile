@@ -4,20 +4,39 @@ package app.motile.core
 sealed interface SearchResult {
     data class Draft(val listed: ListedDraft) : SearchResult
     data class Thread(val thread: ThreadInfo, val match: MessageMatch?) : SearchResult
+    data class Bot(val bot: BotInfo, val match: MessageMatch?) : SearchResult
+    data class Group(val group: GroupInfo, val match: MessageMatch?) : SearchResult
 
     val id: String
         get() = when (this) {
             is Draft -> "draft:${listed.id}"
-            is Thread -> thread.id
+            else -> chat?.id ?: ""
         }
 
     val selection: Selection
         get() = when (this) {
             is Draft -> Selection.Draft(listed.id)
-            is Thread -> Selection.Thread(thread.id)
+            else -> Selection.Thread(chat?.id ?: "")
         }
 
     val threadInfo: ThreadInfo? get() = (this as? Thread)?.thread
+
+    /** What it opens: the thread, or the bot's or the group's chat. */
+    val chat: ThreadInfo?
+        get() = when (this) {
+            is Draft -> null
+            is Thread -> thread
+            is Bot -> bot.chat
+            is Group -> group.chat
+        }
+
+    val found: MessageMatch?
+        get() = when (this) {
+            is Draft -> null
+            is Thread -> match
+            is Bot -> match
+            is Group -> match
+        }
 }
 
 val AppStore.isSearchingThreads: Boolean get() = threadSearch.isNotBlank()
@@ -51,13 +70,21 @@ val AppStore.searchResults: List<SearchResult>
         if (search.isEmpty()) return emptyList()
         val threads = allThreads
         val named = threads.filter { matches(it, search) }
-        val namedIDs = named.map { it.id }.toSet()
+        val allBots = activeBots + workingBots + sleepingBots
+        val allGroups = activeGroups + workingGroups + sleepingGroups
+        val namedBots = allBots.filter { it.name.contains(search, ignoreCase = true) }
+        val namedGroups = allGroups.filter { it.title.contains(search, ignoreCase = true) }
+        val namedIDs = (named.map { it.id } + namedBots.map { it.chatID } + namedGroups.map { it.chatID }).toSet()
         val found = messageSearch.matches
-        val byID = threads.associateBy { it.id }
+        val byID: Map<String, SearchResult> = threads.associate { it.id to SearchResult.Thread(it, found[it.id]) } +
+            allBots.associate { it.chatID to SearchResult.Bot(it, found[it.chatID]) } +
+            allGroups.associate { it.chatID to SearchResult.Group(it, found[it.chatID]) }
         val byMessage = messageSearch.order.filter { it !in namedIDs }.mapNotNull { byID[it] }
         return searched(listedDrafts, search).map { SearchResult.Draft(it) } +
+            namedBots.map { SearchResult.Bot(it, null) } +
+            namedGroups.map { SearchResult.Group(it, null) } +
             named.map { SearchResult.Thread(it, null) } +
-            byMessage.map { SearchResult.Thread(it, found[it.id]) }
+            byMessage
     }
 
 /** Opens what the search found and ends the search, then shows it in the sidebar. A thread found by a message opens at that message with what was searched for lit. */
@@ -65,7 +92,7 @@ fun AppStore.openSearchResult(result: SearchResult) {
     val search = threadSearch.trim()
     show(result.selection)
     threadSearch = ""
-    revealedThreadID = result.threadInfo?.id
-    val found = (result as? SearchResult.Thread)?.match ?: return
+    revealedThreadID = result.chat?.id
+    val found = result.found ?: return
     lightFound(search, found.itemID)
 }

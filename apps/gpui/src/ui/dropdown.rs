@@ -20,6 +20,9 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 pub const GAP: f32 = 6.;
 /// The least room a dropdown leaves between itself and the window's edges.
 const MARGIN: f32 = 8.;
+/// A choice dropdown's width; a longer detail gives up its middle.
+const MIN_WIDTH: f32 = 200.;
+const MAX_WIDTH: f32 = 320.;
 
 /// A dropdown against the button whose light is `button`, over the window's content, which the
 /// caller fills with it. It opens under the button, or over it when it doesn't fit under and has
@@ -27,6 +30,16 @@ const MARGIN: f32 = 8.;
 /// inside the window where it would leave it.
 pub fn drop_from(button: Bounds<Pixels>, trailing: bool, window: &Window) -> Floating {
     Floating { button, trailing, area: content_bounds(window), children: Vec::new() }
+}
+
+impl Floating {
+    /// Keeps it inside `area` too, as a pane's dropdown stays in the pane.
+    pub fn within(mut self, area: Option<Bounds<Pixels>>) -> Self {
+        if let Some(area) = area {
+            self.area = self.area.intersect(&area);
+        }
+        self
+    }
 }
 
 /// The most a dropdown from `button` can be tall, on whichever side of it has more room; one
@@ -213,6 +226,7 @@ pub struct ChoiceDropdown {
     trailing: bool,
     shortcut: Option<&'static str>,
     on_close: Option<Run>,
+    within: Option<Bounds<Pixels>>,
 }
 
 /// Whether a `ChoiceDropdown` is open, where its button was drawn, and what has the keys while
@@ -233,7 +247,7 @@ impl ChoiceDropdown {
     ) -> Self {
         let id = id.into();
         let button = ActionButton::new(id.clone(), label).variant(Variant::Ghost).opens(true);
-        Self { id, button, title: title.into(), choices, trailing: false, shortcut: None, on_close: None }
+        Self { id, button, title: title.into(), choices, trailing: false, shortcut: None, on_close: None, within: None }
     }
 
     /// Changes the button it drops from.
@@ -251,6 +265,12 @@ impl ChoiceDropdown {
     /// Makes the button the one the command's keys press.
     pub fn shortcut(mut self, command: &'static str) -> Self {
         self.shortcut = Some(command);
+        self
+    }
+
+    /// Keeps it inside `area`, as the pane it is in, besides the window.
+    pub fn within(mut self, area: Option<Bounds<Pixels>>) -> Self {
+        self.within = area;
         self
     }
 
@@ -277,6 +297,7 @@ impl ChoiceDropdown {
                 div()
                     .relative()
                     .flex_1()
+                    .min_w_0()
                     .flex()
                     .items_start()
                     .gap(px(list::GAP))
@@ -286,11 +307,19 @@ impl ChoiceDropdown {
                         }),
                     )
                     .child(
-                        div().flex_1().flex().flex_col().gap(px(1.)).whitespace_nowrap().child(choice.title).children(
-                            choice.detail.map(|detail| {
-                                div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(detail)
-                            }),
-                        ),
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.))
+                            .whitespace_nowrap()
+                            .child(choice.title)
+                            .children(choice.detail.map(|detail| {
+                                crate::ui::middle_truncated(detail)
+                                    .text_size(TextSize::Xs)
+                                    .text_color(c.muted_foreground)
+                            })),
                     ),
             )
             .child(list::check(choice.chosen).ml(px(4.)))
@@ -358,7 +387,8 @@ impl RenderOnce for ChoiceDropdown {
                 .map(|(index, choice)| Self::row(index, choice, close.clone(), &nav, cx));
             let card = list::padded(dropdown_card(div(), cx), list::EDGES, list::CARD)
                 .id("choice-dropdown")
-                .min_w(px(200.))
+                .min_w(px(MIN_WIDTH))
+                .max_w(px(MAX_WIDTH))
                 .flex()
                 .flex_col()
                 .occlude()
@@ -383,7 +413,9 @@ impl RenderOnce for ChoiceDropdown {
             let layer = backdrop("choice-dropdown-layer", move |window, cx| close(window, cx), window)
                 .track_focus(&focus)
                 .on_key_down(keys)
-                .child(drop_from(light(anchor.bounds(), margin), self.trailing, window).child(card));
+                .child(
+                    drop_from(light(anchor.bounds(), margin), self.trailing, window).within(self.within).child(card),
+                );
             over_content(layer, window)
         });
         div()

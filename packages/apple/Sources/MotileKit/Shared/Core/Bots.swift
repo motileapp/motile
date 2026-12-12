@@ -1,0 +1,602 @@
+import SwiftUI
+
+/// The shapes a bot's face can have, in the New Bot page's order.
+enum BotShape: String, CaseIterable, Identifiable {
+    case circle, blob, square, pill, triangle, hexagon, cloud, drop
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+}
+
+/// The colours a bot's face can have, in the New Bot page's order.
+enum BotColor: String, CaseIterable, Identifiable {
+    case brown, red, orange, amber, green, teal, blue, purple, pink, gray
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var token: String { "bot-\(rawValue)" }
+    var color: Color { Theme.named(token).map(Color.init(platform:)) ?? Color.themeForeground }
+}
+
+/// A face as the core draws it, on a square `size` units wide, y down: an outline and two eyes,
+/// each stroked `stroke` wide with round caps and joins.
+struct FaceDrawing: Equatable {
+    enum Segment: Equatable {
+        case move(CGPoint)
+        case line(CGPoint)
+        case quad(CGPoint, control: CGPoint)
+        case cubic(CGPoint, control1: CGPoint, control2: CGPoint)
+        case close
+    }
+
+    struct Eye: Equatable {
+        let x: Double
+        let top: Double
+        let bottom: Double
+    }
+
+    var size = 24.0
+    var stroke = 2.0
+    var body: [Segment] = []
+    var eyes: [Eye] = []
+
+    init() {}
+
+    init(json: JSON) {
+        size = json.optionalDouble("size") ?? 24
+        stroke = json.optionalDouble("stroke") ?? 2
+        body = json.objects("body").compactMap { segment in
+            let point = CGPoint(x: segment.double("x"), y: segment.double("y"))
+            switch segment.string("type") {
+            case "move": return .move(point)
+            case "line": return .line(point)
+            case "quad": return .quad(point, control: CGPoint(x: segment.double("x1"), y: segment.double("y1")))
+            case "cubic":
+                return .cubic(
+                    point, control1: CGPoint(x: segment.double("x1"), y: segment.double("y1")),
+                    control2: CGPoint(x: segment.double("x2"), y: segment.double("y2")))
+            case "close": return .close
+            default: return nil
+            }
+        }
+        eyes = json.objects("eyes").map { Eye(x: $0.double("x"), top: $0.double("top"), bottom: $0.double("bottom")) }
+    }
+
+    /// The outline and the eyes in a square `side` points wide.
+    func path(side: CGFloat) -> Path {
+        var path = outline(side: side)
+        path.addPath(eyesPath(side: side))
+        return path
+    }
+
+    /// Where the eyes' middle is, down from the top, as a share of the face's height.
+    var eyesMiddle: Double {
+        guard !eyes.isEmpty, size > 0 else { return 0.5 }
+        return eyes.map { ($0.top + $0.bottom) / 2 }.reduce(0, +) / Double(eyes.count) / size
+    }
+
+    func outline(side: CGFloat) -> Path {
+        let scale = side / CGFloat(size)
+        let at = { (point: CGPoint) in CGPoint(x: point.x * scale, y: point.y * scale) }
+        var path = Path()
+        for segment in body {
+            switch segment {
+            case .move(let point): path.move(to: at(point))
+            case .line(let point): path.addLine(to: at(point))
+            case .quad(let point, let control): path.addQuadCurve(to: at(point), control: at(control))
+            case .cubic(let point, let control1, let control2): path.addCurve(to: at(point), control1: at(control1), control2: at(control2))
+            case .close: path.closeSubpath()
+            }
+        }
+        return path
+    }
+
+    func eyesPath(side: CGFloat) -> Path {
+        let scale = side / CGFloat(size)
+        var path = Path()
+        for eye in eyes {
+            path.move(to: CGPoint(x: eye.x * scale, y: eye.top * scale))
+            path.addLine(to: CGPoint(x: eye.x * scale, y: eye.bottom * scale))
+        }
+        return path
+    }
+}
+
+/// What a bot does by itself: on a schedule, or when what a check returns changes. Its texts are
+/// the core's.
+struct RoutineInfo: Equatable, Identifiable {
+    let id: String
+    let name: String
+    let prompt: String
+    /// "daily", "weekly", "every", "watch", or "unknown" for a newer server's.
+    let kind: String
+    let enabled: Bool
+    let builtIn: Bool
+    let running: Bool
+    let paused: Bool
+    /// "Every day at 2:00", "When git log changes · every 15 min".
+    let triggerText: String
+    /// "Last: Monday · 1m 40s", "Never run", "Off".
+    let statusText: String
+    /// "Next: tomorrow at 9:00"; nil while it is off or runs.
+    let nextText: String?
+    let nextAt: Double?
+
+    init(json: JSON) {
+        id = json.string("id")
+        name = json.string("name")
+        prompt = json.string("prompt")
+        kind = (json.object("trigger") ?? [:]).string("kind")
+        enabled = json.bool("enabled")
+        builtIn = json.bool("built_in")
+        running = json.bool("running")
+        paused = json.bool("paused")
+        triggerText = json.string("trigger_text")
+        statusText = json.string("status_text")
+        nextText = json.optionalString("next_text")
+        nextAt = json.optionalDouble("next_run_at")
+    }
+
+    var symbol: Symbol {
+        switch kind {
+        case "watch": .eye
+        case "every": .repeat
+        default: .clock
+        }
+    }
+}
+
+/// A bot as its server and the core describe it.
+struct BotInfo: Equatable, Identifiable {
+    enum Section: String {
+        case active, working, asleep
+    }
+
+    let id: String
+    /// The thread its chat is kept in, which every request about the chat names.
+    let chatID: String
+    let serverID: String
+    let name: String
+    /// What it is for, in a line. Empty until it, or the user, says.
+    let description: String
+    let shape: BotShape
+    let color: BotColor
+    let drawing: FaceDrawing
+    let timeZone: String
+    /// Its home folder on its server.
+    let home: String
+    let agent: Agent
+    let agentAccount: String
+    let model: String?
+    let effort: String?
+    let access: Access
+    let createdAt: Double
+    let asleepAt: Double?
+    let muted: Bool
+    let position: Double
+    let workingPosition: Double
+    let running: Bool
+    private(set) var section: Section
+    /// It waits for the user: an approval, a question or a dialog.
+    let needsYou: Bool
+    let unread: Bool
+    /// Its card's second line: its latest message, or what it is for before it has said anything.
+    let preview: String
+    /// When it last said something.
+    let lastAt: Double?
+    let deleting: Bool
+    let outOfReach: Bool
+    let routines: [RoutineInfo]
+    /// Its pages, the latest changed first.
+    let pages: [PageInfo]
+    /// The routine that runs now, by its name.
+    let working: String?
+    /// Its computer use has a display of its own, as on a Linux server.
+    let ownScreen: Bool
+    /// "Atlas is using the screen": the bot that holds its server's one screen, while one does.
+    let screenText: String?
+    /// Its chat as a thread, which the transcript, the composer and the panel open as they open one.
+    private(set) var chat: ThreadInfo
+
+    init(json: JSON) {
+        id = json.string("id")
+        chatID = json.string("chat_id")
+        serverID = json.string("server_id")
+        name = json.string("name")
+        description = json.string("description")
+        let face = json.object("face") ?? [:]
+        shape = BotShape(rawValue: face.string("shape")) ?? .circle
+        color = BotColor(rawValue: face.string("color")) ?? .blue
+        drawing = FaceDrawing(json: json.object("drawing") ?? [:])
+        timeZone = json.string("time_zone")
+        home = json.string("home")
+        agent = Agent(rawValue: json.string("agent")) ?? .claude
+        agentAccount = json.optionalString("agent_account").flatMap { $0.isEmpty ? nil : $0 } ?? agent.rawValue
+        model = json.optionalString("model")
+        effort = json.optionalString("effort")
+        access = Access(rawValue: json.string("access")) ?? .auto
+        createdAt = json.double("created_at")
+        asleepAt = json.optionalDouble("asleep_at")
+        muted = json.bool("muted")
+        let position = json.double("position")
+        self.position = position > 0 ? position : createdAt
+        let workingPosition = json.double("working_position")
+        self.workingPosition = workingPosition > 0 ? workingPosition : createdAt
+        running = json.bool("running")
+        section = Section(rawValue: json.string("section")) ?? .active
+        needsYou = json.bool("needs_you")
+        unread = json.bool("unread")
+        preview = json.string("preview")
+        lastAt = json.optionalDouble("last_at")
+        deleting = json.bool("deleting")
+        outOfReach = json.bool("out_of_reach")
+        routines = json.objects("routines").map(RoutineInfo.init(json:))
+        pages = json.objects("pages").map(PageInfo.init(json:))
+        working = json.optionalString("working")
+        ownScreen = json.bool("own_screen")
+        screenText = json.optionalString("screen_text")
+        var chat = json
+        chat["id"] = chatID
+        chat["title"] = name
+        chat["project_id"] = ""
+        chat["cwd"] = home
+        chat["needs_approval"] = json.bool("needs_approval") || json.optionalString("asking") != nil
+        chat["section"] = Self.threadSection(section).rawValue
+        self.chat = ThreadInfo(json: chat)
+    }
+
+    static func threadSection(_ section: Section) -> ThreadSection {
+        switch section {
+        case .active: .active
+        case .working: .working
+        case .asleep: .sleeping
+        }
+    }
+
+    var isAsleep: Bool { asleepAt != nil }
+
+    func with(chat: ThreadInfo) -> BotInfo {
+        var bot = self
+        bot.chat = chat
+        return bot
+    }
+
+    /// The bot among the active threads, as a working one is while working threads have no shelf.
+    var unshelved: BotInfo {
+        guard section == .working else { return self }
+        var bot = self
+        bot.section = .active
+        bot.chat.section = .active
+        return bot
+    }
+
+    /// What it is waiting for the user to answer, as its chat waits for it.
+    var waitsFor: Ask? { chat.waitsFor }
+
+    /// Where the sidebar lists it, among the threads of its part: by position while awake, by
+    /// when it fell asleep in the Sleeping section.
+    var listedAt: Double {
+        switch section {
+        case .active: position
+        case .working: workingPosition
+        case .asleep: asleepAt ?? 0
+        }
+    }
+
+    /// The line under its name in its header: what it is for, and its server.
+    func subtitle(server: String?) -> String {
+        [description, server ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The bot the New Bot page or sheet makes.
+struct NewBot: Equatable {
+    var name = ""
+    var shape = BotShape.allCases.randomElement() ?? .circle
+    var color = BotColor.allCases.randomElement() ?? .blue
+    /// The server it is made on, where there is a choice.
+    var serverID: String?
+    /// Its server is making it.
+    var creating = false
+
+    var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+extension AppStore {
+    func bot(ofChat id: String?) -> BotInfo? {
+        id.flatMap { botIDsByChat[$0] }.flatMap { bots[$0] }
+    }
+
+    func bot(_ id: String?) -> BotInfo? {
+        id.flatMap { bots[$0] }
+    }
+
+    /// The active threads and the awake bots' chats, as the sidebar lists them together.
+    var listedActive: [ThreadInfo] { Self.merged(activeThreads, activeBots.map(\.chat) + activeGroups.map(\.chat)) }
+    /// The working threads and the working bots' chats, as the working shelf lists them.
+    var listedWorking: [ThreadInfo] { Self.merged(workingThreads, workingBots.map(\.chat) + workingGroups.map(\.chat)) }
+
+    private static func merged(_ threads: [ThreadInfo], _ chats: [ThreadInfo]) -> [ThreadInfo] {
+        guard !chats.isEmpty else { return threads }
+        return (threads + chats).sorted(by: ThreadInfo.listed)
+    }
+
+    func apply(bots new: [BotInfo], serverID: String) {
+        var kept = bots.filter { $0.value.serverID != serverID }
+        for bot in new { kept[bot.id] = bot }
+        setBots(kept)
+        if case .thread(let id) = selection, anyThread(id) == nil { openEmptyDraft() }
+        markOpenThreadSeen()
+        restoreSelection()
+    }
+
+    func upsert(_ bot: BotInfo) {
+        guard bots[bot.id] != bot else { return }
+        setBot(bot)
+        markOpenThreadSeen()
+    }
+
+    func setBot(_ bot: BotInfo) {
+        var all = bots
+        all[bot.id] = bot
+        setBots(all)
+    }
+
+    func removeBot(_ id: String) {
+        guard let bot = bots[id] else { return }
+        var all = bots
+        all[id] = nil
+        setBots(all)
+        rightPanel.forget(bot.chatID)
+        if editingBotID == id { editingBotID = nil }
+        if openPage?.botID == id { closePage() }
+        if selection == .thread(bot.chatID) { openEmptyDraft() }
+    }
+
+    /// Puts every bot where the sidebar lists it, and changes only the lists that changed.
+    func setBots(_ new: [String: BotInfo]) {
+        bots = new
+        botIDsByChat = Dictionary(new.values.map { ($0.chatID, $0.id) }, uniquingKeysWith: { first, _ in first })
+        let listed = new.values.map { workingShelf ? $0 : $0.unshelved }.sorted { ($0.listedAt, $0.id) > ($1.listedAt, $1.id) }
+        let active = listed.filter { $0.section == .active }
+        let working = listed.filter { $0.section == .working }
+        let sleeping = listed.filter { $0.section == .asleep }
+        if active != activeBots { activeBots = active }
+        if working != workingBots { workingBots = working }
+        if sleeping != sleepingBots { sleepingBots = sleeping }
+        showSelectedThread()
+    }
+
+    /// The faces the New Bot page offers, asked of the core once.
+    func loadBotFaces() {
+        guard botFaces.isEmpty else { return }
+        core.send("bot_faces") { [weak self] result in
+            guard case .success(let answer) = result else { return }
+            let faces = answer.objects("faces").compactMap { face in
+                BotShape(rawValue: face.string("shape")).map { ($0, FaceDrawing(json: face.object("drawing") ?? [:])) }
+            }
+            self?.botFaces = Dictionary(faces, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    /// The servers a bot can be made on: the connected ones, the composer's first.
+    var botServers: [Server] {
+        let current = composerServer?.id
+        return servers.filter { $0.state == .connected }.sorted { ($0.id == current ? 0 : 1) < ($1.id == current ? 0 : 1) }
+    }
+
+    /// Opens the New Bot page, or the sheet on iOS.
+    func openNewBot(named name: String = "") {
+        closeRoute()
+        closePanel()
+        loadBotFaces()
+        var bot = NewBot()
+        bot.name = name
+        bot.serverID = botServers.first?.id
+        newBot = bot
+    }
+
+    /// Makes the bot on its server with the composer's last choices there, and opens it once its
+    /// server has it. Its greeting comes from the server. Without `new`, the New Bot page's.
+    func createBot(_ new: NewBot? = nil) {
+        let fromPage = new == nil
+        guard var bot = new ?? newBot, !bot.creating, !bot.trimmedName.isEmpty, let server = server(bot.serverID ?? botServers.first?.id) else { return }
+        bot.creating = true
+        if fromPage { newBot = bot }
+        let model = preferences.string("new.model-\(server.id)")
+        let agent = (server.models.first { $0.named(model) } ?? server.models.first)?.agent ?? .claude
+        var request: JSON = [
+            "id": UUID().uuidString.lowercased(), "name": bot.trimmedName, "face": ["shape": bot.shape.rawValue, "color": bot.color.rawValue],
+            "agent": agent.rawValue, "time_zone": TimeZone.current.identifier,
+        ]
+        request["model"] = model
+        request["agent_account"] = preferences.string("new.agentAccount-\(server.id)")
+        request["effort"] = preferences.string("new.effort-\(server.id)")
+        core.send("request", ["server_id": server.id, "request": ["type": "create_bot", "bot": request]]) { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .success(let answer):
+                let made = BotInfo(json: (answer.object("bot") ?? [:]).merging(["server_id": server.id]) { kept, _ in kept })
+                if self.bots[made.id] == nil { self.setBot(made) }
+                if fromPage { self.newBot = nil }
+                self.show(.thread(made.chatID))
+                self.focusComposer()
+            case .failure(let error):
+                if fromPage { self.newBot?.creating = false }
+                self.alert(error)
+            }
+        }
+    }
+
+    /// Changes the bot's settings on its server, and here at once.
+    func updateBot(_ bot: BotInfo, _ change: JSON) {
+        request(bot.serverID, ["type": "update_bot", "bot_id": bot.id, "change": change])
+    }
+
+    func sleep(_ bot: BotInfo, fromSidebar: Bool = false) {
+        guard !bot.isAsleep else { return }
+        if fromSidebar { leave([bot.chat]) }
+        request(bot.serverID, ["type": "sleep_bot", "bot_id": bot.id])
+    }
+
+    func wake(_ bot: BotInfo) {
+        request(bot.serverID, ["type": "wake_bot", "bot_id": bot.id])
+    }
+
+    func setMuted(_ bot: BotInfo, _ muted: Bool) {
+        updateBot(bot, ["muted": muted])
+    }
+
+    /// Deletes the bot once the user said so, with its chat and its home folder.
+    func deleteBot(_ bot: BotInfo) {
+        if editingBotID == bot.id { editingBotID = nil }
+        leave([bot.chat])
+        request(bot.serverID, ["type": "delete_bot", "bot_id": bot.id])
+    }
+
+    func setRoutine(_ routine: RoutineInfo, of bot: BotInfo, enabled: Bool) {
+        request(bot.serverID, ["type": "enable_routine", "bot_id": bot.id, "routine_id": routine.id, "enabled": enabled])
+    }
+
+    func runRoutine(_ routine: RoutineInfo, of bot: BotInfo) {
+        request(bot.serverID, ["type": "run_routine", "bot_id": bot.id, "routine_id": routine.id])
+    }
+
+    func deleteRoutine(_ routine: RoutineInfo, of bot: BotInfo) {
+        request(bot.serverID, ["type": "delete_routine", "bot_id": bot.id, "routine_id": routine.id])
+    }
+
+    /// Makes a routine for the bot. `done` says whether its server took it.
+    func createRoutine(_ routine: JSON, for bot: BotInfo, done: @escaping (Bool) -> Void) {
+        var routine = routine
+        routine["id"] = UUID().uuidString.lowercased()
+        request(bot.serverID, ["type": "create_routine", "bot_id": bot.id, "routine": routine], done: { done(true) }, failed: { done(false) })
+    }
+
+    /// Reads the bot's `AGENTS.md` (`instructions`) or `MEMORY.md` (`memory`).
+    func readBotFile(_ bot: BotInfo, _ file: String, done: @escaping (Result<String, CoreBridge.CoreError>) -> Void) {
+        let request: JSON = ["type": "read_bot_file", "bot_id": bot.id, "file": file]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { result in
+            done(result.map { $0.string("text") })
+        }
+    }
+
+    func writeBotFile(_ bot: BotInfo, _ file: String, text: String, done: @escaping (Bool) -> Void) {
+        let request: JSON = ["type": "write_bot_file", "bot_id": bot.id, "file": file, "text": text]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+            done((try? result.get()) != nil)
+        }
+    }
+
+    func openBotSettings(_ bot: BotInfo) {
+        closePanel()
+        editingBotID = bot.id
+    }
+
+    /// What a bot's menu offers, in groups a line divides.
+    func botActions(for bot: BotInfo) -> [[RowAction]] {
+        guard !bot.deleting else { return [] }
+        let sleep = bot.isAsleep ? RowAction(title: "Wake") { self.wake(bot) } : RowAction(title: "Sleep") { self.sleep(bot, fromSidebar: true) }
+        let mute = RowAction(title: bot.muted ? "Unmute" : "Mute") { self.setMuted(bot, !bot.muted) }
+        let settings = RowAction(title: "Settings") { self.openBotSettings(bot) }
+        let delete = [RowAction(title: "Delete", destructive: true) { self.deletingBot = bot }]
+        guard groupableBots(on: bot.serverID).count >= 2 else { return [[sleep, mute, settings], delete] }
+        let group = RowAction(title: "New Group Chat…") { self.openNewGroup(with: bot) }
+        return [[sleep, mute, settings], [group], delete]
+    }
+}
+
+/// A bot's face: its outline and eyes stroked in its colour, the stroke growing with the face.
+struct BotFace: View {
+    let drawing: FaceDrawing
+    let color: BotColor
+    let side: CGFloat
+
+    init(drawing: FaceDrawing, color: BotColor, side: CGFloat) {
+        self.drawing = drawing
+        self.color = color
+        self.side = side
+    }
+
+    init(drawing: FaceDrawing, color: BotColor, size: IconSize) {
+        self.init(drawing: drawing, color: color, side: PlatformImage.symbolSide(size))
+    }
+
+    /// A `moving` face shows how the bot is with its eyes.
+    init(bot: BotInfo, size: IconSize, moving: Bool = false) {
+        self.init(drawing: bot.drawing, color: bot.color, size: size)
+        mood = moving ? bot.mood : .still
+    }
+
+    var mood = FaceMood.still
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let style = StrokeStyle(lineWidth: CGFloat(drawing.stroke) * side / CGFloat(drawing.size), lineCap: .round, lineJoin: .round)
+        ZStack {
+            drawing.outline(side: side).stroke(color.color, style: style)
+            drawing.eyesPath(side: side).stroke(color.color, style: style)
+                .modifier(EyeMotion(mood: reduceMotion ? .still : mood, unit: side / CGFloat(drawing.size), middle: drawing.eyesMiddle))
+        }
+        .frame(width: side, height: side)
+        .accessibilityHidden(true)
+    }
+}
+
+/// How a bot is, as its eyes show it: glancing from side to side while it works, looking up while
+/// it waits for the user, blinking now and then while it rests.
+enum FaceMood {
+    case still, idle, working, needsYou
+}
+
+extension BotInfo {
+    var mood: FaceMood {
+        guard !isAsleep else { return .still }
+        if needsYou { return .needsYou }
+        return running ? .working : .idle
+    }
+}
+
+/// Moves the eyes only by transforms, so that no frame lays anything out.
+private struct EyeMotion: ViewModifier {
+    let mood: FaceMood
+    /// A point of the face's drawing, in points.
+    let unit: CGFloat
+    let middle: Double
+
+    func body(content: Content) -> some View {
+        switch mood {
+        case .still:
+            content
+        case .idle:
+            content.keyframeAnimator(initialValue: 1.0, repeating: true) { eyes, open in
+                eyes.scaleEffect(x: 1, y: open, anchor: UnitPoint(x: 0.5, y: middle))
+            } keyframes: { _ in
+                LinearKeyframe(1, duration: 5.5)
+                LinearKeyframe(0.1, duration: 0.08)
+                LinearKeyframe(1, duration: 0.12)
+            }
+        case .working:
+            content.keyframeAnimator(initialValue: 0.0, repeating: true) { eyes, glance in
+                eyes.offset(x: glance * unit * 1.5)
+            } keyframes: { _ in
+                CubicKeyframe(-1, duration: 0.35)
+                LinearKeyframe(-1, duration: 0.8)
+                CubicKeyframe(1, duration: 0.5)
+                LinearKeyframe(1, duration: 0.8)
+                CubicKeyframe(0, duration: 0.35)
+                LinearKeyframe(0, duration: 0.6)
+            }
+        case .needsYou:
+            content.keyframeAnimator(initialValue: 0.0, repeating: true) { eyes, up in
+                eyes.offset(x: up * unit * 0.8, y: -up * unit * 1.6)
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.3)
+                LinearKeyframe(1, duration: 1.6)
+                CubicKeyframe(0, duration: 0.3)
+                LinearKeyframe(0, duration: 1.0)
+            }
+        }
+    }
+}

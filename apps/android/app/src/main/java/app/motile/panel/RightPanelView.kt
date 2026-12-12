@@ -103,6 +103,12 @@ fun PanelTabContent(active: PanelTab?) {
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
     if (active == PanelTab.Screen) store.panelTarget?.let { return ScreenSurface(it) }
+    val bot = store.selectedBot
+    val group = store.selectedGroup
+    if (active == PanelTab.Routines && bot != null) return BotRoutinesSurface(bot)
+    if (active == PanelTab.Pages && bot != null) return BotPagesSurface(bot)
+    if (active == PanelTab.Memory && bot != null) return key(bot.id) { BotMemorySurface(bot) }
+    if (active == PanelTab.Members && group != null) return GroupMembersSurface(group)
     (if (active?.looksInFolder == true) store.folderUnavailable else store.panelUnavailable)?.let { return PanelMessage(it) }
     val target = store.panelTarget ?: return
     when (active) {
@@ -113,6 +119,8 @@ fun PanelTabContent(active: PanelTab?) {
         PanelTab.Agents -> AgentsSurface()
         PanelTab.Media -> MediaSurface(target.threadID)
         PanelTab.Screen -> ScreenSurface(target)
+        PanelTab.Routines, PanelTab.Pages, PanelTab.Memory -> PanelMessage("Only a bot has these.")
+        PanelTab.Members -> PanelMessage("Only a group chat has members.")
         PanelTab.PullRequest -> PullRequestSurface(target)
         is PanelTab.PullRequestNumber -> key(active.number) { PullRequestSurface(target, active.number) }
         PanelTab.PullRequests -> PullRequestListSurface(target)

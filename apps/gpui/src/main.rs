@@ -5,6 +5,7 @@
 mod app_menu;
 mod app_window;
 mod assets;
+mod bot;
 mod bridge;
 mod command_panel;
 mod composer;
@@ -104,9 +105,9 @@ fn main() {
             while let Some(urls) = opened_urls.next().await {
                 cx.update(app_window::bring_forward);
                 for url in urls {
-                    if url.starts_with(motile_protocol::thread_links::SCHEME) {
+                    if crate::transcript::thread_links::is_link(&url) {
                         let _ = signing_in.update(cx, |store, cx| {
-                            store.open_thread_link(&url, cx);
+                            store.open_link(&url, cx);
                             cx.notify();
                         });
                         continue;

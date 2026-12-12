@@ -545,7 +545,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// Opens the sheet of the model or the server a chip names, given the chip's place in the view, and says when it closes.
+    /// Opens the sheet of the model, the server or the member a chip names, given the chip's place in the view, and says when it closes.
     var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
@@ -713,7 +713,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         return true
     }
 
-    /// Opens a model's or a server's chip's sheet.
+    /// Opens a model's, a server's or a member's chip's sheet.
     private func openCard(of mention: ChipMention, at range: NSRange, place: CGRect) {
         guard let manager = system.layout as? DecoratingLayoutManager, let onMentionLink else { return }
         manager.heldChip = range
@@ -839,7 +839,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     override func copy(_ sender: Any?) {
         guard selectedRange.length > 0 else { return }
         let selected = system.storage.attributedSubstring(from: selectedRange)
-        UIPasteboard.general.string = TextSystem.withLineBreaks(Typesetter.words(of: selected))
+        UIPasteboard.general.string = TextSystem.withLineBreaks(Typesetter.words(of: selected.skillsWritten))
     }
 }
 
@@ -960,8 +960,10 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
         document.frame = CGRect(x: 0, y: 0, width: width, height: height)
     }
 
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
     func scroll(to y: CGFloat) {
-        scrollView.contentOffset = CGPoint(x: 0, y: y)
+        let scale = scrollView.traitCollection.displayScale
+        scrollView.contentOffset = CGPoint(x: 0, y: scale > 0 ? (y * scale).rounded() / scale : y)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?() }

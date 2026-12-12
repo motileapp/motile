@@ -5,10 +5,13 @@ import {
   Minimize2Icon,
   PanelLeftIcon,
   PanelRightIcon,
+  SlidersHorizontalIcon,
   SquarePenIcon,
   type LucideIcon,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import { ChatHeader, ChatTranscript } from "./chat"
+import { chats as startingChats, type ChatMessage } from "./chats"
 import { Composer } from "./composer"
 import { DiffPanel } from "./diff-panel"
 import { Glow } from "./glow"
@@ -26,6 +29,7 @@ const COMPOSER_ROOM = "px-6 pt-12 pb-4"
 /** The Mac app's window, with made-up threads that can be opened, answered and written in. */
 export function Demo() {
   const [threads, setThreads] = useState(startingThreads)
+  const [chats, setChats] = useState(startingChats)
   const [selectedId, setSelectedId] = useState(startingThreads[0].id)
   const [panel, setPanel] = useState<Panel>("closed")
   const [sidebarShown, setSidebarShown] = useState(true)
@@ -34,6 +38,15 @@ export function Demo() {
   const seconds = useSeconds()
 
   const thread = threads.find((one) => one.id === selectedId) ?? threads[0]
+  const chat = chats.find((one) => one.id === selectedId)
+  const say = (id: string, message: ChatMessage) =>
+    setChats((all) =>
+      all.map((one) =>
+        one.id === id
+          ? { ...one, ago: "now", messages: [...one.messages, message] }
+          : one
+      )
+    )
   const elapsed = (since: number) => formatElapsed(since + seconds)
   const update = (id: string, change: (thread: Thread) => Partial<Thread>) =>
     setThreads((all) =>
@@ -46,6 +59,21 @@ export function Demo() {
     }))
 
   const send = (text: string) => {
+    if (chat) {
+      const bot = chat.members[0]
+      say(chat.id, { text })
+      setTimeout(() => {
+        const reply =
+          "this is a demo, so nothing ran. On your own server, I'd be on it now."
+        say(chat.id, {
+          from: bot,
+          text: chat.group
+            ? `${bot.name} here: ${reply}`
+            : reply[0].toUpperCase() + reply.slice(1),
+        })
+      }, 1400)
+      return
+    }
     const id = thread.id
     update(id, (one) => ({
       items: [...one.items, { kind: "user", text }],
@@ -116,7 +144,8 @@ export function Demo() {
                 <Sidebar
                   actions={<ProjectButtons />}
                   threads={threads}
-                  selectedId={thread.id}
+                  chats={chats}
+                  selectedId={chat?.id ?? thread.id}
                   elapsed={elapsed}
                   onSelect={setSelectedId}
                   onPoint={point}
@@ -138,30 +167,41 @@ export function Demo() {
                 panel === "closed" ? "pr-[54px]" : "pr-2"
               )}
             >
-              <div className="min-w-0">
-                <p className="flex items-center gap-1 text-(length:--type-xs) text-muted-foreground">
-                  <ProjectIcon project={thread.project} size={14} />
-                  <span>
-                    {thread.project.name}{" "}
-                    <span className="text-muted-stronger-foreground">·</span>{" "}
-                    {thread.branch}
-                  </span>
-                </p>
-                <p className="truncate text-(length:--type-sm) font-semibold">
-                  {thread.title}
-                </p>
-              </div>
-              {thread.diff && <GitButton />}
+              {chat ? (
+                <>
+                  <ChatHeader chat={chat} />
+                  <SettingsButton />
+                </>
+              ) : (
+                <div className="min-w-0">
+                  <p className="flex items-center gap-1 text-(length:--type-xs) text-muted-foreground">
+                    <ProjectIcon project={thread.project} size={14} />
+                    <span>
+                      {thread.project.name}{" "}
+                      <span className="text-muted-stronger-foreground">·</span>{" "}
+                      {thread.branch}
+                    </span>
+                  </p>
+                  <p className="truncate text-(length:--type-sm) font-semibold">
+                    {thread.title}
+                  </p>
+                </div>
+              )}
+              {!chat && thread.diff && <GitButton />}
             </div>
             <div className="relative min-h-0 flex-1">
               <div className="absolute inset-0 flex flex-col-reverse overflow-y-auto">
                 <div className="mb-auto">
-                  <Transcript
-                    key={thread.id}
-                    thread={thread}
-                    elapsed={elapsed}
-                    onOpenDiff={() => setPanel("open")}
-                  />
+                  {chat ? (
+                    <ChatTranscript key={chat.id} chat={chat} />
+                  ) : (
+                    <Transcript
+                      key={thread.id}
+                      thread={thread}
+                      elapsed={elapsed}
+                      onOpenDiff={() => setPanel("open")}
+                    />
+                  )}
                   <div
                     aria-hidden
                     inert
@@ -169,6 +209,7 @@ export function Demo() {
                   >
                     <Composer
                       thread={thread}
+                      chat={chat}
                       elapsed={elapsed}
                       onSend={ignore}
                       onAnswer={ignore}
@@ -185,8 +226,9 @@ export function Demo() {
               >
                 <TranscriptFade />
                 <Composer
-                  key={thread.id}
+                  key={chat?.id ?? thread.id}
                   thread={thread}
+                  chat={chat}
                   elapsed={elapsed}
                   onSend={send}
                   onAnswer={answer}
@@ -255,6 +297,16 @@ function WindowButton({
     >
       <Icon className="size-4" />
     </button>
+  )
+}
+
+/** A chat's settings, at the end of its header. */
+function SettingsButton() {
+  return (
+    <span className="mx-1.5 ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-background-accent hover:text-foreground">
+      <SlidersHorizontalIcon className="size-3.5" />
+      Settings
+    </span>
   )
 }
 

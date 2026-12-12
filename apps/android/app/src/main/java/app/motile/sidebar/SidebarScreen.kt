@@ -106,6 +106,21 @@ import app.motile.ui.glassButton
 import app.motile.ui.pressPosition
 import app.motile.ui.rememberMenuState
 import kotlinx.coroutines.flow.drop
+import app.motile.core.BotInfo
+import app.motile.core.GroupInfo
+import app.motile.core.listedActive
+import app.motile.core.listedWorking
+import app.motile.core.listedSleeping
+import app.motile.core.botOfChat
+import app.motile.core.groupOfChat
+import app.motile.core.sleep
+import app.motile.core.wake
+import app.motile.core.botMenu
+import app.motile.core.groupMenu
+import app.motile.core.botServers
+import app.motile.core.groupServers
+import app.motile.core.openNewBot
+import app.motile.core.openNewGroup
 
 /** What the sidebar lists, each with an id of its own in the list. */
 private sealed interface SidebarItem {
@@ -140,6 +155,24 @@ private sealed interface SidebarItem {
         override val id: String get() = "slim:${thread.id}"
     }
 
+    /** An awake bot, among the active threads. */
+    data class Bot(val bot: BotInfo) : SidebarItem {
+        override val id: String get() = bot.chatID
+    }
+
+    /** A bot that works or sleeps, on its shelf. */
+    data class SlimBot(val bot: BotInfo) : SidebarItem {
+        override val id: String get() = "slim:${bot.chatID}"
+    }
+
+    data class Group(val group: GroupInfo) : SidebarItem {
+        override val id: String get() = group.chatID
+    }
+
+    data class SlimGroup(val group: GroupInfo) : SidebarItem {
+        override val id: String get() = "slim:${group.chatID}"
+    }
+
     /** A draft being sent, whose thread takes its row once it is there. */
     data class Starting(val listed: ListedDraft) : SidebarItem {
         override val id: String get() = "slim:${listed.id}"
@@ -156,6 +189,10 @@ private sealed interface SidebarItem {
         get() = when (this) {
             is Active -> thread
             is Slim -> thread
+            is Bot -> bot.chat
+            is SlimBot -> bot.chat
+            is Group -> group.chat
+            is SlimGroup -> group.chat
             else -> null
         }
 
@@ -163,10 +200,8 @@ private sealed interface SidebarItem {
 
     val rowThread: ThreadInfo?
         get() = when (this) {
-            is Active -> thread
-            is Slim -> thread
-            is Result -> result.threadInfo
-            else -> null
+            is Result -> result.chat
+            else -> listedThread
         }
 }
 
@@ -183,6 +218,7 @@ fun SidebarScreen(underThread: Boolean) {
     var archivedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.doneExpanded")) }
     var workingExpanded by remember { mutableStateOf(Preferences.optionalBool("sidebar.workingExpanded") ?: true) }
     var snoozedExpanded by remember { mutableStateOf(Preferences.bool("sidebar.snoozedExpanded")) }
+    var sleepingExpanded by remember { mutableStateOf(Preferences.optionalBool("sidebar.sleepingExpanded") ?: true) }
     var serversExpanded by remember { mutableStateOf(Preferences.bool("sidebar.serversExpanded")) }
     var renaming by remember { mutableStateOf<ThreadInfo?>(null) }
     var deleting by remember { mutableStateOf<ThreadInfo?>(null) }
@@ -199,13 +235,15 @@ fun SidebarScreen(underThread: Boolean) {
     val peek = remember { ThreadPeek() }
 
     val searching = store.isSearchingThreads
-    val active = if (searching) emptyList() else store.activeThreads
+    val active = if (searching) emptyList() else store.listedActive
     val starting = if (searching) emptyList() else store.startingDrafts
     val sections = if (searching) emptyList() else listOf(
-        ThreadSection.Working to store.workingThreads, ThreadSection.Snoozed to store.snoozedThreads, ThreadSection.Archived to store.archivedThreads,
+        ThreadSection.Working to store.listedWorking, ThreadSection.Sleeping to store.listedSleeping, ThreadSection.Snoozed to store.snoozedThreads,
+        ThreadSection.Archived to store.archivedThreads,
     )
     fun expanded(section: ThreadSection) = when (section) {
         ThreadSection.Working -> workingExpanded
+        ThreadSection.Sleeping -> sleepingExpanded
         ThreadSection.Snoozed -> snoozedExpanded
         else -> archivedExpanded
     }
@@ -233,6 +271,7 @@ fun SidebarScreen(underThread: Boolean) {
     fun setExpanded(section: ThreadSection, expanded: Boolean) {
         when (section) {
             ThreadSection.Working -> workingExpanded = expanded
+            ThreadSection.Sleeping -> sleepingExpanded = expanded
             ThreadSection.Snoozed -> snoozedExpanded = expanded
             else -> archivedExpanded = expanded
         }
@@ -295,8 +334,20 @@ fun SidebarScreen(underThread: Boolean) {
             ThreadSection.Archived -> listOf(
                 SwipeAction(Symbol.Undo2, "Unarchive", palette.mutedForeground, perform = { store.setArchived(listOf(thread.id), false) }),
             )
+            ThreadSection.Sleeping -> emptyList()
         }
     }
+
+    /** A bot or a group chat is put to sleep as a thread is archived, and woken as one is brought back. */
+    fun chatSwipeActions(asleep: Boolean, unreachable: Boolean, sleep: () -> Unit, wake: () -> Unit): List<SwipeAction> = when {
+        unreachable -> emptyList()
+        asleep -> listOf(SwipeAction(Symbol.Sun, "Wake", palette.mutedForeground, perform = wake))
+        else -> listOf(SwipeAction(Symbol.Moon, "Sleep", palette.success, leaves = true, perform = sleep))
+    }
+
+    fun swipeActions(bot: BotInfo) = chatSwipeActions(bot.isAsleep, bot.deleting || bot.outOfReach, { store.sleep(bot, fromSidebar = true) }, { store.wake(bot) })
+
+    fun swipeActions(group: GroupInfo) = chatSwipeActions(group.isAsleep, group.outOfReach, { store.sleep(group, fromSidebar = true) }, { store.wake(group) })
 
     fun swipe(row: String) = SwipeState(swiped == row) { open ->
         if (open) swiped = row else if (swiped == row) swiped = null
@@ -410,7 +461,11 @@ fun SidebarScreen(underThread: Boolean) {
                         is SidebarItem.Result -> {
                             val result = item.result
                             val thread = result.threadInfo
-                            val menu: (MenuBuilder.() -> Unit)? = thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
+                            val menu: (MenuBuilder.() -> Unit)? = when (result) {
+                                is SearchResult.Bot -> ({ botMenu(store, result.bot) })
+                                is SearchResult.Group -> ({ groupMenu(store, result.group) })
+                                else -> thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
+                            }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
                                     result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(thread?.id, peek),
@@ -422,7 +477,7 @@ fun SidebarScreen(underThread: Boolean) {
                             if (searching) {
                                 SearchEmptyLine(TextSize.Sm)
                             } else {
-                                Text(if (store.allThreads.isEmpty()) "No threads yet" else "No active threads", size = TextSize.Sm, color = Theme.colors.mutedStrongerForeground)
+                                Text(if (store.allThreads.isEmpty() && store.bots.isEmpty()) "No threads yet" else "No active threads", size = TextSize.Sm, color = Theme.colors.mutedStrongerForeground)
                             }
                         }
                         SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
@@ -450,6 +505,50 @@ fun SidebarScreen(underThread: Boolean) {
                             }
                         }
                         is SidebarItem.Starting -> StartingRow(item.listed, Modifier.fillMaxWidth().height(lineHeight), open = ::open)
+                        is SidebarItem.Bot -> {
+                            val bot = item.bot
+                            RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
+                                    BotRow(
+                                        bot, store.selection == Selection.Thread(bot.chatID), modifier, places[bot.chatID]?.let(store::jumpHint), lift,
+                                        onLongClick, content, ::open,
+                                    )
+                                }
+                            }
+                        }
+                        is SidebarItem.SlimBot -> {
+                            val bot = item.bot
+                            RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
+                                    SlimBotRow(
+                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight), lift, onLongClick,
+                                        content, ::open,
+                                    )
+                                }
+                            }
+                        }
+                        is SidebarItem.Group -> {
+                            val group = item.group
+                            RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
+                                    GroupRow(
+                                        group, store.selection == Selection.Thread(group.chatID), modifier, places[group.chatID]?.let(store::jumpHint), lift,
+                                        onLongClick, content, ::open,
+                                    )
+                                }
+                            }
+                        }
+                        is SidebarItem.SlimGroup -> {
+                            val group = item.group
+                            RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
+                                    SlimGroupRow(
+                                        group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight), lift, onLongClick,
+                                        content, ::open,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -491,7 +590,7 @@ private fun items(
 ): List<SidebarItem> = buildList {
     // An empty row would stand first in the list without being seen, which leaves the list unable to tell it is at its top.
     if (store.listedDrafts.isNotEmpty()) add(SidebarItem.Drafts)
-    active.forEach { add(SidebarItem.Active(it)) }
+    active.forEach { add(store.item(it)) }
     if (active.isEmpty()) add(SidebarItem.Empty)
     if (store.offersNewThread(store.listedDrafts, active)) add(SidebarItem.NewThread)
     val shown = sections.filter { (section, threads) -> threads.isNotEmpty() || (section == ThreadSection.Working && starting.isNotEmpty()) }
@@ -501,9 +600,15 @@ private fun items(
         add(SidebarItem.Header(section, drafts.size + threads.size))
         if (!expanded(section)) return@forEach
         drafts.forEach { add(SidebarItem.Starting(it)) }
-        threads.forEach { add(SidebarItem.Slim(it)) }
+        threads.forEach { thread ->
+            add(store.botOfChat(thread.id)?.let(SidebarItem::SlimBot) ?: store.groupOfChat(thread.id)?.let(SidebarItem::SlimGroup) ?: SidebarItem.Slim(thread))
+        }
     }
 }
+
+/** A thread's row among the active ones, or a bot's or a group chat's in its place. */
+private fun AppStore.item(thread: ThreadInfo): SidebarItem =
+    botOfChat(thread.id)?.let(SidebarItem::Bot) ?: groupOfChat(thread.id)?.let(SidebarItem::Group) ?: SidebarItem.Active(thread)
 
 /**
  * Lays the list out top down, but while all of it fits, with the room it leaves above the gap's
@@ -575,7 +680,47 @@ private fun Header(store: AppStore) {
     ) {
         LogoMark(motileMark, 24f, Theme.colors.foreground, Modifier.semantics { contentDescription = "Motile" })
         Spacer(Modifier.weight(1f))
-        GlassButton(Symbol.Command, "Commands", onClick = { store.openPanel(PanelPage.Commands) })
+        GlassGroup(8.dp) {
+            val menu = rememberMenuState()
+            Box {
+                GlassButton(Symbol.Plus, "New bot or project", onClick = { menu.open() })
+                MenuPopup(menu) { newMenu(store) }
+            }
+            GlassButton(Symbol.Command, "Commands", onClick = { store.openPanel(PanelPage.Commands) })
+        }
+    }
+}
+
+/** What the sidebar's plus makes: a bot, a group chat, or a project. */
+private fun MenuBuilder.newMenu(store: AppStore) {
+    item("New Bot", Symbol.Bot, disabled = store.botServers.isEmpty()) { store.openNewBot() }
+    if (store.groupServers.isNotEmpty()) item("New Group Chat", Symbol.Users) { store.openNewGroup() }
+    divider()
+    item("Add a Project", Symbol.FolderPlus, disabled = store.servers.isEmpty()) { store.addProject() }
+    item("Clone from GitHub", Symbol.GitHub, disabled = store.servers.isEmpty()) { store.cloneFromGitHub() }
+}
+
+/** A bot's or a group chat's row, with its menu where it is held, and lifted by a hold to be moved among the others of its list. */
+@Composable
+private fun MovableChatRow(
+    chat: ThreadInfo,
+    key: String,
+    movable: Boolean,
+    reorder: Reorder,
+    moving: Moving,
+    items: MenuBuilder.() -> Unit,
+    row: @Composable (modifier: Modifier, content: Modifier, onLongClick: (() -> Unit)?) -> Unit,
+) {
+    val menu = rememberMenuState()
+    Box {
+        row(
+            Modifier.pressPosition(menu),
+            Modifier.reorders(
+                movable, key, reorder, moving.keys, moving.movable, openMenu = { menu.openAtPress() }, closeMenu = { menu.close() }, put = moving.put,
+            ),
+            if (movable) ({}) else ({ menu.openAtPress() }),
+        )
+        if (!chat.deleting) MenuPopup(menu, items)
     }
 }
 

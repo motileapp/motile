@@ -51,6 +51,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
     var onOpenThreadLink: ((ThreadLink) -> Void)?
+    var onOpenPage: ((String, String?) -> Void)?
     /// Brings the reply a quote's or an answer's chip points at into sight.
     var onOpenQuoteLink: ((QuoteLink) -> Void)?
     /// Quotes the words of a row's reply in the draft, and answers a turn's reply there. Nil where
@@ -151,13 +152,38 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Room above the first row, which the transcript fades out in, the find bar's, and the way
     /// back to the thread that started this one once the first row is the thread's first.
     private var topPadding: CGFloat { fadePadding + findCover + topLineage }
-    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + topInset }
+    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + chatOverhang + topInset }
+    /// How far a phone's bar buttons hang below the bar, where a chat's rows are still gone.
+    private var chatOverhang: CGFloat { chat && Platform.scale > 1 ? 8 : 0 }
+    /// How far above the composer a chat's rows fade out.
+    static let chatComposerFade: CGFloat = 24
 
     /// It shows in the panel, closer to the sides and the top, as the panel's composer is.
     var inPanel = false {
         didSet {
             guard inPanel != oldValue else { return }
             updateVisible()
+        }
+    }
+
+    /// Its column takes the whole width, as a bot's page does, not a reading column's.
+    var wide = false
+
+    /// A bot's or a group's chat, whose messages sit as close as a messenger's, in a narrower column.
+    var chat = false {
+        didSet {
+            guard chat != oldValue else { return }
+            layoutWidth = 0
+            layoutNow()
+        }
+    }
+
+    /// The room left of a group chat's rows, where its members' faces stand beside their bubbles.
+    var facesColumn: CGFloat = 0 {
+        didSet {
+            guard facesColumn != oldValue else { return }
+            layoutWidth = 0
+            layoutNow()
         }
     }
 
@@ -311,7 +337,7 @@ final class TranscriptView: FlippedView, RowOwner {
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(scroller)
-        fade.colors = [PlatformColor.clear.cgColor, PlatformColor.black.cgColor, PlatformColor.black.cgColor, PlatformColor.clear.cgColor]
+        fade.colors = [PlatformColor.clear, .black, .black, .clear, .clear].map(\.cgColor)
         edge.backgroundColor = PlatformColor.black.cgColor
         fadeMask.addSublayer(fade)
         fadeMask.addSublayer(edge)
@@ -372,13 +398,15 @@ final class TranscriptView: FlippedView, RowOwner {
 
     // MARK: Geometry
 
-    private var columnWidth: CGFloat {
+    private var fullColumnWidth: CGFloat {
         let padding = inPanel ? Theme.panelComposerPadding + Theme.composerReach : Theme.contentPadding
-        return max(200, min(bounds.width - padding * 2, Theme.contentWidth))
+        return max(200, min(bounds.width - padding * 2, wide ? .infinity : chat ? Theme.chatWidth : Theme.contentWidth))
     }
 
+    private var columnWidth: CGFloat { fullColumnWidth - facesColumn }
+
     private var columnX: CGFloat {
-        ((bounds.width - columnWidth) / 2).rounded()
+        ((bounds.width - fullColumnWidth) / 2).rounded() + facesColumn
     }
 
     private var viewportHeight: CGFloat { scroller.viewportHeight }
@@ -387,7 +415,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private var trimDistance: CGFloat { viewportHeight * 12 }
 
     /// Where the viewport's top is when it shows the end.
-    private var endY: CGFloat { max(0, scroller.documentSize.height - viewportHeight) }
+    /// On a whole point, so that the rows rest on whole pixels at the end.
+    private var endY: CGFloat { max(0, (scroller.documentSize.height - viewportHeight).rounded(.down)) }
 
     /// Whether the line that says the agent is at work shows under the rows. The row that ends
     /// a turn replaces it right away, a moment before the server says that the agent stopped,
@@ -416,8 +445,12 @@ final class TranscriptView: FlippedView, RowOwner {
     private func layoutFade() {
         guard bounds.height > 0 else { return }
         scroller.setTopBar(height: topInset)
-        let fadeTop = TranscriptScroller.blursUnderTopBar ? [0, 0] : [topInset, fadePadding]
-        let stops = fadeTop + [max(fadePadding + topLineage, bounds.height - bottomFade), bounds.height]
+        // A chat's faces and names would pass under the bar's buttons, so its rows are gone under it.
+        let fadeTop = TranscriptScroller.blursUnderTopBar && !chat ? [0, 0] : [topInset + chatOverhang, fadePadding]
+        let fadeStart = max(fadePadding + topLineage, bounds.height - bottomFade)
+        // In a chat they are gone behind the composer too, from `bottomFade` being its top and the fade's height.
+        let fadeEnd = chat ? min(bounds.height, fadeStart + Self.chatComposerFade) : bounds.height
+        let stops = fadeTop + [fadeStart, fadeEnd, bounds.height]
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fadeMask.frame = bounds
@@ -885,6 +918,9 @@ final class TranscriptView: FlippedView, RowOwner {
         case is ShowScreenRowView: "showScreen"
         case is NoteEndRowView: "noteEnd"
         case is MovedRowView: "moved"
+        case is RoutineRowView: "routine"
+        case is PageCardRowView: "page"
+        case is MemberRowView: "member"
         case is AgentRowView: "agent"
         case is AgentsRowView: "agents"
         default: "turnEnd"
@@ -1014,6 +1050,7 @@ final class TranscriptView: FlippedView, RowOwner {
         updateJumpButton()
         updateMetaRow()
         for view in views.values { view.viewportMoved() }
+        HungDropdown.shared.followSource()
         // A row laid out again starts unlit, though the pointer may still be over it.
         PlatformView.hoverAgainInside(laidOut.compactMap { views[$0] })
         if !pendingHighlight.isEmpty {
@@ -1137,7 +1174,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let wasUpdating = updating
         updating = true
         scroller.scroll(to: y)
-        lastScrollY = y
+        lastScrollY = scroller.offsetY
         bounceEnd = nil
         updating = wasUpdating
     }
@@ -1512,6 +1549,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var fetchesAgain: Bool { canFetchAgain?() ?? true }
 
     func programEvent(rowID: String, node: String, event: JSON) { onProgramEvent?(rowID, node, event) }
+    func openPage(slug: String, botID: String?) { onOpenPage?(slug, botID) }
 
     func cancelQueued(messageID: String) { onCancelQueued?(messageID) }
 

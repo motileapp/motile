@@ -41,6 +41,7 @@ import app.motile.ui.proxied
 import java.util.concurrent.Executors
 import android.os.Handler
 import android.os.Looper
+import app.motile.core.GroupFace
 
 /**
  * One row of the transcript, decoded from the core's JSON on the event thread. Its text is typeset
@@ -62,7 +63,8 @@ class RowModel(
             val text: MessageText, val attachments: List<AttachedFile>, val at: Double, val collapsible: Boolean,
             val avatar: MessageAvatar = MessageAvatar.None, val sender: MessageSender = MessageSender(),
         ) : Kind
-        class Prose(val content: ProseContent) : Kind
+        /** A chat's reply is a `bubble`. */
+        class Prose(val content: ProseContent, val bubble: ChatBubble? = null) : Kind
         class Code(val content: CodeContent) : Kind
         /** A program the core runs, drawn from the tree it resolves. */
         class Ui(val content: UiContent) : Kind
@@ -79,6 +81,14 @@ class RowModel(
         class Handoff(val content: HandoffContent) : Kind
         /** Where the agent summarized its conversation, and how far that shrank its context. */
         class Compaction(val label: String) : Kind
+        /** A run of one of a bot's routines, first in its run's turn. A quiet one folds the rest under it. */
+        class Routine(val run: RoutineRun) : Kind
+        /** A page the bot saved, as a card that opens it. */
+        class Page(val card: PageCard) : Kind
+        /** Who of a group chat answers from here, when its turn has no reply to name it. */
+        class Member(val member: GroupFace) : Kind
+        /** When a chat's messages go on after a while or on another day. */
+        class TimeLine(val label: String) : Kind
         /** A message the server sent the agent by itself, which opens onto what the agent read. */
         class ServerNote(val note: app.motile.transcript.ServerNote) : Kind
         /** The button at the top of an open note of the server's screen, which shows the screen. */
@@ -145,7 +155,7 @@ class RowModel(
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
                     MessageSender(json.obj("sender")),
                 )
-                "prose" -> Kind.Prose(ProseContent(json))
+                "prose" -> json.obj("bubble")?.let(ChatBubble::of).let { bubble -> Kind.Prose(ProseContent(json, bubbled = bubble != null), bubble) }
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
                 "ui" -> Kind.Ui(UiContent(json))
                 "tool" -> Kind.Tool(ToolContent(json))
@@ -159,6 +169,10 @@ class RowModel(
                 "turn_end" -> Kind.TurnEnd(TurnEndContent(json))
                 "handoff" -> Kind.Handoff(HandoffContent(json))
                 "compaction" -> Kind.Compaction(json.string("label"))
+                "routine" -> Kind.Routine(RoutineRun.of(json))
+                "page" -> Kind.Page(PageCard(json.string("slug"), json.string("title"), json.string("text"), json.optionalString("bot_id")))
+                "member" -> Kind.Member(GroupFace.of(json))
+                "time" -> Kind.TimeLine(json.string("label"))
                 "server_note" -> Kind.ServerNote(ServerNote(json))
                 "show_screen" -> Kind.ShowScreen
                 "note_end" -> Kind.NoteEnd
@@ -169,7 +183,8 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, Typesetter.spaceAbove(json))
+            val above = (kind as? Kind.Prose)?.bubble?.let { if (it.first) ChatBubble.speakerGap else ChatBubble.RUN_GAP } ?: Typesetter.spaceAbove(json)
+            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above)
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
@@ -276,13 +291,16 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     }.warm()
 }
 
-class ProseContent(json: JSON) {
+/** A reply's prose; one `bubbled` in a chat's bubble has its lines and paragraphs as far apart as a message's. */
+class ProseContent(json: JSON, bubbled: Boolean = false) {
     val source = ProseSource(json)
     /** Code inside it still waits for highlighting. */
     val uncoloured: Boolean = source.paras.any { it.kind == "pre" && it.spans == null }
     /** The text as it is copied: what a table stands for instead of its cells one under another. */
     val plain: String = source.plain()
-    val blocks = Typeset { palette -> Typesetter.prose(source, palette) }.warm()
+    val blocks = Typeset { palette ->
+        Typesetter.prose(source, palette, chat = bubbled)
+    }.warm()
 }
 
 /** A paragraph of a prose row, as the core sets it. */
@@ -336,7 +354,9 @@ class ProseSource(json: JSON) {
         shown.append(written, at, written.length)
         moves = moved
         text = shown.toString()
-        chips = kept.map { (chip, start) -> chip.copy(start = start, length = SkillChip.shown(chip.label, chip.kind).length) }
+        chips = kept.map { (chip, start) ->
+            chip.copy(start = start, length = SkillChip.shown(chip.label, chip.kind).length, written = chip.written ?: written.substring(chip.start, chip.end))
+        }
     }
 
     private val writtenParas: List<Para> = json.objects("paras").map(::Para)
@@ -743,6 +763,44 @@ class MediaContent(json: JSON) {
     }
 }
 
+/** A chat's reply drawn as a bubble, as the core's `bubble` says. In a group chat the `member`'s name tops the first bubble of its run and its face stands beside the last. */
+class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean) {
+    val showsName: Boolean get() = first && member != null
+    val showsFace: Boolean get() = last && member != null
+
+    companion object {
+        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"))
+
+        /** The room above a chat's bubble: little within a run of one speaker's, more where another speaks. */
+        const val RUN_GAP = 3f
+        val speakerGap = app.motile.platform.scaled(10f)
+    }
+}
+
+/** A routine's run as its line in the chat shows it. */
+class RoutineRun(
+    val name: String,
+    val at: Double,
+    /** "done", "nothing_new", "failed" or "skipped"; none while it runs. */
+    val outcome: String?,
+    /** "1m 40s", "no change", "failed", "skipped", or empty while it runs. */
+    val detail: String,
+    val folds: Boolean,
+    val open: Boolean,
+) {
+    /** "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went. */
+    val label: String get() = listOf(name, Time.stamp(at), if (outcome == null) "running" else detail).filter { it.isNotEmpty() }.joinToString(" · ")
+
+    companion object {
+        fun of(json: JSON) = RoutineRun(
+            json.string("name"), json.double("at"), json.optionalString("outcome"), json.string("detail"), json.bool("folds"), json.bool("open"),
+        )
+    }
+}
+
+/** A page a bot saved, which its card opens: of the chat's bot, or in a group chat of the member `botID`. */
+class PageCard(val slug: String, val title: String, val text: String, val botID: String?)
+
 /** A file a reply sends, other than an image or a video, for the user to download. */
 class SentFile(val id: String, val bytes: Long, val alt: String, val name: String) {
     constructor(json: JSON) : this(json.string("media"), json.long("size"), json.string("alt"), json.string("name"))
@@ -779,6 +837,24 @@ object TextMarks {
     const val reply = "motile.reply"
     const val model = "motile.model"
     const val server = "motile.server"
+    const val member = "motile.member"
+    val all = listOf(code, skill, thread, file, quote, reply, model, server, member)
+    /** The marks of mentions, which open their cards. */
+    val mentions = listOf(model, server, member)
+    /** A chip's text as it is written, which copying gives instead of the chip. */
+    const val written = "motile.written"
+
+    /** What copying the selected pieces gives: each chip as it is written, and the pieces joined by `separator`. */
+    fun copied(pieces: List<AnnotatedString>, separator: String): String = pieces.filter { it.isNotEmpty() }.joinToString(separator) { piece ->
+        val out = StringBuilder()
+        var at = 0
+        for (chip in piece.getStringAnnotations(written, 0, piece.length).sortedBy { it.start }) {
+            if (chip.start < at) continue
+            out.append(piece, at, chip.start).append(chip.item)
+            at = chip.end
+        }
+        out.append(piece, at, piece.length).toString()
+    }
 
     /** The mark a chip of the kind is drawn by. */
     fun of(kind: ChipKind): String = when (kind) {
@@ -788,6 +864,7 @@ object TextMarks {
         ChipKind.Reply -> reply
         ChipKind.Model -> model
         ChipKind.Server -> server
+        ChipKind.Member -> member
         else -> skill
     }
 

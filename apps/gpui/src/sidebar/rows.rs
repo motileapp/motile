@@ -243,7 +243,11 @@ impl Sidebar {
         let selected = self.store.read(cx).selection == Selection::Thread(thread.id.clone());
         let key = format!("thread-{}", thread.id);
         let hovering = self.hovering(&key);
-        let content = self.thread_row_content(thread, selected, hovering, jump, cx);
+        let content = match self.chat_row_content(thread, selected, hovering, jump.clone(), cx) {
+            Some(content) => content,
+            None => self.thread_row_content(thread, selected, hovering, jump, cx),
+        };
+        let carded = (!thread.is_chat()).then(|| thread.id.clone());
         let margin = row_margin();
         let (id, menu_id) = (thread.id.clone(), thread.id.clone());
         let row = div()
@@ -257,7 +261,7 @@ impl Sidebar {
             .child(self.track_bounds(&key))
             .child(row_light(&key, selected, false, cx))
             .child(content)
-            .on_hover(self.row_hover(key, Some(thread.id.clone()), cx))
+            .on_hover(self.row_hover(key, carded, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -460,7 +464,11 @@ impl Sidebar {
         let selected = self.store.read(cx).selection == Selection::Thread(thread.id.clone());
         let key = format!("slim-{}", thread.id);
         let hovering = self.hovering(&key);
-        let content = self.slim_row_content(thread, selected, hovering, cx);
+        let content = match self.slim_chat_content(thread, selected, hovering, cx) {
+            Some(content) => content,
+            None => self.slim_row_content(thread, selected, hovering, cx),
+        };
+        let carded = (!thread.is_chat()).then(|| thread.id.clone());
         let (menu_id, id) = (thread.id.clone(), thread.id.clone());
         let margin = row_margin();
         let row = div()
@@ -474,7 +482,7 @@ impl Sidebar {
             .child(self.track_bounds(&key))
             .child(row_light(&key, selected, false, cx))
             .child(content)
-            .on_hover(self.row_hover(key, Some(thread.id.clone()), cx))
+            .on_hover(self.row_hover(key, carded, cx))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {

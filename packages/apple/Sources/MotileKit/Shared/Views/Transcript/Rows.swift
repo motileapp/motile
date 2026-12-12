@@ -109,14 +109,41 @@ struct ServerNote {
     }
 }
 
+/// A routine's run as its line in the chat shows it.
+struct RoutineRun: Equatable {
+    let name: String
+    let at: Double
+    /// "done", "nothing_new", "failed" or "skipped"; nil while it runs.
+    let outcome: String?
+    /// "1m 40s", "no change", "failed", "skipped", or empty while it runs.
+    let detail: String
+    let folds: Bool
+    let open: Bool
+
+    init(json: JSON) {
+        name = json.string("name")
+        at = json.double("at")
+        outcome = json.optionalString("outcome")
+        detail = json.string("detail")
+        folds = json.bool("folds")
+        open = json.bool("open")
+    }
+
+    /// "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went.
+    var label: String {
+        let how = outcome == nil ? "running" : detail
+        return [name, Time.stamp(at), how].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
 /// One row of the transcript, decoded from the core's JSON. Its text is laid out for display
 /// here, off the main thread, so showing a row costs the main thread nothing but drawing.
 final class RowModel {
     enum Kind {
         /// `collapsible` when it is long enough to be shown cut, with a button that shows the rest.
         case user(text: NSAttributedString, attachments: [AttachedFile], at: Double, collapsible: Bool, avatar: MessageAvatar, sender: MessageSender)
-        /// `uncoloured` when code inside it still waits for highlighting.
-        case prose(NSAttributedString, uncoloured: Bool)
+        /// `uncoloured` when code inside it still waits for highlighting. A chat's reply is a `bubble`.
+        case prose(NSAttributedString, uncoloured: Bool, bubble: ChatBubble?)
         case code(CodeContent)
         /// A program the core runs, drawn from the tree it resolved.
         case ui(UiContent)
@@ -133,6 +160,13 @@ final class RowModel {
         case handoff(HandoffContent)
         /// The agent summarized its conversation; the core's label says how far the context shrank.
         case compaction(String)
+        /// A run of one of a bot's routines, first in its run's turn. A quiet one folds the rest under it.
+        case routine(RoutineRun)
+        /// A page the bot saved, as a card that opens it.
+        case page(PageCard)
+        case member(MemberLine)
+        /// When a chat's messages go on after a while or on another day.
+        case time(String)
         /// A message the server sent the agent by itself, which opens onto what the agent read.
         case serverNote(ServerNote)
         /// The button at the top of an open note of the server's screen.
@@ -185,7 +219,8 @@ final class RowModel {
         id = json.string("id")
         itemID = json.string("item")
         nested = json.bool("nested")
-        above = Typesetter.spaceAbove(json)
+        let bubble = json.object("bubble").map(ChatBubble.init(json:))
+        above = bubble.map { $0.first ? ProseRowView.speakerGap : ProseRowView.runGap } ?? Typesetter.spaceAbove(json)
         switch json.string("kind") {
         case "user":
             let attachments = json.objects("attachments").map(AttachedFile.init(json:))
@@ -194,7 +229,7 @@ final class RowModel {
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
         case "prose":
             let uncoloured = json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
-            kind = .prose(Typesetter.prose(json), uncoloured: uncoloured)
+            kind = .prose(Typesetter.prose(json, chat: bubble != nil), uncoloured: uncoloured, bubble: bubble)
         case "code":
             kind = .code(CodeContent(language: json.string("language"), code: json.string("code"), spans: json["spans"] as? [NSNumber]))
         case "ui":
@@ -221,6 +256,14 @@ final class RowModel {
             kind = .handoff(HandoffContent(json: json))
         case "compaction":
             kind = .compaction(json.string("label"))
+        case "routine":
+            kind = .routine(RoutineRun(json: json))
+        case "page":
+            kind = .page(PageCard(slug: json.string("slug"), title: json.string("title"), text: json.string("text"), botID: json.optionalString("bot_id")))
+        case "member":
+            kind = .member(MemberLine(json: json))
+        case "time":
+            kind = .time(json.string("label"))
         case "server_note":
             kind = .serverNote(ServerNote(json: json))
         case "show_screen":
@@ -249,7 +292,7 @@ final class RowModel {
     /// A message on its way to the server. One sent while the agent works will wait for it, so
     /// it shows as it will once the server has it.
     static func pending(text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false) -> RowModel {
-        let typeset = NSMutableAttributedString(attributedString: Typesetter.plain(text, color: queued ? Theme.mutedForeground : Theme.foreground))
+        let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
         SkillChip.set(skills, in: typeset)
         guard !queued else {
             let content = QueuedContent(text: typeset, attachments: attachments, status: "Queued")
@@ -263,7 +306,7 @@ final class RowModel {
     /// The plain text of the row, for copying a whole reply.
     var plainText: String? {
         switch kind {
-        case .prose(let text, _): TextSystem.withLineBreaks(Typesetter.words(of: text))
+        case .prose(let text, _, _): TextSystem.withLineBreaks(Typesetter.words(of: text))
         case .code(let content): "```\(content.language)\n\(content.code)\n```"
         case .ui(let content): "```\(content.code.language)\n\(content.code.code)\n```"
         default: nil
@@ -274,7 +317,7 @@ final class RowModel {
     var needsHighlight: Bool {
         switch kind {
         case .code(let content): !content.highlighted
-        case .prose(_, let uncoloured): uncoloured
+        case .prose(_, let uncoloured, _): uncoloured
         default: false
         }
     }
@@ -757,6 +800,10 @@ extension NSAttributedString.Key {
     static let motileQuote = NSAttributedString.Key("motile.quote")
     /// The paragraph is a horizontal rule.
     static let motileRule = NSAttributedString.Key("motile.rule")
+    /// A blank line that takes no room, after a paragraph's break in what the user typed.
+    static let motileBlank = NSAttributedString.Key("motile.blank")
+    /// A line of a chat bubble's text, held to `ChatText`'s height and baseline.
+    static let motileChatLine = NSAttributedString.Key("motile.chatLine")
     /// The paragraph is a code block inside a list or a quote; the value is its `CodeBox`.
     static let motileCode = NSAttributedString.Key("motile.code")
     /// The text is a shell command, whose lines break between its words.
@@ -766,6 +813,56 @@ extension NSAttributedString.Key {
 }
 
 /// Turns the core's rows into attributed strings. Safe to call from any thread.
+/// The text of a chat's bubbles, the user's and the bots' alike, spaced by what it measures in
+/// ink: lines close together, a paragraph or the name above a step further, and as much room
+/// above the first line's tallest letters as below the last line's baseline.
+enum ChatText {
+    static let font = Theme.proseFont
+    /// A line's baseline and how far it reaches below it, on the screen's pixels, which `RowLayout`
+    /// holds every chat line to.
+    static let ascent = onPixels(font.ascender)
+    static let descent = onPixels(-font.descender)
+    static let lineHeight = ascent + descent
+    static let lineSpacing = onPixels(font.pointSize * 1.3) - lineHeight
+    /// How tall TextKit makes a line of the font by itself.
+    #if os(macOS)
+    static let textKitLineHeight = NSLayoutManager().defaultLineHeight(for: font)
+    #else
+    static let textKitLineHeight = font.lineHeight
+    #endif
+    /// What a paragraph adds to the gap between lines, and the name above them.
+    static let step = scaled(5)
+    static let inkPadding = scaled(13)
+    /// From the bubble's top to the text's, and from the text's bottom to the bubble's.
+    static let top = onPixels(inkPadding - (ascent - inkHeight(font)), .up)
+    static let bottom = inkPadding - descent
+    /// From the baseline down to the next line's top.
+    static let belowBaseline = descent + lineSpacing
+
+    #if os(iOS)
+    /// The screen's pixels to a point, which the app sets before it lays out any text.
+    static var pixelsPerPoint: CGFloat = 3
+    #endif
+
+    /// Rounded to the screen's pixels: a point on the Mac, a half or a third of one on iOS. A
+    /// padding rounds `.up`, so that the letters' first row of pixels is the padding's last.
+    static func onPixels(_ value: CGFloat, _ rule: FloatingPointRoundingRule = .toNearestOrAwayFromZero) -> CGFloat {
+        #if os(macOS)
+        value.rounded(rule)
+        #else
+        (value * pixelsPerPoint).rounded(rule) / pixelsPerPoint
+        #endif
+    }
+
+    /// How far the tallest letters (l, h, d) reach above the baseline, past the capitals.
+    static func inkHeight(_ font: PlatformFont) -> CGFloat {
+        var letter: UniChar = 0x6C
+        var glyph: CGGlyph = 0
+        CTFontGetGlyphsForCharacters(font as CTFont, &letter, &glyph, 1)
+        return CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, &glyph, nil, 1).maxY
+    }
+}
+
 enum Typesetter {
     static let inlineCodeBackground = Theme.inlineCode
 
@@ -789,12 +886,14 @@ enum Typesetter {
     private static let blockGap: CGFloat = 12
     private static let headingGap: CGFloat = 14
 
-    private static let bodyStyle: NSParagraphStyle = {
+    private static let proseLineSpacing: CGFloat = 7
+
+    private static func bodyStyle(lineSpacing: CGFloat, paragraphSpacing: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()
-        style.lineSpacing = 7
-        style.paragraphSpacing = blockGap
+        style.lineSpacing = lineSpacing
+        style.paragraphSpacing = paragraphSpacing
         return style
-    }()
+    }
 
     /// A reply is cut into rows, and its rows are as far apart as its paragraphs: a paragraph
     /// after another, and a tool row after a paragraph or before one.
@@ -806,7 +905,7 @@ enum Typesetter {
         }
         let heading = json.objects("paras").first?.string("kind") == "heading" ? headingGap : 0
         switch after {
-        case "prose", "media", "work": return bodyStyle.lineSpacing + blockGap - ProseRowView.gap + heading
+        case "prose", "media", "work": return proseLineSpacing + blockGap - ProseRowView.gap + heading
         case "table": return blockGap - ProseRowView.gap + heading
         default: return heading
         }
@@ -851,8 +950,42 @@ enum Typesetter {
         )
     }
 
+    /// The text of a bubble the user sent.
+    static func chat(_ text: String, color: PlatformColor) -> NSAttributedString {
+        let result = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: ChatText.font, .foregroundColor: color, .motileChatLine: true,
+                .paragraphStyle: bodyStyle(lineSpacing: ChatText.lineSpacing, paragraphSpacing: ChatText.step),
+            ]
+        )
+        breakAsMarkdown(result)
+        return result
+    }
+
+    /// A line break the user typed only breaks the line, and blank lines break the paragraph once,
+    /// as in a reply. The characters stay, so that the core's ranges still match.
+    private static func breakAsMarkdown(_ text: NSMutableAttributedString) {
+        let string = text.string as NSString
+        var index = 0
+        while index < string.length {
+            guard string.character(at: index) == 10 else {
+                index += 1
+                continue
+            }
+            var end = index + 1
+            while end < string.length, string.character(at: end) == 10 { end += 1 }
+            if end - index == 1 {
+                text.replaceCharacters(in: NSRange(location: index, length: 1), with: "\u{2028}")
+            } else {
+                text.addAttribute(.motileBlank, value: true, range: NSRange(location: index + 1, length: end - index - 1))
+            }
+            index = end
+        }
+    }
+
     static func message(_ json: JSON, color: PlatformColor = Theme.foreground) -> NSAttributedString {
-        let result = NSMutableAttributedString(attributedString: plain(json.string("text"), color: color))
+        let result = NSMutableAttributedString(attributedString: chat(json.string("text"), color: color))
         link(result, json)
         SkillChip.set(json.objects("skills").map(SkillSpan.init(json:)), in: result)
         return result
@@ -921,12 +1054,16 @@ enum Typesetter {
         }
     }
 
-    static func prose(_ json: JSON) -> NSAttributedString {
+    /// A reply's text; in a `chat`'s bubble it is spaced as the user's bubbles are.
+    static func prose(_ json: JSON, chat: Bool = false) -> NSAttributedString {
+        let lineSpacing = chat ? ChatText.lineSpacing : proseLineSpacing
+        let blockGap = chat ? ChatText.step : Self.blockGap
         let result = NSMutableAttributedString(
             string: json.string("text"),
-            attributes: [.font: Theme.proseFont, .foregroundColor: Theme.mutedForeground, .paragraphStyle: bodyStyle]
+            attributes: [.font: Theme.proseFont, .foregroundColor: chat ? Theme.foreground : Theme.mutedForeground, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
         )
         let length = result.length
+        if chat { result.addAttribute(.motileChatLine, value: true, range: NSRange(location: 0, length: length)) }
         func clamp(_ start: Int, _ len: Int) -> NSRange? {
             guard start >= 0, len > 0, start + len <= length else { return nil }
             return NSRange(location: start, length: len)
@@ -947,13 +1084,14 @@ enum Typesetter {
                 style.paragraphSpacingBefore = range.location == 0 ? 0 : headingGap
                 style.paragraphSpacing = 8
                 result.addAttributes([.font: font, .foregroundColor: Theme.foreground, .paragraphStyle: style], range: range)
+                result.removeAttribute(.motileChatLine, range: range)
                 headingRanges.append((range, font))
             case "list_item":
                 let depth = CGFloat(max(1, para.int("depth")))
                 let quote = CGFloat(para.int("quote")) * 14
                 let style = NSMutableParagraphStyle()
-                style.lineSpacing = 7
-                style.paragraphSpacing = 6
+                style.lineSpacing = lineSpacing
+                style.paragraphSpacing = chat ? ChatText.step : 6
                 style.headIndent = quote + depth * 22
                 style.firstLineHeadIndent = para.bool("marker") ? quote + (depth - 1) * 22 + 4 : style.headIndent
                 style.tabStops = [NSTextTab(textAlignment: .left, location: style.headIndent)]
@@ -965,8 +1103,8 @@ enum Typesetter {
             case "quote":
                 let depth = para.int("depth")
                 let style = NSMutableParagraphStyle()
-                style.lineSpacing = 7
-                style.paragraphSpacing = 8
+                style.lineSpacing = lineSpacing
+                style.paragraphSpacing = chat ? ChatText.step : 8
                 style.headIndent = CGFloat(depth) * 14
                 style.firstLineHeadIndent = style.headIndent
                 result.addAttributes(
@@ -987,18 +1125,21 @@ enum Typesetter {
                     [.paragraphStyle: style, .font: Theme.codeFont, .foregroundColor: Theme.foreground, .motileCode: block],
                     range: range
                 )
+                result.removeAttribute(.motileChatLine, range: range)
                 colour(result, spans: para["spans"] as? [NSNumber] ?? [], in: range)
             case "rule":
                 let style = NSMutableParagraphStyle()
                 style.paragraphSpacing = 10
                 style.paragraphSpacingBefore = 4
                 result.addAttributes([.paragraphStyle: style, .motileRule: NSNumber(value: true)], range: range)
+                result.removeAttribute(.motileChatLine, range: range)
             case "cell":
                 let style = NSMutableParagraphStyle()
                 style.lineSpacing = 3
                 style.alignment = [NSTextAlignment.left, .center, .right][min(2, max(0, para.int("align")))]
                 tables.set(para, style: style)
                 result.addAttributes([.paragraphStyle: style, .font: PlatformFont.ui(.sm)], range: range)
+                result.removeAttribute(.motileChatLine, range: range)
                 if para.bool("header") {
                     let bold = PlatformFont.ui(.sm, weight: .semibold)
                     result.addAttributes([.font: bold, .foregroundColor: Theme.foreground], range: range)

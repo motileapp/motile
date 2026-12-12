@@ -1,11 +1,12 @@
 # The Android emulator the dev app and the tests run in, sourced by dev-app.sh, shot.sh, do.sh and
 # ui-test.sh. MOTILE_AVD names it ("motile" without it); it is made with a Pixel's screen the first
-# time, and found among the running emulators by its name, so other trees' emulators are left alone.
+# time, a Pixel Tablet's when its name says tablet, and found among the running emulators by its name, so other trees' emulators are left alone.
 
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 AVD="${MOTILE_AVD:-motile}"
+case "$AVD" in *tablet*) DEVICE=pixel_tablet ;; *) DEVICE=pixel_8 ;; esac
 IMAGE="system-images;android-36;google_apis;$( [ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64 )"
 PACKAGE=app.motile.motile
 # The file of steps the dev app reads, in its own folder; scripts/do.sh adds to it.
@@ -24,7 +25,7 @@ boot_emulator() {
     if [ ! -d "$HOME/.android/avd/${AVD}.avd" ]; then
         echo "▸ Making the emulator ${AVD}…"
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$IMAGE" >/dev/null
-        echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$AVD" -k "$IMAGE" -d pixel_8 >/dev/null
+        echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$AVD" -k "$IMAGE" -d "$DEVICE" >/dev/null
         sed -i '' 's/^hw.ramSize=.*/hw.ramSize=2048/; s/^hw.keyboard=.*/hw.keyboard=yes/' "$HOME/.android/avd/${AVD}.avd/config.ini"
     fi
     SERIAL="$(serial)"

@@ -258,6 +258,12 @@ final class HungDropdown {
         shown?.frame = frame
     }
 
+    /// Moves the dropdown with whatever it hangs from.
+    func followSource() {
+        guard let source else { return }
+        follow(source)
+    }
+
     func close() {
         guard shown != nil else { return }
         shown = nil

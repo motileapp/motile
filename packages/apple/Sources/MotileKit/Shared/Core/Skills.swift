@@ -11,6 +11,11 @@ struct SkillMenu: Equatable {
         typed = json.string("typed")
         rows = json.objects("rows").map(SkillRow.init(json:))
     }
+
+    init(typed: String, rows: [SkillRow]) {
+        self.typed = typed
+        self.rows = rows
+    }
 }
 
 struct SkillRow: Equatable, Identifiable {
@@ -24,10 +29,25 @@ struct SkillRow: Equatable, Identifiable {
     let symbol: Symbol
     /// The link of the thread it is, which picking it writes in place of what was typed.
     let link: String?
-    /// The model or the server it is, whose mention picking it writes in place of what was typed.
+    /// The model, the server or the group chat's member it is, whose mention picking it writes in
+    /// place of what was typed.
     let mention: ChipMention?
+    /// The member of a group chat it @mentions, whose face it shows.
+    var member: GroupFace?
 
     var id: String { name }
+
+    init(member: GroupFace, about: String) {
+        name = member.name
+        label = member.name
+        description = about
+        source = ""
+        sourceSymbol = ""
+        symbol = .bot
+        link = nil
+        mention = .member(MemberMention(botID: member.botID, name: member.name, color: member.color))
+        self.member = member
+    }
 
     init(json: JSON) {
         name = json.string("name")
@@ -85,7 +105,7 @@ struct SkillSpan {
         case .thread: written = thread?.string("written") ?? ""
         case .quote, .reply: written = quote?.written ?? ""
         case .file: written = file?.string("written") ?? ""
-        case .model, .server: written = mention?.written ?? ""
+        case .model, .server, .member: written = mention?.written ?? ""
         case .command: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
         }
@@ -94,8 +114,8 @@ struct SkillSpan {
     /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
     /// quote's or an answer's, or a model's or a server's mention.
     static func mayBeIn(_ text: String) -> Bool {
-        text.contains("$") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text) || QuoteLink.mayBeIn(text)
-            || text.contains("model:") || text.contains("](motile://server/")
+        text.contains("$") || text.contains("@") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
+            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/")
     }
 }
 
@@ -217,6 +237,16 @@ extension AppStore {
         guard beforeCursor.contains("$") || beforeCursor.contains("/") || beforeCursor.contains("@") else {
             skillMenuDismissed = nil
             return closeSkillMenu()
+        }
+        if scope == .main, let group = selectedGroup {
+            let menu = mentionMenu(beforeCursor: beforeCursor, in: group)
+            if menu?.typed != skillMenuDismissed { skillMenuDismissed = nil }
+            let shown = skillMenu?.rows.map(\.name)
+            closeSkillMenu()
+            guard skillMenuDismissed == nil, let menu else { return }
+            if menu.rows.map(\.name) != shown { skillHighlight.key(0) }
+            skillMenu = menu
+            return
         }
         guard let project = composerProject, let account = composerAccount else { return closeSkillMenu() }
         skillMenusAsked += 1

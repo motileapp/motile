@@ -23,14 +23,16 @@ use motile_protocol::link::{
 };
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
-    Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, CONTINUE_PROMPT, Change,
-    CheckStatus, ClientForm, ClientInfo, ClientKind, ComputerUse, ComputerUseState, CopiedThread, DialogKind,
-    DiffScope, EngagedRecord, EventKind, FileKind, GitAction, GitHubState, GitStage, GitStatus, Interruption, Item,
-    ItemKind, LimitWindow, LineComment, MergeMethod, Mergeable, Message, NewThread, NewWorktree, Preference,
-    Preferences, Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
-    ReactionKind, Request, RestartWhen, ReviewVerdict, RunFilter, RunState, ServerInfo, ServerReason, ServerUpdate,
-    Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WorkflowRunAction, WorktreeCleanup, WriterPurpose,
+    Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
+    BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
+    ComputerUse, ComputerUseState, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind, FileKind, GitAction,
+    GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow, LineComment, MergeMethod,
+    Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences,
+    Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request,
+    RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo, ServerReason, ServerUpdate, Side,
+    Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges,
+    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup,
+    WriterPurpose,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -280,6 +282,7 @@ async fn serve(
     hub.watch_pull_requests(Duration::from_millis(300));
     hub.keep_limits_continued(Duration::from_millis(200));
     hub.keep_snoozes_woken(Duration::from_millis(100));
+    hub.keep_routines_running();
     if continues {
         hub.continue_interrupted();
     }
@@ -947,8 +950,18 @@ fn lengthen(store: &Store, thread_id: &str, turns: u64) -> u64 {
         for kind in kinds {
             let id = format!("long-{seq}");
             let (media, ui) = (Vec::new(), Default::default());
-            let item =
-                Item { id, seq, rev: rev + seq, created_at: 0.0, media, files: Vec::new(), parent: None, ui, kind };
+            let item = Item {
+                id,
+                seq,
+                rev: rev + seq,
+                created_at: 0.0,
+                media,
+                files: Vec::new(),
+                parent: None,
+                actor: Default::default(),
+                ui,
+                kind,
+            };
             store.save_item(thread_id, &item).unwrap();
             seq += 1;
         }
@@ -1849,7 +1862,8 @@ async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothi
     let folder = screen_folder();
     let _ = std::fs::remove_file(folder.join("locked"));
     let _ = std::fs::remove_file(folder.join("empty"));
-    let (mut send, mut recv) = connection.open(&Request::WatchScreen { width: 640, height: 640 }).await.unwrap();
+    let (mut send, mut recv) =
+        connection.open(&Request::WatchScreen { width: 640, height: 640, bot_id: None }).await.unwrap();
     let mut next_packet = async || {
         tokio::time::timeout(TIMEOUT, read_packet(&mut recv)).await.expect("the screen went quiet").unwrap().unwrap()
     };
@@ -3195,7 +3209,7 @@ async fn projects_are_added_and_removed_and_show_their_branch() {
         };
         // macOS's python3, which runs the fake agent, caches under ~/Library.
         let folders: Vec<_> = folders.into_iter().filter(|folder| folder != "Library").collect();
-        assert_eq!(folders, vec!["no-project", "projects", "repository"]);
+        assert_eq!(folders, vec!["bots", "no-project", "projects", "repository"]);
         assert_eq!(files, images);
     }
 
@@ -8043,4 +8057,876 @@ async fn a_server_set_to_update_by_itself_installs_the_latest_release() {
 
     assert_eq!(connection.request(&Request::ReleaseFound).await.unwrap(), Message::Ok);
     server_until(&mut list, "told of a release, it looks again at once", |server| server.update.is_some()).await;
+}
+
+fn new_bot(name: &str) -> Request {
+    let bot = NewBot {
+        id: None,
+        name: name.to_string(),
+        face: BotFace { shape: BotShape::Cloud, color: BotColor::Teal },
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Auto,
+        time_zone: "Europe/Lisbon".to_string(),
+    };
+    Request::CreateBot { bot }
+}
+
+async fn create_bot(connection: &Connection, name: &str) -> Bot {
+    match connection.request(&new_bot(name)).await.unwrap() {
+        Message::BotCreated { bot } => bot,
+        other => panic!("expected the bot, got {other:?}"),
+    }
+}
+
+/// The next change to a bot on the list that `wanted` takes. Its chat is never listed as a thread.
+async fn bot_where(list: &mut Follow, mut wanted: impl FnMut(&Bot) -> bool) -> Bot {
+    loop {
+        match next(list).await {
+            Message::BotUpsert { bot } if wanted(&bot) => return bot,
+            Message::ThreadUpsert { thread } if thread.project_id.starts_with("bot:") => {
+                panic!("a bot's chat was listed as a thread")
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The bot once a turn that ended after `after` has, and it rests.
+async fn bot_rested_after(list: &mut Follow, after: Option<f64>) -> Bot {
+    bot_where(list, |bot| !bot.running && bot.turn_ended_at > after).await
+}
+
+async fn bot_file(connection: &Connection, bot_id: &str, file: BotFile) -> String {
+    let request = Request::ReadBotFile { bot_id: bot_id.to_string(), file };
+    match connection.request(&request).await.unwrap() {
+        Message::BotFile { text } => text,
+        other => panic!("expected the file, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { bots, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    assert!(bots.is_empty());
+
+    let bot = create_bot(&connection, "Juniper").await;
+    assert_eq!((bot.name.as_str(), bot.access, bot.asleep_at), ("Juniper", AgentAccess::Auto, None));
+    assert!(bot.home.ends_with(&format!("bots/{}", bot.id)), "{}", bot.home);
+    let again = create_bot_with_id(&connection, &bot.id).await;
+    assert_eq!(again.chat_id, bot.chat_id, "a create that comes again makes nothing more");
+    assert_eq!(
+        bot_file(&connection, &bot.id, BotFile::Instructions).await,
+        "You are Juniper. The user hasn't told you what you are for yet.\n"
+    );
+
+    let greeted = bot_rested_after(&mut list, None).await;
+    assert_eq!(greeted.latest.unwrap().text, "Hi, I'm Juniper. What would you like me to do for you?");
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Remember the deploys run at 9.").await;
+    let remembered = bot_rested_after(&mut list, greeted.turn_ended_at).await;
+    assert_eq!(remembered.latest.unwrap().text, "I'll remember that.");
+    assert_eq!(bot_file(&connection, &bot.id, BotFile::Memory).await, "- the deploys run at 9\n");
+
+    send(&connection, Some(bot.chat_id.clone()), None, "You are for watching the deploys.").await;
+    let described = bot_where(&mut list, |bot| bot.description == "Watching the deploys").await;
+    assert_eq!(described.id, bot.id);
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert!(bot_file(&connection, &bot.id, BotFile::Instructions).await.contains("You are for watching the deploys"));
+    assert_eq!(transcript.user_texts(), ["Remember the deploys run at 9.", "You are for watching the deploys."]);
+    assert_eq!(transcript.texts()[0], "Hi, I'm Juniper. What would you like me to do for you?");
+    let tools: Vec<&str> = transcript.tools().into_iter().map(|(name, _)| name).collect();
+    assert!(tools.contains(&"mcp__motile__update_bot"), "{tools:?}");
+
+    let mut fresh = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, bots, .. } = next(&mut fresh).await else {
+        panic!("the list starts with a welcome")
+    };
+    assert!(threads.is_empty(), "a bot's chat is never listed as a thread");
+    assert_eq!(bots.iter().map(|bot| bot.id.as_str()).collect::<Vec<_>>(), [bot.id.as_str()]);
+
+    let search = Request::SearchThreads { query: "deploys".into(), limit: 10, removed: Vec::new() };
+    let Message::ThreadMatches { matches } = connection.request(&search).await.unwrap() else { panic!("no matches") };
+    assert_eq!(matches.len(), 1);
+    assert_eq!(
+        (matches[0].thread_id.as_str(), matches[0].bot_id.as_deref()),
+        (bot.chat_id.as_str(), Some(bot.id.as_str()))
+    );
+
+    let retitled = ThreadChange { title: Some("Thread".into()), ..Default::default() };
+    assert!(matches!(update(&connection, &bot.chat_id, retitled).await, Message::Error { .. }));
+    let deleted = connection.request(&Request::Delete { thread_id: bot.chat_id.clone() }).await.unwrap();
+    assert!(matches!(deleted, Message::Error { .. }), "a bot's chat goes only with its bot");
+
+    let listed =
+        harness.hub.run_tool(&motile_server::hub::Caller::local(bot.chat_id.clone()), "list_threads", json!({})).await;
+    assert_eq!(listed.unwrap()["total"], 0);
+}
+
+async fn create_bot_with_id(connection: &Connection, id: &str) -> Bot {
+    let Request::CreateBot { mut bot } = new_bot("Juniper") else { unreachable!() };
+    bot.id = Some(id.to_string());
+    match connection.request(&Request::CreateBot { bot }).await.unwrap() {
+        Message::BotCreated { bot } => bot,
+        other => panic!("expected the bot, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_sleeping_bot_wakes_by_itself_with_news_and_a_muted_one_never_alerts() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = create_bot(&connection, "Juniper").await;
+    let mute = |muted| Request::UpdateBot {
+        bot_id: bot.id.clone(),
+        change: BotChange { muted: Some(muted), ..Default::default() },
+    };
+    assert_eq!(connection.request(&mute(true)).await.unwrap(), Message::Ok);
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let greeted = bot_rested_after(&mut list, None).await;
+
+    let slept = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
+    assert_eq!(slept, Message::Ok);
+    let asleep = bot_where(&mut list, |bot| bot.asleep_at.is_some()).await;
+    assert_eq!(asleep.position, greeted.position);
+
+    send(&connection, Some(bot.chat_id.clone()), None, "How are the deploys?").await;
+    let woke = bot_rested_after(&mut list, greeted.turn_ended_at).await;
+    assert_eq!(woke.asleep_at, None, "a turn with something for the user wakes it");
+    assert!(woke.position > asleep.position);
+    let alerted = tokio::time::timeout(Duration::from_secs(6), alerts.next()).await;
+    assert!(alerted.is_err(), "a muted bot never alerts");
+
+    assert_eq!(connection.request(&mute(false)).await.unwrap(), Message::Ok);
+    send(&connection, Some(bot.chat_id.clone()), None, "And now?").await;
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!((alert.thread_id.as_str(), alert.bot_id.as_deref()), (bot.chat_id.as_str(), Some(bot.id.as_str())));
+    assert_eq!((alert.thread_title.as_str(), alert.kind), ("Juniper", AlertKind::Finished));
+    let woke = bot_rested_after(&mut list, woke.turn_ended_at).await;
+
+    let woken = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
+    assert_eq!(woken, Message::Ok);
+    bot_where(&mut list, |bot| bot.asleep_at.is_some()).await;
+    assert_eq!(connection.request(&Request::WakeBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
+    let awake = bot_where(&mut list, |bot| bot.asleep_at.is_none()).await;
+    assert!(awake.position > woke.position, "woken by the user, it goes to the top");
+
+    let home = PathBuf::from(&bot.home);
+    assert_eq!(connection.request(&Request::DeleteBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
+    loop {
+        match next(&mut list).await {
+            Message::BotDeleted { bot_id } => break assert_eq!(bot_id, bot.id),
+            Message::ThreadDeleted { .. } => panic!("a bot's chat goes with it, not as a thread"),
+            _ => {}
+        }
+    }
+    assert!(!home.exists(), "its home folder goes with it");
+    let Message::Error { .. } = next(&mut open(&connection, &bot.chat_id, 0).await).await else {
+        panic!("a deleted bot's chat can't be opened");
+    };
+}
+
+#[tokio::test]
+async fn a_bot_whose_context_fills_saves_its_memory_and_goes_on_in_a_new_session() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = create_bot(&connection, "Juniper").await;
+    let greeted = bot_rested_after(&mut list, None).await;
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Fill your context.").await;
+    let full = bot_rested_after(&mut list, greeted.turn_ended_at).await;
+    let saving = bot_where(&mut list, |bot| bot.running).await;
+    let saved = bot_where(&mut list, |bot| !bot.running).await;
+    assert_eq!(saving.turn_ended_at, full.turn_ended_at);
+    assert_eq!((saved.turn_ended_at, saved.position), (full.turn_ended_at, full.position), "saving is quiet");
+    assert_eq!(bot_file(&connection, &bot.id, BotFile::Memory).await, "- Saved before a new session.\n");
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    let shown: Vec<&ItemKind> =
+        transcript.items.iter().filter(|item| item.parent.is_none()).map(|item| &item.kind).collect();
+    assert!(matches!(shown.last(), Some(ItemKind::MemorySaved)), "{shown:?}");
+    let hidden = transcript.items.iter().filter(|item| item.parent.is_some());
+    assert!(
+        hidden.clone().any(|item| matches!(&item.kind, ItemKind::Assistant { text } if text == "Saved to memory."))
+    );
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Hello again.").await;
+    bot_rested_after(&mut list, full.turn_ended_at).await;
+    let turns = harness.recorded_turns();
+    assert!(turns.last().is_some_and(|last| !last.contains("--resume")), "it goes on in a new session");
+}
+
+fn routine_named<'a>(bot: &'a Bot, name: &str) -> Option<&'a Routine> {
+    bot.routines.iter().find(|routine| routine.name == name)
+}
+
+/// A bot, greeted, whose "Tidy memory" is off so that only the test's routines run.
+async fn quiet_bot(connection: &Connection, list: &mut Follow) -> Bot {
+    let bot = create_bot(connection, "Juniper").await;
+    let greeted = bot_rested_after(list, None).await;
+    let tidy = routine_named(&greeted, "Tidy memory").expect("every bot is made with Tidy memory");
+    assert!(tidy.built_in && tidy.enabled);
+    assert_eq!(tidy.trigger, Trigger::Daily { at: "03:00".into() });
+    let off = Request::EnableRoutine { bot_id: bot.id.clone(), routine_id: tidy.id.clone(), enabled: false };
+    assert_eq!(connection.request(&off).await.unwrap(), Message::Ok);
+    let deleted = Request::DeleteRoutine { bot_id: bot.id.clone(), routine_id: tidy.id.clone() };
+    assert!(matches!(connection.request(&deleted).await.unwrap(), Message::Error { .. }), "it is only switched off");
+    bot_where(list, |bot| routine_named(bot, "Tidy memory").is_some_and(|tidy| !tidy.enabled)).await
+}
+
+async fn create_routine(
+    connection: &Connection,
+    bot_id: &str,
+    name: &str,
+    prompt: &str,
+    missed: MissedRuns,
+) -> Routine {
+    let routine = NewRoutine {
+        id: None,
+        name: name.to_string(),
+        prompt: prompt.to_string(),
+        trigger: Trigger::Every { minutes: 60 },
+        time_zone: None,
+        missed,
+    };
+    match connection.request(&Request::CreateRoutine { bot_id: bot_id.to_string(), routine }).await.unwrap() {
+        Message::RoutineCreated { routine } => routine,
+        other => panic!("expected the routine, got {other:?}"),
+    }
+}
+
+/// The bot once the routine's run has ended and it rests.
+async fn routine_ran(list: &mut Follow, routine_id: &str) -> Bot {
+    bot_where(list, |bot| bot.running_routine.as_deref() == Some(routine_id)).await;
+    bot_where(list, |bot| !bot.running && bot.running_routine.is_none()).await
+}
+
+/// The runs of the routine in the chat, each with how it went.
+fn runs_of(transcript: &Transcript, routine: &str) -> Vec<(u64, Option<RunOutcome>)> {
+    let runs = transcript.items.iter().filter_map(|item| match &item.kind {
+        ItemKind::RoutineRun { routine_id, outcome, .. } if routine_id == routine => Some((item.seq, *outcome)),
+        _ => None,
+    });
+    runs.collect()
+}
+
+#[tokio::test]
+async fn a_bot_makes_a_routine_that_runs_on_schedule_and_a_run_with_nothing_new_stays_quiet() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = quiet_bot(&connection, &mut list).await;
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Check the deploys every morning at 9.").await;
+    let made = bot_where(&mut list, |bot| routine_named(bot, "Check the deploys").is_some()).await;
+    let daily = routine_named(&made, "Check the deploys").unwrap().clone();
+    assert_eq!(
+        (daily.trigger.clone(), daily.time_zone.as_str()),
+        (Trigger::Daily { at: "09:00".into() }, "Europe/Lisbon")
+    );
+    let asked = bot_where(&mut list, |bot| !bot.running).await;
+
+    let due = daily.next_run_at.expect("a routine that is on runs next");
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    harness.hub.clock().set(due + 1.0);
+    let ran = routine_ran(&mut list, &daily.id).await;
+    let run = routine_named(&ran, "Check the deploys").unwrap();
+    assert_eq!(run.last_run.map(|last| (last.at, last.outcome)), Some((due + 1.0, RunOutcome::Done)));
+    assert!(run.next_run_at > Some(due + 86_000.0), "it runs again tomorrow");
+    assert_eq!(ran.latest.unwrap().text, "Check the deploys: all 3 deploys went out fine.");
+    assert!(ran.turn_ended_at > asked.turn_ended_at);
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!(
+        (alert.bot_id.as_deref(), alert.kind),
+        (Some(bot.id.as_str()), AlertKind::Finished),
+        "a run with news alerts"
+    );
+
+    let quiet = create_routine(
+        &connection,
+        &bot.id,
+        "Look around",
+        "Look around; there is nothing to report.",
+        MissedRuns::RunOnce,
+    )
+    .await;
+    assert_eq!(connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
+    let asleep = bot_where(&mut list, |bot| bot.asleep_at.is_some()).await;
+    harness.hub.clock().set(quiet.next_run_at.unwrap() + 1.0);
+    let after = routine_ran(&mut list, &quiet.id).await;
+    let looked = routine_named(&after, "Look around").unwrap();
+    assert_eq!(looked.last_run.map(|last| last.outcome), Some(RunOutcome::NothingNew));
+    assert!(after.asleep_at.is_some(), "a quiet run doesn't wake the bot");
+    assert_eq!((after.turn_ended_at, after.position), (asleep.turn_ended_at, asleep.position), "nor bumps it");
+    assert_eq!(after.latest, asleep.latest, "what it said quietly isn't its latest");
+    let alerted = tokio::time::timeout(Duration::from_secs(7), alerts.next()).await;
+    assert!(alerted.is_err(), "a quiet run never alerts");
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert_eq!(runs_of(&transcript, &daily.id).len(), 1);
+    assert_eq!(
+        runs_of(&transcript, &quiet.id).iter().map(|(_, outcome)| *outcome).collect::<Vec<_>>(),
+        [Some(RunOutcome::NothingNew)]
+    );
+    let tools: Vec<&str> = transcript.tools().into_iter().map(|(name, _)| name).collect();
+    assert!(tools.contains(&"mcp__motile__create_routine") && tools.contains(&"mcp__motile__nothing_new"), "{tools:?}");
+    let listed = connection.request(&Request::ListRoutines { bot_id: bot.id.clone() }).await.unwrap();
+    let Message::Routines { routines } = listed else { panic!("expected the routines") };
+    assert_eq!(
+        routines.iter().map(|routine| routine.name.as_str()).collect::<Vec<_>>(),
+        ["Tidy memory", "Check the deploys", "Look around"]
+    );
+}
+
+#[tokio::test]
+async fn a_routine_waits_for_the_turn_that_runs_and_runs_a_missed_run_only_once() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = quiet_bot(&connection, &mut list).await;
+    let hourly = create_routine(&connection, &bot.id, "Report", "Report on the deploys.", MissedRuns::RunOnce).await;
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Work for a while.").await;
+    bot_where(&mut list, |bot| bot.running).await;
+    harness.hub.clock().set(hourly.next_run_at.unwrap() + 1.0);
+    let worked = bot_where(&mut list, |bot| !bot.running).await;
+    assert_eq!(worked.latest.unwrap().text, "Done working.", "the user's turn ends before the routine runs");
+    routine_ran(&mut list, &hourly.id).await;
+
+    let skips = create_routine(&connection, &bot.id, "Skipper", "Report on the deploys too.", MissedRuns::Skip).await;
+    let later = harness.hub.clock().now() + 3.0 * 86_400.0;
+    harness.hub.clock().set(later);
+    let caught_up = routine_ran(&mut list, &hourly.id).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let skipped = routine_named(&caught_up, "Skipper").unwrap();
+    assert_eq!((skipped.last_run, skipped.next_run_at), (None, Some(later + 3600.0)), "a missed run it skips");
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert_eq!(runs_of(&transcript, &hourly.id).len(), 2, "one run on time and one catch-up, however many it missed");
+    assert!(runs_of(&transcript, &skips.id).is_empty());
+    let reply = transcript
+        .items
+        .iter()
+        .find(|item| matches!(&item.kind, ItemKind::Assistant { text } if text == "Done working."));
+    assert!(reply.unwrap().seq < runs_of(&transcript, &hourly.id)[0].0, "the run came after the user's turn");
+}
+
+#[tokio::test]
+async fn three_failed_runs_in_a_row_pause_a_routine_and_the_bot_says_so() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = quiet_bot(&connection, &mut list).await;
+    let failing =
+        create_routine(&connection, &bot.id, "Deploys", "Check the deploys, which fail.", MissedRuns::RunOnce).await;
+    let run_now = Request::RunRoutine { bot_id: bot.id.clone(), routine_id: failing.id.clone() };
+    let mut ran = bot.clone();
+    for failures in 1..=3 {
+        assert_eq!(connection.request(&run_now).await.unwrap(), Message::Ok);
+        ran = routine_ran(&mut list, &failing.id).await;
+        let routine = routine_named(&ran, "Deploys").unwrap();
+        assert_eq!((routine.failures, routine.last_run.map(|last| last.outcome)), (failures, Some(RunOutcome::Failed)));
+    }
+    let paused = routine_named(&ran, "Deploys").unwrap();
+    assert_eq!((paused.enabled, paused.next_run_at), (false, None));
+    let said = ran.latest.as_ref().map(|latest| latest.text.as_str()).unwrap_or_default();
+    assert!(said.starts_with("I paused the routine \"Deploys\""), "{said}");
+
+    let on = Request::EnableRoutine { bot_id: bot.id.clone(), routine_id: failing.id.clone(), enabled: true };
+    assert_eq!(connection.request(&on).await.unwrap(), Message::Ok);
+    let again = bot_where(&mut list, |bot| routine_named(bot, "Deploys").is_some_and(|routine| routine.enabled)).await;
+    assert_eq!(routine_named(&again, "Deploys").unwrap().failures, 0, "switched back on, it starts afresh");
+}
+
+#[tokio::test]
+async fn a_watch_runs_the_bot_only_once_what_its_check_returns_changes() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = quiet_bot(&connection, &mut list).await;
+    let state = PathBuf::from(&bot.home).join("state.txt");
+    std::fs::write(&state, "green\n").unwrap();
+    let check = WatchCheck::Command("cat state.txt".into());
+    let routine = NewRoutine {
+        id: None,
+        name: "Watch the state".into(),
+        prompt: "Say what changed.".into(),
+        trigger: Trigger::Watch { check, every_minutes: 5 },
+        time_zone: None,
+        missed: MissedRuns::RunOnce,
+    };
+    let Message::RoutineCreated { routine } =
+        connection.request(&Request::CreateRoutine { bot_id: bot.id.clone(), routine }).await.unwrap()
+    else {
+        panic!("expected the routine")
+    };
+    let mut at = routine.next_run_at.unwrap();
+    for _ in 0..2 {
+        harness.hub.clock().set(at + 1.0);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        at += 300.0;
+    }
+    std::fs::write(&state, "red\n").unwrap();
+    harness.hub.clock().set(at + 1.0);
+    let ran = routine_ran(&mut list, &routine.id).await;
+    assert_eq!(ran.latest.unwrap().text, "Watch the state: all 3 deploys went out fine.");
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert_eq!(runs_of(&transcript, &routine.id).len(), 1, "the first check only notes what it returns");
+}
+
+fn page_named<'a>(bot: &'a Bot, slug: &str) -> Option<&'a motile_protocol::wire::Page> {
+    bot.pages.iter().find(|page| page.slug == slug)
+}
+
+async fn page_program(connection: &Connection, bot_id: &str, slug: &str) -> (String, serde_json::Value) {
+    let request = Request::GetPage { bot_id: bot_id.to_string(), slug: slug.to_string() };
+    match connection.request(&request).await.unwrap() {
+        Message::PageProgram { program, state, .. } => (program, state),
+        other => panic!("expected the page's program, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_bot_saves_pages_whose_programs_a_client_runs_apart_from_the_chat() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = quiet_bot(&connection, &mut list).await;
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Make a page.").await;
+    let made = bot_where(&mut list, |bot| page_named(bot, "ci-health").is_some()).await;
+    let page = page_named(&made, "ci-health").unwrap().clone();
+    assert_eq!((page.title.as_str(), page.version, page.updated_by.as_deref()), ("CI health", 1, None));
+    assert_eq!(page.description, "Builds and tests of the last week");
+    bot_where(&mut list, |bot| !bot.running).await;
+    let (program, state) = page_program(&connection, &bot.id, "ci-health").await;
+    assert!(program.contains("Chart(\"bar\"") && program.contains("Table("), "{program}");
+    assert_eq!(std::fs::read_to_string(Path::new(&bot.home).join("pages/ci-health.oui")).unwrap(), program);
+    assert!(state.is_null());
+
+    let kept = json!({ "tab": 1 });
+    let set = Request::SetPageUi { bot_id: bot.id.clone(), slug: "ci-health".into(), state: kept.clone() };
+    assert_eq!(connection.request(&set).await.unwrap(), Message::Ok);
+    assert_eq!(
+        page_program(&connection, &bot.id, "ci-health").await.1,
+        kept,
+        "the page keeps the state it was left in"
+    );
+
+    let read = Request::UiTool {
+        thread_id: bot.chat_id.clone(),
+        tool: "read_file".into(),
+        args: json!({ "path": "pages/ci-health.oui" }),
+        confirmed: false,
+    };
+    let Message::UiToolResult { result } = connection.request(&read).await.unwrap() else {
+        panic!("a page's tools run on its bot's chat")
+    };
+    assert_eq!(result["text"], program.as_str());
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Make a broken page.").await;
+    let fixed = bot_where(&mut list, |bot| page_named(bot, "deploys").is_some()).await;
+    assert_eq!(page_named(&fixed, "deploys").unwrap().version, 1, "the program Motile can't draw wasn't saved");
+    let rested = bot_where(&mut list, |bot| !bot.running).await;
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    let saves: Vec<ToolStatus> = transcript
+        .tools()
+        .into_iter()
+        .filter(|(name, _)| *name == "mcp__motile__save_page")
+        .map(|(_, status)| status)
+        .collect();
+    assert_eq!(saves, [ToolStatus::Succeeded, ToolStatus::Failed, ToolStatus::Succeeded]);
+    let refused = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool { call } if call.status == ToolStatus::Failed => call.output.clone(),
+        _ => None,
+    });
+    assert!(refused.unwrap_or_default().contains("Sparkline"), "the bot is told what to fix");
+    assert_eq!(rested.pages.iter().map(|page| page.slug.as_str()).collect::<Vec<_>>(), ["deploys", "ci-health"]);
+
+    let routine =
+        create_routine(&connection, &bot.id, "Nightly CI sweep", "Update the CI health page.", MissedRuns::RunOnce)
+            .await;
+    harness.hub.clock().set(routine.next_run_at.unwrap() + 1.0);
+    let swept = routine_ran(&mut list, &routine.id).await;
+    let updated = page_named(&swept, "ci-health").unwrap();
+    assert_eq!((updated.version, updated.updated_by.as_deref()), (2, Some("Nightly CI sweep")));
+    assert_eq!(updated.id, page.id);
+    assert!(page_program(&connection, &bot.id, "ci-health").await.0.contains("passed: 52"));
+
+    for (asked, slug) in [("Make a diagram page.", "pipeline"), ("Make a heatmap page.", "activity")] {
+        send(&connection, Some(bot.chat_id.clone()), None, asked).await;
+        bot_where(&mut list, |bot| page_named(bot, slug).is_some()).await;
+        bot_where(&mut list, |bot| !bot.running).await;
+    }
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Delete the page.").await;
+    let deleted = bot_where(&mut list, |bot| page_named(bot, "deploys").is_none()).await;
+    assert!(page_named(&deleted, "ci-health").is_some(), "only the page it was told of goes");
+    assert!(!Path::new(&bot.home).join("pages/deploys.oui").exists());
+    let gone = Request::GetPage { bot_id: bot.id.clone(), slug: "deploys".into() };
+    assert!(matches!(connection.request(&gone).await.unwrap(), Message::Error { .. }));
+}
+
+/// Each bot as the list last said, once `wanted` holds of them, with whether each ever held the
+/// server's screen.
+async fn bots_until(
+    list: &mut Follow,
+    bots: &mut HashMap<String, (Bot, bool)>,
+    wanted: impl Fn(&HashMap<String, (Bot, bool)>) -> bool,
+) {
+    while !wanted(bots) {
+        if let Message::BotUpsert { bot } = next(list).await {
+            let held = bots.get(&bot.id).is_some_and(|(_, held)| *held) || bot.holds_screen;
+            bots.insert(bot.id.clone(), (bot, held));
+        }
+    }
+}
+
+fn said(bots: &HashMap<String, (Bot, bool)>, bot_id: &str) -> String {
+    let latest = bots.get(bot_id).and_then(|(bot, _)| bot.latest.as_ref());
+    latest.map(|latest| latest.text.clone()).unwrap_or_default()
+}
+
+fn rests_saying(bots: &HashMap<String, (Bot, bool)>, bot_id: &str, start: &str) -> bool {
+    bots.get(bot_id).is_some_and(|(bot, _)| !bot.running) && said(bots, bot_id).starts_with(start)
+}
+
+/// Two bots, greeted, on a server whose computer use runs, followed on `list`.
+async fn bots_with_computer_use(
+    harness: &Harness,
+    connection: &Connection,
+    list: &mut Follow,
+) -> (Bot, Bot, HashMap<String, (Bot, bool)>) {
+    computer_use_until(list, |computer_use| computer_use.state == ComputerUseState::Off).await;
+    assert_eq!(connection.request(&Request::SetComputerUse { enabled: true }).await.unwrap(), Message::Ok);
+    computer_use_until(list, |computer_use| matches!(computer_use.state, ComputerUseState::Ready { .. })).await;
+    let atlas = create_bot(connection, "Atlas").await;
+    let scout = create_bot(connection, "Scout").await;
+    let mut bots = HashMap::new();
+    bots_until(list, &mut bots, |bots| rests_saying(bots, &atlas.id, "Hi") && rests_saying(bots, &scout.id, "Hi"))
+        .await;
+    let config = harness.recorded_turns().pop().unwrap();
+    assert!(config.contains("/bot/cua-driver"), "a bot's agent reaches the driver through the server: {config}");
+    (atlas, scout, bots)
+}
+
+#[tokio::test]
+async fn bots_share_the_servers_screen_one_at_a_time() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    harness.hub.bot_screens().set_own(false);
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let (atlas, scout, mut bots) = bots_with_computer_use(&harness, &connection, &mut list).await;
+    assert!(!bots[&atlas.id].0.own_screen);
+
+    send(&connection, Some(atlas.chat_id.clone()), None, "Use the screen for a while.").await;
+    bots_until(&mut list, &mut bots, |bots| bots[&atlas.id].0.holds_screen).await;
+    send(&connection, Some(scout.chat_id.clone()), None, "Use the screen.").await;
+    let done = |bots: &HashMap<String, (Bot, bool)>| {
+        rests_saying(bots, &atlas.id, "The screen said") && rests_saying(bots, &scout.id, "The screen said")
+    };
+    bots_until(&mut list, &mut bots, done).await;
+    let (atlas_ended, scout_ended) = (bots[&atlas.id].0.turn_ended_at, bots[&scout.id].0.turn_ended_at);
+    assert!(scout_ended > atlas_ended, "Scout waited for the screen until Atlas's turn ended");
+    assert!(bots[&scout.id].1, "then Scout held it");
+    assert!(said(&bots, &scout.id).starts_with("The screen said: click on motile-cua-"), "{}", said(&bots, &scout.id));
+    assert_eq!(said(&bots, &atlas.id), said(&bots, &scout.id), "both reached the server's one driver");
+    bots_until(&mut list, &mut bots, |bots| bots.values().all(|(bot, _)| !bot.holds_screen)).await;
+    assert_eq!(harness.hub.bot_screens().holder(), None, "the screen goes back once the turn ends");
+
+    let transcript = finished_transcript(&connection, &scout.chat_id).await;
+    let tools: Vec<&str> = transcript.tools().into_iter().map(|(name, _)| name).collect();
+    assert!(tools.contains(&"mcp__cua-driver__click"), "{tools:?}");
+}
+
+#[tokio::test]
+async fn each_bot_has_a_screen_of_its_own_with_a_driver_of_its_own() {
+    use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    harness.hub.bot_screens().set_own(true);
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let (atlas, scout, mut bots) = bots_with_computer_use(&harness, &connection, &mut list).await;
+    assert!(bots[&atlas.id].0.own_screen && bots[&scout.id].0.own_screen);
+
+    send(&connection, Some(atlas.chat_id.clone()), None, "Use the screen for a while.").await;
+    send(&connection, Some(scout.chat_id.clone()), None, "Use the screen.").await;
+    let done = |bots: &HashMap<String, (Bot, bool)>| {
+        rests_saying(bots, &atlas.id, "The screen said") && rests_saying(bots, &scout.id, "The screen said")
+    };
+    bots_until(&mut list, &mut bots, done).await;
+    assert!(bots[&scout.id].0.turn_ended_at < bots[&atlas.id].0.turn_ended_at, "Scout didn't wait for Atlas");
+    assert!(bots.values().all(|(_, held)| !held), "no bot holds the server's screen");
+    assert_ne!(said(&bots, &atlas.id), said(&bots, &scout.id), "each reached a driver of its own");
+
+    let watch = Request::WatchScreen { width: 640, height: 640, bot_id: Some(atlas.id.clone()) };
+    let (mut send, mut recv) = connection.open(&watch).await.unwrap();
+    let mut next_packet = async || {
+        tokio::time::timeout(TIMEOUT, read_packet(&mut recv)).await.expect("the screen went quiet").unwrap().unwrap()
+    };
+    assert_eq!(next_packet().await, Packet::Update(ScreenUpdate::Picture { width: 640, height: 360, locked: false }));
+    let pointer = ScreenInput::Pointer { x: 0.75, y: 0.25, buttons: 1 };
+    write_frame(&mut send, &pointer).await.unwrap();
+    let input = screen_folder().join("bots").join(&atlas.id).join("input.jsonl");
+    for _ in 0..100 {
+        let written = std::fs::read_to_string(&input).unwrap_or_default();
+        if written.lines().any(|line| serde_json::from_str::<ScreenInput>(line).unwrap() == pointer) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the pointer didn't reach Atlas's screen");
+}
+
+#[tokio::test]
+async fn a_routine_run_that_waits_over_an_hour_for_an_approval_is_skipped_and_the_approval_stays() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let Request::CreateBot { mut bot } = new_bot("Juniper") else { unreachable!() };
+    bot.access = AgentAccess::Supervised;
+    let Message::BotCreated { bot } = connection.request(&Request::CreateBot { bot }).await.unwrap() else {
+        panic!("expected the bot")
+    };
+    bot_rested_after(&mut list, None).await;
+    let routine = create_routine(&connection, &bot.id, "Greeter", "Run greet.py.", MissedRuns::RunOnce).await;
+
+    let started = routine.next_run_at.unwrap() + 1.0;
+    harness.hub.clock().set(started);
+    let waits = bot_where(&mut list, |bot| bot.needs_approval).await;
+    assert_eq!(waits.running_routine.as_deref(), Some(routine.id.as_str()));
+    harness.hub.clock().set(started + 3601.0);
+    let skipped = bot_where(&mut list, |bot| {
+        routine_named(bot, "Greeter")
+            .is_some_and(|routine| routine.last_run.is_some_and(|last| last.outcome == RunOutcome::Skipped))
+    })
+    .await;
+    assert!(skipped.needs_approval && skipped.running, "the approval stays, and the bot needs you");
+    assert_eq!(skipped.running_routine, None);
+    let greeter = routine_named(&skipped, "Greeter").unwrap();
+    assert_eq!((greeter.failures, greeter.enabled), (0, true), "a skipped run is no failure");
+
+    let off = Request::EnableRoutine { bot_id: bot.id.clone(), routine_id: routine.id.clone(), enabled: false };
+    assert_eq!(connection.request(&off).await.unwrap(), Message::Ok, "so that the run due meanwhile doesn't follow");
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &bot.chat_id, 0).await;
+    let approval = first_approval(&mut transcript, &mut follow).await;
+    let allow = Request::Answer {
+        thread_id: bot.chat_id.clone(),
+        approval_id: approval.id,
+        allow: true,
+        answers: HashMap::new(),
+    };
+    assert_eq!(connection.request(&allow).await.unwrap(), Message::Ok);
+    let ran = bot_where(&mut list, |bot| !bot.running && !bot.needs_approval).await;
+    assert_eq!(ran.latest.unwrap().text, "Greeter: greet.py printed Hello, world!");
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert_eq!(
+        runs_of(&transcript, &routine.id).iter().map(|(_, outcome)| *outcome).collect::<Vec<_>>(),
+        [Some(RunOutcome::Skipped)]
+    );
+}
+
+async fn create_group(connection: &Connection, members: &[&Bot]) -> GroupChat {
+    let members = members.iter().map(|bot| bot.id.clone()).collect();
+    let group = NewGroup { id: None, title: None, members };
+    match connection.request(&Request::CreateGroup { group }).await.unwrap() {
+        Message::GroupCreated { group } => group,
+        other => panic!("expected the group chat, got {other:?}"),
+    }
+}
+
+/// The next change to a group chat on the list that `wanted` takes. Its chat is never listed as a
+/// thread.
+async fn group_where(list: &mut Follow, mut wanted: impl FnMut(&GroupChat) -> bool) -> GroupChat {
+    loop {
+        match next(list).await {
+            Message::GroupUpsert { group } if wanted(&group) => return group,
+            Message::ThreadUpsert { thread } if thread.project_id.starts_with("group:") => {
+                panic!("a group chat was listed as a thread")
+            }
+            _ => {}
+        }
+    }
+}
+
+async fn group_rested_after(list: &mut Follow, after: Option<f64>) -> GroupChat {
+    group_where(list, |group| !group.running && group.turn_ended_at > after).await
+}
+
+/// What the group chat shows: the user's messages and each member's replies by its name, without
+/// the turns of members that had nothing to add.
+fn group_said(transcript: &Transcript) -> Vec<String> {
+    let mut quiet = false;
+    let mut said = Vec::new();
+    for item in transcript.items.iter().filter(|item| item.parent.is_none()) {
+        match (&item.kind, &item.actor) {
+            (ItemKind::User { text, .. }, _) => {
+                quiet = false;
+                said.push(format!("user: {text}"));
+            }
+            (ItemKind::MemberTurn { quiet: was_quiet, .. }, _) => quiet = *was_quiet,
+            (ItemKind::Assistant { text }, Actor::Bot { name, .. }) if !quiet => said.push(format!("{name}: {text}")),
+            _ => {}
+        }
+    }
+    said
+}
+
+#[tokio::test]
+async fn a_group_chats_members_answer_in_turn_hand_over_and_keep_quiet_with_nothing_to_add() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    let mut greeted = HashMap::new();
+    bots_until(&mut list, &mut greeted, |bots| {
+        rests_saying(bots, &scout.id, "Hi") && rests_saying(bots, &ledger.id, "Hi")
+    })
+    .await;
+
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+    assert_eq!(
+        (group.title.as_str(), group.members.clone(), group.closed),
+        ("Scout & Ledger", vec![scout.id.clone(), ledger.id.clone()], false)
+    );
+    let too_few = NewGroup { id: None, title: None, members: vec![scout.id.clone()] };
+    let refused = connection.request(&Request::CreateGroup { group: too_few }).await.unwrap();
+    assert!(matches!(refused, Message::Error { .. }), "a group chat needs two bots");
+
+    send(&connection, Some(group.chat_id.clone()), None, "How are things?").await;
+    let answered = group_rested_after(&mut list, None).await;
+    assert_eq!(answered.latest.as_ref().map(|latest| latest.name.as_str()), Some("Ledger"));
+    assert_eq!(
+        group_said(&finished_transcript(&connection, &group.chat_id).await),
+        [
+            "user: How are things?",
+            "Scout: Scout here: all good on my side.",
+            "Ledger: Ledger here: all good on my side.",
+        ]
+    );
+
+    send(&connection, Some(group.chat_id.clone()), None, "@ledger what is due?").await;
+    let mentioned = group_rested_after(&mut list, answered.turn_ended_at).await;
+    send(&connection, Some(group.chat_id.clone()), None, "@Scout look and hand over").await;
+    let handed = group_rested_after(&mut list, mentioned.turn_ended_at).await;
+    send(&connection, Some(group.chat_id.clone()), None, "This one is for only Scout.").await;
+    let quiet = group_rested_after(&mut list, handed.turn_ended_at).await;
+    assert_eq!(
+        quiet.latest.as_ref().map(|latest| latest.name.as_str()),
+        Some("Scout"),
+        "nothing to add leaves nothing"
+    );
+    assert_eq!(
+        group_said(&finished_transcript(&connection, &group.chat_id).await)[3..],
+        [
+            "user: @ledger what is due?",
+            "Ledger: Ledger here: all good on my side.",
+            "user: @Scout look and hand over",
+            "Scout: Scout here: I looked. Over to you, @Ledger.",
+            "Ledger: Ledger here: Scout handed over to me, and I agree.",
+            "user: This one is for only Scout.",
+            "Scout: Scout here: all good on my side.",
+        ]
+    );
+    let turns = harness.recorded_turns();
+    let ledgers = turns.iter().filter(|turn| turn.contains("You are Ledger in the group chat")).count();
+    assert_eq!(ledgers, 4, "each member's agent is told of the group chat");
+
+    let mut fresh = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, groups, .. } = next(&mut fresh).await else {
+        panic!("the list starts with a welcome")
+    };
+    assert!(threads.is_empty(), "a group chat is never listed as a thread");
+    assert_eq!(groups.iter().map(|group| group.id.as_str()).collect::<Vec<_>>(), [group.id.as_str()]);
+    let listed = harness
+        .hub
+        .run_tool(&motile_server::hub::Caller::local(scout.chat_id.clone()), "list_threads", json!({}))
+        .await;
+    assert_eq!(listed.unwrap()["total"], 0);
+    let deleted = connection.request(&Request::Delete { thread_id: group.chat_id.clone() }).await.unwrap();
+    assert!(matches!(deleted, Message::Error { .. }), "a group chat goes only with its group");
+
+    assert_eq!(connection.request(&Request::DeleteBot { bot_id: ledger.id.clone() }).await.unwrap(), Message::Ok);
+    let left = group_where(&mut list, |group| group.closed).await;
+    assert_eq!(left.members, std::slice::from_ref(&scout.id));
+    let request = Request::Send {
+        thread_id: Some(group.chat_id.clone()),
+        new_thread: None,
+        text: "Anyone?".into(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+    };
+    let refused = connection.request(&request).await.unwrap();
+    assert!(matches!(refused, Message::Error { .. }), "a group chat of one bot takes no messages");
+    assert_eq!(finished_transcript(&connection, &group.chat_id).await.user_texts().len(), 4, "it stays readable");
+
+    assert_eq!(connection.request(&Request::DeleteGroup { group_id: group.id.clone() }).await.unwrap(), Message::Ok);
+    loop {
+        match next(&mut list).await {
+            Message::GroupDeleted { group_id } => break assert_eq!(group_id, group.id),
+            Message::BotDeleted { bot_id } => assert_ne!(bot_id, scout.id, "deleting a group chat keeps its bots"),
+            _ => {}
+        }
+    }
+    let Message::Welcome { bots, .. } = next(&mut connection.follow(&Request::Subscribe).await.unwrap()).await else {
+        panic!("the list starts with a welcome")
+    };
+    assert_eq!(bots.iter().map(|bot| bot.id.as_str()).collect::<Vec<_>>(), [scout.id.as_str()]);
+}
+
+#[tokio::test]
+async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_to_the_next() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    let mut greeted = HashMap::new();
+    bots_until(&mut list, &mut greeted, |bots| {
+        rests_saying(bots, &scout.id, "Hi") && rests_saying(bots, &ledger.id, "Hi")
+    })
+    .await;
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+
+    send(&connection, Some(group.chat_id.clone()), None, "Scout, crash before taking this").await;
+    let answered = group_rested_after(&mut list, None).await;
+    assert_eq!(answered.latest.as_ref().map(|latest| latest.name.as_str()), Some("Ledger"));
+    let transcript = finished_transcript(&connection, &group.chat_id).await;
+    assert_eq!(transcript.errors().len(), 1, "Scout's agent exited before it took its turn");
+    assert_eq!(
+        group_said(&transcript),
+        ["user: Scout, crash before taking this", "Ledger: Ledger here: all good on my side."]
+    );
+
+    std::fs::remove_dir_all(&scout.home).unwrap();
+    send(&connection, Some(group.chat_id.clone()), None, "Still there?").await;
+    let after = group_rested_after(&mut list, answered.turn_ended_at).await;
+    assert_eq!(after.latest.as_ref().map(|latest| latest.name.as_str()), Some("Ledger"));
+    let transcript = finished_transcript(&connection, &group.chat_id).await;
+    assert_eq!(transcript.errors().len(), 2, "Scout's agent couldn't start in a folder that is gone");
+    assert_eq!(group_said(&transcript)[2..], ["user: Still there?", "Ledger: Ledger here: all good on my side."]);
 }

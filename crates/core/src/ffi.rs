@@ -68,11 +68,11 @@ pub extern "C" fn motile_start(config_json: *const c_char, callback: EventCallba
     }
 }
 
-/// Called on a background thread with each frame of a watched server's screen: the server's id as
+/// Called on a background thread with each frame of a watched screen: its `screen_id` as
 /// NUL-terminated text, an H.264 access unit in Annex B form, its time in microseconds and whether
 /// it is a keyframe. The pointers are only valid during the call.
 pub type ScreenFrameCallback = extern "C" fn(
-    server_id: *const c_char,
+    screen_id: *const c_char,
     data: *const u8,
     length: usize,
     timestamp_us: u64,
@@ -84,11 +84,11 @@ pub type ScreenFrameCallback = extern "C" fn(
 #[unsafe(no_mangle)]
 pub extern "C" fn motile_screen_frames(callback: ScreenFrameCallback, context: *mut c_void) {
     let context = Context(context);
-    crate::screen::set_frame_sink(Arc::new(move |server_id, frame| {
+    crate::screen::set_frame_sink(Arc::new(move |screen_id, frame| {
         let context = &context;
-        let Ok(server_id) = CString::new(server_id) else { return };
+        let Ok(screen_id) = CString::new(screen_id) else { return };
         let data = &frame.data;
-        callback(server_id.as_ptr(), data.as_ptr(), data.len(), frame.timestamp_us, frame.keyframe, context.0);
+        callback(screen_id.as_ptr(), data.as_ptr(), data.len(), frame.timestamp_us, frame.keyframe, context.0);
     }));
 }
 
