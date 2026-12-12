@@ -976,8 +976,9 @@ final class TranscriptView: FlippedView, RowOwner {
             while index < rows.count, y < bottom {
                 let row = rows[index]
                 let view = self.view(for: row)
+                let reach = view.spansFaces ? facesColumn : 0
                 if !measured[index] || stale.contains(row.id) {
-                    let height = view.layout(width: width)
+                    let height = view.layout(width: width + reach)
                     stale.remove(row.id)
                     laidOut.insert(row.id)
                     measured[index] = true
@@ -989,7 +990,7 @@ final class TranscriptView: FlippedView, RowOwner {
                 let lowered = index >= firstLowered ? workingRoom : 0
                 // A chat's rows stand on whole pixels, so that a bubble's text sits where its bubble says.
                 let rowY = topPadding + y + lowered
-                view.frame = CGRect(x: x, y: chat ? ChatText.onPixels(rowY) : rowY, width: width, height: heights[index])
+                view.frame = CGRect(x: x - reach, y: chat ? ChatText.onPixels(rowY) : rowY, width: width + reach, height: heights[index])
                 onScreen.insert(row.id)
                 y += heights[index]
                 index += 1
@@ -1004,11 +1005,12 @@ final class TranscriptView: FlippedView, RowOwner {
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
         working.frame = CGRect(x: x, y: topPadding + workingY + 2, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
-        lineageTop.frame = CGRect(x: x, y: topPadding - topLineage, width: width, height: LineageView.height)
+        // The lines across reach over the faces' room, as the rows that span it do.
+        lineageTop.frame = CGRect(x: x - facesColumn, y: topPadding - topLineage, width: width + facesColumn, height: LineageView.height)
         lineageTop.isHidden = topLineage == 0 || shownStartedBy == nil
         contextTop.frame = lineageTop.frame
         contextTop.isHidden = topLineage == 0 || contextFrom == nil
-        lineageEnd.frame = CGRect(x: x, y: topPadding + (offsets.last ?? 0) + workingRoom, width: width, height: LineageView.height)
+        lineageEnd.frame = CGRect(x: x - facesColumn, y: topPadding + (offsets.last ?? 0) + workingRoom, width: width + facesColumn, height: LineageView.height)
         // The one at the end only shows while the one at the top is out of sight; its room stays,
         // so that nothing moves when it does.
         let topInSight = topLineage > 0 && lineageTop.frame.maxY > scroller.offsetY + topInset

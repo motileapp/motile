@@ -685,7 +685,10 @@ fun TranscriptView(
                     val row = entry as? RowModel
                     val opening = follower.hold?.let { model.version <= it } == true
                     val fades = animates && !opening && row?.isSentMessage != true
+                    // The lines across and what is centred reach over the faces' room, to stay in the middle.
+                    val spans = row?.spansFaces ?: (entry is StartedBy || entry is ContextFrom)
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
+                        .then(if (spans) Modifier.acrossFaces(faces) else Modifier)
                     Box(placed) {
                         when {
                             row != null -> {
