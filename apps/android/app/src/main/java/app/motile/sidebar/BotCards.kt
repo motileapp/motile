@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.bot.BotFacts
 import app.motile.core.BotInfo
-import app.motile.core.SearchResult
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
@@ -82,11 +81,3 @@ fun GroupCard(groupID: String, modifier: Modifier = Modifier) {
         }
     }
 }
-
-/** What a search result's card, beside its row, is of: its bot, its group chat or its thread. */
-val SearchResult.peeked: Peeked?
-    get() = when (this) {
-        is SearchResult.Bot -> Peeked.Bot(bot.id)
-        is SearchResult.Group -> Peeked.Group(group.id)
-        else -> threadInfo?.id?.let(Peeked::Thread)
-    }

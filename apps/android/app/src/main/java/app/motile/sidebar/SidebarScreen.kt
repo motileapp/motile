@@ -467,7 +467,7 @@ fun SidebarScreen(underThread: Boolean) {
                             }
                             WithMenu(menu) { modifier, openMenu ->
                                 SearchResultRow(
-                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(result.peeked, peek),
+                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(null, peek),
                                     jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
                                 )
                             }

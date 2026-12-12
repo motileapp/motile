@@ -606,6 +606,7 @@ private enum SidebarItem: Identifiable {
 
     /// What its card, beside the row under a pointer, is of.
     var peeked: Peeked? {
+        if case .result = self { return nil }
         if let bot { return .bot(bot.id) }
         if let group { return .group(group.id) }
         return thread.map { .thread($0.id) }
