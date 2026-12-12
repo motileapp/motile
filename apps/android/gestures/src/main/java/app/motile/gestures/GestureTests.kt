@@ -382,6 +382,14 @@ class GestureTests {
         assertTrue(gone(pointedDay))
     }
 
+    /** Closes the open sheet with the system's back, as Android's sheets have no close button; a first back may only put the keyboard away. */
+    private fun closeSheet(title: BySelector) {
+        repeat(3) {
+            device.pressBack()
+            if (gone(title, 1_500)) return
+        }
+    }
+
     @Test
     fun settingsOpenInASheetWhoseSectionsPushAndCloseTakesThemAway() {
         openSidebar()
@@ -392,7 +400,7 @@ class GestureTests {
         assertTrue(shown(By.desc("Back")) || shown(By.desc("Settings")))
         device.pressBack()
         assertTrue(shown(By.text("General")))
-        device.wait(Until.findObject(By.desc("Close")), 3_000).click()
+        closeSheet(By.text("General"))
         assertTrue(gone(By.text("General")))
         assertTrue(shown(newThread))
     }
@@ -409,13 +417,13 @@ class GestureTests {
         assertTrue(waitForKeyboard(true))
         // The sheet rises over the keyboard first; a tap while it still moves can miss the button.
         Thread.sleep(600)
-        device.findObject(By.desc("Back")).click()
+        device.wait(Until.findObject(By.desc("Back")), 3_000).click()
         if (!shown(By.text("Add a Project"), 1_500)) device.wait(Until.findObject(By.desc("Back")), 1_000)?.click()
         assertTrue(shown(By.text("Add a Project")))
         // The system's back, as iOS's swipe from the edge.
         device.pressBack()
         if (!shown(By.text("Commands"), 1_000)) device.pressBack()
-        device.wait(Until.findObject(By.desc("Close")), 3_000).click()
+        closeSheet(By.text("Commands"))
         assertTrue(gone(By.text("Commands")))
         assertTrue(shown(newThread))
     }
@@ -430,7 +438,7 @@ class GestureTests {
         device.findObject(By.desc("Commands")).click()
         assertTrue(shown(By.text("Commands")))
         assertFalse(device.hasObject(find))
-        device.wait(Until.findObject(By.desc("Close")), 3_000).click()
+        closeSheet(By.text("Commands"))
         assertTrue(gone(By.text("Commands")))
         val thread = row("Add API Rate Limiting") ?: return fail("no row")
         thread.click()

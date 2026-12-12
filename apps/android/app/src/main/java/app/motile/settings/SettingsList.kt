@@ -367,11 +367,11 @@ fun RowScope.SettingsItem(
 
 /** A name with its value after it, as SwiftUI's `LabeledContent`. */
 @Composable
-fun SettingsLabeled(title: String, value: String, truncates: TextOverflow = TextOverflow.Ellipsis) {
+fun SettingsLabeled(title: String, value: String, truncates: TextOverflow = TextOverflow.Ellipsis, color: Color? = null) {
     SettingsRow {
         RowTitle(title, maxLines = 1)
         Text(
-            value, Modifier.weight(1f), size = ROW_TEXT, color = LocalPalette.current.mutedForeground, maxLines = 1, overflow = truncates,
+            value, Modifier.weight(1f), size = ROW_TEXT, color = color ?: LocalPalette.current.mutedForeground, maxLines = 1, overflow = truncates,
             align = androidx.compose.ui.text.style.TextAlign.End,
         )
     }

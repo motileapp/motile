@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
@@ -14,28 +14,26 @@ import app.motile.core.BotInfo
 import app.motile.core.Selection
 import app.motile.core.openBotSettings
 import app.motile.platform.Symbol
-import app.motile.settings.RowText
+import app.motile.settings.LocalBarBack
 import app.motile.settings.SettingsActionLabel
+import app.motile.settings.SettingsBar
+import app.motile.settings.SettingsLabeled
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsPressRow
-import app.motile.settings.SettingsRow
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Palette
 import app.motile.theme.TextSize
-import app.motile.theme.Theme
 import app.motile.ui.BotFace
-import app.motile.ui.SheetBar
 import app.motile.ui.Text
 
-/** What an @mention's chip of a bot says of it: how it is, its model and its next routine. */
+/** What an @mention's chip of a bot says of it: how it is, its model and its next routine, each in the list's value colour but a state that asks to be seen. */
 class BotFacts(bot: BotInfo, store: AppStore, palette: Palette) {
-    class Row(val label: String, val value: String, val tone: Color)
+    class Row(val label: String, val value: String, val tone: Color? = null)
 
     val rows: List<Row> = listOfNotNull(
         Row("State", state(bot), tone(bot, palette)),
-        Row("Model", store.modelLabel(bot.chat), palette.foreground),
-        nextRoutine(bot)?.let { Row("Next", it, palette.foreground) },
+        Row("Model", store.modelLabel(bot.chat)),
+        nextRoutine(bot)?.let { Row("Next", it) },
     )
 
     private companion object {
@@ -46,11 +44,10 @@ class BotFacts(bot: BotInfo, store: AppStore, palette: Palette) {
             else -> bot.working?.let { "Running $it" } ?: "Working"
         }
 
-        fun tone(bot: BotInfo, palette: Palette): Color = when {
-            bot.isAsleep -> palette.mutedForeground
+        fun tone(bot: BotInfo, palette: Palette): Color? = when {
             bot.needsYou -> palette.warning
             bot.running -> palette.process
-            else -> palette.foreground
+            else -> null
         }
 
         /** "Check the deploys · today at 9:00": the routine that runs soonest. */
@@ -69,8 +66,8 @@ fun AppStore.openChat(bot: BotInfo) {
 }
 
 /**
- * A bot's sheet, from its chip in a message: its face and name in its colour in the bar, what it is
- * for under them, how it is, and the way to its chat and its settings, as tall as what it shows.
+ * A bot's sheet, from its chip in a message, as a model's and a server's chips open theirs: its face and name in the bar, what it is
+ * for under them, how it is, and the way to its chat and its settings, in the settings' grouped list and as tall as it.
  */
 @Composable
 fun BotChipSheet(bot: BotInfo) {
@@ -78,18 +75,18 @@ fun BotChipSheet(bot: BotInfo) {
     val palette = LocalPalette.current
     val facts = BotFacts(bot, store, palette)
     Column(Modifier.fillMaxWidth()) {
-        SheetBar(bot.name, titleColor = bot.color.color(Theme.colors), icon = { BotFace(bot, it, moving = true) })
-        if (bot.description.isNotEmpty()) {
-            Text(bot.description, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), size = TextSize.Md, color = palette.mutedForeground)
+        CompositionLocalProvider(LocalBarBack provides null) {
+            SettingsBar(bot.name, icon = { BotFace(bot, it, moving = true) })
         }
-        SettingsList(spacing = 24.dp, fits = true) {
+        if (bot.description.isNotEmpty()) {
+            Text(
+                bot.description, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp), size = TextSize.Md,
+                color = palette.mutedForeground,
+            )
+        }
+        SettingsList(fits = true) {
             group {
-                for (fact in facts.rows) row {
-                    SettingsRow {
-                        RowText(fact.label, maxLines = 1)
-                        Text(fact.value, Modifier.weight(1f), size = TextSize.Md, color = fact.tone, maxLines = 1, align = TextAlign.End)
-                    }
-                }
+                for (fact in facts.rows) row { SettingsLabeled(fact.label, fact.value, color = fact.tone) }
             }
             group {
                 row { SettingsPressRow({ store.openChat(bot) }) { SettingsActionLabel("Open Chat", Symbol.MessageSquare) } }

@@ -122,17 +122,21 @@ struct BotChipCard: View {
     }
 }
 #else
-/// A bot's sheet, from its chip in a message: its face and name in the bar, what it is for under
-/// it, how it is, and the way to its chat and its settings, as tall as what it shows.
+/// A bot's sheet, from its chip in a message, as a model's chip opens the model's: its face and
+/// name in the bar, what it is for under it, how it is, and the way to its chat and its settings,
+/// as tall as what it shows.
 struct BotChipSheet: View {
-    private static let sectionGap: CGFloat = 24
     private static let listMargin: CGFloat = 24
-    private static let rowInsets = EdgeInsets(top: 11, leading: 20, bottom: 11, trailing: 20)
-    /// What it is for stands under the bar as plain words, not in a box.
-    private static let descriptionInsets = EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+    private static let sectionGap: CGFloat = 24
     /// The sheet's bar, with its title and close button.
     private static let barHeight: CGFloat = 70
-    /// The list's sides and its rows' insets, which the description is measured inside.
+    /// A row's room above and below its line, as the system's list gives it.
+    private static let rowPadding: CGFloat = 22
+    private static let rowMinimum: CGFloat = 44
+    private static let valueGap: CGFloat = 16
+    /// What it is for stands under the bar as plain words, not in a box.
+    private static let descriptionInsets = EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
+    /// The list's sides and the description's insets, which the description is measured inside.
     private static let sides: CGFloat = 2 * 20 + 2 * 20
 
     @Environment(AppStore.self) private var store
@@ -155,42 +159,38 @@ struct BotChipSheet: View {
                 }
                 Section {
                     ForEach(facts.rows) { row in
-                        HStack(spacing: 12) {
-                            Text(row.label)
+                        HStack(spacing: Self.valueGap) {
+                            Text(row.label).layoutPriority(1)
                             Spacer(minLength: 0)
                             Text(row.value)
+                                .lineLimit(1)
                                 .foregroundStyle(row.tone)
                         }
-                        .lineLimit(1)
-                        .listRowInsets(Self.rowInsets)
                     }
                 }
                 Section {
                     Button { store.openChat(of: bot) } label: {
                         Label { Text("Open Chat") } icon: { Image(.messageSquare, size: .md) }
                     }
-                    .listRowInsets(Self.rowInsets)
                     Button {
                         store.chipBotID = nil
                         store.openBotSettings(bot)
                     } label: {
                         Label { Text("Bot Settings") } icon: { Image(.settings, size: .md) }
                     }
-                    .listRowInsets(Self.rowInsets)
                 }
                 .foregroundStyle(Color.themePrimary)
             }
             .listSectionSpacing(Self.sectionGap)
-            .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
+            .navigationTitle(bot.name)
             .navigationBarTitleDisplayMode(.inline)
-            .solidBar()
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                SheetTitle(title: bot.name, tint: bot.color.color) { BotFace(bot: bot, size: .md, moving: true) }
+                SheetTitle(title: bot.name) { BotFace(bot: bot, size: .md, moving: true) }
             }
         }
-        .presentationDetents([.height(height(rows: facts.rows.count))])
+        .presentationDetents([.height(height(rows: facts.rows.count + 2))])
         .presentationDragIndicator(.visible)
     }
 
@@ -198,13 +198,10 @@ struct BotChipSheet: View {
         (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
     }
 
-    private var row: CGFloat { bodyLine + Self.rowInsets.top + Self.rowInsets.bottom }
-
-    /// As tall as its list, known before it opens, so that it opens at its height instead of
-    /// measuring the list and resizing to it.
+    /// As tall as its list, known before it opens, as the model's sheet is.
     private func height(rows: Int) -> CGFloat {
-        let lists = CGFloat(rows) * row + Self.sectionGap + 2 * row
-        return Self.barHeight + 2 * Self.listMargin + lists + description
+        let row = max(Self.rowMinimum, bodyLine + Self.rowPadding)
+        return Self.barHeight + 2 * Self.listMargin + CGFloat(rows) * row + Self.sectionGap + description
     }
 
     private var description: CGFloat {
@@ -214,7 +211,7 @@ struct BotChipSheet: View {
             with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
             attributes: [.font: UIFont.preferredFont(forTextStyle: .body)], context: nil
         )
-        return (text.height * displayScale).rounded(.up) / displayScale + Self.sectionGap
+        return max(Self.rowMinimum, (text.height * displayScale).rounded(.up) / displayScale) + Self.sectionGap
     }
 }
 #endif
