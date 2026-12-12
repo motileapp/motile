@@ -305,7 +305,7 @@ struct SettingsPage: View {
         let on = store.backup.bucket != nil
         SettingsGroup("backup", "Backup", caption: on ? "Your servers keep their threads, images and files in it, and sync through it." : nil) {
             SettingsRow {
-                SettingsLabel("S3 Bucket", description: store.backup.description, icon: .cloudUpload, truncates: on ? .middle : nil)
+                SettingsLabel("S3 bucket", description: store.backup.description, icon: .cloudUpload, truncates: on ? .middle : nil)
             } controls: { half in
                 if on {
                     HStack(spacing: 0) {
@@ -349,7 +349,7 @@ struct SettingsPage: View {
     @ViewBuilder private var autoUpdating: some View {
         let servers = store.servers.filter { $0.state == .connected && $0.autoUpdate != nil }
         if !servers.isEmpty {
-            SettingsGroup("auto-update", "Update automatically", caption: Server.autoUpdateCaption) {
+            SettingsGroup("auto-update", "Update Automatically", caption: Server.autoUpdateCaption) {
                 allServersRow(\.autoUpdate)
                 ForEach(servers) { server in
                     SettingsRow(control: Switch.height) {
@@ -369,7 +369,7 @@ struct SettingsPage: View {
     @ViewBuilder private var continuing: some View {
         let servers = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !servers.isEmpty {
-            SettingsGroup("continue-limits", "Continue after usage limits", caption: "A thread whose agent reached its usage limit goes on once the limit resets") {
+            SettingsGroup("continue-limits", "Continue After Usage Limits", caption: "A thread whose agent reached its usage limit goes on once the limit resets") {
                 allServersRow(\.continueAfterLimits)
                 ForEach(servers) { server in
                     SettingsRow(control: Switch.height) {
@@ -383,7 +383,7 @@ struct SettingsPage: View {
                     if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
-            SettingsGroup("continue-restarts", "Continue after restarts", caption: "When your server comes back from a restart, agents that were working carry on.") {
+            SettingsGroup("continue-restarts", "Continue After Restarts", caption: "When your server comes back from a restart, agents that were working carry on.") {
                 allServersRow(\.continueAfterRestarts)
                 ForEach(servers) { server in
                     SettingsRow(control: Switch.height) {
@@ -404,7 +404,7 @@ struct SettingsPage: View {
     @ViewBuilder private var computerUse: some View {
         let servers = store.servers.filter { $0.state == .connected && $0.computerUse != nil }
         if !servers.isEmpty {
-            SettingsGroup("computer-use", "Computer use", caption: "Agents can see and use the apps on the server's screen.") {
+            SettingsGroup("computer-use", "Computer Use", caption: "Agents can see and use the apps on the server's screen.") {
                 allServersRow(\.computerUse)
                 ForEach(servers) { server in
                     let computerUse = server.computerUse
@@ -460,7 +460,7 @@ struct SettingsPage: View {
     @ViewBuilder private func allServersRow(_ setting: WritableKeyPath<AllServers, Bool>) -> some View {
         if store.allServers.available {
             SettingsRow(control: Switch.height) {
-                SettingsLabel("All Servers")
+                SettingsLabel("All servers")
             } trailing: {
                 Switch(isOn: Binding { store.allServers[keyPath: setting] } set: {
                     var settings = store.allServers
@@ -504,7 +504,7 @@ struct SettingsPage: View {
             }
             let naming = servers.filter { $0.protocolVersion >= 6 }
             if !naming.isEmpty {
-                SettingsGroup("branch-names", "Branch names", caption: "How the writer is told to name the branches it makes") {
+                SettingsGroup("branch-names", "Branch Names", caption: "How the writer is told to name the branches it makes") {
                     ForEach(naming) { server in
                         BranchInstructionsEditor(server: server, named: naming.count > 1)
                         if server.id != naming.last?.id { ThemeDivider() }
@@ -520,7 +520,7 @@ struct SettingsPage: View {
         if servers.isEmpty {
             SettingsNote("What your servers do once a thread's pull request merges is set on each of them, once one is connected.")
         } else {
-            SettingsGroup("merged", "Archive the thread after merge or close") {
+            SettingsGroup("merged", "Archive the Thread After Merge or Close") {
                 ForEach(servers) { server in
                     SettingsRow(control: Switch.height) {
                         serverName(server)
@@ -532,7 +532,7 @@ struct SettingsPage: View {
                     if server.id != servers.last?.id { ThemeDivider() }
                 }
             }
-            SettingsGroup("worktrees", "Clean up worktree after merge") {
+            SettingsGroup("worktrees", "Clean Up Worktree After Merge") {
                 ForEach(servers) { server in
                     SettingsRow {
                         serverName(server)
@@ -548,7 +548,7 @@ struct SettingsPage: View {
             }
             let pulling = servers.filter(\.pullsDefaultBranch)
             if !pulling.isEmpty {
-                SettingsGroup("pull", "Automatically pull", caption: pullDefaultBranchCaption) {
+                SettingsGroup("pull", "Automatically Pull", caption: pullDefaultBranchCaption) {
                     ForEach(pulling) { server in
                         SettingsRow(control: Switch.height) {
                             serverName(server)

@@ -1724,7 +1724,7 @@ pub struct Children {
     /// What the thread says while they work: "1 agent working", "3 agents working".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub running_text: Option<String>,
-    /// What stopping the thread asks first while they work: "Stop 1 agent?", "Stop 3 agents?".
+    /// What stopping the thread asks first while they work: "Stop 1 Agent?", "Stop 3 Agents?".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_question: Option<String>,
     /// A side chat of the thread works. Its agents aren't the thread's, and stopping it leaves them.

@@ -300,7 +300,7 @@ struct ThreadScreen: View {
             if let parts = store.composerProjectLine {
                 ProjectLine(project: store.composerProject, parts: parts, size: .xxs)
             }
-            Text(store.shownAgent?.title ?? store.selectedThread?.title ?? "New thread")
+            Text(store.shownAgent?.title ?? store.selectedThread?.title ?? "New Thread")
                 .font(.ui(.sm, weight: .semibold))
                 .foregroundStyle(Color.themeForeground)
         }

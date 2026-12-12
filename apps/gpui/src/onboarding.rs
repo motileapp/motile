@@ -227,7 +227,7 @@ impl Render for ConnectServer {
                     .text_size(TextSize::Xxl)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_center()
-                    .child(if is_first { "Connect your first server" } else { "Run this on your server" }),
+                    .child(if is_first { "Connect Your First Server" } else { "Run This on Your Server" }),
             )
             .child(
                 div()
@@ -254,7 +254,7 @@ impl Render for ConnectServer {
                             .text_size(TextSize::Xs)
                             .text_color(c.muted_stronger_foreground)
                             .child(format!("Signed in as {email}"))
-                            .child(ActionButton::new("sign-out", "Sign out").variant(Variant::Link).small().on_click(
+                            .child(ActionButton::new("sign-out", "Sign Out").variant(Variant::Link).small().on_click(
                                 move |_, _, cx| {
                                     store.update(cx, |store, cx| store.sign_out(cx));
                                 },

@@ -760,7 +760,7 @@ fn menus_offer_what_fits_where_the_click_was() {
     let card = board.pointer("down", Point::new(-200.0, 0.0), json!({ "button": "secondary" }));
     let titles: Vec<&str> =
         card["menu"]["items"].as_array().unwrap().iter().filter_map(|item| item["title"].as_str()).collect();
-    assert_eq!(titles, ["Connect to all", "Connect to", "Disconnect all", "Server settings"]);
+    assert_eq!(titles, ["Connect to All", "Connect To", "Disconnect All", "Server Settings"]);
     let to = &card["menu"]["items"][1]["children"];
     assert_eq!((to[0]["title"].as_str(), to[0]["checked"].as_bool()), (Some("workshop"), Some(true)));
     assert_eq!(to[1]["title"], "lab");
@@ -789,7 +789,7 @@ fn menus_offer_what_fits_where_the_click_was() {
     assert_eq!(link["menu"]["items"][4]["title"], "Disconnect");
 
     let background = board.pointer("down", Point::new(0.0, -250.0), json!({ "button": "secondary" }));
-    assert_eq!(background["menu"]["items"][0]["title"], "Connect all");
+    assert_eq!(background["menu"]["items"][0]["title"], "Connect All");
 }
 
 #[test]
@@ -804,7 +804,7 @@ fn a_long_press_on_touch_opens_the_menu_and_the_touch_does_nothing_more() {
             menu = frame["menu"].clone();
         }
     }
-    assert_eq!(menu["items"][0]["title"], "Connect to all");
+    assert_eq!(menu["items"][0]["title"], "Connect to All");
     let up = board.pointer("up", Point::new(0.0, 200.0), json!({ "touch": true }));
     assert_eq!(up["selection"]["cards"], json!([]));
 }
@@ -915,7 +915,7 @@ fn every_card_and_link_is_an_element_with_actions() {
     assert!(elements.iter().any(|element| element["id"] == "link:w:s"), "an element a way");
     let link = elements.iter().find(|element| element["id"] == "link:s:w").unwrap();
     assert_eq!(link["label"], "studio controls workshop");
-    assert_eq!(link["actions"][0]["title"], "Make one way");
+    assert_eq!(link["actions"][0]["title"], "Make One Way");
     let one_way = board.command(link["actions"][0]["command"].clone());
     assert_eq!(links(&one_way), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
     let removed = board.command(json!({ "name": "remove_link", "a": "w", "b": "s" }));

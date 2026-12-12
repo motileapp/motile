@@ -96,8 +96,8 @@ struct ServerStatsHeader: View {
             }
         case .offered(busy: true):
             ActionMenu("Update", help: "Agents are working on \(server.shortName). Update it once they finish, or now: they stop and continue once it is back.", variant: .secondary, size: .regular, round: Self.pill) {
-                Button("Update when agents finish") { store.update(server, when: .idle) }
-                Button("Update now and auto-resume agents") { store.update(server, when: .now) }
+                Button("Update When Agents Finish") { store.update(server, when: .idle) }
+                Button("Update Now and Auto-Resume Agents") { store.update(server, when: .now) }
             }
         case .waiting:
             ActionButton("Restart Now", help: "Stop the agents on \(server.shortName) and restart it. Their threads continue once it is back.", variant: .secondary, size: .regular, round: Self.pill) {

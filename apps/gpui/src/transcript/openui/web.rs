@@ -1,7 +1,7 @@
 //! HtmlView and YouTube. A native web view lies over the window, where the transcript can't clip
 //! it, so the row shows a still (the view's title, or the video's thumbnail) and the live page
 //! opens over the row while the user works with it, until Esc, a click outside, or the row leaving
-//! the transcript closes it. Under a program's page, "Full screen" moves that web view over the
+//! the transcript closes it. Under a program's page, "Full Screen" moves that web view over the
 //! whole window and back. Where there is no web view (Linux), the page opens in the browser.
 
 use std::collections::HashMap;
@@ -65,7 +65,7 @@ pub fn html_view(
     let page = std::rc::Rc::new(move || live::Page::Html(web::html_page(&html, &style, live::BRIDGE)));
     let live = live::page(cx.id(id, "live"), &key, window, app);
     let (background, transcript) = (cx.surface.color(c), cx.transcript.clone());
-    let pill = ActionButton::new(cx.id(id, "full-screen"), "Full screen")
+    let pill = ActionButton::new(cx.id(id, "full-screen"), "Full Screen")
         .symbol("maximize-2")
         .symbol_size(PILL.small_symbol())
         .size(PILL)
@@ -475,7 +475,7 @@ mod live {
         let area = crate::window_frame::content_bounds(window);
         let trailing = EXIT_INSET + crate::window_frame::trailing_room(window, app);
         let closes = state.clone();
-        let exit = ActionButton::new("exit-full-screen", "Exit full screen")
+        let exit = ActionButton::new("exit-full-screen", "Exit Full Screen")
             .symbol("minimize-2")
             .symbol_size(EXIT.small_symbol())
             .size(EXIT)

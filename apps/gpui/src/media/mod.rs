@@ -563,7 +563,7 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
                         div().mt(px(STACK_GAP)).child(
                             RowButton::new(
                                 SharedString::from(format!("retry-{row_id}")),
-                                "Try again",
+                                "Try Again",
                                 "Load the image again",
                             )
                             .bordered()

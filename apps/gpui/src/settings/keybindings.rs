@@ -346,7 +346,7 @@ impl KeybindingsPage {
             .items_center()
             .child(
                 ShortcutField::new(NEW_FIELD, adding.check.caps.clone(), &self.store)
-                    .placeholder("Record Keys")
+                    .placeholder("Record keys")
                     .margin(beside(0., half)),
             )
             .child(
@@ -379,7 +379,7 @@ impl KeybindingsPage {
         let mut trailing = conflict_mark(&adding.check.conflicts, cx).into_iter().collect::<Vec<_>>();
         trailing.push(buttons);
         let rows = vec![row(vec![leading], trailing).into_any_element()];
-        Some(group("new-shortcut", "New shortcut", None, true, rows, cx))
+        Some(group("new-shortcut", "New Shortcut", None, true, rows, cx))
     }
 
     /// A shortcut's row; its title lights while a search for `name` has it lit.
@@ -689,7 +689,7 @@ impl ShortcutField {
         Self {
             id: id.into(),
             caps,
-            placeholder: "Record Shortcut".into(),
+            placeholder: "Record shortcut".into(),
             margin: Edges::default(),
             store: store.clone(),
         }

@@ -377,7 +377,7 @@ fun SettingsSearchField(
 @Composable
 fun NoSearchResults(query: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("No Results for “$query”", size = TextSize.Xl, weight = FontWeight.SemiBold, align = TextAlign.Center)
+        Text("No results for “$query”", size = TextSize.Xl, weight = FontWeight.SemiBold, align = TextAlign.Center)
         Text("Check the spelling or try a new search.", size = NOTE_TEXT, color = LocalPalette.current.mutedForeground, align = TextAlign.Center)
     }
 }

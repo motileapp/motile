@@ -86,7 +86,7 @@ fun ScreenSurface(target: PanelTarget) {
     val store = LocalStore.current
     val server = store.server(target.serverID)
     val control = remember { ScreenControl() }
-    val title = if (target.botScreen != null) "${target.name}'s screen" else server?.shortName ?: "Server"
+    val title = if (target.botScreen != null) "${target.name}'s Screen" else server?.shortName ?: "Server"
     Column(Modifier.fillMaxSize()) {
         PanelBar {
             Icon(Symbol.Monitor, iconSize(text = TextSize.Xs), color = LocalPalette.current.mutedForeground)
@@ -172,7 +172,7 @@ private fun ScreenSetupMessage(server: Server, setup: ScreenSetup) {
         Text(setup.message, size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center)
         setup.command?.let { CommandBox(it, Modifier.widthIn(max = 520.dp).fillMaxWidth()) }
         when {
-            setup.turnsOn -> ActionButton("Turn on computer use", Symbol.Monitor, variant = ButtonVariant.Primary) { store.setComputerUse(true, server) }
+            setup.turnsOn -> ActionButton("Turn On Computer Use", Symbol.Monitor, variant = ButtonVariant.Primary) { store.setComputerUse(true, server) }
             setup.opens != null -> ActionButton(setup.opens.label, Symbol.Settings, variant = ButtonVariant.Primary) {
                 store.openPrivacySettings(setup.opens, server)
             }
@@ -242,7 +242,7 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(shown.message ?: "The screen can't be shown.", size = TextSize.Xs, color = palette.mutedForeground, align = TextAlign.Center)
-                if (place != ScreenPlace.PictureInPicture) ActionButton("Try again", Symbol.RotateCw) { screen.retry(serverID) }
+                if (place != ScreenPlace.PictureInPicture) ActionButton("Try Again", Symbol.RotateCw) { screen.retry(serverID) }
             }
         }
         if (controls && shown?.empty == true) ScreenEmptyNote(Modifier.align(Alignment.Center))
@@ -352,7 +352,7 @@ fun ScreenFullScreen(serverID: String) {
                 ) { control.toggleKeyboard() }
             }
             ActionButton(
-                title = if (aside) null else "Exit full screen", icon = Symbol.Shrink, help = "Exit full screen", variant = ButtonVariant.Outline,
+                title = if (aside) null else "Exit Full Screen", icon = Symbol.Shrink, help = "Exit full screen", variant = ButtonVariant.Outline,
                 size = FULL_SCREEN_BUTTON, symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, onClick = exit,
             )
         }

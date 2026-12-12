@@ -389,12 +389,12 @@ private fun WorksIn() {
         Text("Works in", Modifier.weight(1f), size = rowText)
         Menu(
             items = {
-                toggle("Current checkout", isOn = !worktree) { store.setDraftWorktree(false) }
-                toggle("New worktree", isOn = worktree) { store.setDraftWorktree(true) }
+                toggle("Current Checkout", isOn = !worktree) { store.setDraftWorktree(false) }
+                toggle("New Worktree", isOn = worktree) { store.setDraftWorktree(true) }
             },
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (worktree) "New worktree" else "Current checkout", size = rowText, color = palette.primary)
+                Text(if (worktree) "New Worktree" else "Current Checkout", size = rowText, color = palette.primary)
                 Icon(Symbol.ChevronDown, rowChevron, color = palette.primary)
             }
         }

@@ -22,7 +22,7 @@ struct ExpandedPageOverlay: View {
             }
             .overlay(alignment: .topTrailing) {
                 ActionButton(
-                    "Exit full screen", icon: .minimize2, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
+                    "Exit Full Screen", icon: .minimize2, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
                     symbolSize: ProgramWeb.exitSymbol, round: true
                 ) { store.closeExpandedPage() }
                 .padding(.trailing, (bar - ProgramWeb.exitSize.height) / 2)

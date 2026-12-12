@@ -529,7 +529,7 @@ enum DemoDriver {
             let map = views(MapView.self).last
             switch words[0] {
             case "pin": map?.press(pin: words[1])
-            case "filter": map?.onFilter(words[1] == "All places" ? nil : words[1])
+            case "filter": map?.onFilter(words[1] == "All Places" ? nil : words[1])
             default: views(ControlView.self).last { $0.title == words[1] || $0.help == words[1] }?.press()
             }
         case "branches":

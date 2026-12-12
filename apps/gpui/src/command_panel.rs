@@ -303,7 +303,7 @@ impl CommandPanel {
         let sections = match self.page() {
             _ if self.naming_bot => {
                 narrows = false;
-                vec![section("New bot", self.new_bot_items(cx))]
+                vec![section("New Bot", self.new_bot_items(cx))]
             }
             PanelPage::Projects | PanelPage::DraftProject => {
                 let mut items = self.project_items(cx);
@@ -318,9 +318,9 @@ impl CommandPanel {
             }
             PanelPage::Commands => {
                 let mut sections = vec![
-                    section("This bot", self.bot_commands(cx)),
-                    section("This group", self.group_commands(cx)),
-                    section("This thread", self.thread_commands(cx)),
+                    section("This Bot", self.bot_commands(cx)),
+                    section("This Group", self.group_commands(cx)),
+                    section("This Thread", self.thread_commands(cx)),
                     section("Commands", self.commands(cx)),
                 ];
                 // Searching from here looks through everything.
@@ -328,7 +328,7 @@ impl CommandPanel {
                     sections.push(section("Bots", self.bot_items(cx)));
                     sections.push(section("Group Chats", self.group_items(cx)));
                     sections.push(section("Threads", self.thread_items(cx)));
-                    sections.push(section("Start a thread in", self.project_items(cx)));
+                    sections.push(section("Start a Thread In", self.project_items(cx)));
                     sections.push(section("Without a Project", self.no_project_items(cx)));
                 }
                 sections
@@ -336,9 +336,9 @@ impl CommandPanel {
             PanelPage::Servers => vec![section("Servers", self.server_items(cx))],
             PanelPage::Sources(id) => {
                 let title = if self.store.read(cx).live_servers().count() > 1 {
-                    format!("Add a project on {}", self.server_name(&id, cx))
+                    format!("Add a Project on {}", self.server_name(&id, cx))
                 } else {
-                    "Add a project".into()
+                    "Add a Project".into()
                 };
                 vec![section(&title, self.source_items(&id, cx))]
             }
@@ -346,7 +346,7 @@ impl CommandPanel {
                 narrows = false;
                 match self.taken_items(&id, cx) {
                     Some((title, items)) => vec![section(&title, items)],
-                    None => vec![section("New project", vec![self.new_project(&id, cx)])],
+                    None => vec![section("New Project", vec![self.new_project(&id, cx)])],
                 }
             }
             PanelPage::Github(id) => {
@@ -466,7 +466,7 @@ impl CommandPanel {
         let pick = self.pick_project();
         let mut item = Item::new(
             format!("project-{}", project.key),
-            "New thread",
+            "New Thread",
             servers.clone(),
             ItemIcon::Project(Box::new(Some(project))),
             move |this, _, cx| pick(this, id.clone(), cx),
@@ -481,7 +481,7 @@ impl CommandPanel {
     fn add_project(&self) -> Item {
         Item::new(
             "add-project",
-            "Add a project",
+            "Add a Project",
             "A new one, one of your GitHub's or a folder",
             ItemIcon::Symbol("folder-plus"),
             |this, window, cx| {
@@ -538,7 +538,7 @@ impl CommandPanel {
         let folder_id = id.to_string();
         let folder = Item::new(
             "source-folder",
-            "Local folder",
+            "Local Folder",
             format!("Browse the folders on {name}"),
             ItemIcon::Symbol("folder"),
             move |this, window, cx| this.open(PanelPage::Folder(folder_id.clone()), window, cx),
@@ -550,7 +550,7 @@ impl CommandPanel {
         let new_id = id.to_string();
         let new = Item::new(
             "source-new",
-            "New project",
+            "New Project",
             "Start a new Git repository from a name",
             ItemIcon::Symbol("square-plus"),
             move |this, window, cx| this.open(PanelPage::NewProject(new_id.clone()), window, cx),
@@ -580,7 +580,7 @@ impl CommandPanel {
 
     fn new_project(&self, id: &str, cx: &App) -> Item {
         let name = self.query_text(cx).trim().to_string();
-        let title = if name.is_empty() { "Name the project".to_string() } else { format!("Create {name}") };
+        let title = if name.is_empty() { "Name the Project".to_string() } else { format!("Create {name}") };
         let detail = self.new_repository_detail(id, cx);
         let server = id.to_string();
         let typed = name.clone();
@@ -694,7 +694,7 @@ impl CommandPanel {
         let server = id.to_string();
         let check = Item::new(
             "check-github",
-            "Check again",
+            "Check Again",
             "Once that is done",
             ItemIcon::Symbol("rotate-cw"),
             move |this, _, cx| {
@@ -750,7 +750,7 @@ impl CommandPanel {
             let (server, path) = (id.to_string(), listing.path.clone());
             items.push(Item::new(
                 "add-here",
-                "Add this folder",
+                "Add This Folder",
                 listing.typed.clone(),
                 ItemIcon::Symbol("folder-plus"),
                 move |this, _, cx| {
@@ -808,7 +808,7 @@ impl CommandPanel {
         if self.query_text(cx).is_empty() {
             items.push(Item::new(
                 "folder-icon",
-                "Use the icon in its folder",
+                "Use the Icon in Its Folder",
                 project.path.clone(),
                 ItemIcon::Symbol("undo-2"),
                 set_icon(None),
@@ -889,7 +889,7 @@ impl CommandPanel {
         if store.right_panel.shown_agent.is_none() {
             let find = Item::new(
                 "find",
-                "Search in thread",
+                "Search in Thread",
                 thread.title.clone(),
                 ItemIcon::Symbol("search"),
                 |this, _, cx| this.store.update(cx, |store, cx| store.open_find(None, None, cx)),
@@ -899,7 +899,7 @@ impl CommandPanel {
         if store.starts_side_chats() {
             items.push(Item::new(
                 "new-side-chat",
-                "New side chat",
+                "New Side Chat",
                 thread.title.clone(),
                 ItemIcon::Symbol("messages-square"),
                 |this, _, cx| {
@@ -913,7 +913,7 @@ impl CommandPanel {
         if thread.busy() {
             let stop = Item::new(
                 "stop",
-                "Stop the agent",
+                "Stop the Agent",
                 thread.title.clone(),
                 ItemIcon::Symbol("circle-stop"),
                 |this, _, cx| this.store.update(cx, |store, cx| store.stop_thread(cx)),
@@ -925,7 +925,7 @@ impl CommandPanel {
         if thread.interruption.is_some() {
             items.push(Item::new(
                 "continue",
-                "Continue the agent",
+                "Continue the Agent",
                 thread.title.clone(),
                 ItemIcon::Symbol("play"),
                 |this, _, cx| this.store.update(cx, |store, _| store.continue_thread()),
@@ -981,18 +981,18 @@ impl CommandPanel {
         let thread_id = thread.id.clone();
         if !project.no_project {
             let act = Box::new(move |store: &mut Store| store.continue_without_project(&thread_id));
-            return vec![action("no-project".into(), "Continue without project".into(), "folder", act)];
+            return vec![action("no-project".into(), "Continue Without Project".into(), "folder", act)];
         }
         let mut items = Vec::new();
         if store.turns_into_project(thread) {
             let id = thread_id.clone();
             let act = Box::new(move |store: &mut Store| store.turn_into_project(&id));
-            items.push(action("turn-into-project".into(), "Turn into project".into(), "folder-plus", act));
+            items.push(action("turn-into-project".into(), "Turn into Project".into(), "folder-plus", act));
         }
         for target in store.project_targets(thread) {
             let (id, project_id) = (thread_id.clone(), target.id.clone());
             let act = Box::new(move |store: &mut Store| store.move_to_project(&id, &project_id));
-            let title = format!("Move to project {}", target.name);
+            let title = format!("Move to Project {}", target.name);
             items.push(action(format!("move-project-{}", target.id), title, "folder", act));
         }
         items
@@ -1014,7 +1014,7 @@ impl CommandPanel {
             .iter()
             .map(|server| {
                 let on = if several { format!(" on {}", server.short_name) } else { String::new() };
-                let title = if name.is_empty() { "Name the bot".to_string() } else { format!("Create {name}{on}") };
+                let title = if name.is_empty() { "Name the Bot".to_string() } else { format!("Create {name}{on}") };
                 let form = NewBotForm::new(
                     name.clone(),
                     BotShape::ALL[random_below(BotShape::ALL.len())],
@@ -1037,7 +1037,7 @@ impl CommandPanel {
             .collect();
         items.push(Item::new(
             "choose-face",
-            "Choose a face…",
+            "Choose a Face",
             "Its colour and shape, then its name",
             ItemIcon::Symbol("palette"),
             move |this, _, cx| {
@@ -1105,7 +1105,7 @@ impl CommandPanel {
     fn chat_commands(store: &Store, title: &str, stop_title: &str) -> Vec<Item> {
         let Some(chat) = store.changeable_thread() else { return Vec::new() };
         let find =
-            Item::new("find", "Search in chat", chat.title.clone(), ItemIcon::Symbol("search"), |this, _, cx| {
+            Item::new("find", "Search in Chat", chat.title.clone(), ItemIcon::Symbol("search"), |this, _, cx| {
                 this.store.update(cx, |store, cx| store.open_find(None, None, cx))
             });
         let mut items = vec![find.keys(store.shortcuts.label("find.open"))];
@@ -1148,7 +1148,7 @@ impl CommandPanel {
         }
         let Some(bot) = store.selected_bot().filter(|bot| !bot.deleting) else { return Vec::new() };
         let (id, name) = (bot.bot.id.clone(), bot.bot.name.clone());
-        let mut items = Self::chat_commands(store, &name, "Stop the agent");
+        let mut items = Self::chat_commands(store, &name, "Stop the Agent");
         let (muted, mute_id) = (bot.bot.muted, id.clone());
         items.push(Item::new(
             "mute",
@@ -1177,7 +1177,7 @@ impl CommandPanel {
         }
         if let Some(open) = store.pages.open.as_ref().filter(|open| open.bot_id == id) {
             let title = open.page.as_ref().map(|page| page.page.title.clone()).unwrap_or_default();
-            items.push(Item::new("close-page", "Close the page", title, ItemIcon::Symbol("x"), |this, _, cx| {
+            items.push(Item::new("close-page", "Close the Page", title, ItemIcon::Symbol("x"), |this, _, cx| {
                 this.store.update(cx, |store, _| store.close_page())
             }));
         }
@@ -1200,7 +1200,7 @@ impl CommandPanel {
         }
         let Some(group) = store.selected_group() else { return Vec::new() };
         let (id, title) = (group.group.id.clone(), group.group.title.clone());
-        let mut items = Self::chat_commands(store, &title, "Stop the agents");
+        let mut items = Self::chat_commands(store, &title, "Stop the Agents");
         let (muted, mute_id) = (group.group.muted, id.clone());
         items.push(Item::new(
             "mute",
@@ -1249,10 +1249,10 @@ impl CommandPanel {
                     return vec![update(id, format!("Update {name}"), detail, server, RestartWhen::Idle)];
                 }
                 vec![
-                    update(id, format!("Update {name} when agents finish"), detail, server, RestartWhen::Idle),
+                    update(id, format!("Update {name} When Agents Finish"), detail, server, RestartWhen::Idle),
                     update(
                         format!("update-now-{}", server.id),
-                        format!("Update {name} now"),
+                        format!("Update {name} Now"),
                         "Its agents stop and continue once it is back".into(),
                         server,
                         RestartWhen::Now,
@@ -1269,7 +1269,7 @@ impl CommandPanel {
         items.push(
             Item::new(
                 "new-thread",
-                "New thread",
+                "New Thread",
                 "Choose a project to start in",
                 ItemIcon::Symbol("square-pen"),
                 |this, window, cx| this.open(PanelPage::Projects, window, cx),
@@ -1280,7 +1280,7 @@ impl CommandPanel {
         items.push(
             Item::new(
                 "new-bot",
-                "New bot",
+                "New Bot",
                 "A persistent assistant with routines and memory",
                 ItemIcon::Symbol("bot-face"),
                 |this, window, cx| this.name_bot(window, cx),
@@ -1291,7 +1291,7 @@ impl CommandPanel {
         if !store.bot_servers().is_empty() {
             items.push(Item::new(
                 "new-group",
-                "New group chat",
+                "New Group Chat",
                 "Two or more bots of a server, in one chat",
                 ItemIcon::Symbol("bot-group"),
                 |this, _, cx| this.store.update(cx, |store, _| store.open_new_group(Vec::new())),
@@ -1300,7 +1300,7 @@ impl CommandPanel {
         items.push(
             Item::new(
                 "go-to-thread",
-                "Go to…",
+                "Go To",
                 go_to_detail(store),
                 ItemIcon::Symbol("message-square-text"),
                 |this, window, cx| this.open(PanelPage::Threads, window, cx),
@@ -1311,14 +1311,14 @@ impl CommandPanel {
         items.push(self.add_project());
         items.push(Item::new(
             "add-server",
-            "Add a server",
+            "Add a Server",
             "A machine that runs your agents",
             ItemIcon::Symbol("server"),
             |this, _, cx| this.store.update(cx, |store, _| store.shows_add_server = true),
         ));
         items.push(Item::new(
             "check-updates",
-            "Check for updates",
+            "Check for Updates",
             format!("Motile {}", store.updater.current),
             ItemIcon::Symbol("refresh-cw"),
             |this, _, cx| this.store.update(cx, |store, cx| store.updater.check(true, cx)),

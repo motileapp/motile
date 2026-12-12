@@ -624,8 +624,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    if (markable) GlassButton(Symbol.PencilLine, "Mark Up", onClick = { startMarkup() }, symbolSize = IconSize.Xl, bare = true)
-                    GlassButton(if (copied) Symbol.Check else Symbol.Copy, if (viewed.video) "Copy Video" else "Copy Image", onClick = {
+                    if (markable) GlassButton(Symbol.PencilLine, "Mark up", onClick = { startMarkup() }, symbolSize = IconSize.Xl, bare = true)
+                    GlassButton(if (copied) Symbol.Check else Symbol.Copy, if (viewed.video) "Copy video" else "Copy image", onClick = {
                         MediaFiles.copy(shown, viewed.name)
                         copied = true
                     }, symbolSize = IconSize.Xl, bare = true)
@@ -660,7 +660,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
         flight?.let { FlightPicture(it, area) }
         Asking(if (discarding) Unit else null, { discarding = false }) {
             Confirmation(
-                "Discard your marks?", "The image stays as it was.",
+                "Discard Your Marks?", "The image stays as it was.",
                 listOf(Answer("Discard", ButtonVariant.Danger) { endMarkup() }),
             )
         }

@@ -184,7 +184,7 @@ fun BotPageScreen(page: OpenPage) {
 
 /** The menu of a chat's title: searching in it, then what its row offers. */
 fun MenuBuilder.chatTitleMenu(store: AppStore, bot: BotInfo?, group: GroupInfo?) {
-    item("Search in chat") { store.openFind() }
+    item("Search in Chat") { store.openFind() }
     divider()
     if (bot != null) botMenu(store, bot)
     if (group != null) groupMenu(store, group)

@@ -405,7 +405,7 @@ fun ComposerSendButtons() {
                         if (running) sendsOtherWay(store, scope)
                         val thread = store.selectedThread
                         if (scope == ComposerScope.Main && thread != null && store.canHaveSideChats(thread)) {
-                            item("Send as side chat", Symbol.MessagesSquare) { store.sendAsSideChat() }
+                            item("Send as Side Chat", Symbol.MessagesSquare) { store.sendAsSideChat() }
                         }
                     },
                 ) { if (dictating == null) store.send(scope) else store.dictation.stop(send = true) }

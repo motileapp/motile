@@ -15,7 +15,7 @@ struct ShortcutField: View {
     @State private var monitors: [Any] = []
 
     init(
-        _ caps: [String], placeholder: String = "Record Shortcut", size: ControlSize = .large, margin: EdgeInsets = EdgeInsets(),
+        _ caps: [String], placeholder: String = "Record shortcut", size: ControlSize = .large, margin: EdgeInsets = EdgeInsets(),
         record: @escaping (String) -> Void
     ) {
         self.caps = caps

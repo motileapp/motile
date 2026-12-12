@@ -520,7 +520,7 @@ function Changes({
           onClick={onOpenDiff}
           className="h-8 rounded-md px-2 text-(length:--type-xs) font-medium text-foreground hover:bg-background-secondary-accent"
         >
-          Open diff
+          Open Diff
         </button>
       </div>
       {files.map((file) => (

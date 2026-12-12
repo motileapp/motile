@@ -19,7 +19,7 @@ struct ExpandedPageCover: View {
             }
             .frame(maxHeight: content ?? .infinity)
             ActionButton(
-                "Exit full screen", icon: .minimize2, variant: .outline, size: ProgramWeb.exitSize, symbolSize: ProgramWeb.exitSymbol, round: true
+                "Exit Full Screen", icon: .minimize2, variant: .outline, size: ProgramWeb.exitSize, symbolSize: ProgramWeb.exitSymbol, round: true
             ) { store.closeExpandedPage() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)

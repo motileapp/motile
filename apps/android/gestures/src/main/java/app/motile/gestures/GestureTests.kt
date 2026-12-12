@@ -291,9 +291,9 @@ class GestureTests {
         val rename = By.text("Rename")
         assertTrue(shown(rename))
         device.findObject(rename).click()
-        assertTrue(shown(By.text("Rename thread")))
+        assertTrue(shown(By.text("Rename Thread")))
         device.findObject(By.text("Cancel")).click()
-        assertTrue(gone(By.text("Rename thread")))
+        assertTrue(gone(By.text("Rename Thread")))
     }
 
     /** Whether the sidebar lists the one thread's row over the other's, once both are drawn. */
@@ -332,8 +332,8 @@ class GestureTests {
         device.findObject(By.desc("Account")).click()
         device.wait(Until.findObject(By.text("Usage")), 3_000).click()
         device.wait(Until.findObject(By.text("Activity")), 3_000).click()
-        val heading = device.wait(Until.findObject(By.text("Over time")), 10_000) ?: return fail("no chart")
-        val below = device.wait(Until.findObject(By.text("When you work")), 10_000) ?: return fail("no heatmap")
+        val heading = device.wait(Until.findObject(By.text("Over Time")), 10_000) ?: return fail("no chart")
+        val below = device.wait(Until.findObject(By.text("When You Work")), 10_000) ?: return fail("no heatmap")
         device.wait(Until.findObject(By.text(Pattern.compile("^[0-9].* \\([0-9]+%\\)$"))), 10_000) ?: return fail("no activity")
         val pointedDay = By.text(Pattern.compile("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$"))
         assertFalse(shown(pointedDay, 1_000))
@@ -350,7 +350,7 @@ class GestureTests {
         settled(below)
         readAfresh()
         val cellSaid = By.text(Pattern.compile("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,.*· .* turns?$"))
-        val above = device.wait(Until.findObject(By.text("Messages sent")), 3_000) ?: return fail("no hour measures")
+        val above = device.wait(Until.findObject(By.text("Messages Sent")), 3_000) ?: return fail("no hour measures")
         val said = device.wait(Until.findObject(cellSaid), 3_000) ?: return fail("no cell said")
         val latest = said.text
         val cellsY = (above.visibleBounds.bottom + said.visibleBounds.top) / 2
@@ -368,8 +368,8 @@ class GestureTests {
         device.findObject(By.desc("Account")).click()
         device.wait(Until.findObject(By.text("Usage")), 3_000).click()
         device.wait(Until.findObject(By.text("Activity")), 3_000).click()
-        val heading = device.wait(Until.findObject(By.text("Over time")), 10_000) ?: return fail("no chart")
-        val below = device.wait(Until.findObject(By.text("When you work")), 10_000) ?: return fail("no heatmap")
+        val heading = device.wait(Until.findObject(By.text("Over Time")), 10_000) ?: return fail("no chart")
+        val below = device.wait(Until.findObject(By.text("When You Work")), 10_000) ?: return fail("no heatmap")
         device.wait(Until.findObject(By.text(Pattern.compile("^[0-9].* \\([0-9]+%\\)$"))), 10_000) ?: return fail("no activity")
         val pointedDay = By.text(Pattern.compile("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$"))
         assertFalse(shown(pointedDay, 1_000))
@@ -410,9 +410,9 @@ class GestureTests {
         openSidebar()
         device.findObject(By.desc("Commands")).click()
         assertTrue(shown(By.text("Commands")))
-        device.wait(Until.findObject(By.textStartsWith("Add a project")), 3_000).click()
+        device.wait(Until.findObject(By.textStartsWith("Add a Project")), 3_000).click()
         assertTrue(shown(By.text("Add a Project")))
-        device.wait(Until.findObject(By.textStartsWith("New project")), 3_000).click()
+        device.wait(Until.findObject(By.textStartsWith("New Project")), 3_000).click()
         assertTrue(shown(By.text("New Project")))
         assertTrue(waitForKeyboard(true))
         // The sheet rises over the keyboard first; a tap while it still moves can miss the button.
@@ -431,7 +431,7 @@ class GestureTests {
     /** Commands find only in a thread open on the main screen, which it names, and put the sidebar away to show it. */
     @Test
     fun commandsFindInTheOpenThreadOnly() {
-        val find = By.text("Search in thread")
+        val find = By.text("Search in Thread")
         openSidebar()
         device.findObject(newThread).click()
         openSidebar()
@@ -464,7 +464,7 @@ class GestureTests {
         assertTrue(shown(menu))
         device.findObject(menu).click()
         assertTrue(shown(By.text("Rename")))
-        device.findObject(By.text("Search in thread")).click()
+        device.findObject(By.text("Search in Thread")).click()
         assertTrue(shown(By.descStartsWith("Next match")))
     }
 

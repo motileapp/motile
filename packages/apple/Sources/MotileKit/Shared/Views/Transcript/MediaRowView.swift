@@ -475,7 +475,7 @@ final class MediaBox: FlippedView {
         message.centered = true
         addSubview(message)
         retryButton = RowButton(
-            title: "Try again",
+            title: "Try Again",
             tooltip: "Load the image again",
             radius: RowButton.metrics.radius,
             bordered: true,

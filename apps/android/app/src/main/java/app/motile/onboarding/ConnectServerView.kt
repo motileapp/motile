@@ -103,7 +103,7 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
                 if (isFirst) {
                     Row(Modifier.padding(bottom = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text("Signed in as ${store.account.email}", size = TextSize.Xs, color = palette.mutedStrongerForeground)
-                        ActionButton("Sign out", variant = ButtonVariant.Link, size = ControlSize.Small) { store.signOut() }
+                        ActionButton("Sign Out", variant = ButtonVariant.Link, size = ControlSize.Small) { store.signOut() }
                     }
                 }
             }

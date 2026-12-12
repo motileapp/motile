@@ -463,11 +463,11 @@ impl Render for AccountSheet {
             let caption = self.sign_in_caption(&account, cx);
             let steps = self.sign_in_steps(&account, can_save, cx);
             let error = self.sign_in.read(cx).error.clone();
-            failing_field("Sign In", Some(caption), error, steps, cx)
+            failing_field("Sign in", Some(caption), error, steps, cx)
         } else {
             let caption =
                 format!("Run it in a terminal on {server}. Who is signed in shows in the list once the agent says.");
-            field("Sign In", Some(caption), CommandBox::new("sign-in", Some(account.sign_in_command())), cx)
+            field("Sign in", Some(caption), CommandBox::new("sign-in", Some(account.sign_in_command())), cx)
         };
         let footer = if self.saved_as_is(cx) {
             let done = ActionButton::new("account-done", "Done")

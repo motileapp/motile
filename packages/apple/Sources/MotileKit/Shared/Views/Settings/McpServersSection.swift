@@ -433,7 +433,7 @@ struct McpServerAddSheet: View {
                 .foregroundStyle(Color.themeMutedForeground)
             if !mcpServer.groups.isEmpty {
                 VStack(alignment: .leading, spacing: 8) {
-                    SheetLabel("Tool permissions")
+                    SheetLabel("Tool Permissions")
                     ForEach(mcpServer.groups) { group in
                         McpToolGroupRow(mcpServer: mcpServer, group: group)
                     }

@@ -20,19 +20,22 @@ struct BotFacePicker: View {
         VStack(spacing: 12) {
             row(BotColor.allCases, columns: 5) { option, margin in
                 ActionButton(
-                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: .ghost, size: .large,
+                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: Self.variant(option == color), size: .large,
                     selected: option == color, margin: margin
                 ) { color = option }
             }
             row(BotShape.allCases, columns: 5) { option, margin in
                 ActionButton(
                     "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
-                    help: option.title, variant: .ghost, size: .large, selected: option == shape, margin: margin
+                    help: option.title, variant: Self.variant(option == shape), size: .large, selected: option == shape, margin: margin
                 ) { shape = option }
             }
         }
         .task { store.loadBotFaces() }
     }
+
+    /// The chosen one fills a step above the light the others have under the pointer.
+    private static func variant(_ chosen: Bool) -> ButtonVariant { chosen ? .secondary : .ghost }
 
     private func swatch(_ fill: Color) -> some View {
         Circle()
@@ -181,7 +184,7 @@ struct NewBotSheet: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create Bot", pending: new.creating) { store.createBot() }
+                    SheetConfirmButton(help: "Create bot", pending: new.creating) { store.createBot() }
                         .disabled(new.trimmedName.isEmpty || servers.isEmpty)
                 }
             }

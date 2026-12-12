@@ -145,15 +145,15 @@ struct ThreadSettingsSheet: View {
             if project.worktree != nil {
                 LabeledContent("Works in", value: "Worktree")
             } else if store.selectedThread != nil, project.branch != nil {
-                LabeledContent("Works in", value: "Local checkout")
+                LabeledContent("Works in", value: "Local Checkout")
             } else if store.selectedThread == nil, store.canUseWorktrees(of: project) {
                 Picker("Works in", selection: Binding(get: { store.draftUsesWorktree }, set: { store.setDraftWorktree($0) })) {
-                    Text("Current checkout").tag(false)
-                    Text("New worktree").tag(true)
+                    Text("Current Checkout").tag(false)
+                    Text("New Worktree").tag(true)
                 }
                 .tint(Color.themePrimary)
             } else if store.selectedThread == nil, project.branch != nil, project.git?.hasCommit == false {
-                LabeledContent("Works in", value: "Current checkout")
+                LabeledContent("Works in", value: "Current Checkout")
             }
             let startsInWorktree = store.draftUsesWorktree
             if let branch = startsInWorktree ? store.draftBase : project.branch {

@@ -54,7 +54,7 @@ impl SideChatView {
         let c = colors(cx);
         let store = self.store.read(cx);
         let thread = store.threads.get(&self.thread_id);
-        let title = thread.map_or_else(|| "New side chat".to_string(), |thread| thread.title.clone());
+        let title = thread.map_or_else(|| "New Side Chat".to_string(), |thread| thread.title.clone());
         let started = thread.is_some();
         let act = |run: fn(&mut Store, &str, &mut Context<Store>)| {
             let (store, thread_id) = (self.store.clone(), self.thread_id.clone());
@@ -68,7 +68,7 @@ impl SideChatView {
         let buttons = div().flex().items_center().gap(px(super::view::BAR_GAP)).when(started, |buttons| {
             buttons
                 .child(
-                    ActionButton::new("add-to-chat", "Add to chat")
+                    ActionButton::new("add-to-chat", "Add to Chat")
                         .symbol("square-plus")
                         .ghost()
                         .help("Point the thread's next message at this side chat")
@@ -137,7 +137,7 @@ impl SideChatView {
             .text_size(TextSize::Xs)
             .font_weight(FontWeight::MEDIUM)
             .text_color(c.muted_foreground)
-            .child("Previous side chats");
+            .child("Previous Side Chats");
         div()
             .id("previous-side-chats")
             .size_full()

@@ -79,9 +79,9 @@ struct MarkupBar: View {
             InputField("Note for the agent", text: $session.note, variant: .bare, size: Self.size, focus: $noteFocused)
                 .frame(width: Self.mac ? 340 : nil, height: Self.size.height)
                 .onReturn { session.deselect() }
-            ActionButton(icon: .trash2, help: "Remove Pin", size: Self.size, round: true) { session.removeSelected() }
+            ActionButton(icon: .trash2, help: "Remove pin", size: Self.size, round: true) { session.removeSelected() }
             ActionButton(
-                icon: .check, help: Self.mac ? "Keep Note (Return)" : "Keep Note", variant: .primary, size: Self.size, round: true, glass: true
+                icon: .check, help: Self.mac ? "Keep note (Return)" : "Keep note", variant: .primary, size: Self.size, round: true, glass: true
             ) {
                 session.deselect()
             }

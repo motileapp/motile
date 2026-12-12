@@ -159,12 +159,12 @@ private fun ScopeMenu(target: PanelTarget, scope: DiffScope) {
     val store = LocalStore.current
     val panel = store.rightPanel
     ActionMenu(title(scope, panel)) {
-        toggle("Uncommitted changes", scope == DiffScope.Uncommitted) { panel.choose(DiffScope.Uncommitted) }
-        toggle("Branch changes", scope == DiffScope.Branch) { panel.choose(DiffScope.Branch) }
+        toggle("Uncommitted Changes", scope == DiffScope.Uncommitted) { panel.choose(DiffScope.Uncommitted) }
+        toggle("Branch Changes", scope == DiffScope.Branch) { panel.choose(DiffScope.Branch) }
         // The pull request the menu offers: the thread's, or the one the panel shows.
         val number = (scope as? DiffScope.PullRequest)?.number ?: target.pullRequest ?: panel.pullRequests.page.value?.number
         if (number != null && store.pullRequestsUnavailable == null) {
-            toggle("Pull request #$number", scope == DiffScope.PullRequest(number)) { panel.choose(DiffScope.PullRequest(number)) }
+            toggle("Pull Request #$number", scope == DiffScope.PullRequest(number)) { panel.choose(DiffScope.PullRequest(number)) }
             val page = panel.pullRequests.page.value
             if (page != null && page.number == number) {
                 val commits = page.activity.flatMap { it.commits }.filter { it.sha.isNotEmpty() }

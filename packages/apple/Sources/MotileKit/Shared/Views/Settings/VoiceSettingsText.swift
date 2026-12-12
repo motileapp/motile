@@ -23,10 +23,10 @@ enum VoiceText {
     static let testModel = "Shows what is written out, without the dictionary or the cleanup."
     static let streaming = "Shows what you say as you say it. Off, it is written out once you stop."
     static let useExisting = "A ggml or gguf model already on that machine."
-    static let idleUnloads: [(seconds: Int, label: String)] = [(60, "1 minute"), (180, "3 minutes"), (600, "10 minutes"), (1800, "30 minutes"), (0, "Never")]
+    static let idleUnloads: [(seconds: Int, label: String)] = [(60, "1 Minute"), (180, "3 Minutes"), (600, "10 Minutes"), (1800, "30 Minutes"), (0, "Never")]
 
     static func idleUnload(_ seconds: Int) -> String {
-        idleUnloads.first { $0.seconds == seconds }?.label ?? "\(seconds / 60) minutes"
+        idleUnloads.first { $0.seconds == seconds }?.label ?? "\(seconds / 60) Minutes"
     }
 
     static func languageDescription(_ dictation: DictationModel) -> String {

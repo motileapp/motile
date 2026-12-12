@@ -108,8 +108,8 @@ data class McpToolGroup(val kind: String, val title: String, val permission: Too
 
 /** What agents may do with a tool, as its menu names it. */
 enum class ToolPermission(val raw: String, val title: String, val symbol: Symbol) {
-    Allow("allow", "Always allow", Symbol.CircleCheck),
-    Ask("ask", "Needs approval", Symbol.Hand),
+    Allow("allow", "Always Allow", Symbol.CircleCheck),
+    Ask("ask", "Needs Approval", Symbol.Hand),
     Block("block", "Blocked", Symbol.Ban);
 
     companion object {

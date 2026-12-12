@@ -1509,7 +1509,7 @@ final class AppStore {
         let project = composerProject
         let folder = selectedThread.map { URL(fileURLWithPath: $0.cwd).lastPathComponent }
         guard let name = project?.name ?? folder else { return nil }
-        if draftUsesWorktree, let start = draftStart { return [name, start, "New worktree"] }
+        if draftUsesWorktree, let start = draftStart { return [name, start, "New Worktree"] }
         guard let branch = project?.branch else { return [name] }
         return [name, branch]
     }

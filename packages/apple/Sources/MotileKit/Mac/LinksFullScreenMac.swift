@@ -19,7 +19,7 @@ struct LinksFullScreenOverlay: View {
                 .onAppear { LinksCanvasModel.shown = store.linksCanvas }
                 .overlay(alignment: .topTrailing) {
                     ActionButton(
-                        "Exit full screen", icon: .shrink, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
+                        "Exit Full Screen", icon: .shrink, help: "Exit full screen (Esc)", variant: .outline, size: ProgramWeb.exitSize,
                         symbolSize: ProgramWeb.exitSymbol, round: true
                     ) { store.linksFullScreen = false }
                     .padding(.trailing, (bar - ProgramWeb.exitSize.height) / 2)

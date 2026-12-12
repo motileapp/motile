@@ -139,7 +139,7 @@ fun ExpandedPageCover(page: ExpandedPage) {
             modifier = Modifier.fillMaxWidth().weight(1f, fill = content == null).then(height).systemGestureExclusion(),
         )
         ActionButton(
-            "Exit full screen", Symbol.Minimize2, variant = ButtonVariant.Outline, size = EXIT_SIZE, symbolSize = EXIT_SIZE.smallSymbol, round = true,
+            "Exit Full Screen", Symbol.Minimize2, variant = ButtonVariant.Outline, size = EXIT_SIZE, symbolSize = EXIT_SIZE.smallSymbol, round = true,
         ) { store.closeExpandedPage() }
     }
 }

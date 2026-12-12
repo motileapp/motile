@@ -183,7 +183,7 @@ private struct RicracIssues: View {
             ActionButton(
                 icon: .rotateCw, help: "Read the issues again", pending: ricrac.working.contains("issues"), margin: .beside(trailing: panelBarGap)
             ) { asked += 1 }
-            ActionButton(icon: .plus, help: "New Issue") { filing = true }
+            ActionButton(icon: .plus, help: "New issue") { filing = true }
         }
     }
 

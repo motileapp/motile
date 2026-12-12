@@ -229,7 +229,7 @@ struct NewGroupView: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create Group Chat", pending: new.creating) { store.createGroup() }
+                    SheetConfirmButton(help: "Create group chat", pending: new.creating) { store.createGroup() }
                         .disabled(new.members.count < 2)
                 }
             }
@@ -333,6 +333,7 @@ struct GroupSettingsView: View {
                     }
                     SettingsGroup("group.members", "Members", caption: Self.membersCaption) {
                         GroupMemberPicker(bots: bots, picked: bind(\.members))
+                            .padding(Radius.lg - Radius.md)
                     }
                     SettingsGroup("group.notifications", "Notifications") {
                         SettingsRow(control: Switch.height) {
@@ -343,7 +344,7 @@ struct GroupSettingsView: View {
                     }
                     SettingsGroup("group.delete", "Delete") {
                         SettingsRow {
-                            SettingsLabel("Delete \(group.title)", description: "Its chat is deleted. Its bots stay.")
+                            SettingsLabel("Delete \(group.title)", description: "Its chat is deleted. Its bots stay. This can’t be undone.")
                         } trailing: {
                             ActionButton("Delete Group Chat", variant: .danger, size: .large) {
                                 store.editingGroupID = nil

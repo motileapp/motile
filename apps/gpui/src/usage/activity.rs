@@ -59,8 +59,8 @@ impl Measure {
         match self {
             Measure::Messages => "Messages",
             Measure::Turns => "Turns",
-            Measure::Engaged => "Your time",
-            Measure::Time => "Agent time",
+            Measure::Engaged => "Your Time",
+            Measure::Time => "Agent Time",
         }
     }
 
@@ -151,8 +151,8 @@ impl HourMeasure {
 
     fn label(self) -> &'static str {
         match self {
-            HourMeasure::Time => "Time spent",
-            HourMeasure::Messages => "Messages sent",
+            HourMeasure::Time => "Time Spent",
+            HourMeasure::Messages => "Messages Sent",
         }
     }
 }
@@ -238,7 +238,7 @@ impl ActivityView {
         let measure: Measure = self.pref(MEASURE_KEY, cx);
         let picker = self.picker(MEASURE_KEY, Measure::ALL.to_vec(), measure, Measure::label).fills(!self.beside());
         let section = div().flex().flex_col().gap(px(12.)).child(heading(
-            "Over time",
+            "Over Time",
             None,
             Some(picker.into_any_element()),
             true,
@@ -523,7 +523,7 @@ impl ActivityView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading("When you work", busiest, Some(picker.into_any_element()), true, cx))
+            .child(heading("When You Work", busiest, Some(picker.into_any_element()), true, cx))
             .child(card_default(div().p(px(HEATMAP_PADDING)), cx).child(self.heatmap(
                 &report.heatmap,
                 measure,
@@ -731,7 +731,7 @@ impl ActivityView {
                     .text_size(TextSize::Sm)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(c.foreground)
-                    .child("How they ended"),
+                    .child("How They Ended"),
             )
             .child(divider_on(Surface::Card, cx))
             .children(rows)
@@ -797,7 +797,7 @@ impl ActivityView {
             }
             Who::Agents => {
                 let count = report.agent_features.iter().map(|feature| feature.count).sum();
-                self.feature_card("agents", "Motile tools", count, &report.agent_features, window, cx)
+                self.feature_card("agents", "Motile Tools", count, &report.agent_features, window, cx)
                     .into_any_element()
             }
         };

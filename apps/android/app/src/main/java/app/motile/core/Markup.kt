@@ -20,7 +20,7 @@ enum class MarkupTool(val symbol: Symbol, val title: String) {
     Pen(Symbol.Pencil, "Pen"),
     Arrow(Symbol.MoveUpRight, "Arrow"),
     Box(Symbol.Square, "Box"),
-    Pin(Symbol.MapPin, "Pin a Note");
+    Pin(Symbol.MapPin, "Pin a note");
 
     val key: String get() = name.lowercase()
 }

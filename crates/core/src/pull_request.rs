@@ -883,7 +883,7 @@ fn merge_when_ready(detail: &PullRequestDetail, method: MergeMethod) -> Button {
         method: Some(method),
         style: Style::Primary,
         confirm: Some(Confirm {
-            title: format!("Merge PR #{} when it's ready?", detail.pull_request.number),
+            title: format!("Merge PR #{} When It's Ready?", detail.pull_request.number),
             message: format!("GitHub will {how} as soon as its checks and reviews let it, which may be at once."),
             button: "Merge When Ready".into(),
         }),

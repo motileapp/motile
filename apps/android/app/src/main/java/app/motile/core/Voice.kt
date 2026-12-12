@@ -245,9 +245,9 @@ data class VoiceProvider(val id: String, val configured: Boolean, val model: Str
 
         /** Where a provider's key is set: `keyed` are the names of its servers with one, of `offered` that offer it. */
         fun keySummary(keyed: List<String>, offered: Int, oneServer: Boolean): String = when {
-            keyed.isEmpty() -> "No Key"
-            oneServer -> "Key Set"
-            keyed.size == offered -> "Every Server"
+            keyed.isEmpty() -> "No key"
+            oneServer -> "Key set"
+            keyed.size == offered -> "Every server"
             else -> keyed.joinToString(", ")
         }
     }

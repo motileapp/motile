@@ -147,7 +147,7 @@ private fun ParentRow(thread: ThreadInfo) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Symbol.CornerLeftUp, iconSize(text = TextSize.Sm), color = palette.foreground)
-            Text("Go back to parent thread", Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
+            Text("Go Back to Parent Thread", Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
         }
     }
 }
@@ -163,7 +163,7 @@ private fun EndedHeader(agents: List<AgentInfo>, shown: Boolean, toggle: () -> U
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Previous agents", size = TextSize.Xs, weight = FontWeight.SemiBold, color = palette.foreground, maxLines = 1)
+            Text("Previous Agents", size = TextSize.Xs, weight = FontWeight.SemiBold, color = palette.foreground, maxLines = 1)
             Text("${agents.size}", size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
             if (failed > 0) Text("$failed failed", size = TextSize.Xs, color = palette.destructive, maxLines = 1)
             Spacer(Modifier.weight(1f))

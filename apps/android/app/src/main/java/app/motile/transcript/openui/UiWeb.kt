@@ -502,6 +502,6 @@ private fun css(color: Color): String {
 }
 
 private const val START_HEIGHT = 360f
-private const val FULL_SCREEN = "Full screen"
+private const val FULL_SCREEN = "Full Screen"
 private val CHIP_SIZE = ControlSize.Small
 private val CHIP_GAP = 6.dp

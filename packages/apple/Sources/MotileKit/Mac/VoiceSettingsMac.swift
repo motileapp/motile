@@ -16,7 +16,7 @@ struct VoiceSettingsPage: View {
         let dictation = store.dictation
         let settings = dictation.settings
         VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
-            SettingsGroup("voice-target", "Transcribe with", caption: VoiceText.targetCaption) {
+            SettingsGroup("voice-target", "Transcribe With", caption: VoiceText.targetCaption) {
                 SettingsRow {
                     SettingsLabel(
                         dictation.target.map(dictation.name) ?? "Not chosen", description: dictation.target.map { DictationOfferContent.place($0, dictation) },
@@ -34,7 +34,7 @@ struct VoiceSettingsPage: View {
             }
 
             if !dictation.modelMachines.isEmpty {
-                SettingsGroup("voice-models", "Local models", caption: VoiceText.modelsCaption) {
+                SettingsGroup("voice-models", "Local Models", caption: VoiceText.modelsCaption) {
                     ForEach(Array(dictation.modelMachines.enumerated()), id: \.offset) { index, entry in
                         if index > 0 { ThemeDivider() }
                         SettingsRow {
@@ -48,7 +48,7 @@ struct VoiceSettingsPage: View {
 
             let clouds = dictation.clouds
             if !clouds.isEmpty {
-                SettingsGroup("voice-providers", "Cloud providers", caption: VoiceText.providersCaption) {
+                SettingsGroup("voice-providers", "Cloud Providers", caption: VoiceText.providersCaption) {
                     VStack(spacing: 0) {
                         ForEach(clouds) { cloud in
                             if cloud.id != clouds.first?.id { ThemeDivider() }
@@ -81,7 +81,7 @@ struct VoiceSettingsPage: View {
                 switchRow("Remove fillers", VoiceText.removeFillers, "remove_fillers", settings.removeFillers)
             }
 
-            SettingsGroup("voice-cleanup", "Transcript cleanup", caption: VoiceText.cleanupCaption) {
+            SettingsGroup("voice-cleanup", "Transcript Cleanup", caption: VoiceText.cleanupCaption) {
                 switchRow("Clean up transcripts", dictation.cleanupServer(in: nil) ? nil : VoiceText.noCleanupServer, "cleanup", settings.cleanup)
                 if settings.cleanup {
                     ThemeDivider()
@@ -286,7 +286,7 @@ private struct VoiceModelsSheet: View {
             }
             .card()
             VStack(alignment: .leading, spacing: 6) {
-                SettingsGroupTitle("Use existing", caption: VoiceText.useExisting)
+                SettingsGroupTitle("Use Existing", caption: VoiceText.useExisting)
                 HStack(spacing: settingsButtonGap) {
                     InputField("/path/to/model.bin", text: $path, monospaced: true)
                         .onReturn(useExisting)
@@ -359,7 +359,7 @@ private struct VoiceModelsSheet: View {
                 ActionButton(icon: .x, help: "Cancel the download", size: .large) { command("voice_model_cancel", model) }
             case .ready:
                 if model.selected {
-                    Chip("In Use", icon: .check, muted: true)
+                    Chip("In use", icon: .check, muted: true)
                 } else {
                     ActionButton("Use Model", variant: .outline, size: .large, margin: .beside(trailing: half)) { command("voice_model_use", model) }
                 }

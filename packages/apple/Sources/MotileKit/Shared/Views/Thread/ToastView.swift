@@ -144,7 +144,7 @@ struct ToastView: View {
             actions.append((next, true, { store.runNextGit() }))
         }
         if toast.projectID != nil {
-            actions.append(("Open project", true, { store.openToastProject() }))
+            actions.append(("Open Project", true, { store.openToastProject() }))
         }
         if let retry = toast.cloneAs {
             actions.append(("Clone as \(retry.folder)", true, { store.cloneAgain() }))

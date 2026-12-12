@@ -141,7 +141,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
         SettingsSection::Voice,
         "whisper model download remove use existing file gpu cpu unload streaming",
     ),
-    ("voice-providers", "Cloud providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
+    ("voice-providers", "Cloud Providers", SettingsSection::Voice, "openai grok openrouter elevenlabs api key cloud"),
     ("voice-recognition", "Recognition", SettingsSection::Voice, "language auto translate english"),
     ("voice-dictionary", "Dictionary", SettingsSection::Voice, "personal project words terms misspellings aliases"),
     (
@@ -150,7 +150,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
         SettingsSection::Voice,
         "skip silence remove fillers um uh punctuation correction cue",
     ),
-    ("voice-shortcut", "Dictation shortcut", SettingsSection::Voice, "push to talk hold toggle auto keys"),
+    ("voice-shortcut", "Dictation Shortcut", SettingsSection::Voice, "push to talk hold toggle auto keys"),
     ("voice-microphones", "Microphones", SettingsSection::Voice, "priority built-in wired bluetooth test record"),
     (
         "agent-accounts",
@@ -168,20 +168,20 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("relay", "Relay", SettingsSection::Servers, "iroh relay network connection nat direct"),
     (
         "auto-update",
-        "Update automatically",
+        "Update Automatically",
         SettingsSection::Servers,
         "auto update upgrade new version release install",
     ),
-    ("continue-limits", "Continue after usage limits", SettingsSection::Servers, "rate limit reset resume quota wait"),
+    ("continue-limits", "Continue After Usage Limits", SettingsSection::Servers, "rate limit reset resume quota wait"),
     (
         "continue-restarts",
-        "Continue after restarts",
+        "Continue After Restarts",
         SettingsSection::Servers,
         "restart update crash resume interrupted",
     ),
     (
         "computer-use",
-        "Computer use",
+        "Computer Use",
         SettingsSection::Servers,
         "screen apps desktop click type screenshot accessibility cua",
     ),
@@ -213,17 +213,17 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ("projects", "Projects", SettingsSection::Projects, "add remove folder icon setup worktree script"),
     (
         "merged",
-        "Archive the thread after merge or close",
+        "Archive the Thread After Merge or Close",
         SettingsSection::PullRequests,
         "merge close finished archive",
     ),
     (
         "worktrees",
-        "Clean up worktree after merge",
+        "Clean Up Worktree After Merge",
         SettingsSection::PullRequests,
         "merge pushed branch remove delete build files disk space",
     ),
-    ("pull", "Automatically pull", SettingsSection::PullRequests, "default branch main merge sync fetch fast-forward"),
+    ("pull", "Automatically Pull", SettingsSection::PullRequests, "default branch main merge sync fetch fast-forward"),
     (
         "text-model",
         "Model",
@@ -232,11 +232,11 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
     ),
     (
         "dictation-model",
-        "Dictation cleanup",
+        "Dictation Cleanup",
         SettingsSection::TextGeneration,
         "voice dictate clean up model effort reasoning",
     ),
-    ("branch-names", "Branch names", SettingsSection::TextGeneration, "instructions prefix naming"),
+    ("branch-names", "Branch Names", SettingsSection::TextGeneration, "instructions prefix naming"),
     ("integration-linear", "Linear", SettingsSection::Integrations, "issues tracker tab connect"),
     ("integration-ricrac", "Ricrac", SettingsSection::Integrations, "issues tracker tab connect"),
     (

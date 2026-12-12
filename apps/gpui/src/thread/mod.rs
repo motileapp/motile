@@ -352,7 +352,7 @@ impl ThreadPane {
         if let Some(agent) = store.shown_agent() {
             return agent.title.clone();
         }
-        store.selected_thread().map_or_else(|| "New thread".into(), |thread| thread.title.clone())
+        store.selected_thread().map_or_else(|| "New Thread".into(), |thread| thread.title.clone())
     }
 
     /// The empty state of a new thread: a question, and the composer a little above the middle
@@ -542,7 +542,7 @@ impl Render for ThreadPane {
         let shows_finding = store.shows_finding(cx);
         let finding = store.find.shown && store.selected_thread().is_some() && !is_start;
         let removing = store.removing_project.clone();
-        let title = store.selected_thread().map(|thread| thread.title.clone()).unwrap_or("New thread".into());
+        let title = store.selected_thread().map(|thread| thread.title.clone()).unwrap_or("New Thread".into());
         let shown_agent = store.shown_agent().cloned().filter(|_| !is_start);
         let welcome =
             crate::bot::welcome::chat_welcome(store, cx).filter(|_| store.transcript_is_empty && shown_agent.is_none());

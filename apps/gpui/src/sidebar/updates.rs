@@ -614,8 +614,8 @@ impl RenderOnce for ServerUpdateStatus {
             return ActionMenu::new(id("update-menu"), "Update", move |_, _| {
                 let (later, now) = (later.clone(), now.clone());
                 Menu::new()
-                    .item("Update when agents finish", move |window, cx| later(window, cx))
-                    .item("Update now and auto-resume agents", move |window, cx| now(window, cx))
+                    .item("Update When Agents Finish", move |window, cx| later(window, cx))
+                    .item("Update Now and Auto-Resume Agents", move |window, cx| now(window, cx))
             })
             .margin(beside(margin.left, margin.right))
             .button(|button| {

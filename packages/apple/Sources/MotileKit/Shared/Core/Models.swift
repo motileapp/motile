@@ -874,7 +874,7 @@ enum GitStage: String {
         case .pullRequest: "Creating PR"
         case .pull: "Pulling"
         case .merge: "Merging PR"
-        case .autoMerge: "Setting Auto-merge"
+        case .autoMerge: "Setting Auto-Merge"
         case .updateBranch: "Updating Branch"
         case .close: "Closing PR"
         case .reopen: "Reopening PR"
@@ -965,7 +965,7 @@ struct ProgramConfirm: Identifiable {
     /// What the user is asked, with the command as it will run.
     func confirmation(_ store: AppStore) -> Confirmation {
         Confirmation(
-            title: "Run this command?", message: command,
+            title: "Run This Command?", message: command,
             answers: [Answer(title: "Run", variant: .primary) { store.answer(self, allow: true) }],
             dismissal: "Don’t Run")
     }
@@ -1098,9 +1098,9 @@ enum Access: String, CaseIterable, Identifiable, Codable {
     var label: String {
         switch self {
         case .supervised: "Supervised"
-        case .acceptEdits: "Auto-accept edits"
+        case .acceptEdits: "Auto-Accept Edits"
         case .auto: "Auto"
-        case .full: "Full access"
+        case .full: "Full Access"
         }
     }
 
@@ -1584,7 +1584,7 @@ struct ThreadChildren: Equatable {
     let runningCount: String?
     /// "1 agent working", "3 agents working", while they work.
     let runningText: String?
-    /// "Stop 1 agent?", "Stop 3 agents?", while they work.
+    /// "Stop 1 Agent?", "Stop 3 Agents?", while they work.
     let stopQuestion: String?
     /// A side chat of the thread works.
     let sideChatsWork: Bool
@@ -2448,7 +2448,7 @@ struct LimitsReport {
 struct LimitResets: Equatable {
     struct Option: Identifiable, Equatable {
         let id: String
-        /// "Weekly reset".
+        /// "Weekly Reset".
         let title: String
         /// "Refills the weekly limit · 2 left · expires in 9 days".
         let detail: String
@@ -2632,8 +2632,8 @@ enum WorktreeCleanup: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .off: "Off"
-        case .buildFiles: "Build files only"
-        case .delete: "Whole worktree"
+        case .buildFiles: "Build Files Only"
+        case .delete: "Whole Worktree"
         }
     }
 }

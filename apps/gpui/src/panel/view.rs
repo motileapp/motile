@@ -713,7 +713,7 @@ impl RightPanelView {
             )
             .when_some(project, |message, project| {
                 message.child(
-                    ActionButton::new("initialize-git-panel", "Initialize git")
+                    ActionButton::new("initialize-git-panel", "Initialize Git")
                         .symbol("git-branch")
                         .pending(pending)
                         .on_click(act(&self.store, move |store, _| store.initialize_git(&project))),
@@ -1200,11 +1200,11 @@ impl RightPanelView {
         ActionMenu::new("scope", title, move |_, _| {
             let pick = |scope: DiffScope| choose(&handle, move |store, _| store.choose_diff_scope(scope.clone()));
             let mut menu = Menu::new()
-                .checked(chosen == DiffScope::Uncommitted, "Uncommitted changes", pick(DiffScope::Uncommitted))
-                .checked(chosen == DiffScope::Branch, "Branch changes", pick(DiffScope::Branch));
+                .checked(chosen == DiffScope::Uncommitted, "Uncommitted Changes", pick(DiffScope::Uncommitted))
+                .checked(chosen == DiffScope::Branch, "Branch Changes", pick(DiffScope::Branch));
             if let Some(number) = pull_request {
                 let scope = DiffScope::PullRequest { number };
-                menu = menu.checked(chosen == scope, format!("Pull request #{number}"), pick(scope));
+                menu = menu.checked(chosen == scope, format!("Pull Request #{number}"), pick(scope));
                 if lists_commits {
                     let mut its = Menu::new();
                     for (sha, label) in &commits {
@@ -2351,7 +2351,7 @@ fn parent_row(id: &str, store: &Entity<Store>, cx: &App) -> Div {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(c.foreground)
                             .truncate()
-                            .child("Go back to parent thread"),
+                            .child("Go Back to Parent Thread"),
                     ),
             )
             .on_click(act(store, move |store, cx| store.open_started_thread(&id, cx))),
@@ -2378,7 +2378,7 @@ fn ended_header(count: usize, failed: usize, shown: bool, cx: &App) -> Stateful<
                 .items_center()
                 .gap(px(8.))
                 .text_size(TextSize::Xs)
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child("Previous agents"))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child("Previous Agents"))
                 .child(div().text_color(c.muted_stronger_foreground).child(count.to_string()))
                 .when(failed > 0, |line| line.child(div().text_color(c.destructive).child(format!("{failed} failed"))))
                 .child(div().flex_1().min_w(px(6.)))

@@ -173,7 +173,7 @@ impl Render for SidebarFooter {
             .when(!route_open, |row| {
                 let store = handle.clone();
                 row.child(
-                    ActionButton::icon("check-updates", "refresh-cw", "Check for Updates")
+                    ActionButton::icon("check-updates", "refresh-cw", "Check for updates")
                         .pending(checking)
                         .margin(reach())
                         .on_click(move |_, _, cx| {

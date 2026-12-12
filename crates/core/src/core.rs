@@ -8180,8 +8180,8 @@ fn children_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Option<Chi
     let running_text = running_count.as_ref().map(|count| format!("{count} working"));
     let stop_question = match running {
         0 => None,
-        1 => Some("Stop 1 agent?".to_string()),
-        several => Some(format!("Stop {several} agents?")),
+        1 => Some("Stop 1 Agent?".to_string()),
+        several => Some(format!("Stop {several} Agents?")),
     };
     let mut waiting: Vec<&&Thread> = descendants.iter().filter(|thread| thread.needs_approval).collect();
     waiting.sort_by(|one, other| one.updated_at.total_cmp(&other.updated_at));

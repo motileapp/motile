@@ -309,7 +309,7 @@ impl VoicePage {
         let page = cx.weak_entity();
         let filter = ActionMenu::new(
             "voice-model-language",
-            language.as_deref().map_or("All languages", language_name).to_string(),
+            language.as_deref().map_or("All Languages", language_name).to_string(),
             move |_, _| {
                 let choose = |language: Option<String>| {
                     let page = page.clone();
@@ -321,7 +321,7 @@ impl VoicePage {
                         });
                     }
                 };
-                LANGUAGES.iter().fold(Menu::new().item("All languages", choose(None)), |menu, (code, name)| {
+                LANGUAGES.iter().fold(Menu::new().item("All Languages", choose(None)), |menu, (code, name)| {
                     menu.item(*name, choose(Some(code.to_string())))
                 })
             },
@@ -404,7 +404,7 @@ impl VoicePage {
                 trailing.push(action("voice-model-cancel", "Cancel", "cancel").into_any_element());
             }
             ModelStatus::Ready if model.selected => {
-                trailing.push(Chip::new("In Use").surface(Surface::Card).into_any_element());
+                trailing.push(Chip::new("In use").surface(Surface::Card).into_any_element());
             }
             ModelStatus::Ready => trailing.push(action("voice-model-use", "Use Model", "use").into_any_element()),
         }
@@ -543,7 +543,7 @@ impl VoicePage {
             }
         }
         rows.pop();
-        Some(group("voice-providers", "Cloud providers", Some(PROVIDERS_CAPTION), true, rows, cx))
+        Some(group("voice-providers", "Cloud Providers", Some(PROVIDERS_CAPTION), true, rows, cx))
     }
 
     /// A provider offered by several servers, which unfolds them; its button sets the key on every one.

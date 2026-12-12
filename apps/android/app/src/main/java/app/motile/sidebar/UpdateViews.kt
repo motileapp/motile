@@ -98,8 +98,8 @@ fun ServerUpdateStatus(
             store.queueUpdate(server)
         }
         store.isOutdated(server) && store.isBusy(server) && store.canChooseRestart(server) -> ActionMenu("Update", variant = variant, size = size) {
-            item("Update when agents finish") { store.update(server, RestartWhen.Idle) }
-            item("Update now and auto-resume agents") { store.update(server, RestartWhen.Now) }
+            item("Update When Agents Finish") { store.update(server, RestartWhen.Idle) }
+            item("Update Now and Auto-Resume Agents") { store.update(server, RestartWhen.Now) }
         }
         store.isOutdated(server) -> {
             val version = store.updater.latest ?: ""

@@ -187,29 +187,29 @@ fn confirm(status: &GitStatus, action: GitAction) -> Option<Confirm> {
     let (title, does, proceed) = match (action, commits) {
         (GitAction::Commit | GitAction::Pull, _) => return None,
         (GitAction::Push | GitAction::CommitPush, true) => (
-            format!("Commit & push to {branch}?"),
+            format!("Commit & Push to {branch}?"),
             "commit and push your changes",
-            format!("Commit & push to {branch}"),
+            format!("Commit & Push to {branch}"),
         ),
         (GitAction::Push | GitAction::CommitPush, false) => {
             (format!("Push to {branch}?"), "push your commits", format!("Push to {branch}"))
         }
         (_, true) => (
-            format!("Commit, push & create a PR from {branch}?"),
+            format!("Commit, Push & Create a PR from {branch}?"),
             "commit, push and open a pull request",
-            "Commit, push & create PR".to_string(),
+            "Commit, Push & Create PR".to_string(),
         ),
         (_, false) => (
-            format!("Push & create a PR from {branch}?"),
+            format!("Push & Create a PR from {branch}?"),
             "push your commits and open a pull request",
-            "Push & create PR".to_string(),
+            "Push & Create PR".to_string(),
         ),
     };
     Some(Confirm {
         title,
         description: format!("{branch} is the default branch. You can {does} there, or on a new branch."),
         proceed,
-        branch_off: "Use a new branch".to_string(),
+        branch_off: "Use a New Branch".to_string(),
     })
 }
 
@@ -371,8 +371,8 @@ mod tests {
     fn pushing_from_the_default_branch_is_asked_about_first() {
         let quick = control(&GitStatus { changed: 1, ..main() }, None).quick;
         let confirm = quick.confirm.expect("a push from the default branch is confirmed");
-        assert_eq!(confirm.title, "Commit & push to main?");
-        assert_eq!(confirm.proceed, "Commit & push to main");
+        assert_eq!(confirm.title, "Commit & Push to main?");
+        assert_eq!(confirm.proceed, "Commit & Push to main");
 
         let push = control(&GitStatus { ahead: 1, ..main() }, None).quick.confirm.unwrap();
         assert_eq!(push.proceed, "Push to main");

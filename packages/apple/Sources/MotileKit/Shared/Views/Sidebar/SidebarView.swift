@@ -493,7 +493,7 @@ extension AppStore {
         let presets = Snooze.presets.map { preset in
             RowAction(title: preset.title) { self.snooze([thread.id], until: preset.until, fromSidebar: true) }
         }
-        let custom = RowAction(title: "Custom…") { self.customSnooze = CustomSnooze(threadIDs: [thread.id], fromSidebar: true) }
+        let custom = RowAction(title: "Custom") { self.customSnooze = CustomSnooze(threadIDs: [thread.id], fromSidebar: true) }
         return RowAction(title: "Snooze", children: [presets, [custom]])
     }
 }
@@ -1150,7 +1150,7 @@ struct NewThreadRow: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(.plus, size: .md)
-            Text("Create a thread")
+            Text("Create a Thread")
                 .font(.ui(.sm))
                 .lineLimit(1)
             Spacer(minLength: 6)
@@ -1599,7 +1599,7 @@ struct SidebarFooter: View {
                         UpdateLabel.upToDate
                             .padding(.trailing, 2)
                     }
-                    ActionButton(icon: .refreshCw, help: "Check for Updates", pending: store.updater.checking,
+                    ActionButton(icon: .refreshCw, help: "Check for updates", pending: store.updater.checking,
                         margin: Self.reach
                     ) {
                         store.updater.check(asked: true)

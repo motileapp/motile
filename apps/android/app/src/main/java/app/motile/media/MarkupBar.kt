@@ -134,8 +134,8 @@ private fun NoteBar(session: MarkupSession, pin: MarkupSession.Pin, modifier: Mo
                 onSubmit = { session.deselect() },
             )
         }
-        ActionButton(icon = Symbol.Trash2, help = "Remove Pin", size = size, round = true) { session.removeSelected() }
-        ActionButton(icon = Symbol.Check, help = "Keep Note", variant = ButtonVariant.Primary, size = size, round = true) { session.deselect() }
+        ActionButton(icon = Symbol.Trash2, help = "Remove pin", size = size, round = true) { session.removeSelected() }
+        ActionButton(icon = Symbol.Check, help = "Keep note", variant = ButtonVariant.Primary, size = size, round = true) { session.deselect() }
     }
 }
 

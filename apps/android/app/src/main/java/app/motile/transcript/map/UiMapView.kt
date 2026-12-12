@@ -256,8 +256,8 @@ private fun BoxScope.MapChrome(node: UiKind.Map, director: MapDirector, expanded
     var choosing by remember { mutableStateOf(emptyList<Choice>()) }
     Row(Modifier.align(Alignment.TopStart).padding(MAP_INSET), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (node.categories.size > 1) {
-            MapButton(node.filter ?: "All places", opens = true) {
-                choosing = listOf(Choice("All places", chosen = node.filter == null) { onFilter(null) }) +
+            MapButton(node.filter ?: "All Places", opens = true) {
+                choosing = listOf(Choice("All Places", chosen = node.filter == null) { onFilter(null) }) +
                     node.categories.map { category -> Choice(category, chosen = node.filter == category) { onFilter(category) } }
             }
         }

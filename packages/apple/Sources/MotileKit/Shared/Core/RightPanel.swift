@@ -783,8 +783,8 @@ final class RightPanel {
 
     /// What the diff's menu and a change's tab call the turn.
     func name(ofTurn id: String) -> String {
-        guard let turn = turns.first(where: { $0.id == id }) else { return "Earlier turn" }
-        return turn.id == turns.last?.id ? "Latest turn" : "Turn at \(Time.stamp(turn.at))"
+        guard let turn = turns.first(where: { $0.id == id }) else { return "Earlier Turn" }
+        return turn.id == turns.last?.id ? "Latest Turn" : "Turn at \(Time.stamp(turn.at))"
     }
 
     /// Asks the server for the diff. What is shown stays until the answer is there, unless it

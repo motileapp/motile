@@ -97,7 +97,7 @@ fn snooze_menu(store: &Entity<Store>, thread_id: &str) -> Menu {
         })
     });
     let (store, id) = (store.clone(), thread_id.to_string());
-    menu.separator().item("Custom…", move |_, cx| {
+    menu.separator().item("Custom", move |_, cx| {
         store.update(cx, |store, cx| {
             store.begin_custom_snooze(std::slice::from_ref(&id), true);
             cx.notify();

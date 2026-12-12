@@ -210,7 +210,7 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
             .item("Settings", act(store, id, |store, id, _| store.open_bot_settings(id)))
             .when(groupable, |menu| {
                 let group = act(store, id, |store, id, _| store.open_new_group(vec![id.to_string()]));
-                menu.separator().item("New Group Chat…", group)
+                menu.separator().item("New Group Chat", group)
             })
             .separator()
             .danger_item("Delete", act(store, id, |store, id, _| store.bots.deleting = Some(id.to_string())));

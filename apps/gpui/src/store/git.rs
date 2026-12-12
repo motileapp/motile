@@ -89,7 +89,7 @@ pub fn stage_label(stage: GitStage) -> &'static str {
         GitStage::PullRequest => "Creating PR",
         GitStage::Pull => "Pulling",
         GitStage::Merge => "Merging PR",
-        GitStage::AutoMerge => "Setting Auto-merge",
+        GitStage::AutoMerge => "Setting Auto-Merge",
         GitStage::UpdateBranch => "Updating Branch",
         GitStage::Close => "Closing PR",
         GitStage::Reopen => "Reopening PR",
@@ -251,7 +251,7 @@ impl Store {
         if self.draft_uses_worktree()
             && let Some(start) = self.draft_start()
         {
-            return Some(vec![name, start, "New worktree".into()]);
+            return Some(vec![name, start, "New Worktree".into()]);
         }
         let Some(branch) = project.and_then(|project| project.branch) else { return Some(vec![name]) };
         Some(vec![name, branch])

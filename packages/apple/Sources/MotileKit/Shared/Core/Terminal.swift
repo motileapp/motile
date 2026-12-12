@@ -287,7 +287,7 @@ final class TerminalsModel {
 
     func confirmation(of closing: TerminalClosing) -> Confirmation {
         Confirmation(
-            title: "Close the terminal?", message: "“\(closing.program)” is still running in it.",
+            title: "Close the Terminal?", message: "“\(closing.program)” is still running in it.",
             answers: [Answer(title: "Close", variant: .danger) { [weak self] in self?.close(closing.tab, force: true) }])
     }
 

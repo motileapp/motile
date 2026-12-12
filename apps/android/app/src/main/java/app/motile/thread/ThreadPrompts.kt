@@ -61,7 +61,7 @@ fun ThreadPrompts(renaming: ThreadInfo?, deleting: ThreadInfo?, endRenaming: () 
 
 /** What the open thread's title offers: finding in it, then what its row offers. */
 fun MenuBuilder.titleMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadInfo) -> Unit, delete: (ThreadInfo) -> Unit) {
-    item("Search in thread") { store.openFind() }
+    item("Search in Thread") { store.openFind() }
     divider()
     threadMenu(store, thread, rename, delete)
 }
@@ -90,7 +90,7 @@ private fun RenameDialog(thread: ThreadInfo, onDismiss: () -> Unit) {
                     .padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Text("Rename thread", size = TextSize.Lg, weight = FontWeight.SemiBold)
+                Text("Rename Thread", size = TextSize.Lg, weight = FontWeight.SemiBold)
                 InputField(
                     "Title", title, { title = it }, Modifier.fillMaxWidth(), size = ControlSize.Large, focusRequester = field,
                     onSubmit = ::rename, ready = title.isNotBlank(),

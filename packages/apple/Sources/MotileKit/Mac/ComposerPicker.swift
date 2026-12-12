@@ -540,7 +540,7 @@ struct ModelPicker: View {
                     if index > 0 {
                         sectionDivider
                     }
-                    DropdownTitle("Context window")
+                    DropdownTitle("Context Window")
                 }
                 settingRow(setting, index: index, model: model, settings: settings)
             }

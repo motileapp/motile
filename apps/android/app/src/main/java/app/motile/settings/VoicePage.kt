@@ -249,7 +249,7 @@ private fun SettingsGroups.tests(dictation: DictationModel, allowing: (() -> Uni
                     MicrophoneTest.Phase.Recording -> "Recording. Speak now."
                     MicrophoneTest.Phase.Playing -> "Playing it back."
                 }
-                SettingsItem("Test Microphone", said, lines = Int.MAX_VALUE)
+                SettingsItem("Test microphone", said, lines = Int.MAX_VALUE)
                 val title = when (microphone.phase) {
                     null -> "Start"
                     MicrophoneTest.Phase.Recording -> "Play Back"
@@ -272,7 +272,7 @@ private fun SettingsGroups.tests(dictation: DictationModel, allowing: (() -> Uni
                     is DictationModel.ModelTest.Heard -> test.text.ifEmpty { "Nothing was heard." }
                     is DictationModel.ModelTest.Failed -> test.error
                 }
-                SettingsItem("Test Model", said, lines = Int.MAX_VALUE)
+                SettingsItem("Test model", said, lines = Int.MAX_VALUE)
                 val recording = test is DictationModel.ModelTest.Recording
                 ActionButton(
                     if (recording) "Stop" else "Start", size = ControlSize.Small, pending = test == DictationModel.ModelTest.Transcribing, disabled = target == null,
@@ -335,8 +335,10 @@ internal fun VoiceModelsPage(machine: String?) {
 /** The idle times a model is unloaded after, with `current` among them. */
 private fun unloadOptions(current: Int): List<Pair<String, Int>> {
     val minutes = (listOf(60, 180, 300, 600, 1800) + current).filter { it > 0 }.distinct().sorted()
-    return minutes.map { seconds -> (if (seconds % 60 == 0) "${seconds / 60} min" else "$seconds s") to seconds }
+    return minutes.map { seconds -> (if (seconds % 60 == 0) plural(seconds / 60, "Minute") else plural(seconds, "Second")) to seconds }
 }
+
+private fun plural(count: Int, unit: String): String = if (count == 1) "1 $unit" else "$count ${unit}s"
 
 @Composable
 private fun ModelRow(model: VoiceModel, machine: String?, dictation: DictationModel) {
@@ -346,7 +348,7 @@ private fun ModelRow(model: VoiceModel, machine: String?, dictation: DictationMo
         val languages = if (model.languages.isEmpty() || "multilingual" in model.languages) "Every language" else model.languages.joinToString(", ") { SpeechLocales.name(it) }
         SettingsItem(
             model.name, listOfNotNull(model.sizeText, languages).joinToString(" · "), lines = 2,
-            mark = if (model.selected) ({ Chip("In Use", compact = true) }) else null,
+            mark = if (model.selected) ({ Chip("In use", compact = true) }) else null,
             footer = model.error?.takeIf { model.status == VoiceModel.Status.Failed }?.let { error -> { Text(error, size = NOTE_TEXT, color = palette.destructive) } },
         )
         when (model.status) {
@@ -390,7 +392,7 @@ internal fun VoiceProviderServersPage(provider: String) {
                 for (server in dictation.providerServers(provider)) row {
                     SettingsLink({ navigator.push(SettingsRoute.VoiceProvider(server.id, provider)) }) {
                         SettingsItem(server.name, null) { SettingsTile(server.icon.symbol) }
-                        RowText(if (dictation.hasKey(server.id, provider)) "Key Set" else "No Key", color = LocalPalette.current.mutedForeground, maxLines = 1)
+                        RowText(if (dictation.hasKey(server.id, provider)) "Key set" else "No key", color = LocalPalette.current.mutedForeground, maxLines = 1)
                     }
                 }
             }

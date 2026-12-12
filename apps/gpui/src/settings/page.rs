@@ -621,7 +621,7 @@ impl SettingsPage {
             let _ = page.update(cx, |page, cx| page.open_backup_sheet(window, cx));
         });
         let cut = if on { Cut::Middle } else { Cut::Wraps };
-        let leading = label("S3 Bucket", Some(backup.description), Some("cloud-upload"), cut, cx);
+        let leading = label("S3 bucket", Some(backup.description), Some("cloud-upload"), cut, cx);
         let trailing = if on {
             let half = HALF_GAP;
             let turn_off = Self::ask_removal(&cx.weak_entity(), Removal::Backup);
@@ -701,7 +701,7 @@ impl SettingsPage {
             cx,
         ));
         let caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.";
-        Some(group("auto-update", "Update automatically", Some(caption), true, rows, cx))
+        Some(group("auto-update", "Update Automatically", Some(caption), true, rows, cx))
     }
 
     /// What each server goes on with by itself: threads whose usage limit reset, and threads whose
@@ -755,7 +755,7 @@ impl SettingsPage {
         vec![
             group(
                 "continue-limits",
-                "Continue after usage limits",
+                "Continue After Usage Limits",
                 Some("A thread whose agent reached its usage limit goes on once the limit resets"),
                 true,
                 limits,
@@ -763,7 +763,7 @@ impl SettingsPage {
             ),
             group(
                 "continue-restarts",
-                "Continue after restarts",
+                "Continue After Restarts",
                 Some("When your server comes back from a restart, agents that were working carry on."),
                 true,
                 restarts,
@@ -814,7 +814,7 @@ impl SettingsPage {
             }
         }
         let caption = "Agents can see and use the apps on the server's screen.";
-        Some(group("computer-use", "Computer use", Some(caption), true, rows, cx))
+        Some(group("computer-use", "Computer Use", Some(caption), true, rows, cx))
     }
 
     /// The Mac servers whose agents can't read what other apps keep until their program has Full
@@ -874,7 +874,7 @@ impl SettingsPage {
                 cx.notify();
             })
         });
-        let name = label("All Servers", None, None, Cut::Wraps, cx);
+        let name = label("All servers", None, None, Cut::Wraps, cx);
         vec![switch_row(vec![name], switch).into_any_element(), divider_on(Surface::Card, cx).into_any_element()]
     }
 
@@ -1254,7 +1254,7 @@ impl SettingsPage {
             }
         }
         let caption = "How the writer is told to name the branches it makes";
-        groups.push(group("branch-names", "Branch names", Some(caption), true, rows, cx));
+        groups.push(group("branch-names", "Branch Names", Some(caption), true, rows, cx));
         groups
     }
 
@@ -1274,7 +1274,7 @@ impl SettingsPage {
                 "The model that writes thread titles, branch names, commit messages and pull requests",
             ),
             WriterPurpose::Dictation => {
-                ("dictation-model", "Dictation cleanup", "The model that cleans up what you dictate")
+                ("dictation-model", "Dictation Cleanup", "The model that cleans up what you dictate")
             }
         };
         group(id, title, Some(caption), true, rows, cx)
@@ -1326,8 +1326,8 @@ impl SettingsPage {
             }
         }
         let mut groups = vec![
-            group("merged", "Archive the thread after merge or close", None, true, merged, cx),
-            group("worktrees", "Clean up worktree after merge", None, true, worktrees, cx),
+            group("merged", "Archive the Thread After Merge or Close", None, true, merged, cx),
+            group("worktrees", "Clean Up Worktree After Merge", None, true, worktrees, cx),
         ];
         let pulling: Vec<Server> = servers.into_iter().filter(Server::pulls_default_branch).collect();
         if !pulling.is_empty() {
@@ -1342,7 +1342,7 @@ impl SettingsPage {
                 },
                 cx,
             );
-            groups.push(group("pull", "Automatically pull", Some(PULL_DEFAULT_BRANCH_CAPTION), true, rows, cx));
+            groups.push(group("pull", "Automatically Pull", Some(PULL_DEFAULT_BRANCH_CAPTION), true, rows, cx));
         }
         groups
     }
@@ -1422,7 +1422,7 @@ impl SettingsPage {
             }
         }
         let caption = "Each one that is on has a tab in the right panel.";
-        vec![group("integrations", "Issue trackers", Some(caption), true, rows, cx)]
+        vec![group("integrations", "Issue Trackers", Some(caption), true, rows, cx)]
     }
 
     /// Scrolls the target a search picked to the middle of the page, once the page has been drawn
@@ -1610,17 +1610,17 @@ fn integration_logo(integration: Integration, cx: &App) -> AnyElement {
 fn mode_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Off => "Off",
-        Mode::Notifications => "Notifications only",
-        Mode::Sound => "Sound only",
-        Mode::NotificationsAndSound => "Notifications with sound",
+        Mode::Notifications => "Notifications Only",
+        Mode::Sound => "Sound Only",
+        Mode::NotificationsAndSound => "Notifications with Sound",
     }
 }
 
 fn cleanup_title(cleanup: WorktreeCleanup) -> &'static str {
     match cleanup {
         WorktreeCleanup::Off => "Off",
-        WorktreeCleanup::BuildFiles => "Build files only",
-        WorktreeCleanup::Delete => "Whole worktree",
+        WorktreeCleanup::BuildFiles => "Build Files Only",
+        WorktreeCleanup::Delete => "Whole Worktree",
     }
 }
 

@@ -136,7 +136,7 @@ struct MediaViewer: View {
         .animation(.snappy(duration: 0.25), value: markup == nil)
         .asking($discarding) { _ in
             Confirmation(
-                title: "Discard your marks?", message: "The image stays as it was.",
+                title: "Discard Your Marks?", message: "The image stays as it was.",
                 answers: [Answer(title: "Discard", variant: .danger) { discardMarkup() }])
         }
         .task(id: item) {
@@ -166,14 +166,14 @@ struct MediaViewer: View {
     @ViewBuilder private func pillButtons(_ item: ViewedMedia) -> some View {
         if let file {
             if markable {
-                pillButton(.pencilLine, help: help("Mark Up", "viewer.markUp"), first: true) { startMarkup() }
+                pillButton(.pencilLine, help: help("Mark up", "viewer.markUp"), first: true) { startMarkup() }
             }
             CopyButton(
                 help: help(Self.copyTitle(item), "viewer.copy"), variant: .overlayGhost, size: PillButton.size,
                 symbolSize: ControlSize.large.smallSymbol, round: true, copies: copies,
                 margin: PillButton.margin(first: !markable, last: false)
             ) { MediaFiles.copy(file, video: item.video, named: item.name) }
-            pillButton(.download, help: help("Save As", "viewer.save"), last: item.shownIn == nil) { MediaFiles.save(file, named: item.name) }
+            pillButton(.download, help: help("Save as", "viewer.save"), last: item.shownIn == nil) { MediaFiles.save(file, named: item.name) }
         }
         if let shownIn = item.shownIn {
             moreMenu(item, shownIn: shownIn)

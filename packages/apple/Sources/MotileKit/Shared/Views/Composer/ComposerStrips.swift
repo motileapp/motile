@@ -199,11 +199,11 @@ struct ContextStrip: View {
             working(in: labeled ? "Worktree" : nil, symbol: .folderGit2)
                 .tooltip(worktree.path)
         } else if store.selectedThread != nil, project.branch != nil {
-            working(in: labeled ? "Local checkout" : nil, symbol: .folder)
+            working(in: labeled ? "Local Checkout" : nil, symbol: .folder)
                 .tooltip("The thread works in the project's folder")
         } else if store.selectedThread == nil, store.canUseWorktrees(of: project) {
             let inWorktree = store.draftUsesWorktree
-            let title = inWorktree ? "New worktree" : "Current checkout"
+            let title = inWorktree ? "New Worktree" : "Current Checkout"
             ActionButton(
                 labeled ? title : "", icon: inWorktree ? .folderGit2 : .folder,
                 help: store.shortcuts.help(
@@ -216,10 +216,10 @@ struct ContextStrip: View {
                     title: "Workspace",
                     choices: [
                         DropdownChoice(
-                            id: "checkout", title: "Current checkout", detail: "In the project's folder", icon: .symbol(.folder), chosen: !inWorktree
+                            id: "checkout", title: "Current Checkout", detail: "In the project's folder", icon: .symbol(.folder), chosen: !inWorktree
                         ) { store.setDraftWorktree(false) },
                         DropdownChoice(
-                            id: "worktree", title: "New worktree", detail: "In a folder and on a branch of its own", icon: .symbol(.folderGit2),
+                            id: "worktree", title: "New Worktree", detail: "In a folder and on a branch of its own", icon: .symbol(.folderGit2),
                             chosen: inWorktree
                         ) { store.setDraftWorktree(true) },
                     ],
@@ -228,7 +228,7 @@ struct ContextStrip: View {
             }
             .shortcutTarget("composer.workspace")
         } else if store.selectedThread == nil, let branch = project.branch, project.git?.hasCommit == false {
-            working(in: labeled ? "Current checkout" : nil, symbol: .folder)
+            working(in: labeled ? "Current Checkout" : nil, symbol: .folder)
                 .tooltip("A worktree can start once \(branch) has a commit")
         }
     }

@@ -278,8 +278,9 @@ extension GroupInfo {
     /// What the user is asked before the group chat is deleted.
     func deletion(_ store: AppStore) -> Confirmation {
         Confirmation(
-            title: "Delete \(title)?", message: "Its chat is deleted. Its bots stay.",
-            answers: [Answer(title: "Delete", variant: .danger) { store.deleteGroup(self) }]
+            title: "Delete \(title)?", message: "Its chat is deleted. Its bots stay. This can’t be undone.",
+            answers: [Answer(title: "Delete", variant: .danger) { store.deleteGroup(self) }],
+            typed: "I want to delete \(title)"
         )
     }
 }

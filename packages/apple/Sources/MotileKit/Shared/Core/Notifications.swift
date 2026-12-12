@@ -11,9 +11,9 @@ enum NotificationMode: String, CaseIterable, Identifiable, Codable {
     var label: String {
         switch self {
         case .off: "Off"
-        case .notifications: "Notifications only"
-        case .sound: "Sound only"
-        case .notificationsAndSound: "Notifications with sound"
+        case .notifications: "Notifications Only"
+        case .sound: "Sound Only"
+        case .notificationsAndSound: "Notifications with Sound"
         }
     }
 

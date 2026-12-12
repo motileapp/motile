@@ -457,7 +457,7 @@ impl Render for VideoPlayer {
                         "back",
                         "rotate-ccw",
                         IconSize::Md,
-                        "Skip Back 10 Seconds",
+                        "Skip back 10 seconds",
                         bright,
                         act(|player, _, cx| player.skip(-SKIP, cx)),
                     ))
@@ -473,7 +473,7 @@ impl Render for VideoPlayer {
                         "forward",
                         "rotate-cw",
                         IconSize::Md,
-                        "Skip Forward 10 Seconds",
+                        "Skip forward 10 seconds",
                         bright,
                         act(|player, _, cx| player.skip(SKIP, cx)),
                     ))
@@ -481,7 +481,7 @@ impl Render for VideoPlayer {
                         "full-screen",
                         if self.full_screen { "minimize-2" } else { "maximize-2" },
                         IconSize::Md,
-                        if self.full_screen { "Exit Full Screen" } else { "Enter Full Screen" },
+                        if self.full_screen { "Exit full screen" } else { "Enter full screen" },
                         bright,
                         act(|player, window, cx| player.set_full_screen(!player.full_screen, window, cx)),
                     ))),

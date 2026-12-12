@@ -74,7 +74,7 @@ struct ThreadPane: View {
         .floatingScreen(store)
         .takingDroppedFiles()
         .overlay(alignment: .topLeading) { topBar }
-        .navigationTitle(store.selectedThread?.title ?? "New thread")
+        .navigationTitle(store.selectedThread?.title ?? "New Thread")
         .modal(item: $store.committingProject) { project in
             CommitSheet(project: project)
         }
@@ -198,7 +198,7 @@ struct ThreadPane: View {
             if let parts = store.composerProjectLine {
                 ProjectLine(project: store.composerProject, parts: parts, size: .xs)
             }
-            Text(store.shownAgent?.title ?? store.selectedThread?.title ?? "New thread")
+            Text(store.shownAgent?.title ?? store.selectedThread?.title ?? "New Thread")
                 .font(.ui(.sm, weight: .semibold))
                 .foregroundStyle(Color.themeForeground)
         }

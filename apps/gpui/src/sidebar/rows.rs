@@ -687,7 +687,7 @@ impl Sidebar {
                                 .justify_center()
                                 .child(icons::symbol("plus", IconSize::Md)),
                         )
-                        .child(div().min_w_0().text_size(TextSize::Sm).truncate().child("Create a thread")),
+                        .child(div().min_w_0().text_size(TextSize::Sm).truncate().child("Create a Thread")),
                     cx,
                 ),
             )

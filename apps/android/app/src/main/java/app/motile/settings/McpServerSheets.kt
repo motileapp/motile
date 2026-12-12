@@ -288,7 +288,7 @@ private fun Added(id: String) {
     Text(mcpServer.toolsText, size = TextSize.Sm, color = palette.mutedForeground)
     if (mcpServer.groups.isEmpty()) return
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SheetLabel("Tool permissions")
+        SheetLabel("Tool Permissions")
         for (group in mcpServer.groups) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 McpToolGroupHeader(mcpServer, group, mcpServers)

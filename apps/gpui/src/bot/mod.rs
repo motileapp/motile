@@ -22,7 +22,7 @@ use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::reorder::{Handlers, Reorder};
 use crate::ui::swatch::swatch_dot;
-use crate::ui::{ActionButton, PickMark, edges, highlight, sharing};
+use crate::ui::{ActionButton, PickMark, Variant, edges, highlight, sharing};
 
 type Pick<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
 
@@ -55,7 +55,8 @@ pub fn face_picker(
             .picture(picture)
             .symbol_size(IconSize::Xl)
             .help(help)
-            .ghost()
+            // The chosen one fills a step above the light the others have under the pointer.
+            .variant(if selected { Variant::Secondary } else { Variant::Ghost })
             .large()
             .selected(selected)
             .margin(margin)

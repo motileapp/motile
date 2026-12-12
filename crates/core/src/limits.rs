@@ -61,7 +61,7 @@ pub struct Resets {
 pub struct ResetOption {
     /// The reset to use, the one of its kind that expires first.
     pub id: String,
-    /// "Weekly reset".
+    /// "Weekly Reset".
     pub title: String,
     /// "Refills the weekly limit · 2 left · expires in 9 days".
     pub detail: String,
@@ -70,7 +70,7 @@ pub struct ResetOption {
     pub at_limit: bool,
     /// Why it can't be used now.
     pub note: Option<String>,
-    /// What the user is asked before it is used: "Use a weekly reset?"
+    /// What the user is asked before it is used: "Use a Weekly Reset?"
     pub question: String,
     /// "Refills the weekly limit now. It spends 1 of the 2 left, and can't be undone."
     pub consequence: String,
@@ -322,17 +322,17 @@ pub(crate) fn resets(held: &[LimitReset], target: ResetTarget, now: f64) -> Opti
 /// What a kind of reset is called, what the user is asked before using one, and what it refills.
 fn kind_text(kind: &ResetKind) -> (String, String, String) {
     let (title, question, refills) = match kind {
-        ResetKind::Session => ("Session reset", "Use a session reset?", "Refills the session limit"),
-        ResetKind::Weekly => ("Weekly reset", "Use a weekly reset?", "Refills the weekly limit"),
-        ResetKind::Full => ("Full reset", "Use a full reset?", "Refills every limit"),
+        ResetKind::Session => ("Session Reset", "Use a Session Reset?", "Refills the session limit"),
+        ResetKind::Weekly => ("Weekly Reset", "Use a Weekly Reset?", "Refills the weekly limit"),
+        ResetKind::Full => ("Full Reset", "Use a Full Reset?", "Refills every limit"),
         ResetKind::Model { name } => {
             return (
-                format!("{name} reset"),
-                format!("Use a {name} reset?"),
+                format!("{name} Reset"),
+                format!("Use a {name} Reset?"),
                 format!("Refills {name}'s weekly allowance"),
             );
         }
-        ResetKind::Other => ("Reset", "Use a reset?", "Refills some of the limits"),
+        ResetKind::Other => ("Reset", "Use a Reset?", "Refills some of the limits"),
     };
     (title.to_string(), question.to_string(), refills.to_string())
 }
@@ -713,11 +713,11 @@ mod tests {
             .iter()
             .map(|option| (option.id.as_str(), option.title.as_str(), option.usable))
             .collect();
-        assert_eq!(options, [("week-soon", "Weekly reset", true), ("five", "Session reset", false)]);
+        assert_eq!(options, [("week-soon", "Weekly Reset", true), ("five", "Session Reset", false)]);
         assert_eq!(held_resets.options[0].detail, "Refills the weekly limit · 2 left · expires in 9 days");
         assert_eq!(
             (held_resets.options[0].question.as_str(), held_resets.options[0].consequence.as_str()),
-            ("Use a weekly reset?", "Refills the weekly limit now. It spends 1 of the 2 left, and can't be undone.")
+            ("Use a Weekly Reset?", "Refills the weekly limit now. It spends 1 of the 2 left, and can't be undone.")
         );
         assert!(held_resets.options[1].at_limit);
         assert_eq!(held_resets.options[1].note.as_deref(), Some("Usable once a limit it refills is used up"));

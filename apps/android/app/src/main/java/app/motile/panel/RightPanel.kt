@@ -842,8 +842,8 @@ class RightPanel {
 
     /** What the diff's menu and a change's tab call the turn. */
     fun nameOfTurn(id: String): String {
-        val turn = turns.firstOrNull { it.id == id } ?: return "Earlier turn"
-        return if (turn.id == turns.lastOrNull()?.id) "Latest turn" else "Turn at ${Time.stamp(turn.at)}"
+        val turn = turns.firstOrNull { it.id == id } ?: return "Earlier Turn"
+        return if (turn.id == turns.lastOrNull()?.id) "Latest Turn" else "Turn at ${Time.stamp(turn.at)}"
     }
 
     /** The highlighting of what a request answered with has arrived. */

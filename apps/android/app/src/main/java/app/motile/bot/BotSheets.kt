@@ -101,19 +101,22 @@ fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit,
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         FaceButtons(BotColor.entries, columns = 5, after = 12.dp) { option, margin ->
             ActionButton(
-                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = ButtonVariant.Ghost,
+                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = faceVariant(option == color),
                 size = ControlSize.Large, selected = option == color, margin = margin,
             ) { onColor(option) }
         }
         FaceButtons(BotShape.entries, columns = 5) { option, margin ->
             val drawing = store.botFaces[option] ?: return@FaceButtons
             ActionButton(
-                picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = ButtonVariant.Ghost,
+                picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = faceVariant(option == shape),
                 size = ControlSize.Large, selected = option == shape, margin = margin,
             ) { onShape(option) }
         }
     }
 }
+
+/** The chosen one fills a step above the light the others have under the pointer. */
+private fun faceVariant(chosen: Boolean) = if (chosen) ButtonVariant.Secondary else ButtonVariant.Ghost
 
 /** Between two of the face picker's buttons, only seen: each takes the gap after it and the one under it as its own. */
 private val faceGap = 8.dp
@@ -453,7 +456,7 @@ private fun InstructionsEditor(instructions: Loaded<String>, text: String, place
 private enum class RoutineWhen(val title: String) { Daily("Every Day"), Weekly("Weekly"), Every("Repeating"), Watch("Watch") }
 
 private val weekDays = listOf("mon" to "Mon", "tue" to "Tue", "wed" to "Wed", "thu" to "Thu", "fri" to "Fri", "sat" to "Sat", "sun" to "Sun")
-private val intervals = listOf(15 to "Every 15 min", 30 to "Every 30 min", 60 to "Every hour", 120 to "Every 2 hours", 360 to "Every 6 hours", 720 to "Every 12 hours")
+private val intervals = listOf(15 to "Every 15 Min", 30 to "Every 30 Min", 60 to "Every Hour", 120 to "Every 2 Hours", 360 to "Every 6 Hours", 720 to "Every 12 Hours")
 
 /** A new routine of the bot: its name, what the bot is told, and when it runs. */
 @Composable
@@ -494,7 +497,7 @@ fun NewRoutineSheet(bot: BotInfo) {
             CompositionLocalProvider(LocalEnabled provides !creating) {
                 SettingsList(Modifier.weight(1f), fadesEdges = true) {
                     group(header = "Name") { row { SettingsField("Check the deploys", name, { name = it }) } }
-                    group(header = "What ${bot.name} does", footer = "What it is told each time the routine runs.") {
+                    group(header = "What ${bot.name} Does", footer = "What it is told each time the routine runs.") {
                         row { SettingsTextEditor("Check last night's deploys and tell me how they went.", prompt, { prompt = it }) }
                     }
                     group(header = "When", bare = true) {

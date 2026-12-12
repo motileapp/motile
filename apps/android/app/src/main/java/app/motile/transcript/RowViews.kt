@@ -347,7 +347,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                             }
                             if (more) {
                                 ActionButton(
-                                    if (open) "Show less" else "Show more", variant = ButtonVariant.Ghost, prose = true, expanded = open,
+                                    if (open) "Show Less" else "Show More", variant = ButtonVariant.Ghost, prose = true, expanded = open,
                                     padding = Bubble.PADDING.dp - Cut.inset, stretches = true,
                                     margin = PaddingValues(start = Cut.inset, top = Cut.gap, bottom = Cut.below),
                                 ) { actions.toggleExpansion(row.id) }
@@ -1015,7 +1015,7 @@ private fun ChangesRow(row: RowModel, changes: ChangesContent) {
                 }
                 Text(title, Modifier.padding(start = 14.dp).weight(1f), maxLines = 1)
                 RowButton(
-                    "Open diff", "Show what this turn changed",
+                    "Open Diff", "Show what this turn changed",
                     margin = PaddingValues(start = 2.dp, end = buttonMargin, top = buttonMargin, bottom = buttonMargin),
                 ) { actions.openDiff(row.itemID, null) }
             }

@@ -172,7 +172,7 @@ internal fun NoRepositoryMessage(projectID: String) {
         Text("This folder isn't a git repository.", size = TextSize.Xs, color = LocalPalette.current.mutedForeground, align = TextAlign.Center)
         val project = store.project(projectID)
         if (project != null && store.canInitializeGit(project)) {
-            ActionButton("Initialize git", Symbol.GitBranch, pending = project.id in store.initializingGit) { store.initializeGit(project) }
+            ActionButton("Initialize Git", Symbol.GitBranch, pending = project.id in store.initializingGit) { store.initializeGit(project) }
         }
     }
 }

@@ -87,13 +87,13 @@ class ServerLinksTest {
             parseJSON(
                 """{"id": "r1", "ask": "approval", "title": "Link studio to workshop", "allow": "Link", "refuse": "Refuse",
                     "card": {"kind": "link", "from": "a", "from_name": "studio", "to": "b", "to_name": "workshop", "reason": "Run the tests on the GPU",
-                      "choices": [{"direction": "both", "label": "Both ways", "detail": "Each controls the other"},
-                                  {"direction": "one_way", "label": "One way", "detail": "Only studio controls workshop"}]}}""",
+                      "choices": [{"direction": "both", "label": "Both Ways", "detail": "Each controls the other"},
+                                  {"direction": "one_way", "label": "One Way", "detail": "Only studio controls workshop"}]}}""",
             )!!,
         )
         val card = link.card as AskCard.Link
         assertEquals("Run the tests on the GPU", card.reason)
-        assertEquals(listOf("both" to "Both ways", "one_way" to "One way"), card.choices.map { it.direction to it.label })
+        assertEquals(listOf("both" to "Both Ways", "one_way" to "One Way"), card.choices.map { it.direction to it.label })
         val move = Approval(
             parseJSON(
                 """{"id": "r2", "ask": "approval", "title": "Move to workshop", "allow": "Move", "refuse": "Keep here",

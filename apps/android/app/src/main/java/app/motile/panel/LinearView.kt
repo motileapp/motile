@@ -195,7 +195,7 @@ private fun androidx.compose.foundation.layout.RowScope.Tools(target: PanelTarge
             icon = Symbol.RotateCw, help = "Read the issues again", pending = "issues" in linear.working, margin = beside(end = panelBarGap),
             onClick = asked,
         )
-        ActionButton(icon = Symbol.Plus, help = "New Issue", onClick = file)
+        ActionButton(icon = Symbol.Plus, help = "New issue", onClick = file)
     }
 }
 

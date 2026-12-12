@@ -79,7 +79,7 @@ import app.motile.ui.pulsing
 import app.motile.ui.reaching
 
 private enum class ActivityMeasure(val raw: String, val label: String) {
-    Messages("messages", "Messages"), Turns("turns", "Turns"), Yours("engaged", "Your time"), Time("time", "Agent time");
+    Messages("messages", "Messages"), Turns("turns", "Turns"), Yours("engaged", "Your Time"), Time("time", "Agent Time");
 
     fun points(source: ActivityReport.Source): List<Double> = when (this) {
         Messages -> source.messagePoints
@@ -122,7 +122,7 @@ private enum class TurnBreakdown(val raw: String, val label: String) {
 private enum class Who(val raw: String, val label: String) { You("you", "You"), Agents("agents", "Agents") }
 
 /** What the heatmap's cells are coloured by. */
-private enum class HourMeasure(val raw: String, val label: String) { Time("time", "Time spent"), Messages("messages", "Messages sent") }
+private enum class HourMeasure(val raw: String, val label: String) { Time("time", "Time Spent"), Messages("messages", "Messages Sent") }
 
 private const val MEASURE_KEY = "activity.measure"
 private const val BREAKDOWN_KEY = "activity.breakdown"
@@ -137,7 +137,7 @@ private fun listHeight(): Dp = maxOf(240.dp, LocalConfiguration.current.screenHe
 private fun Hours(report: ActivityReport, beside: Boolean) {
     var measure by remember { mutableStateOf(HourMeasure.entries.firstOrNull { it.raw == Preferences.string(HOURS_KEY) } ?: HourMeasure.Time) }
     val busiest = if (measure == HourMeasure.Time) report.busiestTime else report.busiestMessages
-    Section("When you work", busiest, loading = report.loading, stacked = true, trailing = {
+    Section("When You Work", busiest, loading = report.loading, stacked = true, trailing = {
         Segmented(HourMeasure.entries.map { it.label to it }, measure, {
             measure = it
             Preferences.set(HOURS_KEY, it.raw)
@@ -268,7 +268,7 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
     var measure by remember { mutableStateOf(ActivityMeasure.entries.firstOrNull { it.raw == Preferences.string(MEASURE_KEY) } ?: ActivityMeasure.Messages) }
     val shown = report.sources.filter { measure.total(it) > 0 }
     val index = pointed?.takeIf { it in report.starts.indices }
-    Section("Over time", stacked = true, trailing = {
+    Section("Over Time", stacked = true, trailing = {
         Segmented(ActivityMeasure.entries.map { it.label to it }, measure, {
             measure = it
             Preferences.set(MEASURE_KEY, it.raw)
@@ -391,7 +391,7 @@ private fun Outcomes(report: ActivityReport, modifier: Modifier) {
     val palette = LocalPalette.current
     Card(modifier) {
         Box(Modifier.tableHeader(breakdownHeaderHeight()).padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
-            Text("How they ended", size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground)
+            Text("How They Ended", size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground)
         }
         ThemeDivider()
         report.outcomes.forEachIndexed { index, line ->
@@ -478,7 +478,7 @@ private fun Features(report: ActivityReport, beside: Boolean) {
             } else {
                 FeatureColumn(report.features, Modifier.fillMaxWidth())
             }
-            Who.Agents -> FeatureCard("Motile tools", report.agentFeatures.sumOf { it.count }, report.agentFeatures, Modifier.fillMaxWidth())
+            Who.Agents -> FeatureCard("Motile Tools", report.agentFeatures.sumOf { it.count }, report.agentFeatures, Modifier.fillMaxWidth())
         }
     }
 }
