@@ -778,6 +778,7 @@ object TextMarks {
     const val quote = "motile.quote"
     const val reply = "motile.reply"
     const val model = "motile.model"
+    const val server = "motile.server"
 
     /** The mark a chip of the kind is drawn by. */
     fun of(kind: ChipKind): String = when (kind) {
@@ -786,6 +787,7 @@ object TextMarks {
         ChipKind.Quote -> quote
         ChipKind.Reply -> reply
         ChipKind.Model -> model
+        ChipKind.Server -> server
         else -> skill
     }
 

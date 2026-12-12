@@ -2,7 +2,7 @@ package app.motile.core
 
 import app.motile.platform.Symbol
 
-/** The skills that fit the word being typed before the composer's cursor, or the models and the threads after an `@`, as the core ranks them, and the word they would replace. */
+/** The skills that fit the word being typed before the composer's cursor, or the servers, the models and the threads after an `@`, as the core ranks them, and the word they would replace. */
 data class SkillMenu(val typed: String, val rows: List<SkillRow>) {
     constructor(json: JSON) : this(json.string("typed"), json.objects("rows").map(::SkillRow))
 }
@@ -17,8 +17,8 @@ data class SkillRow(
     val symbol: Symbol,
     /** The link to the thread it is, which picking it writes in place of the word typed. */
     val link: String? = null,
-    /** The model it is, whose mention picking it writes in place of the word typed. */
-    val model: ModelMention? = null,
+    /** The model or the server it is, whose mention picking it writes in place of the word typed. */
+    val mention: ChipMention? = null,
 ) {
     val id: String get() = name
 
@@ -27,16 +27,16 @@ data class SkillRow(
 
     constructor(json: JSON) : this(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
-        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"), ModelMention.of(json.obj("model")),
+        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"), ChipMention.of(json),
     )
 }
 
-/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file of the thread's folder a reply points at, or a model a message names. */
+/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file of the thread's folder a reply points at, or a model or a server a message names. */
 enum class ChipKind {
-    Skill, Command, Thread, Quote, Reply, File, Model;
+    Skill, Command, Thread, Quote, Reply, File, Model, Server;
 
     /** A link's chip, which is one as soon as the link is whole. */
-    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply
+    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server
 }
 
 /** The file a reply's chip opens: its path in the thread's folder, the lines it points at, counted from 1, and the path as the reply writes it. */
@@ -46,45 +46,46 @@ data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? =
 
 /**
  * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the side chat command it starts with,
- * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, or a model it names.
- * `written` is what a thread's, a quote's or a file's chip stands for in the text, which copying gives.
+ * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, or a model or a server it
+ * names. `written` is what a thread's, a quote's, a file's, a model's or a server's chip stands for in the text, which copying gives.
  */
 data class SkillSpan(
     val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null,
-    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val model: ModelMention? = null,
+    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val mention: ChipMention? = null,
 ) {
-    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), ModelMention.of(json.obj("model")))
+    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), ChipMention.of(json))
 
-    private constructor(json: JSON, quote: ChipQuote?, model: ModelMention?) : this(
+    private constructor(json: JSON, quote: ChipQuote?, mention: ChipMention?) : this(
         json.int("start"), json.int("len"), json.string("name"), json.string("label"),
         when {
             quote != null -> if (quote.reply) ChipKind.Reply else ChipKind.Quote
             json.obj("thread") != null -> ChipKind.Thread
             json.obj("file") != null -> ChipKind.File
-            model != null -> ChipKind.Model
+            mention != null -> mention.kind
             json.bool("command") -> ChipKind.Command
             else -> ChipKind.Skill
         },
         json.obj("thread")?.string("url"),
         json.obj("file")?.let(::ChipFile),
-        quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written"),
+        quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written")
+            ?: mention?.written,
         quote,
-        model,
+        mention,
     )
 
     val end: Int get() = start + length
 
     companion object {
-        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's mention. */
+        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's or a server's mention. */
         fun mayBeIn(text: String): Boolean =
             text.contains('$') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
-                text.contains("model:")
+                text.contains("model:") || text.contains("](motile://server/")
     }
 }
 
-/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, the link to a thread, or a model's mention. */
+/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, the link to a thread, or a model's or a server's mention. */
 data class SkillPick(
-    val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val model: ModelMention? = null,
+    val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val mention: ChipMention? = null,
 )
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
@@ -176,12 +177,12 @@ fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
     val kind = when {
-        picked.model != null -> ChipKind.Model
+        picked.mention != null -> picked.mention.kind
         picked.link != null -> ChipKind.Thread
         picked.command -> ChipKind.Command
         else -> ChipKind.Skill
     }
-    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link, picked.model)
+    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link, picked.mention)
     closeSkillMenu()
 }
 

@@ -206,14 +206,14 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let thread = storage.attribute(.motileThread, at: range.location, effectiveRange: nil) as? String
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
             let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
-            let agent = (storage.attribute(.motileModel, at: range.location, effectiveRange: nil) as? String).flatMap(ModelMention.agent(in:))
-            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : agent != nil ? .model : .skill)
+            let mention = storage.chipMention(at: range.location)
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
             let lit = self.litChip == range || self.heldChip == range
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
             let font = Typesetter.messageFont
             // A chip a line breaks is a piece on each line, open where it is cut, as CSS slices an inline box.
-            enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
+            enumerateLineFragments(forGlyphRange: glyphs) { line, used, container, lineGlyphs, _ in
                 guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
                 let cutBefore = onLine.location > glyphs.location
                 let cutAfter = NSMaxRange(onLine) < NSMaxRange(glyphs)
@@ -223,9 +223,9 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
                     let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
                     let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
-                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font)
+                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
                     SkillChip.drawBox(
-                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, agent: agent, lit: lit, cutBefore: cutBefore,
+                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, mention: mention, lit: lit, cutBefore: cutBefore,
                         cutAfter: cutAfter
                     )
                 }
@@ -312,12 +312,12 @@ extension NSAttributedString {
         return range
     }
 
-    /// The whole of the thread's, the quote's, the file's or the model's chip at the index, which opens it.
+    /// The whole of the thread's, the quote's, the file's, the model's or the server's chip at the index, which opens it.
     func chipRange(at index: Int) -> NSRange? {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileModel].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }

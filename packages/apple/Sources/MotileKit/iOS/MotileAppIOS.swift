@@ -240,6 +240,7 @@ private enum RootSheet: Identifiable {
     case signIn(ThreadSignIn)
     case updateByHand(UpdateByHand)
     case serverStats(Server)
+    case model(MentionedModel)
     case moveThread(MoveThreadChoice)
 
     var id: String {
@@ -254,6 +255,7 @@ private enum RootSheet: Identifiable {
         case .signIn(let request): "sign-in-\(request.id)"
         case .updateByHand(let request): "update-by-hand-\(request.id)"
         case .serverStats(let server): "server-stats-\(server.id)"
+        case .model(let mentioned): "model-\(mentioned.id)"
         case .moveThread(let choice): "move-\(choice.id)"
         }
     }
@@ -308,6 +310,8 @@ struct RootView: View {
                     UpdateByHandSheet(request: request)
                 case .serverStats(let server):
                     ServerStatsSheet(server: server)
+                case .model(let mentioned):
+                    ModelSheet(mentioned: mentioned)
                 case .moveThread(let choice):
                     MoveThreadSheet(choice: choice)
                 }
@@ -352,6 +356,7 @@ struct RootView: View {
             if let request = store.signingInThread { return .signIn(request) }
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
+            if let mentioned = store.mentionedModel { return .model(mentioned) }
             return nil
         } set: { new in
             guard new == nil else { return }
@@ -365,6 +370,7 @@ struct RootView: View {
             if store.signingInThread != nil { return store.signingInThread = nil }
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }
+            if store.mentionedModel != nil { return store.mentionedModel = nil }
             store.showsThreadSettings = false
             store.showsBranches = false
         }

@@ -635,6 +635,7 @@ impl Builder<'_> {
                             file: None,
                             quote: None,
                             model: None,
+                            server: None,
                         });
                     }
                     Target::File(file) => {
@@ -687,6 +688,7 @@ impl Builder<'_> {
             file: Some(file),
             quote: None,
             model: None,
+            server: None,
         });
     }
 

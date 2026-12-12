@@ -215,7 +215,7 @@ struct ComposerTextView: UIViewRepresentable {
             }
             guard !ended.isEmpty else { return }
             for span in ended.reversed() {
-                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, model: span.model, beside: parent.font), space: false)
+                replace(span.range, with: SkillChipAttachment(label: span.label, kind: span.kind, written: span.written, mention: span.mention, beside: parent.font), space: false)
             }
             // The text view lays the chips out after this, and only then fits its new height.
             DispatchQueue.main.async { [weak self] in self?.measure(deferred: false) }
@@ -225,7 +225,7 @@ struct ComposerTextView: UIViewRepresentable {
         func put(_ pick: SkillPick) {
             guard let view = textView else { return }
             guard let typed = (view.text as NSString).skillWord(endingAt: view.selectedRange.location) else { return }
-            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, model: pick.model, beside: parent.font), space: true)
+            replace(typed, with: SkillChipAttachment(label: pick.label, kind: pick.kind, written: pick.written, mention: pick.mention, beside: parent.font), space: true)
         }
 
         private func replace(_ range: NSRange, with chip: SkillChipAttachment, space: Bool) {

@@ -1,7 +1,7 @@
 //! The skills that fit the word typed before the composer's cursor, as the Mac app's
 //! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it. A
-//! word that starts with `@` lists models and threads, whose mentions and links the composer shows
-//! as chips too.
+//! word that starts with `@` lists servers, models and threads, whose mentions and links the
+//! composer shows as chips too.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -10,7 +10,8 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::model_mentions::MenuModel;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::{ChipModel, ChipQuote, ChipThread, SkillChip};
+use motile_core::render::rows::{ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip};
+use motile_core::server_mentions::MenuServer;
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -43,6 +44,9 @@ pub struct SkillRow {
     /// The model it is, whose mention picking it writes in place of the word typed.
     #[serde(default)]
     pub model: Option<MenuModel>,
+    /// The server it is, whose mention picking it writes in place of the word typed.
+    #[serde(default)]
+    pub server: Option<MenuServer>,
 }
 
 /// A skill a text names by its `$name`, the side chat command it starts with, a thread it links
@@ -61,6 +65,8 @@ pub struct SkillSpan {
     pub quote: Option<ChipQuote>,
     #[serde(default)]
     pub model: Option<ChipModel>,
+    #[serde(default)]
+    pub server: Option<ChipServer>,
 }
 
 #[derive(Deserialize, Default)]
@@ -69,7 +75,7 @@ struct Chips {
 }
 
 /// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
-/// Motile's own command's, or a thread's.
+/// Motile's own command's, a thread's, a model's or a server's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillPick {
     pub id: u64,
@@ -88,6 +94,8 @@ pub enum PickKind {
     Thread(String),
     /// A model, by the mention that names it.
     Model(String),
+    /// A server, by the link that names it.
+    Server(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -286,6 +294,7 @@ impl Store {
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
         let kind = match (&row.model, &row.link, row.source.as_str()) {
+            _ if let Some(server) = &row.server => PickKind::Server(server.written.clone()),
             (Some(model), _, _) => PickKind::Model(model.written.clone()),
             (None, Some(link), _) => PickKind::Thread(link.clone()),
             (None, None, "Motile") => PickKind::Command,
@@ -340,13 +349,15 @@ impl Store {
 }
 
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
-/// or an answer's, or a model's mention.
+/// or an answer's, or a model's or a server's mention.
 pub fn may_have_chips(text: &str) -> bool {
-    use motile_protocol::{quotes, thread_links};
+    use motile_protocol::{quotes, server_mentions, thread_links};
     text.contains('$')
         || text.contains("model:")
         || text.trim_start().starts_with('/')
-        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY].iter().any(|scheme| text.contains(scheme))
+        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY, server_mentions::SCHEME]
+            .iter()
+            .any(|scheme| text.contains(scheme))
 }
 
 /// The chips of `draft` where they are in `text`, the draft without the space around it.
@@ -396,6 +407,7 @@ mod tests {
         assert!(may_have_chips("as [it said](motile://quote/s1/t1/i1)"));
         assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
         assert!(may_have_chips("ask model:claude-code/claude-opus-5-5"));
+        assert!(may_have_chips("run it on [studio](motile://server/ab12)"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 
@@ -421,6 +433,7 @@ mod tests {
             file: None,
             quote: None,
             model: None,
+            server: None,
         };
         assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
         assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");

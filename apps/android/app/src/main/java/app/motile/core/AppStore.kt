@@ -390,6 +390,8 @@ class AppStore(private val context: Context) {
     private var statsPlaceholders by mutableStateOf<ServerStats.Placeholders?>(null)
     /** The server whose sheet of what its machine does is open. */
     var statsServerID by mutableStateOf<String?>(null)
+    /** The model whose sheet is open. */
+    var mentionedModel by mutableStateOf<MentionedModel?>(null)
     /** The servers whose sheet is open. */
     private val watchedStats = mutableSetOf<String>()
     /** Every server's projects as the core sent them, the removed servers' too. */
@@ -1389,6 +1391,17 @@ class AppStore(private val context: Context) {
     }
 
     fun server(id: String?): Server? = servers.firstOrNull { it.id == id } ?: removedServers.firstOrNull { it.id == id }
+
+    /**
+     * Opens the sheet of what a chip names: a server's of what its machine does, or a model's as `serverID`, the thread's server,
+     * runs it. A server the client doesn't know opens nothing.
+     */
+    fun showSheet(mention: ChipMention, serverID: String) {
+        when (mention) {
+            is ModelMention -> mentionedModel = MentionedModel(mention, serverID)
+            is ServerMention -> statsServerID = server(mention.id)?.id
+        }
+    }
 
     /** The servers whose agents' spending the usage counts: the removed ones' too, from the copies. */
     val usageServers: List<Server> get() = servers + removedServers

@@ -3,7 +3,8 @@
 //! The side chat command a message starts with is one in the working colour with the side chat's
 //! symbol, and so is a thread it links to, with its project's icon, a reply it quotes or answers,
 //! with the quote's or the reply's symbol, and a file of the thread's folder a reply points at, with
-//! the file's icon. A model a message names is one in the text's colour, with its agent's logo.
+//! the file's icon. A model a message names is one in the text's colour, with its agent's logo, and
+//! so is a server it names, with the server's icon.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -24,6 +25,8 @@ pub enum Kind {
     Reply,
     File,
     Model(Agent),
+    /// A server, by its icon.
+    Server(&'static str),
 }
 
 impl Kind {
@@ -36,6 +39,7 @@ impl Kind {
             Self::Reply => "reply",
             Self::File => "file-text",
             Self::Model(_) => SYMBOL,
+            Self::Server(icon) => icon,
         }
     }
 
@@ -43,24 +47,29 @@ impl Kind {
         match self {
             Self::Skill => c.skill,
             Self::Command | Self::Thread | Self::Quote | Self::Reply | Self::File => c.process,
-            Self::Model(_) => c.foreground,
+            Self::Model(_) | Self::Server(_) => c.foreground,
         }
     }
 
-    /// Its wash, `lit` at `lit_tint` for the coloured kinds. A model's is in the text's colour,
-    /// which the coloured kinds' opacities leave too strong.
+    /// A model's or a server's, in the text's colour.
+    fn is_mention(self) -> bool {
+        matches!(self, Self::Model(_) | Self::Server(_))
+    }
+
+    /// Its wash, `lit` at `lit_tint` for the coloured kinds. A model's and a server's are in the
+    /// text's colour, which the coloured kinds' opacities leave too strong.
     fn wash(self, c: &Colors, lit: bool, lit_tint: Opacity) -> Hsla {
-        let opacity = match (self, lit) {
-            (Self::Model(_), false) => Opacity::ChipTint,
-            (Self::Model(_), true) => Opacity::ChipTintLit,
-            (_, false) => Opacity::ColorTint,
-            (_, true) => lit_tint,
+        let opacity = match (self.is_mention(), lit) {
+            (true, false) => Opacity::ChipTint,
+            (true, true) => Opacity::ChipTintLit,
+            (false, false) => Opacity::ColorTint,
+            (false, true) => lit_tint,
         };
         c.at(self.color(c), opacity)
     }
 
     fn edge(self, c: &Colors) -> Hsla {
-        let opacity = if matches!(self, Self::Model(_)) { Opacity::ChipEdge } else { Opacity::ColorTintChart };
+        let opacity = if self.is_mention() { Opacity::ChipEdge } else { Opacity::ColorTintChart };
         c.at(self.color(c), opacity)
     }
 }

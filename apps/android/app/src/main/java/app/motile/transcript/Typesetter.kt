@@ -161,7 +161,7 @@ object Typesetter {
         builder.addStyle(chipStyle, start, end)
         builder.addStyle(symbolStyle, start + 1, start + 2)
         builder.addStyle(SkillChip.leadStyle, start, start + 1)
-        builder.addStringAnnotation(TextMarks.of(chip.kind), chip.model?.mark ?: chip.name, start, end)
+        builder.addStringAnnotation(TextMarks.of(chip.kind), chip.mention?.mark ?: chip.name, start, end)
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
         chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
         chip.quote?.let { quote -> builder.addLink(LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { Platform.openQuote(quote) }, start, end) }

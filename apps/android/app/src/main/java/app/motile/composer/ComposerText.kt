@@ -183,7 +183,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
         replace(selection.min, selection.max, typed)
     }
 
-    /** Puts the picked skill, command, thread or model in place of the word typed before the cursor, as its chip. */
+    /** Puts the picked skill, command, thread, model or server in place of the word typed before the cursor, as its chip. */
     fun put(pick: SkillPick?) {
         if (pick == null || pick.id == picked) return
         picked = pick.id
@@ -194,10 +194,10 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
             ChipKind.Thread, ChipKind.Quote, ChipKind.Reply -> pick.link ?: return
             ChipKind.Command -> "/" + pick.name
             ChipKind.Skill, ChipKind.File -> "$" + pick.name
-            ChipKind.Model -> pick.model?.written ?: return
+            ChipKind.Model, ChipKind.Server -> pick.mention?.written ?: return
         }
         replace(word.first, word.last + 1, "$written ")
-        chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.kind, pick.model)
+        chips = chips + ChipRange(word.first, written, pick.name, pick.label, pick.kind, pick.mention)
     }
 
     private fun replace(start: Int, end: Int, with: String) {
@@ -234,7 +234,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
 
     private fun chipRanges(text: String, spans: List<SkillSpan>): List<ChipRange> = spans
         .filter { it.start >= 0 && it.end <= text.length }
-        .map { ChipRange(it.start, text.substring(it.start, it.end), it.name, it.label, it.kind, it.model) }
+        .map { ChipRange(it.start, text.substring(it.start, it.end), it.name, it.label, it.kind, it.mention) }
 
     /** Keeps the chips where their text moved to, and has a delete that cuts into one take it whole. */
     val keeper = InputTransformation {
@@ -389,7 +389,7 @@ private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawChips(
 ) {
     if (layout == null) return
     for ((range, chip) in model.shownChips()) {
-        drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark, chip.kind, chip.threadID, chip.model?.agent)
+        drawBox(layout, range.first, range.last + 1, scroll.value.toFloat(), palette, dark, chip.kind, chip.threadID, chip.mention)
     }
 }
 

@@ -26,6 +26,8 @@ const ROWS_TOP: f32 = 12.;
 /// Between one part's chart and the next part's name: clearly more than a name and its chart.
 const ROW_GAP: f32 = 20.;
 const SYMBOL_GAP: f32 = 5.;
+/// Between the server's icon and its name in the header.
+const ICON_GAP: f32 = 6.;
 /// Between a part's name and its chart, so that they read as one.
 const CHART_GAP: f32 = 6.;
 /// A meter is a thin line, so it stands further from its name than a chart's bars do.
@@ -48,14 +50,14 @@ pub fn show_stats(store: &mut Store, short_name: &str) -> bool {
     if store.live_servers().count() > 1 {
         Shelf::Servers.open(&mut store.prefs, true);
     }
-    store.open_stats(&id);
+    store.open_stats(&id, false);
     true
 }
 
 impl Sidebar {
     /// Gives the dropdown the keys while it is open, and what had them back once it closes.
     pub(super) fn follow_stats(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.store.read(cx).server_stats.open_server().map(str::to_string);
+        let open = self.store.read(cx).server_stats.line_server().map(str::to_string);
         if open == self.stats_shown {
             return;
         }
@@ -79,7 +81,7 @@ impl Sidebar {
     /// elsewhere closes it.
     pub(super) fn stats_dropdown(&self, window: &Window, cx: &App) -> Option<Deferred> {
         let store = self.store.read(cx);
-        let server = store.server(store.server_stats.open_server())?.clone();
+        let server = store.server(store.server_stats.line_server())?.clone();
         let line = self.row_bounds.borrow().get(&line_key(&server.id)).copied()?;
         let close = {
             let store = self.store.clone();
@@ -109,7 +111,9 @@ impl Sidebar {
     }
 }
 
-fn stats_card(store: &Entity<Store>, server: &Server, room: Pixels, cx: &App) -> Div {
+/// The card of what the server's machine does, at most `room` tall, which its line in the sidebar
+/// and its chip in a message open.
+pub fn stats_card(store: &Entity<Store>, server: &Server, room: Pixels, cx: &App) -> Div {
     let c = colors(cx);
     let rows = div()
         .px(px(EDGE))
@@ -133,8 +137,8 @@ fn stats_card(store: &Entity<Store>, server: &Server, room: Pixels, cx: &App) ->
         .child(FadingScroll::new("server-stats-rows", f32::from(room)).shrinks().fill(c.popover).child(rows))
 }
 
-/// The server's name over its uptime, the update's button at their end and, while the update
-/// goes, how far it is under them.
+/// The server's icon and name over its uptime, the update's button at their end and, while the
+/// update goes, how far it is under them.
 fn header(store: &Entity<Store>, server: &Server, cx: &App) -> Div {
     let c = colors(cx);
     let state = store.read(cx);
@@ -159,11 +163,17 @@ fn header(store: &Entity<Store>, server: &Server, cx: &App) -> Div {
         .whitespace_nowrap()
         .child(
             div()
-                .truncate()
+                .flex()
+                .items_center()
+                .gap(px(ICON_GAP))
                 .text_size(TextSize::Sm)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.foreground)
-                .child(server.name.clone()),
+                .child(
+                    icons::symbol(server.icon, IconSize::Sm)
+                        .when_some(server.down_tint(c), |symbol, tint| symbol.text_color(tint)),
+                )
+                .child(div().min_w_0().truncate().child(server.name.clone())),
         )
         .child(
             div()

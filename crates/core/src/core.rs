@@ -74,8 +74,9 @@ use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
 use crate::server_links;
+use crate::server_mentions::KnownServer;
 use crate::server_stats;
-use crate::skills;
+use crate::skills::{self, Named};
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
 use crate::voice;
@@ -412,6 +413,20 @@ impl Server {
 
     fn icon(&self) -> &'static str {
         self.device.icon.as_deref().and_then(server_icon).unwrap_or_else(|| self.detected_icon())
+    }
+
+    fn known(&self) -> KnownServer {
+        KnownServer {
+            id: self.device.public_key.clone(),
+            name: short_name(&self.device.name),
+            icon: self.icon().to_string(),
+            os: self
+                .info
+                .as_ref()
+                .and_then(|info| info.machine.as_ref())
+                .map(|machine| machine.os.clone())
+                .unwrap_or_default(),
+        }
     }
 }
 
@@ -3101,6 +3116,17 @@ impl Core {
         KnownModel::of(servers.flat_map(|server| server.info.iter().flat_map(|info| &info.models)))
     }
 
+    /// The account's servers, which name the chips of the servers the messages name. Removed ones
+    /// too, as messages from before name them.
+    fn known_servers(&self) -> Vec<KnownServer> {
+        self.servers.iter().map(Server::known).collect()
+    }
+
+    /// The models and the servers the chips of a message are named by.
+    fn named(&self) -> Named {
+        Named { models: self.known_models(None), servers: self.known_servers() }
+    }
+
     /// The account's servers' names, by id.
     fn server_names(&self) -> HashMap<String, String> {
         let names =
@@ -3114,7 +3140,8 @@ impl Core {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let thread = server.and_then(|server| server.threads.get(thread_id));
         let cwd = thread.map(|thread| thread.cwd.clone()).unwrap_or_default();
-        let places = Places { models: self.known_models(None), ..Places::of(&server_id, thread, self.server_names()) };
+        let Named { models, servers } = self.named();
+        let places = Places { models, servers, ..Places::of(&server_id, thread, self.server_names()) };
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let splices = [open.transcript.set_cwd(&cwd), open.transcript.set_places(places)];
         for splice in splices.into_iter().flatten() {
@@ -5384,7 +5411,12 @@ impl Core {
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
                 let threads = || self.thread_choices(&server_id, thread_id.as_deref());
                 let models = || self.known_models(Some(&server_id));
-                if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models()) {
+                let servers = || {
+                    let others =
+                        self.servers.iter().filter(|server| !server.removed && server.device.public_key != server_id);
+                    others.map(Server::known).collect::<Vec<_>>()
+                };
+                if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models(), &servers()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
@@ -5401,9 +5433,9 @@ impl Core {
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
-                let models = self.known_models(None);
+                let named = self.named();
                 if motile_protocol::skills::mentions(&text).is_empty() {
-                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], &models, side_chats) })));
+                    return self.reply(id, Ok(json!({ "chips": skills::chips(&text, &[], &named, side_chats) })));
                 }
                 self.answer_with_skills(
                     id,
@@ -5411,7 +5443,7 @@ impl Core {
                     project_id,
                     account,
                     false,
-                    move |skills| json!({ "chips": skills::chips(&text, skills, &models, side_chats) }),
+                    move |skills| json!({ "chips": skills::chips(&text, skills, &named, side_chats) }),
                 );
             }
             Command::Collapses { text } => {
@@ -7194,8 +7226,8 @@ impl Core {
         let since = self.cache.synced_rev(thread_id);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
-        let places =
-            Places { models: self.known_models(None), ..Places::of(server_id, thread.as_ref(), self.server_names()) };
+        let Named { models, servers } = self.named();
+        let places = Places { models, servers, ..Places::of(server_id, thread.as_ref(), self.server_names()) };
         let mut transcript = Transcript::new(&cwd);
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);

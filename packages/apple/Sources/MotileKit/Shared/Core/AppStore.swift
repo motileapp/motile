@@ -408,6 +408,8 @@ final class AppStore {
     private var statsPlaceholders: ServerStats.Placeholders?
     /// The server whose sheet of what its machine does is open, on iOS.
     var statsServerID: String?
+    /// The model whose sheet is open, on iOS.
+    var mentionedModel: MentionedModel?
     /// The servers whose dropdown is open.
     @ObservationIgnored private var watchedStats: Set<String> = []
     /// Every server's projects as the core sent them, the removed servers' too.
@@ -2104,6 +2106,15 @@ final class AppStore {
         case .shown(let stats): stats
         case .loading: statsPlaceholders?.loading
         case .unknown: statsPlaceholders?.unknown
+        }
+    }
+
+    /// Opens the sheet of what a chip names on iOS: a server's of what its machine does, or a
+    /// model's as `serverID`, the thread's server, runs it. A server the client doesn't know opens nothing.
+    func showSheet(of mention: ChipMention, serverID: String) {
+        switch mention {
+        case .model(let model): mentionedModel = MentionedModel(mention: model, serverID: serverID)
+        case .server(let server): statsServerID = self.server(server.id)?.id
         }
     }
 
