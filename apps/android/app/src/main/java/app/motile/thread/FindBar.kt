@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.closeFind
 import app.motile.core.setFindQuery
+import app.motile.core.shortcutHelp
 import app.motile.core.stepFind
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -55,20 +56,43 @@ object FindBar {
     val gap = 6.dp
 }
 
-/**
- * Finding in the open thread, as a browser finds in a page: a card over the top of the thread, over
- * the toast, with the field, how many matches there are and which one is current, and the buttons
- * that go to the one before and the next and close it.
- */
+/** Finding in the open thread, as a browser finds in a page: a card over the top of the thread, over the toast. */
 @Composable
 fun FindBar(modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val find = store.find
+    FindCard(
+        "Search in thread", find.query, { store.setFindQuery(it) },
+        label = find.label, count = find.count, focusRequests = find.focusRequests,
+        step = { store.stepFind(back = it) }, close = { store.closeFind() }, modifier = modifier,
+    )
+}
+
+/**
+ * The card finding shows, as a browser's: the field, how many matches there are and which one is
+ * current, and the buttons that go to the one before and the next and close it. Enter goes to the
+ * next match, with Shift the one before; Esc closes it.
+ */
+@Composable
+fun FindCard(
+    placeholder: String,
+    query: String,
+    onQuery: (String) -> Unit,
+    label: String,
+    count: Int,
+    /** Asks the field to take the keys and select what it has, each time it goes up. */
+    focusRequests: Int,
+    step: (back: Boolean) -> Unit,
+    close: () -> Unit,
+    modifier: Modifier = Modifier,
+    onFocus: (Boolean) -> Unit = {},
+) {
+    val store = LocalStore.current
     val palette = Theme.colors
     val size = ControlSize.Regular
     val focus = remember { FocusRequester() }
-    // A bar that has just come in takes the keys once it is placed.
-    LaunchedEffect(find.focusRequests) {
+    // A card that has just come in takes the keys once it is placed.
+    LaunchedEffect(focusRequests) {
         withFrameNanos {}
         runCatching { focus.requestFocus() }
     }
@@ -84,34 +108,33 @@ fun FindBar(modifier: Modifier = Modifier) {
         ) {
             Box(Modifier.weight(1f)) {
                 InputField(
-                    "Search in thread", find.query, { store.setFindQuery(it) },
+                    placeholder, query, onQuery,
                     Modifier
-                        .onEscape { store.closeFind() }
+                        .onEscape(close)
                         .onPreviewKeyEvent { event ->
                             if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
-                            if (event.type == KeyEventType.KeyDown) store.stepFind(back = event.isShiftPressed)
+                            if (event.type == KeyEventType.KeyDown) step(event.isShiftPressed)
                             true
                         },
                     icon = Symbol.Search,
                     variant = InputVariant.Bare,
                     focusRequester = focus,
+                    onFocusChange = onFocus,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    onSubmit = { store.stepFind(back = false) },
-                    selectAllRequests = find.focusRequests,
+                    onSubmit = { step(false) },
+                    selectAllRequests = focusRequests,
                 )
             }
-            val label = find.label
             if (label.isNotEmpty()) {
                 Text(
                     label, Modifier.padding(horizontal = size.gap), size = size.textSize,
-                    color = if (find.count == 0) palette.mutedStrongerForeground else palette.mutedForeground, maxLines = 1,
+                    color = if (count == 0) palette.mutedStrongerForeground else palette.mutedForeground, maxLines = 1,
                 )
             }
             Box(Modifier.padding(horizontal = size.gap).width(1.dp).height(size.height - FindBar.margin * 2).background(palette.borderPopover))
-            val help = { words: String, command: String -> store.shortcuts.label(command)?.let { "$words ($it)" } ?: words }
-            ActionButton(icon = Symbol.ChevronUp, help = help("Previous match", "find.previous"), disabled = find.count == 0) { store.stepFind(back = true) }
-            ActionButton(icon = Symbol.ChevronDown, help = help("Next match", "find.next"), disabled = find.count == 0) { store.stepFind(back = false) }
-            ActionButton(icon = Symbol.X, help = "Close") { store.closeFind() }
+            ActionButton(icon = Symbol.ChevronUp, help = store.shortcutHelp("Previous match", "find.previous"), disabled = count == 0) { step(true) }
+            ActionButton(icon = Symbol.ChevronDown, help = store.shortcutHelp("Next match", "find.next"), disabled = count == 0) { step(false) }
+            ActionButton(icon = Symbol.X, help = "Close") { close() }
         }
     }
 }

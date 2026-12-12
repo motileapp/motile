@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.AttachedFile
+import app.motile.core.ShownIn
 import app.motile.core.ViewedMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -37,21 +38,18 @@ import java.io.File
  * The files attached to a message, in its bubble: the images and videos as tiles that open in the
  * viewer, and the others under them as the cards an agent's files are, side by side where they fit.
  * The tiles and the cards are all one size, so the row knows its height before any picture is on
- * this device.
+ * this device. `shownIn` is their row, by which the viewer finds them among the thread's images and videos.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AttachedFiles(files: List<AttachedFile>, modifier: Modifier = Modifier) {
-    val store = LocalStore.current
+fun AttachedFiles(files: List<AttachedFile>, modifier: Modifier = Modifier, shownIn: ShownIn? = null) {
+    val actions = LocalTranscript.current
     val pictured = files.filter { it.pictured }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AttachedFiles.gap)) {
         if (pictured.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AttachedFiles.gap), verticalArrangement = Arrangement.spacedBy(AttachedFiles.gap)) {
                 pictured.forEachIndexed { index, file ->
-                    Tile(file) {
-                        val viewed = pictured.mapNotNull { shown -> shown.media?.let { ViewedMedia(shown.name, shown.video, ViewedMedia.Source.Media(it)) } }
-                        store.view(viewed, index)
-                    }
+                    Tile(file, shownIn) { actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, index) }
                 }
             }
         }
@@ -97,7 +95,7 @@ object AttachedFiles {
 
 /** One image or video: all of its picture, fitted in the tile, with a play sign on a video. */
 @Composable
-private fun Tile(file: AttachedFile, open: () -> Unit) {
+private fun Tile(file: AttachedFile, shownIn: ShownIn?, open: () -> Unit) {
     val store = LocalStore.current
     val scope = rememberCoroutineScope()
     val key = file.picture?.let { "tile:$it" }
@@ -113,7 +111,7 @@ private fun Tile(file: AttachedFile, open: () -> Unit) {
         modifier = Modifier.size(AttachedFiles.tile).semantics { contentDescription = file.name },
         onClick = open,
     ) {
-        val viewed = file.media?.let { ViewedMedia(file.name, file.video, ViewedMedia.Source.Media(it)) }
+        val viewed = file.viewed(shownIn)
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
         PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius), checker = checker) {
@@ -121,6 +119,9 @@ private fun Tile(file: AttachedFile, open: () -> Unit) {
         }
     }
 }
+
+private fun AttachedFile.viewed(shownIn: ShownIn?): ViewedMedia? =
+    media?.let { ViewedMedia(name, video, ViewedMedia.Source.Media(it), shownIn = shownIn) }
 
 /** Fetches the file of the media and hands it over, when it can be had. */
 fun fetchThen(store: AppStore, scope: CoroutineScope, id: String, done: (File) -> Unit) {

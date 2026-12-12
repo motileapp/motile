@@ -232,6 +232,11 @@ final class AppStore {
     var settingsTarget: String?
     /// What is typed in the settings' search.
     var settingsQuery = ""
+    /// ⌘, asks the settings' search to take the keys, as it opens the settings with a keyboard.
+    var settingsSearchFocusAsked = false
+    /// The group or row a search opened, lit for a while to show what was found.
+    private(set) var settingsLit: String?
+    private var settingsLighting = 0
     /// A step `do.sh` gave the MCP Servers page on iOS: "add", "add <address>", "unfold <name>",
     /// "try <name>", "rename <name>", "key <name>", "remove <name>", "activity", "call".
     var mcpStep: String?
@@ -366,6 +371,8 @@ final class AppStore {
     @ObservationIgnored var skillPickWaiting: (() -> Void)?
     /// The word whose menu was put away, which stays away until another is typed.
     @ObservationIgnored var skillMenuDismissed: String?
+    /// The text before the cursor the menu was last asked for, while it may be open.
+    @ObservationIgnored var skillMenuTyped: String?
     /// Counts up when a thread or a draft is brought to the front, which puts away a sidebar
     /// that lies over it.
     private(set) var threadsShown = 0
@@ -405,6 +412,8 @@ final class AppStore {
     private var statsPlaceholders: ServerStats.Placeholders?
     /// The server whose sheet of what its machine does is open, on iOS.
     var statsServerID: String?
+    /// The model whose sheet is open, on iOS.
+    var mentionedModel: MentionedModel?
     /// The servers whose dropdown is open.
     @ObservationIgnored private var watchedStats: Set<String> = []
     /// Every server's projects as the core sent them, the removed servers' too.
@@ -586,6 +595,9 @@ final class AppStore {
     var attachmentsByKey: [String: [Attachment]] = [:]
     /// The images and videos the viewer has open over the window.
     private(set) var viewing: Viewing?
+    /// The viewer waits to open until the core says what else the thread shows.
+    @ObservationIgnored private var viewerOpening: UUID?
+    private static let threadMediaWait: TimeInterval = 0.3
     /// Told as soon as the viewer opens, so that it starts moving in the frame after the tap.
     @ObservationIgnored var opensViewer: (() -> Void)?
     /// An HtmlView's page open over the window.
@@ -625,10 +637,14 @@ final class AppStore {
     @ObservationIgnored let core = CoreBridge()
     @ObservationIgnored let transcript = TranscriptModel()
     let find = FindState()
+    /// The code view whose code or find bar has the keys, which ⌘F finds in instead of the thread.
+    @ObservationIgnored weak var codeFindWithKeys: CodeFind?
     /// What the agent did that the right panel shows.
     @ObservationIgnored let agentTranscript = TranscriptModel()
     /// The side chat the right panel shows.
     var sideChat: SideChat?
+    /// The side chat whose composer is to take the keys once the panel shows it.
+    @ObservationIgnored var sideChatToFocus: String?
     @ObservationIgnored private var signInSession: SignInSession?
     @ObservationIgnored private let lifecycle = Lifecycle()
     @ObservationIgnored private let engagement = Engagement()
@@ -846,6 +862,9 @@ final class AppStore {
             let serverID = event.string("server_id")
             let projects = event.objects("projects").map { Project(json: $0, serverID: serverID) }
             return { [weak self] in self?.apply(projects: projects, serverID: serverID) }
+        case "skills_changed":
+            let (serverID, projectID) = (event.string("server_id"), event.string("project_id"))
+            return { [weak self] in self?.skillsChanged(serverID: serverID, projectID: projectID) }
         case "server_stats":
             let serverID = event.string("server_id")
             let shown: ServerStats.Shown = event.object("stats").map { .shown(ServerStats(json: $0)) } ?? .unknown
@@ -2194,6 +2213,16 @@ final class AppStore {
         }
     }
 
+    /// Opens the sheet of what a chip names on iOS: a server's of what its machine does, a model's
+    /// as `serverID`, the thread's server, runs it, or a member's bot's. A server the client doesn't know opens nothing.
+    func showSheet(of mention: ChipMention, serverID: String) {
+        switch mention {
+        case .model(let model): mentionedModel = MentionedModel(mention: model, serverID: serverID)
+        case .server(let server): statsServerID = self.server(server.id)?.id
+        case .member(let member): chipBotID = bot(member.botID)?.id
+        }
+    }
+
     /// Follows what the server's machine does while its dropdown is open. One opened again shows
     /// what it last showed until the server answers.
     func watchStats(of serverID: String, _ on: Bool) {
@@ -3027,6 +3056,19 @@ final class AppStore {
         settings = nil
         settingsTarget = nil
         settingsQuery = ""
+        settingsLit = nil
+    }
+
+    /// Opens what the settings' search found, scrolled to and lit until it fades.
+    func openSettingsFound(_ entry: SettingsEntry) {
+        openSettings(entry.section, target: entry.id)
+        settingsLighting += 1
+        let lighting = settingsLighting
+        settingsLit = entry.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
+            guard let self, self.settingsLighting == lighting else { return }
+            self.settingsLit = nil
+        }
     }
 
     func openUsage() {
@@ -3042,6 +3084,7 @@ final class AppStore {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
         if dictation.shown { return { [self] in dictation.cancel() } }
         if settings != nil || showsUsage || newBot != nil { return { [self] in closeRoute() } }
+        if let code = codeFindWithKeys, code.shown { return { code.close() } }
         if find.active { return { [self] in closeFind() } }
         if shownPage != nil { return { [self] in closePage() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }
@@ -4151,8 +4194,32 @@ final class AppStore {
 
     func view(_ media: [ViewedMedia], at index: Int) {
         guard media.indices.contains(index) else { return }
+        viewerOpening = nil
         viewing = Viewing(items: media, index: index)
         opensViewer?()
+    }
+
+    /// Opens an image or a video the thread shows among all of its images and videos, as its
+    /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
+    func view(_ media: [ViewedMedia], at index: Int, among threadID: String) {
+        guard media.indices.contains(index), let shownIn = media[index].shownIn else { return view(media, at: index) }
+        let opened = media[index]
+        let opening = UUID()
+        viewerOpening = opening
+        let open: ([ViewedMedia], Int) -> Void = { [weak self] items, at in
+            guard let self, self.viewerOpening == opening else { return }
+            self.view(items, at: at)
+        }
+        core.send("thread_media", ["thread_id": threadID], read: { reply in
+            reply.objects("media").enumerated().map { GalleryMedia(json: $1, index: $0).viewed }
+        }) { result in
+            guard case .success(var thread) = result,
+                let found = thread.firstIndex(where: { $0.shownIn == shownIn && $0.source == opened.source })
+            else { return open(media, index) }
+            thread[found] = opened
+            open(thread, found)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.threadMediaWait) { open(media, index) }
     }
 
     /// Shows the image or video before or after the one that is shown, around the ends.

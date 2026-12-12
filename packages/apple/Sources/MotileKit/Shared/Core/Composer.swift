@@ -106,6 +106,11 @@ extension AppStore {
         sideChat.focus += 1
     }
 
+    /// Counts up when the composer is to take the keyboard, as a press in it does.
+    func composerPresses(_ scope: ComposerScope) -> Int {
+        scope.sideChat?.focus ?? composerPress
+    }
+
     /// Changes when the composer is to take the keys.
     func composerFocusKey(_ scope: ComposerScope, pressed: Int) -> String {
         guard let sideChat = scope.sideChat else { return "\(draftKey)#\(composerFocus)#\(pressed + composerPress)" }

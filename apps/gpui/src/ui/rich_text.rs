@@ -179,7 +179,7 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
             copied.push_str(&file.written);
         } else if let Some(quote) = crate::transcript::quotes::parse(url) {
             copied.push_str(&quote.written);
-        } else if crate::transcript::thread_links::is_member(url) {
+        } else if crate::transcript::mention_cards::is_member(url) {
             let name = &text[link.clone()];
             copied.push_str(&format!("@{}", name.trim_matches(['\u{a0}', '\u{202f}', ' '])));
         } else if words == url || words == bare {
@@ -658,14 +658,19 @@ impl Element for RichText {
             if pieces.is_empty() {
                 continue;
             }
-            let opened = matches!(kind, Kind::Thread | Kind::Quote | Kind::Reply | Kind::File | Kind::Member)
-                .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
-                .flatten();
+            let opened = matches!(
+                kind,
+                Kind::Thread | Kind::Quote | Kind::Reply | Kind::File | Kind::Model(_) | Kind::Server(_) | Kind::Member
+            )
+            .then(|| self.links.iter().find(|(range, _)| range.contains(&name.start)).map(|(_, url)| url.clone()))
+            .flatten();
             let (lead, lit) = match &opened {
                 Some(url) => {
-                    let lit = crate::transcript::thread_links::lit(&self.id, url, cx);
+                    let lit = crate::transcript::thread_links::lit(&self.id, url, cx)
+                        || crate::transcript::mention_cards::holds(&self.id, url, cx);
                     match kind {
                         Kind::Thread => (crate::transcript::thread_links::lead(url, window, cx), lit),
+                        Kind::Model(agent) => (crate::ui::logos::agent_lead(agent, window, cx), lit),
                         Kind::Member => (self.face(&name), lit),
                         _ => (skill_chip::Lead::Symbol(kind.symbol()), lit),
                     }
@@ -704,9 +709,6 @@ impl Element for RichText {
         self.underline_hovered_link(&layout, hitbox, &kept.underlined, window, cx);
         self.follow_thread_hovers(&layout, hitbox, window);
         let Some(on_link) = self.on_link.clone() else { return };
-        let members: Vec<(Range<usize>, String)> =
-            self.links.iter().filter(|(_, url)| crate::transcript::thread_links::is_member(url)).cloned().collect();
-        let (text, owner) = (self.text.clone(), self.id.clone());
         let hitbox = hitbox.clone();
         let pressed = kept.link_press.clone();
         let down = pressed.clone();
@@ -730,12 +732,8 @@ impl Element for RichText {
             if moved > px(4.) {
                 return;
             }
-            let Some(url) = link_at(event.position) else { return };
-            if !crate::transcript::thread_links::is_member(&url) {
-                return on_link(&url, window, cx);
-            }
-            if let Some((url, bounds)) = thread_under(&text, &layout, &members, event.position) {
-                crate::transcript::thread_links::open_member(&owner, &url, bounds, window, cx);
+            if let Some(url) = link_at(event.position) {
+                on_link(&url, window, cx);
             }
         });
     }
@@ -775,10 +773,11 @@ fn line_spans(text: &str, layout: &TextLayout, range: Range<usize>, room: Pixels
         .collect()
 }
 
-/// Whether the address is a chip's: a thread's, a reply's, a file's or a bot's, which opens in the app.
+/// Whether the address is a chip's: a thread's, a reply's, a file's, a model's, a server's or a
+/// group chat member's, which opens in the app.
 fn is_chip(url: &str) -> bool {
     url.starts_with(motile_protocol::thread_links::SCHEME)
-        || crate::transcript::thread_links::is_member(url)
+        || crate::transcript::mention_cards::opens(url)
         || crate::transcript::file_links::parse(url).is_some()
         || crate::transcript::quotes::parse(url).is_some()
 }
@@ -1202,7 +1201,7 @@ mod tests {
     #[test]
     fn a_copy_writes_a_mentions_chip_with_its_at() {
         let text = "ask \u{a0}Ledger now";
-        let links = [(4..text.len() - 4, crate::transcript::thread_links::member_url("b1"))];
+        let links = [(4..text.len() - 4, crate::transcript::mention_cards::member_url("b1"))];
         assert_eq!(with_links(text, 0..text.len(), &links), "ask @Ledger now");
     }
 

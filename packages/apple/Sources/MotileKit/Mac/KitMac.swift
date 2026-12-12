@@ -57,7 +57,8 @@ extension NSView {
         let shadow = NSShadow()
         shadow.shadowColor = Theme.resolved(Theme.thinned(Theme.shadow, strength), dark: dark)
         shadow.shadowBlurRadius = size.radius
-        shadow.shadowOffset = NSSize(width: 0, height: -size.down)
+        // The offset goes the way the view's own y does.
+        shadow.shadowOffset = NSSize(width: 0, height: isFlipped ? size.down : -size.down)
         self.shadow = shadow
     }
 
@@ -609,8 +610,8 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// A member's chip was clicked: its bot, and where the chip is in the view.
-    var onMemberLink: ((String, CGRect) -> Void)?
+    /// Opens the card of the model, the server or the member a chip names, under the chip's place in the view, and says when it closes.
+    var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -761,13 +762,24 @@ final class RowTextView: PointerTextView {
         needsDisplay = true
     }
 
+    /// Opens a model's, a server's or a member's chip's card, with the chip lit until it closes.
+    private func openCard(of mention: ChipMention, at range: NSRange, place: CGRect) {
+        guard let manager = layoutManager as? DecoratingLayoutManager, let onMentionLink else { return }
+        manager.heldChip = range
+        needsDisplay = true
+        onMentionLink(mention, place) { [weak self, weak manager] in
+            guard let manager, manager.heldChip == range else { return }
+            manager.heldChip = nil
+            self?.needsDisplay = true
+        }
+    }
+
     override func clicked(onLink link: Any, at charIndex: Int) {
+        if let mention = textStorage?.chipMention(at: charIndex), let range = textStorage?.chipRange(at: charIndex), let place = rect(of: range) {
+            return openCard(of: mention, at: range, place: place)
+        }
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
-        if let botID = SkillChip.member(of: url) {
-            guard let range = textStorage?.chipRange(at: charIndex), let rect = rect(of: range) else { return }
-            return onMemberLink?(botID, rect) ?? ()
-        }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }
         onThreadLink(thread)

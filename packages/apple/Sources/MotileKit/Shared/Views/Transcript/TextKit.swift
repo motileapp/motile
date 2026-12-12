@@ -157,11 +157,17 @@ final class DecoratingLayoutManager: NSLayoutManager {
     var trimsLineRoom = true
     /// The thread's or the file's chip under the pointer or the finger, which lights up.
     var litChip: NSRange? {
-        didSet {
-            guard litChip != oldValue, let length = textStorage?.length else { return }
-            for range in [oldValue, litChip].compactMap({ $0 }) where NSMaxRange(range) <= length {
-                invalidateDisplay(forCharacterRange: range)
-            }
+        didSet { redraw(oldValue, litChip) }
+    }
+    /// The chip whose card is open, which stays lit while it is.
+    var heldChip: NSRange? {
+        didSet { redraw(oldValue, heldChip) }
+    }
+
+    private func redraw(_ old: NSRange?, _ new: NSRange?) {
+        guard old != new, let length = textStorage?.length else { return }
+        for range in [old, new].compactMap({ $0 }) where NSMaxRange(range) <= length {
+            invalidateDisplay(forCharacterRange: range)
         }
     }
     /// The link under the pointer or the finger, which is underlined.
@@ -215,14 +221,14 @@ final class DecoratingLayoutManager: NSLayoutManager {
             let thread = storage.attribute(.motileThread, at: range.location, effectiveRange: nil) as? String
             let file = storage.attribute(.motileFile, at: range.location, effectiveRange: nil) as? String
             let quote = storage.attribute(.motileQuoteLink, at: range.location, effectiveRange: nil) as? String
-            let member = storage.attribute(.motileMember, at: range.location, effectiveRange: nil) as? String
-            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : member != nil ? .member : .skill)
-            let lit = self.litChip == range
+            let mention = storage.chipMention(at: range.location)
+            let kind = quote.map(SkillChip.Kind.init(quoting:)) ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? .skill)
+            let lit = self.litChip == range || self.heldChip == range
             let glyphs = glyphRange(forCharacterRange: range, actualCharacterRange: nil)
             let unselected = NSRange(location: NSNotFound, length: 0)
             let font = Typesetter.messageFont
             // A chip a line breaks is a piece on each line, open where it is cut, as CSS slices an inline box.
-            enumerateLineFragments(forGlyphRange: glyphs) { line, _, container, lineGlyphs, _ in
+            enumerateLineFragments(forGlyphRange: glyphs) { line, used, container, lineGlyphs, _ in
                 guard let onLine = lineGlyphs.intersection(glyphs), onLine.length > 0 else { return }
                 let cutBefore = onLine.location > glyphs.location
                 let cutAfter = NSMaxRange(onLine) < NSMaxRange(glyphs)
@@ -232,9 +238,9 @@ final class DecoratingLayoutManager: NSLayoutManager {
                 self.enumerateEnclosingRects(forGlyphRange: piece, withinSelectedGlyphRange: unselected, in: container) { rect, _ in
                     let left = cutBefore ? rect.minX - SkillChip.padding : rect.minX
                     let right = cutAfter ? rect.maxX + SkillChip.padding : rect.maxX
-                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font)
+                    let box = SkillChip.box(from: left, to: right, baseline: baseline, beside: font, within: used)
                     SkillChip.drawBox(
-                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, member: member, lit: lit, cutBefore: cutBefore,
+                        in: box.offsetBy(dx: origin.x, dy: origin.y), kind: kind, thread: thread, mention: mention, lit: lit, cutBefore: cutBefore,
                         cutAfter: cutAfter
                     )
                 }
@@ -321,12 +327,12 @@ extension NSAttributedString {
         return range
     }
 
-    /// The whole of the thread's, the quote's or the file's chip at the index, which opens it.
+    /// The whole of the thread's, the quote's, the file's, the model's or the server's chip at the index, which opens it.
     func chipRange(at index: Int) -> NSRange? {
         guard index < length else { return nil }
         var range = NSRange()
         let all = NSRange(location: 0, length: length)
-        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMember].first { attribute($0, at: index, effectiveRange: nil) != nil }
+        let opens = [NSAttributedString.Key.motileThread, .motileQuoteLink, .motileFile, .motileMention].first { attribute($0, at: index, effectiveRange: nil) != nil }
         guard let opens, attribute(opens, at: index, longestEffectiveRange: &range, in: all) != nil else { return nil }
         return range
     }
@@ -493,7 +499,7 @@ final class TextSystem {
     private func ink(ofGlyph glyph: Int, in line: CGRect) -> ClosedRange<CGFloat>? {
         let index = layout.characterIndexForGlyph(at: glyph)
         let attributes = storage.attributes(at: index, effectiveRange: nil)
-        guard attributes[.motileSkill] == nil, attributes[.motileMember] == nil, attributes[.backgroundColor] == nil,
+        guard attributes[.motileSkill] == nil, attributes[.backgroundColor] == nil,
             let font = attributes[.font] as? PlatformFont
         else { return nil }
         var shape = layout.cgGlyph(at: glyph)

@@ -835,8 +835,12 @@ object TextMarks {
     const val file = "motile.file"
     const val quote = "motile.quote"
     const val reply = "motile.reply"
+    const val model = "motile.model"
+    const val server = "motile.server"
     const val member = "motile.member"
-    val all = listOf(code, skill, thread, file, quote, reply, member)
+    val all = listOf(code, skill, thread, file, quote, reply, model, server, member)
+    /** The marks of mentions, which open their cards. */
+    val mentions = listOf(model, server, member)
     /** A chip's text as it is written, which copying gives instead of the chip. */
     const val written = "motile.written"
 
@@ -858,6 +862,8 @@ object TextMarks {
         ChipKind.File -> file
         ChipKind.Quote -> quote
         ChipKind.Reply -> reply
+        ChipKind.Model -> model
+        ChipKind.Server -> server
         ChipKind.Member -> member
         else -> skill
     }

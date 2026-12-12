@@ -2,7 +2,7 @@ package app.motile.core
 
 import app.motile.platform.Symbol
 
-/** The skills that fit the word being typed before the composer's cursor, or the threads after an `@`, as the core ranks them, and the word they would replace. */
+/** The skills that fit the word being typed before the composer's cursor, or the servers, the models and the threads after an `@`, as the core ranks them, and the word they would replace. */
 data class SkillMenu(val typed: String, val rows: List<SkillRow>) {
     constructor(json: JSON) : this(json.string("typed"), json.objects("rows").map(::SkillRow))
 }
@@ -17,30 +17,36 @@ data class SkillRow(
     val symbol: Symbol,
     /** The link to the thread it is, which picking it writes in place of the word typed. */
     val link: String? = null,
-    /** The member of a group chat it @mentions. */
-    val member: GroupFace? = null,
+    /** The model, the server or the group chat's member it is, whose mention picking it writes in place of the word typed. */
+    val mention: ChipMention? = null,
 ) {
     val id: String get() = name
+
+    /** The member of a group chat it @mentions. */
+    val member: GroupFace? get() = (mention as? MemberMention)?.face
 
     /** One of Motile's own commands, like `/side`, whose chip is the primary colour's. */
     val command: Boolean get() = source == "Motile"
 
     constructor(json: JSON) : this(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
-        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"),
+        Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"), ChipMention.of(json),
     )
 
     companion object {
-        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.Bot, member = member)
+        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.Bot, mention = MemberMention(member))
     }
 }
 
-/** What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file of the thread's folder a reply points at, or a group chat's member an @mention names. */
+/**
+ * What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file
+ * of the thread's folder a reply points at, a model or a server a message names, or a group chat's member an @mention names.
+ */
 enum class ChipKind {
-    Skill, Command, Thread, Quote, Reply, File, Member;
+    Skill, Command, Thread, Quote, Reply, File, Model, Server, Member;
 
     /** A link's chip, which is one as soon as the link is whole. */
-    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply
+    val isLink: Boolean get() = this == Thread || this == Quote || this == Reply || this == Server
 }
 
 /** The file a reply's chip opens: its path in the thread's folder, the lines it points at, counted from 1, and the path as the reply writes it. */
@@ -50,54 +56,49 @@ data class ChipFile(val path: String, val line: Int? = null, val endLine: Int? =
 
 /**
  * A chip of a text, in UTF-16 units as Kotlin's strings count: a skill it starts by its `$name`, the side chat command it starts with,
- * a thread it links to, with the `url` that opens it, a reply it quotes or answers, or a file a reply points at. `written` is what a
- * thread's, a quote's or a file's chip stands for in the text, which copying gives.
+ * a thread it links to, with the `url` that opens it, a reply it quotes or answers, a file a reply points at, or a model or a server it
+ * names. `written` is what a thread's, a quote's, a file's, a model's or a server's chip stands for in the text, which copying gives.
  */
 data class SkillSpan(
     val start: Int, val length: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val url: String? = null,
-    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val member: GroupFace? = null,
+    val file: ChipFile? = null, val written: String? = null, val quote: ChipQuote? = null, val mention: ChipMention? = null,
 ) {
-    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), json.obj("member")?.let(GroupFace::of))
+    constructor(json: JSON) : this(json, json.obj("quote")?.let(ChipQuote::of), ChipMention.of(json))
 
-    private constructor(json: JSON, quote: ChipQuote?, member: GroupFace?) : this(
+    private constructor(json: JSON, quote: ChipQuote?, mention: ChipMention?) : this(
         json.int("start"), json.int("len"), json.string("name"), json.string("label"),
         when {
             quote != null -> if (quote.reply) ChipKind.Reply else ChipKind.Quote
             json.obj("thread") != null -> ChipKind.Thread
             json.obj("file") != null -> ChipKind.File
-            member != null -> ChipKind.Member
+            mention != null -> mention.kind
             json.bool("command") -> ChipKind.Command
             else -> ChipKind.Skill
         },
         json.obj("thread")?.string("url"),
         json.obj("file")?.let(::ChipFile),
         quote?.written ?: json.obj("thread")?.optionalString("written") ?: json.obj("file")?.optionalString("written")
-            ?: member?.let { "@" + json.string("label") },
+            ?: mention?.written,
         quote,
-        member,
+        mention,
     )
 
     val end: Int get() = start + length
 
-    init {
-        member?.let { ChipMembers.known[it.botID] = it }
-    }
+    /** The member of a group chat it @mentions. */
+    val member: GroupFace? get() = (mention as? MemberMention)?.face
 
     companion object {
-        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a quote's or an answer's. */
+        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a member's mention. */
         fun mayBeIn(text: String): Boolean =
-            text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text)
+            text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
+                text.contains("model:") || text.contains("](motile://server/")
     }
 }
 
-/** The members chips have named, by their bots' ids, which a chip's face and colour are drawn from. */
-object ChipMembers {
-    val known = java.util.concurrent.ConcurrentHashMap<String, GroupFace>()
-}
-
-/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, or the link to a thread. */
+/** What the composer's text puts in place of the word typed before its cursor: a skill, the command it writes, the link to a thread, or a model's, a server's or a member's mention. */
 data class SkillPick(
-    val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val member: GroupFace? = null,
+    val id: Int, val name: String, val label: String, val kind: ChipKind = ChipKind.Skill, val link: String? = null, val mention: ChipMention? = null,
 )
 
 enum class SkillMenuKey { Up, Down, Pick, Dismiss }
@@ -131,6 +132,7 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     val account = composerAccount(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
+    skillMenuTyped = beforeCursor
     val asked = skillMenusAsked
     val fields = mapOf(
         "server_id" to project.serverID, "project_id" to project.id, "account" to account.id,
@@ -165,8 +167,17 @@ private fun AppStore.showMentionMenu(beforeCursor: String, group: GroupInfo) {
     skillMenu = menu
 }
 
+/** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */
+fun AppStore.skillsChanged(serverID: String, projectID: String) {
+    val typed = skillMenuTyped ?: return
+    val project = composerProject(skillMenuScope) ?: return
+    if (project.serverID != serverID || project.id != projectID) return
+    readSkillMenu(typed, skillMenuScope)
+}
+
 fun AppStore.closeSkillMenu() {
     skillMenusAsked += 1
+    skillMenuTyped = null
     skillMenu = null
     skillMenuAsking = false
     skillPickWaiting = null
@@ -202,15 +213,16 @@ fun AppStore.pickSkill(row: SkillRow? = null) {
     val menu = skillMenu ?: return
     val picked = row ?: menu.rows.getOrNull(skillHighlight) ?: return
     picked.member?.let { member ->
-        skillPick = SkillPick((skillPick?.id ?: 0) + 1, member.botID, member.name, ChipKind.Member, member = member)
+        skillPick = SkillPick((skillPick?.id ?: 0) + 1, member.botID, member.name, ChipKind.Member, mention = picked.mention)
         return closeSkillMenu()
     }
     val kind = when {
+        picked.mention != null -> picked.mention.kind
         picked.link != null -> ChipKind.Thread
         picked.command -> ChipKind.Command
         else -> ChipKind.Skill
     }
-    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link)
+    skillPick = SkillPick((skillPick?.id ?: 0) + 1, picked.name, picked.label, kind, picked.link, picked.mention)
     closeSkillMenu()
 }
 

@@ -12,12 +12,14 @@ pub mod gateway_wire;
 pub mod identity;
 pub mod link;
 pub mod media;
+pub mod model_mentions;
 pub mod quotes;
 pub mod relay;
 pub mod resets;
 pub mod screen;
 pub mod search;
 pub mod select;
+pub mod server_mentions;
 pub mod skills;
 pub mod terminal;
 pub mod thread_links;
@@ -34,9 +36,9 @@ pub const PACKED_ALPN: &[u8] = b"motile/2";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 56;
+pub const PROTOCOL_VERSION: u32 = 57;
 /// The first protocol whose servers keep bots.
-pub const BOTS_PROTOCOL: u32 = 56;
+pub const BOTS_PROTOCOL: u32 = 57;
 /// The first protocol whose servers link to each other and keep the links canvas.
 pub const LINKS_PROTOCOL: u32 = 49;
 /// The first protocol whose servers keep the updates asked for while another server was off.

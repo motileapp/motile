@@ -32,11 +32,12 @@ import UserNotifications
 ///     click <x> <y>                     clicks the server's screen there, in parts of its width and height
 ///     note                              opens or closes the last line of the server's in the transcript
 ///     file <path>                       opens a file in the panel
-///     chip <label>                      taps the reply's file chip that says it
+///     chip <label>                      taps the file, model or server chip that says it
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
+///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
 ///     sheet commands|projects|settings|usage|server|thread|update|close
-///     relay <url>|off                   sets the account's relay, or goes back to iroh's
+///     relay <url>|off                   sets the account's relay, or goes back to Motile's
 ///     settings <section>|search <text>|pick <group>|close
 ///     appearance light|dark|system
 ///     rotate left|right|portrait        turns the phone to the left, its island then on the left, or the right
@@ -99,9 +100,18 @@ enum DemoDriver {
         return window.map(find) ?? []
     }
 
+    /// The last reply that says the words.
+    private static func proseRow(saying words: String, store: AppStore) -> RowModel? {
+        store.transcript.rows.last { row in
+            guard case .prose(let text, _, _) = row.kind else { return false }
+            return text.string.localizedCaseInsensitiveContains(words)
+        }
+    }
+
     /// What is done in the side chat the panel shows: `type <text>`, `send`, `add` to the thread's
-    /// next message, `back` to the list, `thread` to open it as a thread, or `open <title>` of one
-    /// of the thread's side chats, from the list when it shows.
+    /// next message, `back` to the list, `thread` to open it as a thread, `open <title>` of one
+    /// of the thread's side chats, from the list when it shows, or `quote <words>` of the last
+    /// reply that says them in a new one.
     private static func sideChatStep(_ step: String, store: AppStore) {
         let parts = step.split(separator: " ", maxSplits: 1).map(String.init)
         let rest = parts.count > 1 ? parts[1] : ""
@@ -109,6 +119,10 @@ enum DemoDriver {
             guard let sideChat = store.sideChats(of: thread.id).first(where: { $0.title.localizedCaseInsensitiveContains(rest) }) else { return }
             guard let draft = store.sideChat, store.anyThread(draft.threadID) == nil else { return store.openSideChat(sideChat.id) }
             return store.switchSideChat(from: draft.threadID, to: sideChat.id)
+        }
+        if parts.first == "quote" {
+            guard let row = proseRow(saying: rest, store: store) else { return }
+            return store.sideChat(quoting: rest, ofRow: row.id)
         }
         guard let sideChat = store.sideChat else { return }
         switch parts.first {
@@ -211,11 +225,7 @@ enum DemoDriver {
         case "open":
             views(ToolRowView.self).last { $0.words.contains(rest) }?.press()
         case "quote":
-            let row = store.transcript.rows.last { row in
-                guard case .prose(let text, _, _) = row.kind else { return false }
-                return text.string.localizedCaseInsensitiveContains(rest)
-            }
-            guard let row else { return }
+            guard let row = proseRow(saying: rest, store: store) else { return }
             store.quote(rest, ofRow: row.id)
         case "reply":
             guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
@@ -263,6 +273,18 @@ enum DemoDriver {
             default: store.rightPanel.isOpen = false
             }
         case "file": store.rightPanel.open(.file(rest))
+        case "code":
+            guard let find = views(CodeView.self).last?.shownFind else { return }
+            let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            switch words.first {
+            case "find":
+                find.open()
+                if words.count > 1 { find.query = words[1] }
+            case "next": find.step(back: false)
+            case "previous": find.step(back: true)
+            case "close": find.close()
+            default: break
+            }
         case "chip":
             for view in views(RowTextView.self) {
                 let text = view.content
@@ -273,18 +295,10 @@ enum DemoDriver {
                     stop.pointee = true
                 }
                 if let tapped { return view.onFileLink?(tapped) ?? () }
+                if view.openCard(labelled: rest) { return }
             }
         case "member":
-            for view in views(RowTextView.self) {
-                let text = view.content
-                var tapped: (id: String, range: NSRange)?
-                text.enumerateAttribute(.motileMember, in: NSRange(location: 0, length: text.length)) { value, range, stop in
-                    guard let id = value as? String, (text.string as NSString).substring(with: range).contains(rest) else { return }
-                    tapped = (id, range)
-                    stop.pointee = true
-                }
-                if let tapped { return view.onMemberLink?(tapped.id, view.rect(of: tapped.range) ?? view.bounds) ?? () }
-            }
+            for view in views(RowTextView.self) where view.openCard(labelled: rest) { return }
         case "shell":
             guard rest != "keyboard" else {
                 _ = views(TerminalView.self).first?.becomeFirstResponder()
@@ -365,7 +379,7 @@ enum DemoDriver {
             case "search": store.settingsQuery = text
             case "pick":
                 guard let entry = SettingsEntry.all.first(where: { $0.id == text }) else { return }
-                store.openSettings(entry.section, target: entry.id)
+                store.openSettingsFound(entry)
             default:
                 guard let section = SettingsSection(rawValue: verb) else { return }
                 store.openSettings(section)

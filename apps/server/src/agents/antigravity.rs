@@ -776,6 +776,7 @@ mod tests {
             mcp: None,
             bot: None,
             gateway_token: None,
+            config_folder: None,
         }
     }
 

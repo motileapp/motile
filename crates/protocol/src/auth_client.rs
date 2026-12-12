@@ -176,7 +176,7 @@ impl AuthClient {
         Ok(())
     }
 
-    /// Sets the account's relay; `None` goes back to iroh's public relays.
+    /// Sets the account's relay; `None` goes back to Motile's relay.
     pub async fn set_relay(&self, key: &DeviceKey, url: Option<&str>) -> anyhow::Result<()> {
         let body = serde_json::to_vec(&RelayRequest { url: url.map(str::to_string) })?;
         let _: serde_json::Value = self.send(self.signed(key, Method::PUT, "/api/relay", &body)).await?;

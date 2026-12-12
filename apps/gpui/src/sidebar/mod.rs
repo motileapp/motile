@@ -34,7 +34,7 @@ use self::search::RESULT_ROW_HEIGHT;
 /// An awake bot's or group chat's row: as tall as what the search finds.
 const CHAT_ROW_HEIGHT: f32 = RESULT_ROW_HEIGHT;
 pub use self::bots::chat_menu;
-pub use self::stats::{mark_symbol, show_stats};
+pub use self::stats::{mark_symbol, show_stats, stats_card};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};
 use crate::models::{Server, ThreadInfo};
@@ -468,7 +468,7 @@ impl Sidebar {
             let store = store.read(cx);
             store
                 .server_stats
-                .open_server()
+                .line_server()
                 .is_some_and(|id| hidden || !store.live_servers().any(|server| server.id == id))
         };
         if stats_line_gone {
@@ -705,7 +705,7 @@ impl Sidebar {
         let bottom = 4. - ROW_GAP / 2. + if gap.is_some() { 2. } else { 0. };
         Plan {
             searching,
-            layout: Layout::new(heights, 4. - ROW_GAP / 2., bottom),
+            layout: Layout::new(heights, 0., bottom),
             gap,
             running: store.listed_threads().any(ThreadInfo::busy),
             results,

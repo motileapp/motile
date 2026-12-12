@@ -1913,6 +1913,9 @@ pub enum Request {
     Skills {
         project_id: String,
     },
+    /// The skills of each project the server listed them of: `ProjectSkills` answers whenever they
+    /// change, until the client stops listening.
+    WatchSkills,
     /// Fast-forwards the local `base` to the remote's, for a new worktree to start from it.
     /// `WorktreeStart` answers.
     UpdateBase {
@@ -4582,6 +4585,11 @@ pub enum Message {
         problem: Option<String>,
     },
     Skills {
+        accounts: Vec<AccountSkills>,
+    },
+    /// The skills of the project as they are now, once they changed.
+    ProjectSkills {
+        project_id: String,
         accounts: Vec<AccountSkills>,
     },
     /// `status` is missing when the folder is no repository. `problem` is what git said when the

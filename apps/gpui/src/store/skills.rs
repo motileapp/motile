@@ -1,14 +1,17 @@
 //! The skills that fit the word typed before the composer's cursor, as the Mac app's
 //! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it. A
-//! word that starts with `@` lists threads, whose links the composer shows as chips too.
+//! word that starts with `@` lists servers, models and threads, whose mentions and links the
+//! composer shows as chips too.
 
 use std::ops::Range;
 use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::model_mentions::MenuModel;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::{ChipQuote, ChipThread, SkillChip};
+use motile_core::render::rows::{ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip};
+use motile_core::server_mentions::MenuServer;
 use serde::Deserialize;
 
 use super::{ComposerScope, Store};
@@ -38,6 +41,12 @@ pub struct SkillRow {
     /// The link to the thread it is, which picking it writes in place of the word typed.
     #[serde(default)]
     pub link: Option<String>,
+    /// The model it is, whose mention picking it writes in place of the word typed.
+    #[serde(default)]
+    pub model: Option<MenuModel>,
+    /// The server it is, whose mention picking it writes in place of the word typed.
+    #[serde(default)]
+    pub server: Option<MenuServer>,
     /// The bot a group chat's member row @mentions.
     #[serde(skip)]
     pub member: Option<String>,
@@ -59,6 +68,10 @@ pub struct SkillSpan {
     pub quote: Option<ChipQuote>,
     #[serde(default)]
     pub member: Option<motile_core::render::rows::ChipMember>,
+    #[serde(default)]
+    pub model: Option<ChipModel>,
+    #[serde(default)]
+    pub server: Option<ChipServer>,
 }
 
 #[derive(Deserialize, Default)]
@@ -67,7 +80,7 @@ struct Chips {
 }
 
 /// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
-/// Motile's own command's, or a thread's.
+/// Motile's own command's, a thread's, a model's or a server's.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkillPick {
     pub id: u64,
@@ -84,6 +97,10 @@ pub enum PickKind {
     Command,
     /// A thread, by the link that names it.
     Thread(String),
+    /// A model, by the mention that names it.
+    Model(String),
+    /// A server, by the link that names it.
+    Server(String),
     /// A group chat's member, written as `@name`, by its bot's id.
     Mention(String),
 }
@@ -136,6 +153,8 @@ pub struct Skills {
     waiting: Option<SkillKey>,
     /// The word whose menu was put away, which stays away until another is typed.
     dismissed: Option<String>,
+    /// The text before the cursor the menu was last asked for, while it may be open.
+    typed: Option<String>,
     /// A draft the store wrote with its chips, read before it was put in, so that the composer
     /// shows them with the text and never its links as they are written.
     pub chipped: Option<(String, Vec<Spanned>)>,
@@ -186,6 +205,7 @@ impl Store {
         };
         self.skills.asked += 1;
         self.skills.asking = true;
+        self.skills.typed = Some(before_cursor.to_string());
         let asked = self.skills.asked;
         let start = before_cursor.char_indices().rev().nth(199).map_or(0, |(at, _)| at);
         let command = Command::SkillMenu {
@@ -274,8 +294,21 @@ impl Store {
         cx.notify();
     }
 
+    /// Asks for the menu again once the skills of its composer's project changed, while a word is
+    /// typed that it offers them for.
+    pub fn skills_changed(&mut self, server_id: &str, project_id: &str, cx: &mut Context<Self>) {
+        let Some(typed) = self.skills.typed.clone() else { return };
+        let scope = self.skills.scope.clone();
+        let Some(project) = self.composer_project(&scope) else { return };
+        if project.server_id != server_id || project.id != project_id {
+            return;
+        }
+        self.read_skill_menu(&scope, &typed, cx);
+    }
+
     pub fn close_skill_menu(&mut self, cx: &mut Context<Self>) {
         self.skills.asked += 1;
+        self.skills.typed = None;
         self.skills.asking = false;
         self.skills.waiting = None;
         let loading = std::mem::take(&mut self.skills.loading);
@@ -313,11 +346,13 @@ impl Store {
         let Some(menu) = &self.skills.menu else { return };
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
-        let kind = match (&row.link, row.source.as_str()) {
+        let kind = match (&row.model, &row.link, row.source.as_str()) {
             _ if let Some(bot_id) = &row.member => PickKind::Mention(bot_id.clone()),
-            (Some(link), _) => PickKind::Thread(link.clone()),
-            (None, "Motile") => PickKind::Command,
-            (None, _) => PickKind::Skill,
+            _ if let Some(server) = &row.server => PickKind::Server(server.written.clone()),
+            (Some(model), _, _) => PickKind::Model(model.written.clone()),
+            (None, Some(link), _) => PickKind::Thread(link.clone()),
+            (None, None, "Motile") => PickKind::Command,
+            (None, None, _) => PickKind::Skill,
         };
         let (name, label, scope) = (row.name.clone(), row.label.clone(), self.skills.scope.clone());
         self.skills.pick = Some(SkillPick { id, name, label, kind, scope });
@@ -367,13 +402,16 @@ impl Store {
     }
 }
 
-/// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
-/// quote's or an answer's.
+/// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
+/// or an answer's, or a model's or a server's mention.
 pub fn may_have_chips(text: &str) -> bool {
-    use motile_protocol::{quotes, thread_links};
+    use motile_protocol::{quotes, server_mentions, thread_links};
     text.contains('$')
+        || text.contains("model:")
         || text.trim_start().starts_with('/')
-        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY].iter().any(|scheme| text.contains(scheme))
+        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY, server_mentions::SCHEME]
+            .iter()
+            .any(|scheme| text.contains(scheme))
 }
 
 /// The chips of `draft` where they are in `text`, the draft without the space around it.
@@ -421,6 +459,8 @@ fn mention_menu(before_cursor: &str, members: Vec<(String, String, String)>) -> 
             source_symbol: String::new(),
             symbol: "bot".into(),
             link: None,
+            model: None,
+            server: None,
             member: Some(bot_id),
         })
         .collect();
@@ -462,6 +502,8 @@ mod tests {
         assert!(may_have_chips("see [Fix](motile://thread/s1/t1)"));
         assert!(may_have_chips("as [it said](motile://quote/s1/t1/i1)"));
         assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
+        assert!(may_have_chips("ask model:claude-code/claude-opus-5-5"));
+        assert!(may_have_chips("run it on [studio](motile://server/ab12)"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 
@@ -487,6 +529,8 @@ mod tests {
             file: None,
             quote: None,
             member: None,
+            model: None,
+            server: None,
         };
         assert_eq!(chips_in("run $review", "\n  run $review\n", &[chip(7)]), Some(vec![chip(4)]));
         assert_eq!(chips_in("run $review", "\u{3000}run $review", &[chip(5)]), Some(vec![chip(4)]), "in UTF-16 units");

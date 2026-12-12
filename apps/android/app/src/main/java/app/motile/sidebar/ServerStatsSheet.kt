@@ -14,6 +14,7 @@ import app.motile.settings.LocalBarBack
 import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
+import app.motile.ui.ServerSymbol
 
 private val rowPadding = 6.dp
 /** The update's button stands as far from the group's top, bottom and side. */
@@ -24,7 +25,7 @@ private val sectionGap = 24.dp
 /**
  * What a server's machine does, as the Mac's dropdown shows it, as the settings' grouped list in
  * a sheet named after the server and as tall as the list: its uptime and update, then a row for
- * each of its parts.
+ * each of its parts. Its title has the server's icon before its name.
  */
 @Composable
 fun ServerStatsSheet(server: Server) {
@@ -35,7 +36,7 @@ fun ServerStatsSheet(server: Server) {
     }
     val rows = store.stats(server.id)?.rows.orEmpty()
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(server.name) }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(server.name, icon = { ServerSymbol(server, it) }) }
         SettingsList(spacing = sectionGap, fits = true) {
             group {
                 row {

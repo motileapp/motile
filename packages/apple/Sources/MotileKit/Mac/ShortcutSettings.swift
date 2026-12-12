@@ -80,6 +80,7 @@ struct ShortcutSettings: View {
             VStack(spacing: 0) {
                 ShortcutRowView(row: row) { adding = .some($0) }
                     .frame(maxHeight: .infinity)
+                    .settingsLight(item.id, item: true)
                 if !last { ThemeDivider() }
             }
             .cardSlice(top: first, bottom: last)
@@ -182,7 +183,7 @@ private struct ShortcutRowView: View {
         SettingsRow {
             VStack(alignment: .leading, spacing: Self.labelGap) {
                 HStack(spacing: 6) {
-                    Text(row.label)
+                    SettingsItemTitle(row.label)
                         .font(.ui(.sm, weight: .medium))
                         .tooltip(row.command)
                     if row.custom {
@@ -349,6 +350,7 @@ private struct ConditionEditor: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             InputField("Always", text: $when, size: .large, monospaced: true, focus: $typing)
+                .onReturn(submitting: check.whenError == nil) { save(when.trimmingCharacters(in: .whitespaces)) }
             if let error = check.whenError {
                 note(error, symbol: .circleX, color: .themeDestructive)
             } else if !check.unknown.isEmpty {

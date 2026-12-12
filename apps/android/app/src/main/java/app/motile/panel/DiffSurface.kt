@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.core.shortcutHelp
 import app.motile.core.Loaded
 import app.motile.platform.Symbol
 import app.motile.theme.LocalPalette
@@ -37,6 +38,7 @@ fun DiffSurface(target: PanelTarget) {
     val scope = panel.scope(target)
     var asked by remember { mutableIntStateOf(0) }
     var commenting by remember { mutableStateOf<CommentableLine?>(null) }
+    val find = remember { CodeFind() }
     val page = shownPage(panel.pullRequests.page.value, scope)
     val document = content.diff.value
     Column(Modifier.fillMaxSize()) {
@@ -55,6 +57,9 @@ fun DiffSurface(target: PanelTarget) {
             }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (document != null && document.files.isNotEmpty()) {
+                    ActionButton(icon = Symbol.Search, help = store.shortcutHelp("Search in changes", "find.open"), margin = beside(end = panelBarGap)) { find.open() }
+                }
                 if (document != null && document.files.size > 1) {
                     val allClosed = content.collapsed.size >= document.files.size
                     ActionButton(
@@ -69,7 +74,7 @@ fun DiffSurface(target: PanelTarget) {
         when {
             !target.repository -> NoRepositoryMessage(target.projectID)
             target.awaitsWorktree -> PanelMessage("Nothing has changed.")
-            else -> Changes(target, scope, page) { commenting = it }
+            else -> Changes(target, scope, page, find) { commenting = it }
         }
     }
     LaunchedEffect(target, scope, store.workspaceVersion, asked) {
@@ -93,7 +98,7 @@ private fun shownPage(page: PullRequestPage?, scope: DiffScope): PullRequestPage
 }
 
 @Composable
-private fun Changes(target: PanelTarget, scope: DiffScope, page: PullRequestPage?, comment: (CommentableLine) -> Unit) {
+private fun Changes(target: PanelTarget, scope: DiffScope, page: PullRequestPage?, find: CodeFind, comment: (CommentableLine) -> Unit) {
     val store = LocalStore.current
     val panel = store.rightPanel
     val content = panel.content
@@ -125,6 +130,7 @@ private fun Changes(target: PanelTarget, scope: DiffScope, page: PullRequestPage
                 onComment = { place -> document.files.getOrNull(place.file)?.commentable(place.line)?.let(comment) },
                 onMedia = { content.loadMedia(it, target) },
                 onOpenMedia = content::viewMedia,
+                find = find,
             )
         }
     }

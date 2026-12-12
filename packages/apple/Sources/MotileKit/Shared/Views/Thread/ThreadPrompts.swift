@@ -49,10 +49,9 @@ private struct ThreadPrompts: ViewModifier {
             }
             .alert("Rename thread", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
                 TextField("Title", text: $newTitle)
-                Button("Rename") {
-                    if let thread = renaming { store.rename(thread, to: newTitle) }
-                    renaming = nil
-                }
+                    .onReturn(submitting: canRename, rename)
+                Button("Rename", action: rename)
+                    .disabled(!canRename)
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
             .alert(
@@ -67,6 +66,13 @@ private struct ThreadPrompts: ViewModifier {
             } message: {
                 Text(store.deletionNote(deleting))
             }
+    }
+
+    private var canRename: Bool { !newTitle.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func rename() {
+        if let thread = renaming { store.rename(thread, to: newTitle) }
+        renaming = nil
     }
     #endif
 }
@@ -88,19 +94,24 @@ private struct RenameThread: View {
             Text("Rename Thread")
                 .font(.ui(.lg, weight: .semibold))
             InputField("Title", text: $title)
+                .onReturn(submitting: canRename, rename)
             HStack(spacing: 0) {
                 Spacer()
                 ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: 4)) { close() }
-                ActionButton("Rename", variant: .primary, margin: .beside(leading: 4)) {
-                    store.rename(thread, to: title)
-                    close()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(title.trimmingCharacters(in: .whitespaces).isEmpty)
+                ActionButton("Rename", variant: .primary, margin: .beside(leading: 4), action: rename)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canRename)
             }
         }
         .padding(20)
         .frame(width: 400)
+    }
+
+    private var canRename: Bool { !title.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func rename() {
+        store.rename(thread, to: title)
+        close()
     }
 }
 #endif

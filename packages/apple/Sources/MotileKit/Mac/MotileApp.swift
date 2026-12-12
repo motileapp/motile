@@ -136,7 +136,7 @@ struct MotileApp: App {
                 Button("Check for Updates") { store.updater.check(asked: true) }
             }
             CommandGroup(replacing: .appSettings) {
-                Button("Settings") { store.openSettings() }
+                Button("Settings") { _ = store.perform("settings.open") }
                     .shortcut("settings.open", in: keys)
                 Button("Usage") { store.openUsage() }
                     .shortcut("usage.open", in: keys)

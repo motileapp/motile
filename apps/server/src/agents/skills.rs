@@ -150,7 +150,7 @@ fn stamp(path: &Path, hasher: &mut DefaultHasher) {
 
 /// Where `agent` finds its skills and commands in `project`, its own and the project's, and what
 /// turns its plugins on.
-fn skill_folders(agent: Agent, environment: &Environment, project: &Path) -> Vec<PathBuf> {
+pub fn skill_folders(agent: Agent, environment: &Environment, project: &Path) -> Vec<PathBuf> {
     let home = PathBuf::from(environment.variables.get("HOME").cloned().unwrap_or_default());
     let folder = |variable: &str, usual: &str| {
         let set = environment.variables.get(variable).filter(|folder| !folder.is_empty());

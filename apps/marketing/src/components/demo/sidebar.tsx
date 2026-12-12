@@ -129,7 +129,7 @@ export function Sidebar({
         <div className="flex">{actions}</div>
       </div>
       <div
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto py-[3px]"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-[3px]"
         onScroll={() => onPoint(null)}
       >
         {query &&

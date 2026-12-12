@@ -256,10 +256,10 @@ fn error_lines(server: &Server, width: f32, cx: &App) -> usize {
 
 /// Opens the server's dropdown, or closes it if it is open.
 pub(super) fn toggle_stats(store: &mut Store, id: &str) {
-    if store.server_stats.open_server() == Some(id) {
+    if store.server_stats.line_server() == Some(id) {
         store.close_stats();
     } else {
-        store.open_stats(id);
+        store.open_stats(id, false);
     }
 }
 
@@ -635,7 +635,7 @@ impl Sidebar {
     /// dropdown hangs from its light.
     fn stats_button(&self, server: &Server, light: Highlight, cx: &App) -> Stateful<Div> {
         let group = SharedString::from(format!("server-button-{}", server.id));
-        let open = self.store.read(cx).server_stats.open_server() == Some(server.id.as_str());
+        let open = self.store.read(cx).server_stats.line_server() == Some(server.id.as_str());
         div()
             .id(group.clone())
             .group(group.clone())

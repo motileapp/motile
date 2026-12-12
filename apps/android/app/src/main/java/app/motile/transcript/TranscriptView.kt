@@ -97,6 +97,7 @@ import app.motile.core.TranscriptModel
 import app.motile.core.TranscriptPlace
 import app.motile.core.RevealLight
 import app.motile.core.revealed
+import app.motile.core.ViewedMedia
 import app.motile.panel.DiffScope
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -158,6 +159,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
         val threadID = model.threadID ?: return
         holding(true)
         store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to id))
+    }
+
+    /** Opens an image or a video of a row in the viewer, among all of the thread's. */
+    fun viewMedia(media: List<ViewedMedia>, index: Int) {
+        val threadID = model.threadID ?: return store.view(media, index)
+        store.view(media, index, threadID)
     }
 
     /** Fetches the turns of a gap row that shows. */
@@ -462,7 +469,7 @@ fun TranscriptView(
         val average = info.visibleItemsInfo.sumOf { it.size }.toFloat() / max(1, info.visibleItemsInfo.size)
         val keptFrom = state.firstVisibleItemIndex - floor(viewport * 6 / max(1f, average)).toInt()
         val keep = model.rows.size - keptFrom.coerceIn(0, model.rows.size)
-        if (keep >= model.rows.size) return
+        if (keep <= 0 || keep >= model.rows.size) return
         follower.trimming = true
         store.core.send("trim_earlier", mapOf("thread_id" to threadID, "keep_rows" to keep)) { follower.trimming = false }
     }
@@ -708,10 +715,10 @@ fun TranscriptView(
             androidx.compose.runtime.derivedStateOf {
                 if (follower.pinned || state.layoutInfo.totalItemsCount == 0) return@derivedStateOf false
                 val remaining = state.remaining() ?: return@derivedStateOf true
-                remaining > max(with(density) { 200.dp.toPx() }, state.layoutInfo.viewportSize.height / 2f)
+                remaining >= max(with(density) { 100.dp.toPx() }, state.layoutInfo.viewportSize.height / 4f)
             }
         }
-        // Five screens up from the end, unless the view is at the thread's top already.
+        // Three screens up from the end, unless the view is at the thread's top already.
         val heights = remember(model) { RowHeights() }
         val topJumps by remember(follower, state, entries) {
             derivedStateOf {
@@ -726,7 +733,7 @@ fun TranscriptView(
                 val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
                 val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
                 val atTop = !model.earlier && above < viewport
-                !atTop && below >= viewport * 5
+                !atTop && below >= viewport * 3
             }
         }
         if (topJumps && !topTaken) {

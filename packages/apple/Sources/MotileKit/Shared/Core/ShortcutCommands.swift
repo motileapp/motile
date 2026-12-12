@@ -16,7 +16,7 @@ extension AppStore {
         if settings != nil { context.insert("settingsOpen") }
         if showsUsage { context.insert("usagePageOpen") }
         if modelPickerOpen { context.insert("modelPickerOpen") }
-        if find.shown { context.insert("findOpen") }
+        if find.shown || codeFindWithKeys?.shown == true { context.insert("findOpen") }
         if undoTakesKeys { context.insert("undoOffered") }
         if dictation.shown { context.insert("dictating") }
         return context
@@ -68,6 +68,7 @@ extension AppStore {
         case "settings.open":
             guard account.signedIn else { return false }
             openSettings()
+            settingsSearchFocusAsked = shortcuts.shown
         case "usage.open":
             guard account.signedIn else { return false }
             openUsage()
@@ -104,9 +105,11 @@ extension AppStore {
             guard openThreadRemovedServer == nil, let queued = activity.queued.last else { return false }
             takeBack(queued: queued.id)
         case "find.open":
+            if let code = codeFindWithKeys { code.open(); return true }
             guard selectedThread != nil, panel == nil, settings == nil, !showsUsage else { return false }
             openFind(query: selectedTranscriptText)
         case "find.next", "find.previous":
+            if let code = codeFindWithKeys { code.step(back: command == "find.previous"); return true }
             guard selectedThread != nil, panel == nil, settings == nil, !showsUsage else { return false }
             stepFind(back: command == "find.previous")
         case "pullRequest.copyLink":

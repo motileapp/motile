@@ -29,8 +29,9 @@ pub struct FindState {
     lit: u64,
 }
 
-/// How long what the sidebar searched stays lit in the thread it opened, unless the bar opens on it.
-const LIT_FOR: Duration = Duration::from_secs(5);
+/// How long what the sidebar searched stays lit in the thread it opened, unless the bar opens on it,
+/// and what the settings' search opened stays lit on its page.
+pub(super) const LIT_FOR: Duration = Duration::from_secs(5);
 
 impl FindState {
     /// "3/41", or "0/0" when nothing matches.

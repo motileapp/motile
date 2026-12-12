@@ -64,12 +64,13 @@ protocol RowOwner: AnyObject {
     func rowDeselected(_ view: RowView)
     /// Opens the file a chip in a reply points at.
     func openFileLink(_ link: FileLink)
-    /// Shows the bot a member's chip names, from where the chip is in `view`.
-    func openMember(_ botID: String, from view: PlatformView, at rect: CGRect)
     /// What a thread's chip says of it on hover.
     func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
     func senderCard(avatar: MessageAvatar, sender: MessageSender) -> AnyView?
+    /// Opens what a model's or a server's chip opens: the card to hang under it, or nothing to
+    /// hang where its sheet opens instead.
+    func openMention(_ mention: ChipMention) -> AnyView?
     /// Whether a file that couldn't be fetched can be asked for again: not from a removed server.
     var fetchesAgain: Bool { get }
     /// The user did something to a node of the program in the row.
@@ -124,6 +125,12 @@ class RowView: FlippedView {
 
     /// The transcript scrolled or laid its rows out again.
     func viewportMoved() {}
+
+    /// Drops the card of the model or the server whose chip is at `part` of `view`, or puts it away.
+    func openMentionCard(_ mention: ChipMention, from view: PlatformView?, part: CGRect, closed: @escaping () -> Void) {
+        guard let view, let card = owner?.openMention(mention) else { return closed() }
+        HungDropdown.shared.toggle(from: view, part: part, content: card, closed: closed)
+    }
 
     func clearSelection() {}
 
@@ -371,13 +378,15 @@ final class UserRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
-        text.onMemberLink = { [weak self] botID, rect in
-            guard let self else { return }
-            self.owner?.openMember(botID, from: self.text, at: rect)
-        }
+        text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewportMoved() {
+        HungDropdown.shared.follow(avatarView)
+        HungDropdown.shared.follow(text)
+    }
 
     override func configure(_ row: RowModel) {
         super.configure(row)
@@ -393,8 +402,8 @@ final class UserRowView: RowView {
         avatarView.isHidden = avatar == .none
         more.dim()
         text.isHidden = content.length == 0
-        attachments.show(files, owner: owner)
         pending = row.id == RowModel.pendingID
+        attachments.show(files, owner: owner, shownIn: pending ? nil : ShownIn(item: row.itemID, row: row.id))
         bubble.opacity = pending ? 0.6 : 1
     }
 
@@ -511,7 +520,6 @@ final class UserRowView: RowView {
 
     override func clearSelection() { text.clearSelection() }
 
-    override func viewportMoved() { HungDropdown.shared.follow(avatarView) }
 
     override func recycled() {
         guard HungDropdown.shared.isOpen(from: avatarView) else { return }
@@ -626,13 +634,12 @@ final class QueuedRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
-        text.onMemberLink = { [weak self] botID, rect in
-            guard let self else { return }
-            self.owner?.openMember(botID, from: self.text, at: rect)
-        }
+        text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewportMoved() { HungDropdown.shared.follow(text) }
 
     override func configure(_ row: RowModel) {
         super.configure(row)
@@ -714,10 +721,7 @@ final class ProseRowView: RowView {
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
-        text.onMemberLink = { [weak self] botID, rect in
-            guard let self else { return }
-            self.owner?.openMember(botID, from: self.text, at: rect)
-        }
+        text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
         #if os(macOS)
         text.onSelected = { [weak self] in
             guard let self else { return }

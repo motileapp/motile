@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use gpui_kit::component::input::Enter;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -163,6 +164,8 @@ pub struct Modal {
     content: AnyElement,
     on_close: Run,
     on_return: Option<Run>,
+    can_return: bool,
+    command_return: bool,
     leaving: bool,
 }
 
@@ -177,6 +180,8 @@ pub fn modal(
         content: content.into_any_element(),
         on_close: Rc::new(on_close),
         on_return: None,
+        can_return: true,
+        command_return: false,
         leaving: false,
     }
 }
@@ -187,9 +192,23 @@ impl Modal {
         self
     }
 
-    /// What Return does, unless a field inside takes it.
+    /// What Return does, as the primary button does, unless a field inside takes it.
     pub fn on_return(mut self, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_return = Some(Rc::new(run));
+        self
+    }
+
+    /// Whether Return may do what `on_return` says, as the primary button isn't disabled. While
+    /// it can't, Return does nothing, as in Linear's forms.
+    pub fn can_return(mut self, can: bool) -> Self {
+        self.can_return = can;
+        self
+    }
+
+    /// Only the primary modifier with Return does what `on_return` says, from anywhere in the
+    /// modal, text areas too; Return alone in a line goes on to the next field.
+    pub fn command_return(mut self) -> Self {
+        self.command_return = true;
         self
     }
 
@@ -236,7 +255,7 @@ impl RenderOnce for Modal {
         let shown = motion::eased_from(card_id, 0., if leaving { 0. } else { 1. }, motion::MODAL, window, cx);
         let size = crate::window_frame::content_size(window);
         let (close, scrim_close) = (self.on_close.clone(), self.on_close.clone());
-        let on_return = self.on_return;
+        let returns = self.on_return.map(|run| Returns { run, can: self.can_return, command: self.command_return });
         let card = div()
             .id("modal-card")
             .relative()
@@ -263,15 +282,31 @@ impl RenderOnce for Modal {
             layer
                 .occlude()
                 .track_focus(&focus)
-                .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                    let run = match event.keystroke.key.as_str() {
-                        "escape" => Some(close.clone()),
-                        "enter" => on_return.clone(),
-                        _ => None,
-                    };
-                    let Some(run) = run else { return };
-                    cx.stop_propagation();
-                    run(window, cx);
+                .when_some(returns.clone(), |layer, returns| {
+                    let line = returns.clone();
+                    // A line lets its Return go on; a text area keeps it, but for a command's.
+                    layer
+                        .on_action(move |enter: &Enter, window, cx| line.press(enter.secondary, true, window, cx))
+                        .when(returns.command, |layer| {
+                            layer.capture_action(move |enter: &Enter, window, cx| {
+                                if enter.secondary {
+                                    cx.stop_propagation();
+                                    returns.press(true, false, window, cx);
+                                }
+                            })
+                        })
+                })
+                .on_key_down(move |event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                    "escape" => {
+                        cx.stop_propagation();
+                        close(window, cx);
+                    }
+                    "enter" => {
+                        let Some(returns) = &returns else { return };
+                        cx.stop_propagation();
+                        returns.press(event.keystroke.modifiers.secondary(), false, window, cx);
+                    }
+                    _ => {}
                 })
                 .when(top, |layer| {
                     layer.on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -282,6 +317,30 @@ impl RenderOnce for Modal {
         };
         deferred(anchored().position(crate::window_frame::content_origin(window)).child(layer))
             .with_priority(PRIORITY + 2 * index)
+    }
+}
+
+/// What Return does in a modal, and whether it may.
+#[derive(Clone)]
+struct Returns {
+    run: Run,
+    can: bool,
+    command: bool,
+}
+
+impl Returns {
+    /// Return pressed, with the primary modifier or not, in a line or elsewhere: what the primary
+    /// button does, or in a modal that takes it with the modifier only, on to the next field.
+    fn press(&self, secondary: bool, in_line: bool, window: &mut Window, cx: &mut App) {
+        if self.command && !secondary {
+            if in_line {
+                window.focus_next(cx);
+            }
+            return;
+        }
+        if self.can {
+            (self.run)(window, cx);
+        }
     }
 }
 

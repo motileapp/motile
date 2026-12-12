@@ -1,7 +1,10 @@
-//! The account's own iroh relay, which every device of the account uses in place of iroh's public
-//! ones while it is set.
+//! The iroh relay every device uses when it can't connect directly: Motile's, or the account's own
+//! while it is set.
 
 const MAX_URL_CHARS: usize = 300;
+
+/// Motile's relay, which every device uses unless its account has a relay of its own.
+pub const DEFAULT_URL: &str = "https://relay.motile.app";
 
 /// The relay's URL as the account keeps it, or why it can't be one.
 pub fn checked_url(text: &str) -> Result<String, &'static str> {
@@ -19,13 +22,17 @@ pub fn checked_url(text: &str) -> Result<String, &'static str> {
     Ok(url.to_string())
 }
 
-/// The relays an endpoint uses for the account's relay: it alone, or iroh's public ones.
+/// The relays an endpoint uses for the account's relay: it alone, or Motile's.
 #[cfg(feature = "relay")]
 pub fn relay_map(relay: Option<&str>) -> iroh::RelayMap {
-    match relay.and_then(|url| url.parse::<iroh::RelayUrl>().ok()) {
-        Some(url) => iroh::RelayMap::from(url),
-        None => iroh::RelayMode::Default.relay_map(),
-    }
+    let url = relay.and_then(|url| url.parse::<iroh::RelayUrl>().ok());
+    iroh::RelayMap::from(url.unwrap_or_else(|| DEFAULT_URL.parse().expect("Motile's relay has a valid URL")))
+}
+
+/// The relay mode an endpoint opens with for the account's relay.
+#[cfg(feature = "relay")]
+pub fn relay_mode(relay: Option<&str>) -> iroh::RelayMode {
+    iroh::RelayMode::Custom(relay_map(relay))
 }
 
 /// Moves the endpoint from the relays of one account relay to another's.
@@ -42,7 +49,7 @@ pub async fn follow(endpoint: &iroh::Endpoint, from: Option<&str>, to: Option<&s
     }
 }
 
-/// Has an endpoint opened with iroh's public relays follow the account's relay as it changes,
+/// Has an endpoint opened with Motile's relay follow the account's relay as it changes,
 /// until the endpoint closes.
 #[cfg(feature = "relay")]
 pub fn keep_following(endpoint: iroh::Endpoint, relay: tokio::sync::watch::Receiver<Option<String>>) {

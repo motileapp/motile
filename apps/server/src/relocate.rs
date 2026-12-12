@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 /// so that a move cut off goes on at the next start.
 const MARKER: &str = "relocating.json";
 const MARKER_KEY: &str = "device.key";
+const ACCOUNT: &str = "account.json";
 
 #[derive(Serialize, Deserialize, Default)]
 struct Marker {
@@ -48,6 +49,22 @@ pub fn waiting(target: &Path) -> Option<PathBuf> {
     former_folders().into_iter().find(|former| {
         let real_folder = std::fs::symlink_metadata(former).is_ok_and(|meta| meta.is_dir());
         real_folder && former.join(MARKER_KEY).is_file()
+    })
+}
+
+/// The server folder from before `~/.motile` that is a link to one kept elsewhere, as on another
+/// disk, which stays where it is while `target` isn't linked to an account.
+pub fn linked_elsewhere(target: &Path) -> Option<PathBuf> {
+    linked_among(former_folders(), target)
+}
+
+fn linked_among(formers: Vec<PathBuf>, target: &Path) -> Option<PathBuf> {
+    if target.join(ACCOUNT).is_file() {
+        return None;
+    }
+    formers.into_iter().find(|former| {
+        let link = std::fs::symlink_metadata(former).is_ok_and(|meta| meta.file_type().is_symlink());
+        link && former.join(ACCOUNT).is_file()
     })
 }
 
@@ -668,6 +685,31 @@ mod tests {
         assert_eq!((rollout, cwd), (path(&gateway.join("codex/sessions/rollout-1.jsonl")), path(&moved_worktree)));
 
         assert_eq!(finish(&target, &home).unwrap(), None, "once moved, it is done");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_linked_server_folder_where_it_points() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let kept = root.join("disk/motile");
+        let former = root.join("home/.local/share/motile");
+        let target = root.join("home/.motile");
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::create_dir_all(former.parent().unwrap()).unwrap();
+        std::fs::write(kept.join(ACCOUNT), "{}").unwrap();
+        std::os::unix::fs::symlink(&kept, &former).unwrap();
+
+        assert_eq!(linked_among(vec![former.clone()], &target), Some(former.clone()));
+
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join(ACCOUNT), "{}").unwrap();
+        assert_eq!(linked_among(vec![former.clone()], &target), None, "a linked ~/.motile wins");
+
+        std::fs::remove_file(target.join(ACCOUNT)).unwrap();
+        std::fs::remove_file(&former).unwrap();
+        std::os::unix::fs::symlink(&target, &former).unwrap();
+        assert_eq!(linked_among(vec![former], &target), None, "the link a move leaves isn't kept");
     }
 
     #[test]

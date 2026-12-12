@@ -86,9 +86,21 @@ pub fn parse_group(url: &str) -> Option<(&str, &str)> {
 
 /// The thread links written in `text`, in order.
 pub fn links(text: &str) -> Vec<ThreadLink<'_>> {
+    scheme_links(text, SCHEME)
+        .into_iter()
+        .filter_map(|(range, title, url)| {
+            let (server, thread_id) = parse(url)?;
+            Some(ThreadLink { range, title, server, thread_id })
+        })
+        .collect()
+}
+
+/// The Markdown links to `scheme` written in `text`, in order: where each is, its text and its address.
+pub fn scheme_links<'a>(text: &'a str, scheme: &str) -> Vec<(Range<usize>, &'a str, &'a str)> {
     let mut found = Vec::new();
     let mut from = 0;
-    while let Some(at) = text[from..].find(&format!("]({SCHEME}")) {
+    let opening = format!("]({scheme}");
+    while let Some(at) = text[from..].find(&opening) {
         let close = from + at;
         from = close + 2;
         let Some(open) = text[..close].rfind(['[', ']', '\n']).filter(|&open| text[open..].starts_with('[')) else {
@@ -98,8 +110,7 @@ pub fn links(text: &str) -> Vec<ThreadLink<'_>> {
         if !text[end..].starts_with(')') {
             continue;
         }
-        let Some((server, thread_id)) = parse(&text[close + 2..end]) else { continue };
-        found.push(ThreadLink { range: open..end + 1, title: &text[open + 1..close], server, thread_id });
+        found.push((open..end + 1, &text[open + 1..close], &text[close + 2..end]));
         from = end + 1;
     }
     found

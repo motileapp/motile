@@ -198,7 +198,7 @@ fun LinkPullRequestField(text: String, onTextChange: (String) -> Unit, modifier:
     }
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         InputField(
-            "Link a PR by number or address", text, onTextChange, Modifier.weight(1f), onSubmit = submit,
+            "Link a PR by number or address", text, onTextChange, Modifier.weight(1f), onSubmit = submit, ready = number != null,
         )
         ActionButton("Link", disabled = number == null, onClick = submit)
     }
@@ -375,6 +375,7 @@ private fun Header(
 private fun androidx.compose.foundation.layout.RowScope.TitleEditor(page: PullRequestPage, target: PanelTarget, number: Int, editing: String, setTitle: (String?) -> Unit) {
     val state = LocalStore.current.rightPanel.pullRequests
     val working = state.working?.key == "title"
+    val canSave = !working && editing.isNotBlank() && editing != page.title
     val focus = remember { FocusRequester() }
     val save = {
         val edited = editing.trim()
@@ -386,14 +387,14 @@ private fun androidx.compose.foundation.layout.RowScope.TitleEditor(page: PullRe
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         InputField(
             "Title", editing, { setTitle(it) }, Modifier.fillMaxWidth().onEscape { setTitle(null) },
-            size = ControlSize.Large, focusRequester = focus, onSubmit = save,
+            size = ControlSize.Large, focusRequester = focus, onSubmit = save, ready = canSave,
         )
         Row {
             Spacer(Modifier.weight(1f))
             ActionButton("Cancel", disabled = working, margin = beside(end = 8.dp)) { setTitle(null) }
             ActionButton(
                 "Save", variant = ButtonVariant.Primary, pending = working,
-                disabled = working || editing.isBlank() || editing == page.title, onClick = save,
+                disabled = !canSave, onClick = save,
             )
         }
     }

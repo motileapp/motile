@@ -198,7 +198,7 @@ struct MotileCommands: Commands {
                 .disabled(store.servers.isEmpty)
             Button("Add a Server") { store.showsAddServer = true }
                 .disabled(!store.account.signedIn)
-            Button("Settings") { store.openSettings() }
+            Button("Settings") { _ = store.perform("settings.open") }
                 .shortcut("settings.open", in: keys)
             Button("Usage") { store.openUsage() }
                 .shortcut("usage.open", in: keys)
@@ -245,6 +245,7 @@ private enum RootSheet: Identifiable {
     case signIn(ThreadSignIn)
     case updateByHand(UpdateByHand)
     case serverStats(Server)
+    case model(MentionedModel)
     case moveThread(MoveThreadChoice)
     case newBot
     case botSettings(BotInfo)
@@ -265,6 +266,7 @@ private enum RootSheet: Identifiable {
         case .signIn(let request): "sign-in-\(request.id)"
         case .updateByHand(let request): "update-by-hand-\(request.id)"
         case .serverStats(let server): "server-stats-\(server.id)"
+        case .model(let mentioned): "model-\(mentioned.id)"
         case .moveThread(let choice): "move-\(choice.id)"
         case .newBot: "new-bot"
         case .botSettings(let bot): "bot-settings-\(bot.id)"
@@ -325,6 +327,8 @@ struct RootView: View {
                     UpdateByHandSheet(request: request)
                 case .serverStats(let server):
                     ServerStatsSheet(server: server)
+                case .model(let mentioned):
+                    ModelSheet(mentioned: mentioned)
                 case .moveThread(let choice):
                     MoveThreadSheet(choice: choice)
                 case .newBot:
@@ -395,6 +399,7 @@ struct RootView: View {
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
             if let bot = store.bot(store.chipBotID) { return .botCard(bot) }
+            if let mentioned = store.mentionedModel { return .model(mentioned) }
             return nil
         } set: { new in
             guard new == nil else { return }
@@ -414,6 +419,7 @@ struct RootView: View {
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }
             if store.chipBotID != nil { return store.chipBotID = nil }
+            if store.mentionedModel != nil { return store.mentionedModel = nil }
             store.showsThreadSettings = false
             store.showsBranches = false
         }

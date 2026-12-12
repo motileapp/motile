@@ -109,8 +109,12 @@ extension View {
 
     /// A search field at the bottom of the page on the client's glass, as the sidebar's, in place
     /// of the system's, which can't be tinted. `submit` is what return does in it.
-    func bottomSearch(text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, submit: @escaping () -> Void = {}) -> some View {
-        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, submit: submit))
+    /// `focusAsked` gives the field the keys when it turns true, and turns back.
+    func bottomSearch(
+        text: Binding<String>, prompt: String, focusesOnAppear: Bool = false, focusAsked: Binding<Bool> = .constant(false),
+        submit: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(BottomSearch(text: text, prompt: prompt, focusesOnAppear: focusesOnAppear, focusAsked: focusAsked, submit: submit))
     }
 }
 
@@ -118,6 +122,7 @@ private struct BottomSearch: ViewModifier {
     @Binding var text: String
     let prompt: String
     let focusesOnAppear: Bool
+    @Binding var focusAsked: Bool
     let submit: () -> Void
     @FocusState private var focused: Bool
 
@@ -137,6 +142,11 @@ private struct BottomSearch: ViewModifier {
                 guard focusesOnAppear else { return }
                 focused = true
             }
+            .onChange(of: focusAsked, initial: true) {
+                guard focusAsked else { return }
+                focusAsked = false
+                focused = true
+            }
     }
 }
 
@@ -147,6 +157,31 @@ extension UIView {
         return view.subviews.lazy.compactMap { first(kind, in: $0) }.first
     }
 }
+
+/// A sheet's title with the icon of what it shows before it, where the system's inline title stands.
+struct SheetTitle<Icon: View>: ToolbarContent {
+    let title: String
+    /// The title's colour: a bot's, for a bot's sheet.
+    var tint = Color.themeForeground
+    @ViewBuilder let icon: Icon
+
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            HStack(spacing: sheetTitleIconGap) {
+                icon
+                Text(title)
+                    .font(.headline)
+                    .lineLimit(1)
+            }
+            .foregroundStyle(tint)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+        }
+        .withoutSystemGlass()
+    }
+}
+
+private let sheetTitleIconGap: CGFloat = 6
 
 /// What closes a sheet: an x, for a `GlassToolbarItem`.
 struct SheetCloseButton: View {

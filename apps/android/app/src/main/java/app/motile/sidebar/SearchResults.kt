@@ -11,11 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -55,6 +50,7 @@ import app.motile.ui.Text
 import app.motile.ui.rowText
 import app.motile.ui.BotFace
 import app.motile.ui.GroupFaces
+import app.motile.ui.steers
 
 /** The field the sidebar searches its threads with. `capsule` leaves out its background and height, for a field that lies on a glass capsule and reaches its trailing end. */
 @Composable
@@ -81,22 +77,8 @@ fun SearchField(
     )
 }
 
-/**
- * The arrow keys of a keyboard move the highlight through what the search found, round from
- * either end. They read what is found as they are pressed.
- */
-fun Modifier.steersSearch(store: AppStore, highlighted: Highlight): Modifier = onPreviewKeyEvent { event ->
-    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-    val step = when (event.key) {
-        Key.DirectionDown -> 1
-        Key.DirectionUp -> -1
-        else -> return@onPreviewKeyEvent false
-    }
-    val count = store.searchResults.size
-    if (count == 0) return@onPreviewKeyEvent false
-    highlighted.index = (highlighted.index + step + count) % count
-    true
-}
+/** The arrow keys of a keyboard move the highlight through what the search found, round from either end. */
+fun Modifier.steersSearch(store: AppStore, highlighted: Highlight): Modifier = steers(highlighted) { store.searchResults.size }
 
 /** The line under what the search found while the servers still search, or in its place when it found nothing. */
 @Composable

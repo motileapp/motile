@@ -187,16 +187,7 @@ struct BotChipSheet: View {
             .solidBar()
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                ToolbarItem(placement: .principal) {
-                    HStack(spacing: 8) {
-                        BotFace(bot: bot, size: .lg, moving: true)
-                        Text(bot.name)
-                            .font(.headline)
-                            .foregroundStyle(bot.color.color)
-                            .lineLimit(1)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+                SheetTitle(title: bot.name, tint: bot.color.color) { BotFace(bot: bot, size: .md, moving: true) }
             }
         }
         .presentationDetents([.height(height(rows: facts.rows.count))])

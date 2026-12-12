@@ -84,7 +84,7 @@ impl ServerAddr {
 pub async fn bind(key: &DeviceKey, local_only: bool) -> anyhow::Result<Endpoint> {
     let builder = match local_only {
         true => Endpoint::builder(presets::Minimal),
-        false => Endpoint::builder(presets::N0),
+        false => Endpoint::builder(presets::N0).relay_mode(motile_protocol::relay::relay_mode(None)),
     };
     let secret_key = SecretKey::from_bytes(&key.to_bytes());
     let idle = IdleTimeout::try_from(IDLE_TIMEOUT)?;

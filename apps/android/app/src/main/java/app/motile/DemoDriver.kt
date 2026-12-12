@@ -58,7 +58,7 @@ import app.motile.core.groupableBots
  *     sidebar open | sidebar close      shows or hides the sidebar
  *     thread <title>                    opens the thread with that title
  *     bot <name>, groupchat <title>     opens the bot's or the group chat's chat whose name has it
- *     page <slug>|close                 opens the open bot's page, or closes it
+ *     page <slug>|close                 opens the open bot's page, or closes it and a program's page open over the screen
  *     member <name>                     opens the sheet of the bot an @mention's chip names
  *     makebot <name>, makegroup         makes a bot, or a group chat of the first server's first three bots
  *     new                               starts a new thread
@@ -83,6 +83,7 @@ import app.motile.core.groupableBots
  *     stats <server>                    opens the sheet of what the server with that short name does
  *     update by hand                    fails the first server's update as one that can't install it itself
  *     change <path>                     opens what the latest turn changed in a file
+ *     code find [text]|next|previous|close   opens the code view's find with the text, or moves through what it found, or closes it
  *     sheet commands|projects|settings|usage|server|thread|new bot|new group|bot|group|routine|close
  *     settings <section>|search <text>|pick <group>|close
  *     appearance light|dark|system
@@ -114,7 +115,6 @@ import app.motile.core.groupableBots
  *     access <supervised|…>             sets how much the agent may do without asking
  *     slide <label> <share>             drags the program's slider with that label to a share of its track
  *     press <label>                     presses the program's button, or a transcript row's, with that label
- *     page close                        puts a program's page open over the screen back in its row
  *     push alert <thread> <kind> [sealed]   handles an alert pushed through Firebase, as PushService does
  *     push work <sealed>…               handles what the agents do, pushed in sealed parts
  */
@@ -273,8 +273,11 @@ object DemoDriver {
                 store.select(Selection.Thread(group.chatID))
             }
             "page" -> {
-                val bot = store.selectedBot ?: return
-                if (rest == "close") store.closePage() else store.openPage(rest, bot)
+                if (rest == "close") {
+                    store.closeExpandedPage()
+                    return store.closePage()
+                }
+                store.openPage(rest, store.selectedBot ?: return)
             }
             "makebot" -> store.createBot(NewBot(name = rest, serverID = store.botServers.firstOrNull()?.id))
             "makegroup" -> {
@@ -387,6 +390,18 @@ object DemoDriver {
                 if (named.size != 3) return
                 store.rightPanel.open(PanelTab.RicracIssue(named[0], named[1], named[2]))
             }
+            "code" -> {
+                val find = DemoHooks.codeFind ?: return
+                when (rest.substringBefore(' ')) {
+                    "find" -> {
+                        find.open()
+                        rest.substringAfter(' ', "").takeIf { it.isNotEmpty() }?.let { find.query = it }
+                    }
+                    "next" -> find.step(back = false)
+                    "previous" -> find.step(back = true)
+                    "close" -> find.close()
+                }
+            }
             "change" -> {
                 val turn = store.rightPanel.turns.lastOrNull() ?: return
                 store.rightPanel.showChange(turn.id, rest)
@@ -428,6 +443,7 @@ object DemoDriver {
                     store.newRoutineBotID = null
                     store.newGroup = null
                     store.editingGroupID = null
+                    store.mentionedModel = null
                 }
             }
             "settings" -> {
@@ -438,7 +454,7 @@ object DemoDriver {
                     "search" -> store.settingsQuery = text
                     "pick" -> {
                         val entry = SettingsEntry.all.firstOrNull { it.id == text } ?: return
-                        store.openSettings(entry.section, entry.id)
+                        store.openFoundSetting(entry)
                     }
                     else -> store.openSettings(SettingsSection.entries.firstOrNull { it.raw == action } ?: return)
                 }
@@ -531,7 +547,6 @@ object DemoDriver {
                 val button = programBounds(store, rest) ?: rowButtonBounds(rest) ?: return
                 drag(button.center.x, button.center.x, button.center.y)
             }
-            "page" -> if (rest == "close") store.closeExpandedPage()
             "push" -> {
                 val words = rest.split(' ')
                 val data = when (words.first()) {

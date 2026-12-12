@@ -239,6 +239,8 @@ enum class Symbol(val character: String?) {
             "user-round" -> UserRound
             "blocks" -> Blocks
             "box" -> Box
+            "cpu" -> Cpu
+            "server" -> Server
             "message-square" -> MessageSquare
             "message-square-text" -> MessageSquareText
             "messages-square" -> MessagesSquare

@@ -20,8 +20,8 @@ use super::agent_gateway::AgentGatewayPage;
 use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, PAGE_PADDING, Targets, column, group, label, large_outset, more, note,
-    proxied_label, row, row_outset, row_with, switch_row, target,
+    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, Targets, column, found_label, group, item_group,
+    label, large_outset, more, note, proxied_label, row, row_outset, row_with, switch_row, target,
 };
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
@@ -117,7 +117,7 @@ impl Removal {
                 pair.1.short_name
             ),
             Removal::Backup => "Your servers stop backing up to the bucket and sync through your clients again. What is in the bucket stays there.".into(),
-            Removal::Relay => "Every device of your account goes back to iroh's public relays when it can't connect directly.".into(),
+            Removal::Relay => "Every device of your account goes back to Motile's relay when it can't connect directly.".into(),
         }
     }
 
@@ -308,9 +308,9 @@ impl SettingsPage {
             })
         })
         .button(outline);
-        let leading = label("Theme", None, None, Cut::Wraps, cx);
+        let leading = found_label("appearance", "Theme", None, cx);
         let rows = vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()];
-        group("appearance", "Appearance", None, true, rows, cx)
+        item_group("appearance", "Appearance", None, true, rows, cx)
     }
 
     fn messages(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -334,9 +334,9 @@ impl SettingsPage {
             Menu::new().item("Queue", choose(false)).item("Steer", choose(true))
         })
         .button(outline);
-        let leading = label("Sent while the agent works", Some(description.into()), None, Cut::Wraps, cx);
+        let leading = found_label("messages", "Sent while the agent works", Some(description.into()), cx);
         let rows = vec![row(vec![leading], vec![picker.into_any_element()]).into_any_element()];
-        group("messages", "Messages", None, true, rows, cx)
+        item_group("messages", "Messages", None, true, rows, cx)
     }
 
     /// Whether working threads have a shelf of their own at the bottom of the sidebar.
@@ -350,9 +350,9 @@ impl SettingsPage {
             })
         });
         let description = "Show working threads on their own shelf.";
-        let leading = label("Working shelf", Some(description.into()), None, Cut::Wraps, cx);
+        let leading = found_label("working-shelf", "Working shelf", Some(description.into()), cx);
         let rows = vec![switch_row(vec![leading], switch).into_any_element()];
-        group("working-shelf", "Sidebar", None, true, rows, cx)
+        item_group("working-shelf", "Sidebar", None, true, rows, cx)
     }
 
     /// Whether a new thread starts on the account that has used the least of its limits.
@@ -366,9 +366,10 @@ impl SettingsPage {
             })
         });
         let description = "Picks the account for each new thread.";
-        let leading = label("Manage new threads automatically", Some(description.into()), None, Cut::Wraps, cx);
+        let leading =
+            found_label("manage-new-threads", "Manage new threads automatically", Some(description.into()), cx);
         let rows = vec![switch_row(vec![leading], switch).into_any_element()];
-        group("manage-new-threads", "Provider Limits", None, true, rows, cx)
+        item_group("manage-new-threads", "Provider Limits", None, true, rows, cx)
     }
 
     /// Whether a finished turn ends with the files it changed.
@@ -382,9 +383,9 @@ impl SettingsPage {
             })
         });
         let description = "Show the files each turn changed at its end.";
-        let leading = label("Turn changes", Some(description.into()), None, Cut::Wraps, cx);
+        let leading = found_label("turn-changes", "Turn changes", Some(description.into()), cx);
         let rows = vec![switch_row(vec![leading], switch).into_any_element()];
-        group("turn-changes", "Transcript", None, true, rows, cx)
+        item_group("turn-changes", "Transcript", None, true, rows, cx)
     }
 
     /// The servers keep every image and video; the ones kept here only make threads open with them.
@@ -408,9 +409,9 @@ impl SettingsPage {
                 store.update(cx, |store, _| store.clear_media());
             },
         );
-        let leading = label("Images and videos", Some(description), None, Cut::Wraps, cx);
+        let leading = found_label("storage", "Images and videos", Some(description), cx);
         let rows = vec![row(vec![leading], vec![clear.into_any_element()]).into_any_element()];
-        group("storage", "Storage", None, true, rows, cx)
+        item_group("storage", "Storage", None, true, rows, cx)
     }
 
     fn log(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -420,9 +421,9 @@ impl SettingsPage {
             "What Motile did on {}, such as connecting to your servers. It helps look into a problem.",
             crate::models::THIS_DEVICE
         );
-        let leading = label("Log", Some(description), None, Cut::Wraps, cx);
+        let leading = found_label("log", "Log", Some(description), cx);
         let rows = vec![row(vec![leading], vec![show.into_any_element()]).into_any_element()];
-        group("log", "Troubleshooting", None, true, rows, cx)
+        item_group("log", "Troubleshooting", None, true, rows, cx)
     }
 
     /// How alerts reach the user, and which ones.
@@ -442,9 +443,9 @@ impl SettingsPage {
         })
         .button(outline);
         let caption = "Alerts when an agent finishes, fails, or needs your approval or an answer.";
-        let mode = label("Notifications", Some(caption.into()), None, Cut::Wraps, cx);
+        let mode = found_label("notifications", "Notifications", Some(caption.into()), cx);
         let toasts =
-            label("In-app notifications", Some("When you're looking at another thread.".into()), None, Cut::Wraps, cx);
+            found_label("toasts", "In-app notifications", Some("When you're looking at another thread.".into()), cx);
         let rows = vec![
             row(vec![mode], vec![menu.into_any_element()]).into_any_element(),
             divider_on(Surface::Card, cx).into_any_element(),
@@ -466,7 +467,7 @@ impl SettingsPage {
             }
         }
         vec![
-            group("notifications", "Alerts", None, true, rows, cx),
+            item_group("notifications", "Alerts", None, true, rows, cx),
             group("alert-choices", ALERT_CHOICES, None, true, choices, cx),
         ]
     }
@@ -555,7 +556,7 @@ impl SettingsPage {
         groups
     }
 
-    /// The account's own iroh relay, which its devices reach each other through in place of iroh's.
+    /// The account's own iroh relay, which its devices reach each other through in place of Motile's.
     fn relay(&self, cx: &mut Context<Self>) -> AnyElement {
         let relay = self.store.read(cx).account.relay.clone();
         let on = relay.is_some();
@@ -564,7 +565,7 @@ impl SettingsPage {
             let _ = page.update(cx, |page, cx| page.open_relay_sheet(window, cx));
         });
         let cut = if on { Cut::Middle } else { Cut::Wraps };
-        let description = relay.unwrap_or_else(|| "iroh's public relays".into());
+        let description = relay.unwrap_or_else(|| "Motile's relay".into());
         let leading = label("Relay", Some(description), Some("radio-tower"), cut, cx);
         let trailing = if on {
             let half = HALF_GAP;
@@ -1303,7 +1304,12 @@ impl SettingsPage {
                 .items_center()
                 .gap(px(LOGO_GAP))
                 .child(integration_logo(integration, cx))
-                .child(label(integration.title(), Some(integration.summary().into()), None, Cut::Wraps, cx))
+                .child(found_label(
+                    &format!("integration-{}", integration.id()),
+                    integration.title(),
+                    Some(integration.summary().into()),
+                    cx,
+                ))
                 .into_any_element();
             rows.push(
                 div()
@@ -1393,6 +1399,7 @@ impl Render for SettingsPage {
             _ => self.links = None,
         }
         Targets::clear(cx);
+        Lit::show(self.store.read(cx).settings.lit.clone(), cx);
         let groups = match section {
             SettingsSection::General => self.general(cx),
             SettingsSection::Notifications => self.notifications(cx),

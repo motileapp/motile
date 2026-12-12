@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod bot;
+pub mod code_find;
 pub mod code_view;
 pub mod line_comment;
 pub mod linear;

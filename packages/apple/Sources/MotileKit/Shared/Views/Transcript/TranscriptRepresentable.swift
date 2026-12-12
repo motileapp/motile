@@ -51,7 +51,10 @@ struct TranscriptRepresentable {
         view.onNeedMedia = { id, done in store.media(id, done: done) }
         view.onFetchFile = { id, done in store.fetchMedia(id, done: done) }
         view.onCancelFetch = { id in store.cancelMedia(id) }
-        view.onViewMedia = { media, index in store.view(media, at: index) }
+        view.onViewMedia = { media, index in
+            guard let threadID = model.threadID else { return store.view(media, at: index) }
+            store.view(media, at: index, among: threadID)
+        }
         view.onExpandPage = { page in store.expand(page) }
         view.onSendQueued = { messageID in store.sendNow(queued: messageID, in: besideThread) }
         view.onCancelQueued = { messageID in store.takeBack(queued: messageID, in: besideThread) }
@@ -72,17 +75,26 @@ struct TranscriptRepresentable {
             view.startsSideChats = { store.startsSideChats }
         }
         view.onOpenFileLink = { link in store.openFile(link) }
-        view.onOpenMember = { botID, source, rect in
-            #if os(macOS)
-            HungDropdown.shared.toggle(from: source, rect: rect, content: AnyView(BotChipCard(botID: botID).environment(store)))
-            #else
-            store.chipBotID = botID
-            #endif
-        }
         view.describeThread = { link in store.summary(of: link) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in
             AnyView(SenderCard(avatar: avatar, sender: sender, threadID: model.threadID ?? "").environment(store))
+        }
+        view.onMention = { mention in
+            let serverID = store.anyThread(model.threadID ?? "")?.serverID ?? ""
+            #if os(iOS)
+            store.showSheet(of: mention, serverID: serverID)
+            return nil
+            #else
+            switch mention {
+            case .model(let mentioned):
+                return AnyView(ModelCard(mention: mentioned, serverID: serverID).environment(store))
+            case .server(let mentioned):
+                return store.server(mentioned.id).map { AnyView(ServerStatsCard(server: $0).environment(store)) }
+            case .member(let mentioned):
+                return store.bot(mentioned.botID).map { AnyView(BotChipCard(botID: $0.id).environment(store)) }
+            }
+            #endif
         }
         view.canFetchAgain = { store.openThreadRemovedServer == nil }
         view.onProgramEvent = { rowID, node, event in

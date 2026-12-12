@@ -168,6 +168,7 @@ impl Store {
                     return false;
                 }
                 self.open_settings(Default::default(), None);
+                self.settings.search_focus_asked = true;
             }
             "usage.open" => {
                 if !self.account.signed_in {

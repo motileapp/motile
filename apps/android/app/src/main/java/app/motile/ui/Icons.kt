@@ -50,6 +50,7 @@ import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
+import app.motile.theme.LocalForeground
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.LocalPalette
@@ -282,6 +283,13 @@ fun ServerLabel(server: Server, modifier: Modifier = Modifier, size: TextSize = 
         Icon(server.icon.symbol, iconSize(text = size), color = (if (showsState) server.stateTint else null) ?: muted)
         Text(server.shortName, size = size, weight = weight, color = muted, maxLines = 1)
     }
+}
+
+/** The server's icon, in its state's colour while it can't be reached, but while it connects. */
+@Composable
+fun ServerSymbol(server: Server, size: IconSize = ControlSize.Regular.symbol) {
+    val tint = server.stateTint.takeIf { server.state != Server.State.Connecting }
+    Icon(server.icon.symbol, size, color = tint ?: LocalForeground.current)
 }
 
 /** The colour of the server's state while it isn't connected. */

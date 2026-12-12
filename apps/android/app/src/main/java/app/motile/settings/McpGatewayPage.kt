@@ -137,7 +137,7 @@ fun McpGatewayPage() {
             ) { removal = Removal.OfMcpServer(mcpServer) }
         }
         group("mcp-activity") {
-            row { SettingsLink({ navigator.push(SettingsRoute.McpServerActivity) }) { RowText("Activity", Modifier.weight(1f), maxLines = 1) } }
+            row { SettingsLink({ navigator.push(SettingsRoute.McpServerActivity) }) { RowTitle("Activity", Modifier.weight(1f), maxLines = 1) } }
         }
     }
     Modal(adding, onDismiss = { adding = null }) { McpServerAddSheet(it) }

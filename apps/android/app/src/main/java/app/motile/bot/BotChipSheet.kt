@@ -78,7 +78,7 @@ fun BotChipSheet(bot: BotInfo) {
     val palette = LocalPalette.current
     val facts = BotFacts(bot, store, palette)
     Column(Modifier.fillMaxWidth()) {
-        SheetBar(bot.name, titleColor = bot.color.color(Theme.colors), leading = { BotFace(bot, IconSize.Xxl, moving = true) })
+        SheetBar(bot.name, titleColor = bot.color.color(Theme.colors), icon = { BotFace(bot, it, moving = true) })
         if (bot.description.isNotEmpty()) {
             Text(bot.description, Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp), size = TextSize.Md, color = palette.mutedForeground)
         }

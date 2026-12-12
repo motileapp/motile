@@ -400,7 +400,7 @@ private fun RicracNewIssue(target: PanelTarget, workspace: String, team: String?
     val users = ricrac.users[workspace] ?: emptyList()
     Column(Modifier.fillMaxSize().navigationBarsPadding().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("New Issue", size = TextSize.Lg, weight = FontWeight.SemiBold)
-        InputField("Title", title, { title = it }, Modifier.fillMaxWidth())
+        InputField("Title", title, { title = it }, Modifier.fillMaxWidth(), last = false)
         TextArea("Add a description", description, { description = it }, Modifier.weight(1f).fillMaxWidth(), lines = 4, fills = true)
         FlowRow(Modifier.reaching(top = propertyGap, end = propertyGap)) {
             ActionMenu(picked?.name ?: "Team", help = "Team", variant = ButtonVariant.Secondary, size = ControlSize.Small, margin = propertyMargin) {

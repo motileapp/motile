@@ -67,6 +67,13 @@ pub fn instructions(turn: &Turn) -> String {
             text += &crate::ui::PROMPT;
         }
     }
+    if let Some(folder) = turn.config_folder {
+        let variable = crate::agent_accounts::folder_variable(turn.agent);
+        text += &format!(
+            "\n\nThis account's {harness} folder is {folder} ({variable}), not the usual one: its settings, skills and \
+             memory are there."
+        );
+    }
     if turn.agent == Agent::Codex && (turn.model.is_some() || turn.effort.is_some()) {
         text += "\n\nIn case you're asked, you run";
         if let Some(model) = turn.model {
@@ -301,6 +308,8 @@ pub struct Turn<'a> {
     pub bot: Option<&'a crate::bots::BotBrief>,
     /// Delegates this thread's OpenAI requests to the account's gateway.
     pub gateway_token: Option<&'a str>,
+    /// The agent's folder, when the account keeps it somewhere other than the usual one.
+    pub config_folder: Option<&'a str>,
 }
 
 /// What a turn of a process that runs already is started with.

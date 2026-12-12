@@ -14,6 +14,7 @@ import app.motile.composer.SkillChip
 import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
+import app.motile.panel.CodeFind
 import app.motile.panel.PanelTab
 import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
@@ -213,6 +214,10 @@ class AppStore(private val context: Context) {
     var settingsTarget by mutableStateOf<String?>(null)
     /** What is typed in the settings' search. */
     var settingsQuery by mutableStateOf("")
+    /** What the settings' search opened, lit for a while. */
+    val settingsLight = SettingsLight()
+    /** The settings' search field is to take the keys once the settings show, if a keyboard with keys is attached. */
+    var settingsSearchFocusAsked by mutableStateOf(false)
     /** A step of `do.sh`'s for the MCP Gateway page, which it takes as a finger would. */
     var mcpStep by mutableStateOf<String?>(null)
     /** The thread whose sidebar row `do.sh` has slid aside, to show what its swipe offers. */
@@ -345,6 +350,8 @@ class AppStore(private val context: Context) {
     var skillPickWaiting: (() -> Unit)? = null
     /** The word whose menu was put away, which stays away until another is typed. */
     var skillMenuDismissed: String? = null
+    /** The text before the cursor the menu was last asked for, while it may be open. */
+    var skillMenuTyped: String? = null
     /** Counts up when a thread or a draft is brought to the front, which puts away a sidebar that lies over it. */
     var threadsShown by mutableIntStateOf(0)
         private set
@@ -387,6 +394,8 @@ class AppStore(private val context: Context) {
     private var statsPlaceholders by mutableStateOf<ServerStats.Placeholders?>(null)
     /** The server whose sheet of what its machine does is open. */
     var statsServerID by mutableStateOf<String?>(null)
+    /** The model whose sheet is open. */
+    var mentionedModel by mutableStateOf<MentionedModel?>(null)
     /** The servers whose sheet is open. */
     private val watchedStats = mutableSetOf<String>()
     /** Every server's projects as the core sent them, the removed servers' too. */
@@ -586,6 +595,8 @@ class AppStore(private val context: Context) {
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
         private set
+    /** The viewer waits to open until the core says what else the thread shows. */
+    private var viewerOpening: Any? = null
     /** An HtmlView's page open over the window. */
     var expandedPage by mutableStateOf<ExpandedPage?>(null)
         private set
@@ -632,6 +643,8 @@ class AppStore(private val context: Context) {
     val preferences = AccountPreferences(core) { alert(it) }
     val transcript = TranscriptModel()
     val find = FindState()
+    /** The code view whose code or find card has the keys, which a keyboard's find shortcut finds in instead of the thread. */
+    var codeFindWithKeys: CodeFind? = null
     /** Asks the sidebar's search field to take the keys with what it has selected. */
     var searchFocusRequests by mutableIntStateOf(0)
     /** What the agent did that the right panel shows. */
@@ -850,6 +863,11 @@ class AppStore(private val context: Context) {
                 val serverID = event.string("server_id")
                 val projects = event.objects("projects").map { Project(it, serverID) }
                 return { applyProjects(projects, serverID) }
+            }
+            "skills_changed" -> {
+                val serverID = event.string("server_id")
+                val projectID = event.string("project_id")
+                return { skillsChanged(serverID, projectID) }
             }
             "server_stats" -> {
                 val serverID = event.string("server_id")
@@ -1482,6 +1500,18 @@ class AppStore(private val context: Context) {
     }
 
     fun server(id: String?): Server? = servers.firstOrNull { it.id == id } ?: removedServers.firstOrNull { it.id == id }
+
+    /**
+     * Opens the sheet of what a chip names: a server's of what its machine does, a model's as `serverID`, the thread's server,
+     * runs it, or a group chat member's of its bot. A server or a bot the client doesn't know opens nothing.
+     */
+    fun showSheet(mention: ChipMention, serverID: String) {
+        when (mention) {
+            is ModelMention -> mentionedModel = MentionedModel(mention, serverID)
+            is ServerMention -> statsServerID = server(mention.id)?.id
+            is MemberMention -> chipBotID = mention.face.botID
+        }
+    }
 
     /** The servers whose agents' spending the usage counts: the removed ones' too, from the copies. */
     val usageServers: List<Server> get() = servers + removedServers
@@ -2392,7 +2422,7 @@ class AppStore(private val context: Context) {
         core.send("set_backup", mapOf("bucket" to bucket?.json)) { done(it.coreError?.message) }
     }
 
-    /** Has every device of the account use the relay; null goes back to iroh's public ones. `done` gets the error, or null. */
+    /** Has every device of the account use the relay; null goes back to Motile's. `done` gets the error, or null. */
     fun setRelay(url: String?, done: (String?) -> Unit) {
         core.send("set_relay", mapOf("url" to url)) { done(it.coreError?.message) }
     }
@@ -3029,10 +3059,17 @@ class AppStore(private val context: Context) {
         settingsTarget = target
     }
 
+    /** Opens the group the settings' search found and lights it. */
+    fun openFoundSetting(entry: SettingsEntry) {
+        openSettings(entry.section, entry.id)
+        settingsLight.light(entry.id)
+    }
+
     fun closeSettings() {
         settings = null
         settingsTarget = null
         settingsQuery = ""
+        settingsLight.clear()
     }
 
     fun openUsage() {
@@ -4204,7 +4241,27 @@ class AppStore(private val context: Context) {
 
     fun view(media: List<ViewedMedia>, index: Int) {
         if (index !in media.indices) return
+        viewerOpening = null
         viewing = Viewing(media, index)
+    }
+
+    /**
+     * Opens an image or a video the thread shows among all of its images and videos, as its Media
+     * tab has them, or among `media` when it isn't one of them or the core is slow to say.
+     */
+    fun view(media: List<ViewedMedia>, index: Int, threadID: String) {
+        val opened = media.getOrNull(index)
+        if (opened?.shownIn == null) return view(media, index)
+        val opening = Any()
+        viewerOpening = opening
+        val open = { shown: Viewing ->
+            if (viewerOpening == opening) view(shown.items, shown.index)
+        }
+        core.send("thread_media", mapOf("thread_id" to threadID), read = { reply -> reply.objects("media").mapIndexed { at, json -> GalleryMedia.of(json, at).viewed } }) { result ->
+            val thread = result.getOrNull()?.let { Viewing.among(it, opened) }
+            open(thread ?: Viewing(media, index))
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ open(Viewing(media, index)) }, THREAD_MEDIA_WAIT)
     }
 
     /** Shows the image or video before or after the one that is shown, around the ends. */
@@ -4236,6 +4293,7 @@ class AppStore(private val context: Context) {
         private const val PUSH_REGISTERED_KEY = "push.registered"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
+        private const val THREAD_MEDIA_WAIT = 300L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {

@@ -32,7 +32,8 @@ struct SidebarScreen: View {
             (.archived, store.archivedThreads),
         ]
         let results = store.searchResults
-        let highlightedID = results.indices.contains(highlighted.index) ? results[highlighted.index].id : nil
+        // Only keys steer the results, so without a keyboard none is lit.
+        let highlightedID = store.shortcuts.shown && results.indices.contains(highlighted.index) ? results[highlighted.index].id : nil
         let shown = Shown(projects: store.projectsByID, selection: store.selection, swiped: swiped, highlighted: highlightedID)
         let starting = searching ? [] : store.startingDrafts
         let items = searching ? searchItems(results) : items(active: active, starting: starting, sections: sections)

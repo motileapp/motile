@@ -146,7 +146,7 @@ object Typesetter {
      * the working colour, which opens the thread or brings the reply quoted into sight. Answers with what it shows.
      */
     private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette): String {
-        val kind = if (chip.kind.isLink || chip.kind == ChipKind.Member) chip.kind else ChipKind.Skill
+        val kind = if (chip.kind.isLink || chip.kind == ChipKind.Model || chip.kind == ChipKind.Member) chip.kind else ChipKind.Skill
         val start = builder.length
         val shown = SkillChip.shown(chip.label, kind)
         builder.append(shown)
@@ -158,14 +158,13 @@ object Typesetter {
     private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
         val length = SkillChip.shown(chip.label, chip.kind).length
         val end = start + length
-        builder.addStyle(SkillChip.style(palette, chip.kind, chip.name), start, end)
+        builder.addStyle(SkillChip.style(palette, chip.kind, chip.mention), start, end)
         for ((style, from, to) in SkillChip.rooms(length)) builder.addStyle(style, start + from, start + to)
-        builder.addStringAnnotation(TextMarks.of(chip.kind), chip.name, start, end)
+        builder.addStringAnnotation(TextMarks.of(chip.kind), chip.mention?.mark ?: chip.name, start, end)
         chip.written?.let { builder.addStringAnnotation(TextMarks.written, it, start, end) }
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
         chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
         chip.quote?.let { quote -> builder.addLink(LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { Platform.openQuote(quote) }, start, end) }
-        chip.member?.let { member -> builder.addLink(LinkAnnotation.Clickable(TextMarks.member) { Platform.showBot(member.botID) }, start, end) }
     }
 
     private fun addLink(builder: AnnotatedString.Builder, url: String, start: Int, end: Int, palette: Palette) {

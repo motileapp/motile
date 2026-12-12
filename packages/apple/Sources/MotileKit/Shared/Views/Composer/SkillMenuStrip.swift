@@ -94,9 +94,14 @@ private struct SkillMenuRow: View {
     var body: some View {
         HStack(spacing: 8) {
             // Motile's own commands and the threads aren't skills, and say what they are.
-            let skill = row.source != "Motile" && row.link == nil
+            let skill = row.source != "Motile" && row.link == nil && row.mention == nil
             if let member = row.member {
                 BotFace(drawing: member.drawing, color: member.color, size: .md)
+            } else if case .model(let model) = row.mention {
+                AgentIcon(agent: model.agent, size: .md)
+            } else if case .server(let server) = row.mention {
+                Image(server.icon.symbol, size: .md)
+                    .foregroundStyle(Color.themeForeground)
             } else if let thread {
                 ProjectIcon(project: store.project(thread.projectID), size: .md)
             } else {

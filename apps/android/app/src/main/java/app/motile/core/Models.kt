@@ -27,7 +27,7 @@ data class Account(
     val deviceKey: String = "",
     val authURL: String = "",
     val error: String? = null,
-    /** The account's own iroh relay; null while its devices use iroh's public ones. */
+    /** The account's own iroh relay; null while its devices use Motile's. */
     val relay: String? = null,
 ) {
     constructor(json: JSON) : this(
@@ -1761,9 +1761,19 @@ data class ViewedMedia(
 /** Where in the open thread an image or a video is shown: the row, and that row's item. */
 data class ShownIn(val item: String, val row: String)
 
-/** What the viewer has open: the images and videos of one message or of the composer, and which of them is shown. */
+/** What the viewer has open: the images and videos of the thread, one message or the composer, and which of them is shown. */
 data class Viewing(val items: List<ViewedMedia>, val index: Int) {
     val item: ViewedMedia get() = items[index]
+
+    companion object {
+        /** The thread's images and videos, open at the one opened from its row, which keeps what it came with; null when the thread doesn't list it. */
+        fun among(thread: List<ViewedMedia>, opened: ViewedMedia): Viewing? {
+            val shownIn = opened.shownIn ?: return null
+            val found = thread.indexOfFirst { it.shownIn == shownIn && it.source == opened.source }
+            if (found < 0) return null
+            return Viewing(thread.toMutableList().apply { set(found, opened) }, found)
+        }
+    }
 }
 
 /** A tool call the turn waits with until the user has answered it. */

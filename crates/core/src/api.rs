@@ -602,7 +602,7 @@ pub enum Command {
         server_id: String,
         sometimes_off: bool,
     },
-    /// Has every device of the account use this iroh relay; `None` goes back to iroh's public ones.
+    /// Has every device of the account use this iroh relay; `None` goes back to Motile's.
     SetRelay {
         url: Option<String>,
     },
@@ -929,6 +929,11 @@ pub enum Command {
     WatchGallery {
         thread_id: String,
         watch: bool,
+    },
+    /// Replies with the thread's images and videos, the oldest first, for the viewer to step
+    /// through.
+    ThreadMedia {
+        thread_id: String,
     },
     /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`.
     RevealRow {
@@ -1302,6 +1307,11 @@ pub enum Event {
         server_id: String,
         projects: Vec<ProjectView>,
     },
+    /// The skills of a project on a server changed: a menu of them that is open asks again.
+    SkillsChanged {
+        server_id: String,
+        project_id: String,
+    },
     /// What a server's machine does while its dropdown is open, the rows saying "Offline" while it
     /// is away, or none when it can't say.
     ServerStats {
@@ -1533,7 +1543,7 @@ pub struct AccountView {
     pub auth_url: String,
     /// Set when the auth server couldn't be reached and this is the last known state.
     pub error: Option<String>,
-    /// The account's own iroh relay, which its devices use in place of iroh's public ones.
+    /// The account's own iroh relay, which its devices use in place of Motile's.
     pub relay: Option<String>,
 }
 

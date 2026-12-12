@@ -3,11 +3,13 @@
 //! The side chat command a message starts with is one in the working colour with the side chat's
 //! symbol, and so is a thread it links to, with its project's icon, a reply it quotes or answers,
 //! with the quote's or the reply's symbol, and a file of the thread's folder a reply points at, with
-//! the file's icon. A group chat's member an @mention names is one in the text's colour, with the
-//! member's face.
+//! the file's icon. A model a message names is one in the text's colour, with its agent's logo, and
+//! so is a server it names, with the server's icon. A group chat's member an @mention names is one
+//! in its bot's colour, with the member's face.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_protocol::wire::Agent;
 
 use motile_core::bots::FaceDrawing;
 
@@ -25,6 +27,10 @@ pub enum Kind {
     Quote,
     Reply,
     File,
+    Model(Agent),
+    /// A server, by its icon.
+    Server(&'static str),
+    /// A group chat's member, in its bot's colour.
     Member,
 }
 
@@ -37,6 +43,8 @@ impl Kind {
             Self::Quote => "quote",
             Self::Reply => "reply",
             Self::File => "file-text",
+            Self::Model(_) => SYMBOL,
+            Self::Server(icon) => icon,
             Self::Member => "bot",
         }
     }
@@ -45,33 +53,39 @@ impl Kind {
         match self {
             Self::Skill => c.skill,
             Self::Command | Self::Thread | Self::Quote | Self::Reply | Self::File => c.process,
-            Self::Member => c.foreground,
+            Self::Model(_) | Self::Server(_) | Self::Member => c.foreground,
         }
     }
 
-    /// The box's edge. A member's is thinner, as the coloured kinds' opacities leave the text's
-    /// colour too strong.
-    fn edge(self, c: &Colors) -> Hsla {
-        let opacity = if self == Self::Member { Opacity::ChipEdge } else { Opacity::ColorTintChart };
+    /// A model's, a server's or a member's, in the text's colour unless a member's bot's is given.
+    fn is_mention(self) -> bool {
+        matches!(self, Self::Model(_) | Self::Server(_) | Self::Member)
+    }
+
+    /// Its wash, `lit` at `lit_tint` for the coloured kinds. A model's and a server's are in the
+    /// text's colour, which the coloured kinds' opacities leave too strong.
+    fn wash(self, c: &Colors, lit: bool, lit_tint: Opacity) -> Hsla {
+        let opacity = match (self.is_mention(), lit) {
+            (true, false) => Opacity::ChipTint,
+            (true, true) => Opacity::ChipTintLit,
+            (false, false) => Opacity::ColorTint,
+            (false, true) => lit_tint,
+        };
         c.at(self.color(c), opacity)
     }
 
-    fn wash(self, c: &Colors, lit: bool) -> Hsla {
-        let opacity = match (self, lit) {
-            (Self::Member, false) => Opacity::ChipTint,
-            (Self::Member, true) => Opacity::ChipTintLit,
-            (_, false) => Opacity::ColorTint,
-            (_, true) => Opacity::ColorTintChart,
-        };
+    fn edge(self, c: &Colors) -> Hsla {
+        let opacity = if self.is_mention() { Opacity::ChipEdge } else { Opacity::ColorTintChart };
         c.at(self.color(c), opacity)
     }
 }
 
-/// What a chip draws before its name: a symbol in its colour, a project's icon in its own, or a
-/// member's face in the bot's.
+/// What a chip draws before its name: a symbol in its colour, an agent's logo in the agent's, a
+/// project's icon or a logo in its own, or a member's face in its bot's.
 #[derive(Clone)]
 pub enum Lead {
     Symbol(&'static str),
+    Logo(SharedString, Hsla),
     Image(std::sync::Arc<RenderImage>),
     Face(FaceDrawing, Hsla),
 }
@@ -114,9 +128,10 @@ fn name_drop(text: TextSize, cx: &App) -> Pixels {
     middle(text) - middle(TEXT_SIZE)
 }
 
-/// A member's chip's edge and wash, in its bot's colour as the coloured kinds' are in theirs.
-fn toned(c: &Colors, tone: Hsla, lit: bool) -> (Hsla, Hsla) {
-    (c.at(tone, Opacity::ColorTintChart), c.at(tone, if lit { Opacity::ColorTintChart } else { Opacity::ColorTint }))
+/// A member's chip's edge and wash, in its bot's colour as the coloured kinds' are in theirs, `lit`
+/// at `lit_tint`.
+fn toned(c: &Colors, tone: Hsla, lit: bool, lit_tint: Opacity) -> (Hsla, Hsla) {
+    (c.at(tone, Opacity::ColorTintChart), c.at(tone, if lit { lit_tint } else { Opacity::ColorTint }))
 }
 
 /// The chip in the composer's text of `text`, `height` tall, its name on the text's baseline. A
@@ -137,9 +152,8 @@ pub fn chip(
     let c = colors(cx);
     let color = tone.unwrap_or_else(|| kind.color(c));
     let (edge, wash) = match tone {
-        Some(tone) => toned(c, tone, selected),
-        None if kind == Kind::Member => (kind.edge(c), kind.wash(c, selected)),
-        None => (kind.edge(c), c.wash(color, selected)),
+        Some(tone) => toned(c, tone, selected, Opacity::ColorTintStronger),
+        None => (kind.edge(c), kind.wash(c, selected, Opacity::ColorTintStronger)),
     };
     let lead = lead.unwrap_or_else(|| icons::symbol(kind.symbol(), SYMBOL_SIZE).text_color(color).into_any_element());
     div()
@@ -193,7 +207,7 @@ fn box_bounds(from: Pixels, to: Pixels, top: Pixels, line_height: Pixels, ends: 
 
 /// A piece of a chip's box behind a message's name of a skill or a thread, from `from` to `to` on a
 /// line `line_height` tall whose top is `top`, and what leads it on the piece with its start. A
-/// `lit` one is under the pointer.
+/// `lit` one is under the pointer, or its card is open.
 #[allow(clippy::too_many_arguments)]
 pub fn paint_box(
     (from, to, top): (Pixels, Pixels, Pixels),
@@ -209,8 +223,8 @@ pub fn paint_box(
     let color = kind.color(c);
     let bounds = box_bounds(from, to, top, line_height, ends);
     let (edge, wash) = match lead {
-        Lead::Face(_, tone) if kind == Kind::Member => toned(c, *tone, lit),
-        _ => (kind.edge(c), kind.wash(c, lit)),
+        Lead::Face(_, tone) if kind == Kind::Member => toned(c, *tone, lit, Opacity::ColorTintChart),
+        _ => (kind.edge(c), kind.wash(c, lit, Opacity::ColorTintChart)),
     };
     let (start, end) = (round(ends.start), round(ends.end));
     let corners = Corners { top_left: start, bottom_left: start, top_right: end, bottom_right: end };
@@ -225,6 +239,9 @@ pub fn paint_box(
     match lead {
         Lead::Symbol(symbol) => {
             let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
+        }
+        Lead::Logo(path, logo) => {
+            let _ = window.paint_svg(place, path.clone(), None, TransformationMatrix::unit(), *logo, cx);
         }
         Lead::Image(image) => {
             let _ = window.paint_image(place, place, Corners::default(), image.clone(), 0, false);

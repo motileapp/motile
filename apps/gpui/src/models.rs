@@ -33,6 +33,11 @@ pub fn agent_name(agent: Agent) -> &'static str {
     }
 }
 
+/// The server icon of that name, or the default one.
+pub fn server_icon_named(name: &str) -> &'static str {
+    server_icon(name).unwrap_or(DEFAULT_SERVER_ICON)
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub struct Server {
     pub id: String,
@@ -136,8 +141,8 @@ impl From<ServerView> for Server {
             removed: view.removed,
             deleting: view.deleting,
             sometimes_off: view.sometimes_off,
-            icon: server_icon(&view.icon).unwrap_or(DEFAULT_SERVER_ICON),
-            detected_icon: server_icon(&view.detected_icon).unwrap_or(DEFAULT_SERVER_ICON),
+            icon: server_icon_named(&view.icon),
+            detected_icon: server_icon_named(&view.detected_icon),
             machine: view.machine,
             queued_update: view.queued_update,
             state: view.state,

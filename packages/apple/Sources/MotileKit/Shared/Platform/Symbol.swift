@@ -278,26 +278,29 @@ extension PlatformImage {
         return made
     }
 
+    /// Antigravity's logo as finished bitmaps, which draw alike in every context.
     private static func antigravity(side: CGFloat) -> PlatformImage {
         let size = CGSize(width: side, height: side)
         #if os(macOS)
-        return NSImage(size: size, flipped: true) { _ in
-            guard let context = NSGraphicsContext.current?.cgContext else { return false }
-            AntigravityLogo.draw(in: context, side: side)
-            return true
+        let image = NSImage(size: size)
+        for pixelsPerPoint in [1, 2, 3] as [CGFloat] {
+            guard let bitmap = AntigravityLogo.image(side: side, pixelsPerPoint: pixelsPerPoint) else { continue }
+            let rep = NSBitmapImageRep(cgImage: bitmap)
+            rep.size = size
+            image.addRepresentation(rep)
         }
+        return image
         #else
-        let format = UIGraphicsImageRendererFormat.preferred()
-        return UIGraphicsImageRenderer(size: size, format: format).image {
-            AntigravityLogo.draw(in: $0.cgContext, side: side)
-        }
+        let pixelsPerPoint = UIGraphicsImageRendererFormat.preferred().scale
+        guard let bitmap = AntigravityLogo.image(side: side, pixelsPerPoint: pixelsPerPoint) else { return UIImage() }
+        return UIImage(cgImage: bitmap, scale: pixelsPerPoint, orientation: .up)
         #endif
     }
 
     /// The symbol's outline in a square exactly `side` points wide, with the origin at the bottom
     /// left, for a layer that draws it itself.
     static func symbolPath(_ symbol: Symbol, side: CGFloat) -> CGPath? {
-        glyph(symbol, side: side)
+        outline(symbol, side: side)
     }
 
     private static var lucidePaths: [String: CGPath] = [:]

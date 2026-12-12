@@ -29,20 +29,24 @@ struct McpGatewaySettings: View {
                     Section {
                         Button { showsActivity = true } label: {
                             HStack {
-                                Text("Activity")
-                                    .foregroundStyle(Color.themeForeground)
+                                SettingsItemTitle("Activity")
                                 Spacer()
                                 Image(.chevronRight, size: .md)
                                     .foregroundStyle(Color.themeMutedStrongerForeground)
                             }
                         }
+                        .settingsItem("mcp-activity")
                     }
-                    .id("mcp-activity")
                 }
             }
             .onChange(of: store.settingsTarget, initial: true) {
-                guard let target = store.settingsTarget else { return }
-                withAnimation { scroll.scrollTo(target, anchor: .center) }
+                guard let target = store.settingsTarget, store.settings == .mcpGateway else { return }
+                // A lazy list guesses the rows it hasn't built yet, so the scroll is set right once they are.
+                withAnimation {
+                    scroll.scrollTo(target, anchor: .center)
+                } completion: {
+                    withAnimation { scroll.scrollTo(target, anchor: .center) }
+                }
                 store.settingsTarget = nil
             }
         }
@@ -97,9 +101,9 @@ struct McpGatewaySettings: View {
                 note(gateway.statusText, gateway.error)
             }
         } header: {
-            Text("MCP Servers")
+            SettingsHeader("MCP Servers")
         }
-        .id("mcp-servers")
+        .settingsTarget("mcp-servers")
     }
 
     private func note(_ title: String, _ detail: String?) -> some View {

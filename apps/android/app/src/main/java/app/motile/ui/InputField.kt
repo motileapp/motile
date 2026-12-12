@@ -33,6 +33,7 @@ import app.motile.layout.KeyboardFocus
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -60,7 +61,9 @@ enum class InputVariant {
 /**
  * A line to type in, as tall as a button of its size, with a symbol before it when it has one and a
  * button that empties it when it is `clearable`, as Esc does while it has text. A `secure` one shows
- * dots for what is typed. `onSubmit` runs on the keyboard's action key.
+ * dots for what is typed. As in Android's own forms, the keyboard's action key on a field that isn't
+ * the form's `last` shows Next and goes to the next field; on the last it runs `onSubmit` while it is
+ * `ready`, as the form's button is enabled, and puts the keyboard away until then.
  */
 @Composable
 fun InputField(
@@ -78,6 +81,8 @@ fun InputField(
     onFocusChange: ((Boolean) -> Unit)? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onSubmit: (() -> Unit)? = null,
+    ready: Boolean = true,
+    last: Boolean = true,
     /** Selects all it has each time it changes, so that what is typed next replaces it. */
     selectAllRequests: Int = 0,
 ) {
@@ -97,6 +102,13 @@ fun InputField(
     val clearInset = (size.height - clearSize.height) / 2
     val enabled = LocalEnabled.current
     val height = if (bare) Modifier.fillMaxHeight() else Modifier.height(size.height)
+    val submit = onSubmit.takeIf { ready && last }
+    val action = when {
+        submit != null -> keyboardOptions.imeAction.takeUnless { it == ImeAction.Default } ?: ImeAction.Done
+        last -> ImeAction.Done
+        else -> ImeAction.Next
+    }
+    val options = keyboardOptions.copy(imeAction = action)
     Row(
         modifier
             .then(height)
@@ -137,8 +149,11 @@ fun InputField(
             textStyle = style,
             cursorBrush = SolidColor(palette.foreground),
             visualTransformation = if (secure) PasswordVisualTransformation() else VisualTransformation.None,
-            keyboardOptions = if (secure) keyboardOptions.copy(keyboardType = KeyboardType.Password) else keyboardOptions,
-            keyboardActions = KeyboardActions { onSubmit?.invoke() },
+            keyboardOptions = if (secure) options.copy(keyboardType = KeyboardType.Password) else options,
+            keyboardActions = KeyboardActions {
+                if (submit != null) return@KeyboardActions submit()
+                defaultKeyboardAction(if (last) ImeAction.Done else ImeAction.Next)
+            },
             decorationBox = { field ->
                 Box(contentAlignment = Alignment.CenterStart) {
                     if (text.isEmpty()) Text(placeholder, style = style, color = palette.mutedStrongerForeground, maxLines = 1)

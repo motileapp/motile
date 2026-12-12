@@ -164,7 +164,7 @@ fun McpServerAddSheet(query: String = "") {
             is McpServerAdder.Step.Key -> {
                 KeyFields(
                     "Paste a key from ${step.name}'s settings.",
-                    key, { key = it }, header, { header = it },
+                    key, { key = it }, header, { header = it }, ready = key.isNotBlank() && adder.adding == null,
                 ) { addWithKey(step) }
             }
             is McpServerAdder.Step.Added -> Added(step.id)
@@ -196,19 +196,20 @@ private fun Pick(
 ) {
     val palette = LocalPalette.current
     val focus = remember { FocusRequester() }
+    val canContinue = address != null && adder.adding != address
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     InputField(
         McpServerText.search, search, onSearch, Modifier.fillMaxWidth(), icon = if (address == null) Symbol.Search else Symbol.Link,
         size = ControlSize.Large, clearable = true, focusRequester = focus,
         keyboardOptions = plainKeyboard.copy(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-        onSubmit = continueWithAddress,
+        onSubmit = continueWithAddress, ready = canContinue,
     )
     if (address != null) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SheetLabel("Name")
             InputField(
                 McpServerAdder.hostName(address), name, onName, Modifier.fillMaxWidth(), size = ControlSize.Large,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), onSubmit = continueWithAddress,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go), onSubmit = continueWithAddress, ready = canContinue,
             )
             (McpServerRow.slugOf(name) ?: McpServerRow.slugOf(McpServerAdder.hostName(address)))?.let { AgentName("mcp__${it}__…") }
         }
@@ -257,17 +258,20 @@ private fun SigningIn() {
 
 /** A key and the header it goes in, with what they are for over them. */
 @Composable
-private fun KeyFields(caption: String?, key: String, onKey: (String) -> Unit, header: String, onHeader: (String) -> Unit, submit: () -> Unit) {
+private fun KeyFields(caption: String?, key: String, onKey: (String) -> Unit, header: String, onHeader: (String) -> Unit, ready: Boolean, submit: () -> Unit) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     caption?.let { Text(it, size = TextSize.Sm, color = LocalPalette.current.mutedForeground) }
     InputField(
         "Key", key, onKey, Modifier.fillMaxWidth(), size = ControlSize.Large, monospaced = true, secure = true, focusRequester = focus,
-        keyboardOptions = plainKeyboard.copy(imeAction = ImeAction.Done), onSubmit = submit,
+        keyboardOptions = plainKeyboard, onSubmit = submit, ready = ready, last = false,
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SheetLabel("Header")
-        InputField("Authorization", header, onHeader, Modifier.fillMaxWidth(), size = ControlSize.Large, monospaced = true, keyboardOptions = plainKeyboard)
+        InputField(
+            "Authorization", header, onHeader, Modifier.fillMaxWidth(), size = ControlSize.Large, monospaced = true, keyboardOptions = plainKeyboard,
+            onSubmit = submit, ready = ready,
+        )
     }
 }
 
@@ -335,7 +339,7 @@ fun McpServerKeySheet(mcpServer: McpServerRow) {
         }
     }
     McpServerSheetFrame("New Key for ${mcpServer.name}") {
-        KeyFields("Paste a new key from ${mcpServer.name}'s settings.", key, { key = it }, header, { header = it }, ::save)
+        KeyFields("Paste a new key from ${mcpServer.name}'s settings.", key, { key = it }, header, { header = it }, key.isNotBlank() && !pending, ::save)
         error?.let { Failure(it) }
         ActionButton("Save", variant = ButtonVariant.Primary, size = ControlSize.Large, fills = true, pending = pending, disabled = key.isBlank(), onClick = ::save)
     }
@@ -393,7 +397,7 @@ fun McpServerTrySheet(mcpServer: McpServerRow) {
             Loaded.Loading -> if (tool.isNotEmpty()) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { Spinner(color = palette.mutedForeground) }
             is Loaded.Failed -> Failure(shown.message)
             is Loaded.Ready -> for (field in shown.value) {
-                FieldInput(field, values[field.name] ?: "") { values = values + (field.name to it) }
+                FieldInput(field, values[field.name] ?: "", ::run, ready = !running) { values = values + (field.name to it) }
             }
         }
         if (picked != null && picked.kind != "read") Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -417,7 +421,7 @@ fun McpServerTrySheet(mcpServer: McpServerRow) {
 
 /** A field of the tool's form, named as its schema names it, with what it is for under its name. */
 @Composable
-private fun FieldInput(field: McpServerField, value: String, onChange: (String) -> Unit) {
+private fun FieldInput(field: McpServerField, value: String, run: () -> Unit, ready: Boolean, onChange: (String) -> Unit) {
     val palette = LocalPalette.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -428,10 +432,13 @@ private fun FieldInput(field: McpServerField, value: String, onChange: (String) 
         }
         field.description?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground) }
         when (field.kind) {
-            McpServerField.Kind.Text -> InputField(field.name, value, onChange, Modifier.fillMaxWidth(), size = ControlSize.Large, keyboardOptions = plainKeyboard)
+            McpServerField.Kind.Text -> InputField(
+                field.name, value, onChange, Modifier.fillMaxWidth(), size = ControlSize.Large, keyboardOptions = plainKeyboard,
+                onSubmit = run, ready = ready,
+            )
             McpServerField.Kind.Number -> InputField(
                 "0", value, onChange, Modifier.fillMaxWidth(), size = ControlSize.Large,
-                keyboardOptions = plainKeyboard.copy(keyboardType = KeyboardType.Decimal),
+                keyboardOptions = plainKeyboard.copy(keyboardType = KeyboardType.Decimal), onSubmit = run, ready = ready,
             )
             McpServerField.Kind.Json -> TextArea("{}", value, onChange, Modifier.fillMaxWidth(), size = ControlSize.Large, monospaced = true, lines = 2, maxLines = 8)
             McpServerField.Kind.Choice -> ActionMenu(value.ifEmpty { "Pick One" }, variant = ButtonVariant.Outline, size = ControlSize.Large) {

@@ -1,5 +1,6 @@
 package app.motile.settings
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
@@ -17,6 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -26,9 +30,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -45,13 +52,16 @@ import app.motile.layout.KeyboardFocus
 import app.motile.layout.SIDEBAR_WIDTH
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Surface
 import app.motile.theme.TextSize
 import app.motile.ui.SheetBar
+import app.motile.ui.Highlight
 import app.motile.ui.HighlightButton
 import app.motile.ui.InputField
 import app.motile.ui.Text
+import app.motile.ui.steers
 
 /** A page the settings push over their list. */
 sealed interface SettingsRoute {
@@ -85,6 +95,8 @@ sealed interface SettingsRoute {
 /** The pages pushed over the settings' list, kept while the command panel covers the settings so that they come back as they were. */
 private object SettingsPath {
     var routes by mutableStateOf(listOf<SettingsRoute>())
+    /** The search field is to take the keys when it next shows. */
+    var focusesSearch by mutableStateOf(false)
 }
 
 /** Pushes a page of the settings, and goes back from one. */
@@ -109,9 +121,17 @@ fun SettingsSheet() {
     DisposableEffect(Unit) {
         onDispose { if (store.settings == null) SettingsPath.routes = emptyList() }
     }
+    val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth >= wideSheet
         LaunchedEffect(wide, store.settings, store.settingsTarget) { follow(store, wide) }
+        LaunchedEffect(store.settingsSearchFocusAsked) {
+            if (!store.settingsSearchFocusAsked) return@LaunchedEffect
+            store.settingsSearchFocusAsked = false
+            if (!keyboardWithKeys) return@LaunchedEffect
+            if (!wide) SettingsPath.routes = emptyList()
+            SettingsPath.focusesSearch = true
+        }
         val navigator = remember {
             SettingsNavigator(
                 push = { SettingsPath.routes = SettingsPath.routes + it },
@@ -228,9 +248,9 @@ fun SettingsScreen(title: String, trailing: (@Composable () -> Unit)? = null, co
 }
 
 @Composable
-fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subtitle: String? = null) {
+fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subtitle: String? = null, icon: (@Composable (IconSize) -> Unit)? = null) {
     val back = LocalBarBack.current
-    SheetBar(title, subtitle = subtitle, back = back, trailing = trailing?.let { { it() } })
+    SheetBar(title, subtitle = subtitle, back = back, icon = icon, trailing = trailing?.let { { it() } })
 }
 
 private val sectionGroups = listOf(
@@ -259,10 +279,28 @@ private fun SettingsSections(selected: SettingsSection?, choose: (SettingsSectio
             KeyboardFocus.editable = false
         }
     }
+    LaunchedEffect(SettingsPath.focusesSearch) {
+        if (!SettingsPath.focusesSearch) return@LaunchedEffect
+        SettingsPath.focusesSearch = false
+        withFrameNanos {}
+        runCatching { focus.requestFocus() }
+    }
+    val keyboardWithKeys = LocalConfiguration.current.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO
+    val query = store.settingsQuery
+    val found = remember(query) { SettingsEntry.matching(query) }
+    /** The result the arrow keys are on, which Enter opens; the first again whenever the query changes. */
+    val highlighted = remember(query) { Highlight() }
+    fun open(entry: SettingsEntry) {
+        store.openFoundSetting(entry)
+        choose(entry.section)
+    }
     SettingsScreen("Settings") {
         Column(Modifier.fillMaxSize()) {
-            SettingsSearchField("Search", store.settingsQuery, { store.settingsQuery = it }, focus)
-            val query = store.settingsQuery
+            SettingsSearchField(
+                "Search", query, { store.settingsQuery = it }, focus,
+                Modifier.steers(highlighted) { found.size },
+                onSubmit = { found.getOrNull(highlighted.index)?.let(::open) },
+            )
             if (query.isEmpty()) {
                 SettingsList(Modifier.weight(1f)) {
                     for (sections in sectionGroups) group {
@@ -270,7 +308,7 @@ private fun SettingsSections(selected: SettingsSection?, choose: (SettingsSectio
                     }
                 }
             } else {
-                Results(query, Modifier.weight(1f), choose)
+                Results(query, found, highlighted.index.takeIf { keyboardWithKeys }, Modifier.weight(1f), ::open)
             }
         }
     }
@@ -293,36 +331,45 @@ private fun SectionRow(section: SettingsSection, selected: SettingsSection?, cho
     }
 }
 
+/** What the search found, the `highlighted` one lit as the keys' and scrolled into sight; none without a keyboard with keys. */
 @Composable
-private fun Results(query: String, modifier: Modifier, choose: (SettingsSection) -> Unit) {
-    val store = LocalStore.current
+private fun Results(query: String, found: List<SettingsEntry>, highlighted: Int?, modifier: Modifier, open: (SettingsEntry) -> Unit) {
     val palette = LocalPalette.current
-    val found = remember(query) { SettingsEntry.matching(query) }
     if (found.isEmpty()) return NoSearchResults(query, modifier)
     SettingsList(modifier) {
         group {
-            for (entry in found) row {
-                SettingsPressRow({
-                    store.openSettings(entry.section, entry.id)
-                    choose(entry.section)
-                }) {
+            found.forEachIndexed { index, entry -> row {
+                val keyed = index == highlighted
+                val requester = remember { BringIntoViewRequester() }
+                LaunchedEffect(keyed) {
+                    if (keyed) requester.bringIntoView()
+                }
+                SettingsPressRow({ open(entry) }, Modifier.bringIntoViewRequester(requester), lit = keyed) {
                     SettingsTile(entry.section.symbol)
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         RowText(entry.title, color = palette.foreground)
                         Text(entry.section.title, size = NOTE_TEXT, color = palette.mutedForeground)
                     }
                 }
-            }
+            } }
         }
     }
 }
 
-/** A page's search, above its list. */
+/** A page's search, above its list. `onSubmit` runs on Enter and the keyboard's search key. */
 @Composable
-fun SettingsSearchField(prompt: String, text: String, onTextChange: (String) -> Unit, focus: FocusRequester? = null) {
+fun SettingsSearchField(
+    prompt: String,
+    text: String,
+    onTextChange: (String) -> Unit,
+    focus: FocusRequester? = null,
+    modifier: Modifier = Modifier,
+    onSubmit: (() -> Unit)? = null,
+) {
     InputField(
-        prompt, text, onTextChange, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp),
+        prompt, text, onTextChange, modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp),
         icon = Symbol.Search, size = ControlSize.Large, clearable = true, focusRequester = focus,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onSubmit = onSubmit,
     )
 }
 

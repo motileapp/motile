@@ -193,6 +193,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.keep_screen_checked();
     hub.keep_dialogs_watched(motile_server::screen::stand_in());
     hub.keep_agents_found();
+    hub.keep_skills_watched();
     hub.refresh_models_soon();
     hub.keep_files_swept();
     hub.keep_earlier_attachments();

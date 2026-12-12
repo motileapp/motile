@@ -723,6 +723,30 @@ async fn a_skill_added_after_the_skills_were_listed_is_offered_at_once() {
 }
 
 #[tokio::test]
+async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_without_asking() {
+    let harness = Harness::with_sessions("fixtures/edit-and-run.jsonl", &[]).await;
+    harness.hub.keep_skills_watched();
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let project_id = new_thread.project_id.clone();
+    connection.request(&Request::Skills { project_id: project_id.clone() }).await.unwrap();
+    let mut follow = connection.follow(&Request::WatchSkills).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let skill = Path::new(&harness.folder("project")).join(".claude/skills/deploy");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+
+    let pushed = tokio::time::timeout(Duration::from_secs(20), follow.next()).await.expect("the skills are sent");
+    let Ok(Some(Message::ProjectSkills { project_id: pushed_project, accounts })) = pushed else {
+        panic!("skills sent: {pushed:?}")
+    };
+    assert_eq!(pushed_project, project_id);
+    let claude = accounts.iter().find(|listed| listed.account == "claude").unwrap();
+    assert!(claude.skills.iter().any(|skill| skill.name == "deploy"), "{:?}", claude.skills);
+}
+
+#[tokio::test]
 async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
     let cases = [
         (Agent::Claude, "fixtures/edit-and-run.jsonl", Some(21_438), Some(2_856)),

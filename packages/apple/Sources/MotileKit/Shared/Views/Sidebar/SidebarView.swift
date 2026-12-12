@@ -99,7 +99,7 @@ struct SidebarView: View {
             let items = searching ? searchItems(results) : items(drafts: drafts, lists: lists)
             // A table, which picks its rows up and moves them itself.
             RecycledList(
-                items: items, height: { height(of: $0, drafts: drafts.count) }, topInset: 4 - rowGap / 2,
+                items: items, height: { height(of: $0, drafts: drafts.count) },
                 // The sections at the bottom stand a little apart from the line under them.
                 bottomInset: 4 - rowGap / 2 + (items.contains { $0.isHeader } ? 2 : 0),
                 scrollTarget: searching
@@ -238,7 +238,7 @@ struct SidebarView: View {
             }
         }
         guard !shelved.isEmpty else { return items }
-        let insets = 4 - rowGap / 2 + 4 - rowGap / 2 + 2
+        let insets = 4 - rowGap / 2 + 2
         let used = (items + shelved).reduce(insets) { $0 + height(of: $1, drafts: drafts.count) }
         return items + [.gap(max(ListDivider.height, (listHeight - used).rounded()))] + shelved
     }
@@ -1534,6 +1534,9 @@ struct SidebarFooter: View {
 
     @Environment(AppStore.self) private var store
 
+    /// Settings or Usage covers the threads, and the footer only leads back.
+    private var routeOpen: Bool { store.showsUsage || store.settings != nil }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if ![.idle, .upToDate].contains(store.updater.state) {
@@ -1546,7 +1549,7 @@ struct SidebarFooter: View {
                 AccountMenu(margin: Self.reach)
                     .padding(.leading, 2)
                     .padding(.trailing, -2)
-                if store.showsUsage || store.settings != nil {
+                if routeOpen {
                     ActionButton(
                         "Back", icon: .arrowLeft, help: "Back to the threads (Esc)", variant: .ghost, fills: true, alignment: .leading,
                         margin: Self.reach
@@ -1562,14 +1565,16 @@ struct SidebarFooter: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if store.updater.state == .upToDate {
-                    UpdateLabel.upToDate
-                        .padding(.trailing, 2)
-                }
-                ActionButton(icon: .refreshCw, help: "Check for Updates", pending: store.updater.checking,
-                    margin: Self.reach
-                ) {
-                    store.updater.check(asked: true)
+                if !routeOpen {
+                    if store.updater.state == .upToDate {
+                        UpdateLabel.upToDate
+                            .padding(.trailing, 2)
+                    }
+                    ActionButton(icon: .refreshCw, help: "Check for Updates", pending: store.updater.checking,
+                        margin: Self.reach
+                    ) {
+                        store.updater.check(asked: true)
+                    }
                 }
             }
             .padding(.horizontal, -Self.symbolInset - Self.reach.leading)

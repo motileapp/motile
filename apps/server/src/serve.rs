@@ -52,7 +52,7 @@ pub struct BindOptions {
     pub port: Option<u16>,
     /// Preferred IPv4 UDP port to reuse across restarts; falls back to a random port if taken.
     pub preferred_port: Option<u16>,
-    /// Custom relay URL to start with instead of iroh's public relays.
+    /// The account's relay to start with instead of Motile's.
     pub relay: Option<String>,
 }
 
@@ -78,10 +78,8 @@ async fn bind_with_port(key: &DeviceKey, options: &BindOptions, port: Option<u16
         ALPN.to_vec(),
         LINK_ALPN.to_vec(),
     ]);
-    if !options.local_only
-        && let Some(relay) = options.relay.as_deref()
-    {
-        builder = builder.relay_mode(iroh::RelayMode::Custom(motile_protocol::relay::relay_map(Some(relay))));
+    if !options.local_only {
+        builder = builder.relay_mode(motile_protocol::relay::relay_mode(options.relay.as_deref()));
     }
     if let Some(port) = port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
@@ -275,6 +273,7 @@ impl Server {
             Request::Ping => Ok(Message::Pong),
             Request::WatchStats => return follow_stats(send).await,
             Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
+            Request::WatchSkills => return follow_skills(send, hub.watch_skills()).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {
                 let options = motile_voice::Options { language, translate, prompt, preview: false };
@@ -1060,6 +1059,25 @@ async fn follow_alerts(
         tokio::select! {
             alert = alerts.recv() => match alert {
                 Ok(alert) => write_frame(&mut send, &Message::Alert { alert }).await?,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            },
+            _ = send.stopped() => break,
+        }
+    }
+    send.finish()?;
+    Ok(())
+}
+
+/// Sends each project's skills as they change, until the client stops listening.
+async fn follow_skills(
+    mut send: SendStream,
+    mut skills: tokio::sync::broadcast::Receiver<Message>,
+) -> anyhow::Result<()> {
+    loop {
+        tokio::select! {
+            changed = skills.recv() => match changed {
+                Ok(message) => write_frame(&mut send, &message).await?,
                 Err(RecvError::Lagged(_)) => continue,
                 Err(RecvError::Closed) => break,
             },

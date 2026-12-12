@@ -545,8 +545,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
-    /// A member's chip was tapped: its bot, and where the chip is in the view.
-    var onMemberLink: ((String, CGRect) -> Void)?
+    /// Opens the sheet of the model, the server or the member a chip names, given the chip's place in the view, and says when it closes.
+    var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
     var onQuote: ((String) -> Void)?
     var onSideChat: ((String) -> Void)?
@@ -692,14 +692,39 @@ final class RowTextView: UITextView, UITextViewDelegate {
             let url = system.storage.attribute(.link, at: index, effectiveRange: nil) as? URL
         else { return }
         linkOpenedAt = CACurrentMediaTime()
-        open(url, at: index)
+        if let mention = system.storage.chipMention(at: index), let range = system.storage.chipRange(at: index), let place = rect(of: range) {
+            return openCard(of: mention, at: range, place: place)
+        }
+        open(url)
     }
 
-    private func open(_ url: URL, at index: Int? = nil) {
-        if let botID = SkillChip.member(of: url) {
-            let rect = index.flatMap(system.storage.chipRange(at:)).flatMap(rect(of:)) ?? bounds
-            onMemberLink?(botID, rect)
-        } else if let file = FileLink(url: url) {
+    /// Opens the sheet of the model's or the server's chip whose label holds `label`. Returns whether one did.
+    func openCard(labelled label: String) -> Bool {
+        let storage = system.storage
+        var found: (ChipMention, NSRange)?
+        storage.enumerateAttribute(.motileMention, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            guard value != nil, (storage.string as NSString).substring(with: range).contains(label),
+                let mention = storage.chipMention(at: range.location) else { return }
+            found = (mention, range)
+            stop.pointee = true
+        }
+        guard let (mention, range) = found, let place = rect(of: range) else { return false }
+        openCard(of: mention, at: range, place: place)
+        return true
+    }
+
+    /// Opens a model's, a server's or a member's chip's sheet.
+    private func openCard(of mention: ChipMention, at range: NSRange, place: CGRect) {
+        guard let manager = system.layout as? DecoratingLayoutManager, let onMentionLink else { return }
+        manager.heldChip = range
+        onMentionLink(mention, place) { [weak manager] in
+            guard let manager, manager.heldChip == range else { return }
+            manager.heldChip = nil
+        }
+    }
+
+    private func open(_ url: URL) {
+        if let file = FileLink(url: url) {
             onFileLink?(file)
         } else if let quote = system.storage.quoteLink(to: url) {
             onQuoteLink?(quote)

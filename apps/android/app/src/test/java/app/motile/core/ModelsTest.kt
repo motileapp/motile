@@ -350,6 +350,29 @@ class ModelsTest {
         assertEquals(text, TextMarks.copied(listOf(first, second), "\n\n"))
         assertEquals("@Ledger look at \$review", TextMarks.copied(listOf(styled.subSequence(2, gap)), "\n\n"))
         assertEquals("then", TextMarks.copied(listOf(styled.subSequence(gap + 2, gap + 6)), "\n\n"))
+        val member = user.text.skills.first().mention as MemberMention
+        assertEquals(ChipKind.Member, user.text.skills.first().kind)
+        assertEquals("@Ledger", member.written)
+        assertEquals(member, ChipMention.ofMark(member.mark))
+    }
+
+    @Test
+    fun aServerAMessageNamesIsAChipWithItsIconThatKeepsItsLink() {
+        val link = "[studio](motile://server/ab12)"
+        val chip = mapOf(
+            "start" to 10, "len" to link.length, "name" to "ab12", "label" to "studio",
+            "server" to mapOf("id" to "ab12", "icon" to "mac-studio", "written" to link),
+        )
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "Run it on $link", "skills" to listOf(chip)))?.kind as? RowModel.Kind.User
+        val span = user?.text?.skills.orEmpty().single()
+        val server = ServerMention("ab12", ServerIcon.MacStudio, link)
+        assertEquals(ChipKind.Server, span.kind)
+        assertEquals(server, span.mention)
+        assertEquals(link, span.written)
+        assertEquals(server, ChipMention.ofMark(server.mark))
+        assertEquals(TextMarks.server, TextMarks.of(span.kind))
+        assertTrue(SkillSpan.mayBeIn("Run it on $link"))
+        assertEquals(server, SkillRow(json("name" to "ab12", "label" to "studio", "server" to chip["server"])).mention)
     }
 
     @Test

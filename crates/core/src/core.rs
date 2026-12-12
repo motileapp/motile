@@ -59,6 +59,7 @@ use crate::linear;
 use crate::link::{Link, LinkEvent, State, Status};
 use crate::mcp_servers;
 use crate::media::{self, MediaCache};
+use crate::model_mentions::KnownModel;
 use crate::outbox::{Outbox, Outgoing};
 use crate::preferences;
 use crate::pull_request;
@@ -75,8 +76,9 @@ use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
 use crate::server_links;
+use crate::server_mentions::KnownServer;
 use crate::server_stats;
-use crate::skills;
+use crate::skills::{self, Named};
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
 use crate::voice;
@@ -125,9 +127,9 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
-/// How long the skills a server listed are offered before it is asked again. It answers at once
-/// unless a skill changed, which it then lists.
-const SKILLS_FRESH: Duration = Duration::from_secs(5);
+/// How long the skills a server listed are offered before it is asked again behind them, which a
+/// menu that opens always is. It answers at once unless a skill changed, which it then lists.
+const SKILLS_FRESH: Duration = Duration::from_secs(1);
 /// How long the search has to stay as it is before the servers are asked.
 const SEARCH_DELAY: Duration = Duration::from_millis(120);
 /// How long a search waits for a server.
@@ -427,6 +429,20 @@ impl Server {
     fn icon(&self) -> &'static str {
         self.device.icon.as_deref().and_then(server_icon).unwrap_or_else(|| self.detected_icon())
     }
+
+    fn known(&self) -> KnownServer {
+        KnownServer {
+            id: self.device.public_key.clone(),
+            name: short_name(&self.device.name),
+            icon: self.icon().to_string(),
+            os: self
+                .info
+                .as_ref()
+                .and_then(|info| info.machine.as_ref())
+                .map(|machine| machine.os.clone())
+                .unwrap_or_default(),
+        }
+    }
 }
 
 /// What a quote's or an answer's chip lights once its reply is in sight.
@@ -478,8 +494,11 @@ struct OpenThread {
     left: Option<Instant>,
     /// What the client finds in it, while it does.
     find: Option<Find>,
-    /// Its images and videos, while the client shows them.
+    /// Its images and videos, the newest first, once asked for and until a row that shows one
+    /// changes.
     gallery: Option<Vec<Shown>>,
+    /// Whether the client shows them, and so is sent them whenever a new one shows.
+    gallery_watched: bool,
     /// When its agents were last sent, and whether a change waits to be.
     agents_sent: Option<Instant>,
     agents_due: bool,
@@ -682,7 +701,7 @@ struct Core {
     sending_engaged: HashSet<String>,
     key: Arc<DeviceKey>,
     endpoint: Option<Endpoint>,
-    /// The account's relay the endpoint follows; None while it uses iroh's public relays.
+    /// The account's relay the endpoint follows; None while it uses Motile's.
     followed_relay: Option<String>,
     /// Whether the client was paused, asleep or suspended, or in the background, where Android
     /// may cut its network without pausing it. The links ask it too.
@@ -972,7 +991,9 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
                 break;
             }
             let started = Instant::now();
-            core.handle(input);
+            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.handle(input))).is_err() {
+                tracing::error!("the core went on past a panic");
+            }
             if started.elapsed() >= BUSY_AFTER {
                 tracing::warn!(took_ms = started.elapsed().as_millis() as u64, "the core was busy");
             }
@@ -994,12 +1015,43 @@ fn error_text(error: anyhow::Error) -> String {
     motile_protocol::error_text(&error)
 }
 
+/// How long a server may take to ask the auth server again before the change goes on without it.
+const REFRESH_ACCESS_WAIT: Duration = Duration::from_secs(5);
+
+/// Has the servers ask the auth server again at once, as `changed` just changed on the account.
+async fn refresh_access(servers: Vec<Arc<Link>>, changed: &str) {
+    let refreshing: Vec<_> = servers
+        .into_iter()
+        .map(|link| {
+            tokio::spawn(async move {
+                tokio::time::timeout(REFRESH_ACCESS_WAIT, link.request(&Request::RefreshAccess)).await
+            })
+        })
+        .collect();
+    for refreshed in refreshing {
+        match refreshed.await {
+            Ok(Ok(Err(error))) => tracing::warn!("a server didn't hear {changed} changed: {}", error_text(error)),
+            Ok(Err(_)) => tracing::warn!("a server didn't hear {changed} changed in time"),
+            _ => {}
+        }
+    }
+}
+
 /// Asks the server for the skills of the project of `key` and keeps what it lists.
-async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills) {
+async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills, sink: EventSink) {
     let Ok(Message::Skills { accounts }) = link.request(&Request::Skills { project_id: key.1.clone() }).await else {
         return;
     };
-    listed.lock().await.insert(key, (Instant::now(), accounts));
+    keep_skills(&sink, &listed, key, accounts).await;
+}
+
+/// Keeps what the server listed of the project of `key`, and tells the client when it changed.
+async fn keep_skills(sink: &EventSink, listed: &Skills, key: (String, String), accounts: Vec<AccountSkills>) {
+    let before = listed.lock().await.insert(key.clone(), (Instant::now(), accounts.clone()));
+    if before.is_some_and(|(_, before)| before != accounts) {
+        let (server_id, project_id) = key;
+        sink(Event::SkillsChanged { server_id, project_id });
+    }
 }
 
 impl Core {
@@ -1139,7 +1191,7 @@ impl Core {
             match listed.get_mut(&key).filter(|_| !now) {
                 Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
                     *at = Instant::now();
-                    tokio::spawn(list_skills(link, key.clone(), kept));
+                    tokio::spawn(list_skills(link, key.clone(), kept, sink.clone()));
                 }
                 Some(_) => {}
                 None => match link.request(&Request::Skills { project_id }).await {
@@ -1776,7 +1828,7 @@ impl Core {
         self.bind_endpoint();
     }
 
-    /// Has the endpoint use the account's relay, or iroh's public ones when it has none.
+    /// Has the endpoint use the account's relay, or Motile's when it has none.
     fn follow_relay(&mut self) {
         let Some(endpoint) = self.endpoint.clone().filter(|_| !self.config.local_only) else { return };
         if self.me.relay == self.followed_relay {
@@ -2417,7 +2469,7 @@ impl Core {
         self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), known) });
     }
 
-    /// The connected servers that link to others, which hear when the links change.
+    /// The connected servers that link to others, which hear when the links or the relay change.
     fn linking_servers(&self) -> Vec<Arc<Link>> {
         let linking = |server: &&Server| {
             !server.removed
@@ -2449,15 +2501,7 @@ impl Core {
             let kept = auth.set_server_links(&key, &links).await.map_err(error_text);
             let _ = inputs.send(Input::LinksSet { generation, result: kept.clone() });
             let kept = kept?;
-            let refreshing: Vec<_> = servers
-                .into_iter()
-                .map(|link| tokio::spawn(async move { link.request(&Request::RefreshAccess).await }))
-                .collect();
-            for refreshed in refreshing {
-                if let Ok(Err(error)) = refreshed.await {
-                    tracing::warn!("a server didn't hear the links changed: {}", error_text(error));
-                }
-            }
+            refresh_access(servers, "the links").await;
             Ok(kept)
         }
     }
@@ -3189,6 +3233,23 @@ impl Core {
         ThreadState::of_children(threads, server_id, thread_id)
     }
 
+    /// The models the server runs, or every server's.
+    fn known_models(&self, server_id: Option<&str>) -> Vec<KnownModel> {
+        let servers = self.servers.iter().filter(|server| server_id.is_none_or(|id| server.device.public_key == id));
+        KnownModel::of(servers.flat_map(|server| server.info.iter().flat_map(|info| &info.models)))
+    }
+
+    /// The account's servers, which name the chips of the servers the messages name. Removed ones
+    /// too, as messages from before name them.
+    fn known_servers(&self) -> Vec<KnownServer> {
+        self.servers.iter().map(Server::known).collect()
+    }
+
+    /// The models and the servers the chips of a message are named by.
+    fn named(&self) -> Named {
+        Named { models: self.known_models(None), servers: self.known_servers() }
+    }
+
     /// The account's servers' names, by id.
     fn server_names(&self) -> HashMap<String, String> {
         let names =
@@ -3202,7 +3263,8 @@ impl Core {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let thread = server.and_then(|server| server.threads.get(thread_id));
         let cwd = thread.map(|thread| thread.cwd.clone()).unwrap_or_default();
-        let places = Places::of(&server_id, thread, self.server_names());
+        let Named { models, servers } = self.named();
+        let places = Places { models, servers, ..Places::of(&server_id, thread, self.server_names()) };
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let splices = [open.transcript.set_cwd(&cwd), open.transcript.set_places(places)];
         for splice in splices.into_iter().flatten() {
@@ -3735,6 +3797,7 @@ impl Core {
                     _ => server.away_since.or_else(|| Some(Instant::now())),
                 };
                 let changed = (server.status.state == State::Connected) != connected;
+                let lost = server.status.state == State::Connected && !connected;
                 server.lost_at = match (server.status.state, status.state) {
                     (_, State::Connected) => None,
                     (State::Connected, _) => Some(now()),
@@ -3793,13 +3856,18 @@ impl Core {
                         self.watch_terminal(server_id.to_string(), thread_id, terminal_id, size, false, None);
                     }
                 }
-                // The server may have been removed from the account, or this device.
-                if refused {
+                // The server may have been removed from the account, or this device, or moved to the
+                // account's new relay, which this device would otherwise follow only within the minute.
+                if refused || lost {
                     self.check_account();
                 }
             }
             LinkEvent::List(message) => self.list_message(server_id, message),
             LinkEvent::Alert(alert) => self.alert(server_id, alert),
+            LinkEvent::Skills { project_id, accounts } => {
+                let (sink, listed, key) = (self.sink.clone(), self.skills.clone(), (server_id.to_string(), project_id));
+                tokio::spawn(async move { keep_skills(&sink, &listed, key, accounts).await });
+            }
             LinkEvent::VoiceModels(models) => {
                 self.emit(Event::VoiceModels { machine: Some(server_id.to_string()), models });
             }
@@ -4255,9 +4323,7 @@ impl Core {
             }
             true
         });
-        let gallery_grew = self.open.get(thread_id).and_then(|open| open.gallery.as_ref()).is_some_and(|shown| {
-            splice.rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id))
-        });
+        let gallery_grew = self.gallery_changed(thread_id, reset, &splice.rows);
         let place = self.opening_place(thread_id).filter(|_| reset);
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
@@ -4274,6 +4340,20 @@ impl Core {
         if gallery_grew {
             self.emit_gallery(thread_id, false);
         }
+    }
+
+    /// Forgets the thread's images and videos when the rows may have changed them, and says
+    /// whether a watching client should be sent them again because a new one shows.
+    fn gallery_changed(&mut self, thread_id: &str, reset: bool, rows: &[Row]) -> bool {
+        let Some(open) = self.open.get_mut(thread_id) else { return false };
+        let Some(shown) = open.gallery.as_ref() else { return false };
+        if open.gallery_watched {
+            return rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id));
+        }
+        if reset || rows.iter().any(gallery::shows_media) {
+            open.gallery = None;
+        }
+        false
     }
 
     /// Reads the text files the replies on screen name, so that their chips open them at once.
@@ -4323,10 +4403,24 @@ impl Core {
         }
     }
 
-    /// Sends the thread's images and videos, those in the cache and those only in the transcript
-    /// yet, unless they are what was sent before.
+    /// Sends the thread's images and videos, unless they are what was sent before.
     fn emit_gallery(&mut self, thread_id: &str, always: bool) {
-        let Some(open) = self.open.get(thread_id) else { return };
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let before = if always { None } else { open.gallery.take() };
+        let Some(media) = self.gallery(thread_id) else { return };
+        if before.is_some_and(|before| before == media) {
+            return;
+        }
+        self.emit(Event::Gallery { thread_id: thread_id.to_string(), media });
+    }
+
+    /// The thread's images and videos, the newest first: those in the cache and those only in the
+    /// transcript yet. They are kept until a row that shows one changes.
+    fn gallery(&mut self, thread_id: &str) -> Option<Vec<Shown>> {
+        let open = self.open.get(thread_id)?;
+        if let Some(shown) = &open.gallery {
+            return Some(shown.clone());
+        }
         let mut items = self.cache.items_with_media(thread_id);
         for item in open.transcript.items().iter().filter(|item| !item.media.is_empty()) {
             match items.iter().position(|cached| cached.id == item.id) {
@@ -4336,12 +4430,8 @@ impl Core {
         }
         items.sort_by_key(|item| item.seq);
         let media = gallery::gallery(&items, open.transcript.cwd());
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        if !always && open.gallery.as_ref().is_none_or(|shown| *shown == media) {
-            return;
-        }
-        open.gallery = Some(media.clone());
-        self.emit(Event::Gallery { thread_id: thread_id.to_string(), media });
+        self.open.get_mut(thread_id)?.gallery = Some(media.clone());
+        Some(media)
     }
 
     fn hide_changes(&mut self, hidden: bool) {
@@ -5206,10 +5296,20 @@ impl Core {
                 });
             }
             Command::SetRelay { url } => {
-                let (auth, key, sink, inputs) =
-                    (self.auth.clone(), self.key.clone(), self.sink.clone(), self.inputs.clone());
+                let (auth, key, sink, inputs, servers) = (
+                    self.auth.clone(),
+                    self.key.clone(),
+                    self.sink.clone(),
+                    self.inputs.clone(),
+                    self.linking_servers(),
+                );
                 tokio::spawn(async move {
                     let set = auth.set_relay(&key, url.as_deref()).await.map_err(error_text);
+                    // The servers move to the new relay before this device does, while they can
+                    // still be reached, instead of within the minute they next ask the auth server.
+                    if set.is_ok() {
+                        refresh_access(servers, "the relay").await;
+                    }
                     let result = auth.me(&key).await.map_err(error_text);
                     let _ = inputs.send(Input::AccountChecked { key: key.public(), result });
                     reply(&sink, id, set.map(|_| json!({})));
@@ -5517,7 +5617,13 @@ impl Core {
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
                 let threads = || self.thread_choices(&server_id, thread_id.as_deref());
-                if let Some(menu) = skills::thread_menu(&before_cursor, &threads()) {
+                let models = || self.known_models(Some(&server_id));
+                let servers = || {
+                    let others =
+                        self.servers.iter().filter(|server| !server.removed && server.device.public_key != server_id);
+                    others.map(Server::known).collect::<Vec<_>>()
+                };
+                if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models(), &servers()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 if skills::typed(&before_cursor).is_none() {
@@ -5535,12 +5641,13 @@ impl Core {
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                let named = self.named();
                 if motile_protocol::skills::mentions(&text).is_empty() {
-                    let chips = with_mentions(skills::chips(&text, &[], side_chats), &text, &members);
+                    let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
                     return self.reply(id, Ok(json!({ "chips": chips })));
                 }
                 self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
-                    json!({ "chips": with_mentions(skills::chips(&text, skills, side_chats), &text, &members) })
+                    json!({ "chips": with_mentions(skills::chips(&text, skills, &named, side_chats), &text, &members) })
                 });
             }
             Command::Collapses { text } => {
@@ -6830,12 +6937,17 @@ impl Core {
             }
             Command::WatchGallery { thread_id, watch } => {
                 if let Some(open) = self.open.get_mut(&thread_id) {
-                    open.gallery = watch.then(Vec::new);
+                    open.gallery_watched = watch;
                 }
                 if watch {
                     self.emit_gallery(&thread_id, true);
                 }
                 self.reply(id, Ok(json!({})));
+            }
+            Command::ThreadMedia { thread_id } => {
+                let mut media = self.gallery(&thread_id).unwrap_or_default();
+                media.reverse();
+                self.reply(id, Ok(json!({ "media": media })));
             }
             Command::RevealRow { thread_id, item_id, row_id } => {
                 self.reveal_item(&thread_id, &item_id, Some(row_id));
@@ -7342,7 +7454,8 @@ impl Core {
         let since = self.cache.synced_rev(thread_id);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
-        let places = Places::of(server_id, thread.as_ref(), self.server_names());
+        let Named { models, servers } = self.named();
+        let places = Places { models, servers, ..Places::of(server_id, thread.as_ref(), self.server_names()) };
         let mut transcript = Transcript::new(&cwd);
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);
@@ -7384,6 +7497,7 @@ impl Core {
             left: None,
             find: None,
             gallery: None,
+            gallery_watched: false,
             agents_sent: None,
             agents_due: false,
         };

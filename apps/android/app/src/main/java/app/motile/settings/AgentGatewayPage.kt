@@ -275,7 +275,10 @@ private fun RenameAccountDialog(account: GatewayAccount, onDismiss: () -> Unit) 
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Text("Rename Account", size = TextSize.Lg, weight = FontWeight.SemiBold)
-                InputField("Name", name, { name = it }, Modifier.fillMaxWidth(), size = ControlSize.Large, focusRequester = field, onSubmit = ::rename)
+                InputField(
+                    "Name", name, { name = it }, Modifier.fillMaxWidth(), size = ControlSize.Large, focusRequester = field,
+                    onSubmit = ::rename, ready = name.isNotBlank(),
+                )
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     ActionButton("Cancel", variant = ButtonVariant.Ghost, size = ControlSize.Large, margin = beside(end = 8.dp), onClick = onDismiss)
                     ActionButton("Save", variant = ButtonVariant.Primary, size = ControlSize.Large, disabled = name.isBlank(), onClick = ::rename)
@@ -382,6 +385,7 @@ private fun SignInSheet(signIn: GatewaySignIn) {
                                 InputField(
                                     "Paste the code", code, { code = it }, variant = InputVariant.Bare, size = ControlSize.Large, monospaced = true,
                                     keyboardOptions = plainKeyboard.copy(imeAction = ImeAction.Done), onSubmit = ::finish,
+                                    ready = code.isNotBlank() && !signIn.waiting,
                                 )
                             }
                             ActionButton("Sign In", variant = ButtonVariant.Primary, pending = signIn.waiting, disabled = code.isBlank(), onClick = ::finish)

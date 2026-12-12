@@ -268,12 +268,17 @@ fn example_folder(agent: Agent) -> &'static str {
     }
 }
 
-fn folder_variable(agent: Agent) -> &'static str {
+pub fn folder_variable(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "CLAUDE_CONFIG_DIR",
         Agent::Codex => "CODEX_HOME",
         Agent::Antigravity => crate::agents::antigravity::FOLDER_VARIABLE,
     }
+}
+
+/// The folder the agent keeps its settings, skills and sessions in, when it isn't the usual one.
+pub fn config_folder(agent: Agent, environment: &Environment) -> Option<String> {
+    environment.variables.get(folder_variable(agent)).filter(|folder| !folder.is_empty()).cloned()
 }
 
 /// The account as a client sees it, without the values of its sensitive variables.
@@ -334,7 +339,7 @@ pub fn prepare(account: &AgentAccount, base: &Environment) -> anyhow::Result<()>
 }
 
 /// Links the skills and commands of a Gateway account's folder, `own`, to the agent's usual
-/// folder, so that its threads offer the same ones.
+/// folder, so that its threads offer the same ones, moving the ones it has of its own there.
 pub fn share_skills(agent: Agent, own: &Path, base: &Environment) -> anyhow::Result<()> {
     let names: &[&str] = match agent {
         Agent::Claude => &["skills", "commands"],
@@ -361,22 +366,35 @@ fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
             }
             std::fs::remove_file(link)?;
         }
-        Ok(metadata) if metadata.is_dir() && only_cli_skills(link)? => std::fs::remove_dir_all(link)?,
-        Ok(_) => bail!("{} has skills of its own, so it isn't linked to {}.", link.display(), target.display()),
+        Ok(metadata) if metadata.is_dir() => {
+            move_own_skills(link, target)?;
+            std::fs::remove_dir_all(link)?;
+        }
+        Ok(_) => bail!("{} isn't a folder, so it isn't linked to {}.", link.display(), target.display()),
         Err(_) => {}
     }
     std::os::unix::fs::symlink(target, link)?;
     Ok(())
 }
 
-fn only_cli_skills(folder: &Path) -> anyhow::Result<bool> {
+/// Moves what `folder` has but what the CLI puts there itself into `target`, none of it while
+/// one of them is in `target` already.
+fn move_own_skills(folder: &Path, target: &Path) -> anyhow::Result<()> {
+    let mut own = Vec::new();
     for entry in std::fs::read_dir(folder)? {
         let name = entry?.file_name();
         if !name.to_str().is_some_and(|name| CLI_SKILLS.contains(&name)) {
-            return Ok(false);
+            own.push(name);
         }
     }
-    Ok(true)
+    if let Some(taken) = own.iter().find(|name| target.join(name).symlink_metadata().is_ok()) {
+        let (taken, folder) = (taken.to_string_lossy(), folder.display());
+        bail!("{taken} is in {folder} and in {} too, so {folder} isn't linked to it.", target.display());
+    }
+    for name in own {
+        std::fs::rename(folder.join(&name), target.join(&name))?;
+    }
+    Ok(())
 }
 
 fn link_shared(shared: &Path, own: &Path) -> anyhow::Result<()> {
@@ -655,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn a_gateway_account_offers_the_usual_folders_skills_but_keeps_skills_of_its_own() {
+    fn a_gateway_account_offers_the_usual_folders_skills_and_moves_its_own_there() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().to_string_lossy().into_owned();
         let (claude, codex) = (root.path().join("gateway/claude"), root.path().join("gateway/codex"));
@@ -671,8 +689,18 @@ mod tests {
 
         let mine = root.path().join("gateway/mine");
         std::fs::create_dir_all(mine.join("skills/review")).unwrap();
-        assert!(share_skills(Agent::Claude, &mine, &base(&home)).unwrap_err().to_string().contains("of its own"));
-        assert!(mine.join("skills/review").is_dir());
+        std::fs::write(mine.join("skills/review/SKILL.md"), "Review").unwrap();
+        share_skills(Agent::Claude, &mine, &base(&home)).unwrap();
+        assert_eq!(std::fs::read_link(mine.join("skills")).unwrap(), usual(".claude/skills"));
+        assert_eq!(std::fs::read_to_string(usual(".claude/skills/review/SKILL.md")).unwrap(), "Review");
+
+        let clashing = root.path().join("gateway/clashing");
+        std::fs::create_dir_all(clashing.join("skills/review")).unwrap();
+        std::fs::create_dir_all(clashing.join("skills/ship-it")).unwrap();
+        let refused = share_skills(Agent::Claude, &clashing, &base(&home)).unwrap_err().to_string();
+        assert!(refused.contains("review is in"), "{refused}");
+        assert!(clashing.join("skills/review").is_dir() && clashing.join("skills/ship-it").is_dir());
+        assert!(!usual(".claude/skills/ship-it").exists(), "nothing moves while one clashes");
     }
 
     #[test]

@@ -33,10 +33,10 @@ impl ThreadPrompts {
             return;
         };
         let input = cx.new(|cx| InputState::new(window, cx).default_value(title).placeholder("Title"));
-        cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| match event {
-            InputEvent::PressEnter { .. } => this.finish_rename(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
+        cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
         })
         .detach();
         input.update(cx, |input, cx| {
@@ -116,6 +116,7 @@ impl ThreadPrompts {
                 modal("rename", content, cancel)
                     .width(400.)
                     .leaving(leaving)
+                    .can_return(!blank)
                     .on_return(move |_, cx| {
                         let _ = submit.update(cx, |this, cx| this.finish_rename(cx));
                     })

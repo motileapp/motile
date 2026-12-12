@@ -29,7 +29,10 @@ struct SkillRow: Equatable, Identifiable {
     let symbol: Symbol
     /// The link of the thread it is, which picking it writes in place of what was typed.
     let link: String?
-    /// The member of a group chat it @mentions.
+    /// The model, the server or the group chat's member it is, whose mention picking it writes in
+    /// place of what was typed.
+    let mention: ChipMention?
+    /// The member of a group chat it @mentions, whose face it shows.
     var member: GroupFace?
 
     var id: String { name }
@@ -42,6 +45,7 @@ struct SkillRow: Equatable, Identifiable {
         sourceSymbol = ""
         symbol = .bot
         link = nil
+        mention = .member(MemberMention(botID: member.botID, name: member.name, color: member.color))
         self.member = member
     }
 
@@ -53,11 +57,12 @@ struct SkillRow: Equatable, Identifiable {
         sourceSymbol = json.string("source_symbol")
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
         link = json.optionalString("link")
+        mention = ChipMention(json: json)
     }
 }
 
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
-/// with, a thread it links to, or a reply it quotes or answers.
+/// with, a thread it links to, a reply it quotes or answers, or a model or a server it names.
 struct SkillSpan {
     var range: NSRange
     let label: String
@@ -70,9 +75,8 @@ struct SkillSpan {
     let file: FileLink?
     /// The reply a quote's or an answer's chip brings into sight.
     let quote: QuoteLink?
-    /// The bot a group chat member's chip names, and its colour.
-    let member: String?
-    var memberColor: BotColor?
+    /// The model or the server the chip names.
+    let mention: ChipMention?
 
     /// The chip of the composer that stands at `range` of its written text.
     init(range: NSRange, chip: SkillChipAttachment) {
@@ -83,7 +87,7 @@ struct SkillSpan {
         thread = chip.thread
         file = nil
         quote = QuoteLink(written: chip.written)
-        member = chip.member
+        mention = chip.mention
     }
 
     init(json: JSON) {
@@ -94,37 +98,35 @@ struct SkillSpan {
         self.thread = thread?.string("url")
         self.file = file.map(FileLink.init(json:))
         quote = json.object("quote").flatMap(QuoteLink.init(json:))
-        member = json.object("member")?.string("bot_id")
-        memberColor = json.object("member").flatMap { BotColor(rawValue: $0.string("color").replacingOccurrences(of: "bot-", with: "")) }
+        mention = ChipMention(json: json)
         kind = quote.map { $0.isReply ? .reply : .quote }
-            ?? (thread != nil ? .thread : file != nil ? .file : member != nil ? .member : json.bool("command") ? .command : .skill)
+            ?? (thread != nil ? .thread : file != nil ? .file : mention?.kind ?? (json.bool("command") ? .command : .skill))
         switch kind {
         case .thread: written = thread?.string("written") ?? ""
         case .quote, .reply: written = quote?.written ?? ""
         case .file: written = file?.string("written") ?? ""
+        case .model, .server, .member: written = mention?.written ?? ""
         case .command: written = "/" + json.string("name")
         case .skill: written = "$" + json.string("name")
-        case .member: written = "@" + label
         }
     }
 
-    /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, or a
-    /// quote's or an answer's.
+    /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
+    /// quote's or an answer's, or a model's or a server's mention.
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("$") || text.contains("@") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
-            || QuoteLink.mayBeIn(text)
+            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/")
     }
 }
 
 /// What the composer's text puts in place of the word typed before its cursor: a skill's chip,
-/// Motile's own command's or a thread's.
+/// Motile's own command's, a thread's, a model's or a server's.
 struct SkillPick: Equatable {
     let id: Int
     let label: String
     var kind = SkillChip.Kind.skill
     let written: String
-    /// The bot a member's chip names.
-    var member: String?
+    var mention: ChipMention?
 }
 
 /// What the composer's text does with skills: says what is typed before its cursor, gives the
@@ -157,6 +159,8 @@ extension Symbol {
         case "user-round": self = .userRound
         case "blocks": self = .blocks
         case "box": self = .box
+        case "cpu": self = .cpu
+        case "server": self = .server
         case "message-square": self = .messageSquare
         case "message-square-text": self = .messageSquareText
         case "messages-square": self = .messagesSquare
@@ -247,6 +251,7 @@ extension AppStore {
         guard let project = composerProject, let account = composerAccount else { return closeSkillMenu() }
         skillMenusAsked += 1
         skillMenuAsking = true
+        skillMenuTyped = beforeCursor
         let asked = skillMenusAsked
         var fields: JSON = [
             "server_id": project.serverID, "project_id": project.id, "account": account.id,
@@ -282,10 +287,19 @@ extension AppStore {
 
     func closeSkillMenu() {
         skillMenusAsked += 1
+        skillMenuTyped = nil
         skillMenu = nil
         skillMenuLoading = false
         skillMenuAsking = false
         skillPickWaiting = nil
+    }
+
+    /// Asks for the menu again once the skills of its composer's project changed, while a word is
+    /// typed that it offers them for.
+    func skillsChanged(serverID: String, projectID: String) {
+        guard let typed = skillMenuTyped, let project = composerProject, project.serverID == serverID,
+              project.id == projectID else { return }
+        readSkillMenu(beforeCursor: typed, in: skillMenuScope)
     }
 
     /// Leaves the menu closed until something else is typed.
@@ -311,14 +325,11 @@ extension AppStore {
     func pickSkill(_ row: SkillRow? = nil) {
         guard let menu = skillMenu, let row = row ?? (menu.rows.indices.contains(skillHighlight.index) ? menu.rows[skillHighlight.index] : nil) else { return }
         let id = (skillPick?.id ?? 0) + 1
-        if let member = row.member {
-            skillPick = SkillPick(id: id, label: member.name, kind: .member, written: "@\(member.name)", member: member.botID)
-            return closeSkillMenu()
-        }
-        skillPick = switch (row.link, row.source == "Motile") {
-        case (let link?, _): SkillPick(id: id, label: row.label, kind: .thread, written: link)
-        case (nil, true): SkillPick(id: id, label: row.label, kind: .command, written: "/" + row.name)
-        case (nil, false): SkillPick(id: id, label: row.label, kind: .skill, written: "$" + row.name)
+        skillPick = switch (row.mention, row.link, row.source == "Motile") {
+        case (let mention?, _, _): SkillPick(id: id, label: row.label, kind: mention.kind, written: mention.written, mention: mention)
+        case (nil, let link?, _): SkillPick(id: id, label: row.label, kind: .thread, written: link)
+        case (nil, nil, true): SkillPick(id: id, label: row.label, kind: .command, written: "/" + row.name)
+        case (nil, nil, false): SkillPick(id: id, label: row.label, kind: .skill, written: "$" + row.name)
         }
         closeSkillMenu()
     }

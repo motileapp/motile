@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
 import { OSIcon } from "@/components/os-icon"
+import { ServerMark } from "./icons"
 import type { Server } from "./threads"
 
 /** Five minutes of samples three seconds apart, as the server keeps them. */
@@ -171,7 +172,8 @@ export function ServerStatsCard({ server }: { server: Server }) {
   return (
     <div className="w-[300px] overflow-hidden rounded-lg border border-border-popover bg-popover shadow-md">
       <div className="flex flex-col gap-0.5 pt-2.5 pr-3 pb-2.5 pl-3.5">
-        <p className="text-(length:--type-sm) leading-4 font-medium text-foreground">
+        <p className="flex items-center gap-1.5 text-(length:--type-sm) leading-4 font-medium text-foreground">
+          <ServerMark server={server} />
           {server.name}
         </p>
         <p className="text-(length:--type-sm) leading-4 text-muted-foreground tabular-nums">

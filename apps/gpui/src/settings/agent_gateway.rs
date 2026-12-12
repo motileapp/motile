@@ -1115,6 +1115,7 @@ impl Render for RenameSheet {
         .on_return(move |_, cx| {
             save.update(cx, |this, cx| this.save(cx)).ok();
         })
+        .can_return(can_save)
         .width(380.)
         .leaving(self.leaving)
     }

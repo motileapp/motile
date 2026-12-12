@@ -965,7 +965,7 @@ impl Composer {
             .pb(px(TEXT_BOTTOM))
             .max_h(px(MAX_TEXT_HEIGHT))
             .token(move |token, _, cx| {
-                let kind = skills::kind_of(token.token());
+                let kind = skills::kind_of(token.token(), cx);
                 let (lead, tone) = skills::chip_lead(token.token(), kind, cx);
                 let tight = value.get(token.range().end..).is_some_and(crate::ui::skill_chip::punctuated);
                 crate::ui::skill_chip::chip(

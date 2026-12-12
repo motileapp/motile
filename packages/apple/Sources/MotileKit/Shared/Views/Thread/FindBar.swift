@@ -1,31 +1,61 @@
 import SwiftUI
 
 /// Finding in the open thread, as a browser finds in a page: a card in the thread's top corner,
-/// over the toast, with the field, how many matches there are and which one is current, and the
-/// buttons that go to the one before and the next and close it. Its last button's corner runs
-/// along the card's.
+/// over the toast.
 struct FindBar: View {
     @Environment(AppStore.self) private var store
-    @FocusState private var focused: Bool
 
-    private static let radius = Radius.lg
-    private static let margin = radius - ControlSize.regular.radius
     /// How far it stands from the top of the thread.
     static let gap: CGFloat = 6
-    static let height = ControlSize.regular.height + 2 * margin
+    static let height = FindCard.height
     /// What it covers of the top of the transcript, with a little room under it.
     static let cover = gap + height + 8
 
     var body: some View {
         let find = store.find
+        FindCard(
+            placeholder: "Search in thread", query: Binding(get: { find.query }, set: { store.setFindQuery($0) }),
+            label: find.label, count: find.count, focusRequests: find.focusRequests,
+            step: { store.stepFind(back: $0) }, close: { store.closeFind() })
+    }
+}
+
+/// The card finding shows, as a browser's: the field, how many matches there are and which one is
+/// current, and the buttons that go to the one before and the next and close it. Its last button's
+/// corner runs along the card's. Return goes to the next match, with Shift the one before.
+struct FindCard: View {
+    @Environment(AppStore.self) private var store
+    @FocusState private var focused: Bool
+    let placeholder: String
+    @Binding var query: String
+    let label: String
+    let count: Int
+    /// Asks the field to take the keys and select what it has, each time it goes up.
+    let focusRequests: Int
+    let step: (_ back: Bool) -> Void
+    let close: () -> Void
+    /// Esc in the field closes the card.
+    var escapes = false
+    var onFocus: (Bool) -> Void = { _ in }
+
+    private static let radius = Radius.lg
+    private static let margin = radius - ControlSize.regular.radius
+    static let height = ControlSize.regular.height + 2 * margin
+
+    var body: some View {
         HStack(spacing: 0) {
-            InputField("Search in thread", text: Binding(get: { find.query }, set: { store.setFindQuery($0) }), icon: .search, variant: .bare, focus: $focused)
-                .onReturn { store.stepFind(back: Self.shiftHeld) }
-            if !find.label.isEmpty {
-                Text(find.label)
+            InputField(placeholder, text: $query, icon: .search, variant: .bare, focus: $focused)
+                .onReturn { step(Self.shiftHeld) }
+                .onLineKey(.escape) {
+                    guard escapes else { return .ignored }
+                    close()
+                    return .handled
+                }
+            if !label.isEmpty {
+                Text(label)
                     .font(.ui(ControlSize.regular.textSize))
                     .monospacedDigit()
-                    .foregroundStyle(find.count == 0 ? Color.themeMutedStrongerForeground : Color.themeMutedForeground)
+                    .foregroundStyle(count == 0 ? Color.themeMutedStrongerForeground : Color.themeMutedForeground)
                     .padding(.horizontal, ControlSize.regular.gap)
                     .fixedSize()
             }
@@ -34,14 +64,14 @@ struct FindBar: View {
                 .frame(width: 1, height: ControlSize.regular.height - 2 * Self.margin)
                 .padding(.horizontal, ControlSize.regular.gap)
             ActionButton(icon: .chevronUp, help: store.shortcuts.help("Previous match", "find.previous", in: ["findOpen"])) {
-                store.stepFind(back: true)
+                step(true)
             }
-            .disabled(find.count == 0)
+            .disabled(count == 0)
             ActionButton(icon: .chevronDown, help: store.shortcuts.help("Next match", "find.next", in: ["findOpen"])) {
-                store.stepFind(back: false)
+                step(false)
             }
-            .disabled(find.count == 0)
-            ActionButton(icon: .x, help: "Close") { store.closeFind() }
+            .disabled(count == 0)
+            ActionButton(icon: .x, help: "Close") { close() }
         }
         .frame(height: ControlSize.regular.height)
         .padding(Self.margin)
@@ -53,9 +83,10 @@ struct FindBar: View {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.themeBorderPopover, lineWidth: 1)
         }
         .environment(\.surface, .popover)
-        .onChange(of: find.focusRequests, initial: true) {
+        .onChange(of: focusRequests, initial: true) {
             FieldFocus.take { focused = true }
         }
+        .onChange(of: focused) { onFocus(focused) }
     }
 
     private static var shiftHeld: Bool {
@@ -115,10 +146,7 @@ extension AppStore {
             let range = view.selectedRange()
             return range.length > 0 ? (view.string as NSString).substring(with: range) : nil
         }
-        guard let text = selected, (text as NSString).length <= 200 else { return nil }
-        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        return trimmed.isEmpty ? nil : trimmed
+        return FindQuery.from(selected)
         #else
         return nil
         #endif

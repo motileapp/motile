@@ -22,7 +22,7 @@ use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{SenderAvatar, agent_of};
 use super::view::TranscriptView;
-use crate::models::{AttachedFile, duration, elapsed};
+use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
 use crate::theme::{self, Colors, ControlSize, IconSize, Opacity, Radius, Surface, TextSize, colors};
@@ -244,6 +244,9 @@ pub fn text_runs(
 pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
     if super::thread_links::is_link(url) {
         return super::thread_links::open(url, window, cx);
+    }
+    if super::mention_cards::opens(url) {
+        return super::mention_cards::toggle(url, window, cx);
     }
     if let Some(file) = super::file_links::parse(url) {
         return super::file_links::open(&file, cx);
@@ -1166,7 +1169,9 @@ fn bubble_content(
         .flex_col()
         .gap(px(if has_files && !text.is_empty() { 8. } else { 0. }))
         .when(has_files, |bubble| {
-            bubble.child(crate::media::attached_files(&model.row.id, ctx, attachments, widest, window, cx))
+            let shown_in = (matches!(model.row.kind, RowKind::User { .. }) && !model.is_pending())
+                .then(|| ShownIn { item: model.row.item.clone(), row: model.row.id.clone() });
+            bubble.child(crate::media::attached_files(&model.row.id, shown_in, ctx, attachments, widest, window, cx))
         })
         .when(!text.is_empty(), |bubble| {
             let id = format!("{}-text", model.row.id);
@@ -1625,6 +1630,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                             name: &image.name,
                             poster: None,
                             radius: Radius::SM,
+                            shown_in: None,
                         };
                         crate::media::picture_box(shown, ctx, window, cx)
                     })

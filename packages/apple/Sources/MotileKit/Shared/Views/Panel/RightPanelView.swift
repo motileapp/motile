@@ -660,6 +660,7 @@ struct DiffSurface: View {
     let target: PanelTarget
     @State private var asked = 0
     @State private var commenting: CommentedLine?
+    @State private var find = CodeFind()
 
     /// The pull request the diff shows, when it shows one or one of its commits, as far as it
     /// has been read.
@@ -692,6 +693,11 @@ struct DiffSurface: View {
                 }
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
+                    if let document = panel.diff.value, !document.files.isEmpty {
+                        ActionButton(icon: .search, help: store.shortcuts.help("Search in changes", "find.open"), margin: .beside(trailing: panelBarGap)) {
+                            find.open()
+                        }
+                    }
                     if let document = panel.diff.value, document.files.count > 1 {
                         let allClosed = panel.collapsed.count >= document.files.count
                         ActionButton(
@@ -760,8 +766,8 @@ struct DiffSurface: View {
                 PanelNote(text: "These changes are too long to show in full. This is their start.")
             }
             let marks = marks(document, scope: scope)
-            CodeViewRepresentable(
-                document: document, collapsed: panel.collapsed, reveal: panel.reveal, marks: marks,
+            CodePane(
+                document: document, collapsed: panel.collapsed, reveal: panel.reveal, marks: marks, find: find,
                 onToggle: { panel.toggleCollapsed($0) }, onOpenFile: { panel.open(.file($0)) },
                 onViewed: { path in
                     guard case .pullRequest(let number) = scope else { return }
@@ -919,6 +925,7 @@ struct FileSurface: View {
     let target: PanelTarget
     let path: String
     @State private var asked = 0
+    @State private var find = CodeFind()
 
     var body: some View {
         let panel = store.rightPanel
@@ -930,6 +937,11 @@ struct FileSurface: View {
                     .truncationMode(.head)
                 Spacer(minLength: 4)
                 HStack(spacing: 0) {
+                    if case .ready(.text(let document, _)) = panel.contents[.file(path)], document.files.first?.lines.isEmpty == false {
+                        ActionButton(icon: .search, help: store.shortcuts.help("Search in file", "find.open"), margin: .beside(trailing: panelBarGap)) {
+                            find.open()
+                        }
+                    }
                     CopyButton(help: "Copy the path", margin: .beside(trailing: panelBarGap)) { Platform.copy(path) }
                     ActionButton(icon: .rotateCw, help: "Read the file again", pending: panel.reading.contains(.file(path))) { asked += 1 }
                 }
@@ -946,7 +958,7 @@ struct FileSurface: View {
                 if document.files.first?.lines.isEmpty == true {
                     PanelMessage(text: "This file is empty.")
                 } else {
-                    CodeViewRepresentable(document: document, lines: panel.fileLines.flatMap { $0.path == path ? $0.lines : nil })
+                    CodePane(document: document, lines: panel.fileLines.flatMap { $0.path == path ? $0.lines : nil }, find: find)
                 }
             case .ready(.image(let image)):
                 ZoomableImage(image: image, size: image.size, margin: CGSize(width: 16, height: 16), keys: store.viewing == nil && inView)
@@ -987,6 +999,7 @@ struct ChangeSurface: View {
     let turn: String
     let path: String
     @State private var closed = false
+    @State private var find = CodeFind()
 
     var body: some View {
         let panel = store.rightPanel
@@ -997,8 +1010,15 @@ struct ChangeSurface: View {
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(1)
                 Spacer(minLength: 4)
-                ActionButton(icon: .diff, help: "Show everything this turn changed") {
-                    panel.showDiff(.turn(turn), revealing: path)
+                HStack(spacing: 0) {
+                    if case .ready(.text) = panel.contents[.change(turn: turn, path: path)] {
+                        ActionButton(icon: .search, help: store.shortcuts.help("Search in changes", "find.open"), margin: .beside(trailing: panelBarGap)) {
+                            find.open()
+                        }
+                    }
+                    ActionButton(icon: .diff, help: "Show everything this turn changed") {
+                        panel.showDiff(.turn(turn), revealing: path)
+                    }
                 }
             }
             switch panel.contents[.change(turn: turn, path: path)] {
@@ -1010,8 +1030,8 @@ struct ChangeSurface: View {
                 if truncated {
                     PanelNote(text: "The turn's changes are too long to show in full, so this file's may be cut short.")
                 }
-                CodeViewRepresentable(
-                    document: document, collapsed: closed ? [path] : [],
+                CodePane(
+                    document: document, collapsed: closed ? [path] : [], find: find,
                     onToggle: { _ in closed.toggle() }, onOpenFile: { panel.open(.file($0)) },
                     onMedia: { panel.loadMedia(of: $0, in: target) }, onOpenMedia: { panel.viewMedia(of: $0) })
             case .ready:

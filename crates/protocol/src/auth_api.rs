@@ -97,7 +97,7 @@ pub struct Me {
     /// The servers deleted completely: no copy of their threads is kept anywhere.
     #[serde(default)]
     pub deleted: Vec<String>,
-    /// The account's own iroh relay, which its devices use in place of iroh's public ones.
+    /// The account's own iroh relay, which its devices use in place of Motile's.
     #[serde(default)]
     pub relay: Option<String>,
     /// Which of the account's servers may command which: the agents of `from` use `to` over
@@ -125,7 +125,7 @@ pub struct ServerSettingsRequest {
     pub sometimes_off: bool,
 }
 
-/// Sets the account's relay; `None` goes back to iroh's public relays.
+/// Sets the account's relay; `None` goes back to Motile's relay.
 #[derive(Serialize, Deserialize, Debug)]
 pub struct RelayRequest {
     pub url: Option<String>,

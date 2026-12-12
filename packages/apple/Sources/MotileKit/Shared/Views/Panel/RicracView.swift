@@ -424,6 +424,7 @@ private struct RicracNewIssue: View {
             Text("New Issue")
                 .font(.ui(.lg, weight: .semibold))
             InputField("Title", text: $title)
+                .returnGoesToNextLine()
             TextArea("Add a description", text: $description, lines: 4, fills: true)
             FlowRow(spacing: 0) { properties(teams: teams, picked: picked, states: states, state: state, users: users) }
                 .padding(-3)
@@ -446,7 +447,7 @@ private struct RicracNewIssue: View {
                         store.rightPanel.open(.ricracIssue(workspace: workspace, id: id, identifier: identifier))
                     }
                 }
-                .keyboardShortcut(.defaultAction)
+                .keyboardShortcut(.return, modifiers: .command)
                 .disabled(picked == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
