@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// What a bot is, beside its row in the sidebar, as a thread's card says what the thread is: what
-/// it is for, its model and its server, and the routine it runs or runs next. Its face and latest
-/// message are on the row already, and its home folder is a name only Motile uses.
+/// What a bot is, beside its row in the sidebar, as a thread's card says what the thread is: its
+/// face beside its name and what it is for, the model, effort and access it runs with, its server,
+/// and the routine it runs or runs next. Its home folder is a name only Motile uses.
 struct BotCard: View {
     @Environment(AppStore.self) private var store
     let botID: String
@@ -15,23 +15,33 @@ struct BotCard: View {
 
     private func card(_ bot: BotInfo, server: Server?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(bot.name)
-                .font(.ui(.sm, weight: .medium))
-                .foregroundStyle(Color.themeForeground)
-                .lineLimit(1)
-            if !bot.description.isEmpty {
-                Text(bot.description)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
+            HStack(alignment: bot.description.isEmpty ? .center : .top, spacing: 10) {
+                BotFace(bot: bot, size: .xxl, moving: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(bot.name)
+                        .font(.ui(.sm, weight: .medium))
+                        .foregroundStyle(Color.themeForeground)
+                        .lineLimit(1)
+                    if !bot.description.isEmpty {
+                        Text(bot.description)
+                            .font(.ui(.xs))
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             VStack(alignment: .leading, spacing: 10) {
                 let proxied = server?.runsThroughGateway(bot.agentAccount, of: bot.agent) ?? false
                 let pinned = server?.runsPinned(bot.agentAccount, of: bot.agent) ?? false
                 let model = store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID)
                 CardLine(text: model, proxied: proxied, pinned: pinned) { AgentIcon(agent: bot.agent, size: ThreadCard.iconSize) }
+                if let effort = effort(of: bot, on: server) {
+                    CardLine(text: ComposerView.effortLabel(effort)) {
+                        Image(ComposerView.effortSymbol(effort), size: ThreadCard.iconSize)
+                    }
+                }
+                CardLine(text: bot.access.label) { Image(bot.access.symbol, size: ThreadCard.iconSize) }
                 if let server {
                     CardLine(text: server.shortName) { Image(server.icon.symbol, size: ThreadCard.iconSize) }
                 }
@@ -45,6 +55,16 @@ struct BotCard: View {
         }
         .padding(12)
         .dropdownCard()
+    }
+
+    /// The effort it runs at, the model's own when it has none, where the model its label names
+    /// takes one; the one it was given while its server's models are not known.
+    private func effort(of bot: BotInfo, on server: Server?) -> String? {
+        let offered = server?.models.filter { $0.agent == bot.agent } ?? []
+        guard let model = Server.model(bot.model, account: bot.agentAccount, among: offered) else {
+            return bot.effort.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? "", of: model)
     }
 
     /// "Running Daily digest" while a routine runs, else the one that runs next.

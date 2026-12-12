@@ -12,9 +12,10 @@ use motile_core::bots::BotView;
 use motile_core::bots::groups::GroupView;
 
 use super::{ROW_INSET, Sidebar, row_margin};
-use crate::models::{ThreadInfo, last_component, shortened};
+use crate::composer::{access_symbol, effort_label, effort_symbol};
+use crate::models::{ModelInfoExt, Server, ThreadInfo, access_label, last_component, shortened};
 use crate::theme::{Colors, IconSize, Surface, TextSize, colors};
-use crate::ui::bot_face::{bot_face, face_color};
+use crate::ui::bot_face::{Mood, bot_face, face_color, moving_face};
 use crate::ui::control::dotted;
 use crate::ui::logos;
 use crate::ui::{GatewayMark, divider_on, dropdown_card, icons, proxied_dotted};
@@ -35,6 +36,8 @@ const MARGIN: f32 = 16.;
 const PRIORITY: usize = 10;
 /// The most bots a group chat's card lists by name.
 const MEMBERS_SHOWN: usize = 5;
+/// A bot's face, beside its name and what it is for.
+const BOT_FACE: IconSize = IconSize::Xxl;
 
 /// A line of a card: its icon, and its words cut at their end or in their `middle`, with the
 /// gateway's mark after them where it has one.
@@ -221,29 +224,56 @@ impl Sidebar {
     }
 }
 
-/// What a bot is: what it is for, its model and its server, and the routine it runs or runs next.
-/// Its face and latest message are on the row already, and its home folder is a name only Motile
+/// What a bot is: its face beside its name and what it is for, the model, effort and access it runs
+/// with, its server, and the routine it runs or runs next. Its home folder is a name only Motile
 /// uses.
 fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let c = colors(cx);
     let (agent, account) = (bot.bot.agent, &bot.bot.agent_account);
     let model = store.label_of_model(bot.bot.model.as_deref(), account, agent, &bot.server_id);
     let mark = store.gateway_mark_of(account, agent, &bot.server_id);
+    let effort = bot_effort(bot, store);
+    let access = bot.bot.access;
     let routine = match (&bot.working, bot.bot.running) {
         (Some(working), true) => Some(format!("Running {working}")),
         _ => crate::transcript::mention_cards::next_routine(bot),
     };
-    framed(bot.bot.name.clone(), cx)
-        .when(!bot.bot.description.is_empty(), |card| {
-            card.child(
+    let described = !bot.bot.description.is_empty();
+    let names = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(4.))
+        .child(
+            div()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.foreground)
+                .truncate()
+                .child(bot.bot.name.clone()),
+        )
+        .when(described, |names| {
+            names.child(
                 div()
-                    .pt(px(4.))
                     .text_size(TextSize::Xs)
                     .text_color(c.muted_foreground)
                     .line_clamp(2)
                     .child(bot.bot.description.clone()),
             )
-        })
+        });
+    let header = div()
+        .flex()
+        .gap(px(10.))
+        .map(|header| if described { header.items_start() } else { header.items_center() })
+        .child(moving_face(&bot.drawing, face_color(bot.color, cx), BOT_FACE.side(), Mood::of(bot)))
+        .child(names);
+    dropdown_card(div(), cx)
+        .max_w(px(MAX_WIDTH))
+        .p(px(12.))
+        .flex()
+        .flex_col()
+        .child(header)
         .child(
             div()
                 .pt(px(10.))
@@ -251,6 +281,18 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
                 .flex_col()
                 .gap(px(10.))
                 .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
+                .when_some(effort, |lines, effort| {
+                    lines.child(line(
+                        effort_label(&effort),
+                        icons::symbol(effort_symbol(&effort), ICON).into_any_element(),
+                        c,
+                    ))
+                })
+                .child(line(
+                    access_label(access).to_string(),
+                    icons::symbol(access_symbol(access), ICON).into_any_element(),
+                    c,
+                ))
                 .children(server_line(store, &bot.server_id, cx)),
         )
         .when_some(routine, |card, routine| {
@@ -260,6 +302,26 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
                 c,
             ))
         })
+}
+
+/// The effort a bot runs at, the model's own when it has none, where the model its label names
+/// takes one; the one it was given while its server's models are not known.
+fn bot_effort(bot: &BotView, store: &crate::store::Store) -> Option<String> {
+    let given = bot.bot.effort.clone().filter(|effort| !effort.is_empty());
+    let offered: Vec<_> = store
+        .server(Some(&bot.server_id))
+        .map(|server| server.models.iter().filter(|model| model.agent == bot.bot.agent).cloned().collect())
+        .unwrap_or_default();
+    let Some(model) = Server::model(bot.bot.model.as_deref(), Some(&bot.bot.agent_account), &offered) else {
+        return given;
+    };
+    if model.efforts.is_empty() {
+        return None;
+    }
+    match given {
+        Some(effort) if model.effort_choices().contains(&effort) => Some(effort),
+        _ => Some(model.default_effort.clone().unwrap_or_default()),
+    }
 }
 
 /// What a group chat is: its bots in the order they answer, whether it is closed, and its server.
