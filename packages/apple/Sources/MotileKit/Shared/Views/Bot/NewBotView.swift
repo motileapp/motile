@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The face pickers: a row of colours and a row of shapes, alike buttons that light under the pointer
+/// The face pickers: a row of shapes and a row of colours, alike buttons that light under the pointer
 /// and when chosen. The room between two is only seen: a press in it lands on one of them. A
 /// phone's narrow screen takes each in two rows.
 struct BotFacePicker: View {
@@ -18,17 +18,17 @@ struct BotFacePicker: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            row(BotColor.allCases, columns: 5) { option, margin in
-                ActionButton(
-                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: Self.variant(option == color), size: .large,
-                    selected: option == color, margin: margin
-                ) { color = option }
-            }
             row(BotShape.allCases, columns: 5) { option, margin in
                 ActionButton(
                     "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
                     help: option.title, variant: Self.variant(option == shape), size: .large, selected: option == shape, margin: margin
                 ) { shape = option }
+            }
+            row(BotColor.allCases, columns: 5) { option, margin in
+                ActionButton(
+                    "", picture: AnyView(swatch(option.color)), help: option.title, variant: Self.variant(option == color), size: .large,
+                    selected: option == color, margin: margin
+                ) { color = option }
             }
         }
         .task { store.loadBotFaces() }
@@ -136,46 +136,56 @@ struct NewBotRoute: View {
 
 #if os(iOS)
 /// The New Bot sheet: its face, its name and its server as a grouped list, made with the button under it.
+/// The keyboard waits for a press on the name, and the name then stands in the middle of what the
+/// keyboard leaves: the list's own scroll stops with the field half under it.
 struct NewBotSheet: View {
     @Environment(AppStore.self) private var store
     @FocusState private var nameFocused: Bool
+    private static let nameRow = "name"
 
     var body: some View {
         let new = store.newBot ?? NewBot()
         let servers = store.botServers
         NavigationStack {
-            SettingsList {
-                Section {
-                    VStack(spacing: 20) {
-                        BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(72))
-                            .animation(.snappy, value: new.shape)
-                        BotFacePicker(shape: binding(\.shape, new), color: binding(\.color, new))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                }
-                Section {
-                    TextField("Name", text: binding(\.name, new))
-                        .focused($nameFocused)
-                        .submitLabel(.done)
-                        .onSubmit { store.createBot() }
-                } header: {
-                    Text("Name")
-                }
-                Section {
-                    if servers.count > 1 {
-                        Picker("Server", selection: Binding { new.serverID ?? servers.first?.id ?? "" } set: { store.setNewBotServer($0) }) {
-                            ForEach(servers) { Text($0.name).tag($0.id) }
+            ScrollViewReader { scroll in
+                SettingsList {
+                    Section {
+                        VStack(spacing: 20) {
+                            BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(72))
+                                .animation(.snappy, value: new.shape)
+                            BotFacePicker(shape: binding(\.shape, new), color: binding(\.color, new))
                         }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
                     }
-                    if let target = store.newBotPickerTarget(new) {
-                        ModelSettingsRows(target: target)
+                    Section {
+                        TextField("Name", text: binding(\.name, new))
+                            .focused($nameFocused)
+                            .submitLabel(.done)
+                            .onSubmit { store.createBot() }
+                            .id(Self.nameRow)
+                    } header: {
+                        Text("Name")
                     }
-                } header: {
-                    Text("Agent")
+                    Section {
+                        if servers.count > 1 {
+                            Picker("Server", selection: Binding { new.serverID ?? servers.first?.id ?? "" } set: { store.setNewBotServer($0) }) {
+                                ForEach(servers) { Text($0.name).tag($0.id) }
+                            }
+                        }
+                        if let target = store.newBotPickerTarget(new) {
+                            ModelSettingsRows(target: target)
+                        }
+                    } header: {
+                        Text("Agent")
+                    }
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                    guard nameFocused else { return }
+                    withAnimation(.snappy) { scroll.scrollTo(Self.nameRow, anchor: .center) }
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
             .disabled(new.creating)
             .navigationTitle("New Bot")
             .navigationBarTitleDisplayMode(.inline)
@@ -186,7 +196,6 @@ struct NewBotSheet: View {
                         .disabled(new.trimmedName.isEmpty || servers.isEmpty)
                 }
             }
-            .onAppear { nameFocused = true }
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)

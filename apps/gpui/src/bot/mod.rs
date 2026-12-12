@@ -84,7 +84,7 @@ pub fn server_field(
     })
 }
 
-/// A row of colours and a row of shapes, the chosen one of each marked. Each button takes the
+/// A row of shapes and a row of colours, the chosen one of each marked. Each button takes the
 /// presses of its half of the room around it.
 pub fn face_picker(
     id: &str,
@@ -110,14 +110,14 @@ pub fn face_picker(
     };
     let colors = BotColor::ALL.into_iter().enumerate().map(|(index, option)| {
         let pick = on_color.clone();
-        let margin = Edges { bottom: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotColor::ALL.len()) };
+        let margin = Edges { top: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotColor::ALL.len()) };
         let dot = swatch_dot(face_color(option.token(), cx), SWATCH, cx).into_any_element();
         pick_button(format!("{id}-color-{index}"), dot, title(option), option == color, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
     });
     let shapes = BotShape::ALL.into_iter().enumerate().map(|(index, option)| {
         let pick = on_shape.clone();
-        let margin = Edges { top: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotShape::ALL.len()) };
+        let margin = Edges { bottom: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotShape::ALL.len()) };
         let face = bot_face(&drawing(option), tint, IconSize::Xl.side()).into_any_element();
         pick_button(format!("{id}-shape-{index}"), face, title(option), option == shape, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
@@ -126,8 +126,8 @@ pub fn face_picker(
         .flex()
         .flex_col()
         .items_center()
-        .child(div().flex().items_center().children(colors))
         .child(div().flex().items_center().children(shapes))
+        .child(div().flex().items_center().children(colors))
 }
 
 /// A field of a form: its title over it, and what it is for under it.
