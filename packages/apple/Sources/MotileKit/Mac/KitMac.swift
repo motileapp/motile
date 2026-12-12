@@ -587,6 +587,21 @@ class PointerTextView: NSTextView, CursorOwner {
         super.mouseExited(with: event)
     }
 
+    /// Redraws a little past what the text system asks for. A run of fixed-height lines starts and
+    /// ends at a fraction of a point (`RowLayout` takes the room over and under it away), and the
+    /// selection is filled out to whole points around its lines but put away only over the lines
+    /// themselves: on a Retina screen a row of pixels at the edge kept the old selection.
+    override func setNeedsDisplay(_ rect: NSRect, avoidAdditionalLayout flag: Bool) {
+        // The whole view comes as a rect around the whole plane, which stays as it is.
+        guard !rect.isNull, abs(rect.minX) < 1e9, abs(rect.minY) < 1e9, rect.maxX < 1e9, rect.maxY < 1e9 else {
+            return super.setNeedsDisplay(rect, avoidAdditionalLayout: flag)
+        }
+        let minX = rect.minX.rounded(.down) - 1
+        let minY = rect.minY.rounded(.down) - 1
+        let outset = NSRect(x: minX, y: minY, width: rect.maxX.rounded(.up) + 1 - minX, height: rect.maxY.rounded(.up) + 1 - minY)
+        super.setNeedsDisplay(outset, avoidAdditionalLayout: flag)
+    }
+
     /// The character drawn under the point, if any.
     func characterIndex(under point: CGPoint) -> Int? {
         guard let layoutManager, let textContainer else { return nil }
