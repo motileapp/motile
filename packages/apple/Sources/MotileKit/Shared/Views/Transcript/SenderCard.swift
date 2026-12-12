@@ -36,7 +36,7 @@ struct SenderCard: View {
             }
             if let sending {
                 let project = store.project(sending.projectID)?.seen(from: sending)
-                CardLine(text: project?.name ?? URL(fileURLWithPath: sending.cwd).lastPathComponent, wraps: true) {
+                CardLine(text: project?.name ?? (sending.cwd as NSString).lastPathComponent, wraps: true) {
                     ProjectIcon(project: project, size: ThreadCard.iconSize)
                 }
             } else if sender.serverID == nil {

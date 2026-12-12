@@ -227,7 +227,7 @@ struct MediaViewer: View {
         top: barGap + GlassButtonStyle.side + 8, leading: 0, bottom: barGap + floatingHeight + 8, trailing: 0)
 
     private static var markupFolder: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("motile-attachments/markup", isDirectory: true)
+        FileManager.default.temporaryDirectory.appending(path: "motile-attachments/markup", directoryHint: .isDirectory)
     }
 
     /// Marks up the image shown, or goes on with the marks it was given in the composer, over the

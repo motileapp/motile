@@ -40,3 +40,17 @@ if [ -n "$found" ]; then
     exit 1
 fi
 echo "✓ Every view that comes and goes is one group"
+
+# URL(fileURLWithPath:), NSURL.fileURL(withPath:) and appendingPathComponent(_:) look on this
+# device's disk to tell a folder from a file. A server's paths aren't on it, and under /home, which
+# macOS automounts, each look takes 10 to 40 ms: a view that names a Linux server's folders that way
+# holds the main thread for as long as it draws. URL(filePath:) and appending(path:) tell them apart
+# by the path alone, and (path as NSString) never makes a URL.
+found="$(grep -rnE 'fileURLWithPath|fileURL\(withPath|\.checkFileSystem|appendingPathComponent' --include='*.swift' \
+    .. ../../Tests ../../../../apps/macos ../../../../apps/ios | grep -v '/\.build/' | sed 's|^\.\./||' || true)"
+if [ -n "$found" ]; then
+    echo "These look on the disk to make a file URL. Use URL(filePath:) and appending(path:), or (path as NSString) for a server's path:"
+    printf '%s\n' "$found"
+    exit 1
+fi
+echo "✓ No file URL looks on the disk"

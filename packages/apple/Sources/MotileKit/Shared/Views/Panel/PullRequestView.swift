@@ -589,7 +589,7 @@ private struct PendingComments: View {
                 .padding(.bottom, 4)
             ForEach(comments) { comment in
                 HStack(alignment: .top, spacing: 8) {
-                    Text(verbatim: "\(URL(fileURLWithPath: comment.path).lastPathComponent):\(comment.line)")
+                    Text(verbatim: "\((comment.path as NSString).lastPathComponent):\(comment.line)")
                         .font(.ui(.xs, design: .monospaced))
                         .foregroundStyle(Color.themePrimary)
                     Text(comment.body)

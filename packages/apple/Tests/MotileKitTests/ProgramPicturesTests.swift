@@ -14,9 +14,9 @@ import UIKit
 @MainActor
 final class ProgramPicturesTests: XCTestCase {
     #if os(macOS)
-    private static let output = Fixtures.repository.appendingPathComponent("build/programs/mac")
+    private static let output = Fixtures.repository.appending(path: "build/programs/mac")
     #else
-    private static let output = Fixtures.repository.appendingPathComponent("build/programs/ios")
+    private static let output = Fixtures.repository.appending(path: "build/programs/ios")
     #endif
 
     private final class Host: ProgramHost {
@@ -38,7 +38,7 @@ final class ProgramPicturesTests: XCTestCase {
                 let program = ProgramViews.make(for: box.node)
                 program.frame = CGRect(origin: .zero, size: box.size)
                 let data = try XCTUnwrap(Self.picture(program, size: size) { program.show(box, host: host) }, name)
-                try data.write(to: Self.output.appendingPathComponent("\(name.dropLast(5))-\(Int(width)).png"))
+                try data.write(to: Self.output.appending(path: "\(name.dropLast(5))-\(Int(width)).png"))
             }
         }
     }

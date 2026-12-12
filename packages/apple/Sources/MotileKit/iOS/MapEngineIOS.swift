@@ -102,7 +102,7 @@ final class MapEngineView: UIView, MapEngine, MLNMapViewDelegate, MLNMapSnapshot
     /// A picture of the map as it is now: its style, camera, pins and route, drawn apart from it.
     func snapshot(_ done: @escaping (CGImage?) -> Void) {
         guard bounds.width > 0, bounds.height > 0, let data = MapStyle.filled(dark: dark, pins: pins, line: line) else { return done(nil) }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("motile-map-\(UUID().uuidString).json")
+        let file = FileManager.default.temporaryDirectory.appending(path: "motile-map-\(UUID().uuidString).json")
         guard (try? data.write(to: file)) != nil else { return done(nil) }
         let center = map.centerCoordinate
         let camera = Self.camera(MapCamera(lat: center.latitude, lng: center.longitude, zoom: map.zoomLevel), size: bounds.size)

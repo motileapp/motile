@@ -5,10 +5,10 @@ import XCTest
 
 /// The dropdowns' keys do what `fixtures/navigator.json` says, as the GPUI and Android apps' do.
 final class NavigatorTests: XCTestCase {
-    private static let cases = URL(fileURLWithPath: #filePath)
+    private static let cases = URL(filePath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("fixtures/navigator.json")
+        .appending(path: "fixtures/navigator.json")
 
     func testFollowsTheSharedCases() throws {
         let cases = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.cases)) as? [[String: Any]])

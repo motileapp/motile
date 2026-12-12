@@ -104,9 +104,9 @@ struct PickedFile: Transferable {
     /// Every file gets a folder of its own, so that two with one name are two files.
     static func copy(_ file: URL) -> URL? {
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("motile-attachments", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let copy = folder.appendingPathComponent(file.lastPathComponent)
+            .appending(path: "motile-attachments", directoryHint: .isDirectory)
+            .appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let copy = folder.appending(path: file.lastPathComponent)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: file, to: copy)

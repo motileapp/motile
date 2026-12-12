@@ -86,7 +86,7 @@ final class ImageFiles: @unchecked Sendable {
     }
 
     private static func read(_ path: String) async -> PlatformImage? {
-        guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
+        guard let data = try? Data(contentsOf: URL(filePath: path)) else { return nil }
         #if os(iOS)
         if SVGImage.isSVG(data) { return await SVGImage.image(of: data) }
         #endif
@@ -178,11 +178,11 @@ final class ImageFiles: @unchecked Sendable {
 
     /// Writes a pasted or dropped image to a file, which is what gets attached.
     static func saveForAttaching(_ data: Data, type: UTType) -> URL? {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("motile-attachments", isDirectory: true)
+        let folder = FileManager.default.temporaryDirectory.appending(path: "motile-attachments", directoryHint: .isDirectory)
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd 'at' HH.mm.ss.SSS"
         let name = "Image \(formatter.string(from: Date())).\(type.preferredFilenameExtension ?? "png")"
-        let file = folder.appendingPathComponent(name)
+        let file = folder.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: file)

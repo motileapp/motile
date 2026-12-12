@@ -19,7 +19,7 @@ extension AppStore {
     /// Whether the thread works without a project, in a folder of its own that can become a project.
     func turnsIntoProject(_ thread: ThreadInfo) -> Bool {
         guard let project = project(thread.projectID), project.noProject else { return false }
-        return URL(fileURLWithPath: thread.cwd).deletingLastPathComponent().path == project.path
+        return (thread.cwd as NSString).deletingLastPathComponent == project.path
     }
 
     /// What a thread's menu offers to move it between projects: for a thread without a project,

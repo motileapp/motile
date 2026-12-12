@@ -47,7 +47,7 @@ struct WaveScale {
 /// ranked is used. In the dev apps `MOTILE_DICTATION_INPUT` names an audio file that stands in for
 /// the microphone, played as it would be said.
 final class DictationRecorder {
-    static let standIn = ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"].map(URL.init(fileURLWithPath:))
+    static let standIn = ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"].map { URL(filePath: $0) }
     static let sampleRate = 16_000.0
     static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false)!
     /// The samples of each of the wave's levels: 60 milliseconds, `DictationWave.interval`.
@@ -555,7 +555,7 @@ final class MicrophoneTest {
 
     private func playBack(_ samples: [Float]) {
         guard phase == .playing, let buffer = DictationRecorder.buffer(samples) else { return stop() }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("motile-microphone-test.caf")
+        let file = FileManager.default.temporaryDirectory.appending(path: "motile-microphone-test.caf")
         do {
             try? FileManager.default.removeItem(at: file)
             let audio = try AVAudioFile(forWriting: file, settings: DictationRecorder.format.settings)

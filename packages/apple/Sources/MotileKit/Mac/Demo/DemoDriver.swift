@@ -14,7 +14,7 @@ enum DemoDriver {
         let environment = ProcessInfo.processInfo.environment
         guard environment["MOTILE_DEMO"] == "1", !started else { return }
         started = true
-        let output = URL(fileURLWithPath: environment["MOTILE_DEMO_OUTPUT"] ?? NSTemporaryDirectory())
+        let output = URL(filePath: environment["MOTILE_DEMO_OUTPUT"] ?? NSTemporaryDirectory())
         try? FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         Task { @MainActor in
             let demo = Demo(store: store, output: output, environment: environment)
@@ -67,8 +67,8 @@ private final class Demo {
 
     private func capture(_ window: NSWindow, _ name: String) {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", output.appendingPathComponent("\(name).png").path]
+        process.executableURL = URL(filePath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", "-o", "-l\(window.windowNumber)", output.appending(path: "\(name).png").path]
         try? process.run()
         process.waitUntilExit()
     }
@@ -84,8 +84,8 @@ private final class Demo {
     private func shootScreen(_ name: String) async {
         await wait(0.5)
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        process.arguments = ["-x", output.appendingPathComponent("\(name).png").path]
+        process.executableURL = URL(filePath: "/usr/sbin/screencapture")
+        process.arguments = ["-x", output.appending(path: "\(name).png").path]
         try? process.run()
         process.waitUntilExit()
     }
@@ -535,7 +535,7 @@ private final class Demo {
         await expect("undoing the deletion brings the thread back, open") { store.selectedThread?.id == first }
         store.startNewThread()
         store.draft = "Why is the sync slow on large threads?\n\nLook at how the server answers `Open` first:\n- what it reads from SQLite\n- how many items it sends"
-        store.attach([URL(fileURLWithPath: "/tmp/motile-demo/api/greet.py")])
+        store.attach([URL(filePath: "/tmp/motile-demo/api/greet.py")])
         await expect("an attached file is on the server before its message is sent") { store.attachments.first?.state == .ready && store.canSend }
         await shoot("12-dark-new-thread")
 
@@ -743,7 +743,7 @@ private final class Demo {
     private func finish() {
         let report = results.joined(separator: "\n") + "\n"
         print(report)
-        try? report.write(to: output.appendingPathComponent("checks.txt"), atomically: true, encoding: .utf8)
+        try? report.write(to: output.appending(path: "checks.txt"), atomically: true, encoding: .utf8)
     }
 }
 
@@ -844,9 +844,9 @@ final class StallMonitor: @unchecked Sendable {
         lock.unlock()
         guard first else { return }
         let sampling = Process()
-        sampling.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sampling.executableURL = URL(filePath: "/usr/bin/sample")
         let pid = String(ProcessInfo.processInfo.processIdentifier)
-        sampling.arguments = [pid, "1", "-mayDie", "-file", folder.appendingPathComponent(name).path]
+        sampling.arguments = [pid, "1", "-mayDie", "-file", folder.appending(path: name).path]
         try? sampling.run()
     }
 

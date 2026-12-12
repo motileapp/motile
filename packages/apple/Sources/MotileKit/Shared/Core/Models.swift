@@ -939,7 +939,7 @@ struct ProjectTaken: Equatable {
     }
 
     var name: String {
-        URL(fileURLWithPath: path).lastPathComponent
+        (path as NSString).lastPathComponent
     }
 }
 

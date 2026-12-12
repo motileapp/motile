@@ -691,7 +691,7 @@ final class AppStore {
         core.decode = { [weak self] event in self?.decode(event) }
         let environment = ProcessInfo.processInfo.environment
         let dataDir = environment["MOTILE_DATA_DIR"] ?? Self.dataFolder()
-        logFile = URL(fileURLWithPath: dataDir).appendingPathComponent("client.log")
+        logFile = URL(filePath: dataDir).appending(path: "client.log")
         let bundled = Bundle.main.object(forInfoDictionaryKey: "MotileAuthURL") as? String
         let authURL = environment["MOTILE_AUTH_URL"] ?? bundled.flatMap { $0.isEmpty ? nil : $0 } ?? "https://auth.motile.app"
         var config: JSON = [
@@ -750,7 +750,7 @@ final class AppStore {
     /// Where the core keeps the device's key, the copy of the threads and the fetched files.
     private static func dataFolder() -> String {
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-        guard let folder = support?.appendingPathComponent("Motile") else { return NSTemporaryDirectory() }
+        guard let folder = support?.appending(path: "Motile", directoryHint: .isDirectory) else { return NSTemporaryDirectory() }
         #if os(iOS)
         // The key is this device's alone: a backup restored on another one must not bring it.
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -1507,7 +1507,7 @@ final class AppStore {
     /// worktree.
     var composerProjectLine: [String]? {
         let project = composerProject
-        let folder = selectedThread.map { URL(fileURLWithPath: $0.cwd).lastPathComponent }
+        let folder = selectedThread.map { ($0.cwd as NSString).lastPathComponent }
         guard let name = project?.name ?? folder else { return nil }
         if draftUsesWorktree, let start = draftStart { return [name, start, "New Worktree"] }
         guard let branch = project?.branch else { return [name] }
@@ -1559,7 +1559,7 @@ final class AppStore {
         let hasFolder = !project.noProject || selectedThread != nil
         return PanelTarget(
             key: draftKey, serverID: project.serverID, projectID: project.id, threadID: selectedThread?.id,
-            name: hasFolder ? URL(fileURLWithPath: folder ?? project.path).lastPathComponent : project.name, hasFolder: hasFolder,
+            name: hasFolder ? ((folder ?? project.path) as NSString).lastPathComponent : project.name, hasFolder: hasFolder,
             repository: hasFolder && project.branch != nil, worktree: project.worktree != nil, awaitsWorktree: awaitsWorktree,
             pullRequest: awaitsWorktree ? nil : (selectedThread?.pullRequest ?? project.git?.pullRequest)?.number)
     }
@@ -2404,7 +2404,7 @@ final class AppStore {
         if let project = projects.first(where: { $0.serverID == serverID && $0.path == trimmed }) {
             return goTo(project)
         }
-        let name = URL(fileURLWithPath: trimmed).lastPathComponent
+        let name = (trimmed as NSString).lastPathComponent
         core.send("request", ["server_id": serverID, "request": ["type": "add_project", "path": path]]) { [weak self] result in
             guard let self else { return }
             switch result {
@@ -3563,7 +3563,7 @@ final class AppStore {
         core.send("media", ["server_id": serverID, "media_id": id]) { result in
             done(result.flatMap { value in
                 guard let path = value["path"] as? String else { return .failure(CoreBridge.CoreError(message: "Something went wrong.")) }
-                return .success(URL(fileURLWithPath: path))
+                return .success(URL(filePath: path))
             }.mapError { $0 })
         }
     }

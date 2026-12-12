@@ -21,7 +21,7 @@ struct ThreadCard: View {
                 .foregroundStyle(Color.themeForeground)
                 .lineLimit(1)
             VStack(alignment: .leading, spacing: 10) {
-                CardLine(text: project?.name ?? URL(fileURLWithPath: thread.cwd).lastPathComponent) {
+                CardLine(text: project?.name ?? (thread.cwd as NSString).lastPathComponent) {
                     ProjectIcon(project: project, size: Self.iconSize)
                 }
                 if let project, let branch = project.branch {

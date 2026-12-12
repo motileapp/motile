@@ -232,9 +232,9 @@ final class MarkupSession {
     nonisolated private static func result(_ answer: Data?, source: URL, name: String) -> MarkupResult? {
         guard let answer, let json = try? JSONSerialization.jsonObject(with: answer) as? JSON else { return nil }
         guard let path = json["file"] as? String, let marks = json["marks"] as? String else { return nil }
-        let file = URL(fileURLWithPath: path)
-        let original = file.deletingLastPathComponent().appendingPathComponent("original", isDirectory: true)
-            .appendingPathComponent(source.lastPathComponent)
+        let file = URL(filePath: path)
+        let original = file.deletingLastPathComponent().appending(path: "original", directoryHint: .isDirectory)
+            .appending(path: source.lastPathComponent)
         do {
             try FileManager.default.createDirectory(at: original.deletingLastPathComponent(), withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: source, to: original)
