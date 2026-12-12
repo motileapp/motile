@@ -2,6 +2,7 @@
 //! of it: its accounts, the sign-in under way, its request log and how to add one.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -58,8 +59,9 @@ pub struct Status {
     pub error: Option<String>,
 }
 
-/// Keeps a connection to the gateway and asks it for its state every few seconds, dialing again
-/// when the connection drops.
+/// Keeps a connection to the gateway, dialing again when the connection drops, and asks it for its
+/// state each time it connects: every few seconds too while a view shows it, and otherwise not until
+/// the next connection, as a gateway that runs another version is one that restarted.
 pub struct GatewayLink {
     pub key: String,
     /// What the link dials on; none while the core replaces it, when what is on the old one ends
@@ -72,6 +74,9 @@ pub struct GatewayLink {
     wake: Notify,
     restart: Notify,
     attached: Notify,
+    /// Whether to ask for the state every few seconds rather than once a connection.
+    polling: AtomicBool,
+    polling_on: Notify,
 }
 
 #[derive(Default)]
@@ -83,7 +88,7 @@ struct Inner {
 }
 
 impl GatewayLink {
-    pub fn connect(endpoint: Endpoint, gateway: ServerAddr, away: Away, emit: Emit) -> Arc<Self> {
+    pub fn connect(endpoint: Endpoint, gateway: ServerAddr, away: Away, polling: bool, emit: Emit) -> Arc<Self> {
         let link = Arc::new(Self {
             key: gateway.key.clone(),
             endpoint: Mutex::new(Some(endpoint)),
@@ -93,6 +98,8 @@ impl GatewayLink {
             wake: Notify::new(),
             restart: Notify::new(),
             attached: Notify::new(),
+            polling: AtomicBool::new(polling),
+            polling_on: Notify::new(),
         });
         let dialer = tokio::spawn(link.clone().dial_forever(gateway));
         link.lock().dialer = Some(dialer.abort_handle());
@@ -137,6 +144,14 @@ impl GatewayLink {
     pub fn retire(&self) {
         *self.endpoint.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
         self.restart.notify_one();
+    }
+
+    /// Asks for the state every few seconds from now on, at once when it wasn't, or only when it
+    /// connects.
+    pub fn set_polling(&self, on: bool) {
+        if !self.polling.swap(on, Ordering::Relaxed) && on {
+            self.polling_on.notify_one();
+        }
     }
 
     pub fn retry_now(&self) {
@@ -229,8 +244,9 @@ impl GatewayLink {
         connection.closed().await
     }
 
-    /// Asks for the state until the connection closes. It counts as connected once the gateway
-    /// answers, since a gateway that turns the device away completes the handshake first.
+    /// Asks for the state until the connection closes, once and then while polling. It counts as
+    /// connected once the gateway answers, since a gateway that turns the device away completes the
+    /// handshake first.
     async fn poll(self: Arc<Self>, connection: Connection) {
         loop {
             match ask(&connection, Manage::State).await {
@@ -242,7 +258,10 @@ impl GatewayLink {
                 Err(_) if connection.is_closed() => return,
                 Err(error) => self.update_status(|status| status.error = Some(motile_protocol::error_text(&error))),
             }
-            tokio::time::sleep(POLL_EVERY).await;
+            match self.polling.load(Ordering::Relaxed) {
+                true => tokio::time::sleep(POLL_EVERY).await,
+                false => self.polling_on.notified().await,
+            }
         }
     }
 
@@ -407,6 +426,12 @@ pub struct SignInView {
     pub waiting: bool,
     pub text: String,
     pub error: Option<String>,
+}
+
+/// Whether the version kept of the gateway is older than the newest release, which the sidebar
+/// offers as an update.
+pub fn behind(kept: Option<&str>, latest: Option<&str>) -> bool {
+    kept.zip(latest).is_some_and(|(kept, latest)| crate::releases::is_older(kept, latest))
 }
 
 /// What the Gateway page shows, from what is known of the gateway. `status` is None while no client
@@ -977,7 +1002,36 @@ mod tests {
     }
 
     /// A gateway on this machine that answers `State` with one account and `Log` with an entry.
+    /// What a fake gateway answers with, how often it was asked for its state, and its connections.
+    struct Fake {
+        version: Mutex<String>,
+        asked: std::sync::atomic::AtomicUsize,
+        connections: Mutex<Vec<iroh::endpoint::Connection>>,
+    }
+
+    impl Fake {
+        fn new(version: &str) -> Arc<Self> {
+            Arc::new(Self { version: Mutex::new(version.into()), asked: 0.into(), connections: Mutex::default() })
+        }
+
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::Relaxed)
+        }
+
+        /// Comes back on another version, as a gateway that was updated: its connections close.
+        fn restart_on(&self, version: &str) {
+            *self.version.lock().unwrap() = version.into();
+            for connection in self.connections.lock().unwrap().drain(..) {
+                connection.close(0u32.into(), b"restarting");
+            }
+        }
+    }
+
     async fn fake_gateway() -> (Endpoint, ServerAddr) {
+        fake_gateway_of(Fake::new("0.1.300")).await
+    }
+
+    async fn fake_gateway_of(fake: Arc<Fake>) -> (Endpoint, ServerAddr) {
         use iroh::endpoint::presets;
         use motile_protocol::frame::{read_frame, write_frame};
         let key = motile_protocol::identity::DeviceKey::generate();
@@ -993,12 +1047,17 @@ mod tests {
         tokio::spawn(async move {
             while let Some(incoming) = serving.accept().await {
                 let Ok(connection) = incoming.await else { continue };
+                fake.connections.lock().unwrap().push(connection.clone());
+                let fake = fake.clone();
                 tokio::spawn(async move {
                     while let Ok((mut send, mut recv)) = connection.accept_bi().await {
                         let Ok(Some(GatewayRequest::Manage { command })) = read_frame(&mut recv).await else { return };
                         let reply = match command {
                             Manage::State => {
-                                GatewayReply::State { state: state(vec![account("main", Agent::Claude, 0)]) }
+                                fake.asked.fetch_add(1, Ordering::Relaxed);
+                                let version = fake.version.lock().unwrap().clone();
+                                let state = GatewayState { version, ..state(vec![account("main", Agent::Claude, 0)]) };
+                                GatewayReply::State { state }
                             }
                             Manage::Log { .. } => GatewayReply::Log { entries: vec![entry()] },
                             _ => GatewayReply::Error { message: "Not here.".into() },
@@ -1012,6 +1071,52 @@ mod tests {
         (endpoint, address)
     }
 
+    #[test]
+    fn a_gateway_is_behind_only_while_its_kept_version_is_older_than_the_newest_release() {
+        let latest = Some("0.1.1298");
+        assert!(behind(Some("0.1.267"), latest));
+        assert!(!behind(Some("0.1.1298"), latest), "it has the release");
+        assert!(!behind(Some("0.1.1299"), latest), "it is past it");
+        assert!(!behind(None, latest), "nothing is kept of it, so no update shows");
+        assert!(!behind(Some("0.1.267"), None), "no release is known");
+    }
+
+    /// Waits for the link's next state, past its statuses.
+    async fn next_state(received: &mut tokio::sync::mpsc::UnboundedReceiver<GatewayEvent>) -> GatewayState {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(10), received.recv()).await.unwrap().unwrap() {
+                GatewayEvent::State(state) => return state,
+                GatewayEvent::Status(_) => {}
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_no_view_watches_asks_once_a_connection_and_sees_an_updated_gateway_as_it_comes_back() {
+        let fake = Fake::new("0.1.267");
+        let (_gateway, address) = fake_gateway_of(fake.clone()).await;
+        let client = crate::connection::bind(&motile_protocol::identity::DeviceKey::generate(), true).await.unwrap();
+        let (events, mut received) = tokio::sync::mpsc::unbounded_channel();
+        let emit: Emit = Arc::new(move |event| {
+            let _ = events.send(event);
+        });
+        let link = GatewayLink::connect(client, address, Away::new(), false, emit);
+        assert_eq!(next_state(&mut received).await.version, "0.1.267");
+        tokio::time::sleep(POLL_EVERY * 2).await;
+        assert_eq!(fake.asked(), 1, "it doesn't ask again on the same connection");
+
+        let asked = std::time::Instant::now();
+        fake.restart_on("0.1.1298");
+        assert_eq!(next_state(&mut received).await.version, "0.1.1298");
+        assert!(asked.elapsed() < POLL_EVERY, "it knows as the gateway is back: {:?}", asked.elapsed());
+        assert_eq!(fake.asked(), 2);
+
+        link.set_polling(true);
+        next_state(&mut received).await;
+        assert_eq!(fake.asked(), 3, "a view that opens asks at once");
+        link.shutdown();
+    }
+
     #[tokio::test]
     async fn the_link_follows_the_gateways_state_and_carries_commands() {
         let (_gateway, address) = fake_gateway().await;
@@ -1020,7 +1125,7 @@ mod tests {
         let emit: Emit = Arc::new(move |event| {
             let _ = events.send(event);
         });
-        let link = GatewayLink::connect(client, address, Away::new(), emit);
+        let link = GatewayLink::connect(client, address, Away::new(), true, emit);
         let mut seen = (None, None);
         while seen.0.is_none() || seen.1.is_none() {
             match tokio::time::timeout(Duration::from_secs(10), received.recv()).await.unwrap().unwrap() {

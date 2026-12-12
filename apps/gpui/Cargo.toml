@@ -1,6 +1,5 @@
 # A workspace of its own, so that the repository's checks and workflows leave it alone.
 [workspace]
-exclude = ["patched"]
 
 [package]
 name = "motile-gpui"
@@ -11,6 +10,16 @@ license = "MIT"
 [[bin]]
 name = "motile-gpui"
 path = "src/main.rs"
+
+# The core's tools for the frames and the pictures the tests write, built with what the tests built
+# rather than in the repo's workspace, which would build the core again.
+[[example]]
+name = "compare_frames"
+path = "../../crates/core/examples/compare_frames.rs"
+
+[[example]]
+name = "program_sheet"
+path = "../../crates/core/examples/program_sheet.rs"
 
 [dependencies]
 motile-core = { path = "../../crates/core" }
@@ -129,10 +138,10 @@ regex-automata.opt-level = 3
 # Partial redraws on Linux, presented with damage, and painting scaled, for a lifted copy. Applied
 # by scripts/patch-crates.sh.
 [patch.crates-io]
-gpui-pre = { path = "patched/gpui-pre" }
-gpui-pre-linux = { path = "patched/gpui-pre-linux" }
-gpui-pre-wgpu = { path = "patched/gpui-pre-wgpu" }
-wgpu = { path = "patched/wgpu" }
-wgpu-core = { path = "patched/wgpu-core" }
-wgpu-hal = { path = "patched/wgpu-hal" }
-wgpu-types = { path = "patched/wgpu-types" }
+gpui-pre = { path = "../../build/patched/gpui-pre" }
+gpui-pre-linux = { path = "../../build/patched/gpui-pre-linux" }
+gpui-pre-wgpu = { path = "../../build/patched/gpui-pre-wgpu" }
+wgpu = { path = "../../build/patched/wgpu" }
+wgpu-core = { path = "../../build/patched/wgpu-core" }
+wgpu-hal = { path = "../../build/patched/wgpu-hal" }
+wgpu-types = { path = "../../build/patched/wgpu-types" }

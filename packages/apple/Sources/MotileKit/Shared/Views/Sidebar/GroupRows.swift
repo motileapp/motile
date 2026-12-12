@@ -29,11 +29,13 @@ struct GroupRow: View, Equatable {
                     trailing
                 }
                 .frame(height: scaled(22))
+                .offset(y: BotRow.lineTuck)
                 Text(group.speakingName.map { "\($0) is answering" } ?? (group.preview.isEmpty ? "Group chat" : group.preview))
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .lineLimit(1)
                     .frame(height: scaled(18))
+                    .offset(y: -BotRow.lineTuck)
             }
         }
         .padding(.horizontal, ThreadRow.sidePadding)
@@ -58,13 +60,13 @@ struct GroupRow: View, Equatable {
         if let jump {
             KeyCaps([jump])
                 .foregroundStyle(Color.themeForeground)
-                .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+                .padding(.trailing, ThreadRow.lineInset - ThreadRow.sidePadding)
         } else if hovering && !group.outOfReach {
             ActionButton("Rest", icon: .check, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
                 store.sleep(group, fromSidebar: true)
             }
             .fixedSize()
-            .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+            .firstLineButton(lowered: BotRow.lineTuck)
         } else {
             BotStatus(group: group)
         }

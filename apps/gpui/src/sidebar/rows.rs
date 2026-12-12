@@ -8,8 +8,8 @@ use motile_core::api::Section;
 use motile_protocol::wire::PullRequest;
 
 use super::{
-    BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_GAP, ROW_PADDING, SIDEBAR_EDGE, Sidebar, TITLE_HEIGHT, TOP_PADDING,
-    button_inset, row_layer, row_margin, snooze_menu, stop_press,
+    BOTTOM_PADDING, FIRST_LINE_HEIGHT, LINE_INSET, ROW_GAP, ROW_PADDING, SIDEBAR_EDGE, Sidebar, TITLE_HEIGHT,
+    TOP_PADDING, first_line_button, row_layer, row_margin, snooze_menu, stop_press,
 };
 use crate::models::{
     Project, ThreadInfo, WaitsOn, ago, elapsed, interruption_detail, interruption_label, last_component, left, now,
@@ -122,12 +122,12 @@ impl Sidebar {
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread)).filter(|_| !read_only);
         let status = if let Some(jump) = jump {
             div()
-                .mr(px(button_inset() - ROW_PADDING))
+                .mr(px(LINE_INSET - ROW_PADDING))
                 .text_color(c.foreground)
                 .child(KeyCaps::new([jump]))
                 .into_any_element()
         } else if hovering && (!thread.unfinished() || store.snoozes(thread)) && !read_only && !thread.deleting {
-            div().mr(px(button_inset() - ROW_PADDING)).child(self.row_buttons(thread, selected, cx)).into_any_element()
+            first_line_button(self.row_buttons(thread, selected, cx), 0.).into_any_element()
         } else {
             thread_status(thread, read_only, cx)
         };
@@ -335,7 +335,7 @@ impl Sidebar {
                         cx.notify();
                     })
                 });
-            div().mr(px(button_inset() - ROW_PADDING)).child(button).into_any_element()
+            first_line_button(button, 0.).into_any_element()
         } else {
             div()
                 .flex()

@@ -13,6 +13,8 @@ struct BotRow: View, Equatable {
 
     /// How tall the row is, without the gap around it: as tall as what the search finds.
     static let height = SearchResultRow.height
+    /// How far each of its lines moves toward the other, from where a thread's row has them.
+    static let lineTuck: CGFloat = 1
 
     static func == (one: BotRow, other: BotRow) -> Bool {
         one.bot == other.bot && one.selected == other.selected && one.jump == other.jump
@@ -32,11 +34,13 @@ struct BotRow: View, Equatable {
                     trailing
                 }
                 .frame(height: scaled(22))
+                .offset(y: Self.lineTuck)
                 Text(bot.preview.isEmpty ? "Bot" : bot.preview)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .lineLimit(1)
                     .frame(height: scaled(18))
+                    .offset(y: -Self.lineTuck)
             }
         }
         .padding(.horizontal, ThreadRow.sidePadding)
@@ -61,13 +65,13 @@ struct BotRow: View, Equatable {
         if let jump {
             KeyCaps([jump])
                 .foregroundStyle(Color.themeForeground)
-                .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+                .padding(.trailing, ThreadRow.lineInset - ThreadRow.sidePadding)
         } else if hovering && !bot.deleting && !bot.outOfReach {
             ActionButton("Rest", icon: .check, variant: .ghost, size: .small, symbolSize: ControlSize.small.smallSymbol) {
                 store.sleep(bot, fromSidebar: true)
             }
             .fixedSize()
-            .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+            .firstLineButton(lowered: Self.lineTuck)
         } else {
             BotStatus(bot: bot)
         }

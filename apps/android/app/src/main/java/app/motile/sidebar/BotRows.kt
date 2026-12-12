@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -78,6 +79,9 @@ fun GroupRow(
     contentModifier: Modifier = Modifier, open: (Selection) -> Unit,
 ) = ChatRow(group.card, selected, modifier, jump, lift, onLongClick, contentModifier, open) { GroupFaces(group.faces, IconSize.Xxl) }
 
+/** How far each of an awake chat's lines moves toward the other, from where a thread's row has them. */
+private val CHAT_LINE_TUCK = 1.dp
+
 @Composable
 private fun ChatRow(
     card: ChatCard, selected: Boolean, modifier: Modifier, jump: String?, lift: Lift?, onLongClick: (() -> Unit)?, contentModifier: Modifier,
@@ -98,13 +102,13 @@ private fun ChatRow(
         ) {
             face()
             Column(Modifier.weight(1f)) {
-                Row(Modifier.height(scaled(22f).dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(scaled(22f).dp).offset(y = CHAT_LINE_TUCK), verticalAlignment = Alignment.CenterVertically) {
                     Text(card.title, Modifier.weight(1f).padding(end = 6.dp), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1, color = rowText())
                     CompositionLocalProvider(LocalForeground provides palette.mutedForeground) {
                         if (jump != null) KeyCaps(listOf(jump)) else ChatStatus(card)
                     }
                 }
-                Row(Modifier.height(scaled(18f).dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.height(scaled(18f).dp).offset(y = -CHAT_LINE_TUCK), verticalAlignment = Alignment.CenterVertically) {
                     Text(card.line, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
                 }
             }

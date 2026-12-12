@@ -18,6 +18,19 @@ FROM chef AS gateway
 COPY --from=planner /app/recipe.json recipe.json
 RUN cargo chef cook --release -p motile-gateway --recipe-path recipe.json
 COPY . .
+# The version scripts/release-version.sh gives a release: the first two numbers in Cargo.toml and
+# the commit count as the third. CI runs that script before building and passes no UNBIND_GIT_SHA.
+# Unbind builds from a clone of the one commit, which it names in UNBIND_GIT_SHA, so the count
+# comes from GitHub: the last page of the commits up to it, one per page.
+ARG UNBIND_GIT_SHA
+RUN if [ -n "$UNBIND_GIT_SHA" ]; then \
+        count="$(curl -fsSI "https://api.github.com/repos/motileapp/motile/commits?sha=$UNBIND_GIT_SHA&per_page=1" \
+            | sed -n 's/.*[?&]page=\([0-9]*\)>; rel="last".*/\1/p')" \
+        && [ -n "$count" ] \
+        && base="$(sed -n 's/^version = "\([0-9]*\.[0-9]*\)\..*"/\1/p' Cargo.toml | head -1)" \
+        && sed -i "s/^version = \".*\"/version = \"$base.$count\"/" Cargo.toml \
+        && echo "version $base.$count"; \
+    fi
 RUN cargo build --release -p motile-gateway \
     && mkdir /out && mv target/release/motile-gateway /out/ \
     && rm -rf target

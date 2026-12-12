@@ -4,8 +4,34 @@
 #
 #   scripts/check.sh          # what changed
 #   scripts/check.sh --all    # everything
+#   scripts/check.sh --parts  # the parts the files on stdin touch, one a line, for CI;
+#                             # every part for "everything"
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# The files of each part, which its checks depend on.
+shared='^(crates/|packages/theme/|fixtures/|Cargo\.(toml|lock)$)'
+paths() {
+    case "$1" in
+        rust) echo "$shared|^apps/(server|auth|gateway)/|^scripts/fake-" ;;
+        gpui) echo "$shared|^apps/gpui/" ;;
+        android) echo "$shared|^apps/android/" ;;
+        apple) echo "$shared|^packages/apple/|^apps/(macos|ios)/" ;;
+        web) echo '^(apps/(web|marketing)/|packages/theme/|package\.json$|pnpm-)' ;;
+    esac
+}
+
+touches() {
+    [ "$changed" = everything ] || grep -qE "$(paths "$1")" <<<"$changed"
+}
+
+if [ "${1:-}" = --parts ]; then
+    changed="$(cat)"
+    for part in rust gpui android apple web; do
+        if touches "$part"; then echo "$part"; fi
+    done
+    exit 0
+fi
 
 git fetch -q origin main || echo "Couldn't fetch origin/main; comparing with the last one fetched."
 changed="$(
@@ -13,10 +39,6 @@ changed="$(
     git ls-files --others --exclude-standard
 )"
 [ "${1:-}" = --all ] && changed="everything"
-
-touches() {
-    [ "$changed" = everything ] || grep -qE "$1" <<<"$changed"
-}
 
 step() {
     printf '\n\033[1m== %s\033[0m\n' "$*"
@@ -46,9 +68,8 @@ database() {
 }
 
 ran=()
-shared='^(crates/|packages/theme/|fixtures/)'
 
-if touches "$shared|^apps/(server|auth|gateway)/|^scripts/fake-|^Cargo\.(toml|lock)$"; then
+if touches rust; then
     ran+=(rust)
     database
     step cargo fmt --all --check
@@ -58,11 +79,9 @@ if touches "$shared|^apps/(server|auth|gateway)/|^scripts/fake-|^Cargo\.(toml|lo
     else
         step cargo test --workspace
     fi
-    step cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/mac crates/core/fixtures/frames/mac
-    step cargo run -q -p motile-core --example compare_frames -- crates/core/fixtures/frames/ios crates/core/fixtures/frames/ios --mobile
 fi
 
-if touches "$shared|^apps/gpui/"; then
+if touches gpui; then
     ran+=(gpui)
     (
         cd apps/gpui
@@ -73,14 +92,14 @@ if touches "$shared|^apps/gpui/"; then
     )
 fi
 
-if touches "$shared|^apps/android/"; then
+if touches android; then
     ran+=(android)
     [ -d /opt/homebrew/opt/openjdk@21 ] && export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
     [ -d "$HOME/Library/Android/sdk" ] && export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
     (cd apps/android && step ./gradlew lintDebug testDebugUnitTest assembleDebug)
 fi
 
-if touches "$shared|^packages/apple/|^apps/(macos|ios)/"; then
+if touches apple; then
     ran+=(apple)
     step packages/apple/scripts/check-ui.sh
     if [ "$(uname)" = Darwin ]; then
@@ -92,7 +111,7 @@ if touches "$shared|^packages/apple/|^apps/(macos|ios)/"; then
     fi
 fi
 
-if touches '^(apps/(web|marketing)/|packages/theme/|package\.json$|pnpm-)'; then
+if touches web; then
     ran+=(web)
     step pnpm install --frozen-lockfile
     step pnpm -r lint

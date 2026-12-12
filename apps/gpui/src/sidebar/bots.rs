@@ -8,7 +8,8 @@ use motile_core::bots::FaceDrawing;
 
 use super::rows::thread_status;
 use super::{
-    BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_PADDING, Sidebar, TOP_PADDING, button_inset, row_layer, stop_press,
+    BOTTOM_PADDING, FIRST_LINE_HEIGHT, LINE_INSET, ROW_PADDING, Sidebar, TOP_PADDING, first_line_button, row_layer,
+    stop_press,
 };
 use crate::models::{ThreadInfo, ago};
 use crate::store::Store;
@@ -22,6 +23,8 @@ use crate::ui::{ActionButton, KeyCaps, dropdown_list, icons, tooltip};
 const FACE_GAP: f32 = 10.;
 /// The second line of an awake chat's row.
 const PREVIEW_HEIGHT: f32 = 18.;
+/// How far each of an awake chat's lines moves toward the other, from where a thread's row has them.
+const LINE_TUCK: f32 = 1.;
 
 /// Whose face a chat's row shows.
 enum Faces {
@@ -276,7 +279,7 @@ impl Sidebar {
         let look = ChatLook::of(self.store.read(cx), chat)?;
         let trailing = if let Some(jump) = jump {
             div()
-                .mr(px(button_inset() - ROW_PADDING))
+                .mr(px(LINE_INSET - ROW_PADDING))
                 .text_color(c.foreground)
                 .child(KeyCaps::new([jump]))
                 .into_any_element()
@@ -298,7 +301,7 @@ impl Sidebar {
                         cx.notify();
                     })
                 });
-            div().mr(px(button_inset() - ROW_PADDING)).child(stop_press(button)).into_any_element()
+            first_line_button(stop_press(button), LINE_TUCK).into_any_element()
         } else {
             chat_status(&look, chat, cx)
         };
@@ -321,6 +324,8 @@ impl Sidebar {
                     .flex_col()
                     .child(
                         div()
+                            .relative()
+                            .top(px(LINE_TUCK))
                             .h(px(FIRST_LINE_HEIGHT))
                             .flex()
                             .items_center()
@@ -339,6 +344,8 @@ impl Sidebar {
                     )
                     .child(
                         div()
+                            .relative()
+                            .top(px(-LINE_TUCK))
                             .h(px(PREVIEW_HEIGHT))
                             .line_height(px(PREVIEW_HEIGHT))
                             .min_w_0()
