@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The images and videos of the thread, the newest first, in squares that fill the panel's width.
-/// They are watched for while the panel is in view.
+/// The core counts them as the panel comes into view, and sends those around the squares shown.
 struct MediaSurface: View {
     @Environment(AppStore.self) private var store
     @Environment(\.panelInView) private var inView
@@ -10,8 +10,8 @@ struct MediaSurface: View {
     var body: some View {
         Group {
             if let threadID {
-                if let gallery = store.gallery, gallery.threadID == threadID {
-                    MediaGrid(media: gallery.media)
+                if let media = store.threadMedia[threadID] {
+                    MediaGrid(threadID: threadID, media: media)
                 } else {
                     PanelLoading()
                 }
@@ -19,14 +19,12 @@ struct MediaSurface: View {
                 PanelMessage(text: "The images and videos of the thread show up here.")
             }
         }
-        .onChange(of: watched, initial: true) { old, new in
-            if let old, old != new { store.watchGallery(old, false) }
-            new.map { store.watchGallery($0, true) }
+        .onChange(of: counted, initial: true) {
+            counted.map { store.countMedia($0) }
         }
-        .onDisappear { watched.map { store.watchGallery($0, false) } }
     }
 
-    private var watched: String? { inView ? threadID : nil }
+    private var counted: String? { inView ? threadID : nil }
 }
 
 private struct MediaGrid: View {
@@ -35,10 +33,11 @@ private struct MediaGrid: View {
     private static let fewestColumns = 3
 
     @Environment(AppStore.self) private var store
-    let media: [GalleryMedia]
+    let threadID: String
+    let media: ThreadMedia
 
     var body: some View {
-        if media.isEmpty {
+        if media.total == 0 {
             PanelMessage(text: "The images and videos of the thread show up here.")
         } else {
             VStack(spacing: 0) {
@@ -54,10 +53,19 @@ private struct MediaGrid: View {
                     let side = width / CGFloat(columns)
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(side), spacing: 0), count: columns), spacing: 0) {
-                            ForEach(Array(media.enumerated()), id: \.element.id) { index, shown in
-                                MediaSquare(media: shown, side: side) {
-                                    store.view(media.map(\.viewed), at: index)
+                            ForEach((0..<media.total).reversed(), id: \.self) { place in
+                                Group {
+                                    if let shown = media.known[place] {
+                                        MediaSquare(media: shown, side: side) { store.view(threadMedia: threadID, at: place) }
+                                            .id(shown.id)
+                                    } else {
+                                        Color.themeBackgroundSecondary
+                                            .frame(width: side - MediaSquare.gap, height: side - MediaSquare.gap)
+                                            .frame(width: side, height: side)
+                                            .accessibilityHidden(true)
+                                    }
                                 }
+                                .onAppear { store.wantMedia(threadID, at: place) }
                             }
                         }
                         // The squares' own halves of the gap and this make it as wide at the edges as between them.
@@ -70,8 +78,8 @@ private struct MediaGrid: View {
     }
 
     private var summary: String {
-        let videos = media.filter(\.video).count
-        let images = media.count - videos
+        let videos = media.videos
+        let images = media.total - videos
         let parts = [(images, "image"), (videos, "video")].filter { $0.0 > 0 }
         return parts.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " · ")
     }

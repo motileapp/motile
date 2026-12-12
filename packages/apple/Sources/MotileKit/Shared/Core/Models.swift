@@ -1864,13 +1864,63 @@ struct ShownIn: Equatable {
     let row: String
 }
 
-/// What the viewer has open: the images and videos of one message or of the composer, and
-/// which of them is shown.
-struct Viewing: Equatable {
-    let items: [ViewedMedia]
-    var index: Int
+extension ViewedMedia {
+    /// Whether it is the same image or video shown in the same row, whatever else is known of it.
+    func isSame(as other: ViewedMedia) -> Bool {
+        source == other.source && shownIn == other.shownIn
+    }
 
-    var item: ViewedMedia { items[index] }
+    /// What a view of it is kept by, so that it is made again only for another one.
+    var identity: String {
+        switch source {
+        case .file(let url): "file:\(url.path)"
+        case .media(let id): "\(shownIn?.row ?? "")/\(id)"
+        }
+    }
+}
+
+/// What the viewer has open: the images and videos of the composer or of one message, or every
+/// one of a thread's, of which only those around where it is are known, and which is shown.
+struct Viewing: Equatable {
+    /// Those known, by their place.
+    private(set) var known: [Int: ViewedMedia]
+    private(set) var count: Int
+    var index: Int
+    /// The thread whose every image and video it goes through.
+    let threadID: String?
+
+    init(items: [ViewedMedia], index: Int) {
+        known = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.offset, $0.element) })
+        count = items.count
+        self.index = index
+        threadID = nil
+    }
+
+    init(threadID: String, count: Int, index: Int, known: [Int: ViewedMedia]) {
+        self.known = known
+        self.count = count
+        self.index = index
+        self.threadID = threadID
+    }
+
+    /// What is shown, unless it isn't known yet.
+    var item: ViewedMedia? { known[index] }
+
+    /// Takes those the core sent of the thread. A reset forgets all but what is shown, which
+    /// follows its image or video to its new place when they say where it is. The one already
+    /// known at a place is kept when it is the same, so that its view isn't made again.
+    mutating func take(_ media: [Int: ViewedMedia], count: Int, reset: Bool) {
+        self.count = count
+        if reset {
+            let shown = item
+            if let shown, let moved = media.first(where: { $0.value.isSame(as: shown) })?.key { index = moved }
+            known = index < count ? shown.map { [index: $0] } ?? [:] : [:]
+            index = min(index, max(count - 1, 0))
+        }
+        for (place, one) in media where place < count && known[place]?.isSame(as: one) != true {
+            known[place] = one
+        }
+    }
 }
 
 /// A tool call the turn waits with until the user has answered it.

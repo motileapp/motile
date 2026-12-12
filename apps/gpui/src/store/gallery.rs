@@ -1,24 +1,60 @@
-//! The images and videos of the open thread, which its Media tab shows, and what can be done with
-//! one from there or the viewer. `Gallery.swift`.
+//! A thread's images and videos, which its Media tab and the viewer step through, and what can be
+//! done with one from there. `Gallery.swift`.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::gallery::Shown;
+use motile_protocol::wire::MediaAt;
 use serde_json::Value;
 
 use super::{ComposerScope, Store};
 use crate::media::MediaFiles;
-use crate::models::{MediaSource, ShownIn, ViewedMedia};
+use crate::models::{Among, MediaSource, ShownIn, ViewedMedia, Viewing};
 
-/// The images and videos of one thread, the newest first.
-pub struct Gallery {
-    pub thread_id: String,
-    pub media: Rc<Vec<Shown>>,
+/// What the core has sent of a thread's images and videos: how many there are, and those it
+/// fetched, by their place, the oldest first.
+#[derive(Default, Debug)]
+pub struct ThreadMedia {
+    pub total: usize,
+    pub videos: usize,
+    pub known: HashMap<usize, Shown>,
+}
+
+impl ThreadMedia {
+    fn take(&mut self, total: usize, videos: usize, reset: bool, start: usize, media: Vec<Shown>) {
+        if reset {
+            self.known.clear();
+        }
+        (self.total, self.videos) = (total, videos);
+        self.known.extend(media.into_iter().enumerate().map(|(offset, shown)| (start + offset, shown)));
+        self.known.retain(|place, _| *place < total);
+    }
+
+    /// What the viewer shows at the place: the one pressed as it opened, wherever it now is, or
+    /// the one the core sent. Nothing while it is on its way.
+    fn viewed_at(&self, place: usize, opened: Option<&(usize, ViewedMedia)>) -> Option<ViewedMedia> {
+        let known = self.known.get(&place);
+        match (opened, known) {
+            (Some((at, opened)), None) if *at == place => Some(opened.clone()),
+            (Some((_, opened)), Some(shown)) if is(opened, shown) => Some(opened.clone()),
+            (_, known) => known.map(viewed),
+        }
+    }
+}
+
+fn is(viewed: &ViewedMedia, shown: &Shown) -> bool {
+    viewed.source == MediaSource::Media(shown.media.clone())
+        && viewed.shown_in.as_ref().is_some_and(|shown_in| shown_in.item == shown.item)
+}
+
+/// The place a cell of the Media tab shows, the newest in the first.
+pub fn place_of_cell(total: usize, cell: usize) -> usize {
+    total - 1 - cell
 }
 
 /// The row Show in Chat is looking for.
@@ -29,7 +65,8 @@ pub struct Finding {
     pub shown_at: Option<Instant>,
 }
 
-/// How long the viewer waits for the thread's images and videos before it opens without them.
+/// How long the viewer waits for the place of what it opens among the thread's before it opens
+/// without them.
 const THREAD_MEDIA_WAIT: Duration = Duration::from_millis(300);
 
 impl Finding {
@@ -60,20 +97,9 @@ pub fn shown_in(shown: &Shown) -> ShownIn {
     ShownIn { item: shown.item.clone(), row: shown.row.clone() }
 }
 
-/// The thread's images and videos with `opened` in its own place among them, and that place.
-/// Nothing when it isn't one of them, as an image a tool call showed isn't.
-fn among_thread(answer: &Value, opened: &ViewedMedia) -> Option<(Vec<ViewedMedia>, usize)> {
-    let shown: Vec<Shown> = serde_json::from_value(answer["media"].clone()).ok()?;
-    let mut thread: Vec<ViewedMedia> = shown.iter().map(viewed).collect();
-    let found = thread.iter().position(|item| item.shown_in == opened.shown_in && item.source == opened.source)?;
-    thread[found] = opened.clone();
-    Some((thread, found))
-}
-
 /// "20 images · 1 video", leaving out what there is none of.
-pub fn summary(media: &[Shown]) -> String {
-    let videos = media.iter().filter(|shown| shown.video).count();
-    [(media.len() - videos, "image"), (videos, "video")]
+pub fn summary(total: usize, videos: usize) -> String {
+    [(total.saturating_sub(videos), "image"), (videos, "video")]
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, word)| format!("{count} {word}{}", if count == 1 { "" } else { "s" }))
@@ -88,42 +114,112 @@ impl Store {
         let Some(opened) = media.get(index).filter(|opened| opened.shown_in.is_some()).cloned() else {
             return self.view(media, index);
         };
+        let (MediaSource::Media(id), Some(shown_in)) = (&opened.source, &opened.shown_in) else {
+            return self.view(media, index);
+        };
         let opening = uuid::Uuid::new_v4();
         self.viewer_opening = Some(opening);
-        let fallback = media.clone();
-        let command = Command::ThreadMedia { thread_id: thread_id.to_string() };
-        self.ask_read(
-            command,
-            move |answer| among_thread(&answer, &opened),
-            move |store, found, cx| {
-                let (items, at) = found.ok().flatten().unwrap_or((fallback, index));
-                store.open_viewer(opening, items, at);
-                cx.notify();
-            },
-        );
-        self.after(THREAD_MEDIA_WAIT, cx, move |store| store.open_viewer(opening, media, index));
+        let at = MediaAt::Shown { item: shown_in.item.clone(), media: id.clone() };
+        let (fallback, thread_id) = (media.clone(), thread_id.to_string());
+        self.ask(Command::MediaAround { thread_id: thread_id.clone(), at }, move |store, answer, cx| {
+            let found = answer.ok().and_then(|answer| store.counted(&thread_id, &answer));
+            let viewing = match found {
+                Some(place) => {
+                    Viewing { among: Among::Thread { thread_id, opened: Some((place, opened)) }, index: place }
+                }
+                None => Viewing { among: Among::Listed(fallback), index },
+            };
+            store.open_viewer(opening, viewing);
+            cx.notify();
+        });
+        let viewing = Viewing { among: Among::Listed(media), index };
+        self.after(THREAD_MEDIA_WAIT, cx, move |store| store.open_viewer(opening, viewing));
     }
 
-    fn open_viewer(&mut self, opening: uuid::Uuid, media: Vec<ViewedMedia>, index: usize) {
+    /// Opens the image or video at the place among all of the thread's.
+    pub fn view_thread_media(&mut self, thread_id: &str, place: usize) {
+        self.show_viewer(Viewing {
+            among: Among::Thread { thread_id: thread_id.to_string(), opened: None },
+            index: place,
+        });
+        self.want_media(thread_id, place);
+    }
+
+    fn open_viewer(&mut self, opening: uuid::Uuid, viewing: Viewing) {
         if self.viewer_opening != Some(opening) {
             return;
         }
-        self.view(media, index);
+        self.show_viewer(viewing);
     }
 
-    pub(super) fn apply_gallery(&mut self, thread_id: String, media: Vec<Shown>, cx: &App) {
-        if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
+    /// Keeps how many images and videos the thread has, from the core's answer, and gives the
+    /// place the answer is about.
+    fn counted(&mut self, thread_id: &str, answer: &Value) -> Option<usize> {
+        let (Some(total), Some(videos)) = (answer["total"].as_u64(), answer["videos"].as_u64()) else { return None };
+        let media = self.thread_media.entry(thread_id.to_string()).or_default();
+        (media.total, media.videos) = (total as usize, videos as usize);
+        answer["index"].as_u64().map(|index| index as usize)
+    }
+
+    /// Has the core count the thread's images and videos, for its Media tab.
+    pub fn count_media(&mut self, thread_id: &str) {
+        let at = MediaAt::Index { index: u32::MAX };
+        let thread = thread_id.to_string();
+        self.ask(Command::MediaAround { thread_id: thread_id.to_string(), at }, move |store, answer, _| match answer {
+            Ok(answer) => {
+                store.counted(&thread, &answer);
+            }
+            Err(_) => {
+                store.thread_media.entry(thread).or_default();
+            }
+        });
+    }
+
+    /// The viewer or the Media tab shows the place: the core fetches those around it unless it has.
+    pub fn want_media(&mut self, thread_id: &str, place: usize) {
+        self.send(Command::WantMedia { thread_id: thread_id.to_string(), index: place });
+    }
+
+    pub(super) fn apply_thread_media(
+        &mut self,
+        thread_id: String,
+        total: usize,
+        videos: usize,
+        reset: bool,
+        start: usize,
+        media: Vec<Shown>,
+    ) {
+        self.thread_media.entry(thread_id.clone()).or_default().take(total, videos, reset, start, media);
+        let Some(viewing) = self.viewing.as_mut() else { return };
+        let Among::Thread { thread_id: viewed, .. } = &viewing.among else { return };
+        if *viewed != thread_id || viewing.index < total {
             return;
         }
-        self.gallery = Some(Gallery { thread_id, media: Rc::new(media) });
+        match total.checked_sub(1) {
+            Some(last) => viewing.index = last,
+            None => self.close_viewer(),
+        }
     }
 
-    /// Has the core send the thread's images and videos, and again whenever one is added.
-    pub fn watch_gallery(&mut self, thread_id: &str, watch: bool) {
-        if !watch && self.gallery.as_ref().is_some_and(|gallery| gallery.thread_id == thread_id) {
-            self.gallery = None;
+    /// What the viewer shows, nothing while it is on its way.
+    pub fn viewed(&self) -> Option<ViewedMedia> {
+        let viewing = self.viewing.as_ref()?;
+        match &viewing.among {
+            Among::Listed(items) => items.get(viewing.index).cloned(),
+            Among::Thread { thread_id, opened } => {
+                let media = self.thread_media.get(thread_id)?;
+                media.viewed_at(viewing.index, opened.as_ref())
+            }
         }
-        self.send(Command::WatchGallery { thread_id: thread_id.to_string(), watch });
+    }
+
+    /// How many images and videos the viewer steps through.
+    pub fn viewing_count(&self) -> usize {
+        let Some(viewing) = self.viewing.as_ref() else { return 0 };
+        match &viewing.among {
+            Among::Listed(items) => items.len(),
+            Among::Thread { thread_id, .. } => self.thread_media.get(thread_id).map_or(0, |media| media.total),
+        }
     }
 
     /// Scrolls the open thread to where it shows the image or the video, out from behind the
@@ -222,16 +318,14 @@ fn attachable_copy(file: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
-    use super::{Shown, among_thread, attachable_copy, summary};
+    use super::{Shown, ThreadMedia, attachable_copy, place_of_cell, summary};
     use crate::models::{MediaSource, ShownIn, ViewedMedia};
 
     fn shown(media: &str, video: bool) -> Shown {
         Shown {
             media: media.into(),
-            row: "r/1".into(),
-            item: "r".into(),
+            row: format!("{media}/0"),
+            item: media.into(),
             name: media.into(),
             video,
             poster: video.then(|| "poster.png".into()),
@@ -244,15 +338,34 @@ mod tests {
 
     #[test]
     fn the_summary_counts_images_and_videos_leaving_out_what_there_is_none_of() {
-        assert_eq!(
-            summary(&[shown("a.png", false), shown("b.png", false), shown("c.mp4", true)]),
-            "2 images · 1 video"
-        );
-        assert_eq!(summary(&[shown("a.png", false)]), "1 image");
-        assert_eq!(summary(&[shown("c.mp4", true), shown("d.mp4", true)]), "2 videos");
+        assert_eq!(summary(3, 1), "2 images · 1 video");
+        assert_eq!(summary(1, 0), "1 image");
+        assert_eq!(summary(2, 2), "2 videos");
     }
 
-    fn opened(media: &str, row: &str) -> ViewedMedia {
+    #[test]
+    fn the_newest_is_in_the_first_cell() {
+        assert_eq!(place_of_cell(2000, 0), 1999);
+        assert_eq!(place_of_cell(2000, 1999), 0);
+    }
+
+    #[test]
+    fn what_the_core_sends_is_kept_at_its_places_until_a_reset_drops_it() {
+        let mut media = ThreadMedia::default();
+        media.take(100, 1, true, 40, vec![shown("a.png", false), shown("b.mp4", true)]);
+        media.take(100, 1, false, 90, vec![shown("c.png", false)]);
+
+        assert_eq!(media.known.len(), 3);
+        assert_eq!(media.known[&41].media, "b.mp4");
+        assert_eq!(media.known[&90].media, "c.png");
+
+        media.take(50, 0, true, 0, vec![shown("d.png", false)]);
+
+        assert_eq!((media.total, media.videos, media.known.len()), (50, 0, 1));
+        assert_eq!(media.known[&0].media, "d.png");
+    }
+
+    fn opened(media: &str) -> ViewedMedia {
         ViewedMedia {
             name: "drawn.svg".into(),
             video: false,
@@ -260,37 +373,25 @@ mod tests {
             attachment: None,
             opens_at: Some((24., 24.)),
             pixels: None,
-            shown_in: Some(ShownIn { item: "i2".into(), row: row.into() }),
+            shown_in: Some(ShownIn { item: media.into(), row: format!("{media}/0") }),
         }
     }
 
     #[test]
-    fn an_image_opens_in_its_place_among_the_threads_keeping_what_it_opened_with() {
-        let answer = json!({ "media": [
-            { "media": "a.png", "row": "i1/0", "item": "i1", "name": "a.png", "width": 4, "height": 3, "size": 1, "at": 1. },
-            { "media": "b.svg", "row": "i2/0", "item": "i2", "name": "b.svg", "size": 1, "at": 2. },
-            { "media": "c.mp4", "row": "i3/0", "item": "i3", "name": "c.mp4", "video": true, "poster": "p.png", "size": 1, "at": 3. },
-        ]});
+    fn the_pressed_one_keeps_what_it_opened_with_and_the_others_are_the_cores_or_on_their_way() {
+        let mut media = ThreadMedia::default();
+        let pressed = (5, opened("b.svg"));
+        media.take(10, 1, true, 4, vec![shown("a.png", false)]);
 
-        let (items, at) = among_thread(&answer, &opened("b.svg", "i2/0")).unwrap();
+        assert_eq!(media.viewed_at(5, Some(&pressed)), Some(opened("b.svg")));
+        assert_eq!(media.viewed_at(6, Some(&pressed)), None);
+        let before = media.viewed_at(4, Some(&pressed)).unwrap();
+        assert_eq!((before.source, before.pixels), (MediaSource::Media("a.png".into()), Some((4, 3))));
 
-        assert_eq!(at, 1);
-        assert_eq!(items[1], opened("b.svg", "i2/0"));
-        assert_eq!(items[0].source, MediaSource::Media("a.png".into()));
-        assert_eq!(items[0].pixels, Some((4, 3)));
-        assert!(items[2].video);
-        assert_eq!(items[2].shown_in, Some(ShownIn { item: "i3".into(), row: "i3/0".into() }));
-    }
+        media.take(10, 1, false, 5, vec![shown("b.svg", false), shown("c.mp4", true)]);
 
-    #[test]
-    fn an_image_the_thread_does_not_list_opens_alone() {
-        let answer = json!({ "media": [
-            { "media": "b.svg", "row": "i2/0", "item": "i2", "name": "b.svg", "size": 1, "at": 2. },
-        ]});
-
-        assert_eq!(among_thread(&answer, &opened("b.svg", "i2/1")), None);
-        assert_eq!(among_thread(&answer, &opened("other.png", "i2/0")), None);
-        assert_eq!(among_thread(&json!({}), &opened("b.svg", "i2/0")), None);
+        assert_eq!(media.viewed_at(5, Some(&pressed)), Some(opened("b.svg")));
+        assert!(media.viewed_at(6, Some(&pressed)).unwrap().video);
     }
 
     #[test]

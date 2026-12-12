@@ -1,5 +1,5 @@
 //! The Media tab: the images and videos of the thread, the newest first, in squares that fill the
-//! panel's width. `MediaView.swift`.
+//! panel's width, each fetched as it comes into sight. `MediaView.swift`.
 
 use std::cell::Cell;
 use std::ops::Range;
@@ -12,7 +12,7 @@ use motile_core::gallery::Shown;
 use super::view::RightPanelView;
 use crate::media::pictures::{Picture, Pictures};
 use crate::store::Store;
-use crate::store::gallery::{self, Gallery};
+use crate::store::gallery::{self, place_of_cell};
 use crate::theme::{IconSize, Opacity, TextSize, colors};
 use crate::ui::menu::Menu;
 use crate::ui::{ActionButton, icons};
@@ -52,36 +52,54 @@ pub struct MediaView {
     scroll: UniformListScrollHandle,
     /// The grid's width as it was last laid out.
     width: Rc<Cell<f32>>,
+    /// The place last asked for, which the core is fetching around.
+    wanted: Option<usize>,
 }
 
 impl MediaView {
     pub fn new(store: Entity<Store>, thread_id: String, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |_, _, cx| cx.notify()).detach();
-        Self { store, thread_id, scroll: UniformListScrollHandle::new(), width: Rc::default() }
+        Self { store, thread_id, scroll: UniformListScrollHandle::new(), width: Rc::default(), wanted: None }
     }
 
-    fn rows(&self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(media) = self.media(cx) else { return Vec::new() };
+    fn rows(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let (columns, side) = grid(self.width.get());
-        range
+        let Some(media) = self.store.read(cx).thread_media.get(&self.thread_id) else { return Vec::new() };
+        let total = media.total;
+        let cells: Vec<Vec<(usize, Option<Shown>)>> = range
             .map(|row| {
-                let squares = (row * columns..((row + 1) * columns).min(media.len()))
-                    .map(|index| square(&self.store, &media, index, side, window, cx));
+                (row * columns..((row + 1) * columns).min(total))
+                    .map(|cell| place_of_cell(total, cell))
+                    .map(|place| (place, media.known.get(&place).cloned()))
+                    .collect()
+            })
+            .collect();
+        let missing = cells.iter().flatten().find(|(_, shown)| shown.is_none()).map(|(place, _)| *place);
+        if let Some(place) = missing.filter(|place| self.wanted != Some(*place)) {
+            self.wanted = Some(place);
+            self.store.update(cx, |store, _| store.want_media(&self.thread_id, place));
+        }
+        cells
+            .into_iter()
+            .map(|row| {
+                let squares = row.into_iter().map(|(place, shown)| match shown {
+                    Some(shown) => square(&self.store, &self.thread_id, &shown, place, side, window, cx),
+                    None => placeholder(place, side, cx),
+                });
                 div().flex().h(px(side)).children(squares).into_any_element()
             })
             .collect()
-    }
-
-    fn media(&self, cx: &App) -> Option<Rc<Vec<Shown>>> {
-        let gallery: &Gallery = self.store.read(cx).gallery.as_ref()?;
-        (gallery.thread_id == self.thread_id).then(|| gallery.media.clone())
     }
 }
 
 impl Render for MediaView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(media) = self.media(cx) else { return RightPanelView::loading(cx) };
-        if media.is_empty() {
+        let Some((total, videos)) =
+            self.store.read(cx).thread_media.get(&self.thread_id).map(|media| (media.total, media.videos))
+        else {
+            return RightPanelView::loading(cx);
+        };
+        if total == 0 {
             return RightPanelView::message(EMPTY, false, cx);
         }
         let c = colors(cx);
@@ -90,12 +108,12 @@ impl Render for MediaView {
                 .text_size(TextSize::Xs)
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(c.muted_foreground)
-                .child(gallery::summary(&media)),
+                .child(gallery::summary(total, videos)),
             cx,
         );
         let (measured, view) = (self.width.clone(), cx.entity().downgrade());
         let rows = match self.width.get() > 0. {
-            true => media.len().div_ceil(grid(self.width.get()).0),
+            true => total.div_ceil(grid(self.width.get()).0),
             false => 0,
         };
         let body = div()
@@ -130,18 +148,29 @@ impl Render for MediaView {
 
 const SQUARE: &str = "gallery-square";
 
+/// A square whose image or video is on its way.
+fn placeholder(place: usize, side: f32, cx: &App) -> AnyElement {
+    div()
+        .id(("gallery-square", place))
+        .flex_none()
+        .size(px(side))
+        .p(px(GAP / 2.))
+        .child(div().size_full().bg(colors(cx).background_secondary))
+        .into_any_element()
+}
+
 /// One image or video, cropped to a square, its picture at opacity lit-picture under the pointer. The gap around it is only drawn: the square takes
 /// clicks up to its neighbours'.
 fn square(
     store: &Entity<Store>,
-    media: &Rc<Vec<Shown>>,
-    index: usize,
+    thread_id: &str,
+    shown: &Shown,
+    place: usize,
     side: f32,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
     let c = colors(cx);
-    let shown = &media[index];
     let picture = gallery::picture(shown).map(|id| {
         let pixels = decoded_pixels(side, window.scale_factor(), shown.width.zip(shown.height));
         Pictures::load(store, &format!("square{pixels}:{id}"), id, pixels, cx)
@@ -153,11 +182,10 @@ fn square(
     let missing = matches!(picture, None | Some(Picture::Failed(_)));
     let video = shown.video;
     let open = {
-        let (store, media) = (store.clone(), media.clone());
+        let (store, thread_id) = (store.clone(), thread_id.to_string());
         move |cx: &mut App| {
-            let viewed = media.iter().map(gallery::viewed).collect();
             store.update(cx, |store, cx| {
-                store.view(viewed, index);
+                store.view_thread_media(&thread_id, place);
                 cx.notify();
             });
         }
@@ -167,7 +195,7 @@ fn square(
         (store.clone(), gallery::shown_in(shown), shown.media.clone(), shown.name.clone());
     let lit = c.opacity(Opacity::LitPicture);
     div()
-        .id(("gallery-square", index))
+        .id(("gallery-square", place))
         .group(SQUARE)
         .flex_none()
         .size(px(side))
@@ -185,7 +213,7 @@ fn square(
                 .when_some(image.clone(), |square, image| {
                     square.child(
                         div()
-                            .id(("gallery-picture", index))
+                            .id(("gallery-picture", place))
                             .absolute()
                             .inset_0()
                             .group_hover(SQUARE, move |picture| picture.opacity(lit))
@@ -202,7 +230,7 @@ fn square(
                 // As a reply's video shows it.
                 .when(video && image.is_some(), |square| {
                     square.child(
-                        ActionButton::icon(("gallery-play", index), "play", "Play")
+                        ActionButton::icon(("gallery-play", place), "play", "Play")
                             .overlay()
                             .large()
                             .round(true)

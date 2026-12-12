@@ -9,8 +9,6 @@ import kotlin.concurrent.thread
 
 /** An image or a video of the open thread, as its Media tab shows it. */
 data class GalleryMedia(
-    /** Its place in the list as well: a message can show the same file twice. */
-    val id: String,
     val media: String,
     val shownIn: ShownIn,
     val name: String,
@@ -26,15 +24,12 @@ data class GalleryMedia(
     val viewed: ViewedMedia get() = ViewedMedia(name, video, ViewedMedia.Source.Media(media), pixels = pixels, shownIn = shownIn)
 
     companion object {
-        fun of(json: JSON, index: Int): GalleryMedia {
-            val shownIn = ShownIn(json.string("item"), json.string("row"))
-            val media = json.string("media")
+        fun of(json: JSON): GalleryMedia {
             val width = json.double("width").toFloat()
             val height = json.double("height").toFloat()
             return GalleryMedia(
-                id = "${shownIn.row}/$media/$index",
-                media = media,
-                shownIn = shownIn,
+                media = json.string("media"),
+                shownIn = ShownIn(json.string("item"), json.string("row")),
                 name = json.string("name"),
                 video = json.bool("video"),
                 poster = json.optionalString("poster"),
@@ -57,33 +52,58 @@ data class Finding(val threadID: String, val rowID: String, val shownAt: Long? =
     }
 }
 
-/** The images and videos of one thread. */
-data class Gallery(val threadID: String, val media: List<GalleryMedia>) {
+/**
+ * A thread's images and videos as the viewer and the Media tab step through them: how many it shows,
+ * and those the core has sent so far, by their place, the oldest first.
+ */
+data class ThreadMedia(val total: Int = 0, val videos: Int = 0, val known: Map<Int, GalleryMedia> = emptyMap()) {
     /** "3 images · 1 video", leaving out what there is none of. */
     val summary: String
-        get() {
-            val videos = media.count { it.video }
-            return listOf(media.size - videos to "image", videos to "video")
-                .filter { it.first > 0 }
-                .joinToString(" · ") { (count, kind) -> "$count $kind${if (count == 1) "" else "s"}" }
-        }
+        get() = listOf(total - videos to "image", videos to "video")
+            .filter { it.first > 0 }
+            .joinToString(" · ") { (count, kind) -> "$count $kind${if (count == 1) "" else "s"}" }
+
+    /** The place of the Media tab's cell, which shows the newest first. */
+    fun placeOfCell(cell: Int): Int = total - 1 - cell
+
+    /** With what a `thread_media` event brings; after a `reset`, only that. */
+    fun taking(change: ThreadMediaChange): ThreadMedia {
+        val kept = if (change.reset) emptyMap() else known
+        val brought = change.media.withIndex().associate { (offset, media) -> change.start + offset to media }
+        return ThreadMedia(change.total, change.videos, kept + brought)
+    }
 
     companion object {
-        fun of(event: JSON) = Gallery(event.string("thread_id"), event.objects("media").mapIndexed { index, json -> GalleryMedia.of(json, index) })
+        /** Past the last place, which the core takes as the last. */
+        const val LAST = 4294967295L
     }
 }
 
-internal fun AppStore.takeGallery(event: JSON): () -> Unit {
-    val gallery = Gallery.of(event)
-    return {
-        if (transcript.threadID == gallery.threadID) this.gallery = gallery
+/** A `thread_media` event: `media[i]` is at the place `start + i`. */
+data class ThreadMediaChange(
+    val threadID: String,
+    val total: Int,
+    val videos: Int,
+    val reset: Boolean,
+    val start: Int,
+    val media: List<GalleryMedia>,
+) {
+    companion object {
+        fun of(event: JSON) = ThreadMediaChange(
+            event.string("thread_id"), event.int("total"), event.int("videos"), event.bool("reset"), event.int("start"),
+            event.objects("media").map(GalleryMedia::of),
+        )
     }
 }
 
-/** Has the core send the thread's images and videos, and again whenever one is added. */
-fun AppStore.watchGallery(threadID: String, watch: Boolean) {
-    if (!watch && gallery?.threadID == threadID) gallery = null
-    core.send("watch_gallery", json("thread_id" to threadID, "watch" to watch))
+internal fun AppStore.takeThreadMedia(event: JSON): () -> Unit {
+    val change = ThreadMediaChange.of(event)
+    return { take(change) }
+}
+
+/** The viewer or the Media tab shows the place: the core fetches those around it unless it has them. */
+fun AppStore.wantMedia(threadID: String, place: Int) {
+    core.send("want_media", json("thread_id" to threadID, "index" to place))
 }
 
 /** Scrolls the open thread to where it shows the image or the video, out from behind the viewer and the panel. */

@@ -1369,18 +1369,21 @@ pub struct ShownIn {
     pub row: String,
 }
 
-/// What the viewer has open: the images and videos of one message or of the composer, and
-/// which of them is shown.
+/// What the viewer has open, and the place of the one shown among them.
 #[derive(Clone, PartialEq, Debug)]
 pub struct Viewing {
-    pub items: Vec<ViewedMedia>,
+    pub among: Among,
     pub index: usize,
 }
 
-impl Viewing {
-    pub fn item(&self) -> &ViewedMedia {
-        &self.items[self.index]
-    }
+/// What the viewer steps through.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Among {
+    /// The images and videos of one message or of the composer, all here.
+    Listed(Vec<ViewedMedia>),
+    /// All of a thread's, by their place, the oldest first, as the core fetches them. The one
+    /// pressed keeps what it opened with, at the place it opened at.
+    Thread { thread_id: String, opened: Option<(usize, ViewedMedia)> },
 }
 
 /// A command to run on a server's machine, with its colours as the core's `[start, length, palette

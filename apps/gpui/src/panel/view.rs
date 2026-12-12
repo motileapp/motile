@@ -94,8 +94,8 @@ pub struct RightPanelView {
     memory: Option<Entity<super::bot::MemoryView>>,
     /// The terminal tab that shows.
     terminal: Option<Entity<TerminalView>>,
-    /// The thread the core sends the images and videos of, while its media tab shows.
-    gallery_watched: Option<String>,
+    /// The thread whose Media tab shows, which the core counted the images and videos of.
+    media_counted: Option<String>,
     line_comment: Option<Entity<LineCommentSheet>>,
     /// Where the tabs start from the panel's left edge in place of the strip's own margin: past
     /// the window's buttons when the panel reaches them.
@@ -353,7 +353,7 @@ impl RightPanelView {
     pub fn new(store: Entity<Store>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&store, |this, _, cx| {
             this.pause_hidden_videos(cx);
-            this.follow_gallery(cx);
+            this.follow_media_tab(cx);
             this.follow_screen(cx);
             this.follow_terminal(cx);
             cx.notify()
@@ -386,7 +386,7 @@ impl RightPanelView {
             screen: None,
             memory: None,
             terminal: None,
-            gallery_watched: None,
+            media_counted: None,
             line_comment: None,
             tab_inset: None,
             trailing_room: 0.,
@@ -1751,24 +1751,17 @@ impl RightPanelView {
         div().size_full().child(view).into_any_element()
     }
 
-    /// Has the core send the images and videos of the thread whose media tab shows, and stop
-    /// once it doesn't.
-    fn follow_gallery(&mut self, cx: &mut Context<Self>) {
+    /// Has the core count the images and videos of the thread whose Media tab opens.
+    fn follow_media_tab(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let shows = store.right_panel.is_open && store.panel_tabs().active == Some(PanelTab::Media);
         let wanted = store.panel_target().and_then(|target| target.thread_id).filter(|_| shows);
-        if wanted == self.gallery_watched {
+        if wanted == self.media_counted {
             return;
         }
-        let left = std::mem::replace(&mut self.gallery_watched, wanted.clone());
-        self.store.update(cx, |store, _| {
-            if let Some(left) = left {
-                store.watch_gallery(&left, false);
-            }
-            if let Some(wanted) = wanted {
-                store.watch_gallery(&wanted, true);
-            }
-        });
+        self.media_counted = wanted.clone();
+        let Some(thread_id) = wanted else { return };
+        self.store.update(cx, |store, _| store.count_media(&thread_id));
     }
 
     /// The thread's server's screen, under a bar with its name and the buttons that take it

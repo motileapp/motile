@@ -467,11 +467,13 @@ enum DemoDriver {
         case "view" where rest == "close": store.closeViewer()
         case "gallery":
             let words = rest.split(separator: " ").map(String.init)
-            guard let media = store.gallery?.media, let index = words.last.flatMap(Int.init), media.indices.contains(index) else { return }
+            guard let threadID = store.transcript.threadID, let media = store.threadMedia[threadID],
+                let cell = words.last.flatMap(Int.init), let shown = media.known[media.place(ofCell: cell)]
+            else { return }
             switch words.first {
-            case "show": store.showInChat(media[index].shownIn)
-            case "add": store.addToMessage(media[index].media, name: media[index].name)
-            default: store.view(media.map(\.viewed), at: index)
+            case "show": store.showInChat(shown.shownIn)
+            case "add": store.addToMessage(shown.media, name: shown.name)
+            default: store.view(threadMedia: threadID, at: shown.place)
             }
         case "pan": views(ZoomingScrollView.self).last?.pan(toward: rest)
         case "zoom":

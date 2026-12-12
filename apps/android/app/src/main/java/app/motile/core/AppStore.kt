@@ -518,8 +518,8 @@ class AppStore(private val context: Context) {
     /** The agents the open thread's agent has started, in the order it started them. */
     var agents by mutableStateOf(emptyList<AgentInfo>())
         private set
-    /** The open thread's images and videos, the newest first, while its Media tab shows them. */
-    var gallery by mutableStateOf<Gallery?>(null)
+    /** Each thread's images and videos, as far as the core has sent them, by thread. */
+    var threadMedia by mutableStateOf(mapOf<String, ThreadMedia>())
     /** The agents each thread showed last, for the list of a thread that isn't open or whose agents haven't come again yet. */
     private val lastAgents = mutableMapOf<String, List<AgentInfo>>()
     /** The drafts whose first message is on its way, until the client has the thread it started. */
@@ -595,7 +595,7 @@ class AppStore(private val context: Context) {
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
         private set
-    /** The viewer waits to open until the core says what else the thread shows. */
+    /** The viewer waits to open until the core says where the thread shows what it opens. */
     private var viewerOpening: Any? = null
     /** An HtmlView's page open over the window. */
     var expandedPage by mutableStateOf<ExpandedPage?>(null)
@@ -961,7 +961,7 @@ class AppStore(private val context: Context) {
             }
             "found" -> return takeFound(event)
             "reveal" -> return takeReveal(event)
-            "gallery" -> return takeGallery(event)
+            "thread_media" -> return takeThreadMedia(event)
             "rows" -> {
                 val threadID = event.string("thread_id")
                 if (!ShownThreads.contains(threadID)) return null
@@ -4241,8 +4241,12 @@ class AppStore(private val context: Context) {
 
     fun view(media: List<ViewedMedia>, index: Int) {
         if (index !in media.indices) return
+        show(Viewing(media, index))
+    }
+
+    private fun show(shown: Viewing) {
         viewerOpening = null
-        viewing = Viewing(media, index)
+        viewing = shown
     }
 
     /**
@@ -4251,25 +4255,55 @@ class AppStore(private val context: Context) {
      */
     fun view(media: List<ViewedMedia>, index: Int, threadID: String) {
         val opened = media.getOrNull(index)
-        if (opened?.shownIn == null) return view(media, index)
+        val shownIn = opened?.shownIn ?: return view(media, index)
+        val source = opened.source as? ViewedMedia.Source.Media ?: return view(media, index)
         val opening = Any()
         viewerOpening = opening
         val open = { shown: Viewing ->
-            if (viewerOpening == opening) view(shown.items, shown.index)
+            if (viewerOpening == opening) show(shown)
         }
-        core.send("thread_media", mapOf("thread_id" to threadID), read = { reply -> reply.objects("media").mapIndexed { at, json -> GalleryMedia.of(json, at).viewed } }) { result ->
-            val thread = result.getOrNull()?.let { Viewing.among(it, opened) }
+        val at = json("at" to "shown", "item" to shownIn.item, "media" to source.id)
+        core.send("media_around", json("thread_id" to threadID, "at" to at)) { result ->
+            val reply = result.getOrNull()
+            val place = reply?.optionalInt("index")
+            val total = reply?.int("total") ?: 0
+            val thread = place?.takeIf { it < total }?.let { Viewing.ofThread(threadID, threadMedia[threadID], total, it, opened) }
             open(thread ?: Viewing(media, index))
         }
         Handler(Looper.getMainLooper()).postDelayed({ open(Viewing(media, index)) }, THREAD_MEDIA_WAIT)
     }
 
+    /** Opens the thread's image or video at the place among all of the thread's. */
+    fun viewThreadMedia(threadID: String, place: Int) {
+        val media = threadMedia[threadID] ?: return
+        if (place !in media.known) return
+        show(Viewing.ofThread(threadID, media, media.total, place, null))
+        wantMedia(threadID, place)
+    }
+
+    internal fun take(change: ThreadMediaChange) {
+        val media = (threadMedia[change.threadID] ?: ThreadMedia()).taking(change)
+        threadMedia = threadMedia + (change.threadID to media)
+        viewing?.takeIf { it.threadID == change.threadID }?.let { viewing = it.taking(media) }
+    }
+
+    /** Has the core say how many images and videos the thread shows, for its Media tab. */
+    fun countThreadMedia(threadID: String) {
+        val at = json("at" to "index", "index" to ThreadMedia.LAST)
+        core.send("media_around", json("thread_id" to threadID, "at" to at)) { result ->
+            if (threadID in threadMedia) return@send
+            val reply = result.getOrNull()
+            threadMedia = threadMedia + (threadID to ThreadMedia(reply?.int("total") ?: 0, reply?.int("videos") ?: 0))
+        }
+    }
+
     /** Shows the image or video before or after the one that is shown, around the ends. */
     fun viewNext(step: Int) {
         val viewing = viewing ?: return
-        val count = viewing.items.size
-        if (count <= 1) return
-        this.viewing = viewing.copy(index = (viewing.index + step + count) % count)
+        if (viewing.count <= 1) return
+        val next = viewing.stepped(step)
+        this.viewing = next
+        next.threadID?.let { wantMedia(it, next.index) }
     }
 
     fun closeViewer() {
