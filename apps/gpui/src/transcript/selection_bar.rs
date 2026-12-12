@@ -58,6 +58,14 @@ pub fn place(
     Some(point(x.round(), y.round()))
 }
 
+/// Draws the bar, `size` large, at `origin` in the window, above the rows around it.
+fn draw_over_rows(bar: &SelectionBar, origin: Point<Pixels>, size: Size<Pixels>, window: &mut Window, cx: &mut App) {
+    let mut bar = bar.clone().into_any_element();
+    // A deferred draw is only prepainted and painted, so it is laid out here.
+    bar.layout_as_root(size.into(), window, cx);
+    window.defer_draw(bar, origin, 0, None);
+}
+
 /// A reply's row with the selection bar over the words selected in it, drawn above the rows
 /// around it. `area` says where the transcript is in sight, `release` where the pointer let go,
 /// and `placed` where the bar went.
@@ -136,7 +144,7 @@ impl Element for WithSelectionBar {
         let area = (self.area)(window.content_mask().bounds);
         let Some(origin) = place(size, *first, *last, focus, area, bounds) else { return };
         self.placed.set(Some(Bounds::new(origin, size)));
-        window.defer_draw(self.bar.clone().into_any_element(), origin, 0, None);
+        draw_over_rows(&self.bar, origin, size, window, cx);
     }
 
     fn paint(
@@ -155,8 +163,13 @@ impl Element for WithSelectionBar {
 
 #[cfg(test)]
 mod tests {
-    use super::place;
-    use gpui_kit::{Bounds, Pixels, Size, point, px, size};
+    use core::prelude::v1::test;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::{draw_over_rows, place};
+    use crate::ui::selection_bar::{SelectionAction, SelectionBar};
+    use gpui_kit::*;
 
     fn rect(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
@@ -207,5 +220,62 @@ mod tests {
     fn it_goes_while_the_selection_is_out_of_sight() {
         assert_eq!(placed(rect(300., 20., 200., 20.), rect(300., 60., 200., 20.), (300., 70.)), None);
         assert_eq!(placed(rect(300., 720., 200., 20.), rect(300., 760., 200., 20.), (300., 770.)), None);
+    }
+
+    /// Rows that draw the selection bar over them, as a reply does once the pointer lets go.
+    struct Rows {
+        pressed: Rc<Cell<bool>>,
+    }
+
+    const AT: Point<Pixels> = Point { x: px(40.), y: px(30.) };
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let pressed = self.pressed.clone();
+            let bar =
+                SelectionBar::new("bar", vec![SelectionAction::new("quote", "Quote", move |_, _| pressed.set(true))]);
+            div().size_full().child(
+                canvas(
+                    move |_, window, cx| {
+                        let size = bar.size(window);
+                        draw_over_rows(&bar, AT, size, window, cx);
+                    },
+                    |_, _, _, _| {},
+                )
+                .size_full(),
+            )
+        }
+    }
+
+    #[test]
+    fn the_bar_drawn_over_the_rows_takes_a_press() {
+        let Some(text) = crate::transcript::canvas::tests::platform_text() else {
+            eprintln!("skipped: GPUI has no text system here");
+            return;
+        };
+        let mut cx = HeadlessAppContext::new(text);
+        let fonts = crate::assets::FONTS.iter().map(|bytes| std::borrow::Cow::Borrowed(*bytes)).collect();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.text_system().add_fonts(fonts)
+        })
+        .expect("the fonts");
+        let pressed = Rc::new(Cell::new(false));
+        let window = cx
+            .open_window(size(px(400.), px(200.)), |window, cx| {
+                crate::theme::apply(true, window, cx);
+                cx.new(|_| Rows { pressed: pressed.clone() })
+            })
+            .expect("a window");
+        cx.update_window(window.into(), |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            let position = AT + point(px(20.), px(20.));
+            window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, ..Default::default() }), cx);
+            let press = MouseDownEvent { position, button: MouseButton::Left, click_count: 1, ..Default::default() };
+            window.dispatch_event(PlatformInput::MouseDown(press), cx);
+        })
+        .expect("a frame");
+        assert!(pressed.get());
     }
 }
