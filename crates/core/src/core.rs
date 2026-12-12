@@ -2048,8 +2048,9 @@ impl Core {
         self.me.devices.iter().find(|device| device.kind == DeviceKind::Gateway)
     }
 
-    /// Connects to the account's gateway while a view shows it, and lets go of it otherwise or once
-    /// it is another.
+    /// Connects to the account's gateway while a view shows it or while the version kept of it is
+    /// behind the newest release, so the update the sidebar offers goes as soon as the gateway runs
+    /// it, and lets go of it otherwise or once it is another.
     fn sync_gateway(&mut self) {
         let key = self.gateway_device().map(|device| device.public_key.clone());
         if self.gateway.state.is_none() {
@@ -2059,7 +2060,7 @@ impl Core {
             self.gateway.state = None;
             self.gateway.sign_in = None;
         }
-        let wanted = key.filter(|_| self.gateway.watching);
+        let wanted = key.filter(|_| self.gateway.watching || self.gateway_behind());
         let linked = self.gateway.link.as_ref().map(|link| link.key.clone());
         if wanted != linked || self.gateway.link.is_some() && self.endpoint.is_none() {
             if let Some(link) = self.gateway.link.take() {
@@ -2073,14 +2074,22 @@ impl Core {
                 let emit: gateway::Emit = Arc::new(move |event| {
                     let _ = inputs.send(Input::Gateway { key: key.clone(), event });
                 });
-                let link = GatewayLink::connect(endpoint, address, self.away.clone(), emit);
+                let link = GatewayLink::connect(endpoint, address, self.away.clone(), self.gateway.watching, emit);
                 if self.binding.is_some() {
                     link.retire();
                 }
                 self.gateway.link = Some(link);
             }
         }
+        if let Some(link) = &self.gateway.link {
+            link.set_polling(self.gateway.watching);
+        }
         self.emit_gateway();
+    }
+
+    fn gateway_behind(&self) -> bool {
+        let kept = self.gateway.state.as_ref().map(|(_, state)| state.version.as_str());
+        gateway::behind(kept, self.latest_release.as_deref())
     }
 
     fn emit_gateway(&self) {
@@ -2109,6 +2118,10 @@ impl Core {
                 let kept = (key.to_string(), state);
                 self.cache.keep("gateway", &kept);
                 self.gateway.state = Some(kept);
+                if !self.gateway.watching && !self.gateway_behind() {
+                    // It caught up: the link was only kept for that.
+                    return self.sync_gateway();
+                }
             }
         }
         self.emit_gateway();
@@ -6154,6 +6167,7 @@ impl Core {
             Command::ReleaseFound { version } => {
                 self.latest_release = Some(version);
                 self.tell_of_release();
+                self.sync_gateway();
                 self.reply(id, Ok(json!({})));
             }
             Command::SetBranchInstructions { server_id, instructions } => {
