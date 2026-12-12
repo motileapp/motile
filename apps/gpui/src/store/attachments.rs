@@ -255,6 +255,7 @@ impl Store {
         if index >= media.len() {
             return;
         }
+        self.viewer_opening = None;
         self.viewing = Some(Viewing { items: media, index });
     }
 

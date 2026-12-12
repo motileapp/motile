@@ -910,6 +910,11 @@ pub enum Command {
         thread_id: String,
         watch: bool,
     },
+    /// Replies with the thread's images and videos, the oldest first, for the viewer to step
+    /// through.
+    ThreadMedia {
+        thread_id: String,
+    },
     /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`.
     RevealRow {
         thread_id: String,

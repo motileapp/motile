@@ -541,6 +541,8 @@ class AppStore(private val context: Context) {
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
         private set
+    /** The viewer waits to open until the core says what else the thread shows. */
+    private var viewerOpening: Any? = null
     /** An HtmlView's page open over the window. */
     var expandedPage by mutableStateOf<ExpandedPage?>(null)
         private set
@@ -4102,7 +4104,27 @@ class AppStore(private val context: Context) {
 
     fun view(media: List<ViewedMedia>, index: Int) {
         if (index !in media.indices) return
+        viewerOpening = null
         viewing = Viewing(media, index)
+    }
+
+    /**
+     * Opens an image or a video the thread shows among all of its images and videos, as its Media
+     * tab has them, or among `media` when it isn't one of them or the core is slow to say.
+     */
+    fun view(media: List<ViewedMedia>, index: Int, threadID: String) {
+        val opened = media.getOrNull(index)
+        if (opened?.shownIn == null) return view(media, index)
+        val opening = Any()
+        viewerOpening = opening
+        val open = { shown: Viewing ->
+            if (viewerOpening == opening) view(shown.items, shown.index)
+        }
+        core.send("thread_media", mapOf("thread_id" to threadID), read = { reply -> reply.objects("media").mapIndexed { at, json -> GalleryMedia.of(json, at).viewed } }) { result ->
+            val thread = result.getOrNull()?.let { Viewing.among(it, opened) }
+            open(thread ?: Viewing(media, index))
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ open(Viewing(media, index)) }, THREAD_MEDIA_WAIT)
     }
 
     /** Shows the image or video before or after the one that is shown, around the ends. */
@@ -4134,6 +4156,7 @@ class AppStore(private val context: Context) {
         private const val PUSH_REGISTERED_KEY = "push.registered"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
+        private const val THREAD_MEDIA_WAIT = 300L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {

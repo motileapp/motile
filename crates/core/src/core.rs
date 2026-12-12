@@ -479,8 +479,11 @@ struct OpenThread {
     left: Option<Instant>,
     /// What the client finds in it, while it does.
     find: Option<Find>,
-    /// Its images and videos, while the client shows them.
+    /// Its images and videos, the newest first, once asked for and until a row that shows one
+    /// changes.
     gallery: Option<Vec<Shown>>,
+    /// Whether the client shows them, and so is sent them whenever a new one shows.
+    gallery_watched: bool,
     /// When its agents were last sent, and whether a change waits to be.
     agents_sent: Option<Instant>,
     agents_due: bool,
@@ -4178,9 +4181,7 @@ impl Core {
             }
             true
         });
-        let gallery_grew = self.open.get(thread_id).and_then(|open| open.gallery.as_ref()).is_some_and(|shown| {
-            splice.rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id))
-        });
+        let gallery_grew = self.gallery_changed(thread_id, reset, &splice.rows);
         let place = self.opening_place(thread_id).filter(|_| reset);
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
@@ -4197,6 +4198,20 @@ impl Core {
         if gallery_grew {
             self.emit_gallery(thread_id, false);
         }
+    }
+
+    /// Forgets the thread's images and videos when the rows may have changed them, and says
+    /// whether a watching client should be sent them again because a new one shows.
+    fn gallery_changed(&mut self, thread_id: &str, reset: bool, rows: &[Row]) -> bool {
+        let Some(open) = self.open.get_mut(thread_id) else { return false };
+        let Some(shown) = open.gallery.as_ref() else { return false };
+        if open.gallery_watched {
+            return rows.iter().any(|row| gallery::shows_media(row) && !shown.iter().any(|shown| shown.row == row.id));
+        }
+        if reset || rows.iter().any(gallery::shows_media) {
+            open.gallery = None;
+        }
+        false
     }
 
     /// Reads the text files the replies on screen name, so that their chips open them at once.
@@ -4246,10 +4261,24 @@ impl Core {
         }
     }
 
-    /// Sends the thread's images and videos, those in the cache and those only in the transcript
-    /// yet, unless they are what was sent before.
+    /// Sends the thread's images and videos, unless they are what was sent before.
     fn emit_gallery(&mut self, thread_id: &str, always: bool) {
-        let Some(open) = self.open.get(thread_id) else { return };
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let before = if always { None } else { open.gallery.take() };
+        let Some(media) = self.gallery(thread_id) else { return };
+        if before.is_some_and(|before| before == media) {
+            return;
+        }
+        self.emit(Event::Gallery { thread_id: thread_id.to_string(), media });
+    }
+
+    /// The thread's images and videos, the newest first: those in the cache and those only in the
+    /// transcript yet. They are kept until a row that shows one changes.
+    fn gallery(&mut self, thread_id: &str) -> Option<Vec<Shown>> {
+        let open = self.open.get(thread_id)?;
+        if let Some(shown) = &open.gallery {
+            return Some(shown.clone());
+        }
         let mut items = self.cache.items_with_media(thread_id);
         for item in open.transcript.items().iter().filter(|item| !item.media.is_empty()) {
             match items.iter().position(|cached| cached.id == item.id) {
@@ -4259,12 +4288,8 @@ impl Core {
         }
         items.sort_by_key(|item| item.seq);
         let media = gallery::gallery(&items, open.transcript.cwd());
-        let Some(open) = self.open.get_mut(thread_id) else { return };
-        if !always && open.gallery.as_ref().is_none_or(|shown| *shown == media) {
-            return;
-        }
-        open.gallery = Some(media.clone());
-        self.emit(Event::Gallery { thread_id: thread_id.to_string(), media });
+        self.open.get_mut(thread_id)?.gallery = Some(media.clone());
+        Some(media)
     }
 
     fn hide_changes(&mut self, hidden: bool) {
@@ -6721,12 +6746,17 @@ impl Core {
             }
             Command::WatchGallery { thread_id, watch } => {
                 if let Some(open) = self.open.get_mut(&thread_id) {
-                    open.gallery = watch.then(Vec::new);
+                    open.gallery_watched = watch;
                 }
                 if watch {
                     self.emit_gallery(&thread_id, true);
                 }
                 self.reply(id, Ok(json!({})));
+            }
+            Command::ThreadMedia { thread_id } => {
+                let mut media = self.gallery(&thread_id).unwrap_or_default();
+                media.reverse();
+                self.reply(id, Ok(json!({ "media": media })));
             }
             Command::RevealRow { thread_id, item_id, row_id } => {
                 self.reveal_item(&thread_id, &item_id, Some(row_id));
@@ -7268,6 +7298,7 @@ impl Core {
             left: None,
             find: None,
             gallery: None,
+            gallery_watched: false,
             agents_sent: None,
             agents_due: false,
         };

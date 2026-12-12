@@ -376,8 +376,8 @@ final class UserRowView: RowView {
         avatarView.isHidden = avatar == .none
         more.dim()
         text.isHidden = content.length == 0
-        attachments.show(files, owner: owner)
         pending = row.id == RowModel.pendingID
+        attachments.show(files, owner: owner, shownIn: pending ? nil : ShownIn(item: row.itemID, row: row.id))
         bubble.opacity = pending ? 0.6 : 1
     }
 

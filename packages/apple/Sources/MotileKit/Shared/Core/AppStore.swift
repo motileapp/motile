@@ -548,6 +548,9 @@ final class AppStore {
     var attachmentsByKey: [String: [Attachment]] = [:]
     /// The images and videos the viewer has open over the window.
     private(set) var viewing: Viewing?
+    /// The viewer waits to open until the core says what else the thread shows.
+    @ObservationIgnored private var viewerOpening: UUID?
+    private static let threadMediaWait: TimeInterval = 0.3
     /// Told as soon as the viewer opens, so that it starts moving in the frame after the tap.
     @ObservationIgnored var opensViewer: (() -> Void)?
     /// An HtmlView's page open over the window.
@@ -4069,8 +4072,32 @@ final class AppStore {
 
     func view(_ media: [ViewedMedia], at index: Int) {
         guard media.indices.contains(index) else { return }
+        viewerOpening = nil
         viewing = Viewing(items: media, index: index)
         opensViewer?()
+    }
+
+    /// Opens an image or a video the thread shows among all of its images and videos, as its
+    /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
+    func view(_ media: [ViewedMedia], at index: Int, among threadID: String) {
+        guard media.indices.contains(index), let shownIn = media[index].shownIn else { return view(media, at: index) }
+        let opened = media[index]
+        let opening = UUID()
+        viewerOpening = opening
+        let open: ([ViewedMedia], Int) -> Void = { [weak self] items, at in
+            guard let self, self.viewerOpening == opening else { return }
+            self.view(items, at: at)
+        }
+        core.send("thread_media", ["thread_id": threadID], read: { reply in
+            reply.objects("media").enumerated().map { GalleryMedia(json: $1, index: $0).viewed }
+        }) { result in
+            guard case .success(var thread) = result,
+                let found = thread.firstIndex(where: { $0.shownIn == shownIn && $0.source == opened.source })
+            else { return open(media, index) }
+            thread[found] = opened
+            open(thread, found)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.threadMediaWait) { open(media, index) }
     }
 
     /// Shows the image or video before or after the one that is shown, around the ends.

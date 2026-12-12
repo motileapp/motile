@@ -416,7 +416,7 @@ final class MediaRowView: RowView {
         super.configure(row)
         guard case .media(let media) = row.kind else { return }
         content = media
-        box.show(media, owner: owner)
+        box.show(media, owner: owner, shownIn: ShownIn(item: row.itemID, row: row.id))
     }
 
     override func layout(width: CGFloat) -> CGFloat {
@@ -442,6 +442,8 @@ final class MediaBox: FlippedView {
     private let message = TextLabel(font: Theme.smallFont, color: Theme.mutedForeground)
     private var retryButton: RowButton!
     private var content: MediaContent?
+    /// The row it is in, by which the viewer finds it among the thread's images and videos.
+    private var shownIn: ShownIn?
     private var file: URL?
     private var progressWatch: NSObjectProtocol?
 
@@ -507,9 +509,14 @@ final class MediaBox: FlippedView {
         if let progressWatch { NotificationCenter.default.removeObserver(progressWatch) }
     }
 
-    func show(_ media: MediaContent, owner: RowOwner?) {
+    func show(_ media: MediaContent, owner: RowOwner?, shownIn: ShownIn? = nil) {
         self.owner = owner
-        guard media.id != content?.id else { return }
+        let moved = shownIn != self.shownIn
+        self.shownIn = shownIn
+        guard media.id != content?.id else {
+            if moved { MediaSources.mark(picture, as: viewed) }
+            return
+        }
         content = media
         file = nil
         MediaSources.mark(picture, as: viewed)
@@ -643,7 +650,9 @@ final class MediaBox: FlippedView {
     }
 
     private var viewed: ViewedMedia? {
-        content.map { ViewedMedia(name: $0.name, video: $0.video, source: .media($0.id), drawnSize: $0.svgSize, pixels: $0.pixels) }
+        content.map {
+            ViewedMedia(name: $0.name, video: $0.video, source: .media($0.id), drawnSize: $0.svgSize, pixels: $0.pixels, shownIn: shownIn)
+        }
     }
 
     /// Opens the image or the video in the viewer, which plays a video and fills the screen with it.

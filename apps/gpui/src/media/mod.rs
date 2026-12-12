@@ -19,7 +19,7 @@ use gpui_kit::*;
 use motile_core::render::rows::RowKind;
 use pictures::{Failure, Picture, Pictures};
 
-use crate::models::{AttachedFile, MediaSource, ViewedMedia};
+use crate::models::{AttachedFile, MediaSource, ShownIn, ViewedMedia};
 use crate::store::Store;
 use crate::theme::{ControlSize, Radius, TextSize, colors};
 use crate::transcript::kit::RowButton;
@@ -282,6 +282,7 @@ pub fn named_copy(file: &Path, name: &str) -> PathBuf {
 /// side by side where they fit.
 pub fn attached_files(
     row_id: &str,
+    shown_in: Option<ShownIn>,
     ctx: &RowContext,
     files: &[AttachedFile],
     width: f32,
@@ -301,7 +302,7 @@ pub fn attached_files(
                 attachment: None,
                 opens_at: None,
                 pixels: None,
-                shown_in: None,
+                shown_in: shown_in.clone(),
             })
         })
         .collect();
@@ -329,15 +330,11 @@ pub fn attached_files(
                 |(index, file)| {
                     let media = file.media.clone().unwrap_or_default();
                     let (store, viewed) = (store.clone(), viewed.clone());
-                    let (open_store, open_viewed) = (store.clone(), viewed.clone());
+                    let (open_store, open_viewed, thread_id) = (store.clone(), viewed.clone(), ctx.thread_id.clone());
                     let (menu_store, menu_media, menu_name, video) =
                         (store.clone(), media.clone(), file.name.clone(), file.video);
                     let open = move |cx: &mut App| {
-                        let viewed = open_viewed.clone();
-                        open_store.update(cx, |store, cx| {
-                            store.view(viewed, index);
-                            cx.notify();
-                        })
+                        view_from_row(&open_store, thread_id.as_deref(), open_viewed.clone(), index, cx)
                     };
                     let play = open.clone();
                     div()
@@ -428,6 +425,7 @@ pub fn media_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &m
         name,
         poster: poster.as_deref(),
         radius: Radius::LG,
+        shown_in: Some(ShownIn { item: model.row.item.clone(), row: model.row.id.clone() }),
     };
     div().py(px(GAP)).child(picture_box(shown, ctx, window, cx)).into_any_element()
 }
@@ -446,12 +444,25 @@ pub struct Shown<'a> {
     pub poster: Option<&'a str>,
     /// Its corners: a reply's are `Radius::LG`, one inside a tool call's box less.
     pub radius: f32,
+    /// The row it is in, by which the viewer finds it among the thread's images and videos.
+    pub shown_in: Option<ShownIn>,
+}
+
+/// Opens a row's images and videos in the viewer, among all of the thread's when they are its.
+fn view_from_row(store: &Entity<Store>, thread_id: Option<&str>, media: Vec<ViewedMedia>, index: usize, cx: &mut App) {
+    store.update(cx, |store, cx| {
+        match thread_id {
+            Some(thread_id) => store.view_in_thread(media, index, thread_id, cx),
+            None => store.view(media, index),
+        }
+        cx.notify();
+    });
 }
 
 /// The box an image or a video is drawn in, as wide as its column allows up to its own size, and
 /// as tall as that makes it before the picture is there.
 pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
-    let Shown { key, media, video, width, height, size, alt, name, poster, radius } = shown;
+    let Shown { key, media, video, width, height, size, alt, name, poster, radius, shown_in } = shown;
     let (media, alt, name) = (media.to_string(), alt.to_string(), name.to_string());
     let poster = poster.map(str::to_string);
     let (drawn_width, drawn_height) = drawn(width, height);
@@ -481,20 +492,16 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
         attachment: None,
         opens_at: opens_at(&media, width, height),
         pixels: width.zip(height),
-        shown_in: None,
+        shown_in,
     }];
     let open = {
-        let store = ctx.store.clone();
+        let (store, thread_id) = (ctx.store.clone(), ctx.thread_id.clone());
         let ready = shown.is_some();
         move |cx: &mut App| {
             if !video && !ready {
                 return;
             }
-            let viewed = viewed.clone();
-            store.update(cx, |store, cx| {
-                store.view(viewed, 0);
-                cx.notify();
-            });
+            view_from_row(&store, thread_id.as_deref(), viewed.clone(), 0, cx);
         }
     };
     let play = open.clone();

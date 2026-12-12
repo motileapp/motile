@@ -79,6 +79,7 @@ import app.motile.core.AgentState
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
 import app.motile.core.MovedThread
+import app.motile.core.ShownIn
 import app.motile.core.Time
 import app.motile.core.within
 import app.motile.panel.FileSymbol
@@ -133,7 +134,7 @@ fun TranscriptRow(row: RowModel) {
         is RowModel.Kind.Tool, is RowModel.Kind.Thinking, is RowModel.Kind.Group, is RowModel.Kind.Fold -> ToolRow(row)
         is RowModel.Kind.Agent -> AgentRow(row, kind.content)
         is RowModel.Kind.Agents -> AgentsRow(row, kind.content)
-        is RowModel.Kind.Media -> MediaRow(kind.content)
+        is RowModel.Kind.Media -> MediaRow(row, kind.content)
         is RowModel.Kind.File -> FileRow(kind.content)
         is RowModel.Kind.Error -> ErrorRow(row, kind)
         is RowModel.Kind.Changes -> ChangesRow(row, kind.content)
@@ -262,7 +263,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 CompositionLocalProvider(LocalSurface provides Surface.Secondary) {
-                    if (hasFiles) AttachedFiles(user.attachments)
+                    if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
                     if (hasText) {
                         MessageWithMore(more) {
                             val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier

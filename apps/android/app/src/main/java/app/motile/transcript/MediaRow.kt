@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
+import app.motile.core.ShownIn
 import app.motile.core.ViewedMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -51,17 +52,18 @@ private sealed interface MediaState {
 
 /** An image or a video a reply shows, in a box of its size. */
 @Composable
-fun MediaRow(media: MediaContent) {
-    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { MediaBox(media) }
+fun MediaRow(row: RowModel, media: MediaContent) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) { MediaBox(media, shownIn = ShownIn(row.itemID, row.id)) }
 }
 
 /**
  * An image or a video in a box of its size in the column it is in; a press opens it in the viewer, which plays a video.
- * Its corners are a reply's, or less inside a tool call's box.
+ * Its corners are a reply's, or less inside a tool call's box. `shownIn` is its row, by which the viewer finds it among the thread's.
  */
 @Composable
-fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius) {
+fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: ShownIn? = null) {
     val store = LocalStore.current
+    val actions = LocalTranscript.current
     val palette = LocalPalette.current
     val scope = rememberCoroutineScope()
     val dark = LocalDark.current
@@ -87,7 +89,7 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius) {
         state = if (image == null && !media.video) MediaState.Failed("This image couldn't be shown.") else MediaState.Shown
     }
     val open = {
-        if (media.video || picture != null) store.view(listOf(mediaViewed(media)), 0)
+        if (media.video || picture != null) actions.viewMedia(listOf(mediaViewed(media, shownIn)), 0)
     }
     ContextMenuArea(
         items = { mediaActions(media.video, media.name) { done -> fetchThen(store, scope, media.id, done) } },
@@ -96,7 +98,7 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius) {
     ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val drawn = media.drawn(maxWidth.value)?.let { (width, height) -> DpSize(width.dp, height.dp) }
-            val box = Modifier.fillMaxSize().mediaSource(mediaViewed(media), picture, fills = false, radius = radius, drawn = drawn)
+            val box = Modifier.fillMaxSize().mediaSource(mediaViewed(media, shownIn), picture, fills = false, radius = radius, drawn = drawn)
             PictureBox(picture, box, radius, PictureCache.checker(media.picture, palette), drawn) {
                 if (media.video) OverlayButton(Symbol.Play, "Play", ControlSize.Large, Modifier.align(Alignment.Center), onClick = open)
                 if (media.video && media.poster == null) {
@@ -138,8 +140,8 @@ private fun AppStore.fetchFailure(fetched: Result<File>): String {
     return fetched.exceptionOrNull()?.message ?: "This image couldn't be loaded."
 }
 
-private fun mediaViewed(media: MediaContent) =
-    ViewedMedia(media.name, media.video, ViewedMedia.Source.Media(media.id), drawnSize = media.svgSize, pixels = media.pixels)
+private fun mediaViewed(media: MediaContent, shownIn: ShownIn?) =
+    ViewedMedia(media.name, media.video, ViewedMedia.Source.Media(media.id), drawnSize = media.svgSize, pixels = media.pixels, shownIn = shownIn)
 
 /** As large as the media's box in the column it is in. */
 private fun Modifier.boxed(media: MediaContent): Modifier = layout { measurable, constraints ->

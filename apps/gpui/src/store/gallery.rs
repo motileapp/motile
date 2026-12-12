@@ -9,6 +9,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::gallery::Shown;
+use serde_json::Value;
 
 use super::{ComposerScope, Store};
 use crate::media::MediaFiles;
@@ -27,6 +28,9 @@ pub struct Finding {
     pub row_id: String,
     pub shown_at: Option<Instant>,
 }
+
+/// How long the viewer waits for the thread's images and videos before it opens without them.
+const THREAD_MEDIA_WAIT: Duration = Duration::from_millis(300);
 
 impl Finding {
     const SHOW_AFTER: Duration = Duration::from_millis(150);
@@ -56,6 +60,16 @@ pub fn shown_in(shown: &Shown) -> ShownIn {
     ShownIn { item: shown.item.clone(), row: shown.row.clone() }
 }
 
+/// The thread's images and videos with `opened` in its own place among them, and that place.
+/// Nothing when it isn't one of them, as an image a tool call showed isn't.
+fn among_thread(answer: &Value, opened: &ViewedMedia) -> Option<(Vec<ViewedMedia>, usize)> {
+    let shown: Vec<Shown> = serde_json::from_value(answer["media"].clone()).ok()?;
+    let mut thread: Vec<ViewedMedia> = shown.iter().map(viewed).collect();
+    let found = thread.iter().position(|item| item.shown_in == opened.shown_in && item.source == opened.source)?;
+    thread[found] = opened.clone();
+    Some((thread, found))
+}
+
 /// "20 images · 1 video", leaving out what there is none of.
 pub fn summary(media: &[Shown]) -> String {
     let videos = media.iter().filter(|shown| shown.video).count();
@@ -68,6 +82,35 @@ pub fn summary(media: &[Shown]) -> String {
 }
 
 impl Store {
+    /// Opens an image or a video the thread shows among all of its images and videos, as its
+    /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
+    pub fn view_in_thread(&mut self, media: Vec<ViewedMedia>, index: usize, thread_id: &str, cx: &mut Context<Self>) {
+        let Some(opened) = media.get(index).filter(|opened| opened.shown_in.is_some()).cloned() else {
+            return self.view(media, index);
+        };
+        let opening = uuid::Uuid::new_v4();
+        self.viewer_opening = Some(opening);
+        let fallback = media.clone();
+        let command = Command::ThreadMedia { thread_id: thread_id.to_string() };
+        self.ask_read(
+            command,
+            move |answer| among_thread(&answer, &opened),
+            move |store, found, cx| {
+                let (items, at) = found.ok().flatten().unwrap_or((fallback, index));
+                store.open_viewer(opening, items, at);
+                cx.notify();
+            },
+        );
+        self.after(THREAD_MEDIA_WAIT, cx, move |store| store.open_viewer(opening, media, index));
+    }
+
+    fn open_viewer(&mut self, opening: uuid::Uuid, media: Vec<ViewedMedia>, index: usize) {
+        if self.viewer_opening != Some(opening) {
+            return;
+        }
+        self.view(media, index);
+    }
+
     pub(super) fn apply_gallery(&mut self, thread_id: String, media: Vec<Shown>, cx: &App) {
         if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
             return;
@@ -179,7 +222,10 @@ fn attachable_copy(file: &Path, name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shown, attachable_copy, summary};
+    use serde_json::json;
+
+    use super::{Shown, among_thread, attachable_copy, summary};
+    use crate::models::{MediaSource, ShownIn, ViewedMedia};
 
     fn shown(media: &str, video: bool) -> Shown {
         Shown {
@@ -204,6 +250,47 @@ mod tests {
         );
         assert_eq!(summary(&[shown("a.png", false)]), "1 image");
         assert_eq!(summary(&[shown("c.mp4", true), shown("d.mp4", true)]), "2 videos");
+    }
+
+    fn opened(media: &str, row: &str) -> ViewedMedia {
+        ViewedMedia {
+            name: "drawn.svg".into(),
+            video: false,
+            source: MediaSource::Media(media.into()),
+            attachment: None,
+            opens_at: Some((24., 24.)),
+            pixels: None,
+            shown_in: Some(ShownIn { item: "i2".into(), row: row.into() }),
+        }
+    }
+
+    #[test]
+    fn an_image_opens_in_its_place_among_the_threads_keeping_what_it_opened_with() {
+        let answer = json!({ "media": [
+            { "media": "a.png", "row": "i1/0", "item": "i1", "name": "a.png", "width": 4, "height": 3, "size": 1, "at": 1. },
+            { "media": "b.svg", "row": "i2/0", "item": "i2", "name": "b.svg", "size": 1, "at": 2. },
+            { "media": "c.mp4", "row": "i3/0", "item": "i3", "name": "c.mp4", "video": true, "poster": "p.png", "size": 1, "at": 3. },
+        ]});
+
+        let (items, at) = among_thread(&answer, &opened("b.svg", "i2/0")).unwrap();
+
+        assert_eq!(at, 1);
+        assert_eq!(items[1], opened("b.svg", "i2/0"));
+        assert_eq!(items[0].source, MediaSource::Media("a.png".into()));
+        assert_eq!(items[0].pixels, Some((4, 3)));
+        assert!(items[2].video);
+        assert_eq!(items[2].shown_in, Some(ShownIn { item: "i3".into(), row: "i3/0".into() }));
+    }
+
+    #[test]
+    fn an_image_the_thread_does_not_list_opens_alone() {
+        let answer = json!({ "media": [
+            { "media": "b.svg", "row": "i2/0", "item": "i2", "name": "b.svg", "size": 1, "at": 2. },
+        ]});
+
+        assert_eq!(among_thread(&answer, &opened("b.svg", "i2/1")), None);
+        assert_eq!(among_thread(&answer, &opened("other.png", "i2/0")), None);
+        assert_eq!(among_thread(&json!({}), &opened("b.svg", "i2/0")), None);
     }
 
     #[test]

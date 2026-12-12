@@ -16,6 +16,8 @@ final class AttachedFilesView: FlippedView {
 
     private weak var owner: RowOwner?
     private var files: [AttachedFile] = []
+    /// The row they are in, by which the viewer finds them among the thread's images and videos.
+    private var shownIn: ShownIn?
     private var tiles: [TileView] = []
     private var cards: [FileCard] = []
 
@@ -50,10 +52,11 @@ final class AttachedFilesView: FlippedView {
         return (columns, min(share, FileCard.widest))
     }
 
-    func show(_ files: [AttachedFile], owner: RowOwner?) {
+    func show(_ files: [AttachedFile], owner: RowOwner?, shownIn: ShownIn? = nil) {
         self.owner = owner
-        guard files != self.files else { return }
+        guard files != self.files || shownIn != self.shownIn else { return }
         self.files = files
+        self.shownIn = shownIn
         let pictured = files.filter(\.pictured)
         while tiles.count > pictured.count { tiles.removeLast().removeFromSuperview() }
         while tiles.count < pictured.count {
@@ -62,7 +65,7 @@ final class AttachedFilesView: FlippedView {
             addSubview(tile)
         }
         for (index, file) in pictured.enumerated() {
-            tiles[index].show(file, owner: owner) { [weak self] in self?.open(index) }
+            tiles[index].show(file, owner: owner, shownIn: shownIn) { [weak self] in self?.open(index) }
         }
         let named = files.filter { !$0.pictured }
         while cards.count > named.count { cards.removeLast().removeFromSuperview() }
@@ -78,9 +81,7 @@ final class AttachedFilesView: FlippedView {
     }
 
     private func open(_ index: Int) {
-        let viewed = files.filter(\.pictured).compactMap { file in
-            file.media.map { ViewedMedia(name: file.name, video: file.video, source: .media($0)) }
-        }
+        let viewed = files.filter(\.pictured).compactMap { $0.viewed(shownIn: shownIn) }
         owner?.view(viewed, at: index)
     }
 
@@ -120,7 +121,7 @@ final class AttachedFilesView: FlippedView {
 
         required init?(coder: NSCoder) { fatalError("not used") }
 
-        func show(_ file: AttachedFile, owner: RowOwner?, onClick: @escaping () -> Void) {
+        func show(_ file: AttachedFile, owner: RowOwner?, shownIn: ShownIn?, onClick: @escaping () -> Void) {
             onPress = { [weak self] _ in
                 guard let self else { return }
                 MediaSources.press(self.picture)
@@ -137,7 +138,7 @@ final class AttachedFilesView: FlippedView {
             }
             tip = file.name
             describe(file.name)
-            MediaSources.mark(picture, as: file.media.map { ViewedMedia(name: file.name, video: file.video, source: .media($0)) })
+            MediaSources.mark(picture, as: file.viewed(shownIn: shownIn))
             playButton.isHidden = !file.video
             guard file != shown || picture.picture == nil else { return }
             shown = file
@@ -173,5 +174,11 @@ final class AttachedFilesView: FlippedView {
         override func takesPress(at point: CGPoint) -> Bool {
             bounds.contains(point) && (playButton.isHidden || !playButton.frame.contains(point))
         }
+    }
+}
+
+extension AttachedFile {
+    func viewed(shownIn: ShownIn?) -> ViewedMedia? {
+        media.map { ViewedMedia(name: name, video: video, source: .media($0), shownIn: shownIn) }
     }
 }
