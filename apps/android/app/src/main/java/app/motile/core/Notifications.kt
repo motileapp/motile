@@ -13,7 +13,7 @@ enum class NotificationMode(val raw: String) {
     Off("off"), Notifications("notifications"), Sound("sound"), NotificationsAndSound("notifications_and_sound");
 
     companion object {
-        fun of(raw: String?): NotificationMode = entries.firstOrNull { it.raw == raw } ?: Notifications
+        fun of(raw: String?): NotificationMode = entries.firstOrNull { it.raw == raw } ?: NotificationsAndSound
     }
 }
 
@@ -53,7 +53,7 @@ class AlertChoice(val isOn: (AlertChoices) -> Boolean, val with: (AlertChoices, 
 
 /** This device's notification settings, which the core keeps. */
 data class NotificationSettings(
-    val mode: NotificationMode = NotificationMode.Notifications,
+    val mode: NotificationMode = NotificationMode.NotificationsAndSound,
     /** While the client is in front on another thread, an alert shows inside it. Desktop clients only. */
     val toasts: Boolean = false,
     val choices: AlertChoices = AlertChoices(),

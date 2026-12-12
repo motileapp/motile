@@ -19,9 +19,9 @@ const REMEMBERED_ALERTS: usize = 200;
 #[serde(rename_all = "snake_case")]
 pub enum Mode {
     Off,
-    #[default]
     Notifications,
     Sound,
+    #[default]
     NotificationsAndSound,
 }
 
@@ -35,8 +35,11 @@ impl Mode {
     }
 }
 
+/// The settings' version, for what changed in what was kept: 2 made alerts sound by default.
+const SETTINGS_VERSION: u32 = 2;
+
 /// This device's notification settings.
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(default)]
 pub struct Settings {
     /// On a phone, the system shows its pushes: `off` stops them and the others keep them.
@@ -47,14 +50,41 @@ pub struct Settings {
     pub choices: AlertChoices,
     /// A phone shows what the agents do while they work: a Live Activity, or an ongoing notification.
     pub live: bool,
+    /// Kept settings from before this field are version 1.
+    pub version: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            mode: Mode::default(),
+            toasts: false,
+            choices: AlertChoices::default(),
+            live: false,
+            version: SETTINGS_VERSION,
+        }
+    }
 }
 
 impl Settings {
     pub fn load(data_dir: &Path) -> Self {
         std::fs::read(data_dir.join(FILE))
             .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .map(Self::kept)
             .unwrap_or_default()
+    }
+
+    /// The kept settings, brought up to this version: alerts that came without sound, the old
+    /// default which turning notifications on also chose, now sound.
+    fn kept(json: serde_json::Value) -> Self {
+        let version = json.get("version").and_then(serde_json::Value::as_u64).unwrap_or(1);
+        let mut settings: Self = serde_json::from_value(json).unwrap_or_default();
+        if version < 2 && settings.mode == Mode::Notifications {
+            settings.mode = Mode::NotificationsAndSound;
+        }
+        settings.version = SETTINGS_VERSION;
+        settings
     }
 
     pub fn save(&self, data_dir: &Path) {
@@ -254,10 +284,26 @@ mod tests {
         let elsewhere = shown(&settings, AlertKind::Finished, &at(true, false)).unwrap();
         assert_eq!(elsewhere, Shown { system: false, sound: true, toast: true });
         let by_default = shown(&Settings::default(), AlertKind::Finished, &at(false, false));
-        assert_eq!(by_default, Some(Shown { system: true, sound: false, toast: false }));
+        assert_eq!(by_default, Some(Shown { system: true, sound: true, toast: false }));
         assert_eq!(shown(&settings, AlertKind::Finished, &at(true, true)), None);
         let unfocused_on_thread = shown(&settings, AlertKind::Approval, &at(false, true)).unwrap();
         assert!(unfocused_on_thread.system);
+    }
+
+    #[test]
+    fn kept_settings_without_sound_come_back_with_it_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = r#"{"mode": "notifications", "toasts": true, "live": true}"#;
+        std::fs::write(dir.path().join(FILE), old).unwrap();
+        let loaded = Settings::load(dir.path());
+        assert_eq!(loaded.mode, Mode::NotificationsAndSound);
+        assert!(loaded.toasts && loaded.live);
+        let quiet = Settings { mode: Mode::Notifications, ..loaded };
+        quiet.save(dir.path());
+        assert_eq!(Settings::load(dir.path()).mode, Mode::Notifications);
+        std::fs::write(dir.path().join(FILE), r#"{"mode": "off"}"#).unwrap();
+        assert_eq!(Settings::load(dir.path()).mode, Mode::Off);
+        assert_eq!(Settings::load(&dir.path().join("none")).mode, Mode::NotificationsAndSound);
     }
 
     #[test]
@@ -318,9 +364,9 @@ mod tests {
         assert!(off.live);
         let on = registration(&device, &Settings::default());
         assert!(on.choices.allows(AlertKind::Finished));
-        assert!(!on.choices.sound);
-        let loud = registration(&device, &Settings { mode: Mode::NotificationsAndSound, ..Settings::default() });
-        assert!(loud.choices.sound);
+        assert!(on.choices.sound);
+        let quiet = registration(&device, &Settings { mode: Mode::Notifications, ..Settings::default() });
+        assert!(!quiet.choices.sound);
     }
 
     #[test]
