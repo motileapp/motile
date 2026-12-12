@@ -562,6 +562,15 @@ private struct RowButtons: View {
 
 #endif
 
+extension View {
+    /// Stands a button at the end of a row's first line, `ThreadRow.buttonInset` from the row's top
+    /// and side, on a line `lowered` below where a thread's row has it.
+    func firstLineButton(lowered: CGFloat = 0) -> some View {
+        padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+            .offset(y: ThreadRow.buttonInset - ThreadRow.lineInset - lowered)
+    }
+}
+
 /// An active thread: its project and what it is doing on the first line, its title on the second,
 /// its branch (or its folder outside git), its pull request, its server and its agent on the third.
 /// It is redrawn only when what it shows changes.
@@ -583,8 +592,12 @@ struct ThreadRow: View, Equatable {
     static let topPadding: CGFloat = 5
     static let bottomPadding: CGFloat = 7
     static let titleHeight = scaled(16)
-    /// A button on the first line is as far from the row's side as from its top.
-    static let buttonInset = topPadding + (scaled(22) - ControlSize.small.height) / 2
+    /// A button on the first line is as far from the row's top as from its side, its corners
+    /// concentric with the row's.
+    static let buttonInset = Radius.md - ControlSize.small.radius
+    /// How far a small button in the middle of the first line would stand from the row's top. Key
+    /// caps end as far from the side.
+    static let lineInset = topPadding + (scaled(22) - ControlSize.small.height) / 2
     /// How tall the row is, without the gap around it.
     static let height = topPadding + scaled(22) + 1 + titleHeight + 5 + scaled(16) + bottomPadding
 
@@ -605,10 +618,10 @@ struct ThreadRow: View, Equatable {
                 if let jump {
                     KeyCaps([jump])
                         .foregroundStyle(Color.themeForeground)
-                        .padding(.trailing, Self.buttonInset - Self.sidePadding)
+                        .padding(.trailing, Self.lineInset - Self.sidePadding)
                 } else if hovering && (!thread.unfinished || store.snoozes(thread)) && !store.onRemovedServer(thread) && !thread.deleting {
                     RowButtons(thread: thread)
-                        .padding(.trailing, Self.buttonInset - Self.sidePadding)
+                        .firstLineButton()
                 } else {
                     ThreadStatus(thread: thread, readOnly: store.onRemovedServer(thread))
                 }
@@ -811,7 +824,7 @@ private struct DraftRow: View {
                     }
                 } else if hovering {
                     ActionButton(icon: .x, help: "Discard draft", size: .small) { store.discard(listed.draft) }
-                        .padding(.trailing, ThreadRow.buttonInset - ThreadRow.sidePadding)
+                        .firstLineButton()
                 } else {
                     HStack(spacing: 3) {
                         Image(.file, size: .sm)
