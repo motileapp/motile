@@ -129,6 +129,8 @@ pub struct Gateway {
     pub log: Log,
     /// The captured request opened from the log, by its entry.
     pub captured: Option<(i64, Loaded<Option<Captured>>)>,
+    /// The release the sheet that says how to update the gateway was opened for.
+    pub explaining_update: Option<String>,
     /// What the core was last told about whether a view shows the gateway.
     watching: bool,
     page_open: bool,
@@ -137,6 +139,30 @@ pub struct Gateway {
 impl Gateway {
     pub fn exists(&self) -> bool {
         self.view.as_ref().is_some_and(|view| view.exists)
+    }
+}
+
+/// The gateway's version against the latest release, which its settings and the sidebar say.
+pub trait GatewayVersion {
+    /// Whether a newer release is out than the one the gateway runs.
+    fn behind(&self, latest: Option<&str>) -> bool;
+    /// "v0.1.267 · v0.1.300 is available", "v0.1.267 · Up to date", or "v0.1.267" while the latest
+    /// isn't known.
+    fn version_text(&self, latest: Option<&str>) -> Option<String>;
+}
+
+impl GatewayVersion for View {
+    fn behind(&self, latest: Option<&str>) -> bool {
+        self.version.as_deref().is_some_and(|version| crate::models::is_older(version, latest))
+    }
+
+    fn version_text(&self, latest: Option<&str>) -> Option<String> {
+        let version = self.version.as_ref()?;
+        let Some(latest) = latest else { return Some(format!("v{version}")) };
+        if !self.behind(Some(latest)) {
+            return Some(format!("v{version} · Up to date"));
+        }
+        Some(format!("v{version} · v{latest} is available"))
     }
 }
 
@@ -290,6 +316,16 @@ impl Store {
         self.gateway_command(Command::GatewayRemoveAccount { account });
     }
 
+    /// Opens the sheet that says how to update the gateway to the latest release, which Motile
+    /// can't do: the user deployed it.
+    pub fn explain_gateway_update(&mut self) {
+        self.gateway.explaining_update = Some(self.updater.latest.clone().unwrap_or_default());
+    }
+
+    pub fn close_gateway_update(&mut self) {
+        self.gateway.explaining_update = None;
+    }
+
     pub fn capture_gateway(&mut self, capture: Capture) {
         self.gateway_command(Command::GatewayCapture { capture });
     }
@@ -369,6 +405,39 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn gateway(version: Option<&str>) -> View {
+        View {
+            exists: true,
+            name: None,
+            key: None,
+            added_at: None,
+            connection: motile_core::gateway::Reach::Connected,
+            status_text: "Connected".into(),
+            error: None,
+            version: version.map(Into::into),
+            accounts: Vec::new(),
+            capture: motile_core::gateway::CaptureView { capture: Capture::Off, on: false, text: String::new() },
+            sign_in: None,
+            log_head: None,
+            mcp_servers: None,
+            calls_head: None,
+            known: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_gateway_says_its_version_against_the_latest() {
+        let known = gateway(Some("0.1.267"));
+        assert_eq!(known.version_text(Some("0.1.268")).as_deref(), Some("v0.1.267 · v0.1.268 is available"));
+        assert!(known.behind(Some("0.1.268")));
+        assert_eq!(known.version_text(Some("0.1.267")).as_deref(), Some("v0.1.267 · Up to date"));
+        assert!(!known.behind(Some("0.1.267")));
+        assert_eq!(known.version_text(None).as_deref(), Some("v0.1.267"));
+        let unknown = gateway(None);
+        assert_eq!(unknown.version_text(Some("0.1.268")), None);
+        assert!(!unknown.behind(Some("0.1.268")));
+    }
 
     #[test]
     fn a_captured_request_is_its_headers_then_its_body() {

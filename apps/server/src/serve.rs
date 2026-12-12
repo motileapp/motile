@@ -604,6 +604,10 @@ impl Server {
                 crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)
             }
             Request::SetAutoUpdate { enabled } => hub.set_auto_update(enabled).map(|_| Message::Ok),
+            Request::UpdateAgent { agent } => {
+                hub.update_agent(agent);
+                Ok(Message::Ok)
+            }
             Request::ReleaseFound => {
                 hub.release_found();
                 Ok(Message::Ok)
@@ -798,6 +802,8 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
             return Ok(());
         }
         hub.set_update(Some(ServerUpdate::Installing { percent: None }));
+        // Its agents come up to date with it, and it restarts once they have.
+        hub.update_agents_behind();
         let installed = match std::env::current_exe() {
             Ok(program) => install(Some(&mut send), &hub, None, program).await,
             Err(error) => Err(error.into()),
@@ -846,6 +852,7 @@ pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()
     }
     tracing::info!(version, "installing an update");
     hub.set_update(Some(ServerUpdate::Installing { percent: None }));
+    hub.update_agents_behind();
     let program = match &waiting {
         Some(waiting) => Ok(waiting.program.clone()),
         None => std::env::current_exe().map_err(anyhow::Error::from),
@@ -917,7 +924,8 @@ async fn restart_when_idle(hub: Arc<Hub>, program: PathBuf) {
             _ = RESTART_NOW.notified() => now = true,
         }
     }
-    while hub.updating.load(Ordering::SeqCst) {
+    // An agent's update stopped halfway could leave its CLI broken.
+    while hub.updating.load(Ordering::SeqCst) || hub.agents_updating() {
         tokio::time::sleep(IDLE_CHECK).await;
     }
     hub.set_update(Some(ServerUpdate::Restarting));

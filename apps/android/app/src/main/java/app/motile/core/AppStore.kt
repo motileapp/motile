@@ -2249,6 +2249,11 @@ class AppStore(private val context: Context) {
         }
     }
 
+    /** Has the server update the agent's CLI, or install it when it isn't installed. Its row follows the update the server says it runs. */
+    fun updateAgent(agent: Agent, server: Server) {
+        core.send("update_agent", mapOf("server_id" to server.id, "agent" to agent.raw)) { alert(it) }
+    }
+
     /** Shows why a server's update failed, or the command that installs it on a server that can't itself. */
     fun updateFailed(serverID: String, error: CoreError) {
         val install = error.install ?: return alert(error)

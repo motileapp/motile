@@ -457,6 +457,8 @@ struct Server: Equatable, Identifiable {
     let defaultBranchInstructions: String
     /// The agents installed on the server, with their versions.
     let agents: [Agent: String]
+    /// Every agent the server knows, installed or not, with its newest release and its update.
+    let agentReleases: [AgentRelease]
     /// The agents' accounts, the default ones first.
     let agentAccounts: [AgentAccount]
     /// The account a new thread is better off starting on, by account id and model id.
@@ -540,12 +542,8 @@ struct Server: Equatable, Identifiable {
         let naming = info?.object("branch_instructions")
         branchInstructions = naming?.string("text") ?? ""
         defaultBranchInstructions = naming?.string("default") ?? ""
-        var installed: [Agent: String] = [:]
-        for agent in info?.objects("agents") ?? [] {
-            guard let kind = Agent(rawValue: agent.string("agent")), let version = agent.optionalString("version") else { continue }
-            installed[kind] = version
-        }
-        agents = installed
+        agentReleases = (info?.objects("agents") ?? []).compactMap(AgentRelease.init(json:))
+        agents = Dictionary(uniqueKeysWithValues: agentReleases.compactMap { release in release.version.map { (release.agent, $0) } })
         let accounts = (info?.objects("agent_accounts") ?? []).map(AgentAccount.init(json:))
         // A server from before accounts runs only Claude Code and Codex.
         agentAccounts = accounts.isEmpty ? [Agent.claude, .codex].map(Server.defaultAccount(of:)) : accounts
@@ -557,6 +555,11 @@ struct Server: Equatable, Identifiable {
         account.id = agent.rawValue
         account.name = "Default"
         return account
+    }
+
+    /// The installed agents a newer release is out for, which the server can update.
+    var agentsBehind: [AgentRelease] {
+        agentReleases.filter { $0.behind && $0.updateCommand != nil }
     }
 
     /// Whether threads there can move between accounts and agents.
@@ -1612,6 +1615,49 @@ struct StopQuestion: Identifiable {
             title: question, message: "What they did so far stays in their threads.",
             answers: [Answer(title: "Stop", variant: .danger) { store.stopNow(threadID: threadID) }]
         )
+    }
+}
+
+/// How an agent's CLI stands on a server: its version, its newest release and what updates it.
+struct AgentRelease: Equatable, Identifiable {
+    let agent: Agent
+    /// Nil when it isn't installed there.
+    let version: String?
+    let latest: String?
+    /// What updates it, or installs it when it isn't installed. Nil when the server can't tell how
+    /// it was installed, or is too old to update agents.
+    let updateCommand: String?
+    let update: Update?
+
+    enum Update: Equatable {
+        case running
+        case failed(String)
+    }
+
+    var id: Agent { agent }
+
+    init?(json: JSON) {
+        guard let agent = Agent(rawValue: json.string("agent")) else { return nil }
+        self.agent = agent
+        version = json.optionalString("version")
+        latest = json.optionalString("latest")
+        updateCommand = json.optionalString("update_command")
+        update = json.object("update").map { update in
+            update.string("state") == "failed" ? .failed(update.string("message")) : .running
+        }
+    }
+
+    /// Whether a newer release is out than the one installed.
+    var behind: Bool {
+        guard let version else { return false }
+        return Version.isOlder(version, than: latest)
+    }
+
+    var updating: Bool { update == .running }
+
+    var failure: String? {
+        guard case .failed(let message) = update else { return nil }
+        return message
     }
 }
 

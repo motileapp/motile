@@ -29,6 +29,7 @@ import app.motile.LocalCloseSheet
 import app.motile.LocalStore
 import app.motile.core.Agent
 import app.motile.core.AgentAccount
+import app.motile.core.AgentRelease
 import app.motile.core.AllServers
 import app.motile.core.AppStore
 import app.motile.core.OpenSettings
@@ -61,8 +62,11 @@ import app.motile.platform.Symbol
 import app.motile.theme.LocalPalette
 import app.motile.theme.Radius
 import app.motile.theme.SurfaceBox
+import app.motile.theme.Theme
 import app.motile.ui.SheetBarButton
+import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
+import app.motile.ui.ContextMenuArea
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Icon
 import app.motile.ui.Modal
@@ -190,7 +194,7 @@ private fun SettingsGroups.autoUpdating(store: AppStore) {
     if (servers.isEmpty()) return
     toggles(
         "auto-update", "Update automatically", servers,
-        caption = "A server installs each new release as it comes out, and restarts once no agent works there.",
+        caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.",
         all = allServers(store, AllServers::autoUpdate) { copy(autoUpdate = it) },
         isOn = { it.autoUpdate == true },
     ) { server, on -> store.setAutoUpdate(on, server) }
@@ -300,7 +304,7 @@ private fun SettingsGroups.backup(store: AppStore, navigator: SettingsNavigator,
 }
 
 private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAccount, Boolean) -> Unit, remove: (Removal) -> Unit) {
-    if (store.servers.isEmpty()) return note("The accounts your agents work with are set on each of your servers, once you have one.")
+    if (store.servers.isEmpty()) return note("Your agents and the accounts they work with are set on each of your servers, once you have one.")
     store.servers.forEachIndexed { index, server ->
         group(
             id = if (index == 0) "agent-accounts" else "agent-accounts/${server.id}",
@@ -310,8 +314,9 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
                     Text(server.name, size = NOTE_TEXT, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground, maxLines = 1)
                 }
             },
-            footer = "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another.",
+            footer = "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.",
         ) {
+            for (release in server.agentReleases) row { AgentReleaseRow(release, connected = server.state == Server.State.Connected) { store.updateAgent(release.agent, server) } }
             val reason = server.accountsUnavailable
             if (reason != null) {
                 row { SettingsRow { RowText(reason, color = LocalPalette.current.mutedForeground) } }
@@ -333,6 +338,32 @@ private fun SettingsGroups.agentAccounts(store: AppStore, edit: (Server, AgentAc
             }
         }
     }
+}
+
+/** An agent's version and what updates or installs it. Held, it offers to copy that command. */
+@Composable
+private fun AgentReleaseRow(release: AgentRelease, connected: Boolean, update: () -> Unit) {
+    val command = release.updateCommand
+    val failure: (@Composable () -> Unit)? = release.failure?.let { failure ->
+        { Text(failure, style = Theme.uiMono(NOTE_TEXT), color = LocalPalette.current.mutedForeground, maxLines = 4) }
+    }
+    val row = @Composable {
+        SettingsRow {
+            SettingsItem(release.agent.title, release.settingsDescription, lines = Int.MAX_VALUE, warning = release.failureWarning, footer = failure) {
+                Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) {
+                    AgentIcon(release.agent, size = SettingsTile.symbolSize, muted = if (release.version == null) 1f else 0f)
+                }
+            }
+            release.actionTitle?.let { title ->
+                ActionButton(
+                    title, variant = ButtonVariant.Secondary, size = ControlSize.Regular, pending = release.updating, pendingTitle = release.pendingTitle,
+                    disabled = !connected, onClick = update,
+                )
+            }
+        }
+    }
+    if (command == null) return row()
+    ContextMenuArea({ item("Copy ${if (release.version == null) "Install" else "Update"} Command", Symbol.Copy) { Platform.copy(command) } }) { row() }
 }
 
 /** An account: pressed it opens to change, held it offers the same, making it its agent's default and its removal. The gateway's opens the gateway's page and is only made default. */
@@ -572,7 +603,7 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
                 group(footer = server.error?.takeIf { server.isIncompatible }) {
                     row {
                         SettingsLabeled(updateLabel(store, server)) {
-                            ServerUpdateStatus(server, ButtonVariant.Secondary, ControlSize.Regular) {}
+                            ServerUpdateStatus(server, agents = false, variant = ButtonVariant.Secondary, size = ControlSize.Regular) {}
                         }
                     }
                 }

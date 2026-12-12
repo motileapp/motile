@@ -22,14 +22,14 @@ use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
-    AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentLimits, AgentNotice, AllServers,
-    Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed, ContinueSettings,
-    CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd, Interruption, Item,
-    ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent, OriginActivity, OriginUsage,
-    PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction, QUESTION_TOOL, Queued,
-    QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, SkillMention, Subagent, Thread,
-    ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree,
-    bot_of_project, keep_newer,
+    AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo, AgentLimits, AgentNotice,
+    AgentUpdate, AllServers, Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed,
+    ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd,
+    Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent,
+    OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction,
+    QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate,
+    SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome,
+    TurnStarter, TurnSummary, Worktree, bot_of_project, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -290,6 +290,10 @@ pub struct Hub {
     pub(crate) updating: std::sync::atomic::AtomicBool,
     /// Wakes the task that looks for a new release, as the setting was just turned on.
     auto_update_due: tokio::sync::Notify,
+    /// The agents' newest releases and the updates of their CLIs that run.
+    agent_updates: crate::agents::updates::Updates,
+    /// Wakes the task that looks for the agents' newest releases.
+    agent_check_due: tokio::sync::Notify,
     auto_update: AtomicBool,
     all_servers: std::sync::Mutex<AllServers>,
     server_map: std::sync::Mutex<ServerMap>,
@@ -654,6 +658,8 @@ impl Hub {
             servers_back: std::sync::Mutex::default(),
             updating: std::sync::atomic::AtomicBool::new(false),
             auto_update_due: tokio::sync::Notify::new(),
+            agent_updates: Default::default(),
+            agent_check_due: tokio::sync::Notify::new(),
             auto_update: AtomicBool::new(store.setting(AUTO_UPDATE).is_some_and(|value| value == "true")),
             all_servers: std::sync::Mutex::new(
                 store.setting(ALL_SERVERS).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default(),
@@ -1089,7 +1095,7 @@ impl Hub {
             hostname: Environment::hostname(),
             home: self.environment.variables.get("HOME").cloned().unwrap_or_default(),
             projects_folder: Some(self.projects_folder().to_string_lossy().into_owned()),
-            agents: self.environment.agents(),
+            agents: self.agents(),
             models: self.models(),
             agent_accounts: self.agent_accounts().into_iter().map(agent_accounts::redacted).collect(),
             text_model: self.writer_pick(WriterPurpose::Text).model,
@@ -1529,9 +1535,121 @@ impl Hub {
         crate::agents::installs::watch(self.environment.clone(), move || {
             let Some(hub) = hub.upgrade() else { return false };
             tracing::info!("the installed agents changed: {:?}", hub.environment.agents());
-            hub.announce_server();
-            tokio::spawn(async move { hub.refresh_models().await });
+            hub.agents_changed();
             true
+        });
+    }
+
+    fn agents_changed(self: &Arc<Self>) {
+        self.announce_server();
+        self.agent_check_due.notify_one();
+        let hub = self.clone();
+        tokio::spawn(async move { hub.refresh_models().await });
+    }
+
+    /// The installed agents with their newest releases and what updates them.
+    fn agents(&self) -> Vec<AgentInfo> {
+        let home = self.environment.variables.get("HOME").cloned().unwrap_or_default();
+        let mut agents = self.environment.agents();
+        for info in &mut agents {
+            let path = self.environment.executable(info.agent);
+            info.latest = self.agent_updates.latest(info.agent);
+            info.update_command = crate::agents::updates::update_command(info.agent, path.as_deref(), &home);
+            info.update = self.agent_updates.update(info.agent, info.version.as_deref());
+        }
+        agents
+    }
+
+    /// Looks for the agents' newest releases when the server starts, every `CHECK_EVERY` and when an
+    /// agent's CLI changed, and updates the ones behind while the server updates itself.
+    pub fn keep_agents_current(self: &Arc<Self>) {
+        let hub = Arc::downgrade(self);
+        tokio::spawn(async move {
+            loop {
+                let Some(current) = hub.upgrade() else { return };
+                current.check_agents().await;
+                if current.auto_updates() {
+                    current.update_agents_behind();
+                }
+                let due = async {
+                    tokio::select! {
+                        _ = tokio::time::sleep(crate::agents::updates::CHECK_EVERY) => {}
+                        _ = current.agent_check_due.notified() => {}
+                    }
+                };
+                due.await;
+            }
+        });
+    }
+
+    async fn check_agents(&self) {
+        let mut changed = false;
+        for agent in agent_accounts::AGENTS {
+            let path = self.environment.executable(agent);
+            match crate::agents::updates::latest(agent, path.as_deref()).await {
+                Ok(latest) => changed |= self.agent_updates.set_latest(agent, Some(latest)),
+                Err(error) => tracing::debug!("couldn't find {agent:?}'s newest release: {error:#}"),
+            }
+        }
+        if changed {
+            self.announce_server();
+        }
+    }
+
+    /// Updates the agents a newer release is out for, but not one whose last update failed: the
+    /// user tries that one again.
+    pub(crate) fn update_agents_behind(self: &Arc<Self>) {
+        for agent in self.agents() {
+            let behind = match (&agent.version, &agent.latest) {
+                (Some(version), Some(latest)) => crate::agents::updates::is_older(version, latest),
+                _ => false,
+            };
+            if behind && agent.update_command.is_some() && !matches!(agent.update, Some(AgentUpdate::Failed { .. })) {
+                self.update_agent(agent.agent);
+            }
+        }
+    }
+
+    /// Whether an agent's CLI is updating, which a restart of the server waits for.
+    pub(crate) fn agents_updating(&self) -> bool {
+        self.agent_updates.any_running()
+    }
+
+    /// Updates the agent's CLI, or installs it, with what `agents` says updates it. The agents that
+    /// work keep the version they started with.
+    pub fn update_agent(self: &Arc<Self>, agent: Agent) {
+        let home = self.environment.variables.get("HOME").cloned().unwrap_or_default();
+        let path = self.environment.executable(agent);
+        let Some(command) = crate::agents::updates::update_command(agent, path.as_deref(), &home) else { return };
+        if !self.agent_updates.start(agent) {
+            return;
+        }
+        self.announce_server();
+        let hub = self.clone();
+        tokio::spawn(async move {
+            let before = hub.environment.version(agent);
+            tracing::info!("updating {agent:?}: {command}");
+            let ran = crate::agents::updates::run(&command, &hub.environment.variables).await;
+            hub.environment.refresh_agent(agent).await;
+            let after = hub.environment.version(agent);
+            let latest = hub.agent_updates.latest(agent);
+            let failed = match ran {
+                Err(error) => Some(error),
+                Ok(()) if after.is_none() => Some("It ran, but the agent isn't where Motile looks for it.".to_string()),
+                Ok(()) => match (&after, &latest) {
+                    (Some(version), Some(latest))
+                        if before == after && crate::agents::updates::is_older(version, latest) =>
+                    {
+                        Some(format!("It ran, but this is still {version}. Its installer may not have {latest} yet."))
+                    }
+                    _ => None,
+                },
+            };
+            if let Some(error) = &failed {
+                tracing::warn!("couldn't update {agent:?}: {error}");
+            }
+            hub.agent_updates.finish(agent, after, failed);
+            hub.agents_changed();
         });
     }
 
@@ -1572,6 +1690,7 @@ impl Hub {
         self.announce_server();
         if enabled {
             self.auto_update_due.notify_one();
+            self.agent_check_due.notify_one();
         }
         Ok(())
     }

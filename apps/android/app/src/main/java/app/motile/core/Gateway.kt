@@ -47,6 +47,9 @@ data class GatewayView(
 
     fun accounts(of: Agent): List<GatewayAccount> = accounts.filter { it.agent == of }
 
+    /** Whether a newer release is out than the one the gateway runs. */
+    fun behind(latest: String?): Boolean = version?.let { Version.isOlder(it, than = latest) } ?: false
+
     companion object {
         fun of(json: JSON) = GatewayView(
             exists = json.bool("exists"),

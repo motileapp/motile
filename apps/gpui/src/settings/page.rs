@@ -20,8 +20,9 @@ use super::agent_gateway::AgentGatewayPage;
 use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, Targets, column, found_label, group, item_group,
-    label, large_outset, more, note, proxied_label, row, row_outset, row_with, switch_row, target,
+    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, column, found_label, group,
+    item_group, label, large_outset, more, note, proxied_label, row, row_outset, row_with, switch_row, target,
+    warned_label,
 };
 use super::links::{LinksCanvas, server_target};
 use super::mcp_gateway::McpGatewayPage;
@@ -31,7 +32,9 @@ use super::voice::{ProjectWordsSheet, VoicePage};
 use super::voice_key_sheet::VoiceKeySheet;
 use crate::composer::{effort_label, effort_symbol};
 use crate::format;
-use crate::models::{self, AGENTS, AgentAccountExt, Project, Server, agent_name, new_account};
+use crate::models::{
+    self, AGENTS, AgentAccountExt, AgentRelease, AgentReleaseExt, Project, Server, agent_name, new_account,
+};
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
 use crate::store::settings::{ALERT_CHOICES, PULL_DEFAULT_BRANCH_CAPTION, SettingsSection};
@@ -498,6 +501,7 @@ impl SettingsPage {
         for (index, server) in servers.iter().enumerate() {
             let half = HALF_GAP;
             let status = ServerUpdateStatus::new(&self.store, server)
+                .agents(false)
                 .variant(Variant::Outline)
                 .size(ControlSize::Large)
                 .surface(Surface::Card)
@@ -696,7 +700,7 @@ impl SettingsPage {
             |store, server, on| store.set_auto_update(on, server),
             cx,
         ));
-        let caption = "A server installs each new release as it comes out, and restarts once no agent works there.";
+        let caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.";
         Some(group("auto-update", "Update automatically", Some(caption), true, rows, cx))
     }
 
@@ -902,25 +906,25 @@ impl SettingsPage {
         rows
     }
 
-    /// The accounts each server's agents work with, a card for each server.
+    /// Each server's agents, a card for each server: their versions and updates, and under each
+    /// agent the accounts it works with.
     fn agents(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let servers: Vec<Server> = self.store.read(cx).live_servers().cloned().collect();
         if servers.is_empty() {
             return vec![note(
-                "The accounts your agents work with are set on each of your servers, once you have one.",
+                "Your agents and the accounts they work with are set on each of your servers, once you have one.",
                 cx,
             )];
         }
         let cards = servers.iter().enumerate().map(|(index, server)| {
-            card_default(div().flex().flex_col(), cx).children(self.agent_accounts(index, server, cx))
+            card_default(div().flex().flex_col(), cx).children(self.agents_of(index, server, cx))
         });
         let cards = vec![div().flex().flex_col().gap(px(24.)).children(cards).into_any_element()];
-        let caption =
-            "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another.";
-        vec![group("agent-accounts", "Provider Accounts", Some(caption), false, cards, cx)]
+        let caption = "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.";
+        vec![group("agent-accounts", "Agents", Some(caption), false, cards, cx)]
     }
 
-    fn agent_accounts(&self, index: usize, server: &Server, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn agents_of(&self, index: usize, server: &Server, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let c = colors(cx);
         let unavailable = accounts_unavailable(server);
         let name = div()
@@ -931,72 +935,167 @@ impl SettingsPage {
             .child(icons::symbol("server", IconSize::Md))
             .child(div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).child(server.name.clone()))
             .into_any_element();
-        if let Some(reason) = unavailable {
-            let reason = div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(reason).into_any_element();
-            return vec![row(vec![name], vec![reason]).into_any_element()];
-        }
         let installed: Vec<Agent> = AGENTS.into_iter().filter(|agent| server.agents.contains_key(agent)).collect();
-        let first = installed.first().copied().unwrap_or(Agent::Claude);
-        let add = self.edit_account(server, new_account(first), false, cx);
-        let button = large(("add-account", index), "Add Account")
-            .symbol("plus")
-            .disabled(installed.is_empty())
-            .on_click(move |_, window, cx| add(window, cx));
-        let mut rows = vec![row(vec![name], vec![button.into_any_element()]).into_any_element()];
-        let page = cx.weak_entity();
-        let accounts =
-            server.agent_accounts.iter().filter(|account| installed.contains(&account.agent) && account.pin.is_none());
-        for (place, account) in accounts.enumerate() {
-            let edit = self.edit_account(server, account.clone(), false, cx);
-            let sign_in_label = account.sign_in_label();
-            let start_sign_in = self.edit_account(server, account.clone(), true, cx);
-            let sign_in = account.needs_sign_in().then(|| {
-                let start = start_sign_in.clone();
-                large(("account-sign-in", index * 1000 + place), "Sign In")
-                    .on_click(move |_, window, cx| start(window, cx))
-            });
-            let is_default = server.is_default_account(account);
-            let make_default = (!is_default).then(|| self.make_default(server, account));
-            let remove = Self::ask_removal(&page, Removal::Account(Box::new((account.clone(), server.clone()))));
-            let editable = !account.gateway;
-            let menu = (editable || make_default.is_some()).then(|| {
-                more(("account-menu", index * 1000 + place), "What to do with the account", move |_, _| {
-                    let (edit, remove, start_sign_in) = (edit.clone(), remove.clone(), start_sign_in.clone());
-                    Menu::new()
-                        .when_some(sign_in_label, |menu, label| {
-                            menu.symbol_item(label, "circle-user", move |window, cx| start_sign_in(window, cx))
-                        })
-                        .when(editable, |menu| menu.symbol_item("Edit", "pencil", move |window, cx| edit(window, cx)))
-                        .when_some(make_default.clone(), |menu, make_default| {
-                            menu.symbol_item("Make Default", "circle-check", move |window, cx| make_default(window, cx))
-                        })
-                        .when(editable, |menu| {
-                            menu.separator()
-                                .danger_symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
-                        })
+        let behind = server.agents_behind();
+        let update_all = (behind.len() > 1).then(|| {
+            let agents: Vec<Agent> =
+                behind.iter().filter(|release| !release.updating()).map(|release| release.agent).collect();
+            let (store, updated) = (self.store.clone(), server.clone());
+            large(("update-all-agents", index), "Update All")
+                .help(server.agents_behind_text())
+                .pending(behind.iter().all(|release| release.updating()))
+                .pending_title("Updating")
+                .disabled(!server.connected())
+                .margin(beside(0., HALF_GAP))
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        for agent in &agents {
+                            store.update_agent(*agent, &updated);
+                        }
+                        cx.notify();
+                    })
                 })
-            });
-            let description = account.settings_description(is_default);
-            let warning = account.sign_in_warning();
-            let leading = vec![
-                logos::agent_icon(account.agent, IconSize::Md, cx),
-                proxied_label(account.settings_title(), description, account.gateway, warning, cx),
-            ];
+        });
+        let accounts = match &unavailable {
+            Some(reason) => {
+                div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(reason.clone()).into_any_element()
+            }
+            None => {
+                let first = installed.first().copied().unwrap_or(Agent::Claude);
+                let add = self.edit_account(server, new_account(first), false, cx);
+                large(("add-account", index), "Add Account")
+                    .symbol("plus")
+                    .disabled(installed.is_empty())
+                    .margin(beside(if update_all.is_some() { HALF_GAP } else { 0. }, 0.))
+                    .on_click(move |_, window, cx| add(window, cx))
+                    .into_any_element()
+            }
+        };
+        let trailing = div().flex().items_center().children(update_all).child(accounts).into_any_element();
+        let mut rows = vec![row(vec![name], vec![trailing]).into_any_element()];
+        // An account's line starts where its name does, under its agent's.
+        let account_inset = INSET + IconSize::Md.side() + ROW_GAP;
+        for (place, release) in server.agent_releases.iter().enumerate() {
             rows.push(divider_on(Surface::Card, cx).into_any_element());
-            let trailing = match (sign_in, menu) {
-                (Some(sign_in), Some(menu)) => div()
-                    .flex()
-                    .items_center()
-                    .child(sign_in.margin(beside(0., HALF_GAP)))
-                    .child(menu.margin(beside(HALF_GAP, 0.)))
-                    .into_any_element(),
-                (Some(sign_in), None) => sign_in.into_any_element(),
-                (None, Some(menu)) => menu.into_any_element(),
-                (None, None) => div().into_any_element(),
-            };
-            rows.push(row(leading, vec![trailing]).into_any_element());
+            rows.push(self.agent_row(index * 10 + place, release, server, cx));
+            if unavailable.is_some() || release.version.is_none() {
+                continue;
+            }
+            let accounts =
+                server.agent_accounts.iter().filter(|account| account.agent == release.agent && account.pin.is_none());
+            for (number, account) in accounts.enumerate() {
+                rows.push(divider_on(Surface::Card, cx).ml(px(account_inset)).w_auto().into_any_element());
+                rows.push(self.account_row((index * 10 + place) * 1000 + number, account, server, cx));
+            }
         }
         rows
+    }
+
+    /// The agent's version, and what updates or installs it.
+    fn agent_row(&self, key: usize, release: &AgentRelease, server: &Server, cx: &mut Context<Self>) -> AnyElement {
+        let c = colors(cx);
+        let icon = match release.version {
+            Some(_) => logos::agent_icon(release.agent, IconSize::Md, cx),
+            None => logos::muted_agent_icon(release.agent, IconSize::Md, cx),
+        };
+        let failure = release.failure().map(|failure| {
+            let output = div()
+                .id(("agent-failure", key))
+                .text_size(TextSize::Xs)
+                .font_family(theme::MONO_FONT)
+                .text_color(c.muted_foreground)
+                .line_clamp(3)
+                .child(failure.to_string())
+                .tooltip(tooltip(failure.to_string()));
+            let copy = release.update_command.clone().map(|command| {
+                let copied = command.clone();
+                ActionButton::new(("copy-agent-command", key), "Copy Command")
+                    .symbol("copy")
+                    .help(command)
+                    .ghost()
+                    .small()
+                    .inline()
+                    .surface(Surface::Card)
+                    .on_click(move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())))
+            });
+            div().flex().flex_col().items_start().gap(px(2.)).child(output).children(copy).into_any_element()
+        });
+        let label = warned_label(
+            agent_name(release.agent).to_string(),
+            Some(release.settings_description()),
+            false,
+            release.failure_warning(),
+            failure,
+            cx,
+        );
+        let action = release.action_title().map(|title| {
+            let (store, updated, agent) = (self.store.clone(), server.clone(), release.agent);
+            large(("agent-update", key), title)
+                .when_some(release.action_help(), |button, help| button.help(help))
+                .pending(release.updating())
+                .pending_title(release.pending_title())
+                .disabled(!server.connected())
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.update_agent(agent, &updated);
+                        cx.notify();
+                    })
+                })
+                .into_any_element()
+        });
+        row(vec![icon, label], action.into_iter().collect()).into_any_element()
+    }
+
+    /// An account of an agent, under the agent's row.
+    fn account_row(&self, key: usize, account: &AgentAccount, server: &Server, cx: &mut Context<Self>) -> AnyElement {
+        let page = cx.weak_entity();
+        let edit = self.edit_account(server, account.clone(), false, cx);
+        let sign_in_label = account.sign_in_label();
+        let start_sign_in = self.edit_account(server, account.clone(), true, cx);
+        let sign_in = account.needs_sign_in().then(|| {
+            let start = start_sign_in.clone();
+            large(("account-sign-in", key), "Sign In").on_click(move |_, window, cx| start(window, cx))
+        });
+        let is_default = server.is_default_account(account);
+        let make_default = (!is_default).then(|| self.make_default(server, account));
+        let remove = Self::ask_removal(&page, Removal::Account(Box::new((account.clone(), server.clone()))));
+        let editable = !account.gateway;
+        let menu = (editable || make_default.is_some()).then(|| {
+            more(("account-menu", key), "What to do with the account", move |_, _| {
+                let (edit, remove, start_sign_in) = (edit.clone(), remove.clone(), start_sign_in.clone());
+                Menu::new()
+                    .when_some(sign_in_label, |menu, label| {
+                        menu.symbol_item(label, "circle-user", move |window, cx| start_sign_in(window, cx))
+                    })
+                    .when(editable, |menu| menu.symbol_item("Edit", "pencil", move |window, cx| edit(window, cx)))
+                    .when_some(make_default.clone(), |menu, make_default| {
+                        menu.symbol_item("Make Default", "circle-check", move |window, cx| make_default(window, cx))
+                    })
+                    .when(editable, |menu| {
+                        menu.separator()
+                            .danger_symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
+                    })
+            })
+        });
+        // An account named Default doesn't say it again.
+        let description = account.settings_description(is_default && account.name != "Default");
+        let title = if account.gateway { "Gateway".to_string() } else { account.name.clone() };
+        let leading = vec![
+            div().w(px(IconSize::Md.side())).into_any_element(),
+            proxied_label(title, description, account.gateway, account.sign_in_warning(), cx),
+        ];
+        let trailing = match (sign_in, menu) {
+            (Some(sign_in), Some(menu)) => div()
+                .flex()
+                .items_center()
+                .child(sign_in.margin(beside(0., HALF_GAP)))
+                .child(menu.margin(beside(HALF_GAP, 0.)))
+                .into_any_element(),
+            (Some(sign_in), None) => sign_in.into_any_element(),
+            (None, Some(menu)) => menu.into_any_element(),
+            (None, None) => div().into_any_element(),
+        };
+        row(leading, vec![trailing]).into_any_element()
     }
 
     fn make_default(&self, server: &Server, account: &AgentAccount) -> Run {

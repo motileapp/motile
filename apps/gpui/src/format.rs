@@ -52,6 +52,16 @@ pub fn percent(share: f64) -> String {
     system::percent(share).unwrap_or_else(|| plain_percent(share))
 }
 
+/// Names joined as a sentence lists them: "Codex", "Codex and Claude Code", "A, B, and C".
+pub fn list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [first, second] => format!("{first} and {second}"),
+        [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+    }
+}
+
 /// "820", "1.5K", "45.7M", "123B", "1.2T": at most three significant digits.
 pub fn abbreviated(count: u64) -> String {
     const UNITS: [&str; 5] = ["", "K", "M", "B", "T"];
@@ -222,6 +232,14 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn names_are_listed_as_a_sentence_lists_them() {
+        assert_eq!(list(&[]), "");
+        assert_eq!(list(&["Codex"]), "Codex");
+        assert_eq!(list(&["Codex", "Antigravity"]), "Codex and Antigravity");
+        assert_eq!(list(&["Claude Code", "Codex", "Antigravity"]), "Claude Code, Codex, and Antigravity");
+    }
 
     #[test]
     fn plain_amounts_read_as_us_english_does() {

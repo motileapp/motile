@@ -25,7 +25,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         var errorDescription: String? { message }
     }
 
-    private static let latestRelease = URL(string: "https://github.com/motileapp/motile/releases/latest")!
+    /// `MOTILE_LATEST_URL` stands in for GitHub's page, as for the servers of the dev apps.
+    private static let latestRelease = URL(string: ProcessInfo.processInfo.environment["MOTILE_LATEST_URL"] ?? "https://github.com/motileapp/motile/releases/latest")!
     private static let checkEvery: TimeInterval = 5 * 60
 
     private(set) var state = State.idle

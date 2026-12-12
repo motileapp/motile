@@ -15,7 +15,19 @@ import androidx.compose.ui.draw.clip
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import android.icu.text.ListFormatter
+import app.motile.core.AgentRelease
 import app.motile.core.AppUpdater
+import app.motile.core.SettingsEntry
+import app.motile.settings.pendingTitle
+import app.motile.composer.FirstThatFits
+import app.motile.ui.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
@@ -49,6 +61,8 @@ import app.motile.ui.Text
 @Composable
 fun ServerUpdateStatus(
     server: Server,
+    /** It offers to update the server's agents too, which the server's own settings leave to the Agents page. */
+    agents: Boolean = true,
     variant: ButtonVariant = ButtonVariant.Secondary,
     size: ControlSize = ControlSize.Small,
     otherwise: @Composable () -> Unit,
@@ -56,6 +70,9 @@ fun ServerUpdateStatus(
     val store = LocalStore.current
     val muted = Theme.colors.mutedForeground
     val update = store.serverUpdate(server)
+    val updated = rememberUpdatedAgents(server)
+    val updating = server.agentReleases.filter { it.updating }
+    val failed = server.agentReleases.filter { it.failure != null }
     when {
         update != null && update.waiting && !update.restarting -> Row(
             Modifier.semantics { contentDescription = "${server.shortName} restarts once its agents have finished" },
@@ -96,9 +113,77 @@ fun ServerUpdateStatus(
         server.state == Server.State.ClientOutdated -> ActionButton("Update App", help = server.error, variant = variant, size = size) {
             store.updater.update()
         }
+        !agents -> otherwise()
+        updating.isNotEmpty() -> Row(
+            Modifier.semantics { contentDescription = updating.joinToString("\n") { "${it.pendingTitle} ${it.agent.title}" } },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val first = updating.first()
+            Fitting(if (updating.size == 1) "${first.pendingTitle} ${first.agent.title}" else "Updating ${updating.size} agents", first.pendingTitle)
+            Spinner(size.symbol, color = muted)
+        }
+        updated.isNotEmpty() && server.agentsBehind.isEmpty() -> Row(
+            Modifier.semantics { contentDescription = "New threads use the new versions. Running agents keep theirs until they start again." },
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val first = updated.first()
+            Icon(Symbol.CircleCheck, size.symbol, color = Theme.colors.success)
+            Fitting(if (updated.size == 1) "${first.agent.title} ${first.version?.let { "v$it" } ?: "updated"}" else "${updated.size} agents updated", "Updated")
+        }
+        // What failed is said in full on the Agents page, which tries it again.
+        failed.isNotEmpty() -> ActionButton(
+            "Failed", Symbol.TriangleAlert, help = failedHelp(failed, server), variant = variant, size = size, tint = Theme.colors.warning,
+        ) {
+            SettingsEntry.all.firstOrNull { it.id == "agent-accounts" }?.let(store::openFoundSetting)
+        }
+        server.agentsBehind.isNotEmpty() && server.state == Server.State.Connected -> {
+            val versions = joined(server.agentsBehind.map { "${it.agent.title} v${it.latest ?: ""}" })
+            ActionButton("Update", help = "Update $versions on ${server.shortName}", variant = variant, size = size) {
+                for (release in server.agentsBehind) store.updateAgent(release.agent, server)
+            }
+        }
         else -> otherwise()
     }
 }
+
+/** The server's agents whose updates just finished, said for a moment. */
+@Composable
+private fun rememberUpdatedAgents(server: Server): List<AgentRelease> {
+    var updated by remember(server.id) { mutableStateOf(emptyList<AgentRelease>()) }
+    val before = remember(server.id) { arrayOf(server.agentReleases) }
+    LaunchedEffect(server.agentReleases) {
+        val previous = before[0]
+        before[0] = server.agentReleases
+        val done = server.agentReleases.filter { release -> release.update == null && previous.any { it.agent == release.agent && it.updating } }
+        if (done.isNotEmpty()) updated = updated.filter { old -> done.none { it.agent == old.agent } } + done
+    }
+    LaunchedEffect(updated) {
+        if (updated.isEmpty()) return@LaunchedEffect
+        delay(4_000)
+        updated = emptyList()
+    }
+    return updated
+}
+
+/** `text`, or `short` where the line has no room for it. */
+@Composable
+private fun Fitting(text: String, short: String) {
+    val muted = Theme.colors.mutedForeground
+    FirstThatFits(
+        Modifier,
+        { Text(text, size = TextSize.Xs, color = muted, maxLines = 1) },
+        { Text(short, size = TextSize.Xs, color = muted, maxLines = 1) },
+    )
+}
+
+private fun failedHelp(failed: List<AgentRelease>, server: Server): String {
+    val names = joined(failed.map { "${it.agent.title}'s" })
+    return "$names ${if (failed.size == 1) "update" else "updates"} on ${server.shortName} didn't work. See why in the Agents settings."
+}
+
+private fun joined(names: List<String>): String = ListFormatter.getInstance().format(names)
 
 internal fun progress(update: ServerUpdate): String {
     if (update.restarting) return "Restarting"

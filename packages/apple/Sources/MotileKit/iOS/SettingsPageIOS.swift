@@ -508,7 +508,7 @@ struct SettingsPage: View {
 
     @ViewBuilder private var agentAccounts: some View {
         if store.servers.isEmpty {
-            SettingsNote("The accounts your agents work with are set on each of your servers, once you have one.")
+            SettingsNote("Your agents and the accounts they work with are set on each of your servers, once you have one.")
         } else {
             ForEach(store.servers) { server in
                 Section {
@@ -517,7 +517,7 @@ struct SettingsPage: View {
                     Label(server.name, symbol: .server, size: .sm)
                         .settingsGroupTitle()
                 } footer: {
-                    Text("Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another.")
+                    Text("Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.")
                         .foregroundStyle(Color.themeMutedForeground)
                 }
             }
@@ -526,6 +526,33 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private func agentAccounts(of server: Server) -> some View {
+        ForEach(server.agentReleases) { release in
+            HStack(spacing: 12) {
+                SettingsItem(release.agent.name, description: release.settingsDescription, truncates: nil, warning: release.failureWarning) {
+                    AgentIcon(agent: release.agent, size: SettingsTile.symbolSize, muted: release.version == nil)
+                        .frame(width: SettingsTile.size, height: SettingsTile.size)
+                } footer: {
+                    if let failure = release.failure {
+                        Text(failure)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .lineLimit(4)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let title = release.actionTitle {
+                    ActionButton(title, variant: .secondary, size: .regular, pending: release.updating, pendingTitle: release.pendingTitle) {
+                        store.updateAgent(release.agent, on: server)
+                    }
+                    .disabled(server.state != .connected)
+                }
+            }
+            .contextMenu {
+                if let command = release.updateCommand {
+                    Button("Copy \(release.version == nil ? "Install" : "Update") Command") { Platform.copy(command) }
+                }
+            }
+        }
         if let reason = server.accountsUnavailable {
             Text(reason)
                 .foregroundStyle(Color.themeMutedForeground)
@@ -793,7 +820,7 @@ private struct ServerSettingsPage: View {
                     || store.canQueueUpdate(server) || store.hasQueuedUpdate(server) {
                     Section {
                         LabeledContent(updateLabel(server)) {
-                            ServerUpdateStatus(server: server, variant: .secondary, size: .regular) { EmptyView() }
+                            ServerUpdateStatus(server: server, agents: false, variant: .secondary, size: .regular) { EmptyView() }
                         }
                     } footer: {
                         if server.isIncompatible, let error = server.error { Text(error) }

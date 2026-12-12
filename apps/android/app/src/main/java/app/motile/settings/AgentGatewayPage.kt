@@ -80,6 +80,23 @@ internal object GatewayText {
     const val absent = "Runs on a machine that is always on"
     const val agentCaption = "Holds your Claude Code and Codex accounts. Every server's Gateway accounts use them."
     const val mcpCaption = "Signs in to each MCP server once. Every agent on every server and account gets its tools."
+
+    /** What the gateway runs, as its add sheet says. */
+    const val image = "ghcr.io/motileapp/motile-gateway:latest"
+
+    /** How the user updates the gateway, which Motile can't: it runs where they deployed it. */
+    const val updateHow = "Motile can't update a gateway you deployed. Redeploy it with the newest image:"
+    const val upToDate = "Your gateway is up to date."
+
+    fun releaseNotes(latest: String) = "https://github.com/motileapp/motile/releases/tag/v$latest"
+}
+
+/** Its version, and whether a newer one is out: "v0.1.267 · v0.1.300 is available". */
+fun GatewayView.versionText(latest: String?): String? {
+    val version = version ?: return null
+    if (latest == null) return "v$version"
+    if (!behind(latest)) return "v$version · Up to date"
+    return "v$version · v$latest is available"
 }
 
 /**
@@ -96,6 +113,7 @@ fun AgentGatewayPage() {
     var renaming by remember { mutableStateOf<GatewayAccount?>(null) }
     var removal by remember { mutableStateOf<Removal?>(null) }
     var pickingThread by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
     DisposableEffect(gateway) {
         gateway.watch(true)
         onDispose { gateway.watch(false) }
@@ -104,7 +122,7 @@ fun AgentGatewayPage() {
         gatewayHeader(view, GatewayText.agentCaption, add = {
             gateway.startAdding()
             adding = true
-        }) { removal = Removal.OfGateway(it) }
+        }, update = { updating = true }) { removal = Removal.OfGateway(it) }
         if (!view.exists) return@SettingsList
         for (agent in Agent.throughGateway) accounts(agent, view, gateway, rename = { renaming = it }) { removal = Removal.OfGatewayAccount(it) }
         group("gateway-log", header = "Log", footer = view.capture.text) {
@@ -120,6 +138,7 @@ fun AgentGatewayPage() {
         }
     }
     Modal(adding, onDismiss = { adding = false }) { AddGatewaySheet() }
+    Modal(updating, onDismiss = { updating = false }) { GatewayUpdateSheet(store.updater.latest ?: "") }
     Modal(view.signIn, onDismiss = { gateway.cancelSignIn() }) { SignInSheet(it) }
     Modal(pickingThread, onDismiss = { pickingThread = false }) { CaptureThreadSheet() }
     renaming?.let { account -> RenameAccountDialog(account) { renaming = null } }
@@ -130,7 +149,7 @@ fun AgentGatewayPage() {
  * The gateway's group, at the top of both its pages: the gateway and how the client stands with it, or
  * what one is and the way to add it, with what the page does with it under the group.
  */
-internal fun SettingsGroups.gatewayHeader(view: GatewayView, caption: String, add: () -> Unit, remove: (String) -> Unit) {
+internal fun SettingsGroups.gatewayHeader(view: GatewayView, caption: String, add: () -> Unit, update: () -> Unit, remove: (String) -> Unit) {
     group("gateway", header = "Gateway", footer = caption) {
         if (!view.exists) {
             row { SettingsRow { SettingsItem("No gateway", GatewayText.absent, lines = Int.MAX_VALUE, picture = { SettingsTile(Symbol.Waypoints) }) } }
@@ -139,7 +158,7 @@ internal fun SettingsGroups.gatewayHeader(view: GatewayView, caption: String, ad
         }
         val name = view.name ?: "Gateway"
         row { Header(view, name, add) { remove(name) } }
-        view.version?.let { version -> row { SettingsLabeled("Version", version) } }
+        if (view.version != null) row { VersionRow(view, update) }
     }
 }
 
@@ -154,6 +173,16 @@ private fun Header(view: GatewayView, name: String, add: () -> Unit, remove: () 
             divider()
             item("Remove Gateway", Symbol.Trash2, destructive = true, run = remove)
         }
+    }
+}
+
+/** The gateway's version, with the way to the sheet that says how to update it while a newer one is out. */
+@Composable
+private fun VersionRow(view: GatewayView, update: () -> Unit) {
+    val latest = LocalStore.current.updater.latest
+    SettingsRow {
+        SettingsItem(view.versionText(latest) ?: "", null)
+        if (latest != null && view.behind(latest)) ActionButton("Update", variant = ButtonVariant.Secondary, size = ControlSize.Regular, onClick = update)
     }
 }
 
@@ -314,18 +343,47 @@ internal fun AddGatewaySheet() {
         SettingsList(Modifier.weight(1f)) {
             group(bare = true, failure = gateway.enrollError.takeIf { enroll == null }) { row { EnrollStatus(enroll, gateway, replaced != null) } }
             if (enroll == null) return@SettingsList
-            group(header = "Steps") {
-                enroll.steps.forEachIndexed { index, step ->
-                    row {
-                        SettingsRow {
-                            Text("${index + 1}", style = Theme.uiDigits(ROW_TEXT, FontWeight.Medium), color = LocalPalette.current.mutedForeground)
-                            RowText(step, Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
+            steps(enroll.steps)
             group(header = "Command", bare = true) {
                 row { CommandBox(enroll.command, Modifier.fillMaxWidth(), spans = enroll.spans) }
+            }
+        }
+    }
+}
+
+/** A sheet's steps, numbered. */
+private fun SettingsGroups.steps(steps: List<String>) {
+    group(header = "Steps") {
+        steps.forEachIndexed { index, step ->
+            row {
+                SettingsRow {
+                    Text("${index + 1}", style = Theme.uiDigits(ROW_TEXT, FontWeight.Medium), color = LocalPalette.current.mutedForeground)
+                    RowText(step, Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * How to update the gateway to `latest`. Motile can't: the user deployed it where Motile doesn't reach,
+ * so this says how, as the add sheet said how to run it.
+ */
+@Composable
+internal fun GatewayUpdateSheet(latest: String) {
+    val view = LocalStore.current.gateway.view
+    val upToDate = !view.behind(latest)
+    Column(Modifier.fillMaxSize()) {
+        SheetTitle("Update Your Gateway")
+        SettingsList(Modifier.weight(1f)) {
+            group { row { SettingsRow { RowText(if (upToDate) GatewayText.upToDate else GatewayText.updateHow, Modifier.weight(1f)) } } }
+            if (!upToDate) {
+                group(bare = true) {
+                    row { CommandBox(GatewayText.image, Modifier.fillMaxWidth()) }
+                }
+            }
+            group {
+                row { SettingsPressRow({ Platform.open(GatewayText.releaseNotes(latest)) }) { SettingsActionLabel("What's New in v$latest", Symbol.SquareArrowOutUpRight) } }
             }
         }
     }

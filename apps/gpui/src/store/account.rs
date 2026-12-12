@@ -9,7 +9,10 @@ use motile_protocol::wire::RestartWhen;
 use super::{ComposerScope, Store};
 use crate::bridge::CoreError;
 use crate::media::pictures::download;
-use crate::models::{EnrollToken, Server, ServerUpdate, UpdateByHand, is_older, now};
+use crate::models::{AgentRelease, AgentReleaseExt, EnrollToken, Server, ServerUpdate, UpdateByHand, is_older, now};
+
+/// How long a server's line says which of its agents just updated.
+const AGENTS_UPDATED_FOR: std::time::Duration = std::time::Duration::from_secs(4);
 
 impl Store {
     pub(super) fn apply_account(&mut self, account: AccountView, cx: &mut Context<Self>) {
@@ -57,7 +60,12 @@ impl Store {
             self.servers.iter().filter(|server| server.connected()).map(|server| server.id.clone()).collect();
         let were_incompatible: std::collections::HashSet<String> =
             self.servers.iter().filter(|server| server.is_incompatible()).map(|server| server.id.clone()).collect();
+        let finished: Vec<(String, Vec<AgentRelease>)> =
+            servers.iter().filter_map(|server| self.finished_agent_updates(server)).collect();
         self.servers = servers;
+        for (server_id, done) in finished {
+            self.show_agents_updated(server_id, done, cx);
+        }
         self.toast_outages();
         let connected: Vec<String> = self
             .servers
@@ -288,6 +296,45 @@ impl Store {
     /// Whether an agent works on the server now.
     pub fn is_busy(&self, server: &Server) -> bool {
         self.threads.values().any(|thread| thread.server_id == server.id && thread.busy())
+    }
+
+    /// The agents of the server whose updates ran when it last said and have ended without failing.
+    fn finished_agent_updates(&self, server: &Server) -> Option<(String, Vec<AgentRelease>)> {
+        let before = self.server(Some(&server.id))?;
+        let ran = |release: &AgentRelease| {
+            before.agent_releases.iter().any(|old| old.agent == release.agent && old.updating())
+        };
+        let done: Vec<AgentRelease> =
+            server.agent_releases.iter().filter(|release| release.update.is_none() && ran(release)).cloned().collect();
+        (!done.is_empty()).then(|| (server.id.clone(), done))
+    }
+
+    fn show_agents_updated(&mut self, server_id: String, done: Vec<AgentRelease>, cx: &mut Context<Self>) {
+        let shown = self.agents_updated.entry(server_id.clone()).or_default();
+        shown.retain(|old| done.iter().all(|release| release.agent != old.agent));
+        shown.extend(done);
+        let kept = shown.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(AGENTS_UPDATED_FOR).await;
+            let _ = this.update(cx, |store, cx| {
+                if store.agents_updated.get(&server_id) == Some(&kept) {
+                    store.agents_updated.remove(&server_id);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Has the server update the agent's CLI, or install it when it isn't installed. Its row
+    /// follows the update the server says it runs.
+    pub fn update_agent(&mut self, agent: motile_protocol::wire::Agent, server: &Server) {
+        let command = Command::UpdateAgent { server_id: server.id.clone(), agent };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
     }
 
     /// Has the server install the newest release and start it: `when` its agents work, once they

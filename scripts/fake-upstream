@@ -11,10 +11,14 @@ Codex account one reset; one used empties the windows it refills.
 
 It is two MCPs for connectors too: a tracker at /mcp/tracker, which signs in with OAuth and approves
 at once, and docs at /mcp/docs, which takes any key without "wrong" in it.
+
+And Motile's releases on GitHub: /releases/latest leads to the version in FAKE_RELEASE_FILE, and
+/releases/download/<name> serves the file of that name in FAKE_RELEASE_DIR.
 """
 
 import base64
 import json
+import os
 import sys
 import time
 from datetime import datetime, timezone
@@ -145,9 +149,42 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(202, "")
         self.send(200, {"jsonrpc": "2.0", "id": id, "result": result}, [("mcp-session-id", "session")])
 
+    def do_HEAD(self):
+        self.do_GET()
+
+    def release(self, path):
+        if path == "/releases/latest":
+            with open(os.environ["FAKE_RELEASE_FILE"]) as file:
+                version = file.read().strip()
+            self.send_response(302)
+            self.send_header("location", f"{self.base()}/releases/tag/v{version}")
+            self.send_header("content-length", "0")
+            self.end_headers()
+            return True
+        if path.startswith("/releases/tag/"):
+            self.send(200, "")
+            return True
+        if path.startswith("/releases/download/"):
+            name = os.path.basename(path)
+            try:
+                with open(os.path.join(os.environ["FAKE_RELEASE_DIR"], name), "rb") as file:
+                    data = file.read()
+            except OSError:
+                self.send(404, {"error": f"No {name} in this release."})
+                return True
+            self.send_response(200)
+            self.send_header("content-length", str(len(data)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(data)
+            return True
+        return False
+
     def do_GET(self):
         now = time.time()
         path = self.path.split("?")[0]
+        if path.startswith("/releases/") and self.release(path):
+            return
         if path == "/.well-known/oauth-protected-resource/mcp/tracker":
             return self.send(200, {"resource": f"{self.base()}/mcp/tracker",
                                    "authorization_servers": [f"{self.base()}/mcp-auth"]})

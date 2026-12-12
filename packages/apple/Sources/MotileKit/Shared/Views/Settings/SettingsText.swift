@@ -43,7 +43,7 @@ extension Server {
         sometimesOff ? "Sometimes On" : "Always On"
     }
 
-    static let autoUpdateCaption = "A server installs each new release as it comes out, and restarts once no agent works there."
+    static let autoUpdateCaption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there."
 
     static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 
@@ -144,6 +144,52 @@ extension ServerSync {
         let ago = Time.ago(syncedAt, now: now)
         let when = ago == "now" ? "just now" : "\(ago) ago"
         return state == .synced ? "\(text) \(when)" : "\(text) · synced \(when)"
+    }
+}
+
+extension AgentRelease {
+    /// What its row says under the agent's name: "v0.176.0 · v0.177.3 is available", "Updating to
+    /// v0.177.3", "Not installed".
+    var settingsDescription: String {
+        let latest = self.latest.map { "v\($0)" }
+        guard let version else {
+            return updating ? "Installing" : "Not installed"
+        }
+        if updating { return latest.map { "Updating to \($0)" } ?? "Updating" }
+        guard let latest else { return "v\(version)" }
+        guard behind else { return "v\(version) · Up to date" }
+        guard updateCommand != nil else { return "v\(version) · \(latest) is available. Update it the way you installed it." }
+        return "v\(version) · \(latest) is available"
+    }
+
+    /// What its button is called, or nil when it has none: it is up to date, or the server can't
+    /// update it.
+    var actionTitle: String? {
+        guard updateCommand != nil else { return nil }
+        if failure != nil { return "Try Again" }
+        if version == nil { return "Install" }
+        return behind || updating ? "Update" : nil
+    }
+
+    var pendingTitle: String { version == nil ? "Installing" : "Updating" }
+
+    /// What its button's tooltip says it runs.
+    var actionHelp: String? {
+        updateCommand.map { "Runs \($0)" }
+    }
+
+    /// The chip beside its name after an update that failed.
+    var failureWarning: String? {
+        failure == nil ? nil : version == nil ? "Install failed" : "Update failed"
+    }
+}
+
+extension Server {
+    /// What updating its agents does, for a button that updates them all: "Updates Codex and
+    /// Claude Code to their newest versions".
+    var agentsBehindText: String {
+        let names = agentsBehind.map(\.agent.name)
+        return "Update \(ListFormatter.localizedString(byJoining: names)) to the newest version"
     }
 }
 

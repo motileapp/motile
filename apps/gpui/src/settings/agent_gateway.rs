@@ -19,7 +19,7 @@ use crate::models::{agent_name, now};
 use crate::panel::code_view::{CodeActions, CodeSnapshot, CodeView};
 use crate::panel::state::{CodeDocument, CodeMarks, Loaded};
 use crate::store::Store;
-use crate::store::gateway::{Captured, Enroll, LogRow};
+use crate::store::gateway::{Captured, Enroll, GatewayVersion, LogRow};
 use crate::store::usage::LimitWindow;
 use crate::theme::{ControlSize, IconSize, LINE_HEIGHT, Layer, Opacity, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
@@ -644,14 +644,29 @@ impl GatewayHeader {
         };
         let c = colors(cx);
         let name = view.name.clone().unwrap_or_else(|| "Gateway".into());
-        let description = match &view.version {
-            Some(version) => format!("{} · Version {version}", view.status_text),
-            None => view.status_text.clone(),
-        };
+        let latest = self.store.read(cx).updater.latest.clone();
+        let latest = latest.as_deref();
+        let description = [Some(view.status_text.clone()), view.version_text(latest)]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" · ");
         let error = view
             .error
             .clone()
             .map(|error| div().text_size(TextSize::Xs).text_color(c.warning).child(error).into_any_element());
+        let update = latest.filter(|latest| view.behind(Some(latest))).map(|latest| {
+            let store = self.store.clone();
+            large("gateway-update", "Update")
+                .help(format!("How to update {name} to v{latest}"))
+                .margin(beside(0., HALF_GAP))
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        store.explain_gateway_update();
+                        cx.notify();
+                    })
+                })
+        });
         let (header, open) = (cx.weak_entity(), Rc::new(self.opens_add()));
         let removed = name.clone();
         let menu = more("gateway-menu", format!("What to do with {name}"), move |_, _| {
@@ -666,8 +681,10 @@ impl GatewayHeader {
                     });
                 })
         });
+        let menu = menu.margin(beside(if update.is_some() { HALF_GAP } else { 0. }, 0.));
         let leading = footed_label(name, Some(description), Some("waypoints"), Cut::Wraps, error, cx);
-        row(vec![leading], vec![menu.into_any_element()]).into_any_element()
+        let trailing = div().flex().items_center().children(update).child(menu);
+        row(vec![leading], vec![trailing.into_any_element()]).into_any_element()
     }
 
     /// The modal that adds a gateway, while one is being added and while it fades out after, drawn
@@ -772,21 +789,7 @@ fn add_sheet(store: &Entity<Store>, enroll: Loaded<Enroll>, replaces: bool, cx: 
 
 fn enroll_steps(store: &Entity<Store>, enroll: &Enroll, replaces: bool, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let steps = enroll.steps.iter().enumerate().map(|(index, step)| {
-        div()
-            .flex()
-            .gap(px(8.))
-            .text_size(TextSize::Sm)
-            .line_height(px(18.))
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .w(px(16.))
-                    .text_color(c.muted_stronger_foreground)
-                    .child(format!("{}.", index + 1)),
-            )
-            .child(div().flex_1().min_w_0().text_color(c.muted_foreground).child(step.clone()))
-    });
+    let steps = numbered(enroll.steps.clone(), cx);
     let at = now();
     let expired = enroll.expires_at <= at;
     let seconds = (enroll.expires_at - at).ceil().max(0.) as u64;
@@ -828,6 +831,92 @@ fn enroll_steps(store: &Entity<Store>, enroll: &Enroll, replaces: bool, cx: &App
         .child(CommandBox::new("gateway-command", Some(enroll.command.clone())).spans(enroll.spans.clone()))
         .child(status)
         .into_any_element()
+}
+
+/// How to update the gateway to `latest`. Motile can't: the user deployed it, where Motile doesn't
+/// reach, so this says how, as the add sheet said how to run it.
+#[derive(IntoElement)]
+pub struct GatewayUpdateSheet {
+    store: Entity<Store>,
+    latest: String,
+}
+
+impl GatewayUpdateSheet {
+    pub fn new(store: Entity<Store>, latest: String) -> Self {
+        Self { store, latest }
+    }
+
+    pub fn close(store: &Entity<Store>, cx: &mut App) {
+        store.update(cx, |store, cx| {
+            store.close_gateway_update();
+            cx.notify();
+        });
+    }
+}
+
+impl RenderOnce for GatewayUpdateSheet {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = colors(cx);
+        let latest = self.latest;
+        let view = self.store.read(cx).gateway.view.clone();
+        let up_to_date = view.as_ref().is_none_or(|view| !view.behind(Some(&latest)));
+        let text = |text: String| div().text_size(TextSize::Sm).text_color(c.muted_foreground).child(text);
+        let body: Vec<AnyElement> = if up_to_date {
+            vec![text("Your gateway is up to date.".into()).into_any_element()]
+        } else {
+            vec![
+                text("Motile can't update a gateway you deployed. Redeploy it with the newest image:".into())
+                    .into_any_element(),
+                CommandBox::new("gateway-update-image", Some(motile_core::gateway::IMAGE)).into_any_element(),
+            ]
+        };
+        let notes = format!("https://github.com/motileapp/motile/releases/tag/v{latest}");
+        let store = self.store.clone();
+        let footer = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(
+                ActionButton::new("gateway-update-notes", format!("What's New in v{latest}"))
+                    .symbol("square-arrow-out-up-right")
+                    .ghost()
+                    .on_click(move |_, _, cx| cx.open_url(&notes)),
+            )
+            .child(
+                ActionButton::new("gateway-update-done", "Done")
+                    .primary()
+                    .on_click(move |_, _, cx| Self::close(&store, cx)),
+            );
+        div()
+            .p(px(20.))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .text_color(c.foreground)
+            .child(div().text_size(TextSize::Lg).font_weight(FontWeight::SEMIBOLD).child("Update Your Gateway"))
+            .children(body)
+            .child(footer)
+    }
+}
+
+/// Steps, each after its number.
+fn numbered(steps: impl IntoIterator<Item = String>, cx: &App) -> impl Iterator<Item = Div> {
+    let c = colors(cx);
+    steps.into_iter().enumerate().map(move |(index, step)| {
+        div()
+            .flex()
+            .gap(px(8.))
+            .text_size(TextSize::Sm)
+            .line_height(px(18.))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .w(px(16.))
+                    .text_color(c.muted_stronger_foreground)
+                    .child(format!("{}.", index + 1)),
+            )
+            .child(div().flex_1().min_w_0().text_color(c.muted_foreground).child(step))
+    })
 }
 
 /// A settings control: outline, large, on the card.

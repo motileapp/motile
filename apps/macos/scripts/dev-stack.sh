@@ -81,9 +81,15 @@ dev_session() {
 # clients and the server are told where it is, since nothing looks it up here.
 start_gateway() {
     local upstream="http://127.0.0.1:$UPSTREAM_PORT" code=""
+    # Motile's releases are on scripts/fake-upstream too: the latest is this tree's version until
+    # build/dev/release says another, whose files are in build/dev/releases.
+    mkdir -p "$DEV/releases"
+    [ -s "$DEV/release" ] || sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1 > "$DEV/release"
+    export MOTILE_LATEST_URL="$upstream/releases/latest" MOTILE_DOWNLOAD_URL="$upstream/releases/download/latest"
     if ! current upstream "$ROOT/scripts/fake-upstream"; then
         stop upstream
-        nohup "$ROOT/scripts/fake-upstream" "$UPSTREAM_PORT" > "$DEV/upstream.log" 2>&1 &
+        FAKE_RELEASE_FILE="$DEV/release" FAKE_RELEASE_DIR="$DEV/releases" \
+            nohup "$ROOT/scripts/fake-upstream" "$UPSTREAM_PORT" > "$DEV/upstream.log" 2>&1 &
         started upstream $! "$ROOT/scripts/fake-upstream"
     fi
     # The proxy before it was the gateway is set up again as the gateway.
@@ -200,7 +206,18 @@ start_stack() {
 
     local cua_driver="$ROOT/scripts/fake-cua-driver"
     [ "${MOTILE_DEV_CUA:-}" = real ] && cua_driver=""
-    local antigravity="$ROOT/scripts/fake-agent" gemini="$DEV/gemini"
+    # The agents' CLIs, each linked to scripts/fake-agent by its own name, so that it says its own
+    # version, from build/dev/<server>-agents.json, which its `update` raises to agent-latest.json's.
+    # Updates fail while build/dev/update-fails exists.
+    mkdir -p "$DEV/agents"
+    for cli in claude codex agy; do ln -sf "$ROOT/scripts/fake-agent" "$DEV/agents/$cli"; done
+    [ -f "$DEV/agent-latest.json" ] || echo '{"claude": "2.1.284", "codex": "0.177.3", "antigravity": "1.5.30"}' > "$DEV/agent-latest.json"
+    for name in server workshop; do
+        [ -f "$DEV/$name-agents.json" ] || echo '{"claude": "2.1.284", "codex": "0.176.0", "antigravity": "1.5.30"}' > "$DEV/$name-agents.json"
+    done
+    local claude="$DEV/agents/claude" codex="$DEV/agents/codex"
+    export MOTILE_AGENT_LATEST="$DEV/agent-latest.json" FAKE_AGENT_UPDATE_FAILS="$DEV/update-fails"
+    local antigravity="$DEV/agents/agy" gemini="$DEV/gemini"
     if [ "${MOTILE_DEV_ANTIGRAVITY:-}" = real ]; then
         antigravity="$(command -v agy || echo "$HOME/.local/bin/agy")"
         gemini="$HOME/.gemini"
@@ -234,7 +251,7 @@ start_stack() {
     if ! current server "$BIN/motile"; then
         echo "▸ Starting the server…"
         stop server
-        MOTILE_LINEAR_URL="$linear_url" MOTILE_RICRAC_URL="$ricrac_url" MOTILE_DATA_DIR="$DEV/server" MOTILE_CLAUDE_PATH="$ROOT/scripts/fake-agent" MOTILE_CODEX_PATH="$ROOT/scripts/fake-agent" MOTILE_ANTIGRAVITY_PATH="$antigravity" \
+        MOTILE_LINEAR_URL="$linear_url" MOTILE_RICRAC_URL="$ricrac_url" MOTILE_DATA_DIR="$DEV/server" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/server-agents.json" \
             MOTILE_GH_PATH="$ROOT/scripts/fake-gh" MOTILE_CUA_DRIVER="$cua_driver" MOTILE_PERMISSIONS_STAND_IN="$DEV/permissions.json" MOTILE_SCREEN_STAND_IN="$screen" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 FAKE_AGENT_WATCH="${FAKE_AGENT_WATCH:-6}" \
             MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" FAKE_AGENT_RESETS_FILE="$DEV/codex-reset" FAKE_AGENT_LIMIT_FILE="$DEV/limited" \
             nohup "$BIN/motile" run --local --port "$SERVER_PORT" > "$DEV/server.log" 2>&1 &
@@ -243,7 +260,7 @@ start_stack() {
     if ! current workshop "$BIN/motile"; then
         echo "▸ Starting workshop…"
         stop workshop
-        MOTILE_DATA_DIR="$DEV/workshop" MOTILE_CLAUDE_PATH="$ROOT/scripts/fake-agent" MOTILE_CODEX_PATH="$ROOT/scripts/fake-agent" MOTILE_ANTIGRAVITY_PATH="$antigravity" \
+        MOTILE_DATA_DIR="$DEV/workshop" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/workshop-agents.json" \
             MOTILE_GH_PATH="$ROOT/scripts/fake-gh" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 \
             CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
             nohup "$BIN/motile" run --local --port "$WORKSHOP_PORT" > "$DEV/workshop.log" 2>&1 &

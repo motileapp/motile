@@ -102,6 +102,12 @@ impl Environment {
         changed
     }
 
+    /// Asks the agent's CLI its version again, as after an update that left its file in place.
+    pub async fn refresh_agent(&self, agent: Agent) {
+        self.installed.write().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&agent);
+        self.refresh().await;
+    }
+
     /// The folders a CLI would be installed in.
     pub fn search_folders(&self) -> HashSet<PathBuf> {
         crate::agent_accounts::AGENTS.into_iter().flat_map(|agent| search_folders(agent, &self.variables)).collect()
@@ -153,7 +159,13 @@ impl Environment {
         let installed = self.read_installed();
         crate::agent_accounts::AGENTS
             .into_iter()
-            .map(|agent| AgentInfo { agent, version: installed.get(&agent).map(|installed| installed.version.clone()) })
+            .map(|agent| AgentInfo {
+                agent,
+                version: installed.get(&agent).map(|installed| installed.version.clone()),
+                latest: None,
+                update_command: None,
+                update: None,
+            })
             .collect()
     }
 }

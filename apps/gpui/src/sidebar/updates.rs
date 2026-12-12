@@ -6,15 +6,29 @@ use gpui_kit::*;
 use motile_core::link::State;
 use motile_protocol::wire::RestartWhen;
 
-use super::stop_press;
-use crate::models::{Server, ServerUpdate};
+use super::{BUTTON_OUTSET, SIDEBAR_EDGE, stop_press};
+use crate::format;
+use crate::models::{AgentRelease, AgentReleaseExt, Server, ServerUpdate, agent_name};
 use crate::store::Store;
+use crate::store::gateway::GatewayVersion;
+use crate::store::settings::SettingsEntry;
 use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::control::turning_symbol;
 use crate::ui::menu::Menu;
 use crate::ui::parts::progress_bar;
-use crate::ui::{ActionButton, ActionMenu, Spinner, Variant, beside, tabular_numbers, tooltip};
+use crate::ui::{ActionButton, ActionMenu, Spinner, Variant, beside, icons, tabular_numbers, text_width, tooltip};
 use crate::updater::UpdateState;
+
+/// The room in a line of the sidebar after its mark and the gap that follows it.
+fn line_room(store: &Store, window: &Window) -> f32 {
+    let sidebar = crate::main_view::shown_sidebar_width(store, f32::from(window.viewport_size().width));
+    sidebar - SIDEBAR_EDGE - (SIDEBAR_EDGE - BUTTON_OUTSET) - IconSize::Md.side() - 7.
+}
+
+/// `text`, or `short` where `room` is too narrow for it.
+fn fitting(text: String, short: &str, weight: FontWeight, room: f32, window: &mut Window) -> String {
+    if text_width(&text, TextSize::Xs, weight, window) <= room { text } else { short.into() }
+}
 
 /// What an update is at, after its symbol.
 #[derive(IntoElement)]
@@ -208,6 +222,45 @@ impl RenderOnce for AppUpdateRow {
     }
 }
 
+/// That a newer release is out for the gateway, where the sidebar ends: its settings are seldom
+/// open. Motile can't update a gateway the user deployed, so its button says how to. What it says is
+/// as the gateway was last seen.
+#[derive(IntoElement)]
+pub struct GatewayUpdateRow {
+    store: Entity<Store>,
+}
+
+impl GatewayUpdateRow {
+    pub fn new(store: &Entity<Store>) -> Self {
+        Self { store: store.clone() }
+    }
+
+    pub fn shows(store: &Store) -> bool {
+        let Some(gateway) = store.gateway.view.as_ref().filter(|gateway| gateway.exists) else { return false };
+        gateway.behind(store.updater.latest.as_deref())
+    }
+}
+
+impl RenderOnce for GatewayUpdateRow {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = colors(cx);
+        let store = self.store.read(cx);
+        let handle = self.store.clone();
+        let version = format!("Gateway v{}", store.updater.latest.as_deref().unwrap_or_default());
+        let update = ActionButton::new("gateway-update", "Update").help("How to update your gateway").small().on_click(
+            move |_, _, cx| {
+                handle.update(cx, |store, cx| {
+                    store.explain_gateway_update();
+                    cx.notify();
+                })
+            },
+        );
+        let room = line_room(store, window) - 7. - 4. - 7. - update.natural_width(window, cx);
+        let text = fitting(format!("{version} is available"), &version, FontWeight::MEDIUM, room, window);
+        line(UpdateLabel::new(text, "waypoints").tint(c.success), vec![update.into_any_element()])
+    }
+}
+
 /// What stands at the end of a server's line: the offer to update it, the update as it goes, or
 /// `otherwise`. While agents work there, the server restarts once they have finished, or at once
 /// with their threads going on after.
@@ -222,6 +275,7 @@ pub struct ServerUpdateStatus {
     otherwise: Option<AnyElement>,
     margin: Edges<f32>,
     button_only: bool,
+    agents: bool,
 }
 
 impl ServerUpdateStatus {
@@ -235,7 +289,15 @@ impl ServerUpdateStatus {
             otherwise: None,
             margin: Edges::default(),
             button_only: false,
+            agents: true,
         }
+    }
+
+    /// Whether it offers to update the server's agents too, which the Servers settings leave to the
+    /// Agents page.
+    pub fn agents(mut self, agents: bool) -> Self {
+        self.agents = agents;
+        self
     }
 
     /// Only the offer to update and to restart, without how the update goes, which the server's
@@ -287,6 +349,141 @@ impl ServerUpdateStatus {
     }
 }
 
+impl ServerUpdateStatus {
+    /// What it says of the server's agents once the server itself needs nothing: their updates as
+    /// they go, those that just finished, those that failed, or the offer to update those behind.
+    fn agents_status(&self, store: &Store, window: &mut Window, cx: &App) -> Option<AnyElement> {
+        let c = colors(cx);
+        let server = &self.server;
+        let margin = self.margin;
+        let id = |name: &str| SharedString::from(format!("{name}-{}", server.id));
+        let symbol = self.size.symbol();
+        // After the name, which gives up its room first, and the spacer.
+        let room = line_room(store, window) - 7. - 4. - 7. - 6. - symbol.side() - margin.left - margin.right;
+        let updating: Vec<&AgentRelease> = server.agent_releases.iter().filter(|release| release.updating()).collect();
+        if let Some(first) = updating.first() {
+            let named = |release: &AgentRelease| format!("{} {}", release.pending_title(), agent_name(release.agent));
+            let text = match updating.len() {
+                1 => named(first),
+                count => format!("Updating {count} agents"),
+            };
+            let help: Vec<String> = updating.iter().map(|release| named(release)).collect();
+            return Some(
+                div()
+                    .id(id("agents-updating"))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(margin.left))
+                    .pr(px(margin.right))
+                    .text_color(c.muted_foreground)
+                    .child(div().text_size(TextSize::Xs).whitespace_nowrap().child(fitting(
+                        text,
+                        first.pending_title(),
+                        FontWeight::NORMAL,
+                        room,
+                        window,
+                    )))
+                    .child(Spinner::new(symbol).render(cx))
+                    .tooltip(tooltip(help.join("\n")))
+                    .into_any_element(),
+            );
+        }
+        let updated = store.agents_updated.get(&server.id).filter(|_| server.agents_behind().is_empty());
+        if let Some(first) = updated.and_then(|updated| updated.first()) {
+            let text = match updated.map_or(0, Vec::len) {
+                1 => format!(
+                    "{} {}",
+                    agent_name(first.agent),
+                    first.version.as_ref().map_or("updated".into(), |version| format!("v{version}"))
+                ),
+                count => format!("{count} agents updated"),
+            };
+            return Some(
+                div()
+                    .id(id("agents-updated"))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .pl(px(margin.left))
+                    .pr(px(margin.right))
+                    .child(icons::symbol("circle-check", symbol).text_color(c.success))
+                    .child(
+                        div()
+                            .text_size(TextSize::Xs)
+                            .text_color(c.muted_foreground)
+                            .whitespace_nowrap()
+                            .child(fitting(text, "Updated", FontWeight::NORMAL, room, window)),
+                    )
+                    .tooltip(tooltip(
+                        "New threads use the new versions. Running agents keep theirs until they start again.",
+                    ))
+                    .into_any_element(),
+            );
+        }
+        let failed: Vec<&AgentRelease> =
+            server.agent_releases.iter().filter(|release| release.failure().is_some()).collect();
+        if !failed.is_empty() {
+            let names: Vec<String> = failed.iter().map(|release| format!("{}'s", agent_name(release.agent))).collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let help = format!(
+                "{} {} on {} didn't work. See why in the Agents settings.",
+                format::list(&names),
+                if failed.len() == 1 { "update" } else { "updates" },
+                server.short_name
+            );
+            let store = self.store.clone();
+            // What failed is said in full on the Agents page, which tries it again.
+            return Some(stop_press(
+                ActionButton::new(id("agents-failed"), "Failed")
+                    .symbol("triangle-alert")
+                    .help(help)
+                    .tint(Some(c.warning))
+                    .variant(self.variant)
+                    .size(self.size)
+                    .surface(self.surface)
+                    .margin(beside(margin.left, margin.right))
+                    .on_click(move |_, _, cx| {
+                        store.update(cx, |store, cx| {
+                            if let Some(entry) = SettingsEntry::group("agent-accounts") {
+                                store.open_settings_found(&entry, cx);
+                            }
+                            cx.notify();
+                        })
+                    }),
+            ));
+        }
+        let behind = server.agents_behind();
+        if behind.is_empty() || !server.connected() {
+            return None;
+        }
+        let versions: Vec<String> = behind
+            .iter()
+            .map(|release| format!("{} v{}", agent_name(release.agent), release.latest.as_deref().unwrap_or_default()))
+            .collect();
+        let versions: Vec<&str> = versions.iter().map(String::as_str).collect();
+        let help = format!("Update {} on {}", format::list(&versions), server.short_name);
+        let agents: Vec<_> = behind.iter().map(|release| release.agent).collect();
+        let (store, updated) = (self.store.clone(), server.clone());
+        Some(stop_press(
+            ActionButton::new(id("update-agents"), "Update")
+                .help(help)
+                .variant(self.variant)
+                .size(self.size)
+                .surface(self.surface)
+                .margin(beside(margin.left, margin.right))
+                .on_click(move |_, _, cx| {
+                    store.update(cx, |store, cx| {
+                        for agent in &agents {
+                            store.update_agent(*agent, &updated);
+                        }
+                        cx.notify();
+                    })
+                }),
+        ))
+    }
+}
+
 /// How a server's update goes, under its uptime in its dropdown, and whether a spinner goes with it.
 pub fn update_note(update: &ServerUpdate) -> (String, bool) {
     if update.waiting && !update.restarting {
@@ -306,7 +503,7 @@ fn progress(update: &ServerUpdate) -> String {
 }
 
 impl RenderOnce for ServerUpdateStatus {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
         let server = &self.server;
@@ -398,6 +595,11 @@ impl RenderOnce for ServerUpdateStatus {
             );
         }
         if !store.is_outdated(server) {
+            if let Some(status) =
+                (self.agents && !self.button_only).then(|| self.agents_status(store, window, cx)).flatten()
+            {
+                return status;
+            }
             let otherwise = self.otherwise.unwrap_or_else(|| div().into_any_element());
             if margin == Edges::default() {
                 return otherwise;

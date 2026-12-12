@@ -385,6 +385,8 @@ pub struct Store {
     // What the servers hold
     pub servers: Vec<Server>,
     server_updates: HashMap<String, ServerUpdate>,
+    /// The agents whose updates just finished, by server, which its line says for a moment.
+    pub agents_updated: HashMap<String, Vec<AgentRelease>>,
     pub server_stats: server_stats::ServerStats,
     pub screens: screen::Screens,
     pub terminals: terminals::Terminals,
@@ -601,6 +603,7 @@ impl Store {
             blur_composer: 0,
             servers: Vec::new(),
             server_updates: HashMap::new(),
+            agents_updated: HashMap::new(),
             server_stats: server_stats::ServerStats::default(),
             screens,
             terminals,

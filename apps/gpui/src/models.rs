@@ -15,10 +15,14 @@ use motile_core::server_stats::MachineView;
 use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
-    Access, Agent, AgentAccount, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo, PullRequest,
-    PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick, WriterPurpose,
+    Access, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo,
+    PullRequest, PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
+
+/// How an agent's CLI stands on a server: its version (none when it isn't installed), its newest
+/// release, what updates or installs it, and the update the server runs or the last that failed.
+pub use motile_protocol::wire::AgentInfo as AgentRelease;
 
 /// What a writer can run a model at: its efforts but ultracode, which plans with agents.
 pub fn writer_efforts(model: &ModelInfo) -> Vec<String> {
@@ -94,6 +98,8 @@ pub struct Server {
     pub auto_update: Option<bool>,
     /// The agents installed on the server, with their versions.
     pub agents: HashMap<Agent, String>,
+    /// Every agent the server knows, installed or not, with its newest release and its update.
+    pub agent_releases: Vec<AgentRelease>,
     /// The agents' accounts, the default ones first.
     pub agent_accounts: Vec<AgentAccount>,
     /// The account a new thread is better off starting on, by account id and model id.
@@ -133,6 +139,7 @@ impl From<ServerView> for Server {
         });
         let version = info.as_ref().map(|info| info.version.clone()).unwrap_or_default();
         let accounts = info.as_ref().map(|info| info.agent_accounts.clone()).unwrap_or_default();
+        let agent_releases = info.as_ref().map(|info| info.agents.clone()).unwrap_or_default();
         Self {
             id: view.id,
             name: view.name,
@@ -190,9 +197,11 @@ impl From<ServerView> for Server {
             pull_request_settings: info.as_ref().map(|info| info.pull_request_settings).unwrap_or_default(),
             continue_settings: info.as_ref().map(|info| info.continue_settings).unwrap_or_default(),
             auto_update: info.as_ref().and_then(|info| info.auto_update),
-            agents: info
-                .map(|info| info.agents.into_iter().filter_map(|agent| Some((agent.agent, agent.version?))).collect())
-                .unwrap_or_default(),
+            agents: agent_releases
+                .iter()
+                .filter_map(|release| Some((release.agent, release.version.clone()?)))
+                .collect(),
+            agent_releases,
             agent_accounts: if accounts.is_empty() {
                 [Agent::Claude, Agent::Codex].into_iter().map(default_account).collect()
             } else {
@@ -256,9 +265,6 @@ pub fn new_account(agent: Agent) -> AgentAccount {
 
 /// What the app asks of an agent's account.
 pub trait AgentAccountExt {
-    /// "Claude Code · Work". The Gateway account has no name of its own to show: the gateway's symbol
-    /// after its agent's says it.
-    fn settings_title(&self) -> String;
     /// Whether it is the default, who is signed in, or how it signs in, and its folder: what the
     /// settings say of it. None when there is nothing to say, as a chip says it isn't signed in.
     fn settings_description(&self, is_default: bool) -> Option<String>;
@@ -280,11 +286,6 @@ pub trait AgentAccountExt {
 }
 
 impl AgentAccountExt for AgentAccount {
-    fn settings_title(&self) -> String {
-        let agent = agent_name(self.agent);
-        if self.gateway { agent.to_string() } else { format!("{agent} · {}", self.name) }
-    }
-
     fn needs_sign_in(&self) -> bool {
         !self.gateway && self.email.is_none() && self.variables.is_empty()
     }
@@ -364,6 +365,83 @@ pub fn usual_folder(agent: Agent) -> &'static str {
         Agent::Claude => "~/.claude",
         Agent::Codex => "~/.codex",
         Agent::Antigravity => "~/.gemini",
+    }
+}
+
+/// What the app asks of an agent's release on a server, and what the Agents settings say of it.
+pub trait AgentReleaseExt {
+    /// Whether a newer release is out than the one installed.
+    fn behind(&self) -> bool;
+    fn updating(&self) -> bool;
+    fn failure(&self) -> Option<&str>;
+    /// What its row says under the agent's name: "v0.176.0 · v0.177.3 is available", "Updating to
+    /// v0.177.3", "Not installed".
+    fn settings_description(&self) -> String;
+    /// What its button is called, or none when it is up to date or the server can't update it.
+    fn action_title(&self) -> Option<&'static str>;
+    fn pending_title(&self) -> &'static str;
+    /// What its button's tooltip says it runs.
+    fn action_help(&self) -> Option<String>;
+    /// The chip beside its name after an update that failed.
+    fn failure_warning(&self) -> Option<&'static str>;
+}
+
+impl AgentReleaseExt for AgentRelease {
+    fn behind(&self) -> bool {
+        self.version.as_deref().is_some_and(|version| is_older(version, self.latest.as_deref()))
+    }
+
+    fn updating(&self) -> bool {
+        self.update == Some(AgentUpdate::Running)
+    }
+
+    fn failure(&self) -> Option<&str> {
+        match &self.update {
+            Some(AgentUpdate::Failed { message }) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn settings_description(&self) -> String {
+        let latest = self.latest.as_ref().map(|latest| format!("v{latest}"));
+        let Some(version) = &self.version else {
+            return if self.updating() { "Installing" } else { "Not installed" }.into();
+        };
+        if self.updating() {
+            return latest.map_or("Updating".into(), |latest| format!("Updating to {latest}"));
+        }
+        let Some(latest) = latest else { return format!("v{version}") };
+        if !self.behind() {
+            return format!("v{version} · Up to date");
+        }
+        if self.update_command.is_none() {
+            return format!("v{version} · {latest} is available. Update it the way you installed it.");
+        }
+        format!("v{version} · {latest} is available")
+    }
+
+    fn action_title(&self) -> Option<&'static str> {
+        self.update_command.as_ref()?;
+        if self.failure().is_some() {
+            return Some("Try Again");
+        }
+        if self.version.is_none() {
+            return Some("Install");
+        }
+        (self.behind() || self.updating()).then_some("Update")
+    }
+
+    fn pending_title(&self) -> &'static str {
+        if self.version.is_none() { "Installing" } else { "Updating" }
+    }
+
+    fn action_help(&self) -> Option<String> {
+        self.update_command.as_ref().map(|command| format!("Runs {command}"))
+    }
+
+    fn failure_warning(&self) -> Option<&'static str> {
+        self.failure()?;
+        Some(if self.version.is_none() { "Install failed" } else { "Update failed" })
     }
 }
 
@@ -581,6 +659,17 @@ impl Server {
         let named =
             self.agent_accounts.iter().find(|account| account.agent == agent && Some(account.id.as_str()) == id);
         named.or(self.accounts(agent).first().copied())
+    }
+
+    /// The installed agents a newer release is out for, which the server can update.
+    pub fn agents_behind(&self) -> Vec<&AgentRelease> {
+        self.agent_releases.iter().filter(|release| release.behind() && release.update_command.is_some()).collect()
+    }
+
+    /// What updating its agents does, for a button that updates them all.
+    pub fn agents_behind_text(&self) -> String {
+        let names: Vec<&str> = self.agents_behind().iter().map(|release| agent_name(release.agent)).collect();
+        format!("Update {} to the newest version", crate::format::list(&names))
     }
 
     /// Whether the account is its agent's default, the first of the agent's accounts.
@@ -1617,6 +1706,60 @@ mod tests {
         assert_eq!(account.sign_in_label(), Some("Sign In Again"));
         account.gateway = true;
         assert_eq!(account.sign_in_label(), None);
+    }
+
+    fn release(version: Option<&str>, latest: Option<&str>, update: Option<AgentUpdate>) -> AgentRelease {
+        AgentRelease {
+            agent: Agent::Codex,
+            version: version.map(String::from),
+            latest: latest.map(String::from),
+            update_command: Some("npm install -g @openai/codex@latest".into()),
+            update,
+        }
+    }
+
+    #[test]
+    fn an_agent_says_its_version_and_what_updates_it() {
+        let behind = release(Some("0.176.0"), Some("0.177.3"), None);
+        assert_eq!(behind.settings_description(), "v0.176.0 · v0.177.3 is available");
+        assert_eq!(behind.action_title(), Some("Update"));
+        assert_eq!(behind.action_help().as_deref(), Some("Runs npm install -g @openai/codex@latest"));
+        let by_hand = AgentRelease { update_command: None, ..behind.clone() };
+        assert_eq!(
+            by_hand.settings_description(),
+            "v0.176.0 · v0.177.3 is available. Update it the way you installed it."
+        );
+        assert_eq!(by_hand.action_title(), None);
+        let current = release(Some("0.177.3"), Some("0.177.3"), None);
+        assert_eq!(current.settings_description(), "v0.177.3 · Up to date");
+        assert_eq!(current.action_title(), None);
+        assert_eq!(release(Some("0.177.3"), None, None).settings_description(), "v0.177.3");
+        let updating = release(Some("0.176.0"), Some("0.177.3"), Some(AgentUpdate::Running));
+        assert_eq!(updating.settings_description(), "Updating to v0.177.3");
+        assert_eq!((updating.action_title(), updating.pending_title()), (Some("Update"), "Updating"));
+        let missing = release(None, Some("0.177.3"), None);
+        assert_eq!(missing.settings_description(), "Not installed");
+        assert_eq!((missing.action_title(), missing.pending_title()), (Some("Install"), "Installing"));
+        assert!(!missing.behind());
+        let installing = release(None, None, Some(AgentUpdate::Running));
+        assert_eq!(installing.settings_description(), "Installing");
+        let failed = AgentUpdate::Failed { message: "EACCES".into() };
+        let update_failed = release(Some("0.176.0"), Some("0.177.3"), Some(failed.clone()));
+        assert_eq!(update_failed.failure(), Some("EACCES"));
+        assert_eq!(update_failed.failure_warning(), Some("Update failed"));
+        assert_eq!(update_failed.action_title(), Some("Try Again"));
+        assert_eq!(release(None, None, Some(failed)).failure_warning(), Some("Install failed"));
+    }
+
+    #[test]
+    fn a_server_updates_only_the_agents_it_can() {
+        let claude = AgentRelease { agent: Agent::Claude, ..release(Some("2.1.200"), Some("2.1.284"), None) };
+        let by_hand = AgentRelease { update_command: None, ..release(Some("0.176.0"), Some("0.177.3"), None) };
+        let missing = AgentRelease { agent: Agent::Antigravity, ..release(None, Some("1.5.31"), None) };
+        let server = Server { agent_releases: vec![claude, by_hand, missing], ..studio() };
+        let behind: Vec<Agent> = server.agents_behind().iter().map(|release| release.agent).collect();
+        assert_eq!(behind, vec![Agent::Claude]);
+        assert_eq!(server.agents_behind_text(), "Update Claude Code to the newest version");
     }
 
     #[test]

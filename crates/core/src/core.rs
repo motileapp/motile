@@ -6140,6 +6140,17 @@ impl Core {
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
             }
+            Command::UpdateAgent { server_id, agent } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let sink = self.sink.clone();
+                tokio::spawn(async move {
+                    let started = link.request(&Request::UpdateAgent { agent }).await;
+                    reply(&sink, id, started.map(|_| json!({})).map_err(error_text));
+                });
+            }
             Command::ReleaseFound { version } => {
                 self.latest_release = Some(version);
                 self.tell_of_release();

@@ -2,6 +2,7 @@ package app.motile.settings
 
 import android.text.format.Formatter
 import app.motile.core.AgentAccount
+import app.motile.core.AgentRelease
 import app.motile.core.AppStore
 import app.motile.core.ModelInfo
 import app.motile.core.Server
@@ -112,6 +113,38 @@ val WriterPurpose.caption: String
     get() = when (this) {
         WriterPurpose.Text -> "The model that writes thread titles, branch names, commit messages and pull requests"
         WriterPurpose.Dictation -> "The model that cleans up what you dictate"
+    }
+
+/** What its row says under the agent's name: "v0.176.0 · v0.177.3 is available", "Updating to v0.177.3", "Not installed". */
+val AgentRelease.settingsDescription: String
+    get() {
+        val latest = latest?.let { "v$it" }
+        val version = version ?: return if (updating) "Installing" else "Not installed"
+        if (updating) return latest?.let { "Updating to $it" } ?: "Updating"
+        if (latest == null) return "v$version"
+        if (!behind) return "v$version · Up to date"
+        if (updateCommand == null) return "v$version · $latest is available. Update it the way you installed it."
+        return "v$version · $latest is available"
+    }
+
+/** What its button is called, or null when it has none: it is up to date, or the server can't update it. */
+val AgentRelease.actionTitle: String?
+    get() {
+        if (updateCommand == null) return null
+        if (failure != null) return "Try Again"
+        if (version == null) return "Install"
+        return if (behind || updating) "Update" else null
+    }
+
+val AgentRelease.pendingTitle: String
+    get() = if (version == null) "Installing" else "Updating"
+
+/** The chip beside its name after an update that failed. */
+val AgentRelease.failureWarning: String?
+    get() = when {
+        failure == null -> null
+        version == null -> "Install failed"
+        else -> "Update failed"
     }
 
 /** "Claude Code · Work". The Gateway account has no name of its own to show: the gateway's symbol after its agent's says it. */

@@ -1486,20 +1486,26 @@ struct ServerLine: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            ShelfLineMark { Image(server.icon.symbol, size: .sm).foregroundStyle(server.stateTint ?? .themeSuccess) }
-            Text(server.shortName)
-                .font(.ui(.xs, weight: .medium))
-                .lineLimit(1)
-            Spacer(minLength: 4)
+            HStack(spacing: 7) {
+                ShelfLineMark { Image(server.icon.symbol, size: .sm).foregroundStyle(server.stateTint ?? .themeSuccess) }
+                Text(server.shortName)
+                    .font(.ui(.xs, weight: .medium))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+            }
+            .contentShape(Rectangle())
+            .tooltip(server.error ?? detail)
+            // Its buttons say what they do in their own help.
             ServerUpdateStatus(server: server) {
                 Text(detail)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .monospacedDigit()
                     .padding(.trailing, serverButtonOutset)
+                    .tooltip(server.error ?? detail)
             }
+            .layoutPriority(1)
         }
-        .tooltip(server.error ?? detail)
     }
 
     private var detail: String {
@@ -1539,6 +1545,11 @@ struct SidebarFooter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if GatewayUpdateRow.shows(store) {
+                GatewayUpdateRow()
+                    .padding(.leading, sidebarEdge - Self.edge)
+                    .padding(.trailing, sidebarEdge - Self.edge - serverButtonOutset)
+            }
             if ![.idle, .upToDate].contains(store.updater.state) {
                 AppUpdateRow(updater: store.updater)
                     .padding(.leading, sidebarEdge - Self.edge)

@@ -6,6 +6,7 @@ use gpui_kit::*;
 
 use crate::main_view::MainView;
 use crate::onboarding::{ConnectServer, SignIn};
+use crate::settings::GatewayUpdateSheet;
 use crate::settings::sign_in_again::SignInAgainSheet;
 use crate::sidebar::UpdateByHandSheet;
 use crate::store::Store;
@@ -213,6 +214,7 @@ impl Render for Root {
         let thread_card = crate::transcript::thread_links::card(store, cx);
         let mention_card = crate::transcript::mention_cards::card(&self.store, window, cx);
         let updating_by_hand = store.updating_by_hand.clone();
+        let explaining_gateway_update = store.gateway.explaining_update.clone();
         let error = crate::ui::modal::presented("error", error, window, cx);
         let stopping = crate::ui::modal::presented("stop", stopping, window, cx);
         let moving = crate::ui::modal::presented("move-thread", moving, window, cx);
@@ -224,6 +226,8 @@ impl Render for Root {
         let custom_snooze = crate::ui::modal::presented("custom-snooze", self.custom_snooze.clone(), window, cx);
         let sign_in_again = crate::ui::modal::presented("sign-in-again", self.sign_in_again.clone(), window, cx);
         let updating_by_hand = crate::ui::modal::presented("update-by-hand", updating_by_hand, window, cx);
+        let explaining_gateway_update =
+            crate::ui::modal::presented("gateway-update", explaining_gateway_update, window, cx);
         // One scrim for every page of the command panel, which fades as it opens and closes.
         let panel_scrim = crate::ui::motion::eased_on(
             "command-panel-scrim",
@@ -325,6 +329,20 @@ impl Render for Root {
                     .width(460.)
                     .leaving(leaving)
                     .on_return(move |_, cx| UpdateByHandSheet::close(&returns, cx)),
+                )
+            })
+            .when_some(explaining_gateway_update, |root, (latest, leaving)| {
+                let (closes, returns) = (self.store.clone(), self.store.clone());
+                let sheet = GatewayUpdateSheet::new(self.store.clone(), latest);
+                root.child(
+                    modal(
+                        "gateway-update",
+                        div().id("gateway-update-scroll").overflow_y_scroll().child(sheet),
+                        move |_, cx| GatewayUpdateSheet::close(&closes, cx),
+                    )
+                    .width(540.)
+                    .leaving(leaving)
+                    .on_return(move |_, cx| GatewayUpdateSheet::close(&returns, cx)),
                 )
             })
             .when(panel_scrim > 0., |root| {

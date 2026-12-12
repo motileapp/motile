@@ -257,6 +257,8 @@ data class Server(
     val defaultBranchInstructions: String,
     /** The agents installed on the server, with their versions. */
     val agents: Map<Agent, String>,
+    /** Every agent the server knows, installed or not, with its newest release and its update. */
+    val agentReleases: List<AgentRelease> = emptyList(),
     /** The agents' accounts, the default ones first. */
     val agentAccounts: List<AgentAccount>,
     /** The account a new thread is better off starting on, by account id and model id. */
@@ -328,6 +330,12 @@ data class Server(
 
     /** It and this client can't read each other until one of them is updated. */
     val isIncompatible: Boolean get() = state == State.ClientOutdated || state == State.ServerOutdated
+
+    fun release(of: Agent): AgentRelease? = agentReleases.firstOrNull { it.agent == of }
+
+    /** The installed agents a newer release is out for, which the server can update. */
+    val agentsBehind: List<AgentRelease>
+        get() = agentReleases.filter { it.behind && it.updateCommand != null }
 
     /** Whether threads there can move between accounts and agents. */
     val switchesAccounts: Boolean get() = protocolVersion >= 19
@@ -421,12 +429,7 @@ data class Server(
         operator fun invoke(json: JSON): Server {
             val info = json.obj("info")
             val version = info?.string("version") ?: ""
-            val installed = LinkedHashMap<Agent, String>()
-            for (agent in info?.objects("agents") ?: emptyList()) {
-                val kind = Agent.of(agent.string("agent")) ?: continue
-                val agentVersion = agent.optionalString("version") ?: continue
-                installed[kind] = agentVersion
-            }
+            val releases = (info?.objects("agents") ?: emptyList()).mapNotNull(AgentRelease::of)
             val accounts = (info?.objects("agent_accounts") ?: emptyList()).map(::AgentAccount)
             val settings = info?.obj("pull_request_settings")
             val continues = info?.obj("continue_settings")
@@ -464,7 +467,8 @@ data class Server(
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",
-                agents = installed,
+                agents = releases.mapNotNull { release -> release.version?.let { release.agent to it } }.toMap(),
+                agentReleases = releases,
                 // A server from before accounts runs only Claude Code and Codex.
                 agentAccounts = accounts.ifEmpty { listOf(Agent.Claude, Agent.Codex).map(::defaultAccount) },
                 roomierAccounts = json.obj("roomier_accounts")?.let { byAccount -> byAccount.keys.associateWith(byAccount::stringMap) } ?: emptyMap(),
@@ -1479,6 +1483,45 @@ data class ThreadChildren(
         stopQuestion = json.optionalString("stop_question"),
         sideChatsWork = json.bool("side_chats_work"),
     )
+}
+
+/** How an agent's CLI stands on a server: its version, its newest release and what updates it. */
+data class AgentRelease(
+    val agent: Agent,
+    /** Null when it isn't installed there. */
+    val version: String?,
+    val latest: String?,
+    /** What updates it, or installs it when it isn't installed. Null when the server can't tell how it was installed, or is too old to update agents. */
+    val updateCommand: String?,
+    val update: Update?,
+) {
+    sealed interface Update {
+        data object Running : Update
+        data class Failed(val message: String) : Update
+    }
+
+    /** Whether a newer release is out than the one installed. */
+    val behind: Boolean
+        get() = version?.let { Version.isOlder(it, than = latest) } ?: false
+
+    val updating: Boolean get() = update == Update.Running
+
+    val failure: String? get() = (update as? Update.Failed)?.message
+
+    companion object {
+        fun of(json: JSON): AgentRelease? {
+            val agent = Agent.of(json.string("agent")) ?: return null
+            return AgentRelease(
+                agent = agent,
+                version = json.optionalString("version"),
+                latest = json.optionalString("latest"),
+                updateCommand = json.optionalString("update_command"),
+                update = json.obj("update")?.let { update ->
+                    if (update.string("state") == "failed") Update.Failed(update.string("message")) else Update.Running
+                },
+            )
+        }
+    }
 }
 
 /** A stop that asks first, since it ends the agents the thread started. */

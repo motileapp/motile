@@ -4,7 +4,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::updates::{AppUpdateRow, UpdateLabel};
+use super::updates::{AppUpdateRow, GatewayUpdateRow, UpdateLabel};
 use super::{BUTTON_OUTSET, SIDEBAR_EDGE};
 
 /// Its buttons are as far from its sides as from the line over it. It keeps its own distance from
@@ -110,6 +110,7 @@ impl Render for SidebarFooter {
         let state = store.updater.state.clone();
         let checking = store.updater.checking;
         let route_open = store.shows_usage || store.settings.section.is_some();
+        let gateway_update = GatewayUpdateRow::shows(store);
         let settings_help = store.shortcuts.help("Settings", "settings.open");
         let handle = self.store.clone();
         let account = self.account_menu(cx);
@@ -190,6 +191,14 @@ impl Render for SidebarFooter {
             .flex()
             .flex_col()
             .gap(px(8.))
+            .when(gateway_update, |footer| {
+                footer.child(
+                    div()
+                        .ml(px(SIDEBAR_EDGE - FOOTER_EDGE))
+                        .mr(px(SIDEBAR_EDGE - FOOTER_EDGE - BUTTON_OUTSET))
+                        .child(GatewayUpdateRow::new(&self.store)),
+                )
+            })
             .when(state.shows_row(), |footer| {
                 footer.child(
                     div()

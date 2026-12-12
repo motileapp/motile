@@ -25,6 +25,7 @@ use std::rc::Rc;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+pub use self::agent_gateway::GatewayUpdateSheet;
 use self::page::SettingsPage;
 pub use self::page::top_fade;
 use self::sidebar::SettingsSidebar;

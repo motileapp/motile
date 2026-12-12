@@ -2135,6 +2135,11 @@ pub enum Request {
     CancelQueuedUpdate {
         server: String,
     },
+    /// Updates the agent's CLI, or installs it when it isn't installed, with its `update_command`.
+    /// `Ok` answers at once; the agent's `update` in `ServerInfo` says how it goes.
+    UpdateAgent {
+        agent: Agent,
+    },
     /// Has the thread's agent go on with what it was doing.
     Continue {
         thread_id: String,
@@ -2824,6 +2829,27 @@ pub struct AgentInfo {
     pub agent: Agent,
     /// `None` when the agent's CLI isn't installed on the server.
     pub version: Option<String>,
+    /// The agent's newest release, when the server found it. None from a server too old to look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<String>,
+    /// What `UpdateAgent` runs: the agent's own update, or its installer when it isn't installed. None
+    /// when the server can't tell how it was installed, so the user updates it the way they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update_command: Option<String>,
+    /// The update or install the server runs, or the last one that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub update: Option<AgentUpdate>,
+}
+
+/// Where an update or install of an agent's CLI is.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum AgentUpdate {
+    Running,
+    /// `message` says why, with the end of what the command printed.
+    Failed {
+        message: String,
+    },
 }
 
 /// A folder on the server that threads work in.
