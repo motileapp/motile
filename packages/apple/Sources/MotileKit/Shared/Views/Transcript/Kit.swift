@@ -311,13 +311,16 @@ final class PictureView: LayerView {
     var drawn: CGSize? { didSet { relayout() } }
     /// What lies behind a shown picture: `Pictures.checker(behind:)`.
     var tile = Theme.backgroundSecondary { didSet { repaint() } }
+    /// Only the picture is hidden, its checkerboard and frame left in place: while the viewer's
+    /// picture flies out of it or back into it.
+    var hidesPicture = false { didSet { image.isHidden = hidesPicture } }
 
     private let image = CALayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         image.contentsGravity = .resizeAspect
-        image.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
+        image.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }

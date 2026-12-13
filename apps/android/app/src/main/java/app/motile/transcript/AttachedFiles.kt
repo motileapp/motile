@@ -114,7 +114,7 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, open: () -> Unit) {
         val viewed = file.viewed(shownIn)
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
-        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius), checker = checker) {
+        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }

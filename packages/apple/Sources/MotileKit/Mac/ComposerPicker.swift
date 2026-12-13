@@ -112,10 +112,9 @@ struct ModelPickerParts: View {
     var fit = ComposerSettingsFit.all
     var size = ControlSize.regular
 
-    /// The room on either side of a divider: after a part, and before the next part's symbol,
-    /// which stands closer to its edge than words do. Both look 9 points wide.
-    private static let roomAfter: CGFloat = 8
-    private static let roomBeforeSymbol: CGFloat = 13
+    /// The room on either side of a divider. The next part's symbol is already drawn out to its
+    /// edge, so it needs no more room than the words or symbol before the divider.
+    private static let dividerRoom: CGFloat = 12
     /// Between the effort's words and the context's ring, as between a symbol and its words.
     private static let ringGap: CGFloat = 5
 
@@ -169,8 +168,7 @@ struct ModelPickerParts: View {
 
     private var divider: some View {
         ComposerDivider()
-            .padding(.leading, Self.roomAfter)
-            .padding(.trailing, Self.roomBeforeSymbol)
+            .padding(.horizontal, Self.dividerRoom)
     }
 }
 

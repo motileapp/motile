@@ -669,6 +669,17 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate, UIGestureReco
     var pictureView: UIView { picture }
     var showsPicture: Bool { picture.image != nil && picture.bounds.width > 0 }
     var checkerView: UIView { grid }
+    /// The checkerboard's pattern, which the viewer's black takes over while the picture flies.
+    var checkerPattern: UIColor? { grid.backgroundColor }
+    /// Whether it draws its checkerboard and frames the picture: not while the picture is pulled or
+    /// flies back into the thread, when the checkerboard stays put on the black and fades with it.
+    var showsChecker = true {
+        didSet {
+            guard showsChecker != oldValue else { return }
+            grid.isHidden = !showsChecker
+            paintChecker()
+        }
+    }
     /// The checkerboard behind the picture, kept over the visible bounds so that it stays put while
     /// the picture zooms and is dragged.
     private let grid = UIView()
@@ -704,7 +715,7 @@ final class ZoomingScrollView: UIScrollView, UIScrollViewDelegate, UIGestureReco
     private func paintChecker() {
         grid.backgroundColor = checker?.pattern()
         picture.layer.borderColor = checker?.frame.cgColor
-        picture.layer.borderWidth = checker == nil ? 0 : 1 / max(zoomScale, 0.01)
+        picture.layer.borderWidth = checker == nil || !showsChecker ? 0 : 1 / max(zoomScale, 0.01)
     }
     private var keyboard: CGFloat = 0
 

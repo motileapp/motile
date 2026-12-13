@@ -103,9 +103,10 @@ val ViewedMedia.sourceKey: String
 /**
  * Marks this as the picture of the image or video, for the viewer to zoom out of and back into. It
  * shows `picture` cropped to fill it, or fitted in it, no larger than `drawn`; it isn't drawn while
- * the viewer's picture lies over it.
+ * the viewer's picture lies over it, unless `hides` is false, as for a `PictureBox`, which hides only
+ * its picture and leaves its checkerboard and frame as the thread's background.
  */
-fun Modifier.mediaSource(media: ViewedMedia?, picture: ImageBitmap?, fills: Boolean, radius: Dp = 0.dp, drawn: DpSize? = null): Modifier = composed {
+fun Modifier.mediaSource(media: ViewedMedia?, picture: ImageBitmap?, fills: Boolean, radius: Dp = 0.dp, drawn: DpSize? = null, hides: Boolean = true): Modifier = composed {
     val token = remember { Any() }
     val density = LocalDensity.current
     val key = media?.sourceKey
@@ -122,6 +123,12 @@ fun Modifier.mediaSource(media: ViewedMedia?, picture: ImageBitmap?, fills: Bool
                 MediaSources.press(token)
             }
         }
-        // Read as it draws, so that hiding one picture doesn't compose the others again.
-        .graphicsLayer { alpha = if (key != null && MediaSources.hidden.containsKey(key)) 0f else 1f }
+        .then(if (hides) Modifier.hiddenUnderViewer(media) else Modifier)
+}
+
+/** Isn't drawn while the viewer's picture of `media` lies over it. */
+fun Modifier.hiddenUnderViewer(media: ViewedMedia?): Modifier {
+    val key = media?.sourceKey ?: return this
+    // Read as it draws, so that hiding one picture doesn't compose the others again.
+    return graphicsLayer { alpha = if (MediaSources.hidden.containsKey(key)) 0f else 1f }
 }

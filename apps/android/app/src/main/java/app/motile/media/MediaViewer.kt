@@ -290,6 +290,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     var pagesMade by remember { mutableStateOf(false) }
     /** The checkerboards behind see-through pictures, which fade as the picture is pulled or flies. */
     val boards = remember { Animatable(1f) }
+    /** How much of the shown page's checkerboard the black draws instead, while the picture is pulled or flies back into the thread: it stays put and fades with the black. */
+    var boardOnBlack by remember { mutableFloatStateOf(0f) }
     /** Let go after a pull far enough to close, which closes it at once, before the store says so. */
     var leaving by remember { mutableStateOf(false) }
     val closingNow = closing || leaving
@@ -467,6 +469,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
     }
     LaunchedEffect(closingNow) {
         if (!closingNow) return@LaunchedEffect
+        boardOnBlack = max(boardOnBlack, boards.value)
+        boards.snapTo(0f)
         val screen = area
         val shown = item
         val picture = pictures[pager.currentPage]
@@ -521,7 +525,8 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                 onDragStarted = {
                     pulledFrom = item?.let { MediaSources.source(it, area) }?.key
                     pulledFrom?.let { MediaSources.hidden[it] = Unit }
-                    launch { boards.animateTo(0f, tween(200)) }
+                    boardOnBlack = boards.value
+                    launch { boards.snapTo(0f) }
                 },
                 onDragStopped = { velocity ->
                     if (abs(pulled.value) > height * Viewer.CLOSE_DISTANCE || abs(velocity) > fling) {
@@ -529,13 +534,20 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                         store.closeViewer()
                         return@draggable
                     }
-                    launch { boards.animateTo(1f, tween(200)) }
                     pulled.animateTo(0f, Viewer.flight)
+                    boards.snapTo(boardOnBlack)
+                    boardOnBlack = 0f
                     pulledFrom?.let { MediaSources.hidden.remove(it) }
                 },
             ),
     ) {
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = black.value * (1 - faded) }.background(palette.overlay))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = black.value * (1 - faded) }.background(palette.overlay)) {
+            val board = checkers[pager.currentPage]?.takeIf { boardOnBlack > 0f }
+            if (board != null) {
+                val squares = board.brush(palette, with(density) { Checker.square.roundToPx() }.coerceAtLeast(1))
+                Canvas(Modifier.fillMaxSize()) { drawRect(squares, alpha = boardOnBlack) }
+            }
+        }
         if (pagesMade) HorizontalPager(
             pager,
             Modifier.fillMaxSize().graphicsLayer {

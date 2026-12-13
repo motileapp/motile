@@ -255,8 +255,6 @@ struct State {
     groups: bool,
     signed_in: bool,
     full_screen: bool,
-    /// Whether the setting allows more than one window.
-    new_window: bool,
 }
 
 fn follow(store: &Entity<Store>, cx: &mut App) {
@@ -304,7 +302,6 @@ fn follow(store: &Entity<Store>, cx: &mut App) {
         groups: !store.bot_servers().is_empty(),
         signed_in: store.account.signed_in,
         full_screen: store.full_screen,
-        new_window: crate::windows::multiple(&store.prefs),
     };
     let shown = &cx.default_global::<Shown>().0;
     if shown.as_ref() == Some(&state) {
@@ -409,8 +406,8 @@ fn menus(state: &State) -> Vec<Menu> {
                 item("New Thread Without a Project", "chat.newWithoutProject").disabled(!state.no_projects),
             ]
             .into_iter()
-            .chain(state.new_window.then(|| item("New Window", "window.new")))
             .chain([
+                item("New Window", "window.new"),
                 item("Go to Thread", "threadPicker.toggle"),
                 item("Commands", "commandPalette.toggle"),
                 MenuItem::separator(),

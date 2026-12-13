@@ -40,6 +40,16 @@ enum MediaSources {
         let radius: CGFloat
     }
 
+    /// Hides the picture a viewer flies out of or back into while its own is over it: only the
+    /// picture of a `PictureView`, whose checkerboard and frame stay as the thread's background.
+    static func hide(_ view: UIView?, _ hidden: Bool) {
+        if let box = view as? PictureView {
+            box.hidesPicture = hidden
+        } else {
+            view?.alpha = hidden ? 0 : 1
+        }
+    }
+
     /// The picture of it that is on screen.
     static func source(of media: ViewedMedia) -> Source? {
         let views = [pressed].compactMap { $0 } + shown.keyEnumerator().allObjects.compactMap { $0 as? UIView }

@@ -102,11 +102,10 @@ pub struct SettingsEntry {
 pub const THREAD_ALERTS: &str = "Threads";
 pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 45] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
-    ("windows", "Multiple windows", SettingsSection::General, "new window several second another open launch"),
     ("messages", "Sent while the agent works", SettingsSection::General, "messages queue steer interrupt"),
     (
         "working-shelf",

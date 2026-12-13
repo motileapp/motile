@@ -47,7 +47,6 @@ struct MotileApp: App {
     @State private var menuModel = MenuModel()
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
-    @AppStorage(AppStore.multipleWindowsKey) private var multipleWindows = false
     @Environment(\.openWindow) private var openWindow
 
     /// The store of the window in front, which the menus act on.
@@ -149,11 +148,9 @@ struct MotileApp: App {
                     .disabled(!menu.signedIn)
             }
             CommandGroup(replacing: .newItem) {
-                if multipleWindows {
-                    Button("New Window") { MacWindows.shared.openNew() }
-                        .shortcut("window.new", in: keys)
-                    Divider()
-                }
+                Button("New Window") { MacWindows.shared.openNew() }
+                    .shortcut("window.new", in: keys)
+                Divider()
                 Button("New Thread") { store.newThread() }
                     .shortcut("chat.new", in: keys)
                 Button(menu.newThreadHere ?? "New Thread in This Project") { _ = store.perform("chat.newLocal") }

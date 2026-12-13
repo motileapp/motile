@@ -63,10 +63,9 @@ const DICTATION_TURN: Duration = Duration::from_millis(250);
 const SPACER: f32 = 10.;
 /// How far the archived or snoozed banner's round button stands from the composer's top and side.
 const BANNER_BUTTON_INSET: f32 = 5.;
-/// The room before a divider of the settings, after a part's words, and after it, before the next
-/// part's symbol, which stands closer to its edge than words do: both look 9 points wide.
-const ROOM_AFTER_WORDS: f32 = 8.;
-const ROOM_BEFORE_SYMBOL: f32 = 13.;
+/// The room on either side of a divider of the settings. The next part's symbol is already drawn
+/// out to its edge, so it needs no more room than the words or symbol before the divider.
+const DIVIDER_ROOM: f32 = 12.;
 
 /// How much the settings under the text say of what they are set to, the first of these that
 /// fits, as the Mac's `ComposerSettingsFit`: their words go one part at a time as room runs out.
@@ -1177,7 +1176,7 @@ fn divider_line(color: Hsla) -> Div {
 
 /// The line between two parts of the settings button, in `color`.
 fn settings_divider(color: Hsla) -> Div {
-    div().flex_shrink_0().pl(px(ROOM_AFTER_WORDS)).pr(px(ROOM_BEFORE_SYMBOL)).child(divider_line(color))
+    div().flex_shrink_0().px(px(DIVIDER_ROOM)).child(divider_line(color))
 }
 
 /// Why the open thread's agent stopped before it finished, when its strip shows: the thread is
