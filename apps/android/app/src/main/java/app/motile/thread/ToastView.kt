@@ -142,7 +142,7 @@ private fun AlertContent(title: String, alert: AlertToast, modifier: Modifier) {
     val store = LocalStore.current
     val palette = Theme.colors
     val color = when (alert.kind) {
-        AlertKind.Finished -> palette.success
+        AlertKind.Finished, AlertKind.Replied, AlertKind.Routine -> palette.success
         AlertKind.Failed -> palette.destructive
         else -> palette.warning
     }

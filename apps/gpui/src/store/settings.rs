@@ -98,10 +98,11 @@ pub struct SettingsEntry {
     pub keywords: &'static str,
 }
 
-/// The title of the switches of the alerts the user wants.
-pub const ALERT_CHOICES: &str = "Alert me when an agent";
+/// The titles of the switches of the alerts the user wants.
+pub const THREAD_ALERTS: &str = "Threads";
+pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 44] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 45] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -130,10 +131,16 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 44] = [
     ("notifications", "Notifications", SettingsSection::Notifications, "alerts sound banner permission system off"),
     ("toasts", "In-app notifications", SettingsSection::Notifications, "toast alerts banner inside"),
     (
-        "alert-choices",
-        ALERT_CHOICES,
+        "alert-threads",
+        THREAD_ALERTS,
         SettingsSection::Notifications,
-        "finishes fails approval question plan usage limit alerts",
+        "alerts finished failed approval question plan dialog usage limit",
+    ),
+    (
+        "alert-bots",
+        BOT_ALERTS,
+        SettingsSection::Notifications,
+        "alerts replied routines group chats failed approval question dialog usage limit",
     ),
     (
         "voice-target",
@@ -660,7 +667,8 @@ mod tests {
         assert_eq!(ids("THEME"), vec!["appearance"]);
         assert_eq!(ids("new thread"), vec!["manage-new-threads", "shortcut-chat.new"]);
         assert_eq!(ids("continue restart"), vec!["continue-restarts"]);
-        assert_eq!(ids("alert plan"), vec!["alert-choices"]);
+        assert_eq!(ids("alert plan"), vec!["alert-threads"]);
+        assert_eq!(ids("routines"), vec!["alert-bots"]);
         assert!(ids("  ").is_empty());
         assert!(ids("usage tokens cost").is_empty());
     }

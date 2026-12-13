@@ -70,9 +70,12 @@ fun NotificationsPage() {
                 }
             }
         }
-        group("alert-choices", header = NotificationsText.choices) {
-            for ((title, choice) in AlertChoices.rows) row {
-                SettingsToggle(title, choice.isOn(settings.choices), enabled = settings.notifies && !refused) { on ->
+        for ((id, header, choices) in listOf(
+            Triple("alert-threads", NotificationsText.threads, AlertChoices.threads),
+            Triple("alert-bots", NotificationsText.bots, AlertChoices.bots),
+        )) group(id, header = header) {
+            for (choice in choices) row {
+                SettingsToggle(choice.title, choice.isOn(settings.choices), enabled = settings.notifies && !refused) { on ->
                     store.changeNotifications(settings.copy(choices = choice.with(settings.choices, on)))
                 }
             }

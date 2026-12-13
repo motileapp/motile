@@ -418,7 +418,8 @@ async fn a_phone_hears_only_the_alerts_it_chose(db: PgPool) {
     let (phone, _) = push.auth.new_client(&ANN).await;
     let (other, _) = push.auth.new_client(&ANN).await;
     let server = push.server_of(&phone).await;
-    let choices = AlertChoices { finished: false, question: false, ..AlertChoices::default() };
+    let choices =
+        AlertChoices { finished: false, plan: false, bot_replied: false, bot_waits: false, ..AlertChoices::default() };
     push.auth.client.set_push(&phone, &PushRegistration { choices, ..iphone("aaaa1111") }).await.unwrap();
 
     let alerts = [

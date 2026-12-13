@@ -51,6 +51,7 @@ impl Alerts {
             threads: HashMap::new(),
             bots: HashMap::new(),
             groups: HashMap::new(),
+            routine_chats: HashSet::new(),
             projects: HashMap::new(),
             states: HashMap::new(),
             releases,
@@ -96,6 +97,8 @@ struct Watcher {
     bots: HashMap<String, Bot>,
     /// The group chats, by their chats' ids, whose chats are watched as threads.
     groups: HashMap<String, GroupChat>,
+    /// The bots' chats whose turn runs or ran one of their routines.
+    routine_chats: HashSet<String>,
     /// The projects' names, by id.
     projects: HashMap<String, String>,
     /// What each thread is doing and since when, for the work.
@@ -152,6 +155,11 @@ impl Watcher {
             }
             Message::BotUpsert { bot } => {
                 let chat = bot.chat();
+                if bot.running_routine.is_some() {
+                    self.routine_chats.insert(bot.chat_id.clone());
+                } else if bot.running {
+                    self.routine_chats.remove(&bot.chat_id);
+                }
                 self.bots.insert(bot.chat_id.clone(), bot);
                 self.observe(chat).await;
             }
@@ -159,6 +167,7 @@ impl Watcher {
                 let chat_id = self.bots.values().find(|bot| bot.id == bot_id).map(|bot| bot.chat_id.clone());
                 let Some(chat_id) = chat_id else { return };
                 self.bots.remove(&chat_id);
+                self.routine_chats.remove(&chat_id);
                 self.threads.remove(&chat_id);
                 self.states.remove(&chat_id);
             }
@@ -248,6 +257,7 @@ impl Watcher {
                 else {
                     return;
                 };
+                let kind = self.chat_kind(thread, kind);
                 if starter != TurnStarter::Server {
                     return self.ended(thread, kind, at);
                 }
@@ -271,6 +281,17 @@ impl Watcher {
         }
         let thread = thread.clone();
         self.ended(&thread, release.kind, release.at);
+    }
+
+    /// A bot's or a group chat's turn that ended well replied, or ran one of the bot's routines.
+    fn chat_kind(&mut self, thread: &Thread, kind: AlertKind) -> AlertKind {
+        let routine = self.routine_chats.remove(&thread.id);
+        let chat = self.bots.contains_key(&thread.id) || self.groups.contains_key(&thread.id);
+        match (kind, chat, routine) {
+            (AlertKind::Finished, true, true) => AlertKind::Routine,
+            (AlertKind::Finished, true, false) => AlertKind::Replied,
+            _ => kind,
+        }
     }
 
     fn ended(&mut self, thread: &Thread, kind: AlertKind, at: f64) {
@@ -550,9 +571,10 @@ impl Pusher {
 /// The alert sealed for each phone that wants its kind.
 fn seal_alert(targets: &[PushTarget], alert: Alert) -> Vec<SealedAlert> {
     let (thread_id, kind) = (alert.thread_id.clone(), alert.kind);
+    let wanting: Vec<&PushTarget> = targets.iter().filter(|target| target.choices.wants(&alert)).collect();
     let pushed = Pushed::Alert(alert);
-    let wanting = targets.iter().filter(|target| target.choices.allows(kind));
     wanting
+        .into_iter()
         .filter_map(|target| {
             let sealed = seal_pushed(&target.device, &pushed)?;
             Some(SealedAlert { device: target.device.clone(), thread_id: thread_id.clone(), kind, sealed })

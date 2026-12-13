@@ -17,39 +17,61 @@ enum class NotificationMode(val raw: String) {
     }
 }
 
-/** Which alerts the user wants. */
+/** Which alerts the user wants: those of threads, then those of bots and group chats. */
 data class AlertChoices(
     val finished: Boolean = true,
     val failed: Boolean = true,
     val approval: Boolean = true,
-    /** Questions and plans. */
     val question: Boolean = true,
+    val plan: Boolean = true,
+    val dialog: Boolean = true,
     val limit: Boolean = true,
+    val botReplied: Boolean = true,
+    val botRoutine: Boolean = true,
+    val groupReplied: Boolean = true,
+    val botFailed: Boolean = true,
+    val botWaits: Boolean = true,
+    val botLimit: Boolean = true,
 ) {
-    val json: JSON get() = json("finished" to finished, "failed" to failed, "approval" to approval, "question" to question, "limit" to limit)
-
-    companion object {
-        fun of(json: JSON?): AlertChoices = AlertChoices(
-            finished = json?.optionalBool("finished") ?: true,
-            failed = json?.optionalBool("failed") ?: true,
-            approval = json?.optionalBool("approval") ?: true,
-            question = json?.optionalBool("question") ?: true,
-            limit = json?.optionalBool("limit") ?: true,
+    val json: JSON
+        get() = json(
+            "finished" to finished, "failed" to failed, "approval" to approval, "question" to question, "plan" to plan,
+            "dialog" to dialog, "limit" to limit, "bot_replied" to botReplied, "bot_routine" to botRoutine,
+            "group_replied" to groupReplied, "bot_failed" to botFailed, "bot_waits" to botWaits, "bot_limit" to botLimit,
         )
 
-        /** The switches under "Alert me when an agent", in order. */
-        val rows: List<Pair<String, AlertChoice>> = listOf(
-            "Finishes" to AlertChoice({ it.finished }) { choices, on -> choices.copy(finished = on) },
-            "Fails" to AlertChoice({ it.failed }) { choices, on -> choices.copy(failed = on) },
-            "Needs approval" to AlertChoice({ it.approval }) { choices, on -> choices.copy(approval = on) },
-            "Asks a question or presents a plan" to AlertChoice({ it.question }) { choices, on -> choices.copy(question = on) },
-            "Reaches its usage limit" to AlertChoice({ it.limit }) { choices, on -> choices.copy(limit = on) },
+    companion object {
+        fun of(json: JSON?): AlertChoices {
+            fun on(key: String) = json?.optionalBool(key) ?: true
+            return AlertChoices(
+                on("finished"), on("failed"), on("approval"), on("question"), on("plan"), on("dialog"), on("limit"),
+                on("bot_replied"), on("bot_routine"), on("group_replied"), on("bot_failed"), on("bot_waits"), on("bot_limit"),
+            )
+        }
+
+        val threads: List<AlertChoice> = listOf(
+            AlertChoice(AlertKind.Finished.label, { it.finished }) { choices, on -> choices.copy(finished = on) },
+            AlertChoice(AlertKind.Failed.label, { it.failed }) { choices, on -> choices.copy(failed = on) },
+            AlertChoice(AlertKind.Approval.label, { it.approval }) { choices, on -> choices.copy(approval = on) },
+            AlertChoice(AlertKind.Question.label, { it.question }) { choices, on -> choices.copy(question = on) },
+            AlertChoice(AlertKind.Plan.label, { it.plan }) { choices, on -> choices.copy(plan = on) },
+            AlertChoice(AlertKind.Dialog.label, { it.dialog }) { choices, on -> choices.copy(dialog = on) },
+            AlertChoice(AlertKind.Limit.label, { it.limit }) { choices, on -> choices.copy(limit = on) },
+        )
+
+        val bots: List<AlertChoice> = listOf(
+            AlertChoice(AlertKind.Replied.label, { it.botReplied }) { choices, on -> choices.copy(botReplied = on) },
+            AlertChoice(AlertKind.Routine.label, { it.botRoutine }) { choices, on -> choices.copy(botRoutine = on) },
+            AlertChoice("Group chat replies", { it.groupReplied }) { choices, on -> choices.copy(groupReplied = on) },
+            AlertChoice(AlertKind.Failed.label, { it.botFailed }) { choices, on -> choices.copy(botFailed = on) },
+            AlertChoice(AlertKind.Other.label, { it.botWaits }) { choices, on -> choices.copy(botWaits = on) },
+            AlertChoice(AlertKind.Limit.label, { it.botLimit }) { choices, on -> choices.copy(botLimit = on) },
         )
     }
 }
 
-/** One of the choices, read and changed. */
-class AlertChoice(val isOn: (AlertChoices) -> Boolean, val with: (AlertChoices, Boolean) -> AlertChoices)
+/** One of the choices: its switch's title, read and changed. */
+class AlertChoice(val title: String, val isOn: (AlertChoices) -> Boolean, val with: (AlertChoices, Boolean) -> AlertChoices)
 
 /** This device's notification settings, which the core keeps. */
 data class NotificationSettings(
@@ -77,11 +99,12 @@ data class NotificationSettings(
 /** What the settings say of notifications on Android. */
 object NotificationsText {
     const val title = "Notifications"
-    const val mode = "Alerts when an agent finishes, fails, or needs your approval or an answer."
+    const val mode = "Alerts from your agents, bots and group chats."
     const val refused = "Allow notifications for Motile in Settings."
     const val toastsTitle = "In-app notifications"
     const val toasts = "When you're looking at another thread."
-    const val choices = "Alert me when an agent"
+    const val threads = "Threads"
+    const val bots = "Bots"
     const val live = "Ongoing activity"
     const val openSettings = "Open Settings"
     const val liveCaption = "Show what your agents are doing in the notification shade while they work."
@@ -89,7 +112,7 @@ object NotificationsText {
 }
 
 enum class AlertKind(val raw: String) {
-    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Dialog("dialog"), Other("other");
+    Finished("finished"), Failed("failed"), Approval("approval"), Question("question"), Plan("plan"), Limit("limit"), Dialog("dialog"), Replied("replied"), Routine("routine"), Other("other");
 
     /** It waits for the user, rather than telling what happened. */
     val waitsForUser: Boolean get() = this == Approval || this == Question || this == Plan || this == Dialog
@@ -104,6 +127,8 @@ enum class AlertKind(val raw: String) {
             Plan -> "Has a plan"
             Limit -> "Usage limit reached"
             Dialog -> "Waits on a dialog"
+            Replied -> "Replied"
+            Routine -> "Ran a routine"
             Other -> "Needs you"
         }
 
@@ -117,6 +142,8 @@ enum class AlertKind(val raw: String) {
             Plan -> Symbol.ClipboardList
             Limit -> Symbol.Clock
             Dialog -> Symbol.AppWindow
+            Replied -> Symbol.MessageSquare
+            Routine -> Symbol.Repeat
             Other -> Symbol.Bell
         }
 
@@ -127,6 +154,8 @@ enum class AlertKind(val raw: String) {
             Failed -> "An agent failed"
             Limit -> "An agent reached its usage limit"
             Dialog -> "An agent waits on a dialog"
+            Replied -> "A bot replied"
+            Routine -> "A bot ran a routine"
             else -> "An agent needs you"
         }
 

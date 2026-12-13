@@ -1538,11 +1538,11 @@ impl Core {
                 .is_some_and(|open| open.server_id == server_id && open.left.is_none()),
             pushed: matches!(self.config.platform.as_str(), "ios" | "ipados" | "android"),
         };
-        let counts = !at.focused && !at.pushed && self.notifications.choices.allows(alert.kind);
+        let counts = !at.focused && !at.pushed && self.notifications.choices.wants(&alert);
         if counts && self.badge.borrow_mut().alerted(&alert.thread_id) {
             self.emit_badge();
         }
-        let Some(shown) = alerts::shown(&self.notifications, alert.kind, &at) else { return };
+        let Some(shown) = alerts::shown(&self.notifications, &alert, &at) else { return };
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let server_name = server.map(|server| short_name(&server.device.name)).unwrap_or_default();
         self.emit(Event::Alert { alert, server_name, shown });

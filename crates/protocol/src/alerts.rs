@@ -31,6 +31,10 @@ pub enum AlertKind {
     Limit,
     /// A system dialog opened on the server's screen while the agent ran commands.
     Dialog,
+    /// A bot or a group chat answered the user.
+    Replied,
+    /// A bot's routine ran and found something to tell.
+    Routine,
     #[serde(other)]
     Other,
 }
@@ -50,6 +54,8 @@ impl AlertKind {
             Self::Plan => "Has a plan for you",
             Self::Limit => "Reached its usage limit",
             Self::Dialog => "Waits on a dialog on the screen",
+            Self::Replied => "Replied",
+            Self::Routine => "Ran a routine",
             Self::Other => "Needs you",
         }
     }
@@ -61,6 +67,8 @@ impl AlertKind {
             Self::Failed => "An agent failed",
             Self::Limit => "An agent reached its usage limit",
             Self::Dialog => "An agent waits on a dialog",
+            Self::Replied => "A bot replied",
+            Self::Routine => "A bot ran a routine",
             _ => "An agent needs you",
         }
     }
@@ -125,34 +133,94 @@ impl Alert {
     }
 }
 
-/// Which alerts a device wants.
+/// Which alerts a device wants: those of threads, then those of bots and group chats.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(default)]
 pub struct AlertChoices {
     pub finished: bool,
     pub failed: bool,
     pub approval: bool,
-    /// Questions and plans.
     pub question: bool,
+    pub plan: bool,
+    pub dialog: bool,
     pub limit: bool,
+    pub bot_replied: bool,
+    pub bot_routine: bool,
+    pub group_replied: bool,
+    pub bot_failed: bool,
+    /// Approvals, questions, plans and dialogs.
+    pub bot_waits: bool,
+    pub bot_limit: bool,
     /// A phone's alerts play the system's sound.
-    #[serde(default)]
     pub sound: bool,
 }
 
 impl Default for AlertChoices {
     fn default() -> Self {
-        Self { finished: true, failed: true, approval: true, question: true, limit: true, sound: false }
+        let mut choices = Self::all(true);
+        choices.sound = false;
+        choices
     }
 }
 
 impl AlertChoices {
-    pub fn allows(&self, kind: AlertKind) -> bool {
+    pub fn none() -> Self {
+        Self::all(false)
+    }
+
+    fn all(on: bool) -> Self {
+        Self {
+            finished: on,
+            failed: on,
+            approval: on,
+            question: on,
+            plan: on,
+            dialog: on,
+            limit: on,
+            bot_replied: on,
+            bot_routine: on,
+            group_replied: on,
+            bot_failed: on,
+            bot_waits: on,
+            bot_limit: on,
+            sound: on,
+        }
+    }
+
+    pub fn wants(&self, alert: &Alert) -> bool {
+        match (&alert.bot_id, &alert.group_id) {
+            (None, None) => self.threads_want(alert.kind),
+            (None, Some(_)) if matches!(alert.kind, AlertKind::Replied | AlertKind::Finished) => self.group_replied,
+            _ => self.bots_want(alert.kind),
+        }
+    }
+
+    /// For what knows only the alert's kind, as the auth server does: whether any chat wants it.
+    pub fn might_want(&self, kind: AlertKind) -> bool {
+        self.threads_want(kind) || self.bots_want(kind) || (kind == AlertKind::Replied && self.group_replied)
+    }
+
+    fn threads_want(&self, kind: AlertKind) -> bool {
         match kind {
             AlertKind::Finished => self.finished,
             AlertKind::Failed => self.failed,
-            AlertKind::Approval | AlertKind::Dialog => self.approval,
-            AlertKind::Question | AlertKind::Plan => self.question,
+            AlertKind::Approval => self.approval,
+            AlertKind::Question => self.question,
+            AlertKind::Plan => self.plan,
+            AlertKind::Dialog => self.dialog,
             AlertKind::Limit => self.limit,
+            AlertKind::Replied | AlertKind::Routine => false,
+            AlertKind::Other => true,
+        }
+    }
+
+    fn bots_want(&self, kind: AlertKind) -> bool {
+        match kind {
+            AlertKind::Replied | AlertKind::Finished => self.bot_replied,
+            AlertKind::Routine => self.bot_routine,
+            AlertKind::Failed => self.bot_failed,
+            AlertKind::Approval | AlertKind::Question | AlertKind::Plan | AlertKind::Dialog => self.bot_waits,
+            AlertKind::Limit => self.bot_limit,
             AlertKind::Other => true,
         }
     }
