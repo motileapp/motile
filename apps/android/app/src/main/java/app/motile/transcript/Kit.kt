@@ -5,6 +5,8 @@ import app.motile.core.ChipMention
 import app.motile.core.MemberMention
 import app.motile.core.ModelMention
 import app.motile.core.ServerMention
+import app.motile.core.ViewedMedia
+import app.motile.media.hiddenUnderViewer
 import app.motile.composer.SkillChip
 
 import androidx.compose.animation.core.Animatable
@@ -145,6 +147,8 @@ fun PictureBox(
     radius: Dp = PictureBox.radius,
     checker: Checker? = null,
     drawn: DpSize? = null,
+    /** What it shows, whose picture alone hides while the viewer's lies over it. */
+    viewed: ViewedMedia? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
@@ -152,7 +156,7 @@ fun PictureBox(
     val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(palette.backgroundSecondary, shape)
     Box(modifier.clip(shape).then(behind).border(1.dp, palette.border, shape)) {
         val fill = drawn?.let { Modifier.align(Alignment.Center).sizeIn(maxWidth = it.width, maxHeight = it.height).fillMaxSize() } ?: Modifier.fillMaxSize()
-        if (picture != null) Image(picture, null, fill, contentScale = ContentScale.Fit)
+        if (picture != null) Image(picture, null, fill.hiddenUnderViewer(viewed), contentScale = ContentScale.Fit)
         content()
     }
 }

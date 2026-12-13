@@ -100,12 +100,12 @@ fn main() {
         lifecycle::start(&store, cx);
         // The browser sends a sign-in back to `motile://auth`, Linear's to `motile://linear` and
         // Ricrac's to `motile://ricrac`, which the system hands to the app. A launch with nothing
-        // to hand over opens a window or brings one forward.
+        // to hand over brings the window in front forward.
         let signing_in = store.downgrade();
         cx.spawn(async move |cx| {
             while let Some(urls) = opened_urls.next().await {
                 if urls.is_empty() {
-                    cx.update(windows::launched_again);
+                    cx.update(app_window::bring_forward);
                     continue;
                 }
                 cx.update(app_window::bring_forward);

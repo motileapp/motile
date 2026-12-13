@@ -118,6 +118,9 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
     private let store: AppStore
     private let hosting: UIHostingController<AnyView>
     private let backdrop = UIView()
+    /// The shown picture's checkerboard, on the black while the picture is pulled or flies back,
+    /// so that it stays put and fades with the black instead of moving with the picture.
+    private let backdropChecker = UIView()
     private let stage = UIView()
     /// Clips the stage to the picture opened from or closed into while it zooms.
     private let clip = UIView()
@@ -147,7 +150,9 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         super.viewDidLoad()
         backdrop.backgroundColor = Theme.overlay
         clip.backgroundColor = .black
-        for shown in [backdrop, stage, hosting.view!] {
+        backdropChecker.isHidden = true
+        backdrop.addSubview(backdropChecker)
+        for shown in [backdrop, backdropChecker, stage, hosting.view!] {
             shown.frame = view.bounds
             shown.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
@@ -213,7 +218,12 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         presentation.pagesShown = true
         flight.end()
         self.flight = nil
-        UIView.animate(withDuration: 0.2) { checkers.forEach { $0.alpha = 1 } }
+        // Already on the flight's black, the checkerboard stays; without it, it fades in.
+        if flight.hasChecker {
+            UIView.performWithoutAnimation { checkers.forEach { $0.alpha = 1 } }
+        } else {
+            UIView.animate(withDuration: 0.2) { checkers.forEach { $0.alpha = 1 } }
+        }
     }
 
     /// Where the page shown draws its picture, once it has laid it out in the middle of the screen,
@@ -237,7 +247,10 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         closing = true
         presentation.closing = true
         if let flight {
-            UIView.performWithoutAnimation { backdrop.alpha = 1 }
+            UIView.performWithoutAnimation {
+                backdrop.alpha = 1
+                if flight.hasChecker { checkers.forEach { $0.alpha = 1 } }
+            }
             presentation.pagesShown = true
             flight.end()
             self.flight = nil
@@ -248,19 +261,16 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             clip.frame = stage.bounds
             clip.layer.cornerRadius = 0
             stage.mask = clip
-            source?.view.alpha = 0
+            MediaSources.hide(source?.view, true)
         }
-        let checkers = checkers
-        UIView.animate(withDuration: 0.2, delay: 0, options: .curveLinear) { [self] in
-            backdrop.alpha = 0
-            checkers.forEach { $0.alpha = 0 }
-        }
+        checkerOnBackdrop(true)
+        UIView.animate(withDuration: 0.2, delay: 0, options: .curveLinear) { [self] in backdrop.alpha = 0 }
         let away = stage.transform.translatedBy(x: 0, y: (pulledDown ? 1 : -1) * view.bounds.height / stage.transform.a)
         let animator = zoom == nil
             ? UIViewPropertyAnimator(duration: 0.2, curve: .linear) { [self] in stage.transform = away }
             : UIViewPropertyAnimator(duration: Self.duration, dampingRatio: 0.9) { [self] in zoom.map(place) }
         animator.addCompletion { [self] _ in
-            source?.view.alpha = 1
+            MediaSources.hide(source?.view, false)
             dismiss(animated: false) { [self] in
                 if store.viewing != nil { store.closeViewer() }
                 onClosed()
@@ -280,9 +290,8 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         case .began:
             presentation.closing = true
             source = shownItem.flatMap(MediaSources.source(of:))?.view
-            source?.alpha = 0
-            let checkers = checkers
-            UIView.animate(withDuration: 0.2) { checkers.forEach { $0.alpha = 0 } }
+            MediaSources.hide(source, true)
+            checkerOnBackdrop(true)
         case .changed:
             let scale = max(0.5, 1 - distance * Self.shrink)
             stage.transform = CGAffineTransform(translationX: moved.x, y: moved.y).scaledBy(x: scale, y: scale)
@@ -292,13 +301,14 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             let speed = abs(pull.velocity(in: view).y)
             let closes = pull.state == .ended && (distance > Self.closeDistance || speed > Self.closeSpeed)
             guard !closes else { return store.closeViewer() }
-            let checkers = checkers
             let animator = UIViewPropertyAnimator(duration: Self.duration, dampingRatio: 0.9) { [self] in
                 stage.transform = .identity
                 backdrop.alpha = 1
-                checkers.forEach { $0.alpha = 1 }
             }
-            animator.addCompletion { [self] _ in source?.alpha = 1 }
+            animator.addCompletion { [self] _ in
+                MediaSources.hide(source, false)
+                checkerOnBackdrop(false)
+            }
             animator.startAnimation()
             presentation.closing = false
         }
@@ -351,6 +361,22 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
 
     private var checkers: [UIView] { Self.views(ZoomingScrollView.self, in: stage).map(\.checkerView) }
 
+    /// Moves the shown page's checkerboard onto the black, where it stays put and fades with it,
+    /// and takes the pages' checkerboards and frames away; or gives them back.
+    private func checkerOnBackdrop(_ on: Bool) {
+        let pages = Self.views(ZoomingScrollView.self, in: stage)
+        if on {
+            let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            let page = pages.first { $0.window != nil && $0.convert($0.bounds, to: view).contains(center) }
+            backdropChecker.backgroundColor = page?.checkerPattern
+            backdropChecker.alpha = page?.checkerView.alpha ?? 0
+            backdropChecker.isHidden = page?.checkerPattern == nil
+        } else {
+            backdropChecker.isHidden = true
+        }
+        UIView.performWithoutAnimation { pages.forEach { $0.showsChecker = !on } }
+    }
+
     /// Where the picture shown lies on the stage: the page's own, or its size fitted to the screen
     /// before the page is laid out.
     private func pictureRect(in stage: UIView) -> CGRect {
@@ -381,6 +407,9 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
 private final class ViewerFlight {
     private(set) var landed = false
     private let backdrop = UIView()
+    /// The checkerboard a see-through picture lies on in the viewer, which fades in with the black.
+    private let checker = UIView()
+    var hasChecker: Bool { checker.backgroundColor != nil }
     private let picture = UIImageView()
     private weak var source: UIView?
 
@@ -392,6 +421,12 @@ private final class ViewerFlight {
         backdrop.frame = window.bounds
         backdrop.backgroundColor = Theme.overlay
         backdrop.alpha = 0
+        if !item.video, case .media(let id) = item.source,
+            let key = Pictures.isSeenThrough(id) ? id : Pictures.preview(id)?.0, Pictures.isSeenThrough(key) {
+            checker.frame = backdrop.bounds
+            checker.backgroundColor = Pictures.checker(behind: key).pattern()
+            backdrop.addSubview(checker)
+        }
         picture.image = UIImage(cgImage: image)
         picture.contentMode = .scaleAspectFill
         picture.clipsToBounds = true
@@ -400,7 +435,7 @@ private final class ViewerFlight {
         picture.layer.cornerCurve = .continuous
         window.addSubview(backdrop)
         window.addSubview(picture)
-        source.view.alpha = 0
+        MediaSources.hide(source.view, true)
         let imageSize = CGSize(width: image.width, height: image.height)
         let to = item.video
             ? MediaViewer.videoFrame(item.pixels ?? imageSize, in: window.bounds, safeArea: window.safeAreaInsets)
@@ -430,7 +465,7 @@ private final class ViewerFlight {
     func end() {
         backdrop.removeFromSuperview()
         picture.removeFromSuperview()
-        source?.alpha = 1
+        MediaSources.hide(source, false)
     }
 
     /// Where the viewer shows the picture, as its page fits it: an SVG up to the size its row shows

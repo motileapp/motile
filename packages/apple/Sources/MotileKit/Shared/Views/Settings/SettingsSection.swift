@@ -88,7 +88,6 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "account", title: "Account", section: .general, keywords: "signed in email sign out"),
         SettingsEntry(id: "updates", title: Platform.name == "macos" ? "Updates" : "Version", section: .general, keywords: "version check for updates release"),
         SettingsEntry(id: "appearance", title: "Theme", section: .general, keywords: "appearance light dark system mode"),
-        SettingsEntry(id: "windows", title: "Multiple windows", section: .general, keywords: "new window several second another open launch", desktop: true),
         SettingsEntry(id: "messages", title: "Sent while the agent works", section: .general, keywords: "messages queue steer interrupt"),
         SettingsEntry(id: "working-shelf", title: "Working shelf", section: .general, keywords: "sidebar working threads shelf section running monitoring"),
         SettingsEntry(id: "auto-archive", title: "Archive read threads", section: .general, keywords: "threads auto archive automatically read old quiet inactive days clean up sidebar"),

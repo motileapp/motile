@@ -137,8 +137,10 @@ impl Item {
         !self.off && self.placeholder_lines == 0
     }
 
+    /// A row with only its title, or with its detail on the title's line, is one line tall.
     fn height(&self) -> f32 {
-        if self.one_line { ONE_LINE_HEIGHT } else { ROW_HEIGHT }
+        let title_only = self.placeholder_lines == 0 && self.detail.is_empty() && self.detail_parts.is_empty();
+        if self.one_line || title_only { ONE_LINE_HEIGHT } else { ROW_HEIGHT }
     }
 }
 
@@ -890,7 +892,7 @@ impl CommandPanel {
             let find = Item::new(
                 "find",
                 "Search in Thread",
-                thread.title.clone(),
+                String::new(),
                 ItemIcon::Symbol("search"),
                 |this, _, cx| this.store.update(cx, |store, cx| store.open_find(None, None, cx)),
             );
@@ -900,7 +902,7 @@ impl CommandPanel {
             items.push(Item::new(
                 "new-side-chat",
                 "New Side Chat",
-                thread.title.clone(),
+                String::new(),
                 ItemIcon::Symbol("messages-square"),
                 |this, _, cx| {
                     this.store.update(cx, |store, cx| {
@@ -914,7 +916,7 @@ impl CommandPanel {
             let stop = Item::new(
                 "stop",
                 "Stop the Agent",
-                thread.title.clone(),
+                String::new(),
                 ItemIcon::Symbol("circle-stop"),
                 |this, _, cx| this.store.update(cx, |store, cx| store.stop_thread(cx)),
             );
@@ -926,7 +928,7 @@ impl CommandPanel {
             items.push(Item::new(
                 "continue",
                 "Continue the Agent",
-                thread.title.clone(),
+                String::new(),
                 ItemIcon::Symbol("play"),
                 |this, _, cx| this.store.update(cx, |store, _| store.continue_thread()),
             ));
@@ -941,7 +943,7 @@ impl CommandPanel {
             let mut item = Item::new(
                 format!("move-to-{}", server.id),
                 format!("Move to {}", server.short_name),
-                if online { thread.title.clone() } else { server.offline_word().to_string() },
+                if online { String::new() } else { server.offline_word().to_string() },
                 ItemIcon::Symbol("arrow-right-left"),
                 move |this, _, cx| {
                     this.store.update(cx, |store, cx| {
@@ -956,7 +958,7 @@ impl CommandPanel {
         let mark = Item::new(
             "done",
             if archived { "Unarchive" } else { "Archive" },
-            thread.title.clone(),
+            String::new(),
             ItemIcon::Symbol(if archived { "archive-restore" } else { "archive" }),
             |this, _, cx| this.store.update(cx, |store, cx| store.toggle_archived(cx)),
         );
@@ -971,7 +973,7 @@ impl CommandPanel {
         }
         let Some(project) = store.project(Some(&thread.project_id)) else { return Vec::new() };
         let action = |id: String, title: String, icon, act: Box<dyn Fn(&mut Store)>| {
-            Item::new(id, title, thread.title.clone(), ItemIcon::Symbol(icon), move |this, _, cx| {
+            Item::new(id, title, String::new(), ItemIcon::Symbol(icon), move |this, _, cx| {
                 this.store.update(cx, |store, cx| {
                     act(store);
                     cx.notify();
@@ -1102,15 +1104,14 @@ impl CommandPanel {
     }
 
     /// Finding in the open chat, and stopping its turn while one runs.
-    fn chat_commands(store: &Store, title: &str, stop_title: &str) -> Vec<Item> {
+    fn chat_commands(store: &Store, stop_title: &str) -> Vec<Item> {
         let Some(chat) = store.changeable_thread() else { return Vec::new() };
-        let find =
-            Item::new("find", "Search in Chat", chat.title.clone(), ItemIcon::Symbol("search"), |this, _, cx| {
-                this.store.update(cx, |store, cx| store.open_find(None, None, cx))
-            });
+        let find = Item::new("find", "Search in Chat", "", ItemIcon::Symbol("search"), |this, _, cx| {
+            this.store.update(cx, |store, cx| store.open_find(None, None, cx))
+        });
         let mut items = vec![find.keys(store.shortcuts.label("find.open"))];
         if chat.busy() {
-            let stop = Item::new("stop", stop_title, title, ItemIcon::Symbol("circle-stop"), |this, _, cx| {
+            let stop = Item::new("stop", stop_title, "", ItemIcon::Symbol("circle-stop"), |this, _, cx| {
                 this.store.update(cx, |store, cx| store.stop_thread(cx))
             });
             items.push(stop.keys(store.shortcuts.label("thread.stop")));
@@ -1119,7 +1120,7 @@ impl CommandPanel {
         let sleep = Item::new(
             "sleep",
             if asleep { "Wake" } else { "Rest" },
-            title,
+            "",
             ItemIcon::Symbol(if asleep { "sun" } else { "moon" }),
             |this, _, cx| this.store.update(cx, |store, cx| store.toggle_archived(cx)),
         );
@@ -1128,11 +1129,11 @@ impl CommandPanel {
     }
 
     /// The tabs of the open chat's panel, each opened from here.
-    fn tab_items(tabs: Vec<PanelTab>, detail: &str) -> Vec<Item> {
+    fn tab_items(tabs: Vec<PanelTab>) -> Vec<Item> {
         tabs.into_iter()
             .map(|tab| {
                 let (id, title, symbol) = (format!("tab-{}", tab.id()), tab.title(), tab.symbol());
-                Item::new(id, title, detail, ItemIcon::Symbol(symbol), move |this, _, cx| {
+                Item::new(id, title, "", ItemIcon::Symbol(symbol), move |this, _, cx| {
                     let tab = tab.clone();
                     this.store.update(cx, |store, _| store.open_tab(tab));
                 })
@@ -1148,12 +1149,12 @@ impl CommandPanel {
         }
         let Some(bot) = store.selected_bot().filter(|bot| !bot.deleting) else { return Vec::new() };
         let (id, name) = (bot.bot.id.clone(), bot.bot.name.clone());
-        let mut items = Self::chat_commands(store, &name, "Stop the Agent");
+        let mut items = Self::chat_commands(store, "Stop the Agent");
         let (muted, mute_id) = (bot.bot.muted, id.clone());
         items.push(Item::new(
             "mute",
             if muted { "Unmute" } else { "Mute" },
-            name.clone(),
+            "",
             ItemIcon::Symbol(if muted { "bell" } else { "bell-off" }),
             move |this, _, cx| this.store.update(cx, |store, _| store.set_bot_muted(&mute_id, !muted)),
         ));
@@ -1181,7 +1182,7 @@ impl CommandPanel {
                 this.store.update(cx, |store, _| store.close_page())
             }));
         }
-        items.extend(Self::tab_items(PanelTab::bot(store.shows_screen()), &name));
+        items.extend(Self::tab_items(PanelTab::bot(store.shows_screen())));
         items.push(Item::new(
             "delete-bot",
             "Delete",
@@ -1200,12 +1201,12 @@ impl CommandPanel {
         }
         let Some(group) = store.selected_group() else { return Vec::new() };
         let (id, title) = (group.group.id.clone(), group.group.title.clone());
-        let mut items = Self::chat_commands(store, &title, "Stop the Agents");
+        let mut items = Self::chat_commands(store, "Stop the Agents");
         let (muted, mute_id) = (group.group.muted, id.clone());
         items.push(Item::new(
             "mute",
             if muted { "Unmute" } else { "Mute" },
-            title.clone(),
+            "",
             ItemIcon::Symbol(if muted { "bell" } else { "bell-off" }),
             move |this, _, cx| this.store.update(cx, |store, _| store.set_group_muted(&mute_id, !muted)),
         ));
@@ -1217,7 +1218,7 @@ impl CommandPanel {
             ItemIcon::Symbol("sliders-horizontal"),
             move |this, _, cx| this.store.update(cx, |store, _| store.open_group_settings(&settings_id)),
         ));
-        items.extend(Self::tab_items(PanelTab::group(), &title));
+        items.extend(Self::tab_items(PanelTab::group()));
         items.push(Item::new(
             "delete-group",
             "Delete",
@@ -1277,18 +1278,16 @@ impl CommandPanel {
             .keeps_open()
             .keys(keys("chat.new")),
         );
-        if crate::windows::multiple(&store.prefs) {
-            items.push(
-                Item::new(
-                    "new-window",
-                    "New Window",
-                    "Another window, with a thread of its own",
-                    ItemIcon::Symbol("app-window"),
-                    |_, window, cx| window.dispatch_action(Box::new(crate::app_menu::Perform("window.new")), cx),
-                )
-                .keys(keys("window.new")),
-            );
-        }
+        items.push(
+            Item::new(
+                "new-window",
+                "New Window",
+                "Another window, with a thread of its own",
+                ItemIcon::Symbol("app-window"),
+                |_, window, cx| window.dispatch_action(Box::new(crate::app_menu::Perform("window.new")), cx),
+            )
+            .keys(keys("window.new")),
+        );
         items.push(
             Item::new(
                 "new-bot",

@@ -4,12 +4,9 @@
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::prefs::Prefs;
 use crate::root::Root;
 use crate::store::Store;
 
-/// Whether the app opens more than one window, a setting of this device.
-pub const MULTIPLE: &str = "windows.multiple";
 /// How far a new window sits from the one in front of it.
 const CASCADE: f32 = 28.;
 
@@ -20,10 +17,6 @@ struct Windows {
 }
 
 impl Global for Windows {}
-
-pub fn multiple(prefs: &Prefs) -> bool {
-    prefs.bool(MULTIPLE)
-}
 
 pub fn set_primary(store: &Entity<Store>, cx: &mut App) {
     cx.default_global::<Windows>().primary = Some(store.downgrade());
@@ -82,16 +75,6 @@ pub fn front_store(cx: &mut App) -> Option<Entity<Store>> {
         open(store, None, cx);
     }
     active_store(cx)
-}
-
-/// What a later launch of the app does: a new window where the setting allows it, else the
-/// window in front comes forward.
-pub fn launched_again(cx: &mut App) {
-    let allowed = primary(cx).is_some_and(|primary| multiple(&primary.read(cx).prefs));
-    if allowed {
-        return open_new(cx);
-    }
-    crate::app_window::bring_forward(cx);
 }
 
 /// Opens a window: the first store's again when it has none, else one with a store of its own.

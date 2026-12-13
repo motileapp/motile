@@ -6,7 +6,6 @@ struct SettingsPage: View {
     @Environment(AppStore.self) private var store
     let section: SettingsSection
     @AppStorage("appearance") private var appearance = Appearance.system
-    @AppStorage(AppStore.multipleWindowsKey) private var multipleWindows = false
     @State private var setupProject: Project?
     @State private var wordsProject: Project?
     @State private var editedAccount: EditedAccount?
@@ -117,14 +116,6 @@ struct SettingsPage: View {
                         Button(option.label) { appearance = option }
                     }
                 }
-            }
-        }
-
-        SettingsGroup("windows", "Windows", item: true) {
-            SettingsRow(control: Switch.height) {
-                SettingsLabel("Multiple windows", description: "Open more than one window, each with a thread of its own.")
-            } trailing: {
-                Switch(isOn: $multipleWindows)
             }
         }
 

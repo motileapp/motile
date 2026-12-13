@@ -5,7 +5,6 @@ import SwiftUI
 /// there is more than one, ⌘P on the threads and ⌘K on the commands.
 struct CommandPanel: View {
     @Environment(AppStore.self) private var store
-    @AppStorage(AppStore.multipleWindowsKey) private var multipleWindows = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.leavePushedPanel) private var leavePushedPanel
     /// The panel is pushed on another view's stack, like the settings', not a sheet: each of its
@@ -719,11 +718,11 @@ struct CommandPanel: View {
         }
     }
 
-    /// Finding in the thread the main screen shows, named in its detail. An agent shown in its place has none.
+    /// Finding in the thread the main screen shows. An agent shown in its place has none.
     private var findItem: PanelItem? {
         guard let thread = store.selectedThread, store.shownAgent == nil else { return nil }
         let title = store.selectedChat ? "Search in Chat" : "Search in Thread"
-        var find = PanelItem(id: "find", title: title, detail: thread.title, icon: .symbol(.search)) { store.openFind() }
+        var find = PanelItem(id: "find", title: title, detail: "", icon: .symbol(.search)) { store.openFind() }
         find.keys = store.shortcuts.label("find.open")
         return find
     }
@@ -732,18 +731,18 @@ struct CommandPanel: View {
     private func projectCommands(for thread: ThreadInfo) -> [PanelItem] {
         guard !thread.unfinished, store.movesBetweenProjects(thread), let project = store.project(thread.projectID) else { return [] }
         guard project.noProject else {
-            return [PanelItem(id: "no-project", title: "Continue Without Project", detail: thread.title, icon: .symbol(.folder)) {
+            return [PanelItem(id: "no-project", title: "Continue Without Project", detail: "", icon: .symbol(.folder)) {
                 store.continueWithoutProject(thread)
             }]
         }
         var items: [PanelItem] = []
         if store.turnsIntoProject(thread) {
-            items.append(PanelItem(id: "turn-into-project", title: "Turn into Project", detail: thread.title, icon: .symbol(.folderPlus)) {
+            items.append(PanelItem(id: "turn-into-project", title: "Turn into Project", detail: "", icon: .symbol(.folderPlus)) {
                 store.turnIntoProject(thread)
             })
         }
         return items + store.projectTargets(for: thread).map { target in
-            PanelItem(id: "move-project-\(target.id)", title: "Move to Project \(target.name)", detail: thread.title, icon: .symbol(.folder)) {
+            PanelItem(id: "move-project-\(target.id)", title: "Move to Project \(target.name)", detail: "", icon: .symbol(.folder)) {
                 store.moveToProject(thread, project: target)
             }
         }
@@ -754,16 +753,16 @@ struct CommandPanel: View {
         guard let bot = store.selectedBot, !bot.deleting, store.shownAgent == nil else { return [] }
         var items = findItem.map { [$0] } ?? []
         if bot.chat.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: bot.name, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: "", icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
-        var sleep = PanelItem(id: "sleep", title: bot.isAsleep ? "Wake" : "Rest", detail: bot.name, icon: .symbol(bot.isAsleep ? .sun : .moon)) {
+        var sleep = PanelItem(id: "sleep", title: bot.isAsleep ? "Wake" : "Rest", detail: "", icon: .symbol(bot.isAsleep ? .sun : .moon)) {
             store.toggleArchived()
         }
         sleep.keys = store.shortcuts.label("thread.done")
         items.append(sleep)
-        items.append(PanelItem(id: "mute", title: bot.muted ? "Unmute" : "Mute", detail: bot.name, icon: .symbol(bot.muted ? .bell : .bellOff)) {
+        items.append(PanelItem(id: "mute", title: bot.muted ? "Unmute" : "Mute", detail: "", icon: .symbol(bot.muted ? .bell : .bellOff)) {
             store.setMuted(bot, !bot.muted)
         })
         items.append(PanelItem(id: "bot-settings", title: "Settings", detail: "\(bot.name)'s face, instructions and agent", icon: .symbol(.slidersHorizontal)) {
@@ -780,7 +779,7 @@ struct CommandPanel: View {
             })
         }
         items += PanelTab.bot(screen: store.showsScreen).map { tab in
-            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: bot.name, icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
+            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: "", icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
         }
         items.append(PanelItem(id: "delete-bot", title: "Delete", detail: "\(bot.name), its chat, memory and home folder", icon: .symbol(.trash2)) {
             store.deletingBot = bot
@@ -793,23 +792,23 @@ struct CommandPanel: View {
         guard let group = store.selectedGroup, store.shownAgent == nil else { return [] }
         var items = findItem.map { [$0] } ?? []
         if group.chat.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the Agents", detail: group.title, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agents", detail: "", icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         }
-        var sleep = PanelItem(id: "sleep", title: group.isAsleep ? "Wake" : "Rest", detail: group.title, icon: .symbol(group.isAsleep ? .sun : .moon)) {
+        var sleep = PanelItem(id: "sleep", title: group.isAsleep ? "Wake" : "Rest", detail: "", icon: .symbol(group.isAsleep ? .sun : .moon)) {
             store.toggleArchived()
         }
         sleep.keys = store.shortcuts.label("thread.done")
         items.append(sleep)
-        items.append(PanelItem(id: "mute", title: group.muted ? "Unmute" : "Mute", detail: group.title, icon: .symbol(group.muted ? .bell : .bellOff)) {
+        items.append(PanelItem(id: "mute", title: group.muted ? "Unmute" : "Mute", detail: "", icon: .symbol(group.muted ? .bell : .bellOff)) {
             store.updateGroup(group, ["muted": !group.muted])
         })
         items.append(PanelItem(id: "group-settings", title: "Settings", detail: "\(group.title)'s title and members", icon: .symbol(.slidersHorizontal)) {
             store.openGroupSettings(group)
         })
         items += PanelTab.group.map { tab in
-            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: group.title, icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
+            PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: "", icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
         }
         items.append(PanelItem(id: "delete-group", title: "Delete", detail: "\(group.title) and its chat", icon: .symbol(.trash2)) {
             store.deletingGroup = group
@@ -822,30 +821,30 @@ struct CommandPanel: View {
         guard let thread = store.selectedThread, !store.selectedChat, !store.onRemovedServer(thread), !thread.deleting else { return [] }
         var items = findItem.map { [$0] } ?? []
         if store.startsSideChats {
-            items.append(PanelItem(id: "side-chat", title: "New Side Chat", detail: thread.title, icon: .symbol(.messagesSquare)) {
+            items.append(PanelItem(id: "side-chat", title: "New Side Chat", detail: "", icon: .symbol(.messagesSquare)) {
                 store.startSideChat()
             })
         }
         if thread.busy {
-            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: thread.title, icon: .symbol(.circleStop)) { store.stop() }
+            var stop = PanelItem(id: "stop", title: "Stop the Agent", detail: "", icon: .symbol(.circleStop)) { store.stop() }
             stop.keys = store.shortcuts.label("thread.stop")
             items.append(stop)
         } else {
             if store.movable(thread) {
                 items += store.moveTargets(for: thread).filter { $0.state == .connected }.map { server in
-                    PanelItem(id: "move-\(server.id)", title: "Move to \(server.shortName)", detail: thread.title, icon: .symbol(.arrowRightLeft)) {
+                    PanelItem(id: "move-\(server.id)", title: "Move to \(server.shortName)", detail: "", icon: .symbol(.arrowRightLeft)) {
                         store.chooseMove(thread, to: server.id)
                     }
                 }
             }
             items += projectCommands(for: thread)
             if thread.interruption != nil {
-                items.append(PanelItem(id: "continue", title: "Continue the Agent", detail: thread.title, icon: .symbol(.play)) { store.continueThread() })
+                items.append(PanelItem(id: "continue", title: "Continue the Agent", detail: "", icon: .symbol(.play)) { store.continueThread() })
             }
             let archived = thread.isArchived
             guard archived || !thread.waitsOnAgents else { return items }
             var mark = PanelItem(
-                id: "done", title: archived ? "Unarchive" : "Archive", detail: thread.title, icon: .symbol(archived ? .archiveRestore : .archive)
+                id: "done", title: archived ? "Unarchive" : "Archive", detail: "", icon: .symbol(archived ? .archiveRestore : .archive)
             ) {
                 store.toggleArchived()
             }
@@ -886,7 +885,7 @@ struct CommandPanel: View {
                 store.openNewGroup()
             }
         ]
-        let window = store.opensWindow == nil || !multipleWindows ? [] : [
+        let window = store.opensWindow == nil ? [] : [
             keyed(PanelItem(id: "new-window", title: "New Window", detail: "Another window, with a thread of its own", icon: .symbol(.appWindow)) {
                 store.opensWindow?()
             }, "window.new")
@@ -1223,8 +1222,10 @@ private struct PanelRow: View {
         .onChange(of: item.placeholderLines) { faded = item.placeholderLines > 0 }
     }
 
+    /// A row with only its title, or with its detail on the title's line, is one line tall.
     static func height(_ item: PanelItem) -> CGFloat {
-        item.oneLine ? oneLineHeight : height
+        let titleOnly = item.placeholderLines == 0 && item.detail.isEmpty && item.detailParts.isEmpty
+        return item.oneLine || titleOnly ? oneLineHeight : height
     }
 
     private var detailParts: some View {

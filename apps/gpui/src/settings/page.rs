@@ -251,7 +251,6 @@ impl SettingsPage {
             self.account(cx),
             self.updates(cx),
             self.appearance(cx),
-            self.windows(cx),
             self.messages(cx),
             self.sidebar(cx),
             self.threads(cx),
@@ -327,22 +326,6 @@ impl SettingsPage {
         let leading = found_label("appearance", "Theme", None, cx);
         let rows = vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()];
         item_group("appearance", "Appearance", None, true, rows, cx)
-    }
-
-    /// Whether the app opens more than one window, each with a thread of its own.
-    fn windows(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = crate::windows::multiple(&self.store.read(cx).prefs);
-        let store = self.store.clone();
-        let switch = Switch::new("windows", on).on_change(move |on, _, cx| {
-            store.update(cx, |store, cx| {
-                store.prefs.set(crate::windows::MULTIPLE, on);
-                cx.notify();
-            })
-        });
-        let description = "Open more than one window, each with a thread of its own.";
-        let leading = found_label("windows", "Multiple windows", Some(description.into()), cx);
-        let rows = vec![switch_row(vec![leading], switch).into_any_element()];
-        item_group("windows", "Windows", None, true, rows, cx)
     }
 
     fn messages(&self, cx: &mut Context<Self>) -> AnyElement {
