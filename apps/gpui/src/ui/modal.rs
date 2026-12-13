@@ -14,6 +14,7 @@ use gpui_kit::*;
 use crate::theme::{Opacity, Radius, ShadowSize, TextSize, colors};
 use crate::ui::control::{ActionButton, InputField, Variant};
 use crate::ui::motion::{self, Tween};
+use crate::ui::rich_text::RichText;
 
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -459,9 +460,11 @@ pub fn confirmation(
                 .text_size(TextSize::Lg)
                 .line_height(px(20.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(confirmation.title),
+                .child(RichText::new("confirmation-title", confirmation.title)),
         )
-        .when(!confirmation.message.is_empty(), |head| head.child(muted_text(confirmation.message, c)));
+        .when(!confirmation.message.is_empty(), |head| {
+            head.child(muted_text(RichText::new("confirmation-message", confirmation.message), c))
+        });
     let typed = confirmation.typed.is_some();
     let card = ConfirmationCard {
         id: id.clone(),
@@ -557,8 +560,11 @@ impl RenderOnce for ConfirmationCard {
                 font_weight: Some(FontWeight::SEMIBOLD),
                 ..Default::default()
             };
-            let prompt = StyledText::new(format!("Type “{words}” to confirm."))
-                .with_highlights([(start..start + words.len(), stand_out)]);
+            let prompt = RichText::with_highlights(
+                "confirmation-prompt",
+                format!("Type “{words}” to confirm."),
+                vec![(start..start + words.len(), stand_out)],
+            );
             let pick = input.clone();
             // Return in the field picks the last answer once the words are typed, and does nothing before.
             let on_enter = move |_: &Enter, window: &mut Window, cx: &mut App| {

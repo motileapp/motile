@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
@@ -196,11 +197,13 @@ private fun TypedConfirmationSheet(confirmation: Confirmation, typed: String) {
         SettingsList(fits = true) {
             group(
                 footerContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (confirmation.message.isNotEmpty()) {
-                            Text(confirmation.message, size = TextSize.Xs, color = palette.mutedForeground)
+                    SelectionContainer {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (confirmation.message.isNotEmpty()) {
+                                Text(confirmation.message, size = TextSize.Xs, color = palette.mutedForeground)
+                            }
+                            Text(typingPrompt(typed, palette), size = TextSize.Xs, color = palette.mutedForeground)
                         }
-                        Text(typingPrompt(typed, palette), size = TextSize.Xs, color = palette.mutedForeground)
                     }
                 },
             ) {
@@ -239,9 +242,13 @@ fun ConfirmationDialog(confirmation: Confirmation, onDismiss: () -> Unit) {
                     }
                     .padding(20.dp),
             ) {
-                Text(confirmation.title, size = TextSize.Lg, weight = FontWeight.SemiBold)
-                if (confirmation.message.isNotEmpty()) {
-                    Text(confirmation.message, Modifier.padding(top = 6.dp), size = TextSize.Sm, color = palette.mutedForeground)
+                SelectionContainer {
+                    Column {
+                        Text(confirmation.title, size = TextSize.Lg, weight = FontWeight.SemiBold)
+                        if (confirmation.message.isNotEmpty()) {
+                            Text(confirmation.message, Modifier.padding(top = 6.dp), size = TextSize.Sm, color = palette.mutedForeground)
+                        }
+                    }
                 }
                 val gap = 8.dp
                 val margin = PaddingValues(start = gap, bottom = gap)

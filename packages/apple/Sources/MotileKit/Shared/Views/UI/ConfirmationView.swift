@@ -20,6 +20,7 @@ struct ConfirmationView: View {
             Text(confirmation.title)
                 .font(.ui(.lg, weight: .semibold))
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
             details
             buttons
                 .fixedSize()
@@ -52,6 +53,7 @@ struct ConfirmationView: View {
                         if !confirmation.message.isEmpty { Text(confirmation.message) }
                         if let typed = confirmation.typed { typingPrompt(typed) }
                     }
+                    .textSelection(.enabled)
                 }
             }
             .navigationTitle(confirmation.title)
@@ -80,6 +82,7 @@ struct ConfirmationView: View {
                 .foregroundStyle(Color.themeMutedForeground)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
                 .padding(.top, 6)
         }
         if let typed = confirmation.typed {
@@ -87,6 +90,7 @@ struct ConfirmationView: View {
                 .font(.ui(.sm))
                 .foregroundStyle(Color.themeMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
                 .padding(.top, 14)
             InputField(typed, text: $text, focus: $typing)
                 .padding(.top, 8)
