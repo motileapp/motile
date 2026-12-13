@@ -3,7 +3,7 @@ import UIKit
 
 /// `InputField` for the views the transcript draws itself: a line to type in, in a field's fill.
 /// A tap anywhere on the fill brings the keyboard.
-final class FieldView: FlippedView {
+final class FieldView: FlippedView, KeepsKeyboard {
     let size: ControlSize
     let numeric: Bool
     var text: String {

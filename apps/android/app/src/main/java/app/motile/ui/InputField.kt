@@ -113,6 +113,7 @@ fun InputField(
         modifier
             .then(height)
             .fieldFrame(size, filled = !bare)
+            .keepsKeyboard()
             .clickable(interactionSource = null, indication = null, enabled = enabled) { focus.requestFocus() }
             .padding(
                 start = size.padding - fieldInset,

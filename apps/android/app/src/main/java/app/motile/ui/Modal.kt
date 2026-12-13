@@ -131,7 +131,7 @@ private fun Sheet(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         tonalElevation = 0.dp,
         dragHandle = { Grabber() },
     ) {
-        CompositionLocalProvider(LocalModalHeld provides held) { EngagedWindow { SheetSurface(close, content) } }
+        CompositionLocalProvider(LocalModalHeld provides held) { EngagedWindow { SheetKeyboardTap { SheetSurface(close, content) } } }
     }
 }
 

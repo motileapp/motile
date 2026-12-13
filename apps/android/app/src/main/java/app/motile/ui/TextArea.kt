@@ -47,6 +47,7 @@ fun TextArea(
         modifier = modifier
             .then(if (fills) Modifier.fillMaxHeight() else Modifier)
             .fieldFrame(size, filled = !bare)
+            .keepsKeyboard()
             .focusRequester(focus)
             .onFocusChanged { KeyboardFocus.editable = it.isFocused },
         enabled = LocalEnabled.current,
