@@ -7,8 +7,8 @@ use motile_protocol::gateway_wire::GatewayAccount;
 use motile_protocol::wire::{Agent, AgentAccount, AgentLimits, LimitWindow};
 use serde_json::{Value, json};
 
-use crate::agents::ask;
 use crate::agents::environment::Environment;
+use crate::agents::{antigravity, ask};
 
 const SESSION_SECS: u64 = 5 * 3600;
 const WEEK_SECS: u64 = 7 * 86400;
@@ -128,10 +128,41 @@ pub async fn login(agent: Agent, environment: &Environment) -> anyhow::Result<(O
     }
 }
 
-/// Antigravity says the plan of who is signed in, not who it is: its sign-in does.
+/// Antigravity's ACP server says the plan of who is signed in, and `agy login --status` who it is.
 async fn antigravity_login(environment: &Environment) -> anyhow::Result<(Option<String>, Option<String>)> {
     let (_, signed_in) = ask::Acp::signed_in(environment).await?;
-    Ok((None, signed_in["_meta"]["antigravity"]["tier"]["name"].as_str().map(String::from)))
+    Ok((antigravity_email(environment).await, antigravity::plan(&signed_in)))
+}
+
+/// Who `agy login --status` says is signed in to an Antigravity account, when it says.
+async fn antigravity_email(environment: &Environment) -> Option<String> {
+    antigravity::signed_in_as(environment)
+        .await
+        .inspect_err(|error| tracing::warn!("Antigravity didn't say who is signed in: {error:#}"))
+        .ok()
+        .flatten()
+}
+
+/// Who is signed in to an Antigravity account and their plan, as its ACP server answered signing in
+/// (`authenticated`, `None` when it didn't sign in) and `agy login --status` says. What they can't
+/// say now stays as the account had it. `None` when nothing is known to have changed.
+pub async fn antigravity_signed_in(
+    account: &AgentAccount,
+    environment: &Environment,
+    authenticated: Option<&Value>,
+) -> Option<(Option<String>, Option<String>)> {
+    let said = antigravity::signed_in_as(environment)
+        .await
+        .inspect_err(|error| tracing::debug!("Antigravity didn't say who is signed in to {}: {error:#}", account.id))
+        .ok();
+    match (authenticated, said) {
+        (Some(authenticated), said) => Some((
+            said.flatten().or_else(|| account.email.clone()),
+            antigravity::plan(authenticated).or_else(|| account.plan.clone()),
+        )),
+        (None, Some(None)) => Some((None, None)),
+        (None, _) => None,
+    }
 }
 
 async fn codex_login(environment: &Environment) -> anyhow::Result<(Option<String>, Option<String>)> {

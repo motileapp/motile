@@ -1263,19 +1263,31 @@ impl Hub {
             .map(|account| {
                 let environment = self.account_environment(&account);
                 tokio::spawn(async move {
+                    let mut signed_in = None;
                     let models = match (account.agent, environment.executable(account.agent)) {
                         (_, None) => Some(Vec::new()),
                         (Agent::Claude, Some(_)) => models::claude_models(&environment).await,
                         (Agent::Codex, Some(_)) => models::codex_models(&environment).await,
-                        (Agent::Antigravity, Some(_)) => models::antigravity_models(&environment).await,
+                        // Antigravity's limits aren't read, which says who is signed in to the
+                        // others' accounts, so its sign-in to list them says it.
+                        (Agent::Antigravity, Some(_)) => {
+                            let listed = models::antigravity_models(&environment).await;
+                            let authenticated = listed.as_ref().map(|(_, authenticated)| authenticated);
+                            signed_in = limits::antigravity_signed_in(&account, &environment, authenticated).await;
+                            listed.map(|(models, _)| models)
+                        }
                     };
-                    (account, models)
+                    (account, models, signed_in)
                 })
             })
             .collect();
         let mut listed = Vec::new();
+        let mut signed_in = Vec::new();
         for ask in asks {
-            let Ok((account, models)) = ask.await else { continue };
+            let Ok((account, models, who)) = ask.await else { continue };
+            if let Some((email, plan)) = who {
+                signed_in.push((account.id.clone(), email, plan));
+            }
             let Some(models) = models else {
                 tracing::warn!("{:?} didn't list the models of its {} account", account.agent, account.name);
                 listed.extend(known.iter().filter(|model| model.account == account.id).cloned());
@@ -1293,6 +1305,7 @@ impl Hub {
             })
             .collect();
         listed.extend(pinned_models);
+        self.note_who_signed_in(signed_in);
         if listed == known {
             return;
         }
@@ -1462,17 +1475,35 @@ impl Hub {
     /// Notes who is signed in to each account, as its read said, and tells the clients when that
     /// changed. A read that failed before it said who is signed in changes nothing.
     fn note_signed_in(&self, read: &[AgentLimits]) {
+        let signed_in = self
+            .agent_accounts()
+            .into_iter()
+            .filter(|account| !account.gateway)
+            .filter_map(|account| {
+                let limits =
+                    read.iter().find(|limits| limits.agent == account.agent && limits.account_name == account.name)?;
+                if limits.error.is_some() && limits.account.is_none() {
+                    return None;
+                }
+                Some((account.id, limits.account.clone(), limits.plan.clone()))
+            })
+            .collect();
+        self.note_who_signed_in(signed_in);
+    }
+
+    /// Notes who is signed in to the accounts of these ids, and their plans, and tells the clients
+    /// when that changed.
+    fn note_who_signed_in(&self, signed_in: Vec<(String, Option<String>, Option<String>)>) {
+        if signed_in.is_empty() {
+            return;
+        }
         let kept = {
             let mut accounts = self.lock_agent_accounts();
             let mut changed = false;
-            for account in accounts.iter_mut().filter(|account| !account.gateway) {
-                let found =
-                    read.iter().find(|limits| limits.agent == account.agent && limits.account_name == account.name);
-                let Some(limits) = found else { continue };
-                if limits.error.is_some() && limits.account.is_none() {
+            for (id, email, plan) in signed_in {
+                let Some(account) = accounts.iter_mut().find(|account| account.id == id && !account.gateway) else {
                     continue;
-                }
-                let (email, plan) = (limits.account.clone(), limits.plan.clone());
+                };
                 if (&account.email, &account.plan) != (&email, &plan) {
                     (account.email, account.plan) = (email, plan);
                     changed = true;

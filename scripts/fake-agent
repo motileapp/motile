@@ -176,7 +176,10 @@ the CLI's usual one, it signs in as demo@motile.app and keeps nothing.
 Called as `acp` it is Antigravity's `agy acp`: the Agent Client Protocol over stdin and stdout. It
 looks around with a command and answers; "run greet.py" asks before it runs it, and "which color"
 asks the user to pick one. `acp --login` signs in as `auth login` does, in `--gemini-dir`, and a
-`fake-signed-out` file there has `authenticate` refuse, as with no sign-in.
+`fake-signed-out` file there has `authenticate` refuse, as with no sign-in. `authenticate` says the
+plan, Google AI Pro. A `fake-cli-session` file there is a sign-in of `agy login`, which `acp --login`
+refuses to sign in over, as agy does, and a `fake-login-error` file has it fail with what the file
+says. `login --status` says who is signed in to `~/.gemini` and `logout` signs it out, as agy's do.
 """
 import base64
 import datetime
@@ -232,6 +235,10 @@ if sys.argv[1:] == ["update"]:
 
 LOGIN_FILE = "fake-login.json"
 SIGNED_OUT_FILE = "fake-signed-out"
+# Antigravity's folder holds a sign-in of `agy login`, which `acp --login` won't sign in over.
+CLI_SESSION_FILE = "fake-cli-session"
+# What `acp --login` fails with before it gives a page.
+LOGIN_ERROR_FILE = "fake-login-error"
 
 
 def signed_out_file():
@@ -280,7 +287,40 @@ if sys.argv[1:3] == ["auth", "login"]:
     print("Login successful.")
     sys.exit(0)
 
+# `agy login --status` and `agy logout` take no folder: they use `~/.gemini`.
+if CLI != "codex" and sys.argv[1:] in (["login", "--status"], ["logout"]):
+    folder = os.path.expanduser("~/.gemini")
+    if os.path.exists(os.path.join(folder, SIGNED_OUT_FILE)):
+        if sys.argv[1] == "logout":
+            print("Not currently signed in.")
+            sys.exit(0)
+        print("Error: not signed in; run 'agy login' to sign in", file=sys.stderr)
+        sys.exit(1)
+    try:
+        with open(os.path.join(folder, LOGIN_FILE)) as f:
+            email = json.load(f)["email"]
+    except (OSError, ValueError, KeyError):
+        email = "demo@motile.app"
+    if sys.argv[1] == "login":
+        print(f"Signed in as {email} (Google OAuth).")
+        sys.exit(0)
+    os.makedirs(folder, exist_ok=True)
+    for kept in (LOGIN_FILE, CLI_SESSION_FILE):
+        if os.path.exists(os.path.join(folder, kept)):
+            os.remove(os.path.join(folder, kept))
+    open(os.path.join(folder, SIGNED_OUT_FILE), "w").close()
+    print(f"Signed out of {email}.")
+    sys.exit(0)
+
 if sys.argv[1:2] == ["acp"] and "--login" in sys.argv:
+    folder = account_folder()
+    if folder and os.path.exists(os.path.join(folder, CLI_SESSION_FILE)):
+        print("Error: unified Google session is active; run 'agy login' to sign in again", file=sys.stderr)
+        sys.exit(1)
+    if folder and os.path.exists(os.path.join(folder, LOGIN_ERROR_FILE)):
+        with open(os.path.join(folder, LOGIN_ERROR_FILE)) as f:
+            print(f"Error: {f.read().strip()}", file=sys.stderr)
+        sys.exit(1)
     print("Open this link in a browser to log in with Google:\n")
     print("  https://accounts.google.com/o/oauth2/auth?client_id=fake-agent&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback\n")
     print("Then paste the authorization code, or the full URL of the page you land on, and press Enter:", flush=True)
@@ -2415,7 +2455,7 @@ class Antigravity:
                 if signed_out_file() and os.path.exists(signed_out_file()):
                     self.refuse(message, -32603, "No browser is available here (this is a remote (SSH) session).")
                 else:
-                    self.answer(message, {})
+                    self.answer(message, {"_meta": {"antigravity": {"tier": {"name": "Google AI Pro", "id": "g1-pro-tier"}}}})
             elif method in ("session/new", "session/resume", "session/fork"):
                 if method != "session/new" and not session_exists(params["sessionId"]):
                     self.refuse(message, -32602, f"Session not found: {params['sessionId']}")

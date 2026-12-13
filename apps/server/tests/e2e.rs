@@ -3289,6 +3289,62 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
 }
 
 #[tokio::test]
+async fn an_antigravity_account_signed_in_with_agy_login_shows_who_and_signs_in_again() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    // `agy login` signed the folder in on the server, not Motile.
+    let folder = harness.dir.path().join(".gemini-cli");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("fake-login.json"), r#"{"email": "cli@motile.app"}"#).unwrap();
+    std::fs::write(folder.join("fake-cli-session"), "").unwrap();
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let cli = AgentAccount {
+        id: String::new(),
+        agent: Agent::Antigravity,
+        name: "CLI".into(),
+        folder: "~/.gemini-cli".into(),
+        shares_sessions: false,
+        variables: vec![],
+        email: None,
+        plan: None,
+        gateway: false,
+        pin: None,
+    };
+    assert_eq!(connection.request(&Request::SaveAgentAccount { account: cli.clone() }).await.unwrap(), Message::Ok);
+    let saved = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let (Message::Welcome { server, .. } | Message::Server { server }) = next(&mut list).await else {
+                continue;
+            };
+            let saved = server.agent_accounts.into_iter().find(|account| account.name == "CLI");
+            if let Some(saved) = saved.filter(|saved| saved.email.is_some()) {
+                return saved;
+            }
+        }
+    })
+    .await
+    .expect("who agy says is signed in is noted");
+    assert_eq!((saved.email.as_deref(), saved.plan.as_deref()), (Some("cli@motile.app"), Some("Google AI Pro")));
+
+    // agy won't sign in over the sign-in of `agy login`, which is signed out for it.
+    let started = connection.request(&Request::StartSignIn { account: saved.clone() }).await.unwrap();
+    let Message::SignInLink { id, url, .. } = started else { panic!("the sign-in starts with its link: {started:?}") };
+    assert!(url.starts_with("https://accounts.google.com/o/oauth2/auth"), "{url}");
+    assert!(!folder.join("fake-cli-session").exists(), "`agy logout` signed it out");
+    let request = Request::FinishSignIn { id, code: "4/0Ab-code".into(), account: saved.clone() };
+    let Message::SignedIn { email, plan, .. } = connection.request(&request).await.unwrap() else {
+        panic!("Antigravity signs in with the code its page showed")
+    };
+    assert_eq!((email.as_deref(), plan.as_deref()), (Some("cli@motile.app"), Some("Google AI Pro")));
+
+    // A sign-in that fails before its page says why.
+    std::fs::write(folder.join("fake-login-error"), "the sign-in service is unavailable").unwrap();
+    let refused = connection.request(&Request::StartSignIn { account: saved }).await.unwrap();
+    let Message::Error { message } = refused else { panic!("a sign-in without a page fails: {refused:?}") };
+    assert_eq!(message, "Antigravity didn't give a page to sign in on. It said: the sign-in service is unavailable");
+}
+
+#[tokio::test]
 async fn projects_are_added_and_removed_and_show_their_branch() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;

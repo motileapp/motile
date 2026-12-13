@@ -9,6 +9,9 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::Context;
 
 use motile_protocol::wire::{
     Access, Actor, Agent, Approval, ModelInfo, QUESTION_TOOL, Tokens, ToolCall, ToolStatus, TurnSummary,
@@ -43,6 +46,9 @@ const VERIFY: &str = "Google wants this Google account verified before Antigravi
      Antigravity's newest acp-server log on the server, in the account's folder under antigravity-cli/log. Verify it, then \
      try again.";
 
+/// How long `agy login --status` and `agy logout` may take.
+const CLI_ANSWERS_WITHIN: Duration = Duration::from_secs(30);
+
 /// The folder an Antigravity account keeps its sign-in and conversations in.
 pub const FOLDER_VARIABLE: &str = "GEMINI_HOME";
 
@@ -74,6 +80,83 @@ pub fn prepare(command: &mut tokio::process::Command, environment: &Environment)
         command.env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
     }
     command.env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("BROWSER", "true");
+}
+
+/// What `agy acp --login` says when the folder holds a sign-in of `agy login`, which it won't sign
+/// in over.
+pub const CLI_SIGN_IN_ACTIVE: &str = "unified Google session is active";
+
+/// The plan of who is signed in, as `authenticate` answered: `Google AI Pro`.
+pub fn plan(authenticated: &Value) -> Option<String> {
+    authenticated["_meta"]["antigravity"]["tier"]["name"].as_str().map(String::from)
+}
+
+/// Who `agy login --status` says is signed in to the account's folder, or `None` when it says no
+/// one is. `agy acp` doesn't say who it signed in as.
+pub async fn signed_in_as(environment: &Environment) -> anyhow::Result<Option<String>> {
+    let output = cli(environment, &["login", "--status"]).await?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    match output.status.code() {
+        Some(0) => Ok(said.lines().find_map(status_email)),
+        Some(1) => Ok(None),
+        _ => anyhow::bail!("{}", String::from_utf8_lossy(&output.stderr).trim()),
+    }
+}
+
+/// Signs the account's folder out of whoever is signed in to it with `agy logout`, which only
+/// forgets the sign-in on this machine.
+pub async fn sign_out(environment: &Environment) -> anyhow::Result<()> {
+    let output = cli(environment, &["logout"]).await?;
+    if !output.status.success() {
+        let said = [output.stderr, output.stdout].map(|said| String::from_utf8_lossy(&said).trim().to_string());
+        anyhow::bail!("{}", said.into_iter().find(|said| !said.is_empty()).unwrap_or_default());
+    }
+    Ok(())
+}
+
+/// The email of `Signed in as someone@gmail.com (Google OAuth).`
+fn status_email(line: &str) -> Option<String> {
+    let rest = line.trim().strip_prefix("Signed in as ")?;
+    let email = rest.split(" (").next()?.trim_end_matches('.');
+    email.contains('@').then(|| email.to_string())
+}
+
+/// Runs `agy` with `arguments` on the account's folder. Its commands other than `acp` take no
+/// folder and use `~/.gemini`, so they run with a home whose `.gemini` is the account's folder, and
+/// like `agy acp` here, with the sign-in kept in that folder rather than in the keychain.
+async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<std::process::Output> {
+    let executable = environment.executable(Agent::Antigravity).context("Antigravity isn't installed.")?;
+    let folder = folder(environment);
+    let usual = folder.file_name().is_some_and(|name| name == ".gemini");
+    let linked = match usual {
+        true => None,
+        false => {
+            let home = tempfile::tempdir()?;
+            std::fs::create_dir_all(&folder)?;
+            std::os::unix::fs::symlink(&folder, home.path().join(".gemini"))?;
+            Some(home)
+        }
+    };
+    let home = match &linked {
+        Some(linked) => linked.path().to_path_buf(),
+        None => folder.parent().map(PathBuf::from).unwrap_or_default(),
+    };
+    let mut command = tokio::process::Command::new(executable);
+    crate::service::lower_child_priority(&mut command);
+    let running = command
+        .args(arguments)
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .envs(&environment.variables)
+        .env("HOME", home)
+        .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
+        .env("AGY_ACP_FORCE_FILE_STORAGE", "1")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(CLI_ANSWERS_WITHIN, running).await;
+    output.map_err(|_| anyhow::anyhow!("Antigravity didn't answer in time."))?.map_err(Into::into)
 }
 
 fn line(message: Value) -> String {
@@ -763,6 +846,19 @@ fn command_output(said: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn who_is_signed_in_and_their_plan_are_read_from_what_agy_says() {
+        assert_eq!(
+            status_email("Signed in as someone@gmail.com (Google OAuth).\n").as_deref(),
+            Some("someone@gmail.com")
+        );
+        assert_eq!(status_email("Signed in as someone@gmail.com.").as_deref(), Some("someone@gmail.com"));
+        assert_eq!(status_email("Error: not signed in; run 'agy login' to sign in"), None);
+        let authenticated = json!({"_meta": {"antigravity": {"tier": {"name": "Google AI Pro", "id": "g1-pro-tier"}}}});
+        assert_eq!(plan(&authenticated).as_deref(), Some("Google AI Pro"));
+        assert_eq!(plan(&json!({})), None);
+    }
 
     fn turn(access: Access) -> Turn<'static> {
         Turn {
