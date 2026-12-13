@@ -47,6 +47,8 @@ tracing-subscriber.workspace = true
 usvg = { version = "0.50", default-features = false }
 uuid.workspace = true
 zstd = "0.13"
+cliclack = "0.5"
+console = "0.16"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 openh264 = "0.9"

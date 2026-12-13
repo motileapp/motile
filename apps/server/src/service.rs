@@ -40,7 +40,7 @@ pub fn install(data_dir: &Path) -> anyhow::Result<bool> {
         return install_agent(data_dir);
     }
     if !has_systemd() {
-        println!("systemd isn't running here, so there is no service. Start the server with: motile run");
+        say::info("systemd isn't running here, so there is no service. Start the server with: motile run");
         return Ok(false);
     }
     if is_root() {
@@ -162,27 +162,27 @@ fn install_unit(current_binary: &Path, data_dir: &Path) -> anyhow::Result<()> {
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", UNIT_NAME])?;
     systemctl(&["restart", UNIT_NAME])?;
-    println!("Installed {} and started {UNIT_NAME}.", binary.display());
+    say::success(format!("Installed {} and started {UNIT_NAME}.", binary.display()));
     Ok(())
 }
 
 fn install_user_unit(data_dir: &Path) -> anyhow::Result<bool> {
     let binary = write_user_unit(data_dir)?;
     if !enable_linger(true) {
-        println!(
+        say::warning(format!(
             "Your server stops when you log out. To have it start at boot and keep running, ask an administrator \
              to run: sudo loginctl enable-linger {}",
             user_name()
-        );
+        ));
     }
     if !has_user_manager() {
-        println!(
-            "systemd runs no service manager for you here, so there is no service. Start the server with: motile run"
+        say::info(
+            "systemd runs no service manager for you here, so there is no service. Start the server with: motile run",
         );
         return Ok(false);
     }
     if legacy_unit_is_mine() {
-        println!("Moving your server from the machine's {UNIT_NAME} to your own.");
+        say::info(format!("Moving your server from the machine's {UNIT_NAME} to your own."));
         sudo(true, &["systemctl", "disable", "--now", UNIT_NAME])?;
         sudo(true, &["rm", "-f", UNIT_FILE, LINUX_BINARY])?;
         sudo(true, &["systemctl", "daemon-reload"])?;
@@ -190,7 +190,7 @@ fn install_user_unit(data_dir: &Path) -> anyhow::Result<bool> {
     user_systemctl(&["daemon-reload"])?;
     user_systemctl(&["enable", UNIT_NAME])?;
     user_systemctl(&["restart", UNIT_NAME])?;
-    println!("Installed {} and started {UNIT_NAME}.", binary.display());
+    say::success(format!("Installed {} and started {UNIT_NAME}.", binary.display()));
     Ok(true)
 }
 
@@ -278,7 +278,7 @@ fn enable_linger(ask: bool) -> bool {
     let own = Command::new("loginctl").args(["--no-ask-password", "enable-linger"]).stderr(Stdio::null()).status();
     if !own.is_ok_and(|status| status.success()) {
         if ask {
-            println!("Keeping your server running after you log out needs administrator rights once.");
+            say::info("Keeping your server running after you log out needs administrator rights once.");
         }
         if sudo(ask, &["loginctl", "enable-linger", &user]).is_err() {
             return false;
@@ -552,12 +552,12 @@ fn install_agent(data_dir: &Path) -> anyhow::Result<bool> {
     let domain = gui_domain();
     stop_agent(&domain);
     if launchctl(&["print", &domain]).is_err() {
-        println!("Installed the service. It starts when you log in on this Mac's desktop.");
+        say::info("Installed the service. It starts when you log in on this Mac's desktop.");
         note_about_automatic_login();
         return Ok(false);
     }
     launchctl(&["bootstrap", &domain, &plist.to_string_lossy()])?;
-    println!("Installed {} and started {AGENT_LABEL}.", binary.display());
+    say::success(format!("Installed {} and started {AGENT_LABEL}.", binary.display()));
     note_about_automatic_login();
     Ok(true)
 }
@@ -603,9 +603,9 @@ fn note_about_automatic_login() {
     if automatic == user_name() {
         return;
     }
-    println!(
+    say::info(
         "After a restart, your server starts once you log in on this Mac. To have it start by itself, turn on \
-         automatic login in System Settings > Users & Groups."
+         automatic login in System Settings > Users & Groups.",
     );
 }
 
@@ -738,5 +738,20 @@ mod tests {
         assert!(plist.contains("<string>/Users/a&amp;b/Library/LaunchAgents/app.motile.server.plist</string>"));
         assert!(plist.contains("<key>RunAtLoad</key>\n\t<true/>"));
         assert!(!plist.contains("<key>KeepAlive</key>"));
+    }
+}
+
+/// What installing the service tells the person running setup, in its prompts' style.
+mod say {
+    pub fn info(message: impl std::fmt::Display) {
+        let _ = cliclack::log::info(message);
+    }
+
+    pub fn success(message: impl std::fmt::Display) {
+        let _ = cliclack::log::success(message);
+    }
+
+    pub fn warning(message: impl std::fmt::Display) {
+        let _ = cliclack::log::warning(message);
     }
 }

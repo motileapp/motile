@@ -584,7 +584,7 @@ struct SettingsPage: View {
         } else {
             SettingsGroup(
                 "agent-accounts", "Agents",
-                caption: "Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.",
+                caption: "New threads sign in with each agent's default account. Running threads keep the version they started with.",
                 carded: false
             ) {
                 VStack(spacing: 24) {
@@ -600,7 +600,6 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private func agents(of server: Server) -> some View {
-        let installed = Agent.allCases.filter { server.agents[$0] != nil }
         SettingsRow {
             HStack(spacing: 8) {
                 Image(.server, size: .md)
@@ -608,12 +607,12 @@ struct SettingsPage: View {
                     .font(.ui(.sm, weight: .medium))
             }
             .foregroundStyle(Color.themeForeground)
-        } controls: { half in
+        } controls: { _ in
             let behind = server.agentsBehind
             if behind.count > 1 {
                 ActionButton(
                     "Update All", help: server.agentsBehindText, variant: .outline, size: .large,
-                    pending: behind.allSatisfy(\.updating), pendingTitle: "Updating", margin: .beside(trailing: half)
+                    pending: behind.allSatisfy(\.updating), pendingTitle: "Updating"
                 ) {
                     for release in behind where !release.updating { store.updateAgent(release.agent, on: server) }
                 }
@@ -623,18 +622,13 @@ struct SettingsPage: View {
                 Text(reason)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
-            } else {
-                ActionButton("Add Account", icon: .plus, variant: .outline, size: .large, margin: .beside(leading: behind.count > 1 ? half : 0)) {
-                    editedAccount = EditedAccount(server: server, account: AgentAccount(agent: installed.first ?? .claude))
-                }
-                .disabled(installed.isEmpty)
             }
         }
         ForEach(server.agentReleases) { release in
             ThemeDivider()
             agentRow(release, on: server)
             if server.accountsUnavailable == nil, release.version != nil {
-                ForEach(server.agentAccounts.filter { $0.agent == release.agent && $0.pin == nil }) { account in
+                ForEach(server.accounts(of: release.agent)) { account in
                     // Its line starts where its name does, under its agent's.
                     ThemeDivider()
                         .padding(.leading, settingsInset + IconSize.md.rawValue + settingsRowSpacing)
@@ -663,14 +657,25 @@ struct SettingsPage: View {
                     }
                 }
             }
-        } trailing: {
-            if let title = release.actionTitle {
-                ActionButton(
-                    title, help: release.actionHelp, variant: .outline, size: .large, pending: release.updating, pendingTitle: release.pendingTitle
-                ) {
-                    store.updateAgent(release.agent, on: server)
+        } controls: { half in
+            HStack(spacing: 0) {
+                if let title = release.actionTitle {
+                    ActionButton(
+                        title, help: release.actionHelp, variant: .outline, size: .large, pending: release.updating, pendingTitle: release.pendingTitle,
+                        margin: .beside(trailing: half)
+                    ) {
+                        store.updateAgent(release.agent, on: server)
+                    }
+                    .disabled(server.state != .connected)
                 }
-                .disabled(server.state != .connected)
+                if release.version != nil, server.accountsUnavailable == nil {
+                    ActionButton(
+                        icon: .plus, help: "Add a \(release.agent.name) account", size: .large,
+                        margin: .beside(leading: release.actionTitle == nil ? 0 : half)
+                    ) {
+                        editedAccount = EditedAccount(server: server, account: AgentAccount(agent: release.agent))
+                    }
+                }
             }
         }
     }
@@ -680,8 +685,7 @@ struct SettingsPage: View {
         SettingsRow {
             Color.clear.frame(width: IconSize.md.rawValue, height: 1)
             SettingsLabel(
-                // An account named Default doesn't say it again.
-                account.gateway ? "Gateway" : account.name,
+                account.settingsName,
                 description: account.settingsDescription(isDefault: server.isDefault(account) && account.name != "Default"),
                 proxied: account.gateway, warning: account.signInWarning
             )

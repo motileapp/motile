@@ -1,8 +1,8 @@
 //! What the one-line installer runs after downloading the binary: makes sure there is an agent to
 //! drive, links the server to the account behind the token, and installs it as a service.
 
-use std::io::{BufRead, BufReader, IsTerminal, Write};
-use std::process::Command;
+use std::io::IsTerminal;
+use std::process::{Command, Stdio};
 
 use anyhow::{Context, bail};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
@@ -23,96 +23,142 @@ pub struct Options {
 }
 
 pub async fn setup(data_dir: &DataDir, options: Options) -> anyhow::Result<()> {
-    ensure_agents(options.assume_defaults).await?;
-    enroll(data_dir, &options).await?;
-    if options.skip_service {
-        println!("Skipped the service. Start the server with: motile run");
-        return Ok(());
-    }
-    if service::install(data_dir.path())? {
-        println!("\nMotile is running on this machine. It shows up in your clients in a moment.");
+    cliclack::intro(console::style(" Motile ").black().on_cyan())?;
+    match set_up(data_dir, &options).await {
+        Ok(outro) => cliclack::outro(outro)?,
+        Err(error) => {
+            cliclack::outro_cancel(format!("{error:#}"))?;
+            std::process::exit(1);
+        }
     }
     Ok(())
+}
+
+/// Sets up the server, returning what to say at the end.
+async fn set_up(data_dir: &DataDir, options: &Options) -> anyhow::Result<&'static str> {
+    ensure_agents(options.assume_defaults).await?;
+    enroll(data_dir, options).await?;
+    if options.skip_service {
+        return Ok("Skipped the service. Start the server with: motile run");
+    }
+    if service::install(data_dir.path())? {
+        return Ok("Motile is running on this machine. It shows up in your clients in a moment.");
+    }
+    Ok("Motile is set up.")
 }
 
 async fn ensure_agents(assume_defaults: bool) -> anyhow::Result<()> {
     let environment = Environment::resolve().await;
-    let installed: Vec<String> = environment
-        .agents()
-        .into_iter()
-        .filter_map(|info| info.version.map(|version| format!("{} {version}", agent_name(info.agent))))
+    let agents = environment.agents();
+    let found: Vec<String> = agents
+        .iter()
+        .filter_map(|info| info.version.as_ref().map(|version| format!("{} {version}", agent_name(info.agent))))
         .collect();
-    if !installed.is_empty() {
-        println!("Found {}.", installed.join(" and "));
+    let missing: Vec<Agent> = agents.iter().filter(|info| info.version.is_none()).map(|info| info.agent).collect();
+    if !found.is_empty() {
+        cliclack::log::success(format!("Found {}.", found.join(", ")))?;
+    }
+    if missing.is_empty() {
+        return Ok(());
+    }
+    if assume_defaults || !can_ask() {
+        let commands: Vec<&str> = missing.iter().map(|agent| install_command(*agent)).collect();
+        let message = format!("{}\n{}", "Install the agents you want, then sign in to them:", commands.join("\n"));
+        if found.is_empty() {
+            cliclack::log::warning(message)?;
+        } else {
+            cliclack::log::info(message)?;
+        }
         return Ok(());
     }
 
-    println!("No agent is installed on this machine: Claude Code, Codex or Antigravity. Motile needs at least one.");
-    if assume_defaults {
-        let commands = crate::agent_accounts::AGENTS.map(install_command).join("\n  ");
-        println!("Install one, then sign in to it:\n  {commands}");
+    let keys = console::style("space toggles, enter installs").dim();
+    let mut prompt = cliclack::multiselect(format!("What should we install? {keys}"))
+        .required(false)
+        .initial_values(missing.clone());
+    for agent in &missing {
+        prompt = prompt.item(*agent, agent_name(*agent), maker(*agent));
+    }
+    let chosen = match prompt.interact() {
+        Ok(chosen) => chosen,
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+            cliclack::outro_cancel("Cancelled. Run the install command again to set up Motile.")?;
+            std::process::exit(130);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if chosen.is_empty() {
+        let message = "No agent installed. Threads will fail until one is.";
+        if found.is_empty() {
+            cliclack::log::warning(message)?;
+        } else {
+            cliclack::log::remark("Kept the agents already here.")?;
+        }
         return Ok(());
     }
-    let choice =
-        ask("Install [1] Claude Code, [2] Codex, [3] Antigravity, [4] Claude Code and Codex, or [s]kip? [1] ")?;
-    let agents: &[Agent] = match choice.trim().to_lowercase().as_str() {
-        "" | "1" => &[Agent::Claude],
-        "2" => &[Agent::Codex],
-        "3" => &[Agent::Antigravity],
-        "4" => &[Agent::Claude, Agent::Codex],
-        _ => &[],
-    };
-    for agent in agents {
-        install_agent(*agent)?;
+
+    let mut installed = Vec::new();
+    for agent in chosen {
+        if install_agent(agent)? {
+            installed.push(agent);
+        }
     }
-    if agents.is_empty() {
-        println!("Skipped. Threads will fail until an agent is installed.");
+    if !installed.is_empty() {
+        let commands: Vec<&str> = installed.iter().map(|agent| sign_in_command(*agent)).collect();
+        cliclack::note("Sign in to each once", commands.join("\n"))?;
     }
     Ok(())
 }
 
-fn install_agent(agent: Agent) -> anyhow::Result<()> {
-    let script = install_command(agent);
-    let sign_in = match agent {
+/// Installs the agent with its makers' installer behind a spinner, showing the installer's output
+/// only when it fails. False when it failed, so the other agents still install.
+fn install_agent(agent: Agent) -> anyhow::Result<bool> {
+    let spinner = cliclack::spinner();
+    spinner.start(format!("Installing {}…", agent_name(agent)));
+    let output = Command::new("sh")
+        .args(["-c", install_command(agent)])
+        .env("CODEX_NON_INTERACTIVE", "1")
+        .stdin(Stdio::null())
+        .output()
+        .context("sh isn't available.")?;
+    if output.status.success() {
+        spinner.stop(format!("Installed {}", agent_name(agent)));
+        return Ok(true);
+    }
+    spinner.error(format!("{} couldn't be installed", agent_name(agent)));
+    let log = [output.stdout, output.stderr].concat();
+    let log = String::from_utf8_lossy(&log);
+    let tail: Vec<&str> = log.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
+    cliclack::log::error(format!("{}\nInstall it by hand with:\n{}", tail.join("\n"), install_command(agent)))?;
+    Ok(false)
+}
+
+/// Whether a person can answer, even when stdin is the piped installer script.
+fn can_ask() -> bool {
+    std::io::stderr().is_terminal() && std::fs::File::open("/dev/tty").is_ok()
+}
+
+fn maker(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "Anthropic",
+        Agent::Codex => "OpenAI",
+        Agent::Antigravity => "Google",
+    }
+}
+
+fn sign_in_command(agent: Agent) -> &'static str {
+    match agent {
         Agent::Claude => "claude",
         Agent::Codex => "codex login",
         Agent::Antigravity => "agy acp --login",
-    };
-    println!("\nInstalling {}…", agent_name(agent));
-    let status = Command::new("sh")
-        .args(["-c", script])
-        .env("CODEX_NON_INTERACTIVE", "1")
-        .status()
-        .context("sh isn't available.")?;
-    if !status.success() {
-        bail!("{} couldn't be installed. Install it by hand and run the command again.", agent_name(agent));
     }
-    println!("{} is installed. Sign in to it by running `{sign_in}` once.", agent_name(agent));
-    Ok(())
-}
-
-/// Reads an answer from the terminal even when stdin is the piped installer script.
-fn ask(question: &str) -> anyhow::Result<String> {
-    print!("{question}");
-    std::io::stdout().flush()?;
-    let mut answer = String::new();
-    if std::io::stdin().is_terminal() {
-        std::io::stdin().read_line(&mut answer)?;
-        return Ok(answer);
-    }
-    let Ok(terminal) = std::fs::File::open("/dev/tty") else {
-        println!();
-        return Ok("s".to_string());
-    };
-    BufReader::new(terminal).read_line(&mut answer)?;
-    Ok(answer)
 }
 
 async fn enroll(data_dir: &DataDir, options: &Options) -> anyhow::Result<()> {
     let Some(token) = &options.token else {
         return match data_dir.account() {
             Some(account) => {
-                println!("Already linked to {}.", account.email);
+                cliclack::log::success(format!("Already linked to {}.", account.email))?;
                 Ok(())
             }
             None => bail!("This server isn't linked to an account yet. Copy the install command from a Motile client."),
@@ -126,7 +172,7 @@ async fn enroll(data_dir: &DataDir, options: &Options) -> anyhow::Result<()> {
     let account =
         Account { auth_url: auth.base_url().to_string(), email: enrolled.email.clone(), name: options.name.clone() };
     data_dir.save_account(&account)?;
-    println!("Linked this machine to {} as \"{name}\".", enrolled.email);
+    cliclack::log::success(format!("Linked this machine to {} as \"{name}\".", enrolled.email))?;
     Ok(())
 }
 

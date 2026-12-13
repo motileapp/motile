@@ -162,6 +162,17 @@ extension AgentRelease {
         return "v\(version) · \(latest) is available"
     }
 
+    /// What its version row says under the version: "Up to date", "v0.177.3 is available".
+    var versionStatus: String? {
+        let latest = self.latest.map { "v\($0)" }
+        guard version != nil else { return updating ? "Installing" : nil }
+        if updating { return latest.map { "Updating to \($0)" } ?? "Updating" }
+        guard let latest else { return nil }
+        guard behind else { return "Up to date" }
+        guard updateCommand != nil else { return "\(latest) is available. Update it the way you installed it." }
+        return "\(latest) is available"
+    }
+
     /// What its button is called, or nil when it has none: it is up to date, or the server can't
     /// update it.
     var actionTitle: String? {
@@ -193,11 +204,21 @@ extension Server {
     }
 }
 
+extension Server {
+    /// What an agent's row says under its name: who new threads sign in as, and how many other
+    /// accounts it has. "Your gateway's accounts", "loop@gmail.com and 1 more".
+    func accountsSummary(of agent: Agent) -> String? {
+        let accounts = accounts(of: agent)
+        guard let first = accounts.first else { return nil }
+        let who = first.gateway ? "Your gateway's accounts" : first.email ?? first.name
+        return accounts.count > 1 ? "\(who) and \(accounts.count - 1) more" : who
+    }
+}
+
 extension AgentAccount {
-    /// "Claude Code · Work". The Gateway account has no name of its own to show: the gateway's symbol
-    /// after its agent's says it.
-    var settingsTitle: String {
-        gateway ? agent.name : "\(agent.name) · \(name)"
+    /// What it is called among its agent's accounts: the gateway's has no name of its own.
+    var settingsName: String {
+        gateway ? "Gateway" : name
     }
 
     /// It signs in with no sign-in and no variables, so nothing works until it is signed in.

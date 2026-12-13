@@ -531,85 +531,43 @@ struct SettingsPage: View {
                     Label(server.name, symbol: .server, size: .sm)
                         .settingsGroupTitle()
                 } footer: {
-                    Text("Each account keeps its sign-in in a folder of its own. A thread works with one and can move to another. Running agents keep the version they started with.")
-                        .foregroundStyle(Color.themeMutedForeground)
+                    if let reason = server.accountsUnavailable {
+                        Text(reason)
+                            .foregroundStyle(Color.themeMutedForeground)
+                    }
                 }
             }
             .settingsTarget("agent-accounts")
         }
     }
 
+    /// A row for each agent: who it signs in as and its version. Its accounts and update are on its page.
     @ViewBuilder private func agentAccounts(of server: Server) -> some View {
         ForEach(server.agentReleases) { release in
-            HStack(spacing: 12) {
-                SettingsItem(release.agent.name, description: release.settingsDescription, truncates: nil, warning: release.failureWarning) {
-                    AgentIcon(agent: release.agent, size: SettingsTile.symbolSize, muted: release.version == nil)
-                        .frame(width: SettingsTile.size, height: SettingsTile.size)
-                } footer: {
-                    if let failure = release.failure {
-                        Text(failure)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(Color.themeMutedForeground)
-                            .lineLimit(4)
-                    }
-                }
-                Spacer(minLength: 0)
-                if let title = release.actionTitle {
-                    ActionButton(title, variant: .secondary, size: .regular, pending: release.updating, pendingTitle: release.pendingTitle) {
-                        store.updateAgent(release.agent, on: server)
-                    }
-                    .disabled(server.state != .connected)
-                }
-            }
-            .contextMenu {
-                if let command = release.updateCommand {
-                    Button("Copy \(release.version == nil ? "Install" : "Update") Command") { Platform.copy(command) }
-                }
-            }
-        }
-        if let reason = server.accountsUnavailable {
-            Text(reason)
-                .foregroundStyle(Color.themeMutedForeground)
-        } else {
-            let installed = Agent.allCases.filter { server.agents[$0] != nil }
-            Button {
-                editedAccount = EditedAccount(server: server, account: AgentAccount(agent: installed.first ?? .claude))
+            NavigationLink {
+                AgentSettingsPage(serverID: server.id, agent: release.agent).glassBackButton()
             } label: {
-                SettingsActionLabel("Add Account", symbol: .plus)
-            }
-            .disabled(installed.isEmpty)
-            ForEach(server.agentAccounts.filter { installed.contains($0.agent) && $0.pin == nil }) { account in
-                Button {
-                    guard !account.gateway else { return store.openSettings(.agentGateway) }
-                    editedAccount = EditedAccount(server: server, account: account, signsIn: account.needsSignIn)
-                } label: {
+                HStack(spacing: 12) {
+                    let account = server.accounts(of: release.agent).first
+                    let summary = release.version == nil || server.accountsUnavailable != nil ? nil : server.accountsSummary(of: release.agent)
                     SettingsItem(
-                        account.settingsTitle, description: account.settingsDescription(isDefault: server.isDefault(account)), proxied: account.gateway,
-                        warning: account.signInWarning
+                        release.agent.name, description: summary ?? release.settingsDescription,
+                        warning: release.failureWarning ?? (summary == nil ? nil : account?.signInWarning)
                     ) {
-                        AgentIcon(agent: account.agent, size: SettingsTile.symbolSize)
+                        AgentIcon(agent: release.agent, size: SettingsTile.symbolSize, muted: release.version == nil)
                             .frame(width: SettingsTile.size, height: SettingsTile.size)
                     }
-                }
-                .swipeActions {
-                    if !account.gateway {
-                        Button("Remove", role: .destructive) { removal = .account(account, on: server) }
-                            .tint(Color.themeDestructive)
-                    }
-                }
-                .contextMenu {
-                    if let signIn = account.signInLabel {
-                        Button(signIn) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
-                    }
-                    if !account.gateway {
-                        Button("Edit") { editedAccount = EditedAccount(server: server, account: account) }
-                    }
-                    if !server.isDefault(account) {
-                        Button("Make Default") { store.makeAgentAccountDefault(account, on: server) }
-                    }
-                    if !account.gateway {
-                        Divider()
-                        Button("Remove Account", role: .destructive) { removal = .account(account, on: server) }
+                    Spacer(minLength: 0)
+                    if release.updating {
+                        Spinner()
+                            .foregroundStyle(Color.themeMutedForeground)
+                    } else if release.behind, release.updateCommand != nil {
+                        Chip("Update", tone: .themePrimary, compact: true)
+                            .fixedSize()
+                    } else if let version = release.version {
+                        Text(verbatim: "v\(version)")
+                            .font(.footnote.monospacedDigit())
+                            .foregroundStyle(Color.themeMutedForeground)
                     }
                 }
             }
@@ -883,6 +841,127 @@ private struct AddServerPage: View {
                 guard new > old else { return }
                 dismiss()
             }
+    }
+}
+
+/// An agent's page on a server: the accounts it signs in with, and its version.
+private struct AgentSettingsPage: View {
+    @Environment(AppStore.self) private var store
+    let serverID: String
+    let agent: Agent
+    @State private var editedAccount: EditedAccount?
+    @State private var removal: Removal?
+
+    var body: some View {
+        SettingsList {
+            if let server = store.server(serverID), let release = server.agentReleases.first(where: { $0.agent == agent }) {
+                if release.version != nil {
+                    accounts(on: server)
+                }
+                version(release, on: server)
+            }
+        }
+        .navigationTitle(agent.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .confirmsRemoval($removal)
+        .sheet(item: $editedAccount) { edited in
+            AgentAccountSheet(server: edited.server, account: edited.account, signsIn: edited.signsIn)
+                .sheetSurface()
+        }
+    }
+
+    @ViewBuilder private func accounts(on server: Server) -> some View {
+        Section {
+            if let reason = server.accountsUnavailable {
+                Text(reason)
+                    .foregroundStyle(Color.themeMutedForeground)
+            } else {
+                ForEach(server.accounts(of: agent)) { account in
+                    accountRow(account, on: server)
+                }
+                Button {
+                    editedAccount = EditedAccount(server: server, account: AgentAccount(agent: agent))
+                } label: {
+                    SettingsActionLabel("Add Account", symbol: .plus)
+                }
+            }
+        } header: {
+            SettingsHeader("Accounts")
+        } footer: {
+            Text("New threads sign in with the default. A thread can move to another account.")
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+    }
+
+    private func accountRow(_ account: AgentAccount, on server: Server) -> some View {
+        Button {
+            guard !account.gateway else { return store.openSettings(.agentGateway) }
+            editedAccount = EditedAccount(server: server, account: account, signsIn: account.needsSignIn)
+        } label: {
+            SettingsItem(
+                account.settingsName, description: account.settingsDescription(isDefault: server.isDefault(account) && account.name != "Default"),
+                warning: account.signInWarning
+            ) {
+                SettingsTile(symbol: account.gateway ? .waypoints : .circleUser)
+            }
+        }
+        .swipeActions {
+            if !account.gateway {
+                Button("Remove", role: .destructive) { removal = .account(account, on: server) }
+                    .tint(Color.themeDestructive)
+            }
+        }
+        .contextMenu {
+            if let signIn = account.signInLabel {
+                Button(signIn) { editedAccount = EditedAccount(server: server, account: account, signsIn: true) }
+            }
+            if !account.gateway {
+                Button("Edit") { editedAccount = EditedAccount(server: server, account: account) }
+            }
+            if !server.isDefault(account) {
+                Button("Make Default") { store.makeAgentAccountDefault(account, on: server) }
+            }
+            if !account.gateway {
+                Divider()
+                Button("Remove Account", role: .destructive) { removal = .account(account, on: server) }
+            }
+        }
+    }
+
+    private func version(_ release: AgentRelease, on server: Server) -> some View {
+        Section {
+            HStack(spacing: 12) {
+                SettingsItem(release.version.map { "v\($0)" } ?? "Not installed", description: release.versionStatus, truncates: nil, warning: release.failureWarning) {
+                    EmptyView()
+                } footer: {
+                    if let failure = release.failure {
+                        Text(failure)
+                            .font(.footnote.monospaced())
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .lineLimit(4)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let title = release.actionTitle {
+                    ActionButton(title, variant: .secondary, size: .regular, pending: release.updating, pendingTitle: release.pendingTitle) {
+                        store.updateAgent(release.agent, on: server)
+                    }
+                    .disabled(server.state != .connected)
+                }
+            }
+            .contextMenu {
+                if let command = release.updateCommand {
+                    Button("Copy \(release.version == nil ? "Install" : "Update") Command") { Platform.copy(command) }
+                }
+            }
+        } header: {
+            SettingsHeader("Version")
+        } footer: {
+            if release.version != nil {
+                Text("Running threads keep the version they started with.")
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
     }
 }
 
