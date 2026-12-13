@@ -97,7 +97,7 @@ struct ModalLayer: View {
             }
         }
         // A dropdown opened in a modal shows over it, as the window's own over the window.
-        .dropdowns()
+        .dropdowns(hung: !stack.isEmpty)
         .onChange(of: stack.isEmpty) { _, empty in empty ? stopTakingKeys() : takeKeys() }
     }
 

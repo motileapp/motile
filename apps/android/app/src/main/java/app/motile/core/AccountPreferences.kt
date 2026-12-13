@@ -10,6 +10,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.intOrNull
 
 /**
  * The preferences alike on every device of the account, by name. The core keeps them and tells
@@ -32,6 +33,8 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
     }
 
     fun bool(name: String, default: Boolean): Boolean = (values[name] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull ?: default
+
+    fun int(name: String): Int? = (values[name] as? JsonPrimitive)?.takeIf { !it.isString }?.intOrNull
 
     fun string(name: String): String? = (values[name] as? JsonPrimitive)?.takeIf { it.isString }?.content
 
@@ -71,6 +74,7 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         const val MANAGES_NEW_THREADS = "providerLimits.manageNewThreads"
         const val WORKING_SHELF = "sidebar.workingShelf"
         const val TURN_CHANGES = "transcript.turnChanges"
+        const val AUTO_ARCHIVE_DAYS = "threads.autoArchiveDays"
         const val LAUNCHER = "panel.launcher"
         const val MERGE_METHODS = "pullRequest.methods"
         const val NEW_ACCESS = "new.access"

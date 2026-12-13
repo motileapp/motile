@@ -1293,6 +1293,11 @@ class AppStore(private val context: Context) {
         setGroups(groups)
     }
 
+    /** After how many days of quiet a thread the user read is archived, 0 never. The core archives them. */
+    val autoArchiveDays: Int get() = preferences.int(AccountPreferences.AUTO_ARCHIVE_DAYS) ?: 7
+
+    fun changeAutoArchiveDays(days: Int) = preferences.set(AccountPreferences.AUTO_ARCHIVE_DAYS, days)
+
     /** Whether a finished turn ends with the files it changed, which the core follows. */
     val showsTurnChanges: Boolean get() = preferences.bool(AccountPreferences.TURN_CHANGES, true)
 

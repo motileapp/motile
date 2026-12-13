@@ -57,6 +57,16 @@ const val managesNewThreadsDescription = "Picks the account for each new thread.
 const val workingShelfDescription = "Show working threads on their own shelf."
 const val turnChangesDescription = "Show the files each turn changed at its end."
 
+/** The choices of how long a read thread stays quiet before it is archived, in days; 0 never. */
+val autoArchiveChoices = listOf(0, 1, 3, 7, 14, 30)
+const val autoArchiveDescription = "Archive the threads you've read once nothing has happened in them for this long."
+
+fun autoArchiveLabel(days: Int): String = when (days) {
+    0 -> "Never"
+    1 -> "After 1 Day"
+    else -> "After $days Days"
+}
+
 /** What the log is, said beside the way to it. */
 val logDescription get() = "What Motile did on this ${Platform.device}, such as connecting to your servers. It helps look into a problem."
 
@@ -78,6 +88,7 @@ data class SettingsEntry(
             SettingsEntry("appearance", "Theme", SettingsSection.General, "appearance light dark system mode"),
             SettingsEntry("messages", "Sent while the agent works", SettingsSection.General, "messages queue steer interrupt"),
             SettingsEntry("working-shelf", "Working shelf", SettingsSection.General, "sidebar working threads shelf section running monitoring"),
+            SettingsEntry("auto-archive", "Archive read threads", SettingsSection.General, "threads auto archive automatically read old quiet inactive days clean up sidebar"),
             SettingsEntry("manage-new-threads", "Manage new threads automatically", SettingsSection.General, "provider limits usage accounts switch quota rate"),
             SettingsEntry("turn-changes", "Turn changes", SettingsSection.General, "transcript diff files changed edits end of turn hide"),
             SettingsEntry("storage", "Images and videos", SettingsSection.General, "storage cache clear media disk"),

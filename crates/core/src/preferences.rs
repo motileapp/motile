@@ -17,6 +17,18 @@ pub const CACHE_KEY: &str = "preferences";
 pub const SERVER_ORDER: &str = "servers.order";
 /// Whether a finished turn ends with the files it changed, true unless set.
 pub const TURN_CHANGES: &str = "transcript.turnChanges";
+/// After how many days of quiet a thread the user has read is archived, 7 unless set; 0 never.
+pub const AUTO_ARCHIVE_DAYS: &str = "threads.autoArchiveDays";
+const DEFAULT_AUTO_ARCHIVE_DAYS: f64 = 7.0;
+
+/// How long a read thread stays quiet before it is archived, in seconds; `None` when never.
+pub fn auto_archive_after(account: &Preferences) -> Option<f64> {
+    let days = account
+        .get(AUTO_ARCHIVE_DAYS)
+        .and_then(|preference| preference.value.as_f64())
+        .unwrap_or(DEFAULT_AUTO_ARCHIVE_DAYS);
+    (days > 0.0).then_some(days * 86_400.0)
+}
 
 /// The account's preferences: the newest of each among this device's own and the servers' copies.
 pub fn account<'a>(own: &Preferences, infos: impl Iterator<Item = &'a ServerInfo>) -> Preferences {
@@ -138,6 +150,13 @@ mod tests {
         assert_eq!(lagging.preferences, Some(account.clone()));
         assert!(catch_up(&mut lagging, &account).is_none());
         assert!(catch_up(&mut info(None), &account).is_none(), "a server too old to keep them is left alone");
+    }
+
+    #[test]
+    fn read_threads_are_archived_after_a_week_unless_set_otherwise() {
+        assert_eq!(auto_archive_after(&Preferences::new()), Some(7.0 * 86_400.0));
+        assert_eq!(auto_archive_after(&set(&[(AUTO_ARCHIVE_DAYS, json!(3), 1.0)])), Some(3.0 * 86_400.0));
+        assert_eq!(auto_archive_after(&set(&[(AUTO_ARCHIVE_DAYS, json!(0), 1.0)])), None);
     }
 
     #[test]

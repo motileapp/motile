@@ -2,7 +2,8 @@ import SwiftUI
 
 /// A confirmation as a modal on the Mac: its title and message, the words to type when it asks for
 /// them, the button that lets it go, then its answers. On iOS it is a sheet, for one that asks for
-/// words, whose words the system's alert can't set apart.
+/// words, whose words the system's alert can't set apart, and which wouldn't take the keyboard on
+/// opening.
 struct ConfirmationView: View {
     /// How wide its text is at least. Its buttons widen it when they need more.
     private static let textWidth: CGFloat = 360
@@ -12,11 +13,6 @@ struct ConfirmationView: View {
     @State private var buttonsWidth: CGFloat = 0
     @State private var text = ""
     @FocusState private var typing: Bool
-
-    #if os(iOS)
-    /// The sheet's height, to fit what it shows below its bar.
-    @State private var height: CGFloat = 320
-    #endif
 
     var body: some View {
         #if os(macOS)
@@ -34,37 +30,49 @@ struct ConfirmationView: View {
         .frame(width: max(Self.textWidth, buttonsWidth), alignment: .leading)
         .padding(20)
         #else
-        // As the app's other sheets that do one thing: its title in the bar with the x that lets it
-        // go, as tall as what it shows, and its answers across its bottom.
+        // As the app's other sheets that edit something: the system's list with the field as a row,
+        // the x that lets it go and the check that answers in the bar. Nothing takes the keyboard
+        // until the field is tapped.
+        let last = confirmation.answers.last
         NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                details
-                VStack(spacing: 8) {
-                    ForEach(Array(confirmation.answers.enumerated()), id: \.offset) { index, answer in
-                        answerButton(answer, last: index == confirmation.answers.count - 1, fills: true)
+            SettingsList {
+                Section {
+                    if let typed = confirmation.typed {
+                        TextField(typed, text: $text)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .submitLabel(.done)
+                            .onSubmit { if let last, confirmation.matches(text) { answer(last) } }
+                    }
+                    ForEach(Array(confirmation.answers.dropLast().enumerated()), id: \.offset) { _, other in
+                        Button(other.title, role: other.variant == .danger ? .destructive : nil) { answer(other) }
+                    }
+                } footer: {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !confirmation.message.isEmpty { Text(confirmation.message) }
+                        if let typed = confirmation.typed { typingPrompt(typed) }
                     }
                 }
-                .padding(.top, 22)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 20)
-            .fixedSize(horizontal: false, vertical: true)
-            // Under its bar, without the room at its bottom: that is the keyboard's while the field
-            // has it, which a taller sheet would take more of, without end. The sheet adds the
-            // home indicator's room itself.
-            .onGeometryChange(for: CGFloat.self) { $0.size.height + $0.safeAreaInsets.top } action: { height = $0 }
-            .frame(maxHeight: .infinity, alignment: .top)
             .navigationTitle(confirmation.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() } }
+            .toolbar {
+                GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }
+                if let last {
+                    ToolbarItem(placement: .confirmationAction) {
+                        SheetConfirmButton(help: last.title, destructive: last.variant == .danger) { answer(last) }
+                            .disabled(!confirmation.matches(text))
+                    }
+                }
+            }
         }
-        .presentationDetents([.height(height)])
+        .presentationDetents([.medium])
         .presentationDragIndicator(.visible)
         #endif
     }
 
-    /// What it means, then the words to type when it asks for them.
+    /// What it means, then the words to type when it asks for them, which take the keyboard at once
+    /// on the Mac.
     @ViewBuilder private var details: some View {
         if !confirmation.message.isEmpty {
             Text(confirmation.message)
@@ -72,11 +80,10 @@ struct ConfirmationView: View {
                 .foregroundStyle(Color.themeMutedForeground)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, Platform.name == "macos" ? 6 : 0)
+                .padding(.top, 6)
         }
         if let typed = confirmation.typed {
-            // The words to type stand out from what asks for them.
-            (Text("Type “") + Text(typed).foregroundColor(Color.themeDestructive).fontWeight(.semibold) + Text("” to confirm."))
+            typingPrompt(typed)
                 .font(.ui(.sm))
                 .foregroundStyle(Color.themeMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
@@ -87,11 +94,18 @@ struct ConfirmationView: View {
         }
     }
 
+    /// The words to type stand out from what asks for them.
+    private func typingPrompt(_ typed: String) -> Text {
+        Text("Type “") + Text(typed).foregroundColor(Color.themeDestructive).fontWeight(.semibold) + Text("” to confirm.")
+    }
+
+    private func answer(_ answer: Answer) {
+        close()
+        answer.action()
+    }
+
     private func answerButton(_ answer: Answer, last: Bool, fills: Bool = false, margin: EdgeInsets = EdgeInsets()) -> some View {
-        let button = ActionButton(answer.title, variant: answer.variant, fills: fills, margin: margin) {
-            close()
-            answer.action()
-        }
+        let button = ActionButton(answer.title, variant: answer.variant, fills: fills, margin: margin) { self.answer(answer) }
         return Group {
             if last {
                 button.keyboardShortcut(.defaultAction)

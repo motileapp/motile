@@ -35,11 +35,12 @@ pub struct Device {
 }
 
 /// The icons a server can be shown with, in the order they are offered, and what each is called.
-/// Lucide's names, but for the two Macs Lucide doesn't draw.
-pub const SERVER_ICONS: [(&str, &str); 10] = [
+/// Lucide's names, but for the machines Lucide doesn't draw.
+pub const SERVER_ICONS: [(&str, &str); 11] = [
     ("server", "Server"),
     ("mac-mini", "Mac mini"),
     ("mac-studio", "Mac Studio"),
+    ("dgx-spark", "DGX Spark"),
     ("laptop", "Laptop"),
     ("monitor", "Desktop"),
     ("pc-case", "Tower"),

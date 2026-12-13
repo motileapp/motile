@@ -101,7 +101,7 @@ pub struct SettingsEntry {
 /// The title of the switches of the alerts the user wants.
 pub const ALERT_CHOICES: &str = "Alert me when an agent";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 44] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -111,6 +111,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 43] = [
         "Working shelf",
         SettingsSection::General,
         "sidebar working threads shelf section running monitoring",
+    ),
+    (
+        "auto-archive",
+        "Archive read threads",
+        SettingsSection::General,
+        "threads auto archive automatically read old quiet inactive days clean up sidebar",
     ),
     (
         "manage-new-threads",
@@ -404,6 +410,15 @@ impl Store {
 
     pub fn set_working_shelf(&mut self, on: bool) {
         self.set_preference(preferences::WORKING_SHELF, on);
+    }
+
+    /// After how many days of quiet a thread the user read is archived, 0 never. The core archives them.
+    pub fn auto_archive_days(&self) -> u32 {
+        self.preferences.get(preferences::AUTO_ARCHIVE_DAYS).unwrap_or(7)
+    }
+
+    pub fn set_auto_archive_days(&mut self, days: u32) {
+        self.set_preference(preferences::AUTO_ARCHIVE_DAYS, days);
     }
 
     /// Whether a finished turn ends with the files it changed, which the core sees to.

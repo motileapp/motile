@@ -29,6 +29,9 @@ enum ButtonVariant {
     case overlayGhost
     /// What stops a dictation, a step above the composer and lit a step further.
     case stop
+    /// One of a set of choices drawn alike, as a bot's faces: lit as a ghost button under the
+    /// pointer, and ringed in the words' colour when chosen.
+    case choice
 }
 
 /// What a button shows before its words: a symbol, a picture of its own like a logo, or
@@ -67,7 +70,7 @@ struct ControlLook {
         case .success: return .themeSuccessForeground
         case .warning: return .themeWarningForeground
         case .waiting: return .themePendingForeground
-        case .ghost: return selected || lit ? .themeForeground : .themeMutedForeground
+        case .ghost, .choice: return selected || lit ? .themeForeground : .themeMutedForeground
         case .link, .accent: return .themePrimary
         case .overlay, .overlayGhost: return .themeForeground
         }
@@ -84,6 +87,7 @@ struct ControlLook {
         case .warning: filled(.themeWarning)
         case .waiting: filled(.themePending)
         case .ghost: AnyShapeStyle(selected || lit ? ghostLit : .clear)
+        case .choice: AnyShapeStyle(lit ? ghostLit : .clear)
         case .link: lit ? AnyShapeStyle(Color.themePrimary.wash()) : AnyShapeStyle(Color.clear)
         case .accent: AnyShapeStyle(Color.themePrimary.wash(lit: lit))
         case .overlay: AnyShapeStyle(lit ? Color.themeOverlayButtonAccent : Color.themeOverlayButton)
@@ -144,6 +148,9 @@ struct ControlLook {
                 if variant == .overlay {
                     shape.strokeBorder(Color.themeBorderOverlayButton, lineWidth: 1)
                 }
+                if variant == .choice && selected {
+                    shape.strokeBorder(Color.themeForeground, lineWidth: 1)
+                }
             }
             .padding(lightInset)
     }
@@ -164,7 +171,9 @@ extension ControlLook {
 
     /// Whether it has a colour before the pointer is over it. A button that has none fades the
     /// old one out, where another grows its own over it.
-    var fillsAtRest: Bool { !(variant == .ghost && !selected) && variant != .link && variant != .overlayGhost }
+    var fillsAtRest: Bool {
+        !(variant == .ghost && !selected) && variant != .link && variant != .overlayGhost && variant != .choice
+    }
 
     /// Whether a tint colours its words and symbol.
     var takesTint: Bool { variant == .ghost || variant == .secondary || variant == .outline || variant == .stop }
@@ -188,7 +197,7 @@ extension ControlLook {
         case .success: return Theme.successForeground
         case .warning: return Theme.warningForeground
         case .waiting: return Theme.pendingForeground
-        case .ghost: return selected || lit ? Theme.foreground : Theme.mutedForeground
+        case .ghost, .choice: return selected || lit ? Theme.foreground : Theme.mutedForeground
         case .link, .accent: return Theme.primary
         case .overlay, .overlayGhost: return Theme.foreground
         }
@@ -205,6 +214,7 @@ extension ControlLook {
         case .warning: return filled(Theme.warning)
         case .waiting: return filled(Theme.pending)
         case .ghost: return selected || lit ? platformGhostLit : .clear
+        case .choice: return lit ? platformGhostLit : .clear
         case .link: return lit ? Theme.primaryTint : .clear
         case .accent: return lit ? Theme.primaryTintStronger : Theme.primaryTint
         case .overlay: return lit ? Theme.overlayButtonAccent : Theme.overlayButton
@@ -218,6 +228,7 @@ extension ControlLook {
         case .outline: surface.platformBorder
         case .secondary where surface.edgesControls: surface.platform(.controlLit)
         case .overlay: Theme.borderOverlayButton
+        case .choice where selected: Theme.foreground
         default: nil
         }
     }

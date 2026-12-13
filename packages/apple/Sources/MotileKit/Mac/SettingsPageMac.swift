@@ -140,6 +140,18 @@ struct SettingsPage: View {
             }
         }
 
+        SettingsGroup("auto-archive", "Threads", item: true) {
+            SettingsRow {
+                SettingsLabel("Archive read threads", description: autoArchiveDescription)
+            } trailing: {
+                ActionMenu(autoArchiveLabel(store.autoArchiveDays), variant: .outline, size: .large) {
+                    ForEach(autoArchiveChoices, id: \.self) { days in
+                        Button(autoArchiveLabel(days)) { store.autoArchiveDays = days }
+                    }
+                }
+            }
+        }
+
         SettingsGroup("manage-new-threads", "Provider Limits", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)

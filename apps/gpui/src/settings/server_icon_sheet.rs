@@ -12,7 +12,7 @@ use crate::ui::modal::modal;
 use crate::ui::{ActionButton, OptionCard, beside};
 
 const CAPTION: &str = "Shown on every device of your account.";
-const COLUMNS: usize = 5;
+const COLUMNS: usize = 4;
 const GAP: f32 = 8.;
 
 pub struct ServerIconSheet {

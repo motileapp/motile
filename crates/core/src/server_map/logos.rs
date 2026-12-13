@@ -30,16 +30,19 @@ pub fn of(platform: &str, os: Option<&str>) -> Option<&'static str> {
     }
 }
 
-/// The Mac mini and the Mac Studio, which Lucide doesn't draw, as path data in a 24 × 24 box to
-/// stroke as Lucide's icons are: 2 wide with round ends and corners. Their fronts differ: the
-/// mini's audio jack, the Studio's card slot.
-pub fn mac(icon: &str) -> Option<&'static str> {
+/// The machines Lucide doesn't draw, as path data in a 24 × 24 box to stroke as Lucide's icons
+/// are: 2 wide with round ends and corners. The Macs' fronts differ: the mini's audio jack, the
+/// Studio's card slot.
+pub fn machine(icon: &str) -> Option<&'static str> {
     match icon {
         "mac-mini" => Some(MAC_MINI),
         "mac-studio" => Some(MAC_STUDIO),
+        "dgx-spark" => Some(DGX_SPARK),
         _ => None,
     }
 }
+
+const DGX_SPARK: &str = "M6 9v6m12-6v6M2 18V6a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1z";
 
 const MAC_MINI: &str = concat!(
     "M4 16H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h18a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M4 16l1.724 3.447a1 1 0 0 0 .894.553",

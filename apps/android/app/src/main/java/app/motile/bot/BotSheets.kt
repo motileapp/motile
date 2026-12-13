@@ -102,21 +102,18 @@ fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit,
         FaceButtons(BotShape.entries, columns = 5, after = 12.dp) { option, margin ->
             val drawing = store.botFaces[option] ?: return@FaceButtons
             ActionButton(
-                picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = faceVariant(option == shape),
+                picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = ButtonVariant.Choice,
                 size = ControlSize.Large, selected = option == shape, margin = margin,
             ) { onShape(option) }
         }
         FaceButtons(BotColor.entries, columns = 5) { option, margin ->
             ActionButton(
-                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = faceVariant(option == color),
+                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = ButtonVariant.Choice,
                 size = ControlSize.Large, selected = option == color, margin = margin,
             ) { onColor(option) }
         }
     }
 }
-
-/** The chosen one fills a step above the light the others have under the pointer. */
-private fun faceVariant(chosen: Boolean) = if (chosen) ButtonVariant.Secondary else ButtonVariant.Ghost
 
 /** Between two of the face picker's buttons, only seen: each takes the gap after it and the one under it as its own. */
 private val faceGap = 8.dp

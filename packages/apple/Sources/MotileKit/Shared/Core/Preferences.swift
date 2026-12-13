@@ -21,6 +21,11 @@ final class Preferences {
         return number.boolValue
     }
 
+    func int(_ name: String) -> Int? {
+        guard let number = values[name] as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+        return number.intValue
+    }
+
     func string(_ name: String) -> String? {
         values[name] as? String
     }

@@ -32,6 +32,19 @@ pub fn bot_face(drawing: &FaceDrawing, color: Hsla, side: f32) -> Div {
     )
 }
 
+/// The face, `side` points square, hiding what lies behind it along its outline with `backdrop`,
+/// the colour of what it lies on.
+pub fn backed_face(drawing: &FaceDrawing, color: Hsla, side: f32, backdrop: Hsla) -> Div {
+    let drawing = drawing.clone();
+    div().flex_none().size(px(side)).child(
+        canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| paint_face(&drawing, color, Some(backdrop), Pose::REST, bounds, window),
+        )
+        .size_full(),
+    )
+}
+
 /// How far the face's lowest ink stays above its bottom, `side` points square.
 pub fn ink_below(drawing: &FaceDrawing, side: f32) -> f32 {
     let lowest = |from: f64, ys: &[f64]| -> f64 {

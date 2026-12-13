@@ -50,21 +50,43 @@ fun DrawScope.drawFace(drawing: FaceDrawing, color: Color, origin: Offset, side:
     }
 }
 
-/** A bot's face: its outline and eyes stroked in its colour, the stroke growing with the face. Its eyes show its `mood`, unless animations are off. */
+/**
+ * A bot's face: its outline and eyes stroked in its colour, the stroke growing with the face. Its eyes show its `mood`, unless
+ * animations are off. One with a `backdrop`, the colour of what it lies on, hides what is behind it: its outline filled, with a
+ * line's width of room around it.
+ */
 @Composable
-fun BotFace(drawing: FaceDrawing, color: BotColor, side: Dp, modifier: Modifier = Modifier, mood: FaceMood = FaceMood.Still) {
+fun BotFace(
+    drawing: FaceDrawing,
+    color: BotColor,
+    side: Dp,
+    modifier: Modifier = Modifier,
+    mood: FaceMood = FaceMood.Still,
+    backdrop: Color? = null,
+) {
     val tint = color.color(Theme.colors)
     val shown = if (Platform.reducesMotion) FaceMood.Still else mood
     val motion = eyeMotion(shown)
     Canvas(modifier.size(side).clearAndSetSemantics {}) {
+        backdrop?.let {
+            val outline = drawing.outline(size.minDimension)
+            drawPath(outline, it)
+            drawPath(outline, it, style = Stroke(3 * drawing.stroke * size.minDimension / drawing.size, join = StrokeJoin.Round))
+        }
         val (eyes, open) = motion?.let { it.at(it.value.value) } ?: (Offset.Zero to 1f)
         drawFace(drawing, tint, Offset.Zero, size.minDimension, eyes, open)
     }
 }
 
 @Composable
-fun BotFace(drawing: FaceDrawing, color: BotColor, size: IconSize, modifier: Modifier = Modifier, mood: FaceMood = FaceMood.Still) =
-    BotFace(drawing, color, symbolSide(size), modifier, mood)
+fun BotFace(
+    drawing: FaceDrawing,
+    color: BotColor,
+    size: IconSize,
+    modifier: Modifier = Modifier,
+    mood: FaceMood = FaceMood.Still,
+    backdrop: Color? = null,
+) = BotFace(drawing, color, symbolSide(size), modifier, mood, backdrop)
 
 /** The bot's face; a `moving` one shows how the bot is with its eyes. */
 @Composable

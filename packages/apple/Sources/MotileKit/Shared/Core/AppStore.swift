@@ -513,6 +513,12 @@ final class AppStore {
     var threadsShelfExpanded: Bool { defaults.object(forKey: AppStore.threadsExpandedKey) as? Bool ?? true }
     static let botsExpandedKey = "sidebar.botsExpanded"
     static let threadsExpandedKey = "sidebar.threadsExpanded"
+    /// After how many days of quiet a thread the user read is archived, 0 never. The core archives them.
+    var autoArchiveDays: Int {
+        get { preferences.int(AppStore.autoArchiveDaysKey) ?? 7 }
+        set { preferences.set(AppStore.autoArchiveDaysKey, newValue) }
+    }
+    static let autoArchiveDaysKey = "threads.autoArchiveDays"
     /// Whether a finished turn ends with the files it changed. The core leaves them out itself.
     var showsTurnChanges: Bool {
         get { preferences.bool(AppStore.turnChangesKey, or: true) }

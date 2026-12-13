@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
@@ -915,7 +916,7 @@ private fun ServerLines(store: AppStore) {
     ReorderScrolling(reorder, state)
     val shown = reorder.arranged(servers) { it.id }
     LazyColumn(
-        Modifier.fillMaxWidth().height(lineHeight * minOf(servers.size, MOST_SERVERS_SHOWN)).fadesHiddenEdges(state),
+        Modifier.fillMaxWidth().height(serverLinesHeight(servers.size)).fadesHiddenEdges(state),
         state = state,
         flingBehavior = rememberSnapFlingBehavior(state, SnapPosition.Start),
         userScrollEnabled = reorder.key == null,
@@ -946,4 +947,9 @@ private fun ServerStatsLine(store: AppStore, server: Server, lift: Lift? = null,
     }
 }
 
-private const val MOST_SERVERS_SHOWN = 5
+/** Up to seven and a half lines, half of the last showing so that the others plainly scroll, in at most 60% of the screen. */
+@Composable
+private fun serverLinesHeight(count: Int): Dp {
+    val lines = lineHeight * minOf(count.toFloat(), 7.5f)
+    return minOf(lines, LocalConfiguration.current.screenHeightDp.dp * 0.6f)
+}

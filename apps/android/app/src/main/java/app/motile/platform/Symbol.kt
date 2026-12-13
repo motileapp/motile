@@ -154,9 +154,10 @@ enum class Symbol(val character: String?) {
     MessagesSquare("\uE40D"),
     Mic("\uE118"),
     Minimize2("\uE11B"),
-    /** The Mac mini and the Mac Studio, which Lucide doesn't have, stroked as its icons are. */
+    /** The machines Lucide doesn't have, stroked as its icons are. */
     MacMini(null),
     MacStudio(null),
+    DgxSpark(null),
     Monitor("\uE11D"),
     Moon("\uE11E"),
     MonitorSmartphone("\uE3A2"),
