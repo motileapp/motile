@@ -50,8 +50,15 @@ pub fn is_link(url: &str) -> bool {
     [SCHEME, BOT_SCHEME, GROUP_SCHEME].iter().any(|scheme| url.starts_with(scheme))
 }
 
+/// Whether the address is a well formed link to a thread, a bot or a group chat.
+pub fn is_well_formed(url: &str) -> bool {
+    thread_links::parse(url).is_some()
+        || thread_links::parse_bot(url).is_some()
+        || thread_links::parse_group(url).is_some()
+}
+
 /// The id of the thread an address opens: a bot's or a group chat's is its chat's, once known.
-fn thread_id_of(url: &str, store: &Store) -> Option<String> {
+pub fn thread_id_of(url: &str, store: &Store) -> Option<String> {
     if let Some((_, thread_id)) = thread_links::parse(url) {
         return Some(thread_id.to_string());
     }

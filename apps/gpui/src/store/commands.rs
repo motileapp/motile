@@ -176,7 +176,9 @@ impl Store {
                 }
                 self.open_usage();
             }
-            "window.new" => cx.defer(crate::windows::open_new),
+            "window.new" => cx.defer(|cx| {
+                crate::windows::open_new(cx);
+            }),
             "appearance.cycle" => {
                 let all = Appearance::ALL;
                 let current = self.prefs.get::<Appearance>("appearance").unwrap_or_default();

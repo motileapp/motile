@@ -532,6 +532,8 @@ pub struct Store {
     pub moving: Option<links::MoveQuestion>,
     /// A thread of another server to open once the client has it: its server and its id.
     opening: Option<(String, String)>,
+    /// A launch's link that waits for the client to have what it names, until it gives up.
+    pending_link: Option<(String, Task<()>)>,
     /// How this device shows the servers' alerts.
     pub notifications: motile_core::alerts::Settings,
     notifier: crate::notifier::Notifier,
@@ -568,6 +570,11 @@ impl Store {
     /// The port of this window's store to the core.
     pub fn port(&self) -> Option<u64> {
         self.bridge.as_ref().map(Bridge::port)
+    }
+
+    /// The port of the window that has the thread open.
+    pub fn owner_of(&self, thread_id: &str) -> Option<u64> {
+        self.bridge.as_ref()?.owner_of(thread_id)
     }
 
     /// The port of the window that has the thread open, when it isn't this one.
@@ -720,6 +727,7 @@ impl Store {
             server_links: Default::default(),
             moving: None,
             opening: None,
+            pending_link: None,
             notifications: motile_core::alerts::Settings::default(),
             notifier: crate::notifier::Notifier::default(),
             _events: None,
@@ -916,7 +924,10 @@ impl Store {
         match incoming {
             Incoming::Event(event) => match *event {
                 Event::Terminal { terminal } => return self.apply_terminal(terminal, cx),
-                event => self.apply_event(event, cx),
+                event => {
+                    self.apply_event(event, cx);
+                    self.open_pending_link(cx);
+                }
             },
             Incoming::Read { id, result } => {
                 if let Some(answer) = self.read_answers.remove(&id) {

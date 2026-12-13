@@ -62,11 +62,22 @@ fn has_window(store: &Entity<Store>, cx: &App) -> bool {
     shown(cx).iter().any(|(_, shown)| shown == store)
 }
 
+fn window_of_port(port: u64, cx: &App) -> Option<AnyWindowHandle> {
+    shown(cx).into_iter().find(|(_, store)| store.read(cx).port() == Some(port)).map(|(window, _)| window)
+}
+
 /// Brings the window whose store has the port to the front.
 pub fn bring_forward_port(port: u64, cx: &mut App) {
-    let window = shown(cx).into_iter().find(|(_, store)| store.read(cx).port() == Some(port));
-    let Some((window, _)) = window else { return };
+    let Some(window) = window_of_port(port, cx) else { return };
     let _ = window.update(cx, |_, window, _| window.activate_window());
+}
+
+/// The window that already has open the thread a link names.
+fn window_showing(url: &str, cx: &App) -> Option<AnyWindowHandle> {
+    let primary = primary(cx)?;
+    let store = primary.read(cx);
+    let thread_id = crate::transcript::thread_links::thread_id_of(url, store)?;
+    window_of_port(store.owner_of(&thread_id)?, cx)
 }
 
 /// The store of the window in front, opening the first store's window again when none is open.
@@ -77,17 +88,43 @@ pub fn front_store(cx: &mut App) -> Option<Entity<Store>> {
     active_store(cx)
 }
 
-/// Opens a window: the first store's again when it has none, else one with a store of its own.
-pub fn open_new(cx: &mut App) {
-    let Some(primary) = primary(cx) else { return };
+/// Opens a window, the first store's again when it has none, else one with a store of its own,
+/// and gives its store.
+pub fn open_new(cx: &mut App) -> Option<Entity<Store>> {
+    let primary = primary(cx)?;
     let bounds = beside_active(cx);
     if !has_window(&primary, cx) {
-        return open(primary, bounds, cx);
+        open(primary.clone(), bounds, cx);
+        return Some(primary);
     }
-    let Some((bridge, events, prefs)) = primary.read(cx).open_port() else { return };
+    let (bridge, events, prefs) = primary.read(cx).open_port()?;
     let store = cx.new(|cx| Store::beside(bridge, events, prefs, cx));
     crate::app_menu::follow_store(&store, cx);
-    open(store, bounds, cx);
+    open(store.clone(), bounds, cx);
+    Some(store)
+}
+
+/// What a launch of the app was opened with: its `motile://` addresses, and whether each of its
+/// links opens in a window of its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Launch {
+    pub urls: Vec<String>,
+    pub new_window: bool,
+}
+
+/// Opens a launch's link in a new window, or else in the window in front. A link to a thread
+/// a window already has open brings that window forward instead.
+pub fn open_link(url: &str, new_window: bool, cx: &mut App) {
+    if new_window && let Some(window) = window_showing(url, cx) {
+        let _ = window.update(cx, |_, window, _| window.activate_window());
+        return;
+    }
+    let store = if new_window { open_new(cx) } else { front_store(cx) };
+    let Some(store) = store else { return };
+    store.update(cx, |store, cx| {
+        store.open_link_when_known(url, cx);
+        cx.notify();
+    });
 }
 
 /// Where a new window goes: a little below and to the right of the window in front.
