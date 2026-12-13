@@ -154,6 +154,10 @@ pub enum RowKind {
         avatar: MessageAvatar,
         #[serde(skip_serializing_if = "MessageSender::is_empty")]
         sender: MessageSender,
+        /// In a chat the reply under it starts with work, as an agent it started, which keeps no
+        /// room above it: the message keeps a speaker's gap under it instead.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        work_below: bool,
     },
     Prose {
         #[serde(flatten)]
@@ -2119,7 +2123,8 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
             let sender = MessageSender::of(by, item.seq == 0);
-            let kind = RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender };
+            let kind =
+                RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender, work_below: false };
             vec![row(0, kind)]
         }
         ItemKind::Assistant { text } => {
@@ -2543,6 +2548,9 @@ pub struct Bubble {
     /// Right under a line across the chat, whose own room stands in for the gap above a bubble.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub under_line: bool,
+    /// Right under work of its own turn, as an agent it started, it keeps a run's gap above it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub after_work: bool,
 }
 
 /// Makes the rows a chat's: its replies bubbles, in runs of the same speaker that another speaker's
@@ -2569,6 +2577,25 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             Some(*count)
         })
         .collect();
+    let turns = member_turns(items);
+    let turn_of = |row: &Row| turns.get(row.item.as_str()).copied();
+    // The work a reply starts with, or a bubble comes after, is the same speaker's.
+    let work: Vec<bool> = shown
+        .iter()
+        .zip(&speakers)
+        .map(|(row, speaker)| {
+            speaker.is_none() && (After::row(&row.kind).is_some() || matches!(row.kind, RowKind::Page { .. }))
+        })
+        .collect();
+    let after_work: Vec<bool> = (0..shown.len())
+        .map(|index| {
+            index > 0
+                && speakers[index].is_some()
+                && work[index - 1]
+                && messages_before[index - 1] == messages_before[index]
+                && turn_of(&shown[index - 1]) == turn_of(&shown[index])
+        })
+        .collect();
     for (at, &index) in bubbles.iter().enumerate() {
         let same =
             |other: usize| speakers[other] == speakers[index] && messages_before[other] == messages_before[index];
@@ -2584,10 +2611,16 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             color: member.color.to_string(),
         });
         if let RowKind::Prose { prose } = &mut shown[index].to_mut().kind {
-            prose.bubble = Some(Bubble { member, first, last, under_line: false });
+            prose.bubble = Some(Bubble { member, first, last, under_line: false, after_work: after_work[index] });
         }
     }
-    let turns = member_turns(items);
+    for index in 1..shown.len() {
+        if work[index]
+            && let RowKind::User { work_below, .. } = &mut shown[index - 1].to_mut().kind
+        {
+            *work_below = true;
+        }
+    }
     let answered: HashSet<&str> =
         bubbles.iter().filter_map(|&index| turns.get(shown[index].item.as_str()).copied()).collect();
     shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
@@ -4734,6 +4767,30 @@ mod tests {
         });
         assert_eq!(reply.as_deref(), Some("Over to you, \u{a0}ledger. @Scout stays code."), "the @ is the face's room");
         assert!(transcript.set_chat(Some(vec![member("s", "Scout"), member("l", "Ledger")])).is_none());
+    }
+
+    #[test]
+    fn a_chat_s_reply_that_starts_with_an_agent_keeps_the_speaker_s_gap_above_the_agent() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Ask another server to look over the deploys")),
+            agent_call("t", 1, "Check the deploys", None, ToolStatus::Succeeded),
+            assistant("a", 2, "It looked them over."),
+            item("u2", 3, said("Thanks")),
+            assistant("b", 4, "Any time."),
+        ]);
+        let gaps: Vec<(&str, bool)> = chat
+            .rows()
+            .iter()
+            .filter_map(|row| match &row.kind {
+                RowKind::User { work_below, .. } => Some(("user", *work_below)),
+                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| ("bubble", bubble.after_work)),
+                RowKind::Agent { .. } => Some(("agent", false)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(gaps, [("user", true), ("agent", false), ("bubble", true), ("user", false), ("bubble", false)]);
     }
 
     #[test]

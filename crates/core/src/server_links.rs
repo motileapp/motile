@@ -8,6 +8,8 @@ use motile_protocol::auth_api::ServerLink;
 use motile_protocol::wire::{Machine, Request, ServerInfo, ServerMap};
 use serde::Serialize;
 
+use crate::api::{AccessServer, ServerAccess};
+
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct LinksView {
     pub links: Vec<ServerLink>,
@@ -78,6 +80,41 @@ pub fn linked(links: &[ServerLink], from: &str, to: &str) -> bool {
     links.iter().any(|link| link.from == from && link.to == to)
 }
 
+/// What `server_id` controls among the `servers`, by key and name: it first, then those it links
+/// to by name, and the servers that link to it.
+pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &str) -> ServerAccess {
+    let server = |(id, name, icon): &(&str, &str, &str)| AccessServer {
+        id: id.to_string(),
+        name: name.to_string(),
+        icon: icon.to_string(),
+        own: *id == server_id,
+    };
+    let others = |linked: &dyn Fn(&str) -> bool| {
+        let mut others: Vec<AccessServer> =
+            servers.iter().filter(|(id, ..)| *id != server_id && linked(id)).map(server).collect();
+        others.sort_by(|a, b| a.name.cmp(&b.name));
+        others
+    };
+    let own = servers.iter().find(|(id, ..)| *id == server_id).map(server);
+    let controls: Vec<AccessServer> = own.into_iter().chain(others(&|id| linked(links, server_id, id))).collect();
+    let controlled_by = others(&|id| linked(links, id, server_id));
+    let names = |servers: &[AccessServer]| {
+        let named = servers.iter().map(|server| match server.own {
+            true => format!("{} (its server)", server.name),
+            false => server.name.clone(),
+        });
+        named.collect::<Vec<_>>().join(", ")
+    };
+    ServerAccess {
+        controls_title: "Servers It Controls".to_string(),
+        controls_text: names(&controls),
+        controlled_by_title: "Servers It's Controlled By".to_string(),
+        controlled_by_text: names(&controlled_by),
+        controls,
+        controlled_by,
+    }
+}
+
 /// The links with `from` linked to `to`, and back too when `both`.
 pub fn with_link(links: &[ServerLink], from: &str, to: &str, both: bool) -> Vec<ServerLink> {
     let mut links = links.to_vec();
@@ -97,6 +134,33 @@ pub fn with_link(links: &[ServerLink], from: &str, to: &str, both: bool) -> Vec<
 mod tests {
     use super::*;
     use motile_protocol::wire::LinkActivity;
+
+    #[test]
+    fn a_server_controls_itself_then_those_it_links_to_and_is_controlled_by_those_that_link_to_it() {
+        let servers = [
+            ("s", "studio", "mac-studio"),
+            ("w", "workshop", "server"),
+            ("l", "lab", "server"),
+            ("o", "office", "monitor"),
+            ("p", "laptop", "laptop"),
+        ];
+        let link = |from: &str, to: &str| ServerLink { from: from.into(), to: to.into() };
+        let links = [link("s", "w"), link("s", "l"), link("o", "s"), link("p", "s"), link("w", "l")];
+        let studio = access(&servers, &links, "s");
+        assert_eq!(studio.controls_text, "studio (its server), lab, workshop");
+        assert_eq!(studio.controlled_by_title, "Servers It's Controlled By");
+        assert_eq!(studio.controlled_by_text, "laptop, office");
+        assert_eq!(studio.controls.iter().map(|server| server.own).collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(
+            studio.controlled_by.iter().map(|server| server.icon.as_str()).collect::<Vec<_>>(),
+            ["laptop", "monitor"]
+        );
+        let lab = access(&servers, &links, "l");
+        assert_eq!(
+            (lab.controls_text.as_str(), lab.controlled_by_text.as_str()),
+            ("lab (its server)", "studio, workshop")
+        );
+    }
 
     fn info(protocol: u32, map: Option<ServerMap>, activity: Vec<LinkActivity>) -> ServerInfo {
         let mut info: ServerInfo = serde_json::from_value(serde_json::json!({

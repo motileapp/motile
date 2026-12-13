@@ -199,6 +199,9 @@ impl Hub {
     /// Whether the caller's agent may drive the thread: one it started, or another of your server's
     /// with no more access than it has.
     pub(super) async fn reach(&self, caller: &Caller, thread_id: &str) -> anyhow::Result<()> {
+        if self.in_routine(caller).await && !self.started_under(thread_id, caller) {
+            bail!("While a routine runs, you only drive the threads you started.");
+        }
         if self.descends_from_caller(thread_id, caller) {
             return Ok(());
         }
@@ -233,7 +236,7 @@ impl Hub {
     /// Whether the caller's agent started the thread, with start_agent or create_thread, or
     /// started one that did, at any depth. Where a thread sits (`parent`) doesn't say: the user's
     /// threads, subthreads or not, no agent started.
-    fn started_under(&self, thread_id: &str, caller: &Caller) -> bool {
+    pub(super) fn started_under(&self, thread_id: &str, caller: &Caller) -> bool {
         let threads = self.lock_threads();
         let starter = |id: &str| {
             let slot = threads.get(id)?;
@@ -391,9 +394,11 @@ impl Hub {
         if let Some(child) = started {
             return Ok(self.child_states(caller, &[child], wait).await?.remove(0));
         }
+        self.refuse_group_agents(caller)?;
         let agent = start.agent.as_deref().map(parse_agent).transpose()?;
         self.wait_for_start_call(caller, &text).await;
-        let named = start.project.as_deref().filter(|_| caller.remote.is_some());
+        let project = self.project_for(caller, start.project.clone());
+        let named = project.as_deref().filter(|_| caller.remote.is_some() || self.calls_from_chat(caller));
         let own = match named {
             Some(named) => {
                 let project = self.project_named(named).await?;
@@ -402,9 +407,7 @@ impl Hub {
             None => self.own_thread_in_project(caller).await?,
         };
         if own.project_id.is_empty() {
-            bail!(
-                "This server has no project with your repository. Name one with `project`: list_projects lists them."
-            );
+            bail!("{} Name one with `project`: list_projects lists them.", self.no_project(caller));
         }
         let account = self.pick_account(&own, start.account.as_deref(), agent)?;
         let (model, effort) = self.pick_model(&own, &account, start.model, start.effort)?;

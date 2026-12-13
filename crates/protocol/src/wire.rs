@@ -259,6 +259,9 @@ pub struct Bot {
     /// It holds the server's one screen for its computer use, which the other bots wait for.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub holds_screen: bool,
+    /// How many of the agents it started work now, on its server and on others.
+    #[serde(default)]
+    pub agents: u32,
 }
 
 impl Bot {
@@ -285,7 +288,7 @@ impl Bot {
             monitoring: false,
             needs_approval: self.needs_approval,
             asking: self.asking,
-            agents: 0,
+            agents: self.agents,
             turn_ended_at: self.turn_ended_at,
             pull_request: None,
             watching: false,

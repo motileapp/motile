@@ -49,6 +49,7 @@ import app.motile.core.createBot
 import app.motile.core.createRoutine
 import app.motile.core.loadBotFaces
 import app.motile.core.readBotFile
+import app.motile.core.SettingsSection
 import app.motile.core.updateBot
 import app.motile.core.writeBotFile
 import app.motile.platform.scaled
@@ -148,6 +149,7 @@ fun NewBotSheet() {
     val settings = remember(store) { NewBotModelSettings(store) }
     var pickingModel by remember { mutableStateOf(false) }
     var modelPage by remember { mutableStateOf<ModelPage?>(null) }
+    val access = store.newBotServer?.access
     BackHandler(enabled = pickingModel) { pickingModel = false }
     Column(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalEnabled provides !new.creating) {
@@ -166,7 +168,7 @@ fun NewBotSheet() {
                     group(header = "Name") {
                         row { SettingsField("Name", new.name, { store.newBot = store.newBot?.copy(name = it) }) }
                     }
-                    group(header = "Agent") {
+                    group(header = "Agent", footerContent = access?.let { { ServerAccessFooter(it) } }) {
                         if (servers.size > 1) {
                             row { SettingsPicker("Server", servers.map { it.name to it.id }, new.serverID ?: "") { store.setNewBotServer(it) } }
                         }
@@ -344,6 +346,7 @@ fun BotSettingsSheet(bot: BotInfo) {
     var edited by remember(bot.id) { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     var editingInstructions by remember(bot.id) { mutableStateOf(false) }
+    val access = store.server(bot.serverID)?.access
     LaunchedEffect(bot.id) {
         store.loadBotFaces()
         store.readBotFile(bot, "instructions") { result ->
@@ -369,6 +372,11 @@ fun BotSettingsSheet(bot: BotInfo) {
     }
     BackHandler(enabled = editingInstructions) { editingInstructions = false }
     BackHandler(enabled = pickingModel) { pickingModel = false }
+    // Edit Links leaves the settings, so it waits until nothing is left unsaved.
+    val editLinks = {
+        store.editingBotID = null
+        store.openSettings(SettingsSection.Servers)
+    }
     Column(Modifier.fillMaxSize()) {
         if (pickingModel) {
             CompositionLocalProvider(LocalEnabled provides !saving) {
@@ -406,6 +414,7 @@ fun BotSettingsSheet(bot: BotInfo) {
                             }) { ModelSummary(modelSettings) }
                         }
                     }
+                    access?.let { serverAccess(it, editLinks.takeIf { !changed }) }
                     group(footer = "No alerts or notifications from it. It still works and shows what it says.") {
                         row { SettingsToggle("Mute", draft.muted) { draft = draft.copy(muted = it) } }
                     }

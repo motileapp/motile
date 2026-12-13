@@ -182,6 +182,16 @@ impl Store {
         self.send(Command::PrefetchSkills { server_id, project_id });
     }
 
+    /// Where the composer's menu and chips come from, as its server, project and account: its
+    /// project, or the open bot's chat, which has none and offers what its server reaches.
+    fn composer_menu_place(&self, scope: &ComposerScope) -> Option<(String, String, String)> {
+        if let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) {
+            return Some((project.server_id, project.id, account.id));
+        }
+        let bot = self.selected_bot().filter(|_| *scope == ComposerScope::Main)?;
+        Some((bot.server_id.clone(), String::new(), String::new()))
+    }
+
     /// Asks the core which skills fit the word that ends `before_cursor`, the composer's text up
     /// to its cursor. Only the last answer counts. A composer that has nothing typed doesn't take
     /// the menu from another.
@@ -200,7 +210,7 @@ impl Store {
         if *scope == ComposerScope::Main && self.selected_group().is_some() {
             return self.show_mention_menu(before_cursor, cx);
         }
-        let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
+        let Some((server_id, project_id, account)) = self.composer_menu_place(scope) else {
             return self.close_skill_menu(cx);
         };
         self.skills.asked += 1;
@@ -209,9 +219,9 @@ impl Store {
         let asked = self.skills.asked;
         let start = before_cursor.char_indices().rev().nth(199).map_or(0, |(at, _)| at);
         let command = Command::SkillMenu {
-            server_id: project.server_id,
-            project_id: project.id,
-            account: account.id,
+            server_id,
+            project_id,
+            account,
             before_cursor: before_cursor[start..].to_string(),
             thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
         };
@@ -379,13 +389,13 @@ impl Store {
         if !may_have_chips(&text) {
             return then(self, Vec::new(), cx);
         }
-        let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) else {
+        let Some((server_id, project_id, account)) = self.composer_menu_place(scope) else {
             return then(self, Vec::new(), cx);
         };
         let command = Command::SkillChips {
-            server_id: project.server_id,
-            project_id: project.id,
-            account: account.id,
+            server_id,
+            project_id,
+            account,
             text: text.clone(),
             thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
         };

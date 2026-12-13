@@ -514,6 +514,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "fill your context" (a bot) | Answers with its context nearly full, which has the server save its memory and start a new session |
 | "… every morning at 9" (a bot) | Makes the routine "Check the deploys", daily at 9:00, with `create_routine` |
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
+| "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
 | "make a page", "make a diagram page", "make a heatmap page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "delete the page" (a bot) | Deletes the page changed longest ago with `delete_page` |

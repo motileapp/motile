@@ -167,7 +167,7 @@ class RowView: FlippedView {
             let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible, avatar: avatar)
             let textHeight = fit.hasText ? TextMeasure.height(of: text, width: fit.textWidth) : 0
             let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
-            return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false))
+            return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
         case .prose(let text, _, let bubble?):
             return ChatBubble.Fit(bubble, text: text, width: width) { TextMeasure.height(of: text, width: $0) }.height + row.above
         case .prose(let text, _, nil):
@@ -414,6 +414,7 @@ final class UserRowView: RowView {
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
+        below = row.below
         meta.show(Time.stamp(at))
         found.show(content, in: text)
         text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
@@ -431,6 +432,8 @@ final class UserRowView: RowView {
     }
 
     private static let margin: CGFloat = 14
+    /// The room it keeps under it in a chat, over a reply that starts with work.
+    private var below: CGFloat = 0
     /// The room under the bubble for when the message was sent and the button that copies it.
     static let footHeight = metaGap + MessageMeta.height + 25
     private static let metaGap: CGFloat = 4
@@ -504,7 +507,7 @@ final class UserRowView: RowView {
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
-        return Self.height(fit, shown: shown, chat: chat)
+        return Self.height(fit, shown: shown, chat: chat) + below
     }
 
     /// The button under a long message, and the fade over the end of its text while it is cut.

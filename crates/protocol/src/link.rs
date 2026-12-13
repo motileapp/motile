@@ -58,6 +58,9 @@ pub struct RemoteCaller {
     /// one is where its agents and threads work unless it names another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// It is a bot's routine, run while the user may be away: it only drives the threads it started.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub routine: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

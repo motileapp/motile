@@ -593,7 +593,7 @@ impl SettingsPage {
         }
         let mut groups = vec![group("servers", "Servers", None, false, parts, cx)];
         groups.extend(self.links.clone().map(|links| {
-            let caption = "Agents on connected servers can talk to each other.";
+            let caption = "A server's threads and bots work on the servers it controls too.";
             group("links", "Connect Servers", Some(caption), false, vec![links.into_any_element()], cx)
         }));
         groups.extend(self.backup(cx));

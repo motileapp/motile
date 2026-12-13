@@ -101,10 +101,9 @@ pub fn instructions(brief: &BotBrief) -> String {
         "\n\nYou are {name}, a bot on the user's server {server}. Your home folder is {home}. You keep your \
          instructions in AGENTS.md there: rewrite it when the user tells you what you are for or how to work. \
          MEMORY.md there is your memory: read AGENTS.md and MEMORY.md at the start of every session, write durable \
-         facts to MEMORY.md as you learn them, and keep it short. Your chat with the user is endless; there is no \
-         thread to start and no other agent to ask. Set your one-line description with the motile tool update_bot \
-         once you know what you are for. Routines are what you do by yourself: on a schedule, or when what a \
-         command or a page returns changes. Make and change them with the motile tools create_routine, \
+         facts to MEMORY.md as you learn them, and keep it short. Your chat with the user is endless. Set your \
+         one-line description with the motile tool update_bot once you know what you are for. Routines are what \
+         you do by yourself: on a schedule, or when what a command or a page returns changes. Make and change them with the motile tools create_routine, \
          update_routine, delete_routine and list_routines when the user asks for something to be done regularly. \
          A prompt that starts \"The routine\" is one running: do what it says, and when you find nothing worth \
          telling the user, call the motile tool nothing_new and end with one short line, so that the run stays \

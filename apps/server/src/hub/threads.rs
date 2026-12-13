@@ -63,16 +63,15 @@ impl Hub {
         if let Some(created) = request.as_ref().and_then(|request| self.lock_started().get(request).cloned()) {
             return self.thread_json_of(&created).await;
         }
-        let own = match create.project {
+        let named = self.project_for(caller, create.project.clone());
+        let own = match named {
             Some(_) => self.own_thread(caller).await?,
             None => self.own_thread_in_project(caller).await?,
         };
-        let project = match create.project.as_deref() {
+        let project = match named.as_deref() {
             Some(named) => self.project_named(named).await?,
             None if own.project_id.is_empty() => {
-                bail!(
-                    "This server has no project with your repository. Name one with `project`: list_projects lists them."
-                )
+                bail!("{} Name one with `project`: list_projects lists them.", self.no_project(caller))
             }
             None => self.project_named(&own.project_id).await?,
         };
@@ -244,7 +243,7 @@ impl Hub {
 
     /// What GitHub says of a thread's pull request, or of another of its repository's.
     pub async fn pull_request_for(&self, caller: &Caller, read: ReadPullRequest) -> anyhow::Result<Value> {
-        let thread_id = own_or_named(caller, read.thread_id)?;
+        let thread_id = self.own_or_named(caller, read.thread_id)?;
         let thread = self.thread(&thread_id).await.context("Your server has no thread with that id.")?;
         let linked = thread.pull_request.as_ref().map(|pull_request| pull_request.number);
         let number = read.number.or(linked).context("That thread has no pull request. Give its number.")?;
@@ -290,7 +289,7 @@ impl Hub {
         thread_id: Option<String>,
         fetch: bool,
     ) -> anyhow::Result<Value> {
-        let thread_id = own_or_named(caller, thread_id)?;
+        let thread_id = self.own_or_named(caller, thread_id)?;
         let thread = self.thread(&thread_id).await.context("Your server has no thread with that id.")?;
         let Message::GitStatus { status, mut files, problem } =
             self.git_status(&thread.project_id, Some(&thread_id), fetch).await?
@@ -313,12 +312,23 @@ impl Hub {
     /// The thread to change: the caller's own when none is named, or another it may drive.
     async fn own_or_reached(&self, caller: &Caller, thread_id: Option<String>) -> anyhow::Result<String> {
         let thread_id = thread_id.filter(|id| !id.is_empty());
-        if caller.remote.is_none() && thread_id.as_ref().is_none_or(|id| *id == caller.thread_id) {
+        let own = caller.remote.is_none() && thread_id.as_ref().is_none_or(|id| *id == caller.thread_id);
+        if own && !self.calls_from_chat(caller) {
             return Ok(caller.thread_id.clone());
         }
-        let thread_id = own_or_named(caller, thread_id)?;
+        let thread_id = self.own_or_named(caller, thread_id)?;
         self.reach(caller, &thread_id).await?;
         Ok(thread_id)
+    }
+
+    /// The thread named, or the caller's own when none is.
+    fn own_or_named(&self, caller: &Caller, thread_id: Option<String>) -> anyhow::Result<String> {
+        match thread_id.filter(|id| !id.is_empty()) {
+            Some(thread_id) => Ok(thread_id),
+            None if caller.remote.is_some() => bail!("Name the thread with thread_id: yours is on another server."),
+            None if self.calls_from_chat(caller) => bail!("Name the thread with thread_id: your chat isn't a thread."),
+            None => Ok(caller.thread_id.clone()),
+        }
     }
 
     /// A project by its id, its name or its folder.
@@ -375,15 +385,6 @@ impl Hub {
             read["moved_from"] = json!(at);
         }
         read
-    }
-}
-
-/// The thread named, or the caller's own when none is and it is on this server.
-fn own_or_named(caller: &Caller, thread_id: Option<String>) -> anyhow::Result<String> {
-    match thread_id.filter(|id| !id.is_empty()) {
-        Some(thread_id) => Ok(thread_id),
-        None if caller.remote.is_some() => bail!("Name the thread with thread_id: yours is on another server."),
-        None => Ok(caller.thread_id.clone()),
     }
 }
 

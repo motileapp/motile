@@ -4852,7 +4852,7 @@ impl Hub {
             id: stored.id.clone(),
             path: stored.path.clone(),
             name: match self.is_no_project(stored) {
-                true => "No project".to_string(),
+                true => NO_PROJECT.to_string(),
                 false => file_name(&stored.path).to_string(),
             },
             branch: git::current_branch(&stored.path),
@@ -7206,6 +7206,9 @@ fn checked(what: &str, value: Option<String>) -> anyhow::Result<Option<String>> 
     }
     Ok(Some(value))
 }
+
+/// The name of the server's "No project", whose threads each work in a folder of their own.
+pub(super) const NO_PROJECT: &str = "No project";
 
 /// Adds the "No project" project when the server doesn't have it yet, and makes its folder.
 fn ensure_no_project(store: &Store, projects: &mut Vec<StoredProject>, folder: &Path) -> anyhow::Result<()> {

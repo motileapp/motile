@@ -141,6 +141,7 @@ mod tests {
             pages: Vec::new(),
             own_screen: false,
             holds_screen: false,
+            agents: 0,
         }
     }
 

@@ -19,7 +19,6 @@ use crate::agents::environment::Environment;
 use crate::bots::{self, BotBrief, BotRecord};
 use crate::computer_use::DriverAccess;
 use crate::computer_use::bots::{BotScreens, Refused};
-use crate::mcp::ReadThread;
 use crate::routines::{self as routine, RoutineRecord};
 use crate::store::{Store, StoredThread, TitleSource};
 
@@ -285,6 +284,9 @@ impl Hub {
     pub async fn delete_bot(&self, bot_id: &str) -> anyhow::Result<()> {
         let chat_id = self.lock_bots().get(bot_id).map(|state| state.record.chat_id.clone());
         let Some(chat_id) = chat_id else { return Ok(()) };
+        for agent in self.descendants(&chat_id) {
+            self.delete_one(&agent).await?;
+        }
         self.delete_one(&chat_id).await?;
         self.store.delete_bot(bot_id)?;
         self.store.delete_routines_of(bot_id)?;
@@ -459,14 +461,6 @@ impl Hub {
         &self.bot_screens
     }
 
-    /// Reads the bot's own chat for its agent.
-    pub async fn read_own_chat(&self, chat_id: String, mut request: ReadThread) -> anyhow::Result<serde_json::Value> {
-        request.thread_id = chat_id;
-        let _turn = self.thread_reads.acquire().await?;
-        let store = self.store.clone();
-        tokio::task::spawn_blocking(move || crate::mcp::read_thread(&store, &request)).await?
-    }
-
     /// Once a turn of a bot's chat leaves its context nearly full, has the bot save what matters to
     /// its memory in a hidden turn, after which it goes on in a new session.
     pub(super) fn save_memory_if_full(self: &Arc<Self>, live: &mut Live) {
@@ -562,6 +556,7 @@ fn bot_of(
         pages: Vec::new(),
         own_screen: false,
         holds_screen: false,
+        agents: chat.agents,
     }
 }
 

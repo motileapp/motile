@@ -1654,6 +1654,34 @@ pub struct ServerView {
     pub screen_setup: Option<crate::computer_use::ScreenSetupView>,
     /// What a Mac server says while its program lacks Full Disk Access.
     pub full_disk_access: Option<crate::computer_use::FullDiskAccessView>,
+    /// The servers it controls over its links, and those that control it.
+    pub access: ServerAccess,
+}
+
+/// The servers a server's threads and bots work on, it first then those it links to, and the
+/// servers that link to it, whose threads and bots work on it.
+#[derive(Serialize, Clone, Debug, PartialEq, Default)]
+pub struct ServerAccess {
+    pub controls: Vec<AccessServer>,
+    /// "Servers It Controls", over `controls_text`.
+    pub controls_title: String,
+    /// Their names on a line: "studio (its server), lab, workshop".
+    pub controls_text: String,
+    pub controlled_by: Vec<AccessServer>,
+    /// "Servers It's Controlled By", over `controlled_by_text`.
+    pub controlled_by_title: String,
+    /// "laptop, office", or empty when none does.
+    pub controlled_by_text: String,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct AccessServer {
+    pub id: String,
+    pub name: String,
+    /// Its icon, one of `SERVER_ICONS`, as it is shown everywhere else.
+    pub icon: String,
+    /// The server itself, first among those it controls.
+    pub own: bool,
 }
 
 /// The account's S3 bucket, which every server backs up to and syncs through.

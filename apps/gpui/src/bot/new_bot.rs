@@ -223,6 +223,7 @@ impl NewBotRoute {
             },
             cx,
         );
+        let access = store.new_bot_server(form).map(|server| super::server_access::fields(&server.access, cx));
         let create = cx.entity().downgrade();
         Some(
             div()
@@ -241,7 +242,8 @@ impl NewBotRoute {
                         .gap(px(12.))
                         .child(InputField::new(&self.name).size(ControlSize::Large))
                         .children(server)
-                        .child(model),
+                        .child(model)
+                        .children(access),
                 )
                 .child(
                     div().w_full().child(

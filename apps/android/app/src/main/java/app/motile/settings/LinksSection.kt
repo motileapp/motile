@@ -133,7 +133,7 @@ private fun LinksHeader() {
     val muted = LocalPalette.current.mutedForeground
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text("Connect Servers", size = NOTE_TEXT, weight = FontWeight.Medium, color = muted, maxLines = 1)
-        Text("Agents on connected servers can talk to each other.", size = NOTE_TEXT, color = muted)
+        Text("A server's threads and bots work on the servers it controls too.", size = NOTE_TEXT, color = muted)
     }
 }
 

@@ -59,6 +59,9 @@ pub struct BotView {
     /// Omitted while none does, and where each bot has a screen of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub screen_text: Option<String>,
+    /// How the agents it started are doing, theirs too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<crate::api::Children>,
 }
 
 /// A shape the New Bot page offers, with how it is drawn.
@@ -84,6 +87,16 @@ pub fn view(
     let (now, hour12) = (motile_protocol::now(), crate::render::clock::hour12());
     let view = view_at(server_id, bot, seen_at, out_of_reach, now, &chrono::Local, hour12);
     BotView { screen_text: screen_text(bot, screen_holder), ..view }
+}
+
+/// `view` with the agents its chat started: working ones keep an idle bot among the working.
+pub fn with_children(view: BotView, children: Option<crate::api::Children>) -> BotView {
+    let agents_work = children.as_ref().is_some_and(|children| children.running > 0);
+    let section = match view.section {
+        BotSection::Active if agents_work && !view.needs_you && !view.out_of_reach => BotSection::Working,
+        section => section,
+    };
+    BotView { section, children, ..view }
 }
 
 /// The views that differ from how the client last showed each bot, noted in `shown` as shown now.
@@ -141,6 +154,7 @@ fn view_at<Tz: chrono::TimeZone>(
         working,
         pages: bot.pages.iter().map(|page| pages::view(page, now, zone, hour12)).collect(),
         screen_text: None,
+        children: None,
         bot: Bot { routines: Vec::new(), pages: Vec::new(), ..bot.clone() },
     }
 }
@@ -187,6 +201,7 @@ mod tests {
             pages: Vec::new(),
             own_screen: false,
             holds_screen: false,
+            agents: 0,
         }
     }
 
@@ -199,6 +214,14 @@ mod tests {
         assert_eq!(section(&Bot { running: true, ..bot() }, true), BotSection::Active);
         assert_eq!(section(&Bot { running: true, asleep_at: Some(2.0), ..bot() }, false), BotSection::Asleep);
         assert!(view("s", &Bot { needs_approval: true, ..bot() }, None, false, None).needs_you);
+
+        let agents = || Some(crate::api::Children { running: 1, ..Default::default() });
+        let with_agents = |bot: &Bot| with_children(view("s", bot, None, false, None), agents()).section;
+        assert_eq!(with_agents(&bot()), BotSection::Working);
+        assert_eq!(with_agents(&Bot { needs_approval: true, ..bot() }), BotSection::Active);
+        assert_eq!(with_agents(&Bot { asleep_at: Some(2.0), ..bot() }), BotSection::Asleep);
+        assert_eq!(with_children(view("s", &bot(), None, true, None), agents()).section, BotSection::Active);
+        assert_eq!(with_children(view("s", &bot(), None, false, None), None).section, BotSection::Active);
     }
 
     #[test]

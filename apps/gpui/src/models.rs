@@ -4,7 +4,9 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use motile_core::api::{Children, Moved, ProjectView, Section, ServerView, SyncState, SyncView, ThreadView};
+use motile_core::api::{
+    Children, Moved, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView, ThreadView,
+};
 use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
 use motile_core::git::Control;
@@ -128,6 +130,8 @@ pub struct Server {
     pub full_disk_access: Option<FullDiskAccessView>,
     /// It keeps terminals for its threads.
     pub terminals: bool,
+    /// The servers it controls, itself first, and those that control it.
+    pub access: ServerAccess,
 }
 
 impl From<ServerView> for Server {
@@ -174,6 +178,7 @@ impl From<ServerView> for Server {
             computer_use: view.computer_use,
             screen_setup: view.screen_setup,
             full_disk_access: view.full_disk_access,
+            access: view.access,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             terminals: info.as_ref().is_some_and(|info| info.terminals),
             picks_writers: info.as_ref().is_some_and(|info| info.writers.is_some()),
@@ -1842,6 +1847,7 @@ mod tests {
             computer_use: None,
             screen_setup: None,
             full_disk_access: None,
+            access: Default::default(),
         })
     }
 

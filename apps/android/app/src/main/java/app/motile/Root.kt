@@ -297,7 +297,7 @@ fun Root(store: AppStore) {
         }
         Asking(store.deletingBot, onDismiss = { store.deletingBot = null }) { bot ->
             Confirmation(
-                "Delete ${bot.name}?", "Its chat, its memory and its home folder are deleted. This can’t be undone.",
+                "Delete ${bot.name}?", "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.",
                 listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteBot(bot) }),
                 typed = "I want to delete ${bot.name}",
             )

@@ -117,6 +117,18 @@ fun AppStore.prefetchSkills(scope: ComposerScope) {
     core.send("prefetch_skills", mapOf("server_id" to project.serverID, "project_id" to project.id))
 }
 
+/** Where the composer's menu and chips come from. */
+private class MenuPlace(val server: String, val project: String, val account: String)
+
+/** The composer's project, or the open bot's chat, which has none and offers what its server reaches. */
+private fun AppStore.composerMenuPlace(scope: ComposerScope): MenuPlace? {
+    val project = composerProject(scope)
+    val account = composerAccount(scope)
+    if (project != null && account != null) return MenuPlace(project.serverID, project.id, account.id)
+    val bot = selectedBot?.takeIf { scope == ComposerScope.Main } ?: return null
+    return MenuPlace(bot.serverID, "", "")
+}
+
 /** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts, for the composer last typed in. */
 fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = ComposerScope.Main) {
     if (skillMenuScope != scope && beforeCursor.isEmpty()) return
@@ -128,14 +140,13 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     }
     val group = selectedGroup?.takeIf { scope == ComposerScope.Main }
     if (group != null) return showMentionMenu(beforeCursor, group)
-    val project = composerProject(scope) ?: return closeSkillMenu()
-    val account = composerAccount(scope) ?: return closeSkillMenu()
+    val place = composerMenuPlace(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
     skillMenuTyped = beforeCursor
     val asked = skillMenusAsked
     val fields = mapOf(
-        "server_id" to project.serverID, "project_id" to project.id, "account" to account.id,
+        "server_id" to place.server, "project_id" to place.project, "account" to place.account,
         "before_cursor" to beforeCursor.takeLast(200), "thread_id" to thread?.id,
     )
     core.send("skill_menu", fields) { result ->
@@ -240,11 +251,10 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
  */
 fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
     if (!SkillSpan.mayBeIn(text)) return then(emptyList())
-    val project = composerProject(scope) ?: return then(emptyList())
-    val account = composerAccount(scope) ?: return then(emptyList())
+    val place = composerMenuPlace(scope) ?: return then(emptyList())
     val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
     val fields = mapOf(
-        "server_id" to project.serverID, "project_id" to project.id, "account" to account.id, "text" to text, "thread_id" to thread?.id,
+        "server_id" to place.server, "project_id" to place.project, "account" to place.account, "text" to text, "thread_id" to thread?.id,
     )
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send then(emptyList())

@@ -67,9 +67,27 @@ pub const TOOLS: [&str; 23] = [
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
 ];
-/// The tools a bot's agent has, as it names them.
-pub const BOT_TOOLS: [&str; 14] = [
+/// The tools a bot's agent has, as it names them: the threads' but `move_thread`, and its own.
+pub const BOT_TOOLS: [&str; 32] = [
     "mcp__motile__read_thread",
+    "mcp__motile__list_accounts",
+    "mcp__motile__start_agent",
+    "mcp__motile__agent_status",
+    "mcp__motile__message_agent",
+    "mcp__motile__answer_agent",
+    "mcp__motile__approve_agent",
+    "mcp__motile__stop_agent",
+    "mcp__motile__compact_agent",
+    "mcp__motile__create_thread",
+    "mcp__motile__list_threads",
+    "mcp__motile__update_thread",
+    "mcp__motile__thread_queue",
+    "mcp__motile__list_projects",
+    "mcp__motile__add_project",
+    "mcp__motile__read_pull_request",
+    "mcp__motile__link_pull_request",
+    "mcp__motile__git_status",
+    "mcp__motile__list_servers",
     "mcp__motile__openui_guide",
     "mcp__motile__check_ui",
     "mcp__motile__send_to_user",
@@ -108,7 +126,7 @@ pub struct McpAccess {
     pub mcp_servers: Vec<(String, String)>,
     /// The computer use driver, while it runs.
     pub computer_use: Option<crate::computer_use::DriverAccess>,
-    /// The bot whose chat the agent works in, which has the bots' tools in place of the threads'.
+    /// The bot whose chat the agent works in, which has the bots' tools as well as the threads'.
     pub bot: Option<crate::bots::BotBrief>,
 }
 
@@ -126,7 +144,7 @@ impl McpAccess {
 #[derive(Default)]
 pub struct Tokens(std::sync::Mutex<HashMap<[u8; 32], Holder>>);
 
-/// The thread a token is for, and whether that is a bot's chat, whose agent has the bot's tools only.
+/// The thread a token is for, and whether that is a bot's chat, whose agent reaches the bots' tools.
 #[derive(Clone)]
 struct Holder {
     thread_id: String,
@@ -184,7 +202,7 @@ pub async fn serve(hub: Weak<Hub>, tokens: Arc<Tokens>) -> anyhow::Result<u16> {
     let tools = move || Ok(Tools { hub: threads.clone(), tool_router: Tools::tool_router() });
     let service = StreamableHttpService::new(tools, Arc::new(LocalSessionManager::default()), config.clone());
     let bots = hub.clone();
-    let bot_tools = move || Ok(BotTools { hub: bots.clone(), tool_router: BotTools::tool_router() });
+    let bot_tools = move || Ok(Tools { hub: bots.clone(), tool_router: Tools::bot_tools() });
     let bot_service = StreamableHttpService::new(bot_tools, Arc::new(LocalSessionManager::default()), config.clone());
     let bot_driver = move || Ok(BotDriver { hub: hub.clone() });
     let driver_service = StreamableHttpService::new(bot_driver, Arc::new(LocalSessionManager::default()), config);
@@ -243,6 +261,15 @@ impl Tools {
             Some(server) => hub.forward_tool(&caller, &server, tool, arguments).await,
             None => hub.run_tool(&crate::hub::Caller::local(caller), tool, arguments).await,
         }
+    }
+}
+
+impl Tools {
+    /// A bot's: the threads' tools but `move_thread`, since a bot stays on its server, and its own.
+    fn bot_tools() -> ToolRouter<Self> {
+        let mut router = Self::tool_router() + Self::bot_router();
+        router.remove_route("move_thread");
+        router
     }
 }
 
@@ -584,70 +611,10 @@ fn checked(hub: anyhow::Result<Arc<Hub>>, parts: &Parts, request: &CheckUi) -> a
     Ok(serde_json::to_value(ui::check(&request.program, ui::latest(&items).as_deref()))?)
 }
 
-/// The tools of a bot's agent, on `BOTS_PATH`: no thread, project or agent tools.
-#[derive(Clone)]
-struct BotTools {
-    hub: Weak<Hub>,
-    tool_router: ToolRouter<Self>,
-}
-
-impl BotTools {
-    fn hub(&self) -> anyhow::Result<Arc<Hub>> {
-        self.hub.upgrade().context("Your server is stopping.")
-    }
-}
-
-#[tool_router]
-impl BotTools {
-    /// Shows the user a Markdown message in your chat, exactly as written, before your turn ends.
-    /// Use it for what the user must see in full mid-turn, such as a screenshot, a draft, or what a
-    /// question you are about to ask refers to. Images, videos, files and programs in it show as in a
-    /// reply. Don't repeat it in your reply.
-    #[tool(
-        name = "send_to_user",
-        annotations(title = "Send a message to the user", read_only_hint = true),
-        meta = always_loaded()
-    )]
-    async fn send_to_user(&self, Parameters(request): Parameters<SendToUser>) -> CallToolResult {
-        sent_to_user(&request)
-    }
-
-    /// Reads your chat with the user: its messages, or everything that happened in it, a page at a
-    /// time. `thread_id` is ignored: it is always your own chat.
-    #[tool(name = "read_thread", annotations(title = "Read your chat", read_only_hint = true))]
-    async fn read_thread(
-        &self,
-        Extension(parts): Extension<Parts>,
-        Parameters(request): Parameters<ReadThread>,
-    ) -> CallToolResult {
-        let read = async {
-            let (hub, chat_id) = (self.hub()?, caller(&parts)?);
-            hub.read_own_chat(chat_id, request).await
-        };
-        answered(read.await)
-    }
-
-    /// How to write an openui-lang program: the language, Motile's components and functions, the
-    /// tools a program calls and examples, in pages. Read every page before you write a program,
-    /// once in a session.
-    #[tool(name = "openui_guide", annotations(title = "Read the OpenUI guide", read_only_hint = true))]
-    async fn openui_guide(&self, Parameters(request): Parameters<OpenuiGuide>) -> CallToolResult {
-        guide_page(&request)
-    }
-
-    /// Checks an openui-lang program, with or without its fence, as Motile's clients will read it:
-    /// whether it is valid, its errors with hints, the names it references and never defines
-    /// (`unresolved`) and the statements root can't reach (`orphans`). One with no root statement
-    /// is a patch, checked merged over your chat's latest program.
-    #[tool(name = "check_ui", annotations(title = "Check a program", read_only_hint = true))]
-    async fn check_ui(
-        &self,
-        Extension(parts): Extension<Parts>,
-        Parameters(request): Parameters<CheckUi>,
-    ) -> CallToolResult {
-        answered(checked(self.hub(), &parts, &request))
-    }
-
+/// The tools only a bot's agent has, beside the threads' (`move_thread` aside): its description,
+/// routines and pages.
+#[tool_router(router = bot_router)]
+impl Tools {
     /// Sets your one-line description, which the user sees under your name: what you are for.
     #[tool(name = "update_bot", annotations(title = "Update your description"))]
     async fn update_bot(
@@ -810,13 +777,6 @@ impl BotTools {
             Ok(json!({"deleted": request.slug}))
         };
         answered(deleted.await)
-    }
-}
-
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for BotTools {
-    fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
     }
 }
 
@@ -1033,8 +993,9 @@ pub struct StartAgent {
     pub timeout_seconds: Option<u64>,
     /// The same id for each retry of one request, so that a retry doesn't start a second agent.
     pub request_id: Option<String>,
-    /// With `server`, the project there it works in, by its id, name or folder from list_projects.
-    /// The one with your repository when not given.
+    /// With `server`, or when you are a bot, the project it works in, by its id, name or folder from
+    /// list_projects. Not given, the one with your repository, or for a bot a fresh empty folder in
+    /// "No project": a bot names one only for work in its repository.
     pub project: Option<String>,
 }
 
@@ -1142,7 +1103,8 @@ pub struct CreateThread {
     pub prompt: String,
     /// A few words the thread is called by. Its first message names it when this isn't given.
     pub title: Option<String>,
-    /// The project it works in, by its id, name or folder from list_projects. Yours when not given.
+    /// The project it works in, by its id, name or folder from list_projects. Not given, yours, or
+    /// for a bot a fresh empty folder in "No project": a bot names one only for work in its repository.
     pub project: Option<String>,
     /// The account it runs on, by its name or id from list_accounts. Yours when neither this nor
     /// `agent` is given.
@@ -1294,7 +1256,8 @@ pub struct ReadThread {
     /// Another server of your account, by its name or key from list_servers, to do this there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
-    /// The thread's id, or its first 8 characters or more.
+    /// The thread's id, or its first 8 characters or more. A bot leaves it empty for its own chat.
+    #[serde(default)]
     pub thread_id: String,
     /// `messages` for what the user and the agents said and the plans they made, `activity` for
     /// everything, the agents' tool calls and the agents they started included.
@@ -1447,6 +1410,22 @@ mod tests {
 
     use super::*;
     use crate::store::{StoredThread, TitleSource};
+
+    /// A bot's agent is served every tool a thread's is but move_thread, and is told it has them.
+    #[test]
+    fn a_bot_is_served_the_threads_tools_but_move_thread_and_its_own() {
+        let served = |router: ToolRouter<Tools>| -> Vec<String> {
+            router.list_all().into_iter().map(|tool| format!("mcp__{SERVER_NAME}__{}", tool.name)).collect()
+        };
+        let (threads, bots) = (served(Tools::tool_router()), served(Tools::bot_tools()));
+        assert!(TOOLS.iter().all(|tool| threads.iter().any(|served| served == tool)), "{threads:?}");
+        assert!(BOT_TOOLS.iter().all(|tool| bots.iter().any(|served| served == tool)), "{bots:?}");
+        let moving = "mcp__motile__move_thread";
+        assert!(threads.iter().filter(|tool| *tool != moving).all(|tool| bots.contains(tool)), "{bots:?}");
+        assert!(!bots.iter().any(|tool| tool == moving) && !BOT_TOOLS.contains(&moving));
+        let told: Vec<&str> = TOOLS.into_iter().filter(|tool| *tool != moving).collect();
+        assert!(told.iter().all(|tool| BOT_TOOLS.contains(tool)), "a bot is told it has the threads' tools");
+    }
 
     fn store_with_thread() -> (tempfile::TempDir, Store) {
         let folder = tempfile::tempdir().unwrap();

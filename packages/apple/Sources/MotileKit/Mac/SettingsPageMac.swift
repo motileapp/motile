@@ -266,7 +266,7 @@ struct SettingsPage: View {
     /// The room a server's row has above and below beyond a settings row's own.
     private static let serverRowPadding: CGFloat = 2
 
-    static let linksCaption = "Agents on connected servers can talk to each other."
+    static let linksCaption = "A server's threads and bots work on the servers it controls too."
 
     private var serverRows: some View {
         VStack(spacing: 0) {
@@ -915,10 +915,12 @@ struct SettingsGroup<Content: View>: View {
     private let carded: Bool
     /// The settings' search finds a row of it, not the group: that row's title lights, not the group's.
     private let item: Bool
+    /// What stands at the end of its title, as a button that goes where its rows are changed.
+    private let accessory: AnyView?
     private let content: Content
 
     init(
-        _ id: String, _ title: String, caption: String? = nil, carded: Bool = true, item: Bool = false,
+        _ id: String, _ title: String, caption: String? = nil, carded: Bool = true, item: Bool = false, accessory: AnyView? = nil,
         @ViewBuilder content: () -> Content
     ) {
         self.id = id
@@ -926,12 +928,19 @@ struct SettingsGroup<Content: View>: View {
         self.caption = caption
         self.carded = carded
         self.item = item
+        self.accessory = accessory
         self.content = content()
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsGroupTitle.gap) {
-            SettingsGroupTitle(title, caption: caption)
+            HStack(alignment: .bottom, spacing: 12) {
+                SettingsGroupTitle(title, caption: caption)
+                if let accessory {
+                    Spacer(minLength: 0)
+                    accessory
+                }
+            }
             if carded {
                 VStack(spacing: 0) {
                     content

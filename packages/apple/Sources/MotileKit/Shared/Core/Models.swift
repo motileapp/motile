@@ -376,6 +376,43 @@ struct ServerSync: Equatable {
     }
 }
 
+/// The servers a server's threads and bots work on, it first then those it links to, and those
+/// that link to it.
+struct ServerAccess: Equatable {
+    struct Linked: Equatable, Identifiable {
+        let id: String
+        let name: String
+        let icon: ServerIcon
+        /// The server itself, first among those it controls.
+        let own: Bool
+    }
+
+    let controls: [Linked]
+    /// "Servers It Controls".
+    let controlsTitle: String
+    /// "studio (its server), lab, workshop".
+    let controlsText: String
+    let controlledBy: [Linked]
+    /// "Servers It's Controlled By".
+    let controlledByTitle: String
+    /// "laptop, office", or empty when none does.
+    let controlledByText: String
+
+    init(json: JSON) {
+        let linked = { (key: String) in
+            json.objects(key).map {
+                Linked(id: $0.string("id"), name: $0.string("name"), icon: ServerIcon(name: $0.string("icon")), own: $0.bool("own"))
+            }
+        }
+        controls = linked("controls")
+        controlsTitle = json.string("controls_title")
+        controlsText = json.string("controls_text")
+        controlledBy = linked("controlled_by")
+        controlledByTitle = json.string("controlled_by_title")
+        controlledByText = json.string("controlled_by_text")
+    }
+}
+
 struct Server: Equatable, Identifiable {
     /// What a server's machine has, a fact each.
     struct Machine: Equatable {
@@ -489,6 +526,8 @@ struct Server: Equatable, Identifiable {
     let terminals: Bool
     /// Since when the client has lost its connection to it, in seconds since 1970.
     let offlineSince: Double?
+    /// The servers it controls, itself first, and those that control it.
+    let access: ServerAccess
 
     init(json: JSON) {
         id = json.string("id")
@@ -516,6 +555,7 @@ struct Server: Equatable, Identifiable {
         screenSetup = json.object("screen_setup").map(ScreenSetup.init(json:))
         fullDiskAccess = json.object("full_disk_access").flatMap(FullDiskAccessNotice.init(json:))
         offlineSince = json.optionalDouble("offline_since")
+        access = ServerAccess(json: json.object("access") ?? [:])
         let info = json.object("info")
         known = info != nil
         home = info?.string("home") ?? ""

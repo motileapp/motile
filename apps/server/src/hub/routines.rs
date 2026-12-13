@@ -49,6 +49,13 @@ pub(super) struct RoutineTurn {
     outcome: Option<RunOutcome>,
 }
 
+impl RoutineTurn {
+    /// It runs still: the routine's run hasn't ended.
+    pub(super) fn runs(&self) -> bool {
+        self.outcome.is_none()
+    }
+}
+
 impl Hub {
     pub fn clock(&self) -> &routines::Clock {
         &self.clock

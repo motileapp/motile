@@ -191,7 +191,7 @@ struct ThreadScreen: View {
         } label: {
             Image(.panelRight, size: .lg)
         }
-        .accessibilityLabel(store.selectedGroup != nil ? "Members and media" : store.selectedBot == nil ? "Files and changes" : "Pages, routines and memory")
+        .accessibilityLabel(store.selectedGroup != nil ? "Members and media" : store.selectedBot == nil ? "Files and changes" : "Bot panel")
     }
 
     /// The colour of the first thread, other than the open one, that waits for the user or has a

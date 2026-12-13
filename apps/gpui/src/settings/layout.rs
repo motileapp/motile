@@ -140,8 +140,23 @@ pub fn group(
     cx: &App,
 ) -> AnyElement {
     let id = id.into();
-    let light = Lit::of(&id, cx);
-    lit_group(id, title, caption, carded, rows, light, cx)
+    let heading = lit_title(title, caption, Lit::of(&id, cx), cx);
+    framed_group(id, heading, carded, rows, cx)
+}
+
+/// A carded group with something at the trailing edge of its title, as a button that acts on all of it.
+pub fn accessory_group(
+    id: impl Into<String>,
+    title: impl Into<SharedString>,
+    caption: Option<&str>,
+    accessory: AnyElement,
+    rows: Vec<AnyElement>,
+    cx: &App,
+) -> AnyElement {
+    let id = id.into();
+    let title = lit_title(title, caption, Lit::of(&id, cx), cx).flex_1().min_w_0();
+    let heading = div().flex().items_end().gap(px(ROW_GAP)).child(title).child(accessory);
+    framed_group(id, heading, true, rows, cx)
 }
 
 /// A group a search finds by one of its rows, whose `found_label` lights in place of the group's title.
@@ -153,18 +168,10 @@ pub fn item_group(
     rows: Vec<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    lit_group(id.into(), title, caption, carded, rows, None, cx)
+    framed_group(id.into(), lit_title(title, caption, None, cx), carded, rows, cx)
 }
 
-fn lit_group(
-    id: String,
-    title: impl Into<SharedString>,
-    caption: Option<&str>,
-    carded: bool,
-    rows: Vec<AnyElement>,
-    light: Option<SettingsLight>,
-    cx: &App,
-) -> AnyElement {
+fn framed_group(id: String, heading: Div, carded: bool, rows: Vec<AnyElement>, cx: &App) -> AnyElement {
     let rows = if carded {
         card_default(div().flex().flex_col(), cx).children(rows)
     } else {
@@ -176,7 +183,7 @@ fn lit_group(
         .flex_col()
         .gap(px(TITLE_GAP))
         .child(target(id))
-        .child(lit_title(title, caption, light, cx))
+        .child(heading)
         .child(rows)
         .into_any_element()
 }
