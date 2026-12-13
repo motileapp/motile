@@ -3895,6 +3895,14 @@ impl Core {
                 if connected {
                     self.send_outbox();
                     self.send_engaged();
+                    // The server's `Welcome` came just before, while it wasn't connected yet, so
+                    // what every server is given skipped it then.
+                    if changed {
+                        self.keep_all_servers();
+                        self.keep_server_map();
+                        self.keep_preferences();
+                        self.tell_of_release();
+                    }
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
                         let loading = Some(server_stats::placeholder("Loading"));
