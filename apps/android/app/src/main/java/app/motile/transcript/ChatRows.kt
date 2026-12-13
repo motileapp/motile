@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.core.GroupFace
 import app.motile.core.openPage
@@ -218,11 +219,29 @@ fun MemberRow(member: GroupFace) {
     }
 }
 
-/** When a chat's messages go on, small and centred on the pane past the faces, as a messenger shows it. */
+/** When a chat's messages go on, small and centred, as a messenger shows it. */
 @Composable
 fun TimeRow(label: String) {
-    val faces = LocalTranscript.current.facesColumn
     Box(Modifier.fillMaxWidth().height(scaled(34f).dp), contentAlignment = Alignment.Center) {
-        Text(label, Modifier.offset(x = -faces / 2), style = Theme.ui(TextSize.Xs, FontWeight.Medium).copy(textAlign = TextAlign.Center), color = LocalPalette.current.mutedForeground, maxLines = 1)
+        Text(label, style = Theme.ui(TextSize.Xs, FontWeight.Medium).copy(textAlign = TextAlign.Center), color = LocalPalette.current.mutedForeground, maxLines = 1)
     }
+}
+
+/** Whether the row is centred across the transcript, or drawn across it as a line is, so that in a group chat it reaches over the faces' room as well. */
+val RowModel.spansFaces: Boolean
+    get() = when (kind) {
+        is RowModel.Kind.TimeLine, is RowModel.Kind.Handoff, is RowModel.Kind.Compaction, is RowModel.Kind.ServerNote,
+        is RowModel.Kind.Moved, is RowModel.Kind.Routine, RowModel.Kind.Gap -> true
+        else -> false
+    }
+
+/** Reaches `faces` left of where it is placed, over the room a group chat leaves for its members' faces, so that what it centres stays in the middle of the column. */
+fun Modifier.acrossFaces(faces: Dp): Modifier = layout { measurable, constraints ->
+    val reach = faces.roundToPx()
+    if (reach == 0 || !constraints.hasBoundedWidth) {
+        val placeable = measurable.measure(constraints)
+        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+    }
+    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + reach, maxWidth = constraints.maxWidth + reach))
+    layout(placeable.width - reach, placeable.height) { placeable.place(-reach, 0) }
 }

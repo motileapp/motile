@@ -97,6 +97,9 @@ struct TextSelection {
 
 class RowView: FlippedView {
     weak var owner: RowOwner?
+    /// A row centred across the transcript, or drawn across it, as a line is: in a group chat it
+    /// reaches over the faces' room as well, so that it stays in the middle of the column.
+    var spansFaces: Bool { false }
     /// The kind of row it was made for, which only rows of that kind take again once it is recycled.
     fileprivate(set) var reuseKey = ""
     private(set) var rowID = ""
@@ -2043,6 +2046,8 @@ final class ContextFromView: FlippedView {
 /// Where the thread went on with another agent or account: a line across, broken by the model it
 /// left and the one it went on with.
 final class HandoffRowView: RowView {
+    override var spansFaces: Bool { true }
+
     static let height = CompactionRowView.height
 
     /// The agents' logos, and the gateway's symbol after the model of an account that runs through it.
@@ -2156,6 +2161,8 @@ final class HandoffRowView: RowView {
 /// Turns the client doesn't have yet, which it fetches as the row shows. The row comes again with
 /// another id while turns are still missing, and fetches again.
 final class GapRowView: RowView {
+    override var spansFaces: Bool { true }
+
     static let height = ControlSize.large.height
 
     private static let side = ControlSize.regular.symbolSide
@@ -2190,6 +2197,8 @@ final class GapRowView: RowView {
 
 /// When a chat's messages go on, small and centred, as a messenger shows it.
 final class TimeRowView: RowView {
+    override var spansFaces: Bool { true }
+
     static let height = scaled(34)
 
     private let label = TextLabel(font: .ui(.xs, weight: .medium), color: Theme.mutedForeground)
@@ -2215,6 +2224,8 @@ final class TimeRowView: RowView {
 }
 
 final class CompactionRowView: RowView {
+    override var spansFaces: Bool { true }
+
     /// The height of every line across the transcript, with room above and below to set it apart.
     static let height = ControlSize.large.height + scaled(8)
 
@@ -2268,6 +2279,8 @@ final class CompactionRowView: RowView {
 /// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
 /// with an arrow for the chevron. Its label wraps rather than push the line off either side.
 class NoteLineRowView: RowView {
+    override var spansFaces: Bool { true }
+
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
     private static let symbolSide = PlatformImage.symbolSide(symbolSize)
