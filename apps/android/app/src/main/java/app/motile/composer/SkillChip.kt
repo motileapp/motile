@@ -80,7 +80,8 @@ object SkillChip {
      * and the room after it, on one line.
      */
     fun shown(label: String, kind: ChipKind = ChipKind.Skill): String {
-        val mark = symbol(kind).character ?: ""
+        // A symbol drawn rather than set from the font, as a member's face, keeps its character's place, which no one sees.
+        val mark = symbol(kind).character ?: noBreakSpace.toString()
         return "$narrowSpace$mark$noBreakSpace${label.replace(' ', noBreakSpace)}$narrowSpace"
     }
 

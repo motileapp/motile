@@ -22,11 +22,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,14 +41,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.core.GroupFace
 import app.motile.core.openPage
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.ControlSize
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalSurface
 import app.motile.theme.Radius
@@ -82,6 +83,10 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val shape = RoundedCornerShape(ChatBubbleView.radius)
+    val showsName = bubble.showsName && member != null
+    val showsFace = bubble.showsFace && member != null && actions.facesColumn > 0.dp
+    val arrival = rememberBubbleArrival(face = showsFace, name = showsName)
+    val shown = Modifier.graphicsLayer { alpha = arrival?.shown() ?: 1f }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = above.dp)) {
         val padding = ChatBubbleView.padding
         val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
@@ -100,29 +105,32 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
         val side = with(density) { padding.roundToPx() }
         val room = ChatText.room(density)
         Box {
+            // The outline is drawn apart from the name, which comes from its member's line over it while it fades in.
+            Box(Modifier.matchParentSize().then(shown).border(1.dp, palette.border, shape))
             Column(
                 Modifier
                     .width(with(density) { (width.ink + side * 2).toDp() })
-                    .clip(shape)
-                    .border(1.dp, palette.border, shape)
                     .padding(
                         start = with(density) { side.toDp() }, end = with(density) { side.toDp() },
-                        top = if (bubble.showsName && member != null) room.nameTop else room.top,
+                        top = if (showsName) room.nameTop else room.top,
                         bottom = room.bottom,
                     ),
             ) {
-                if (bubble.showsName && member != null) {
-                    Text(member.name, style = nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (showsName && member != null) {
+                    Text(
+                        member.name, arrival?.run { Modifier.name() } ?: Modifier,
+                        style = nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
                     Spacer(Modifier.height(ChatText.nameGap.dp))
                 }
-                Column(Modifier.layoutAt(width.advance)) { content() }
+                Column(Modifier.layoutAt(width.advance).then(shown)) { content() }
             }
-            if (bubble.showsFace && member != null && actions.facesColumn > 0.dp) {
+            if (showsFace && member != null) {
                 BotFace(
                     member.drawing, member.color, ChatBubbleView.faceSide,
                     Modifier.align(Alignment.BottomStart).offset {
                         IntOffset(-ChatBubbleView.facesColumn.roundToPx(), (ChatBubbleView.faceSide.toPx() * member.drawing.marginBelow).roundToInt())
-                    },
+                    }.let { placed -> arrival?.run { placed.face() } ?: placed },
                 )
             }
         }
@@ -205,17 +213,21 @@ fun PageCardRow(card: PageCard) {
     }
 }
 
-/** Who of a group chat answers from here: its face and its name, as a sender's line. */
+/** Who of a group chat answers from here: its face in the column of the faces, as beside its bubbles, and its name in its colour where the text starts. Its first bubble takes its place, and the face and the name move to theirs on it. */
 @Composable
 fun MemberRow(member: GroupFace) {
     val palette = LocalPalette.current
-    Row(
-        Modifier.fillMaxWidth().padding(top = scaled(14f).dp, bottom = 2.dp).height(scaled(22f).dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        BotFace(member.drawing, member.color, IconSize.Lg)
-        Text(member.name, style = Theme.ui(TextSize.Sm, FontWeight.SemiBold), color = palette.foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val moves = LocalTranscript.current.moves
+    DisposableEffect(member.botID) { onDispose { moves.gone(member.botID) } }
+    Box(Modifier.fillMaxWidth().padding(top = scaled(14f).dp, bottom = 2.dp).height(scaled(22f).dp), contentAlignment = Alignment.CenterStart) {
+        BotFace(
+            member.drawing, member.color, ChatBubbleView.faceSide,
+            Modifier.offset { IntOffset(-ChatBubbleView.facesColumn.roundToPx(), 0) }.onGloballyPositioned { moves.placedFace(member.botID, it) },
+        )
+        Text(
+            member.name, Modifier.onGloballyPositioned { moves.placedName(member.botID, it) },
+            style = Theme.ui(TextSize.Sm, FontWeight.SemiBold), color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -234,14 +246,3 @@ val RowModel.spansFaces: Boolean
         is RowModel.Kind.Moved, is RowModel.Kind.Routine, RowModel.Kind.Gap -> true
         else -> false
     }
-
-/** Reaches `faces` left of where it is placed, over the room a group chat leaves for its members' faces, so that what it centres stays in the middle of the column. */
-fun Modifier.acrossFaces(faces: Dp): Modifier = layout { measurable, constraints ->
-    val reach = faces.roundToPx()
-    if (reach == 0 || !constraints.hasBoundedWidth) {
-        val placeable = measurable.measure(constraints)
-        return@layout layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    }
-    val placeable = measurable.measure(constraints.copy(minWidth = constraints.minWidth + reach, maxWidth = constraints.maxWidth + reach))
-    layout(placeable.width - reach, placeable.height) { placeable.place(-reach, 0) }
-}

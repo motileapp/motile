@@ -311,6 +311,13 @@ final class TranscriptView: FlippedView, RowOwner {
     private var placed: Anchor?
     /// Rows that just arrived in a streaming reply; they fade in.
     private var fresh: Set<String> = []
+    /// Where the lines of group chat members whose bubbles took their place had their faces and
+    /// names, in the document, by bot, until the splice is laid out: the bubbles' move from there.
+    private var departed: [String: MemberRowView.Marks] = [:]
+    /// The bubbles whose face or name moves from a member's line, with where from.
+    private var arriving: [String: MemberRowView.Marks] = [:]
+    /// Those members' lines, which stay until their bubbles are there, so that nothing blinks between.
+    private var leaving: [RowView] = []
     /// The anchor and the first row of the splices waiting to be laid out.
     private var spliced: (anchor: Anchor?, start: Int)?
     /// The group or fold that was just clicked. It stays where it is while its rows come and go.
@@ -406,6 +413,10 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     private var viewportHeight: CGFloat { scroller.viewportHeight }
+    /// What the viewport shows of the document, between the top bar and the composer.
+    private var viewportRect: CGRect {
+        CGRect(x: 0, y: scroller.offsetY + topInset, width: bounds.width, height: max(0, viewportHeight - topInset - shownBottomInset))
+    }
 
     private var earlierDistance: CGFloat { viewportHeight * 3 }
     private var trimDistance: CGFloat { viewportHeight * 12 }
@@ -626,6 +637,9 @@ final class TranscriptView: FlippedView, RowOwner {
         spliced = nil
         toggled = nil
         fresh.removeAll()
+        departed.removeAll()
+        arriving.removeAll()
+        retireLeaving()
         stopGlide()
         pin()
         if let place, new.contains(where: { $0.id == place.rowID }) {
@@ -661,7 +675,17 @@ final class TranscriptView: FlippedView, RowOwner {
         var known: [String: CGFloat] = [:]
         for index in range { known[rows[index].id] = heights[index] }
         let kept = Set(new.map(\.id))
-        for index in range where !kept.contains(rows[index].id) { recycle(rows[index].id) }
+        for index in range where !kept.contains(rows[index].id) {
+            if !reducesMotion, case .member(let member) = rows[index].kind, let view = views[rows[index].id] as? MemberRowView,
+                view.frame.intersects(viewportRect) {
+                departed[member.botID] = view.marks
+                views.removeValue(forKey: rows[index].id)
+                stale.remove(rows[index].id)
+                leaving.append(view)
+                continue
+            }
+            recycle(rows[index].id)
+        }
 
         // What opens shows at once; only what streams in fades.
         let fades = animates && opening == nil
@@ -722,6 +746,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private func showSpliced(anchor: Anchor?, start: Int) {
         // Only what came into view fades in; the rest is simply there when it is scrolled to.
         fresh.removeAll()
+        departed.removeAll()
+        retireLeaving()
         if start == 0, anchor != nil, scroller.offsetY < -0.5 { heldAnchor = anchor }
         trimEarlierIfFar()
         loadEarlierIfNear()
@@ -850,7 +876,10 @@ final class TranscriptView: FlippedView, RowOwner {
         view.mark(marks(for: row.id))
         view.showsMeta = !Platform.hoverReveals || row.id == metaRowID
         view.opacity = 1
-        if fresh.remove(row.id) != nil {
+        if let marks = arrival(of: row) {
+            fresh.remove(row.id)
+            arriving[row.id] = marks
+        } else if fresh.remove(row.id) != nil {
             view.opacity = 0
             view.fade(to: 1, duration: 0.35)
         }
@@ -861,6 +890,17 @@ final class TranscriptView: FlippedView, RowOwner {
             pendingHighlight.append(row.id)
         }
         return view
+    }
+
+    /// What of a member's line that just left a bubble takes: the name atop the first bubble of its
+    /// run, the face beside the last.
+    private func arrival(of row: RowModel) -> MemberRowView.Marks? {
+        guard case .prose(_, _, let bubble?) = row.kind, let botID = bubble.member?.botID, var left = departed[botID] else { return nil }
+        var taken = MemberRowView.Marks()
+        if bubble.showsName { swap(&taken.name, &left.name) }
+        if bubble.showsFace { swap(&taken.face, &left.face) }
+        departed[botID] = left.face == nil && left.name == nil ? nil : left
+        return taken.face == nil && taken.name == nil ? nil : taken
     }
 
     private var pendingHighlight: [String] = []
@@ -882,6 +922,15 @@ final class TranscriptView: FlippedView, RowOwner {
     private func recycle(_ id: String) {
         guard let view = views.removeValue(forKey: id) else { return }
         stale.remove(id)
+        retire(view)
+    }
+
+    private func retireLeaving() {
+        leaving.forEach(retire)
+        leaving.removeAll()
+    }
+
+    private func retire(_ view: RowView) {
         view.clearSelection()
         view.recycled()
         let key = view.reuseKey
@@ -1001,6 +1050,12 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         position(anchor: anchor, follows: follows, glides: glides)
         if viewportHeight > 0 { placed = nil }
+        for (id, marks) in arriving {
+            guard let view = views[id] as? ProseRowView else { continue }
+            view.arrive(from: marks.offsetBy(dx: -view.frame.minX, dy: -view.frame.minY), visible: viewportRect.offsetBy(dx: -view.frame.minX, dy: -view.frame.minY))
+        }
+        arriving.removeAll()
+        retireLeaving()
 
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
         working.frame = CGRect(x: x, y: topPadding + workingY + 2, width: width, height: Self.workingHeight)
