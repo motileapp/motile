@@ -528,12 +528,36 @@ struct ControlButtonStyle: ButtonStyle {
     var pending = false
     var signals = false
     var margin = EdgeInsets()
+    /// Done again and again while it stays pressed, after a moment.
+    var repeats: (() -> Void)?
 
     func makeBody(configuration: Configuration) -> some View {
         ControlBody(
             label: configuration.label, pressed: configuration.isPressed, look: look, pending: pending, signals: signals, margin: margin
         )
         .lightsAtOnce(configuration, selected: look.selected || look.lit)
+        .modifier(Repeats(pressed: configuration.isPressed, action: repeats))
+    }
+}
+
+/// Does `action` again and again while `pressed` stays, after a moment, as a keyboard's keys do.
+private struct Repeats: ViewModifier {
+    let pressed: Bool
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            content.task(id: pressed) {
+                guard pressed else { return }
+                try? await Task.sleep(for: .seconds(0.45))
+                while !Task.isCancelled {
+                    action()
+                    try? await Task.sleep(for: .seconds(0.06))
+                }
+            }
+        } else {
+            content
+        }
     }
 }
 
@@ -726,6 +750,8 @@ struct ActionButton: View {
     private var inline = false
     /// What a long press, or a right click on the Mac, offers besides what it does.
     private var menuItems: [MenuItem]?
+    /// It does what it does again and again while held, as a keyboard's keys do.
+    private var repeats = false
     private var compact: Bool?
     private let action: () -> Void
     @State private var presses = 0
@@ -807,6 +833,14 @@ struct ActionButton: View {
         return button
     }
 
+    /// Does what it does again and again while it is held, after a moment, as a keyboard's keys
+    /// do. A finger that moves off lets the scroll view around it scroll instead.
+    func repeating() -> ActionButton {
+        var button = self
+        button.repeats = true
+        return button
+    }
+
     private var words: String? { title?.isEmpty == true ? nil : title }
 
     var body: some View {
@@ -824,12 +858,14 @@ struct ActionButton: View {
             tinted: look.tint.flatMap { tint in tinted.map { (words: $0, color: tint) } }, proxied: proxied,
             pinned: pinned, round: look.round, compact: compact
         )
-        return pressable(label, room: reach.around, style: ControlButtonStyle(look: look, pending: pending, signals: signals, margin: light))
+        let style = ControlButtonStyle(look: look, pending: pending, signals: signals, margin: light, repeats: repeats ? action : nil)
+        return pressable(label, room: reach.around, style: style)
             .padding(reach.outset)
             .padding(inline ? inlineBleed : EdgeInsets())
             .allowsHitTesting(!pending)
             .tooltip(help ?? "")
             .accessibilityLabel(words.map { [$0, tinted].compactMap { $0 }.joined(separator: " ") } ?? help ?? "")
+            .accessibilityAddTraits(look.selected ? .isSelected : [])
     }
 
     private func press() {

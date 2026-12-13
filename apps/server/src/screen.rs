@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::{RecvStream, SendStream};
 use motile_protocol::frame::read_frame;
-use motile_protocol::screen::{Frame, Packet, ScreenInfo, ScreenInput, ScreenState, ScreenUpdate, write_packet};
+use motile_protocol::screen::{
+    Frame, MAX_CLIPBOARD, Packet, ScreenInfo, ScreenInput, ScreenState, ScreenUpdate, write_packet,
+};
 use tokio::sync::{mpsc, watch};
 
 use crate::computer_use::ComputerUse;
@@ -74,6 +76,10 @@ struct FeedState {
     keyframe: bool,
     target: (u32, u32),
     updates: VecDeque<ScreenUpdate>,
+    pointer: Option<(f64, f64)>,
+    pointer_moved: bool,
+    /// What was last copied on the server, until the client is told.
+    copied: Option<String>,
     closed: bool,
 }
 
@@ -92,6 +98,9 @@ impl Feed {
             keyframe: true,
             target: clamp_target(width, height),
             updates: VecDeque::new(),
+            pointer: None,
+            pointer_moved: false,
+            copied: None,
             closed: false,
         };
         Arc::new(Self { state: Mutex::new(state), changed: Condvar::new() })
@@ -130,6 +139,30 @@ impl Feed {
         state.empty = empty;
         state.updates.push_back(ScreenUpdate::Empty { empty });
         drop(state);
+        self.changed.notify_all();
+    }
+
+    /// Where the server's pointer is, as parts of the screen: the client is told where it last was
+    /// each time it takes what comes next.
+    pub fn set_pointer(&self, x: f64, y: f64) {
+        let at = (x.clamp(0., 1.), y.clamp(0., 1.));
+        let mut state = self.lock();
+        if state.pointer == Some(at) {
+            return;
+        }
+        state.pointer = Some(at);
+        state.pointer_moved = true;
+        drop(state);
+        self.changed.notify_all();
+    }
+
+    /// What was copied on the server: the client is told the last of it each time it takes what
+    /// comes next.
+    pub fn set_clipboard(&self, text: String) {
+        if text.len() > MAX_CLIPBOARD {
+            return;
+        }
+        self.lock().copied = Some(text);
         self.changed.notify_all();
     }
 
@@ -173,6 +206,14 @@ impl Feed {
             }
             if let Some(update) = state.updates.pop_front() {
                 return Next::Update(update);
+            }
+            if std::mem::take(&mut state.pointer_moved)
+                && let Some((x, y)) = state.pointer
+            {
+                return Next::Update(ScreenUpdate::Pointer { x, y });
+            }
+            if let Some(text) = state.copied.take() {
+                return Next::Update(ScreenUpdate::Clipboard { text });
             }
             if let Some(raw) = state.latest.take() {
                 let keyframe = std::mem::take(&mut state.keyframe);

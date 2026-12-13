@@ -1851,6 +1851,13 @@ impl RightPanelView {
             .child(div().flex_1())
             .when(available, |content| {
                 content
+                    .child(ActionButton::icon("screen-paste", "clipboard-paste", "Paste what you copied").on_click(
+                        act(|store, cx| {
+                            if let Some(screen_id) = store.panel_screen_id() {
+                                store.paste_to_screen(&screen_id, cx);
+                            }
+                        }),
+                    ))
                     .when(crate::screen::window::can_pop_out(window), |content| {
                         content.child(
                             ActionButton::icon("screen-pop-out", "square-arrow-out-up-right", "Pop out")

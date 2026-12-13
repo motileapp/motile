@@ -1939,7 +1939,7 @@ async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_t
 }
 
 #[tokio::test]
-async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothing_is_open() {
+async fn a_client_watches_the_screen_controls_it_unlocks_it_hears_when_nothing_is_open_and_shares_copies() {
     use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate, read_packet};
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
@@ -1959,8 +1959,10 @@ async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothi
     let pointer = ScreenInput::Pointer { x: 0.25, y: 0.5, buttons: 1 };
     write_frame(&mut send, &pointer).await.unwrap();
     write_frame(&mut send, &ScreenInput::Resize { width: 320, height: 320 }).await.unwrap();
+    let mut told_pointer = false;
     loop {
         match next_packet().await {
+            Packet::Update(ScreenUpdate::Pointer { x, y }) => told_pointer |= (x, y) == (0.25, 0.5),
             Packet::Update(update) => {
                 assert_eq!(update, ScreenUpdate::Picture { width: 320, height: 180, locked: false });
                 break;
@@ -1968,8 +1970,19 @@ async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothi
             Packet::Frame(_) => {}
         }
     }
-    let Packet::Frame(resized) = next_packet().await else { panic!("a frame should follow") };
+    let resized = loop {
+        match next_packet().await {
+            Packet::Update(ScreenUpdate::Pointer { x, y }) => told_pointer |= (x, y) == (0.25, 0.5),
+            Packet::Update(update) => panic!("a frame should follow, not {update:?}"),
+            Packet::Frame(frame) => break frame,
+        }
+    };
     assert!(resized.keyframe, "a new size starts with a keyframe");
+    while !told_pointer {
+        if let Packet::Update(ScreenUpdate::Pointer { x, y }) = next_packet().await {
+            told_pointer = (x, y) == (0.25, 0.5);
+        }
+    }
     let input = std::fs::read_to_string(folder.join("input.jsonl")).unwrap();
     assert!(input.lines().any(|line| serde_json::from_str::<ScreenInput>(line).unwrap() == pointer));
 
@@ -1996,6 +2009,23 @@ async fn a_client_watches_the_screen_controls_it_unlocks_it_and_hears_when_nothi
     until(Packet::Update(ScreenUpdate::Empty { empty: true })).await;
     std::fs::remove_file(folder.join("empty")).unwrap();
     until(Packet::Update(ScreenUpdate::Empty { empty: false })).await;
+
+    // What the client copies is copied on the server, and what is copied there comes back, but not
+    // the client's own.
+    let ours = "copied on the client";
+    write_frame(&mut send, &ScreenInput::Clipboard { text: ours.into() }).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(std::fs::read_to_string(folder.join("clipboard")).unwrap(), ours);
+    std::fs::write(folder.join("clipboard"), "copied on the server").unwrap();
+    loop {
+        match next_packet().await {
+            Packet::Update(ScreenUpdate::Clipboard { text }) if text == ours => {
+                panic!("the client's own copy came back")
+            }
+            Packet::Update(ScreenUpdate::Clipboard { text }) => break assert_eq!(text, "copied on the server"),
+            _ => {}
+        }
+    }
 }
 
 #[tokio::test]

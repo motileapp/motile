@@ -130,8 +130,15 @@ impl ScreenPicture {
         self.send(ScreenInput::Pointer { x, y, buttons: self.buttons }, cx);
     }
 
+    /// Copies on the server what was copied here, if it changed, before what may paste it there.
+    fn share_clipboard(&self, cx: &mut App) {
+        let server_id = self.server_id.clone();
+        self.store.update(cx, |store, cx| store.share_clipboard(&server_id, cx));
+    }
+
     fn press(&mut self, button: u8, down: bool, position: Point<Pixels>, picture: Bounds<Pixels>, cx: &mut App) {
         if down {
+            self.share_clipboard(cx);
             self.buttons |= button;
         } else {
             self.buttons &= !button;
@@ -181,6 +188,9 @@ impl ScreenPicture {
         let repeat = if cfg!(target_os = "macos") { crate::keyboard::is_repeat() } else { self.held.contains(&code) };
         if repeat {
             return;
+        }
+        if keystroke.modifiers.platform || keystroke.modifiers.control {
+            self.share_clipboard(cx);
         }
         self.send_key(code, true, cx);
         // AppKit never says that a key pressed with Command went up.

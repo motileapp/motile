@@ -4,10 +4,11 @@
 
 mod capture;
 mod input;
+mod pasteboard;
 mod toolbox;
 
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use motile_protocol::screen::{ScreenInput, ScreenState};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString};
@@ -16,11 +17,14 @@ use objc2_core_video::{CVPixelBuffer, CVPixelBufferGetHeight, CVPixelBufferGetWi
 
 use super::{Backend, Feed};
 use capture::{Capture, LockScreen};
+use pasteboard::Pasteboard;
 
 pub use toolbox::VideoToolbox;
 
-/// How often it checks whether the Mac locked or unlocked.
+/// How often it checks whether the Mac locked or unlocked, and where its pointer is and what is
+/// copied.
 const WATCHED_EVERY: Duration = Duration::from_millis(500);
+const POINTER_EVERY: Duration = Duration::from_millis(100);
 
 /// A captured picture already at the size it is encoded at.
 #[derive(Clone)]
@@ -58,7 +62,7 @@ pub async fn state() -> ScreenState {
 }
 
 pub fn start(feed: Arc<Feed>) -> anyhow::Result<Box<dyn Backend>> {
-    let shared = Arc::new(Shared { feed, state: Mutex::new(State::default()) });
+    let shared = Arc::new(Shared { feed, state: Mutex::new(State::default()), pasteboard: Pasteboard::new() });
     let watched = shared.clone();
     std::thread::Builder::new().name("screen-mac".into()).spawn(move || watch(&watched))?;
     Ok(Box::new(Mac { shared, input: input::Input::default() }))
@@ -72,6 +76,7 @@ struct Mac {
 struct Shared {
     feed: Arc<Feed>,
     state: Mutex<State>,
+    pasteboard: Pasteboard,
 }
 
 #[derive(Default)]
@@ -99,6 +104,7 @@ impl Backend for Mac {
             ScreenInput::Scroll { x, y, dx, dy } => self.input.scroll(x, y, dx, dy),
             ScreenInput::Key { code, down } => self.input.key(&code, down),
             ScreenInput::Text { text } => self.input.text(&text),
+            ScreenInput::Clipboard { text } => self.shared.pasteboard.copy(&text),
             // What older clients send for the lock screen, which now takes the password itself.
             _ => {}
         }
@@ -156,12 +162,24 @@ impl Shared {
     }
 }
 
-/// Follows the Mac locking and unlocking until the session ends.
+/// Follows the Mac locking and unlocking, its pointer and what is copied on it, until the session
+/// ends.
 fn watch(shared: &Arc<Shared>) {
+    let mut checked: Option<Instant> = None;
     loop {
         if shared.feed.is_closed() || shared.lock().stopped {
             break;
         }
+        let (x, y) = input::pointer_place();
+        shared.feed.set_pointer(x, y);
+        if let Some(text) = shared.pasteboard.copied() {
+            shared.feed.set_clipboard(text);
+        }
+        if checked.is_some_and(|at| at.elapsed() < WATCHED_EVERY) {
+            std::thread::sleep(POINTER_EVERY);
+            continue;
+        }
+        checked = Some(Instant::now());
         if let Err(error) = shared.follow(screen_is_locked()) {
             shared.feed.fail(format!("{error:#}"));
             break;
@@ -169,7 +187,7 @@ fn watch(shared: &Arc<Shared>) {
         if let Source::Capture(capture) = &shared.lock().source {
             capture.repeat_if_still();
         }
-        std::thread::sleep(WATCHED_EVERY);
+        std::thread::sleep(POINTER_EVERY);
     }
     let stopped = std::mem::take(&mut shared.lock().source);
     drop(stopped);

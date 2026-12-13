@@ -1,6 +1,9 @@
 //! An X11 screen: the desktop's, or the one computer use runs the agents' apps on. It is captured
 //! through MIT-SHM, or GetImage where the X server can't share memory, with the pointer drawn in,
 //! and controlled through XTEST. The agents' own screen also says whether any app is open on it.
+//! What is copied on it is shared with the client.
+
+mod clipboard;
 
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -49,6 +52,7 @@ struct X11 {
     /// first.
     bound: Vec<Keycode>,
     keysyms_per_keycode: u8,
+    clipboard: Option<clipboard::Clipboard>,
 }
 
 pub fn start(variables: Vec<(String, String)>, feed: Arc<Feed>) -> anyhow::Result<Box<dyn Backend>> {
@@ -68,6 +72,10 @@ pub fn start(variables: Vec<(String, String)>, feed: Arc<Feed>) -> anyhow::Resul
     let size = Arc::new(AtomicU32::new(pack(root_screen.width_in_pixels, root_screen.height_in_pixels)));
     let capture = Capture::new(conn.clone(), screen, value(OWN_SCREEN).is_some())?;
     let stop = Arc::new(AtomicBool::new(false));
+    let clipboard = connect(display, authority.as_deref())
+        .and_then(|(conn, screen)| clipboard::Clipboard::start(conn, screen, feed.clone(), stop.clone()))
+        .inspect_err(|error| tracing::debug!("The screen's clipboard can't be shared: {error:#}"))
+        .ok();
     let captured = (size.clone(), stop.clone());
     std::thread::Builder::new()
         .name("screen-capture".into())
@@ -82,6 +90,7 @@ pub fn start(variables: Vec<(String, String)>, feed: Arc<Feed>) -> anyhow::Resul
         held: Vec::new(),
         bound: Vec::new(),
         keysyms_per_keycode: 0,
+        clipboard,
     }))
 }
 
@@ -267,6 +276,10 @@ impl Capture {
                 Ok(Some((width, height))) => {
                     size.store(pack(width, height), Ordering::Relaxed);
                     let pointer = self.pointer();
+                    if let Some(pointer) = &pointer {
+                        let across = |at: i16, side: u16| f64::from(at) / f64::from(side.saturating_sub(1).max(1));
+                        feed.set_pointer(across(pointer.x, width), across(pointer.y, height));
+                    }
                     let seen = (width, height, pointer.as_ref().map(|it| (it.x, it.y, it.cursor_serial)));
                     let due = pushed.is_none_or(|at| at.elapsed() >= SHOWN_AGAIN);
                     if checked.is_none_or(|at| at.elapsed() >= CHECKED_EVERY) {
@@ -426,6 +439,11 @@ impl X11 {
                 self.key((evdev + 8) as Keycode, down)?;
             }
             ScreenInput::Text { text } => self.type_text(&text)?,
+            ScreenInput::Clipboard { text } => {
+                if let Some(clipboard) = &self.clipboard {
+                    clipboard.copy(text)?;
+                }
+            }
             _ => return Ok(()),
         }
         self.conn.flush()?;
@@ -574,6 +592,8 @@ impl Keymap {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use motile_protocol::screen::ScreenUpdate;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{CreateWindowAux, EventMask, InputFocus, KeyButMask, WindowClass};
@@ -820,6 +840,47 @@ mod tests {
         drop(backend);
         let corner = corner.expect("a picture");
         assert!(corner[0] > corner[2] && corner[0] > 20, "the wallpaper's top right corner is blue: {corner:?}");
+    }
+
+    /// `cargo test -p motile-server --lib screen::linux -- --ignored`.
+    #[test]
+    #[ignore = "needs Xvfb and xclip"]
+    fn what_is_copied_on_the_screen_and_on_the_client_is_shared() {
+        let display = ":57";
+        let socket = PathBuf::from("/tmp/.X11-unix/X57");
+        let _xvfb = Running::start("Xvfb", &[display, "-screen", "0", "640x480x24", "-nolisten", "tcp"], display);
+        while !socket.exists() {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let feed = Feed::new(640, 480);
+        let mut backend = start(vec![("DISPLAY".into(), display.into())], feed.clone()).unwrap();
+
+        backend.input(ScreenInput::Clipboard { text: "copied on the client".into() });
+        let pasted = std::process::Command::new("xclip")
+            .args(["-selection", "clipboard", "-o"])
+            .env("DISPLAY", display)
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&pasted.stdout), "copied on the client");
+
+        let mut copying = std::process::Command::new("xclip")
+            .args(["-selection", "clipboard", "-loops", "1", "-i"])
+            .env("DISPLAY", display)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        copying.stdin.take().unwrap().write_all("copied on the screen".as_bytes()).unwrap();
+        let _copying = Running(copying);
+        let told = loop {
+            match feed.next() {
+                Next::Update(ScreenUpdate::Clipboard { text }) => break text,
+                Next::Closed => panic!("the screen closed"),
+                _ => {}
+            }
+        };
+        assert_eq!(told, "copied on the screen", "the client's own copy isn't told back");
+        feed.close();
+        drop(backend);
     }
 
     fn display_answers(display: &str) -> bool {

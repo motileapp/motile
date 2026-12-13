@@ -886,6 +886,9 @@ final class AppStore {
         case "screen":
             let shown = ScreenShown(json: event.object("screen") ?? [:])
             return { [weak self] in self?.screen.received(shown) }
+        case "screen_clipboard":
+            let screenID = event.string("screen_id"), text = event.string("text")
+            return { [weak self] in self?.screen.copied(text, on: screenID) }
         case "terminal":
             let terminal = TerminalEvent(json: event.object("terminal") ?? [:])
             return { [weak self] in self?.terminals.received(terminal) }

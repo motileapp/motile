@@ -61,6 +61,7 @@ motile-voice = { workspace = true, features = ["metal"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString", "CFArray"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGDirectDisplay", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGSession", "CGError", "CGWindow", "CGGeometry"] }
 objc2-core-media = { version = "0.3", default-features = false, features = ["std", "CMTime", "CMSampleBuffer", "CMFormatDescription", "CMBlockBuffer", "CMSync", "objc2-core-video"] }

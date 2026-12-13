@@ -1,8 +1,9 @@
 #if os(iOS)
 import SwiftUI
 
-/// The server's screen over the whole screen, to work in, with the keyboard's button and the one
-/// that leaves it under the picture, or beside it where the room is wider than the screen.
+/// The server's screen over the whole screen, to work in, with the keyboard's button, the one that
+/// pastes and the one that leaves it under the picture, or beside it where the room is wider than
+/// the screen.
 struct ScreenFullScreenCover: View {
     @Environment(AppStore.self) private var store
     let screenID: String
@@ -40,6 +41,10 @@ struct ScreenFullScreenCover: View {
                     icon: .keyboard, help: "Keyboard", variant: .outline, size: Self.size, symbolSize: Self.size.smallSymbol, round: true,
                     margin: before
                 ) { control.toggleKeyboard() }
+                ActionButton(
+                    icon: .clipboardPaste, help: "Paste what you copied", variant: .outline, size: Self.size, symbolSize: Self.size.smallSymbol,
+                    round: true, margin: beside ? EdgeInsets(top: half, leading: 0, bottom: half, trailing: 0) : .beside(leading: half, trailing: half)
+                ) { store.screen.paste(screenID) }
             }
             if beside {
                 ActionButton(

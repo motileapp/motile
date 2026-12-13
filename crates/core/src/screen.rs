@@ -60,6 +60,9 @@ pub struct ScreenView {
     pub refused: bool,
     /// No app is open on it: it is the screen computer use gives the agents.
     pub empty: bool,
+    /// Where the server's pointer is, as parts of the picture, once a server says.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer: Option<[f64; 2]>,
     pub message: Option<String>,
 }
 
@@ -75,6 +78,7 @@ impl ScreenView {
             locked: false,
             refused: false,
             empty: false,
+            pointer: None,
             message: None,
         }
     }
@@ -101,6 +105,7 @@ impl ScreenView {
                     locked,
                     refused: false,
                     empty: self.empty,
+                    pointer: self.pointer,
                     message: None,
                     server_id: std::mem::take(&mut self.server_id),
                     bot_id: self.bot_id.take(),
@@ -122,7 +127,12 @@ impl ScreenView {
                 self.empty = empty;
                 true
             }
-            Packet::Update(ScreenUpdate::Other) => false,
+            Packet::Update(ScreenUpdate::Pointer { x, y }) => {
+                self.pointer = Some([x, y]);
+                true
+            }
+            // What was copied goes to the client as an event of its own.
+            Packet::Update(ScreenUpdate::Clipboard { .. } | ScreenUpdate::Other) => false,
         }
     }
 }
@@ -160,6 +170,9 @@ mod tests {
         assert!(view.empty, "a new size keeps that nothing is open");
         assert!(view.take(Packet::Update(ScreenUpdate::Empty { empty: false })));
         assert!(!view.empty);
+        assert!(view.take(Packet::Update(ScreenUpdate::Pointer { x: 0.25, y: 0.75 })));
+        assert!(view.take(Packet::Update(ScreenUpdate::Picture { width: 640, height: 360, locked: false })));
+        assert_eq!(view.pointer, Some([0.25, 0.75]), "a new size keeps where the pointer is");
 
         let mut own = ScreenView::connecting("studio", Some("atlas"));
         assert!(own.take(Packet::Update(ScreenUpdate::Picture { width: 1280, height: 720, locked: false })));

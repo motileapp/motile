@@ -5,12 +5,16 @@ import SwiftUI
 import UIKit
 
 /// The server's screen, drawn by the stream's layer, used as a trackpad: a finger moves the
-/// server's pointer, a tap clicks, two fingers scroll or tap to right click, a pinch zooms in and
-/// a hold then a drag drags. Once tapped it takes a hardware keyboard's keys.
+/// server's pointer and the zoomed picture along with it near the edges, a tap clicks, a hold right
+/// clicks, or drags once the finger moves, two fingers scroll, tap to right click, or pinch to zoom
+/// in and move about. Once tapped it takes a hardware keyboard's keys.
 struct ScreenPicture: UIViewRepresentable {
     let screenID: String
     let screenSize: CGSize?
     var focus: ScreenFocus?
+    var serverPointer: CGPoint?
+    /// The server is a Mac, whose keys the key bar names so.
+    var mac = true
     let control: ScreenControl
     let input: (JSON) -> Void
 
@@ -24,6 +28,8 @@ struct ScreenPicture: UIViewRepresentable {
         view.screenSize = screenSize
         view.screenID = screenID
         view.focus = focus
+        view.serverPointer = serverPointer
+        view.heldKeys.mac = mac
     }
 
     static func dismantleUIView(_ view: ScreenPictureView, coordinator: ()) {
@@ -35,6 +41,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private let display = AVSampleBufferDisplayLayer()
     private let cursor = UIImageView(image: PlatformImage.symbol(.mousePointer2, size: .md).withRenderingMode(.alwaysTemplate))
     private let keyboard = ScreenKeyboard()
+    /// The modifiers the keyboard's key bar holds for the next key.
+    let heldKeys = ScreenHeldKeys()
+    private let pinch = UIPinchGestureRecognizer()
+    private let scroll = UIPanGestureRecognizer()
     var input: (JSON) -> Void = { _ in }
     var screenSize: CGSize? {
         didSet { if screenSize != oldValue { setNeedsLayout() } }
@@ -43,6 +53,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         didSet { if focus != oldValue { setNeedsLayout() } }
     }
     private var zoomedFocus: ScreenFocus?
+    /// Where the server says its pointer is, which the pointer here goes to while no finger moves it.
+    var serverPointer: CGPoint? {
+        didSet { if serverPointer != oldValue { followServer() } }
+    }
     var screenID: String? {
         didSet {
             guard screenID != oldValue else { return }
@@ -54,11 +68,36 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     /// Where the server's pointer is, as parts of its screen from the top left corner.
     private var pointer = CGPoint(x: 0.5, y: 0.5)
     private var buttons = 0
+    /// When a finger last moved the pointer.
+    private var pointedAt = Date.distantPast
     private var zoom: CGFloat = 1
-    private var zoomAtStart: CGFloat = 1
+    /// The part of the screen in the middle of the view, as parts of it.
+    private var middle = CGPoint(x: 0.5, y: 0.5)
     private var lastDrag = CGPoint.zero
     private var lastScroll = CGPoint.zero
-    private static let zooms: ClosedRange<CGFloat> = 1...4
+    private var holdStart = CGPoint.zero
+    /// The finger held down moved, which makes the hold a drag instead of a right click.
+    private var holdDrags = false
+    private var twoFingers = TwoFingers.undecided
+    /// The zoom and the pinch's scale when it started zooming, and the point of the screen under the fingers.
+    private var pinchStart: (zoom: CGFloat, scale: CGFloat, anchor: CGPoint)?
+
+    /// Two fingers scroll, unless they pinch first, which zooms in or out about them and moves the
+    /// picture with them.
+    private enum TwoFingers {
+        case undecided, scrolling, zooming
+    }
+
+    private static let zooms: ClosedRange<CGFloat> = 1...6
+    /// How near the view's edges the pointer comes before the zoomed picture moves along with it.
+    private static let edgeReach: CGFloat = 44
+    /// How long after a finger moved the pointer the server's word for where it is waits.
+    private static let ownPointerFor: TimeInterval = 0.6
+    /// How far a held finger moves before it drags, and how far two fingers before they scroll.
+    private static let dragSlop: CGFloat = 8
+    private static let scrollSlop: CGFloat = 12
+    /// How much two fingers pinch before they zoom.
+    private static let pinchSlop: CGFloat = 0.08
 
     init() {
         super.init(frame: .zero)
@@ -72,6 +111,7 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         cursor.layer.shadowOffset = .zero
         addSubview(cursor)
         keyboard.picture = self
+        keyboard.bar = keyBar()
         addSubview(keyboard)
         addGestures()
     }
@@ -98,17 +138,42 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         return AVMakeRect(aspectRatio: screenSize, insideRect: bounds)
     }
 
+    /// Where the picture is zoomed in, with `middle` in the view's middle as far as it can be
+    /// without leaving room around it.
+    private var zoomed: CGRect {
+        let picture = picture
+        let size = CGSize(width: picture.width * zoom, height: picture.height * zoom)
+        let x = Self.placed(bounds.midX - middle.x * size.width, size.width, within: bounds.minX, bounds.maxX)
+        let y = Self.placed(bounds.midY - middle.y * size.height, size.height, within: bounds.minY, bounds.maxY)
+        return CGRect(x: x, y: y, width: size.width, height: size.height)
+    }
+
+    /// Where a span that would start at `start` starts: in the middle of the room when it is
+    /// smaller, else covering it.
+    private static func placed(_ start: CGFloat, _ length: CGFloat, within low: CGFloat, _ high: CGFloat) -> CGFloat {
+        guard length > high - low else { return (low + high - length) / 2 }
+        return min(max(start, high - length), low)
+    }
+
+    /// Takes `middle` back to where the picture can be.
+    private func keepCenter() {
+        let zoomed = zoomed
+        guard zoomed.width > 0, zoomed.height > 0 else { return }
+        middle = CGPoint(x: (bounds.midX - zoomed.minX) / zoomed.width, y: (bounds.midY - zoomed.minY) / zoomed.height)
+    }
+
+    /// The part of the screen the view shows, as parts of it.
+    private func seen(in zoomed: CGRect) -> CGRect {
+        let shown = bounds.intersection(zoomed)
+        return CGRect(
+            x: (shown.minX - zoomed.minX) / zoomed.width, y: (shown.minY - zoomed.minY) / zoomed.height, width: shown.width / zoomed.width,
+            height: shown.height / zoomed.height)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         zoomInOnFocus()
-        let picture = picture
-        let point = CGPoint(x: picture.minX + pointer.x * picture.width, y: picture.minY + pointer.y * picture.height)
-        // Zoomed in about the pointer, then moved back as far as it takes to leave no room around it.
-        var zoomed = CGRect(
-            x: point.x - (point.x - picture.minX) * zoom, y: point.y - (point.y - picture.minY) * zoom, width: picture.width * zoom,
-            height: picture.height * zoom)
-        zoomed.origin.x += Self.shift(zoomed.minX, zoomed.maxX, within: bounds.minX, bounds.maxX)
-        zoomed.origin.y += Self.shift(zoomed.minY, zoomed.maxY, within: bounds.minY, bounds.maxY)
+        let zoomed = zoomed
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         display.frame = zoomed
@@ -119,8 +184,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         cursor.frame = CGRect(origin: CGPoint(x: shown.x - side.width * 0.2, y: shown.y - side.height * 0.2), size: side)
     }
 
-    /// Zooms in until the focus fills most of the view, with the pointer in its middle, once the
-    /// screen's size is known.
+    /// Zooms in until the focus fills most of the view, with it and the pointer in the middle, once
+    /// the screen's size is known.
     private func zoomInOnFocus() {
         guard let focus, focus != zoomedFocus, screenSize != nil, !bounds.isEmpty else { return }
         zoomedFocus = focus
@@ -129,14 +194,18 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         let picture = picture
         let fits = min(bounds.width / (area.width * picture.width), bounds.height / (area.height * picture.height)) * 0.9
         zoom = min(max(fits, Self.zooms.lowerBound), Self.zooms.upperBound)
+        middle = CGPoint(x: area.midX, y: area.midY)
+        keepCenter()
         pointer = CGPoint(x: area.midX, y: area.midY)
-        input(["type": "pointer", "x": pointer.x, "y": pointer.y, "buttons": buttons])
+        pointedAt = Date()
+        send()
     }
 
-    /// How far a span that may be larger than the room is moved to cover it, or to lie inside it.
-    private static func shift(_ start: CGFloat, _ end: CGFloat, within low: CGFloat, _ high: CGFloat) -> CGFloat {
-        if end - start >= high - low { return start > low ? low - start : end < high ? high - end : 0 }
-        return start < low ? low - start : end > high ? high - end : 0
+    /// Takes the pointer to where the server says it is, unless a finger is moving it.
+    private func followServer() {
+        guard let serverPointer, buttons == 0, !holdDrags, Date().timeIntervalSince(pointedAt) > Self.ownPointerFor else { return }
+        pointer = serverPointer
+        setNeedsLayout()
     }
 
     // MARK: Fingers
@@ -147,11 +216,11 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         twoFingerTap.numberOfTouchesRequired = 2
         let pan = UIPanGestureRecognizer(target: self, action: #selector(moved))
         pan.maximumNumberOfTouches = 1
-        let scroll = UIPanGestureRecognizer(target: self, action: #selector(scrolled))
+        scroll.addTarget(self, action: #selector(scrolled))
         scroll.minimumNumberOfTouches = 2
         scroll.maximumNumberOfTouches = 2
         scroll.allowedScrollTypesMask = .all
-        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched))
+        pinch.addTarget(self, action: #selector(pinched))
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held))
         hold.minimumPressDuration = 0.35
         for recognizer in [tap, twoFingerTap, pan, scroll, pinch, hold] {
@@ -161,8 +230,7 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ first: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith second: UIGestureRecognizer) -> Bool {
-        let both = Set([ObjectIdentifier(Swift.type(of: first)), ObjectIdentifier(Swift.type(of: second))])
-        return both == Set([ObjectIdentifier(UIPinchGestureRecognizer.self), ObjectIdentifier(UIPanGestureRecognizer.self)])
+        Set<UIGestureRecognizer>([first, second]) == Set<UIGestureRecognizer>([pinch, scroll])
     }
 
     private func send() {
@@ -180,14 +248,35 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     @objc private func tapped() { click(1) }
     @objc private func tappedWithTwo() { click(4) }
 
-    /// Moves the pointer by the finger's travel, as on a trackpad, finer the more it is zoomed.
+    /// Moves the pointer by the finger's travel, as on a trackpad, finer the more it is zoomed, from
+    /// inside the part shown, and the zoomed picture along with it as it nears the view's edges.
     private func move(by travel: CGPoint) {
-        let picture = picture
-        guard picture.width > 0, picture.height > 0 else { return }
-        pointer.x = min(max(pointer.x + travel.x / (picture.width * zoom), 0), 1)
-        pointer.y = min(max(pointer.y + travel.y / (picture.height * zoom), 0), 1)
+        let zoomed = zoomed
+        guard zoomed.width > 0, zoomed.height > 0 else { return }
+        let seen = seen(in: zoomed)
+        if !seen.contains(pointer) {
+            let inside = seen.insetBy(dx: min(Self.edgeReach / zoomed.width, seen.width / 2), dy: min(Self.edgeReach / zoomed.height, seen.height / 2))
+            pointer = CGPoint(x: min(max(pointer.x, inside.minX), inside.maxX), y: min(max(pointer.y, inside.minY), inside.maxY))
+        }
+        pointer.x = min(max(pointer.x + travel.x / zoomed.width, 0), 1)
+        pointer.y = min(max(pointer.y + travel.y / zoomed.height, 0), 1)
+        followPointer(in: zoomed)
+        pointedAt = Date()
         setNeedsLayout()
         send()
+    }
+
+    /// Moves the zoomed picture as far as it takes to keep the pointer clear of the view's edges.
+    private func followPointer(in zoomed: CGRect) {
+        guard zoom > 1 else { return }
+        let at = CGPoint(x: zoomed.minX + pointer.x * zoomed.width, y: zoomed.minY + pointer.y * zoomed.height)
+        let reach = min(Self.edgeReach, bounds.width / 4, bounds.height / 4)
+        let dx = min(at.x - (bounds.minX + reach), 0) + max(at.x - (bounds.maxX - reach), 0)
+        let dy = min(at.y - (bounds.minY + reach), 0) + max(at.y - (bounds.maxY - reach), 0)
+        guard dx != 0 || dy != 0 else { return }
+        middle.x += dx / zoomed.width
+        middle.y += dy / zoomed.height
+        keepCenter()
     }
 
     @objc private func moved(_ pan: UIPanGestureRecognizer) {
@@ -197,36 +286,81 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         lastDrag = at
     }
 
+    /// A hold clicks with the right button when the finger lifts where it held, and drags with the
+    /// left once it moves.
     @objc private func held(_ hold: UILongPressGestureRecognizer) {
         let at = hold.location(in: self)
         switch hold.state {
         case .began:
+            holdStart = at
             lastDrag = at
-            buttons = 1
-            send()
+            holdDrags = false
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .changed:
+            if !holdDrags {
+                guard hypot(at.x - holdStart.x, at.y - holdStart.y) > Self.dragSlop else { return }
+                holdDrags = true
+                _ = becomeFirstResponder()
+                buttons = 1
+                send()
+            }
             move(by: CGPoint(x: at.x - lastDrag.x, y: at.y - lastDrag.y))
             lastDrag = at
+        case .ended where !holdDrags:
+            click(4)
         default:
+            guard holdDrags else { return }
+            holdDrags = false
             buttons = 0
             send()
         }
     }
 
+    /// The next two fingers scroll or zoom anew once neither recognizer goes on.
+    private func twoFingersEnded() {
+        let active: (UIGestureRecognizer) -> Bool = { $0.state == .began || $0.state == .changed }
+        guard !active(pinch), !active(scroll) else { return }
+        twoFingers = .undecided
+        pinchStart = nil
+    }
+
     @objc private func scrolled(_ pan: UIPanGestureRecognizer) {
         let at = pan.translation(in: self)
-        if pan.state == .began { lastScroll = .zero }
+        switch pan.state {
+        case .began:
+            lastScroll = .zero
+        case .changed:
+            break
+        default:
+            return twoFingersEnded()
+        }
+        if twoFingers == .undecided, hypot(at.x, at.y) > Self.scrollSlop { twoFingers = .scrolling }
+        guard twoFingers == .scrolling else { return }
         defer { lastScroll = at }
-        guard let screenSize, picture.width > 0 else { return }
-        let scale = screenSize.width / (picture.width * zoom)
+        guard let screenSize, zoomed.width > 0 else { return }
+        let scale = screenSize.width / zoomed.width
         let (dx, dy) = (-(at.x - lastScroll.x) * scale, -(at.y - lastScroll.y) * scale)
         guard dx != 0 || dy != 0 else { return }
         input(["type": "scroll", "x": pointer.x, "y": pointer.y, "dx": dx, "dy": dy])
     }
 
     @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
-        if pinch.state == .began { zoomAtStart = zoom }
-        zoom = min(max(zoomAtStart * pinch.scale, Self.zooms.lowerBound), Self.zooms.upperBound)
+        guard pinch.state == .began || pinch.state == .changed else { return twoFingersEnded() }
+        guard pinch.numberOfTouches >= 2 else { return }
+        let at = pinch.location(in: self)
+        if twoFingers == .undecided, abs(pinch.scale - 1) > Self.pinchSlop {
+            twoFingers = .zooming
+            let zoomed = zoomed
+            let anchor = CGPoint(x: (at.x - zoomed.minX) / zoomed.width, y: (at.y - zoomed.minY) / zoomed.height)
+            pinchStart = (zoom, pinch.scale, anchor)
+        }
+        guard twoFingers == .zooming, let start = pinchStart else { return }
+        zoom = min(max(start.zoom * pinch.scale / start.scale, Self.zooms.lowerBound), Self.zooms.upperBound)
+        let picture = picture
+        let size = CGSize(width: picture.width * zoom, height: picture.height * zoom)
+        // The point of the screen the fingers started on stays under them.
+        middle = CGPoint(x: (bounds.midX - at.x) / size.width + start.anchor.x, y: (bounds.midY - at.y) / size.height + start.anchor.y)
+        keepCenter()
         setNeedsLayout()
     }
 
@@ -264,20 +398,49 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         return !codes.isEmpty
     }
 
+    /// Types what the keyboard typed, or with modifiers held, presses the key of its character with them.
     fileprivate func type(_ text: String) {
         guard text != "\n" else { return tap("Enter") }
+        if !heldKeys.codes.isEmpty, text.count == 1, let code = TerminalKeys.code(of: text) {
+            return tap(code, shift: text != text.lowercased())
+        }
         input(["type": "text", "text": text])
     }
 
-    fileprivate func tap(_ code: String) {
+    /// Presses a key, with the modifiers the key bar holds, which it then lets go.
+    fileprivate func tap(_ code: String, shift: Bool = false) {
+        let modifiers = heldKeys.codes + (shift ? ["ShiftLeft"] : [])
+        heldKeys.release()
+        for modifier in modifiers { input(["type": "key", "code": modifier, "down": true]) }
         input(["type": "key", "code": code, "down": true])
         input(["type": "key", "code": code, "down": false])
+        for modifier in modifiers.reversed() { input(["type": "key", "code": modifier, "down": false]) }
+    }
+
+    private func keyBar() -> UIView {
+        let bar = ScreenKeyBar(
+            held: heldKeys, key: { [weak self] code in self?.tap(code) }, paste: { [weak self] in self?.paste() },
+            hide: { [weak self] in _ = self?.keyboard.resignFirstResponder() })
+        let host = UIHostingController(rootView: bar)
+        host.sizingOptions = .intrinsicContentSize
+        host.view.backgroundColor = .clear
+        host.view.autoresizingMask = .flexibleWidth
+        host.view.frame.size = host.view.intrinsicContentSize
+        return host.view
+    }
+
+    /// Types the text copied on this device on the screen, and copies it there too.
+    private func paste() {
+        guard let text = Platform.copiedText else { return }
+        input(ScreenModel.copied(text))
+        ScreenModel.pasted(text).forEach(input)
     }
 }
 
 /// The keyboard on the screen, whose text and keys go to the server.
 private final class ScreenKeyboard: UIView, UIKeyInput {
     weak var picture: ScreenPictureView?
+    var bar: UIView?
     var autocorrectionType = UITextAutocorrectionType.no
     var autocapitalizationType = UITextAutocapitalizationType.none
     var spellCheckingType = UITextSpellCheckingType.no
@@ -286,6 +449,7 @@ private final class ScreenKeyboard: UIView, UIKeyInput {
     var smartInsertDeleteType = UITextSmartInsertDeleteType.no
 
     override var canBecomeFirstResponder: Bool { true }
+    override var inputAccessoryView: UIView? { bar }
     var hasText: Bool { true }
 
     func insertText(_ text: String) { picture?.type(text) }

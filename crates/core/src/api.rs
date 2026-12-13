@@ -1365,6 +1365,11 @@ pub enum Event {
     Screen {
         screen: crate::screen::ScreenView,
     },
+    /// The text copied on a watched screen's server, for the client to copy too.
+    ScreenClipboard {
+        screen_id: String,
+        text: String,
+    },
     /// How a watched terminal stands, and what changed of it.
     Terminal {
         terminal: crate::terminal::TerminalView,

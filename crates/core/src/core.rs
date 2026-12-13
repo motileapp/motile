@@ -20,7 +20,7 @@ use motile_protocol::identity::{DeviceKey, random_token};
 use motile_protocol::link::{BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
 use motile_protocol::now;
 use motile_protocol::quotes;
-use motile_protocol::screen::ScreenInput;
+use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate};
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
@@ -2806,6 +2806,9 @@ impl Core {
                     let events = sink.clone();
                     let watched = link
                         .watch_screen(size, bot.clone(), received, |packet| {
+                            if let Packet::Update(ScreenUpdate::Clipboard { text }) = packet {
+                                return events(Event::ScreenClipboard { screen_id: view.screen_id.clone(), text });
+                            }
                             if view.take(packet) {
                                 events(Event::Screen { screen: view.clone() });
                             }
