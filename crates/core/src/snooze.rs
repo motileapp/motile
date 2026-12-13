@@ -14,19 +14,9 @@ pub struct Preset {
 /// The times a snooze menu offers, the soonest first, each once: in an hour, in three, this
 /// evening while it is still to come, tomorrow morning and next Monday morning.
 pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
-    let today = now.date_naive();
-    let monday = today + Duration::days(i64::from(7 - today.weekday().num_days_from_monday()));
-    let candidates = [
-        ("In 1 Hour", Some(now + Duration::hours(1))),
-        ("In 3 Hours", Some(now + Duration::hours(3))),
-        ("This Evening", at(today, 18, 0).filter(|evening| *evening > now)),
-        ("Tomorrow", at(today + Duration::days(1), 9, 0)),
-        ("Next Week", at(monday, 9, 0)),
-    ];
     let mut presets: Vec<Preset> = Vec::new();
-    for (label, until) in candidates {
+    for (label, until) in candidates(now) {
         let Some(until) = until else { continue };
-        let until = until.timestamp() as f64;
         if presets.iter().any(|preset| (preset.until / 60.0).floor() == (until / 60.0).floor()) {
             continue;
         }
@@ -34,6 +24,26 @@ pub fn presets(now: DateTime<Local>) -> Vec<Preset> {
     }
     presets.sort_by(|one, other| one.until.total_cmp(&other.until));
     presets
+}
+
+/// When the preset a menu offered as `label` ends if it is picked `now`: a menu can be read long
+/// before it is clicked, and "In 1 Hour" means an hour from the click. None once it can't be had,
+/// as this evening after six.
+pub fn preset(label: &str, now: DateTime<Local>) -> Option<f64> {
+    candidates(now).into_iter().find(|(candidate, _)| *candidate == label)?.1
+}
+
+fn candidates(now: DateTime<Local>) -> [(&'static str, Option<f64>); 5] {
+    let today = now.date_naive();
+    let monday = today + Duration::days(i64::from(7 - today.weekday().num_days_from_monday()));
+    [
+        ("In 1 Hour", Some(now + Duration::hours(1))),
+        ("In 3 Hours", Some(now + Duration::hours(3))),
+        ("This Evening", at(today, 18, 0).filter(|evening| *evening > now)),
+        ("Tomorrow", at(today + Duration::days(1), 9, 0)),
+        ("Next Week", at(monday, 9, 0)),
+    ]
+    .map(|(label, until)| (label, until.map(|until| until.timestamp() as f64)))
 }
 
 /// When a snooze the user set ends: a day ("2026-11-06") and a time of it ("9:30", "21:30",
@@ -75,6 +85,7 @@ fn time_of_day(text: &str) -> Option<NaiveTime> {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Ask {
     Presets,
+    Preset { label: String },
     Custom { day: String, time: String },
 }
 
@@ -82,6 +93,10 @@ enum Ask {
 pub fn snooze_json(input: &str) -> String {
     let answer: Value = match serde_json::from_str(input) {
         Ok(Ask::Presets) => json!({ "presets": presets(Local::now()) }),
+        Ok(Ask::Preset { label }) => match preset(&label, Local::now()) {
+            Some(until) => json!({ "until": until }),
+            None => json!({ "error": format!("{label} has passed.") }),
+        },
         Ok(Ask::Custom { day, time }) => match custom(&day, &time, Local::now()) {
             Ok(until) => json!({ "until": until }),
             Err(error) => json!({ "error": error }),
@@ -118,6 +133,17 @@ mod tests {
         let presets = presets(local("2026-11-08", "19:00"));
 
         assert_eq!(labels(&presets), ["In 1 Hour", "In 3 Hours", "Tomorrow"]);
+    }
+
+    #[test]
+    fn a_preset_is_timed_from_when_it_is_picked() {
+        let picked = local("2026-11-04", "19:30");
+
+        assert_eq!(preset("In 1 Hour", picked), Some(local("2026-11-04", "20:30").timestamp() as f64));
+        assert_eq!(preset("Tomorrow", picked), Some(local("2026-11-05", "9:00").timestamp() as f64));
+        assert_eq!(preset("Next Week", picked), Some(local("2026-11-09", "9:00").timestamp() as f64));
+        assert_eq!(preset("This Evening", picked), None, "the evening has come");
+        assert_eq!(preset("Someday", picked), None);
     }
 
     #[test]

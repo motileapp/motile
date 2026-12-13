@@ -21,6 +21,13 @@ enum Snooze {
         return ask(["type": "presets"], Answer.self)?.presets ?? []
     }
 
+    /// When the preset a menu offered ends if it is picked now: the menu may have been built long
+    /// before, and "In 1 Hour" means an hour from the click. Nil once it has passed.
+    static func until(_ preset: SnoozePreset) -> Double? {
+        struct Answer: Decodable { let until: Double? }
+        return ask(["type": "preset", "label": preset.label], Answer.self)?.until
+    }
+
     /// When a snooze written as a day and a time ends, or why it can't.
     static func until(day: Day, time: String) -> Result<Double, SnoozeError> {
         struct Answer: Decodable {
@@ -61,7 +68,7 @@ struct SnoozeItems: View {
 
     var body: some View {
         ForEach(Snooze.presets, id: \.self) { preset in
-            Button(preset.title) { store.snooze(threadIDs, until: preset.until, fromSidebar: fromSidebar) }
+            Button(preset.title) { store.snooze(threadIDs, preset: preset, fromSidebar: fromSidebar) }
         }
         Divider()
         Button("Custom") { store.customSnooze = CustomSnooze(threadIDs: threadIDs, fromSidebar: fromSidebar) }

@@ -1036,12 +1036,18 @@ impl Store {
         }
     }
 
-    /// Snoozes the open thread until the time the menus offer at `index`, as they offer them now.
-    pub fn snooze_open_thread(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// Snoozes the open thread until the time a menu offered as `label`, timed from now.
+    pub fn snooze_open_thread(&mut self, label: &str, cx: &mut Context<Self>) {
         let Some(thread) = self.changeable_thread() else { return };
-        let Some((_, until)) = snooze_presets().get(index).cloned() else { return };
         let id = thread.id.clone();
-        self.snooze(&[id], until, false, cx);
+        self.snooze_until_preset(&[id], label, false, cx);
+    }
+
+    /// Snoozes threads until the time a menu offered as `label`, timed from now: the menu may have
+    /// been built long before, and "In 1 Hour" means an hour from the click.
+    pub fn snooze_until_preset(&mut self, ids: &[String], label: &str, from_sidebar: bool, cx: &mut Context<Self>) {
+        let Some(until) = motile_core::snooze::preset(label, chrono::Local::now()) else { return };
+        self.snooze(ids, until, from_sidebar, cx);
     }
 
     pub fn snoozes(&self, thread: &ThreadInfo) -> bool {
@@ -1138,9 +1144,9 @@ impl Store {
     }
 }
 
-/// The times a snooze menu offers, as the core picks them, each with its title: "In 1 Hour
-/// (3:15 PM)", "Next Week (Mon 9:00 AM)".
-pub fn snooze_presets() -> Vec<(String, f64)> {
+/// The times a snooze menu offers, as the core picks them, each as its label and its title: "In 1
+/// Hour (3:15 PM)", "Next Week (Mon 9:00 AM)".
+pub fn snooze_presets() -> Vec<(&'static str, String)> {
     let today = chrono::Local::now().date_naive();
     motile_core::snooze::presets(chrono::Local::now())
         .into_iter()
@@ -1153,7 +1159,7 @@ pub fn snooze_presets() -> Vec<(String, f64)> {
             } else {
                 crate::format::date(preset.until, "EEEjmm", "%a %H:%M")
             };
-            (format!("{} ({when})", preset.label), preset.until)
+            (preset.label, format!("{} ({when})", preset.label))
         })
         .collect()
 }

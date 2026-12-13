@@ -519,7 +519,7 @@ extension AppStore {
         if thread.section == .snoozed { return RowAction(title: "Wake") { self.wake([thread.id]) } }
         guard snoozes(thread) else { return nil }
         let presets = Snooze.presets.map { preset in
-            RowAction(title: preset.title) { self.snooze([thread.id], until: preset.until, fromSidebar: true) }
+            RowAction(title: preset.title) { self.snooze([thread.id], preset: preset, fromSidebar: true) }
         }
         let custom = RowAction(title: "Custom") { self.customSnooze = CustomSnooze(threadIDs: [thread.id], fromSidebar: true) }
         return RowAction(title: "Snooze", children: [presets, [custom]])
