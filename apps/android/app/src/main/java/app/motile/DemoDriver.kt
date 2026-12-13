@@ -282,7 +282,7 @@ object DemoDriver {
             "makebot" -> store.createBot(NewBot(name = rest, serverID = store.botServers.firstOrNull()?.id))
             "makegroup" -> {
                 val serverID = store.groupServers.firstOrNull()?.id ?: return
-                store.newGroup = NewGroup(serverID, store.groupableBots(serverID).take(3).map { it.id })
+                store.newGroup = NewGroup(serverID, members = store.groupableBots(serverID).take(3).map { it.id })
                 store.createGroup()
             }
             "member" -> store.chipBotID = store.bots.values.firstOrNull { it.name.contains(rest, ignoreCase = true) }?.id

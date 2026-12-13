@@ -386,4 +386,10 @@ fun botEffort(effort: String, model: ModelInfo?): String {
 }
 
 /** The group chat the New Group Chat sheet makes. */
-data class NewGroup(val serverID: String? = null, val members: List<String> = emptyList(), val creating: Boolean = false)
+data class NewGroup(
+    val serverID: String? = null,
+    /** Left empty, it is the members' names. */
+    val title: String = "",
+    val members: List<String> = emptyList(),
+    val creating: Boolean = false,
+)

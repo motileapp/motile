@@ -150,6 +150,16 @@ struct NewGroupView: View {
         Binding { new.members } set: { store.newGroup?.members = $0 }
     }
 
+    private var title: Binding<String> {
+        Binding { new.title } set: { store.newGroup?.title = $0 }
+    }
+
+    /// What the name shows while empty: the picked members' names.
+    private var namesTitle: String {
+        let names = store.namesTitle(of: new.members)
+        return names.isEmpty ? "Optional" : names
+    }
+
     private func pick(server: String) {
         guard server != new.serverID else { return }
         store.newGroup?.serverID = server
@@ -166,6 +176,11 @@ struct NewGroupView: View {
             Text("New Group Chat")
                 .font(.ui(.lg, weight: .semibold))
                 .padding(.bottom, 16)
+            FormField("Name") {
+                InputField(namesTitle, text: title)
+                    .onReturn(submitting: new.members.count >= 2) { store.createGroup() }
+            }
+            .padding(.bottom, 16)
             if servers.count > 1 {
                 FormField("Server") {
                     ServerField(servers: servers, selected: new.serverID) { pick(server: $0) }
@@ -203,6 +218,11 @@ struct NewGroupView: View {
     var body: some View {
         NavigationStack {
             SettingsList {
+                Section {
+                    TextField(namesTitle, text: title)
+                } header: {
+                    Text("Name")
+                }
                 if servers.count > 1 {
                     Section {
                         Picker("Server", selection: Binding { new.serverID ?? "" } set: { pick(server: $0) }) {
@@ -245,6 +265,8 @@ struct GroupSettingsDraft: Equatable {
     var members: [String]
     var muted: Bool
 
+    static let titleCaption = "Left empty, it is the members' names."
+
     init(group: GroupInfo) {
         title = group.titled ? group.title : ""
         members = group.members
@@ -262,7 +284,7 @@ struct GroupSettingsDraft: Equatable {
     }
 }
 
-/// A group chat's settings: its title, its members and whether it alerts. A sheet on iOS; on the
+/// A group chat's settings: its name, its members and whether it alerts. A sheet on iOS; on the
 /// Mac, a page in place of the chat.
 struct GroupSettingsView: View {
     @Environment(AppStore.self) private var store
@@ -279,12 +301,7 @@ struct GroupSettingsView: View {
         return !draft.change(from: opened).isEmpty
     }
     private var enough: Bool { (draft?.members.count ?? 0) >= 2 }
-    /// The title it has untitled, as the server writes it: "Scout, Nap & Ledger".
-    private var namesTitle: String {
-        let names = (draft?.members ?? group.faces.map(\.id)).compactMap { id in bots.first { $0.id == id }?.name }
-        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " & " + last
-    }
+    private var namesTitle: String { store.namesTitle(of: draft?.members ?? group.members) }
 
     private func bind<Value>(_ path: WritableKeyPath<GroupSettingsDraft, Value>) -> Binding<Value> {
         Binding { (draft ?? GroupSettingsDraft(group: group))[keyPath: path] } set: { draft?[keyPath: path] = $0 }
@@ -325,7 +342,7 @@ struct GroupSettingsView: View {
                 VStack(alignment: .leading, spacing: SettingsGroupTitle.groupGap) {
                     SettingsGroup("group.profile", "Profile") {
                         SettingsRow {
-                            SettingsLabel("Title", description: "Left empty, it is the members' names.")
+                            SettingsLabel("Name", description: GroupSettingsDraft.titleCaption)
                         } trailing: {
                             InputField(namesTitle, text: bind(\.title), size: .large)
                                 .frame(width: 300)
@@ -368,9 +385,9 @@ struct GroupSettingsView: View {
                 Section {
                     TextField(namesTitle, text: bind(\.title))
                 } header: {
-                    Text("Title")
+                    Text("Name")
                 } footer: {
-                    Text("Left empty, it is the members' names.")
+                    Text(GroupSettingsDraft.titleCaption)
                 }
                 Section {
                     GroupMemberPicker(bots: bots, picked: bind(\.members))

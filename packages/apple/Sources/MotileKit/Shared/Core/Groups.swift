@@ -114,6 +114,8 @@ struct GroupInfo: Equatable, Identifiable {
 /// The group chat the New Group Chat picker makes.
 struct NewGroup: Equatable {
     var serverID: String?
+    /// Left empty, it is the members' names.
+    var title = ""
     var members: [String] = []
     var creating = false
 }
@@ -191,6 +193,13 @@ extension AppStore {
         bots.values.filter { $0.serverID == serverID && !$0.deleting }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
+    /// The title a group chat of `members` has untitled, as the server writes it: "Scout, Nap & Ledger".
+    func namesTitle(of members: [String]) -> String {
+        let names = members.compactMap { bots[$0]?.name }
+        guard let last = names.last, names.count > 1 else { return names.first ?? "" }
+        return names.dropLast().joined(separator: ", ") + " & " + last
+    }
+
     /// The servers with two bots or more, the composer's first.
     var groupServers: [Server] {
         botServers.filter { groupableBots(on: $0.id).count >= 2 }
@@ -210,7 +219,9 @@ extension AppStore {
         guard var new = newGroup, !new.creating, new.members.count >= 2, let serverID = new.serverID else { return }
         new.creating = true
         newGroup = new
-        let group: JSON = ["id": UUID().uuidString.lowercased(), "members": new.members]
+        var group: JSON = ["id": UUID().uuidString.lowercased(), "members": new.members]
+        let title = new.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !title.isEmpty { group["title"] = title }
         core.send("request", ["server_id": serverID, "request": ["type": "create_group", "group": group]]) { [weak self] result in
             guard let self else { return }
             switch result {

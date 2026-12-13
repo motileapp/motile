@@ -98,6 +98,8 @@ pub struct NewBotRuns {
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct NewGroupForm {
     pub server_id: Option<String>,
+    /// Left empty, it is the members' names.
+    pub title: String,
     /// The bots picked, in the order they answer.
     pub members: Vec<String>,
     pub creating: bool,
@@ -596,7 +598,7 @@ impl Store {
             .and_then(|id| self.bot(id))
             .map(|bot| bot.server_id.clone())
             .or_else(|| self.group_servers().first().map(|server| server.id.clone()));
-        self.bots.new_group = Some(NewGroupForm { server_id, members, creating: false });
+        self.bots.new_group = Some(NewGroupForm { server_id, members, ..NewGroupForm::default() });
     }
 
     /// Makes the group chat of the form's bots and opens it once its server has it.
@@ -607,7 +609,8 @@ impl Store {
             return;
         }
         form.creating = true;
-        let group = NewGroup { id: Some(uuid::Uuid::new_v4().to_string()), title: None, members: form.members.clone() };
+        let title = Some(form.title.trim().to_string()).filter(|title| !title.is_empty());
+        let group = NewGroup { id: Some(uuid::Uuid::new_v4().to_string()), title, members: form.members.clone() };
         let server = server_id.clone();
         self.request_then(&server_id, Request::CreateGroup { group }, move |store, reply, cx| {
             let made =
