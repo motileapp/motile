@@ -14,7 +14,7 @@ use hpke::{Deserializable, Kem, OpModeR, OpModeS, Serializable};
 use serde::{Deserialize, Serialize};
 
 use crate::identity::{DeviceKey, x25519_public};
-use crate::wire::Thread;
+use crate::wire::{BotFace, Thread};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[serde(rename_all = "snake_case")]
@@ -43,6 +43,11 @@ impl AlertKind {
     /// Waits for the user: shown even through a Focus that lets time-sensitive alerts through.
     pub fn waits_for_user(self) -> bool {
         matches!(self, Self::Approval | Self::Question | Self::Plan | Self::Dialog)
+    }
+
+    /// Its detail is what a bot or a group chat said, which the notification shows as its message.
+    pub fn says_what_was_said(self) -> bool {
+        matches!(self, Self::Replied | Self::Routine)
     }
 
     pub fn headline(self) -> &'static str {
@@ -88,7 +93,8 @@ pub struct Alert {
     /// one the thread's agent started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
-    /// What the notification says under the thread's title: "Needs your approval · Run greet.py".
+    /// What the notification says under the thread's title: "Needs your approval · Run greet.py",
+    /// or what a bot or a group chat said when it replied or ran a routine.
     pub body: String,
     pub at: f64,
     /// The bot whose chat `thread_id` is, which the alert opens: `thread_title` is its name.
@@ -97,6 +103,9 @@ pub struct Alert {
     /// The group chat whose chat `thread_id` is, which the alert opens: `thread_title` is its title.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group_id: Option<String>,
+    /// The face of `bot_id`, which the clients draw as the notification's sender.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub face: Option<BotFace>,
 }
 
 pub struct NewAlert {
@@ -108,12 +117,14 @@ pub struct NewAlert {
     pub detail: Option<String>,
     pub bot_id: Option<String>,
     pub group_id: Option<String>,
+    pub face: Option<BotFace>,
 }
 
 impl Alert {
     pub fn new(new: NewAlert, id: String, at: f64) -> Self {
         let detail = new.detail.filter(|detail| !detail.trim().is_empty());
         let body = match &detail {
+            Some(said) if new.kind.says_what_was_said() => said.clone(),
             Some(detail) => format!("{} · {detail}", new.kind.headline()),
             None => new.kind.headline().to_string(),
         };
@@ -129,6 +140,7 @@ impl Alert {
             at,
             bot_id: new.bot_id,
             group_id: new.group_id,
+            face: new.face,
         }
     }
 }
@@ -449,8 +461,17 @@ mod tests {
             detail: detail.map(String::from),
             bot_id: None,
             group_id: None,
+            face: None,
         };
         Alert::new(new, "a".into(), 1.0)
+    }
+
+    #[test]
+    fn a_notification_says_what_happened_or_what_a_bot_said() {
+        assert_eq!(alert(AlertKind::Approval, Some("Run greet.py")).body, "Needs your approval · Run greet.py");
+        assert_eq!(alert(AlertKind::Finished, None).body, "Finished");
+        assert_eq!(alert(AlertKind::Replied, Some("Deploys went out fine.")).body, "Deploys went out fine.");
+        assert_eq!(alert(AlertKind::Replied, None).body, "Replied");
     }
 
     #[test]

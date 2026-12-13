@@ -5,6 +5,8 @@
 #
 # MOTILE_AUTH_URL, if set, becomes the auth server the client signs in with (default https://auth.motile.app).
 # MOTILE_SIGN_IDENTITY, if set, is the Developer ID certificate the client is signed with.
+# MOTILE_PROVISIONING_PROFILE, if set with it, is the Developer ID provisioning profile the client
+# carries, which allows what Resources/Motile.entitlements can't: bot alerts as messages from the bot.
 # MOTILE_DEV_BUILD=1 builds the dev app's client into build/Motile Dev.app instead, optimized but a file
 # at a time, so on every core and only what changed. It isn't for judging speed.
 set -euo pipefail
@@ -71,13 +73,28 @@ cat > "$APP/Contents/Info.plist" <<PLIST
             <key>CFBundleURLSchemes</key><array><string>motile</string></array>
         </dict>
     </array>
+    <key>NSUserActivityTypes</key><array><string>INSendMessageIntent</string></array>
     <key>MotileAuthURL</key><string>${MOTILE_AUTH_URL:-https://auth.motile.app}</string>
 </dict>
 </plist>
 PLIST
 
 if [ -n "${MOTILE_SIGN_IDENTITY:-}" ]; then
-    codesign --force --options runtime --timestamp --entitlements Resources/Motile.entitlements --sign "$MOTILE_SIGN_IDENTITY" "$APP"
+    ENTITLEMENTS="Resources/Motile.entitlements"
+    if [ -n "${MOTILE_PROVISIONING_PROFILE:-}" ]; then
+        # The profile's entitlements that the client asks for, with the app and team they name.
+        cp "$MOTILE_PROVISIONING_PROFILE" "$APP/Contents/embedded.provisionprofile"
+        PROFILE="$(mktemp)"
+        security cms -D -i "$MOTILE_PROVISIONING_PROFILE" > "$PROFILE"
+        ENTITLEMENTS="$(mktemp).entitlements"
+        cp Resources/Motile.entitlements "$ENTITLEMENTS"
+        # PlistBuddy, as the keys' dots would be a path to plutil.
+        for KEY in com.apple.application-identifier com.apple.developer.team-identifier; do
+            /usr/libexec/PlistBuddy -c "Add :$KEY string $(/usr/libexec/PlistBuddy -c "Print :Entitlements:$KEY" "$PROFILE")" "$ENTITLEMENTS"
+        done
+        /usr/libexec/PlistBuddy -c "Add :com.apple.developer.usernotifications.communication bool true" "$ENTITLEMENTS"
+    fi
+    codesign --force --options runtime --timestamp --entitlements "$ENTITLEMENTS" --sign "$MOTILE_SIGN_IDENTITY" "$APP"
 else
     codesign --force --deep --sign - "$APP" >/dev/null
 fi

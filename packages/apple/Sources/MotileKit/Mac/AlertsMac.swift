@@ -1,5 +1,7 @@
 #if os(macOS)
 import AppKit
+import MotileShared
+import Security
 import UserNotifications
 
 /// Shows the alerts the core gives as a Mac does: a notification for each thread, the system's
@@ -51,7 +53,39 @@ final class MacAlerts: NSObject, AlertPresenting, UNUserNotificationCenterDelega
         content.threadIdentifier = alert.threadId
         content.userInfo = ["server_id": alert.serverId, "thread_id": alert.threadId]
         if event.shown.sound { content.sound = .default }
-        center.add(UNNotificationRequest(identifier: alert.threadId, content: content, trigger: nil))
+        let picture = store?.bot(alert.botId).flatMap { BotPicture.png($0.drawing, color: $0.color.rawValue) }
+        guard let picture else {
+            return center.add(UNNotificationRequest(identifier: alert.threadId, content: content, trigger: nil))
+        }
+        let shown: UNNotificationContent = content
+        Task { @MainActor in
+            let content = await self.fromBot(shown, of: alert, picture: picture)
+            try? await center.add(UNNotificationRequest(identifier: alert.threadId, content: content, trigger: nil))
+        }
+    }
+
+    /// A bot's alert as a message from the bot, with its face as the sender's picture. A build
+    /// without the provisioning profile that allows it, as the dev app is, shows the face beside
+    /// what the alert says instead.
+    private func fromBot(_ content: UNNotificationContent, of alert: PushedAlert, picture: Data) async -> UNNotificationContent {
+        if Self.showsMessages, let message = await BotMessage.content(content, of: alert, picture: picture) { return message }
+        guard let attachment = attachment(picture), let content = content.mutableCopy() as? UNMutableNotificationContent else { return content }
+        content.attachments = [attachment]
+        return content
+    }
+
+    /// Motile was signed with the communication notifications entitlement.
+    private static let showsMessages: Bool = {
+        guard let task = SecTaskCreateFromSelf(nil) else { return false }
+        let value = SecTaskCopyValueForEntitlement(task, "com.apple.developer.usernotifications.communication" as CFString, nil)
+        return (value as? Bool) == true
+    }()
+
+    private func attachment(_ png: Data) -> UNNotificationAttachment? {
+        let file = FileManager.default.temporaryDirectory.appending(path: "bot-\(UUID().uuidString).png")
+        guard (try? png.write(to: file)) != nil else { return nil }
+        // The system moves the file into its own store.
+        return try? UNNotificationAttachment(identifier: "picture", url: file, options: [UNNotificationAttachmentOptionsTypeHintKey: "public.png"])
     }
 
     func threadOpened(serverId: String, threadId: String) {

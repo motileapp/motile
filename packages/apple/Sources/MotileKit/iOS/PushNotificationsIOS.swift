@@ -53,6 +53,7 @@ final class PushNotifications: NSObject {
         guard let store, store.ready else { return }
         guard store.account.signedIn else { return forgetSecret() }
         keepSecret()
+        store.loadBotFaces()
         askOnce()
         if !store.notificationSettings.live { endLiveActivities() }
         register()

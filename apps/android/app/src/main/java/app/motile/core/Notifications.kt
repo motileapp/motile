@@ -173,6 +173,11 @@ data class PushedAlert(
     val threadTitle: String,
     val project: String,
     val body: String,
+    /** When it happened, in seconds since 1970. */
+    val at: Double = 0.0,
+    /** The bot whose chat it is, and its face, which the notification shows as its sender. */
+    val botID: String? = null,
+    val face: PushedFace? = null,
 ) {
     companion object {
         fun of(json: JSON) = PushedAlert(
@@ -183,9 +188,15 @@ data class PushedAlert(
             threadTitle = json.string("thread_title"),
             project = json.string("project"),
             body = json.string("body"),
+            at = json.double("at"),
+            botID = json.optionalString("bot_id"),
+            face = json.obj("face")?.let { PushedFace(it.string("shape"), it.string("color")) },
         )
     }
 }
+
+/** A bot's face as an alert names it: its shape and colour, "cloud" and "blue". */
+data class PushedFace(val shape: String, val color: String)
 
 enum class WorkState(val raw: String) {
     Working("working"), Waiting("waiting"), Finished("finished"), Failed("failed"), Other("other");

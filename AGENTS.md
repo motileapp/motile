@@ -547,8 +547,10 @@ Every push to `main` that touches the server, the auth server, the gateway, the 
 app or the Android app is a release: the `Release` workflow publishes everything as a GitHub
 release. Its version is the first two numbers of `version` in `Cargo.toml` and the commit count as
 the third (`scripts/release-version.sh`), so set `version` only to change the first two. The Mac
-app is signed and notarized with the `APPLE_*` secrets; the gateway's image,
-`ghcr.io/motileapp/motile-gateway`, is built from `apps/gateway/Dockerfile` once the release exists.
+app is signed and notarized with the `APPLE_*` secrets, and carries the Developer ID profile in
+`MACOS_PROVISIONING_PROFILE`, which lets a bot's alert show as a message from the bot; the
+gateway's image, `ghcr.io/motileapp/motile-gateway`, is built from `apps/gateway/Dockerfile` once
+the release exists.
 
 The Android app is signed with the key in the `ANDROID_KEYSTORE`, `ANDROID_KEYSTORE_PASSWORD` and
 `ANDROID_KEY_ALIAS` secrets. Every release must be signed with that one key, or installed clients

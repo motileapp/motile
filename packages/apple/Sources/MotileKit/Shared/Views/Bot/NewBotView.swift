@@ -1,3 +1,4 @@
+import MotileShared
 import SwiftUI
 
 /// The face pickers: a row of shapes and a row of colours, alike buttons that light under the pointer
