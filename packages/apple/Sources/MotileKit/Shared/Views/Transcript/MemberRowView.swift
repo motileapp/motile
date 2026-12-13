@@ -86,9 +86,9 @@ struct ChatBubble {
     }
 }
 
-/// Who of a group chat answers from here: its face in the column of the faces, as beside its
-/// bubbles, and its name in its colour where the text starts. Its first bubble takes its place, and
-/// the face and the name move to theirs on it.
+/// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
+/// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
+/// place, and the face and the name move to theirs on it, the name only across.
 final class MemberRowView: RowView {
     /// Where the face and the name's baseline start are, in the transcript's document or in a row.
     struct Marks {
@@ -100,19 +100,17 @@ final class MemberRowView: RowView {
         }
     }
 
-    private static let lineHeight = scaled(22)
-    private static let top = scaled(14)
+    private static let nameY = ProseRowView.speakerGap + ChatBubble.nameTop
+    /// The middle of the name's letters, which the face is centred on, as `levelWithFirstLine`
+    /// centres an icon.
+    private static let middle = nameY + (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
 
-    static var height: CGFloat { top + lineHeight + 2 }
-
-    private static let font = PlatformFont.ui(.sm, weight: .semibold)
-    /// The middle of the name's line, from the top of its label, which the face is centred on, as
-    /// `levelWithFirstLine` centres an icon.
-    private static let lineMiddle = (font.ascender - font.descender) / 2
-    private static let textHeight = ceil(font.ascender - font.descender + font.leading)
+    static let height = (middle + scaled(11) + 2).rounded()
+    /// Smaller than a bubble's, to suit the name alone; it grows to that as the bubble comes.
+    private static let faceSide = scaled(20)
 
     private let face = BotFaceView()
-    private let name = TextLabel(font: font, color: Theme.foreground)
+    private let name = NameLineView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -126,21 +124,21 @@ final class MemberRowView: RowView {
         super.configure(row)
         guard case .member(let member) = row.kind else { return }
         face.show(member.drawing, color: member.color)
-        name.string = member.name
+        name.name = member.name
         name.color = Theme.named(member.color.token) ?? Theme.foreground
     }
 
     /// Where its face and its name are, in its superview.
     var marks: Marks {
-        Marks(face: face.frame, name: CGPoint(x: name.frame.minX, y: name.frame.minY + name.baselineFromTop))
+        Marks(face: face.frame, name: CGPoint(x: name.frame.minX, y: name.frame.minY + ChatBubble.nameBaseline))
             .offsetBy(dx: frame.minX, dy: frame.minY)
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let side = ChatBubble.faceSide
-        let middle = Self.top + Self.lineHeight / 2
-        face.frame = CGRect(x: -ChatBubble.facesColumn, y: (middle - side / 2).rounded(), width: side, height: side)
-        name.frame = CGRect(x: 0, y: (middle - Self.lineMiddle).rounded(), width: width, height: Self.textHeight)
+        let side = Self.faceSide
+        let x = -ChatBubble.facesColumn + ((ChatBubble.faceSide - side) / 2).rounded()
+        face.frame = CGRect(x: x, y: (Self.middle - side / 2).rounded(), width: side, height: side)
+        name.frame = CGRect(x: 0, y: Self.nameY, width: width, height: ChatBubble.nameHeight)
         return Self.height
     }
 }

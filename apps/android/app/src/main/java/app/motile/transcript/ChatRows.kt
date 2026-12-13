@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -213,21 +214,35 @@ fun PageCardRow(card: PageCard) {
     }
 }
 
-/** Who of a group chat answers from here: its face in the column of the faces, as beside its bubbles, and its name in its colour where the text starts. Its first bubble takes its place, and the face and the name move to theirs on it. */
+private object MemberRowFace {
+    /** Smaller than a bubble's, to suit the name alone; it grows to that as the bubble comes. */
+    val side = scaled(20f).dp
+}
+
+/** Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its place, and the face and the name move to theirs on it, the name only across. */
 @Composable
 fun MemberRow(member: GroupFace) {
     val palette = LocalPalette.current
     val moves = LocalTranscript.current.moves
+    val nameTop = ChatBubble.speakerGap.dp + ChatText.room(LocalDensity.current).nameTop
     DisposableEffect(member.botID) { onDispose { moves.gone(member.botID) } }
-    Box(Modifier.fillMaxWidth().padding(top = scaled(14f).dp, bottom = 2.dp).height(scaled(22f).dp), contentAlignment = Alignment.CenterStart) {
-        BotFace(
-            member.drawing, member.color, ChatBubbleView.faceSide,
-            Modifier.offset { IntOffset(-ChatBubbleView.facesColumn.roundToPx(), 0) }.onGloballyPositioned { moves.placedFace(member.botID, it) },
-        )
+    Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = scaled(4f).dp)) {
         Text(
             member.name, Modifier.onGloballyPositioned { moves.placedName(member.botID, it) },
-            style = Theme.ui(TextSize.Sm, FontWeight.SemiBold), color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+        Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
+            Box(
+                Modifier.width(ChatBubbleView.faceSide).wrapContentHeight(unbounded = true)
+                    .offset { IntOffset(-ChatBubbleView.facesColumn.roundToPx(), 0) },
+                contentAlignment = Alignment.Center,
+            ) {
+                BotFace(
+                    member.drawing, member.color, MemberRowFace.side,
+                    Modifier.onGloballyPositioned { moves.placedFace(member.botID, it) },
+                )
+            }
+        }
     }
 }
 

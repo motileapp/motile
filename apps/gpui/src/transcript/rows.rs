@@ -764,6 +764,11 @@ fn bubble_above(bubble: &Bubble) -> f32 {
     }
 }
 
+/// Where a group chat's first bubble of a speaker puts its name's line, from the row's top.
+pub(super) fn first_name_top(cx: &App) -> f32 {
+    CHAT_SPEAKER_GAP + ChatText::of(cx).name_top
+}
+
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.
 fn is_chat(ctx: &RowContext, cx: &App) -> bool {
     let Some(chat_id) = ctx.thread_id.as_deref() else { return false };
@@ -1127,8 +1132,8 @@ const CUT_FADE_LINES: f32 = 2.5;
 /// How far a bubble's ink is from its top and bottom: its tallest letters' tops and its last
 /// baseline.
 const CHAT_INK_PADDING: f32 = 13.;
-const NAME_SIZE: TextSize = TextSize::Sm;
-const NAME_LINE: f32 = 16.;
+pub(super) const NAME_SIZE: TextSize = TextSize::Sm;
+pub(super) const NAME_LINE: f32 = 16.;
 /// How much taller than its capitals the UI font's tallest letters (l, h, d) stand: 720 and 700
 /// of DM Sans's 1000 units. Not every system reads a glyph's bounds.
 const TALLEST_OVER_CAPS: f32 = 720. / 700.;

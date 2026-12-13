@@ -9,7 +9,7 @@ use motile_protocol::wire::RunOutcome;
 
 use super::kit::RowButton;
 use super::model::RowModel;
-use super::rows::{CHAT_FACE, CHAT_FACE_GAP, RowContext, note_line};
+use super::rows::{CHAT_FACE, CHAT_FACE_GAP, NAME_LINE, NAME_SIZE, RowContext, first_name_top, note_line};
 use crate::theme::{ControlSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::icons;
@@ -21,8 +21,10 @@ const TILE_SIDE: f32 = 36.;
 const TILE_INSET: f32 = (CARD_HEIGHT - TILE_SIDE) / 2.;
 const BUTTON_MARGIN: f32 = (CARD_HEIGHT - ControlSize::Regular.height()) / 2.;
 const CARD_LINE: f32 = 16.;
-const MEMBER_TOP: f32 = 14.;
-const MEMBER_LINE: f32 = 22.;
+/// The room under the middle of a member's name.
+const MEMBER_BELOW: f32 = 13.;
+/// A member's face beside its name alone, smaller than a bubble's; it grows to that as the bubble comes.
+const MEMBER_FACE: f32 = 20.;
 const TIME_ABOVE: f32 = 14.;
 const TIME_BELOW: f32 = 6.;
 
@@ -130,27 +132,36 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
     div().pt(px(above)).pb(px(below)).child(card).into_any_element()
 }
 
-/// Who of a group chat answers from here: its face in the column of the faces, as beside its
-/// bubbles, centred on its name, and its name in its colour where the text starts.
-/// Its bubbles take its place, and the face and the name move to theirs on them.
+/// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
+/// centred on its name, and its name in its colour as high as its first bubble's will be.
+/// That bubble takes its place, and the face and the name move to theirs on it, the name only across.
 pub fn member_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let RowKind::Member { name, drawing, color, .. } = &model.row.kind else { return div().into_any_element() };
     let color = face_color(color, cx);
     let note = |face| super::member_moves::note(&ctx.moves, &model.row.id, face);
+    let top = first_name_top(cx);
     div()
-        .pt(px(MEMBER_TOP))
-        .pb(px(2.))
-        .h(px(MEMBER_TOP + MEMBER_LINE + 2.))
+        .pt(px(top))
+        .pb(px(MEMBER_BELOW - NAME_LINE / 2.))
+        .h(px(top + NAME_LINE / 2. + MEMBER_BELOW))
         .flex()
         .items_center()
         .gap(px(CHAT_FACE_GAP))
-        .child(bot_face(drawing, color, CHAT_FACE).relative().child(note(true)))
+        .child(
+            div()
+                .flex_none()
+                .w(px(CHAT_FACE))
+                .flex()
+                .justify_center()
+                .child(bot_face(drawing, color, MEMBER_FACE).relative().child(note(true))),
+        )
         .child(
             div()
                 .relative()
                 .min_w_0()
                 .truncate()
-                .text_size(TextSize::Sm)
+                .text_size(NAME_SIZE)
+                .line_height(px(NAME_LINE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
                 .child(name.clone())
