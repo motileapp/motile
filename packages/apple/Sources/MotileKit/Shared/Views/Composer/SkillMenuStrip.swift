@@ -3,12 +3,15 @@ import SwiftUI
 /// The skills that fit the word being typed, on top of the composer as one of its strips: the
 /// best first, each with what it does and where it comes from, or that they are loading. The
 /// arrows move the light, Return or Tab puts the lit one in, Esc puts the menu away, and a click
-/// puts in the one clicked. It ends below the top of the thread, however little room it has.
+/// puts in the one clicked. The row under a finger is lit in place of the arrows' one. It ends
+/// below the top of the thread, however little room it has.
 struct SkillMenuStrip: View {
     @Environment(AppStore.self) private var store
     /// Nil while the skills load.
     let menu: SkillMenu?
     let room: CGFloat
+    /// The row under a finger, lit in place of the one the keys are on.
+    @State private var pressed: Int?
 
     /// On iOS the description is under the name, where it has room.
     static let rowHeight: CGFloat = Platform.name == "ios" ? scaled(46) : scaled(32)
@@ -39,7 +42,12 @@ struct SkillMenuStrip: View {
                 VStack(spacing: 0) {
                     ForEach(Array(menu.rows.enumerated()), id: \.element.id) { index, row in
                         SkillMenuRow(row: row, thread: row.link.flatMap(store.threadOfLink))
-                            .button(.highlight(radius: Radius.md, lit: index == store.skillHighlight.index, inset: Self.rowInset)) {
+                            .button(
+                                PressedSaying(
+                                    style: .highlight(radius: Radius.md, lit: pressed == nil && index == store.skillHighlight.index, inset: Self.rowInset),
+                                    pressed: { pressed = $0 ? index : pressed == index ? nil : pressed }
+                                )
+                            ) {
                                 store.pickSkill(row)
                             }
                             .onHover { if $0 { store.skillHighlight.point(index) } }
@@ -67,6 +75,17 @@ struct SkillMenuStrip: View {
     }
 
     private static let rowInset = EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: inset)
+}
+
+/// A button's look that says when it is pressed and let go.
+private struct PressedSaying: ButtonStyle {
+    let style: HighlightButtonStyle
+    let pressed: (Bool) -> Void
+
+    func makeBody(configuration: Configuration) -> some View {
+        style.makeBody(configuration: configuration)
+            .onChange(of: configuration.isPressed) { _, isPressed in pressed(isPressed) }
+    }
 }
 
 /// The menu's one row while the skills are asked for.

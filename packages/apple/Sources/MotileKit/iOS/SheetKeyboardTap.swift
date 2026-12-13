@@ -48,9 +48,14 @@ struct SheetKeyboardTap: UIViewRepresentable {
             var inSheet = false
             while let shown = view {
                 if shown is UITextInput || shown is KeepsKeyboard { return false }
-                // A sheet's controllers, its root's children too, have the sheet's presentation;
-                // the screen's own and a full screen cover's have none.
-                if (shown.next as? UIViewController)?.sheetPresentationController != nil { inSheet = true }
+                // A sheet's controllers, its root's children too, were presented and have the
+                // sheet's presentation. A full screen cover's have none, and the screen's own were
+                // never presented, though UIKit gives any controller a sheet's presentation for
+                // when it is.
+                if let controller = shown.next as? UIViewController, controller.presentingViewController != nil,
+                   controller.sheetPresentationController != nil {
+                    inSheet = true
+                }
                 view = shown.superview
             }
             return inSheet && !KeyboardZone.holds(touch)
