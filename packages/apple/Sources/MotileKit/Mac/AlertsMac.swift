@@ -98,12 +98,10 @@ final class MacAlerts: NSObject, AlertPresenting, UNUserNotificationCenterDelega
             return
         }
         clicked = nil
-        NSApp.activate(ignoringOtherApps: true)
-        if let window = NSApp.windows.first(where: \.canBecomeMain) {
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            window.makeKeyAndOrderFront(nil)
-        }
-        store.openThread(serverId: thread.serverID, threadId: thread.threadID)
+        let windows = MacWindows.shared
+        let target = windows.store(showing: thread.threadID) ?? windows.front ?? store
+        windows.bringForward(target)
+        target.openThread(serverId: thread.serverID, threadId: thread.threadID)
     }
 
     /// Keeps the Dock's badge on the store's count, and asks for permission once signed in.

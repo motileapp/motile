@@ -58,7 +58,7 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
     /// control of its own lies over it.
     private func takes(at point: CGPoint) -> Bool {
         guard let window, window.isKeyWindow, !isHiddenOrHasHiddenAncestor, visibleRect.contains(point) else { return false }
-        guard Modals.shared.isEmpty, !DropdownBackdrop.isShown(in: window) else { return false }
+        guard Modals.noneShown, !DropdownBackdrop.isShown(in: window) else { return false }
         return !(model?.control(at: point) ?? false)
     }
 

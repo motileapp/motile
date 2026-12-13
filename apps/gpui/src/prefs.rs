@@ -9,6 +9,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
+/// Clones share the values and the file.
+#[derive(Clone)]
 pub struct Prefs {
     file: PathBuf,
     /// The values, shared with the thread that writes them.

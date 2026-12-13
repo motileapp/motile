@@ -447,8 +447,7 @@ impl Store {
             changed = true;
         }
         if changed {
-            let saved = self.right_panel.tabs_by_key.clone();
-            self.prefs.set("panel.tabs", saved);
+            self.save_panel_tabs();
         }
     }
 

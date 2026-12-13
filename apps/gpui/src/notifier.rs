@@ -28,14 +28,13 @@ pub struct Notifier {
 impl Notifier {
     /// Opens the thread of a notification that was clicked.
     pub fn start(cx: &mut Context<Store>) -> Self {
-        let store = cx.weak_entity();
         #[cfg(target_os = "linux")]
         {
             let (clicked, mut clicks) = futures::channel::mpsc::unbounded::<String>();
             cx.spawn(async move |_, cx| {
                 use futures::StreamExt;
                 while let Some(thread_id) = clicks.next().await {
-                    cx.update(|cx| open(&store, &thread_id, cx));
+                    cx.update(|cx| open(&thread_id, cx));
                 }
             })
             .detach();
@@ -43,7 +42,7 @@ impl Notifier {
         }
         #[cfg(not(target_os = "linux"))]
         {
-            cx.on_system_notification_response(move |response, cx| open(&store, &response.tag, cx));
+            cx.on_system_notification_response(move |response, cx| open(&response.tag, cx));
             Self::default()
         }
     }
@@ -136,9 +135,10 @@ fn text(alert: &Alert) -> (String, String) {
 }
 
 /// Brings the app forward with the thread open.
-fn open(store: &WeakEntity<Store>, thread_id: &str, cx: &mut App) {
+fn open(thread_id: &str, cx: &mut App) {
+    let Some(store) = crate::windows::front_store(cx) else { return };
     crate::app_window::bring_forward(cx);
-    let _ = store.update(cx, |store, cx| {
+    store.update(cx, |store, cx| {
         store.open_alerted_thread(thread_id, cx);
         cx.notify();
     });

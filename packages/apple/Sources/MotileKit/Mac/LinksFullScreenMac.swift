@@ -29,7 +29,7 @@ struct LinksFullScreenOverlay: View {
         }
         .onAppear {
             keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                guard event.keyCode == Self.escape, !(event.window is NSPanel), Modals.shared.isEmpty else { return event }
+                guard event.keyCode == Self.escape, !(event.window is NSPanel), Modals.noneShown else { return event }
                 guard !store.linksCanvas.key("escape", modifiers: LinksModifiers()) else { return nil }
                 store.linksFullScreen = false
                 return nil

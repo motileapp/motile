@@ -43,26 +43,29 @@ private func adoptFormerSettings() {
 
 struct MotileApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
-    @State private var store = AppStore()
+    @State private var primary = AppStore()
     @State private var menuModel = MenuModel()
     @AppStorage("appearance") private var appearance = Appearance.system
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
+    @AppStorage(AppStore.multipleWindowsKey) private var multipleWindows = false
+    @Environment(\.openWindow) private var openWindow
+
+    /// The store of the window in front, which the menus act on.
+    private var store: AppStore { MacWindows.shared.front ?? primary }
 
     var body: some Scene {
-        Window("Motile", id: "main") {
-            RootView()
-                .environment(store)
-                .foregroundStyle(Color.themeForeground)
-                .frame(minWidth: 780, minHeight: 500)
+        Window("Motile", id: MainWindow.id) {
+            MainWindow(store: primary)
                 .onAppear {
                     guard !delegate.started else { return }
                     delegate.started = true
                     appearance.apply()
-                    store.start()
-                    MacAlerts.shared.start(store)
-                    menuModel.follow(store)
-                    ShortcutMonitor.shared.start(store)
-                    DemoDriver.startIfRequested(store: store)
+                    primary.start()
+                    MacWindows.shared.start(primary, openWindow: openWindow)
+                    MacAlerts.shared.start(primary)
+                    menuModel.follow(primary)
+                    ShortcutMonitor.shared.start(primary)
+                    DemoDriver.startIfRequested(store: primary)
                 }
                 .onChange(of: appearance) { appearance.apply() }
                 .onOpenURL { url in
@@ -146,6 +149,11 @@ struct MotileApp: App {
                     .disabled(!menu.signedIn)
             }
             CommandGroup(replacing: .newItem) {
+                if multipleWindows {
+                    Button("New Window") { MacWindows.shared.openNew() }
+                        .shortcut("window.new", in: keys)
+                    Divider()
+                }
                 Button("New Thread") { store.newThread() }
                     .shortcut("chat.new", in: keys)
                 Button(menu.newThreadHere ?? "New Thread in This Project") { _ = store.perform("chat.newLocal") }
@@ -198,6 +206,61 @@ struct MotileApp: App {
             }
         }
 
+        WindowGroup("Motile", id: ExtraWindow.id, for: UUID.self) { _ in
+            ExtraWindow(primary: primary)
+        }
+        .defaultSize(width: 1180, height: 780)
+        .windowToolbarStyle(.unified)
+        .handlesExternalEvents(matching: [])
+        .commandsRemoved()
+    }
+}
+
+/// The first window, on the store that started the core.
+struct MainWindow: View {
+    static let id = "main"
+    let store: AppStore
+
+    var body: some View {
+        WindowContent(store: store, modals: .shared)
+    }
+}
+
+/// Another window, with a store of its own on the first one's core.
+struct ExtraWindow: View {
+    static let id = "window"
+    let primary: AppStore
+    @State private var store: AppStore?
+    @State private var modals = Modals()
+
+    var body: some View {
+        if let store {
+            WindowContent(store: store, modals: modals)
+        } else {
+            Color.themeBackground
+                .frame(minWidth: 780, minHeight: 500)
+                .onAppear {
+                    let store = AppStore(beside: primary)
+                    MacWindows.shared.opened(store)
+                    self.store = store
+                }
+        }
+    }
+}
+
+/// What every window shows, on its store.
+private struct WindowContent: View {
+    let store: AppStore
+    let modals: Modals
+
+    var body: some View {
+        RootView()
+            .environment(store)
+            .environment(\.modals, modals)
+            .foregroundStyle(Color.themeForeground)
+            .frame(minWidth: 780, minHeight: 500)
+            .background(WindowTracker(store: store))
+            .onDisappear { MacWindows.shared.closed(store) }
     }
 }
 
@@ -222,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.modals) private var modals
 
     var body: some View {
         Group {
@@ -251,7 +315,7 @@ struct RootView: View {
         // The viewer's top bar lets clicks through, to move the window.
         .allowsHitTesting(store.viewing == nil && store.expandedPage == nil && store.screen.fullScreen == nil)
         .overlay { EscapeKey() }
-        .dropdowns(hung: Modals.shared.stack.isEmpty)
+        .dropdowns(hung: modals.stack.isEmpty)
         .toolbar {
             if store.settings != nil {
                 ToolbarItem(placement: .navigation) {

@@ -152,13 +152,28 @@ impl Store {
         match note {
             Note::Picture(server_id) => {
                 let Some(image) = stream::take(&server_id) else { return };
-                if !self.screens.watched.contains_key(&server_id) {
-                    return cx.drop_image(image, None);
+                let this = cx.entity();
+                let others: Vec<Entity<Store>> =
+                    crate::windows::stores(cx).into_iter().filter(|other| *other != this).collect();
+                let mut shown = false;
+                for other in others {
+                    shown |= other.update(cx, |other, cx| other.show_screen_picture(&server_id, image.clone(), cx));
                 }
-                self.screens.pictures.update(cx, |pictures, cx| pictures.show(&server_id, image, cx));
+                if !self.show_screen_picture(&server_id, image.clone(), cx) && !shown {
+                    cx.drop_image(image, None);
+                }
             }
             Note::NeedsKeyframe(server_id) => self.screen_input(&server_id, ScreenInput::Keyframe),
         }
+    }
+
+    /// Shows the picture of the server's screen where this window watches it. Whether it does.
+    fn show_screen_picture(&mut self, server_id: &str, image: Arc<RenderImage>, cx: &mut Context<Self>) -> bool {
+        if !self.screens.watched.contains_key(server_id) {
+            return false;
+        }
+        self.screens.pictures.update(cx, |pictures, cx| pictures.show(server_id, image, cx));
+        true
     }
 
     // Watching

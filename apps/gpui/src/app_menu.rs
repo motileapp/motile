@@ -31,6 +31,12 @@ actions!(
     ]
 );
 
+/// What the menus were last made from.
+#[derive(Default)]
+struct Shown(Option<State>);
+
+impl Global for Shown {}
+
 /// Runs a keyboard shortcut's command from the menu.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = motile, no_json)]
@@ -80,65 +86,81 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     on_window(cx, |_: &Minimize, window, _| window.minimize_window());
     on_window(cx, |_: &Zoom, window, _| window.zoom_window());
     on_window(cx, |_: &ToggleFullScreen, window, _| window.toggle_fullscreen());
-    on_store(store, cx, |_: &CheckForUpdates, store, cx| store.updater.check(true, cx));
-    on_store(store, cx, |action: &OpenPanel, store, _| {
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        let Some(primary) = crate::windows::primary(cx) else { return };
+        primary.update(cx, |store, cx| store.updater.check(true, cx));
+    });
+    on_store(cx, |action: &OpenPanel, store, _| {
         if let Some(page) = panel_page(action.0) {
             store.open_panel(page);
         }
     });
-    on_store(store, cx, |_: &AddProject, store, _| {
+    on_store(cx, |_: &AddProject, store, _| {
         if store.has_live_servers() {
             store.add_project();
         }
     });
-    on_store(store, cx, |_: &NewBot, store, _| {
+    on_store(cx, |_: &NewBot, store, _| {
         if store.has_live_servers() {
             store.open_new_bot(String::new());
         }
     });
     // Wherever a bot can be made: the picker says when a server needs another bot first.
-    on_store(store, cx, |_: &NewGroupChat, store, _| {
+    on_store(cx, |_: &NewGroupChat, store, _| {
         if !store.bot_servers().is_empty() {
             store.open_new_group(Vec::new());
         }
     });
-    on_store(store, cx, |action: &SnoozeOpenThread, store, cx| store.snooze_open_thread(action.0, cx));
-    on_store(store, cx, |_: &CustomSnoozeOpenThread, store, _| {
+    on_store(cx, |action: &SnoozeOpenThread, store, cx| store.snooze_open_thread(action.0, cx));
+    on_store(cx, |_: &CustomSnoozeOpenThread, store, _| {
         let Some(id) = store.changeable_thread().map(|thread| thread.id.clone()) else { return };
         store.begin_custom_snooze(&[id], false);
     });
-    on_store(store, cx, |_: &WakeOpenThread, store, _| {
+    on_store(cx, |_: &WakeOpenThread, store, _| {
         let Some(id) = store.selected_thread().map(|thread| thread.id.clone()) else { return };
         store.wake(&[id]);
     });
-    on_store(store, cx, |_: &AddServer, store, _| {
+    on_store(cx, |_: &AddServer, store, _| {
         if store.account.signed_in {
             store.shows_add_server = true;
         }
     });
-    let performing = store.clone();
     cx.on_action(move |action: &Perform, cx| {
         let Some(window) = cx.active_window().or_else(|| cx.windows().into_iter().next()) else { return };
-        let (store, command) = (performing.clone(), action.0);
+        let Some(store) = crate::windows::store_of(window, cx).or_else(|| crate::windows::active_store(cx)) else {
+            return;
+        };
+        let command = action.0;
         // The window is busy with the menu's key until the action has run.
         cx.defer(move |cx| {
             let _ = window.update(cx, |_, window, cx| crate::keyboard::perform(&store, command, window, cx));
         });
     });
 
-    let mut shown = None;
-    follow(store, &mut shown, cx);
-    cx.observe(store, move |store, cx| follow(&store, &mut shown, cx)).detach();
+    follow_store(store, cx);
 }
 
-/// Runs a menu's action on the store.
-fn on_store<A: Action>(
-    store: &Entity<Store>,
-    cx: &mut App,
-    run: impl Fn(&A, &mut Store, &mut Context<Store>) + 'static,
-) {
-    let store = store.clone();
+/// Makes the menus again whenever the store of the window in front changes.
+pub fn follow_store(store: &Entity<Store>, cx: &mut App) {
+    cx.observe(store, |store, cx| {
+        if crate::windows::active_store(cx).is_some_and(|active| active == store) {
+            follow(&store, cx);
+        }
+    })
+    .detach();
+    follow_active(cx);
+}
+
+/// Makes the menus from the store of the window in front, as another comes forward.
+pub fn follow_active(cx: &mut App) {
+    let Some(store) = crate::windows::active_store(cx) else { return };
+    follow(&store, cx);
+}
+
+/// Runs a menu's action on the store of the window in front.
+fn on_store<A: Action>(cx: &mut App, run: impl Fn(&A, &mut Store, &mut Context<Store>) + 'static) {
     cx.on_action(move |action: &A, cx| {
+        let Some(store) = crate::windows::active_store(cx) else { return };
         store.update(cx, |store, cx| {
             run(action, store, cx);
             cx.notify();
@@ -158,8 +180,9 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 31] = [
+const COMMANDS: [&str; 32] = [
     "settings.open",
+    "window.new",
     "usage.open",
     "chat.new",
     "chat.newLocal",
@@ -232,9 +255,11 @@ struct State {
     groups: bool,
     signed_in: bool,
     full_screen: bool,
+    /// Whether the setting allows more than one window.
+    new_window: bool,
 }
 
-fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
+fn follow(store: &Entity<Store>, cx: &mut App) {
     let store = store.read(cx);
     let available = store.panel_unavailable().is_none();
     let shows_files = store.folder_unavailable().is_none();
@@ -279,7 +304,9 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         groups: !store.bot_servers().is_empty(),
         signed_in: store.account.signed_in,
         full_screen: store.full_screen,
+        new_window: crate::windows::multiple(&store.prefs),
     };
+    let shown = &cx.default_global::<Shown>().0;
     if shown.as_ref() == Some(&state) {
         return;
     }
@@ -287,7 +314,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         bind_menu_keys(&state.keys, cx);
     }
     cx.set_menus(menus(&state));
-    *shown = Some(state);
+    cx.default_global::<Shown>().0 = Some(state);
 }
 
 /// Gives the menus' items the keys of their commands, in place of the ones they had.
@@ -375,15 +402,21 @@ fn menus(state: &State) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("Quit Motile", Quit),
         ]),
-        Menu::new("File").items([
-            item("New Thread", "chat.new"),
-            item(new_in_project, "chat.newLocal").disabled(state.project.is_none()),
-            item("New Thread Without a Project", "chat.newWithoutProject").disabled(!state.no_projects),
-            item("Go to Thread", "threadPicker.toggle"),
-            item("Commands", "commandPalette.toggle"),
-            MenuItem::separator(),
-            item("Close", "rightPanel.close"),
-        ]),
+        Menu::new("File").items(
+            [
+                item("New Thread", "chat.new"),
+                item(new_in_project, "chat.newLocal").disabled(state.project.is_none()),
+                item("New Thread Without a Project", "chat.newWithoutProject").disabled(!state.no_projects),
+            ]
+            .into_iter()
+            .chain(state.new_window.then(|| item("New Window", "window.new")))
+            .chain([
+                item("Go to Thread", "threadPicker.toggle"),
+                item("Commands", "commandPalette.toggle"),
+                MenuItem::separator(),
+                item("Close", "rightPanel.close"),
+            ]),
+        ),
         Menu::new("Edit").items([
             MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
             MenuItem::os_action("Redo", input::Redo, OsAction::Redo),

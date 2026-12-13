@@ -2,10 +2,23 @@
 import AppKit
 import SwiftUI
 
-/// The modals open over the window, the last on top. The views that show them put them here and
-/// `ModalLayer` draws them.
+/// The modals open over a window, the last on top. The views that show them put them here and
+/// the window's `ModalLayer` draws them. Each window has its own; the first one's is `shared`.
 @Observable final class Modals {
     static let shared = Modals()
+    @ObservationIgnored private static var all: [WeakModals] = []
+
+    /// No window has a modal open.
+    static var noneShown: Bool { all.allSatisfy { $0.modals?.isEmpty ?? true } }
+
+    private struct WeakModals {
+        weak var modals: Modals?
+    }
+
+    init() {
+        Self.all.removeAll { $0.modals == nil }
+        Self.all.append(WeakModals(modals: self))
+    }
 
     struct Shown: Identifiable {
         let id: UUID
@@ -55,21 +68,26 @@ import SwiftUI
     }
 }
 
+extension EnvironmentValues {
+    @Entry var modals = Modals.shared
+}
+
 struct ModalPresenter<Item: Identifiable, ModalContent: View>: ViewModifier {
     @Binding var item: Item?
     let content: (Item) -> ModalContent
     @State private var id = UUID()
+    @Environment(\.modals) private var modals
 
     func body(content view: Content) -> some View {
         view
             .onChange(of: item?.id, initial: true) { present() }
-            .onDisappear { Modals.shared.close(id) }
+            .onDisappear { modals.close(id) }
     }
 
     private func present() {
-        guard let item else { return Modals.shared.remove(id) }
+        guard let item else { return modals.remove(id) }
         let binding = $item
-        Modals.shared.show(Modals.Shown(id: id, content: AnyView(content(item)), closed: { binding.wrappedValue = nil }))
+        modals.show(Modals.Shown(id: id, content: AnyView(content(item)), closed: { binding.wrappedValue = nil }))
     }
 }
 
@@ -78,7 +96,7 @@ struct ModalPresenter<Item: Identifiable, ModalContent: View>: ViewModifier {
 struct ModalLayer: View {
     static let fadeDuration: CFTimeInterval = 0.18
 
-    private let modals = Modals.shared
+    @Environment(\.modals) private var modals
     @State private var keys: Any?
     @State private var focusedBefore: NSResponder?
 
@@ -92,7 +110,7 @@ struct ModalLayer: View {
                     .zIndex(Double(stack.count * 2 - 2))
             }
             ForEach(Array(stack.enumerated()), id: \.element.id) { index, shown in
-                ModalCard(shown: shown, top: index == stack.count - 1)
+                ModalCard(shown: shown, top: index == stack.count - 1, modals: modals)
                     .zIndex(Double(index * 2 + 1))
             }
         }
@@ -106,10 +124,10 @@ struct ModalLayer: View {
         let window = NSApp.keyWindow
         focusedBefore = window?.firstResponder
         window?.makeFirstResponder(nil)
-        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+        keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [modals] event in
             // A dropdown open in the modal closes first: its own monitor takes this Esc.
             guard event.keyCode == 53, DropdownKeyCatcher.Catcher.open == 0 else { return event }
-            Modals.shared.closeTop()
+            modals.closeTop()
             return nil
         }
     }
@@ -126,12 +144,13 @@ struct ModalLayer: View {
 private struct ModalCard: View {
     let shown: Modals.Shown
     let top: Bool
+    let modals: Modals
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.xl, style: .continuous) }
 
     var body: some View {
         shown.content
-            .environment(\.closeModal, CloseModal { Modals.shared.close(shown.id) })
+            .environment(\.closeModal, CloseModal { modals.close(shown.id) })
             .environment(\.surface, .background)
             .background {
                 shape

@@ -1277,6 +1277,18 @@ impl CommandPanel {
             .keeps_open()
             .keys(keys("chat.new")),
         );
+        if crate::windows::multiple(&store.prefs) {
+            items.push(
+                Item::new(
+                    "new-window",
+                    "New Window",
+                    "Another window, with a thread of its own",
+                    ItemIcon::Symbol("app-window"),
+                    |_, window, cx| window.dispatch_action(Box::new(crate::app_menu::Perform("window.new")), cx),
+                )
+                .keys(keys("window.new")),
+            );
+        }
         items.push(
             Item::new(
                 "new-bot",

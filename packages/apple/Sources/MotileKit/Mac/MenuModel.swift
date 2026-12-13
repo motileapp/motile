@@ -95,8 +95,8 @@ final class MenuModel {
     }
 
     private func update() {
-        guard let store else { return }
-        let new = withObservationTracking { MenuState(store) } onChange: { [weak self] in
+        guard let store = MacWindows.shared.front ?? store else { return }
+        let new = withObservationTracking { MenuState(MacWindows.shared.front ?? store) } onChange: { [weak self] in
             Task { @MainActor in self?.update() }
         }
         if new != state { state = new }

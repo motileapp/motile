@@ -24,16 +24,20 @@ thread_local! {
     static SYNTHETIC: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn install(store: &Entity<Store>, cx: &mut App) {
-    let monitor = store.clone();
+/// The store of the window the keys were pressed in.
+fn store_of(window: &Window, cx: &App) -> Option<Entity<Store>> {
+    crate::windows::store_of(window.window_handle(), cx).or_else(|| crate::windows::active_store(cx))
+}
+
+pub fn install(cx: &mut App) {
     cx.intercept_keystrokes(move |event, window, cx| {
         crate::store::engaged::touched();
-        if handle(&monitor, event, window, cx) {
+        let Some(store) = store_of(window, cx) else { return };
+        if handle(&store, event, window, cx) {
             cx.stop_propagation();
         }
     })
     .detach();
-    let escaping = store.clone();
     cx.observe_keystrokes(move |event, window, cx| {
         let keystroke = &event.keystroke;
         if event.action.is_some() || keystroke.key != "escape" || keystroke.modifiers.modified() {
@@ -43,7 +47,8 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
         if crate::screen::picture::has_keyboard(window, cx) || crate::settings::links::took_escape() {
             return;
         }
-        escaping.update(cx, |store, cx| {
+        let Some(store) = store_of(window, cx) else { return };
+        store.update(cx, |store, cx| {
             if store.escape(cx) {
                 cx.notify();
             }
@@ -51,7 +56,7 @@ pub fn install(store: &Entity<Store>, cx: &mut App) {
     })
     .detach();
     #[cfg(target_os = "macos")]
-    watch_modifiers(store, cx);
+    watch_modifiers(cx);
 }
 
 /// Runs the command the press has, when one does. Whether it was taken.
@@ -296,7 +301,7 @@ pub fn watch_modifiers_in(_: &Entity<Store>, _: &mut Window) {}
 
 /// Tells the store which modifiers are held, for the threads' keys in the sidebar.
 #[cfg(target_os = "macos")]
-fn watch_modifiers(store: &Entity<Store>, cx: &mut App) {
+fn watch_modifiers(cx: &mut App) {
     use std::ptr::NonNull;
 
     use futures::StreamExt;
@@ -319,12 +324,14 @@ fn watch_modifiers(store: &Entity<Store>, cx: &mut App) {
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::FlagsChanged, &block) };
     // The monitor watches for as long as the app runs.
     std::mem::forget(monitor);
-    let store = store.downgrade();
     cx.spawn(async move |cx| {
         while let Some(held) = held.next().await {
-            let _ = store.update(cx, |store, cx| {
-                store.hold_modifiers(held, cx);
-                cx.notify();
+            cx.update(|cx| {
+                let Some(store) = crate::windows::active_store(cx) else { return };
+                store.update(cx, |store, cx| {
+                    store.hold_modifiers(held, cx);
+                    cx.notify();
+                });
             });
         }
     })

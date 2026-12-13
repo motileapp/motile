@@ -43,9 +43,9 @@ impl Store {
 
     /// What failed or is still under way keeps its toast.
     pub(super) fn present_alert(&mut self, alert: Alert, server_name: String, shown: Shown, cx: &mut Context<Self>) {
-        if shown.system {
+        if self.primary && shown.system {
             self.notifier.show(&alert, shown.sound, cx);
-        } else if shown.sound {
+        } else if self.primary && shown.sound {
             Notifier::play_sound();
         }
         let busy = self.toast.as_ref().is_some_and(|toast| toast.failed || toast.pending);

@@ -25,7 +25,6 @@ const CARD_WIDTH: f32 = 280.;
 
 #[derive(Default)]
 struct ThreadLinks {
-    store: Option<WeakEntity<Store>>,
     hovered: Option<Hovered>,
     hovers: u64,
     /// The text and the place of the chip the pointer was last on, which a press keeps.
@@ -41,13 +40,9 @@ struct Hovered {
     shown: bool,
 }
 
-pub fn install(store: &Entity<Store>, cx: &mut App) {
-    cx.default_global::<ThreadLinks>().store = Some(store.downgrade());
-}
-
-/// The store the chips open threads and files in.
+/// The store the chips open threads and files in: the window's in front.
 pub fn store(cx: &App) -> Option<Entity<Store>> {
-    cx.try_global::<ThreadLinks>()?.store.as_ref()?.upgrade()
+    crate::windows::active_store(cx)
 }
 
 /// Whether the address opens a thread, a bot or a group chat.
@@ -150,11 +145,12 @@ pub fn pointed(url: &str, cx: &App) -> Option<(ElementId, Bounds<Pixels>)> {
 }
 
 /// Opens the thread the chip links to, or says it isn't on any of the account's servers.
-pub fn open(url: &str, _window: &mut Window, cx: &mut App) {
+pub fn open(url: &str, window: &mut Window, cx: &mut App) {
     leave(cx);
-    let Some(store) = cx.default_global::<ThreadLinks>().store.clone() else { return };
+    let in_window = crate::windows::store_of(window.window_handle(), cx);
+    let Some(store) = in_window.or_else(|| store(cx)) else { return };
     let url = url.to_string();
-    let _ = store.update(cx, |store, cx| {
+    store.update(cx, |store, cx| {
         store.open_link(&url, cx);
         cx.notify();
     });

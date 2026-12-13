@@ -1238,6 +1238,56 @@ impl Core {
         self.check_account();
     }
 
+    /// The events that show the account as it is now, for a window that opens beside others.
+    /// What one of them says of an open thread still goes to the window that has it open.
+    fn replay(&mut self) -> Vec<Event> {
+        let collected: Arc<std::sync::Mutex<Vec<Event>>> = Arc::default();
+        let into = collected.clone();
+        let collect: EventSink =
+            Arc::new(move |event| into.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(event));
+        let live = std::mem::replace(&mut self.sink, collect);
+        self.emit_keybindings();
+        self.emit(Event::Notifications { settings: self.notifications });
+        self.emit_badge();
+        self.emit_account();
+        self.preferences_shown = None;
+        self.emit_servers();
+        let server_ids: Vec<String> = self.servers.iter().map(|server| server.device.public_key.clone()).collect();
+        for server_id in &server_ids {
+            let projects = self.cache.projects(server_id);
+            self.emit_projects(server_id, projects);
+            let Some(server) = self.servers.iter().find(|server| &server.device.public_key == server_id) else {
+                continue;
+            };
+            let threads = server
+                .threads
+                .values()
+                .filter(|thread| !is_chat(thread))
+                .map(|thread| self.thread_view(server_id, thread));
+            self.emit(Event::Threads { server_id: server_id.clone(), threads: threads.collect() });
+            self.emit_bots(server_id);
+            self.emit_groups(server_id);
+        }
+        self.emit(Event::Work { servers: self.work.clone() });
+        self.emit_gateway();
+        self.emit_outbox();
+        self.emit(Event::VoiceSettings { settings: self.voice.settings.clone() });
+        self.emit(Event::VoiceModels { machine: None, models: self.voice.device.watch().borrow().clone() });
+        self.emit(Event::StatsPlaceholders {
+            loading: server_stats::placeholder("Loading"),
+            unknown: server_stats::placeholder("Unknown"),
+        });
+        self.emit(Event::Restored);
+        self.sink = live;
+        let events = std::mem::take(&mut *collected.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+        let (of_threads, events): (Vec<Event>, Vec<Event>) =
+            events.into_iter().partition(|event| event.thread_id().is_some());
+        for event in of_threads {
+            (self.sink)(event);
+        }
+        events
+    }
+
     fn handle(&mut self, input: Input) {
         match input {
             Input::Command { id, command } => self.command(id, command),
@@ -4954,8 +5004,8 @@ impl Core {
                 Out::Confirm { row_id, call_id, command } => {
                     self.emit(Event::UiConfirm { thread_id, row_id, call_id, command })
                 }
-                Out::OpenUrl { url } => self.emit(Event::OpenUrl { url }),
-                Out::Copy { text } => self.emit(Event::Copy { text }),
+                Out::OpenUrl { url } => self.emit(Event::OpenUrl { thread_id, url }),
+                Out::Copy { text } => self.emit(Event::Copy { thread_id, text }),
                 Out::Send { text, context } => sends.push((text, context)),
                 Out::Call { row_id, serial, call, tool, args, confirmed } => {
                     let (link, inputs) = (link.clone(), inputs.clone());
@@ -5695,6 +5745,10 @@ impl Core {
             Command::CloseThread { thread_id } => {
                 self.close_thread(&thread_id);
                 self.reply(id, Ok(json!({})));
+            }
+            Command::Replay => {
+                let events = self.replay();
+                (self.sink)(Event::Replayed { id, events });
             }
             Command::SearchThreads { query } => self.search_threads(&query),
             Command::MarkSeen { thread_id } => {
@@ -8699,6 +8753,48 @@ mod tests {
 
         let listed: Vec<(&str, &str)> = threads.iter().map(|t| (t.id.as_str(), t.title.as_str())).collect();
         assert_eq!(listed, [("a", "A again"), ("c", "C"), ("d", "D")]);
+    }
+
+    #[tokio::test]
+    async fn a_window_that_opens_later_is_told_the_account_as_it_is_now() {
+        let folder = tempfile::tempdir().unwrap();
+        let (sender, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let sink: EventSink = Arc::new(move |event| {
+            let _ = sender.send(event);
+        });
+        let config = Config {
+            data_dir: folder.path().into(),
+            auth_url: "http://127.0.0.1:9".into(),
+            device_name: "test".into(),
+            platform: "linux".into(),
+            local_only: true,
+            direct_addr: None,
+            direct_addrs: HashMap::new(),
+            media_limit: None,
+            client: None,
+        };
+        let handle = start(config, sink).unwrap();
+        handle.send(7, Command::Replay);
+        let replayed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(Event::Replayed { id: 7, events }) = events.recv().await {
+                    break events;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        handle.stop();
+
+        let kinds: Vec<String> = replayed
+            .iter()
+            .map(|event| serde_json::to_value(event).unwrap()["type"].as_str().unwrap().to_string())
+            .collect();
+        for kind in ["keybindings", "notifications", "account", "preferences", "servers", "outbox", "restored"] {
+            assert!(kinds.iter().any(|told| told == kind), "{kind} is missing from {kinds:?}");
+        }
+        assert_eq!(kinds.last().map(String::as_str), Some("restored"));
+        assert!(replayed.iter().all(|event| event.thread_id().is_none()));
     }
 
     #[test]

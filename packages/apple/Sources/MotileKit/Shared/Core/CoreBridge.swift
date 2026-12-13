@@ -1,8 +1,9 @@
 import CMotileCore
 import Foundation
 
-/// The client's end of the Rust core: commands go in as JSON, events come out as JSON. Events are
-/// decoded on a background queue, in the order they were sent, and handed to the main thread.
+/// A store's end of the Rust core, which every window's store shares: commands go in as JSON,
+/// events come out as JSON. A thread's events go to the store that has it open, the others to
+/// every store.
 final class CoreBridge {
     typealias Reply = (Result<[String: Any], CoreError>) -> Void
 
@@ -16,15 +17,88 @@ final class CoreBridge {
     }
 
     /// Decodes an event off the main thread into the work to do on it.
-    var decode: (([String: Any]) -> (() -> Void)?)?
+    var decode: (([String: Any]) -> (() -> Void)?)? {
+        get { hub.decoder(of: port) }
+        set { hub.setDecoder(newValue, of: port) }
+    }
+
+    private let hub: CoreHub
+    private let port: Int
+
+    init() {
+        hub = CoreHub()
+        port = hub.addPort()
+    }
+
+    /// The end of another window's store, on the core that `other` started.
+    init(beside other: CoreBridge) {
+        hub = other.hub
+        port = hub.addPort()
+    }
+
+    func start(config: [String: Any]) -> Bool {
+        hub.start(config: config)
+    }
+
+    /// Sends a command. `reply` is called on the main thread with the answer. Answers with the
+    /// command's id, which the events that belong to it carry.
+    @discardableResult
+    func send(_ type: String, _ fields: [String: Any] = [:], reply: Reply? = nil) -> UInt64 {
+        hub.send(type, fields, from: port, reply: reply)
+    }
+
+    /// Sends a command whose answer is large: `read` turns it into what the client keeps, off the
+    /// main thread, and `reply` gets that on the main thread.
+    @discardableResult
+    func send<Read>(
+        _ type: String, _ fields: [String: Any], read: @escaping ([String: Any]) -> Read, reply: @escaping (Result<Read, CoreError>) -> Void
+    ) -> UInt64 {
+        hub.send(type, fields, from: port, read: read, reply: reply)
+    }
+
+    /// Has the core tell this store the account as it is now, before anything else.
+    func replay() {
+        hub.replay(port)
+    }
+
+    /// The store whose thread it is, when another store has it open.
+    func elsewhere(_ threadID: String) -> Bool {
+        hub.owner(of: threadID).map { $0 != port } ?? false
+    }
+
+    /// The store is gone: the core no longer tells it anything.
+    func detach() {
+        hub.removePort(port)
+    }
+}
+
+/// The one core of the client, and where its events go.
+final class CoreHub {
+    private struct Port {
+        let id: Int
+        var decode: (([String: Any]) -> (() -> Void)?)?
+        /// The `replay` it waits for, which carries what came before it.
+        var replaying: UInt64?
+    }
+
+    /// The events of one thread, which only the store that has it open is told of.
+    private static let ofThreads: Set<String> = [
+        "rows", "found", "reveal", "live", "thread_media", "agents", "agent_rows", "spans", "ui_patch", "ui_confirm",
+        "activity", "thread_error", "open_url", "copy", "page",
+    ]
 
     private let decoding = DispatchQueue(label: "app.motile.events", qos: .userInitiated)
     private var nextID: UInt64 = 0
+    private var nextPort = 0
     private var replies: [UInt64: Reply] = [:]
     /// What turns a large answer into what the client keeps, off the main thread, and where that goes.
     private var readers: [UInt64: ([String: Any]) -> Any] = [:]
     private var readReplies: [UInt64: (Result<Any, CoreError>) -> Void] = [:]
     private let readersLock = NSLock()
+    private var ports: [Port] = []
+    /// The store that has each open thread open.
+    private var owners: [String: Int] = [:]
+    private let portsLock = NSLock()
     /// The decoded events' work the main thread hasn't done yet, in order. It takes it at most once
     /// a frame, so that a burst of events is shown once rather than once for each.
     private var decoded: [() -> Void] = []
@@ -34,36 +108,89 @@ final class CoreBridge {
     private static let frame: TimeInterval = 1.0 / 60
     private static let budget: TimeInterval = 0.008
 
+    typealias Reply = CoreBridge.Reply
+    typealias CoreError = CoreBridge.CoreError
+
     func start(config: [String: Any]) -> Bool {
         guard let json = Self.json(config) else { return false }
-        let context = Unmanaged.passUnretained(self).toOpaque()
+        let context = Unmanaged.passRetained(self).toOpaque()
         ScreenStreams.shared.start()
         return json.withCString { motile_start($0, coreEvent, context) }
     }
 
-    /// Sends a command. `reply` is called on the main thread with the answer. Answers with the
-    /// command's id, which the events that belong to it carry.
-    @discardableResult
-    func send(_ type: String, _ fields: [String: Any] = [:], reply: Reply? = nil) -> UInt64 {
+    func addPort() -> Int {
+        portsLock.withLock {
+            nextPort += 1
+            ports.append(Port(id: nextPort))
+            return nextPort
+        }
+    }
+
+    func removePort(_ id: Int) {
+        portsLock.withLock {
+            ports.removeAll { $0.id == id }
+            owners = owners.filter { $0.value != id }
+        }
+    }
+
+    func decoder(of id: Int) -> (([String: Any]) -> (() -> Void)?)? {
+        portsLock.withLock { ports.first { $0.id == id }?.decode }
+    }
+
+    func setDecoder(_ decode: (([String: Any]) -> (() -> Void)?)?, of id: Int) {
+        portsLock.withLock {
+            guard let index = ports.firstIndex(where: { $0.id == id }) else { return }
+            ports[index].decode = decode
+        }
+    }
+
+    func owner(of threadID: String) -> Int? {
+        portsLock.withLock { owners[threadID] }
+    }
+
+    func replay(_ id: Int) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        nextID += 1
+        let replay = nextID
+        portsLock.withLock {
+            guard let index = ports.firstIndex(where: { $0.id == id }) else { return }
+            ports[index].replaying = replay
+        }
+        post("replay", [:], id: replay)
+    }
+
+    func send(_ type: String, _ fields: [String: Any], from port: Int, reply: Reply?) -> UInt64 {
         dispatchPrecondition(condition: .onQueue(.main))
         nextID += 1
         if let reply { replies[nextID] = reply }
+        own(type, fields, by: port)
         post(type, fields, id: nextID)
         return nextID
     }
 
-    /// Sends a command whose answer is large: `read` turns it into what the client keeps, off the
-    /// main thread, and `reply` gets that on the main thread.
-    @discardableResult
     func send<Read>(
-        _ type: String, _ fields: [String: Any], read: @escaping ([String: Any]) -> Read, reply: @escaping (Result<Read, CoreError>) -> Void
+        _ type: String, _ fields: [String: Any], from port: Int, read: @escaping ([String: Any]) -> Read,
+        reply: @escaping (Result<Read, CoreError>) -> Void
     ) -> UInt64 {
         dispatchPrecondition(condition: .onQueue(.main))
         nextID += 1
         readersLock.withLock { readers[nextID] = read }
         readReplies[nextID] = { result in reply(result.map { $0 as! Read }) }
+        own(type, fields, by: port)
         post(type, fields, id: nextID)
         return nextID
+    }
+
+    /// Keeps which store has each thread open.
+    private func own(_ type: String, _ fields: [String: Any], by port: Int) {
+        guard type == "open_thread" || type == "close_thread", let threadID = fields["thread_id"] as? String else { return }
+        portsLock.withLock {
+            if type == "open_thread" {
+                owners[threadID] = port
+            } else if owners[threadID] == port {
+                owners[threadID] = nil
+            }
+        }
     }
 
     private func post(_ type: String, _ fields: [String: Any], id: UInt64) {
@@ -77,7 +204,8 @@ final class CoreBridge {
     fileprivate func received(_ data: Data) {
         decoding.async { [weak self] in
             guard let self, let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
-            if event["type"] as? String == "reply" {
+            let type = event["type"] as? String
+            if type == "reply" {
                 let id = (event["id"] as? NSNumber)?.uint64Value ?? 0
                 let value = event["value"] as? [String: Any] ?? [:]
                 let reader = self.readersLock.withLock { self.readers.removeValue(forKey: id) }
@@ -85,11 +213,42 @@ final class CoreBridge {
                 self.hand { self.answer(id: id, ok: event["ok"] as? Bool == true, value: value, read: read) }
                 return
             }
-            guard let apply = self.decode?(event) else { return }
-            // The rows a thread opens with are shown at once, not a frame after what came before them.
-            let opens = event["type"] as? String == "rows" && event["reset"] as? Bool == true
-            self.hand(apply, now: opens)
+            if type == "replayed" {
+                return self.replayed(event)
+            }
+            for decode in self.decoders(of: event, type: type) {
+                guard let apply = decode(event) else { continue }
+                // The rows a thread opens with are shown at once, not a frame after what came before them.
+                let opens = type == "rows" && event["reset"] as? Bool == true
+                self.hand(apply, now: opens)
+            }
         }
+    }
+
+    /// Who decodes the event: the store that has its thread open, or else every store that isn't
+    /// waiting for its replay.
+    private func decoders(of event: [String: Any], type: String?) -> [([String: Any]) -> (() -> Void)?] {
+        portsLock.withLock {
+            if let type, Self.ofThreads.contains(type) {
+                let threadID = event[type == "page" ? "chat_id" : "thread_id"] as? String
+                let owner = threadID.flatMap { owners[$0] }
+                let port = ports.first { $0.id == owner } ?? ports.first
+                return port?.decode.map { [$0] } ?? []
+            }
+            return ports.filter { $0.replaying == nil }.compactMap(\.decode)
+        }
+    }
+
+    private func replayed(_ event: [String: Any]) {
+        let id = (event["id"] as? NSNumber)?.uint64Value ?? 0
+        let decode: (([String: Any]) -> (() -> Void)?)? = portsLock.withLock {
+            guard let index = ports.firstIndex(where: { $0.replaying == id }) else { return nil }
+            ports[index].replaying = nil
+            return ports[index].decode
+        }
+        guard let decode else { return }
+        let applies = (event["events"] as? [[String: Any]] ?? []).compactMap(decode)
+        hand { applies.forEach { $0() } }
     }
 
     private func hand(_ work: @escaping () -> Void, now: Bool = false) {
@@ -151,7 +310,7 @@ final class CoreBridge {
 private func coreEvent(_ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRawPointer?) {
     guard let json, let context else { return }
     let data = Data(bytes: json, count: strlen(json))
-    Unmanaged<CoreBridge>.fromOpaque(context).takeUnretainedValue().received(data)
+    Unmanaged<CoreHub>.fromOpaque(context).takeUnretainedValue().received(data)
 }
 
 extension CoreBridge {
