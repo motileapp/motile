@@ -86,12 +86,22 @@ struct ChatBubble {
     }
 }
 
-/// Who of a group chat answers from here: its face and its name, as a sender's line.
+/// Who of a group chat answers from here: its face in the column of the faces, as beside its
+/// bubbles, and its name in its colour where the text starts. Its first bubble takes its place, and
+/// the face and the name move to theirs on it.
 final class MemberRowView: RowView {
-    private static let faceSide = PlatformImage.symbolSide(.lg)
+    /// Where the face and the name's baseline start are, in the transcript's document or in a row.
+    struct Marks {
+        var face: CGRect?
+        var name: CGPoint?
+
+        func offsetBy(dx: CGFloat, dy: CGFloat) -> Marks {
+            Marks(face: face?.offsetBy(dx: dx, dy: dy), name: name.map { CGPoint(x: $0.x + dx, y: $0.y + dy) })
+        }
+    }
+
     private static let lineHeight = scaled(22)
     private static let top = scaled(14)
-    private static let gap: CGFloat = 8
 
     static var height: CGFloat { top + lineHeight + 2 }
 
@@ -117,14 +127,20 @@ final class MemberRowView: RowView {
         guard case .member(let member) = row.kind else { return }
         face.show(member.drawing, color: member.color)
         name.string = member.name
+        name.color = Theme.named(member.color.token) ?? Theme.foreground
+    }
+
+    /// Where its face and its name are, in its superview.
+    var marks: Marks {
+        Marks(face: face.frame, name: CGPoint(x: name.frame.minX, y: name.frame.minY + name.baselineFromTop))
+            .offsetBy(dx: frame.minX, dy: frame.minY)
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let side = Self.faceSide
+        let side = ChatBubble.faceSide
         let middle = Self.top + Self.lineHeight / 2
-        face.frame = CGRect(x: 0, y: (middle - side / 2).rounded(), width: side, height: side)
-        let x = side + Self.gap
-        name.frame = CGRect(x: x, y: (middle - Self.lineMiddle).rounded(), width: max(0, width - x), height: Self.textHeight)
+        face.frame = CGRect(x: -ChatBubble.facesColumn, y: (middle - side / 2).rounded(), width: side, height: side)
+        name.frame = CGRect(x: 0, y: (middle - Self.lineMiddle).rounded(), width: width, height: Self.textHeight)
         return Self.height
     }
 }

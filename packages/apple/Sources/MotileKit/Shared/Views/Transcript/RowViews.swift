@@ -760,6 +760,8 @@ final class ProseRowView: RowView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ row: RowModel) {
+        // A view that shows another row now ends an arrival of the one before.
+        if row.id != rowID { settle() }
         super.configure(row)
         guard case .prose(let content, _, let bubble) = row.kind else { return }
         self.bubble = bubble
@@ -828,16 +830,103 @@ final class ProseRowView: RowView {
         let fit = ChatBubble.Fit(bubble, text: text.content, width: width) { text.height(forWidth: $0) }
         let padding = BubbleFit.padding
         bubbleView.frame = CGRect(x: 0, y: above, width: fit.innerWidth + padding * 2, height: fit.height)
-        name.frame = CGRect(x: padding, y: above + ChatBubble.nameTop, width: fit.innerWidth, height: ChatBubble.nameHeight)
+        Self.put(name, CGRect(x: padding, y: above + ChatBubble.nameTop, width: fit.innerWidth, height: ChatBubble.nameHeight))
         text.place(CGRect(x: padding, y: above + fit.textTop, width: fit.textWidth, height: text.height(forWidth: fit.textWidth)))
         let side = ChatBubble.faceSide
-        face.frame = CGRect(x: -ChatBubble.facesColumn, y: ChatText.onPixels(bubbleView.frame.maxY - side + face.inkBelow(side: side) + 0.001, .down), width: side, height: side)
+        Self.put(face, CGRect(x: -ChatBubble.facesColumn, y: ChatText.onPixels(bubbleView.frame.maxY - side + face.inkBelow(side: side) + 0.001, .down), width: side, height: side))
         placeHeaders()
         #if os(iOS)
         tables = TableView.place(text.tableBoxes(), in: text, reusing: tables)
         #endif
         fadesGrowth = false
         return above + fit.height
+    }
+
+    /// The bubble takes the place of its member's line: the face and the name move from where the
+    /// line had them, `marks` in the row, to theirs, while the bubble and its text fade in, all on
+    /// the platform's own curve. Only what is seen both where it starts and where it ends moves;
+    /// the rest is simply there. `visible` is what the viewport shows, in the row.
+    func arrive(from marks: MemberRowView.Marks, visible: CGRect) {
+        var moves: [(view: PlatformView, by: CGAffineTransform)] = []
+        if let from = marks.face, !face.isHidden {
+            let to = Self.placed(face)
+            let scale = to.width > 0 ? from.width / to.width : 1
+            if visible.intersects(from), visible.intersects(to) {
+                moves.append((face, CGAffineTransform(translationX: from.midX - to.midX, y: from.midY - to.midY).scaledBy(x: scale, y: scale)))
+            }
+        }
+        if let from = marks.name, !name.isHidden {
+            let placed = Self.placed(name)
+            let to = CGPoint(x: placed.minX, y: placed.minY + ChatBubble.nameBaseline)
+            if visible.contains(from), visible.contains(to) {
+                moves.append((name, CGAffineTransform(translationX: from.x - to.x, y: from.y - to.y)))
+            }
+        }
+        bubbleView.opacity = 0
+        text.opacity = 0
+        #if os(iOS)
+        for move in moves { move.view.transform = move.by }
+        UIView.animate(springDuration: 0.5, bounce: 0, options: [.allowUserInteraction]) {
+            for move in moves { move.view.transform = .identity }
+            self.bubbleView.alpha = 1
+            self.text.alpha = 1
+        }
+        #else
+        // As AppKit animates by default: a quarter of a second on the standard curve.
+        let timing = CAMediaTimingFunction(name: .default)
+        let duration = 0.25
+        for move in moves {
+            guard let layer = move.view.layer else { continue }
+            // The move is about the layer's anchor, which AppKit puts in a corner.
+            let anchor = CGPoint(x: layer.anchorPoint.x * layer.bounds.width, y: layer.anchorPoint.y * layer.bounds.height)
+            let middle = CGPoint(x: layer.bounds.midX - anchor.x, y: layer.bounds.midY - anchor.y)
+            let about = CGAffineTransform(translationX: -middle.x, y: -middle.y).concatenating(move.by).concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
+            let animation = CABasicAnimation(keyPath: "transform")
+            animation.fromValue = CATransform3DMakeAffineTransform(about)
+            animation.toValue = CATransform3DIdentity
+            animation.duration = duration
+            animation.timingFunction = timing
+            layer.add(animation, forKey: "arrive")
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = timing
+            bubbleView.animator().alphaValue = 1
+            text.animator().alphaValue = 1
+        }
+        #endif
+    }
+
+    /// Ends an arrival under way, for the row the view shows now.
+    private func settle() {
+        #if os(iOS)
+        for view in [face, name, bubbleView, text] as [UIView] { view.layer.removeAllAnimations() }
+        face.transform = .identity
+        name.transform = .identity
+        #else
+        for view in [face, name, bubbleView, text] as [NSView] { view.layer?.removeAllAnimations() }
+        #endif
+        bubbleView.opacity = 1
+        text.opacity = 1
+    }
+
+    /// Where a view was put, whatever move it is on.
+    private static func placed(_ view: PlatformView) -> CGRect {
+        #if os(iOS)
+        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height)
+        #else
+        view.frame
+        #endif
+    }
+
+    /// Places a view that may be on its way somewhere: on iOS its frame would take its move in.
+    private static func put(_ view: PlatformView, _ rect: CGRect) {
+        #if os(iOS)
+        view.bounds = CGRect(origin: .zero, size: rect.size)
+        view.center = CGPoint(x: rect.midX, y: rect.midY)
+        #else
+        view.frame = rect
+        #endif
     }
 
     /// Puts the language and a copy button in the top of every code box.

@@ -9,8 +9,8 @@ use motile_protocol::wire::RunOutcome;
 
 use super::kit::RowButton;
 use super::model::RowModel;
-use super::rows::{RowContext, note_line};
-use crate::theme::{ControlSize, IconSize, Radius, TextSize, colors};
+use super::rows::{CHAT_FACE, CHAT_FACE_GAP, RowContext, note_line};
+use crate::theme::{ControlSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::icons;
 
@@ -23,7 +23,6 @@ const BUTTON_MARGIN: f32 = (CARD_HEIGHT - ControlSize::Regular.height()) / 2.;
 const CARD_LINE: f32 = 16.;
 const MEMBER_TOP: f32 = 14.;
 const MEMBER_LINE: f32 = 22.;
-const MEMBER_GAP: f32 = 8.;
 const TIME_ABOVE: f32 = 14.;
 const TIME_BELOW: f32 = 6.;
 
@@ -131,26 +130,31 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
     div().pt(px(above)).pb(px(below)).child(card).into_any_element()
 }
 
-/// Who of a group chat answers from here: its face and its name, as a sender's line.
-pub fn member_row(model: &RowModel, cx: &App) -> AnyElement {
+/// Who of a group chat answers from here: its face in the column of the faces, as beside its
+/// bubbles, centred on its name, and its name in its colour where the text starts.
+/// Its bubbles take its place, and the face and the name move to theirs on them.
+pub fn member_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     let RowKind::Member { name, drawing, color, .. } = &model.row.kind else { return div().into_any_element() };
-    let c = colors(cx);
+    let color = face_color(color, cx);
+    let note = |face| super::member_moves::note(&ctx.moves, &model.row.id, face);
     div()
         .pt(px(MEMBER_TOP))
         .pb(px(2.))
         .h(px(MEMBER_TOP + MEMBER_LINE + 2.))
         .flex()
         .items_center()
-        .gap(px(MEMBER_GAP))
-        .child(bot_face(drawing, face_color(color, cx), IconSize::Lg.side()))
+        .gap(px(CHAT_FACE_GAP))
+        .child(bot_face(drawing, color, CHAT_FACE).relative().child(note(true)))
         .child(
             div()
+                .relative()
                 .min_w_0()
                 .truncate()
                 .text_size(TextSize::Sm)
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(c.foreground)
-                .child(name.clone()),
+                .text_color(color)
+                .child(name.clone())
+                .child(note(false)),
         )
         .into_any_element()
 }
