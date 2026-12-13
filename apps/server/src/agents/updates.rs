@@ -160,8 +160,10 @@ pub fn update_command(agent: Agent, path: Option<&Path>, home: &str) -> Option<S
             format!("npm install -g --prefix {} {}@latest", shell_word(&prefix, home), package(agent)?)
         }
         Origin::Bun => format!("bun add -g {}@latest", package(agent)?),
-        Origin::Homebrew { name, cask: true } => format!("brew upgrade --cask {name}"),
-        Origin::Homebrew { name, cask: false } => format!("brew upgrade {name}"),
+        // `brew update` first: with HOMEBREW_NO_AUTO_UPDATE set, `upgrade` reads Homebrew's index
+        // as it last fetched it, which can be older than the release `latest` found.
+        Origin::Homebrew { name, cask: true } => format!("brew update --quiet && brew upgrade --cask {name}"),
+        Origin::Homebrew { name, cask: false } => format!("brew update --quiet && brew upgrade {name}"),
     })
 }
 
