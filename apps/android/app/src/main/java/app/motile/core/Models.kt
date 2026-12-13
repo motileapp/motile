@@ -289,6 +289,8 @@ data class Server(
     val terminals: Boolean = false,
     /** Where new projects and clones go; none from a server that puts them in ~/projects. */
     val projectsFolder: String? = null,
+    /** The servers its bots and threads reach, and those that reach it. */
+    val access: ServerAccess = ServerAccess(),
 ) {
     /** Where new projects and clones go, with its home as `~`. */
     val shownProjectsFolder: String get() = projectsFolder?.let { shortenedFolder(it, home) } ?: "~/projects"
@@ -489,6 +491,7 @@ data class Server(
                 fullDiskAccess = json.obj("full_disk_access")?.let(FullDiskAccessNotice::of),
                 terminals = info?.bool("terminals") ?: false,
                 projectsFolder = info?.optionalString("projects_folder"),
+                access = json.obj("access")?.let(ServerAccess::of) ?: ServerAccess(),
             )
         }
 
@@ -527,6 +530,28 @@ data class FullDiskAccessNotice(val message: String, val opens: OpenSettings) {
         fun of(json: JSON): FullDiskAccessNotice? {
             val opens = json.obj("opens") ?: return null
             return FullDiskAccessNotice(json.string("message"), OpenSettings(opens))
+        }
+    }
+}
+
+/** The servers a server controls, itself first, and those that control it, with each list's names on a line. */
+data class ServerAccess(
+    val controls: List<Linked> = emptyList(),
+    val controlsTitle: String = "",
+    val controlsText: String = "",
+    val controlledBy: List<Linked> = emptyList(),
+    val controlledByTitle: String = "",
+    val controlledByText: String = "",
+) {
+    data class Linked(val id: String, val name: String, val icon: ServerIcon, val own: Boolean)
+
+    companion object {
+        fun of(json: JSON): ServerAccess {
+            fun linked(name: String) = json.objects(name).map { Linked(it.string("id"), it.string("name"), ServerIcon.of(it.string("icon")), it.bool("own")) }
+            return ServerAccess(
+                linked("controls"), json.string("controls_title"), json.string("controls_text"),
+                linked("controlled_by"), json.string("controlled_by_title"), json.string("controlled_by_text"),
+            )
         }
     }
 }

@@ -213,6 +213,13 @@ extension AppStore {
         )
     }
 
+    /// Where the composer's menu and chips come from: its project, or the open bot's chat, which has
+    /// none and offers what its server reaches.
+    private var composerMenuPlace: (server: String, project: String, account: String)? {
+        if let project = composerProject, let account = composerAccount { return (project.serverID, project.id, account.id) }
+        return selectedBot.map { ($0.serverID, "", "") }
+    }
+
     /// The menu is open, or asked for and on its way.
     var skillMenuTakesKeys: Bool { skillMenu != nil || skillMenuAsking }
 
@@ -248,13 +255,13 @@ extension AppStore {
             skillMenu = menu
             return
         }
-        guard let project = composerProject, let account = composerAccount else { return closeSkillMenu() }
+        guard let place = composerMenuPlace else { return closeSkillMenu() }
         skillMenusAsked += 1
         skillMenuAsking = true
         skillMenuTyped = beforeCursor
         let asked = skillMenusAsked
         var fields: JSON = [
-            "server_id": project.serverID, "project_id": project.id, "account": account.id,
+            "server_id": place.server, "project_id": place.project, "account": place.account,
             "before_cursor": String(beforeCursor.suffix(200)),
         ]
         if scope == .main, let thread = selectedThread { fields["thread_id"] = thread.id }
@@ -337,8 +344,8 @@ extension AppStore {
     /// The skills of the composer's agent that `text` names by their `$name`s, and in a `thread`
     /// that can have side chats the side chat command it starts with.
     func readSkillSpans(in text: String, thread: String? = nil, then: @escaping ([SkillSpan]) -> Void) {
-        guard SkillSpan.mayBeIn(text), let project = composerProject, let account = composerAccount else { return then([]) }
-        var fields: JSON = ["server_id": project.serverID, "project_id": project.id, "account": account.id, "text": text]
+        guard SkillSpan.mayBeIn(text), let place = composerMenuPlace else { return then([]) }
+        var fields: JSON = ["server_id": place.server, "project_id": place.project, "account": place.account, "text": text]
         if let thread { fields["thread_id"] = thread }
         core.send("skill_chips", fields) { result in
             guard case .success(let answer) = result else { return then([]) }

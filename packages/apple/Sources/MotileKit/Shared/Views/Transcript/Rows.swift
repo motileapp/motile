@@ -193,6 +193,8 @@ final class RowModel {
     let kind: Kind
     /// The space it keeps from the row above it.
     let above: CGFloat
+    /// The space it keeps under it: a chat's message, from a reply that starts with work.
+    let below: CGFloat
     /// How tall the row is in a column of that width. It is set while the row is decoded, and
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
@@ -203,6 +205,7 @@ final class RowModel {
         nested = false
         self.kind = kind
         above = 0
+        below = 0
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -211,6 +214,7 @@ final class RowModel {
         itemID = row.itemID
         nested = row.nested
         above = row.above
+        below = row.below
         self.kind = kind
         self.measured = measured
     }
@@ -221,6 +225,7 @@ final class RowModel {
         nested = json.bool("nested")
         let bubble = json.object("bubble").map(ChatBubble.init(json:))
         above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)
+        below = json.bool("work_below") ? ProseRowView.speakerGap : 0
         switch json.string("kind") {
         case "user":
             let attachments = json.objects("attachments").map(AttachedFile.init(json:))

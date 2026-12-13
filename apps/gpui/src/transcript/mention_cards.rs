@@ -262,6 +262,10 @@ fn member_details(store: &Store, bot: &motile_core::bots::BotView, cx: &App) -> 
     let tint = face_color(bot.color, cx);
     let (state, state_color) = member_state(bot, cx);
     let model = store.label_of_model(bot.bot.model.as_deref(), &bot.bot.agent_account, bot.bot.agent, &bot.server_id);
+    let controls = store
+        .server(Some(&bot.server_id))
+        .map(|server| server.access.controls_text.clone())
+        .filter(|text| !text.is_empty());
     let next = next_routine(bot);
     let fact =
         |label: &'static str, value: String, tone: Hsla| {
@@ -316,6 +320,7 @@ fn member_details(store: &Store, bot: &motile_core::bots::BotView, cx: &App) -> 
         .gap(px(8.))
         .child(fact("State", state, state_color))
         .child(fact("Model", model, c.foreground))
+        .when_some(controls, |facts, controls| facts.child(fact("Controls", controls, c.foreground)))
         .when_some(next, |facts, next| facts.child(fact("Next", next, c.foreground)));
     let (bot_id, url) = (bot.bot.id.clone(), bot_url(&bot.server_id, &bot.bot.id));
     let help = format!("{}'s settings", bot.bot.name);

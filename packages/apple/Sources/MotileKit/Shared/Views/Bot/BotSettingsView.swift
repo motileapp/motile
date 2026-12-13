@@ -99,7 +99,7 @@ extension AppStore {
 extension BotInfo {
     func deletion(_ store: AppStore) -> Confirmation {
         Confirmation(
-            title: "Delete \(name)?", message: "Its chat, its memory and its home folder are deleted. This can’t be undone.",
+            title: "Delete \(name)?", message: "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.",
             answers: [Answer(title: "Delete", variant: .danger) { store.deleteBot(self) }],
             typed: "I want to delete \(name)"
         )
@@ -197,6 +197,13 @@ struct BotSettingsView: View {
 
     private var instructionsPlaceholder: String { "Who \(bot.name) is and how it works" }
 
+    /// Leaves the settings for the links that decide what its server controls, so it is offered
+    /// only while nothing is unsaved.
+    private func editLinks() {
+        store.editingBotID = nil
+        store.openSettings(.servers)
+    }
+
     #if os(macOS)
     /// How wide a row's field is, beside what the row is about.
     private static let fieldWidth: CGFloat = 300
@@ -245,6 +252,9 @@ struct BotSettingsView: View {
                                 .fixedSize()
                         }
                     }
+                    if let access = store.server(bot.serverID)?.access {
+                        ServerAccessGroup(access: access, editLinks: changed ? nil : editLinks)
+                    }
                     SettingsGroup("bot.notifications", "Notifications") {
                         SettingsRow(control: Switch.height) {
                             SettingsLabel("Mute", description: "No alerts or notifications from it. It still works and shows what it says.")
@@ -254,7 +264,7 @@ struct BotSettingsView: View {
                     }
                     SettingsGroup("bot.delete", "Delete") {
                         SettingsRow {
-                            SettingsLabel("Delete \(bot.name)", description: "Its chat, its memory and its home folder are deleted. This can’t be undone.")
+                            SettingsLabel("Delete \(bot.name)", description: "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.")
                         } trailing: {
                             ActionButton("Delete Bot", variant: .danger, size: .large) {
                                 store.editingBotID = nil
@@ -324,6 +334,9 @@ struct BotSettingsView: View {
                     ModelSettingsRows(target: modelTarget)
                 } header: {
                     Text("Agent")
+                }
+                if let access = store.server(bot.serverID)?.access {
+                    ServerAccessSection(access: access, editLinks: changed ? nil : editLinks, offersLinks: true)
                 }
                 Section {
                     Toggle("Mute", isOn: bind(\.muted))

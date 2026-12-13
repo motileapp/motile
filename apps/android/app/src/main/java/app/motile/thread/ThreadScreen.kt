@@ -296,7 +296,7 @@ private fun TopBar(overSidebar: Boolean, rename: (ThreadInfo) -> Unit, delete: (
             }
             val panelHelp = when {
                 store.selectedGroup != null -> "Members and media"
-                store.selectedBot != null -> "Pages, routines and memory"
+                store.selectedBot != null -> "Bot panel"
                 else -> "Files and changes"
             }
             GlassButton(Symbol.PanelRight, panelHelp, onClick = { store.rightPanel.isOpen = !store.rightPanel.isOpen }, bare = true)

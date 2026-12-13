@@ -889,13 +889,10 @@ impl CommandPanel {
         let Some(thread) = store.changeable_thread().filter(|thread| !thread.is_chat()) else { return Vec::new() };
         let mut items = Vec::new();
         if store.right_panel.shown_agent.is_none() {
-            let find = Item::new(
-                "find",
-                "Search in Thread",
-                String::new(),
-                ItemIcon::Symbol("search"),
-                |this, _, cx| this.store.update(cx, |store, cx| store.open_find(None, None, cx)),
-            );
+            let find =
+                Item::new("find", "Search in Thread", String::new(), ItemIcon::Symbol("search"), |this, _, cx| {
+                    this.store.update(cx, |store, cx| store.open_find(None, None, cx))
+                });
             items.push(find.keys(store.shortcuts.label("find.open")));
         }
         if store.starts_side_chats() {
@@ -913,13 +910,10 @@ impl CommandPanel {
             ));
         }
         if thread.busy() {
-            let stop = Item::new(
-                "stop",
-                "Stop the Agent",
-                String::new(),
-                ItemIcon::Symbol("circle-stop"),
-                |this, _, cx| this.store.update(cx, |store, cx| store.stop_thread(cx)),
-            );
+            let stop =
+                Item::new("stop", "Stop the Agent", String::new(), ItemIcon::Symbol("circle-stop"), |this, _, cx| {
+                    this.store.update(cx, |store, cx| store.stop_thread(cx))
+                });
             items.push(stop.keys(store.shortcuts.label("thread.stop")));
             return items;
         }
@@ -1186,7 +1180,7 @@ impl CommandPanel {
         items.push(Item::new(
             "delete-bot",
             "Delete",
-            format!("{name}, its chat, memory and home folder"),
+            format!("{name}, its chat, memory, home folder and agents"),
             ItemIcon::Symbol("trash-2"),
             move |this, _, cx| this.store.update(cx, |store, _| store.bots.deleting = Some(id.clone())),
         ));

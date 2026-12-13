@@ -2460,6 +2460,12 @@ impl Core {
     fn emit_servers(&mut self) {
         let account = self.account_preferences();
         self.show_preferences(&account);
+        let named: Vec<(&str, &str, &str)> = self
+            .servers
+            .iter()
+            .filter(|server| !server.removed)
+            .map(|server| (server.device.public_key.as_str(), server.device.name.as_str(), server.icon()))
+            .collect();
         let view = |server: &Server| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
@@ -2525,6 +2531,7 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.full_disk_access.as_ref()),
                 &server.device.name,
             ),
+            access: server_links::access(&named, self.current_links(), &server.device.public_key),
         };
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
@@ -2567,7 +2574,7 @@ impl Core {
         if !unchanged {
             self.links_changes = generation;
             self.links_given = Some((generation, links.clone()));
-            self.emit_server_links();
+            self.emit_servers();
         }
         let (auth, key, inputs, servers) =
             (self.auth.clone(), self.key.clone(), self.inputs.clone(), self.linking_servers());
@@ -2591,7 +2598,7 @@ impl Core {
         if self.links_given.as_ref().is_some_and(|(given, _)| *given == generation) {
             self.links_given = None;
         }
-        self.emit_server_links();
+        self.emit_servers();
     }
 
     /// What the thread's agent asks with the approval, while it waits with it.
@@ -3465,15 +3472,23 @@ impl Core {
         let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
         let mut seen = HashSet::new();
         let mut ancestors = Vec::new();
+        let mut bot = None;
         let mut next = parent.map(String::from);
         while let Some(id) = next.filter(|id| seen.insert(id.clone())) {
             let Some(thread) = server.threads.get(&id) else { break };
+            if is_chat(thread) {
+                bot = bot_of_project(&thread.project_id).map(String::from);
+                break;
+            }
             next = thread.parent.as_ref().map(|parent| parent.thread_id.clone());
             ancestors.push(thread.clone());
         }
         for thread in ancestors {
             let view = self.thread_view(server_id, &thread);
             self.emit(Event::ThreadUpsert { thread: Box::new(view) });
+        }
+        if let Some(bot_id) = bot {
+            self.emit_bot(server_id, &bot_id);
         }
     }
 
@@ -5852,15 +5867,23 @@ impl Core {
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
                 let threads = || self.thread_choices(&server_id, thread_id.as_deref());
                 let models = || self.known_models(Some(&server_id));
+                // A bot's chat names only the servers its server controls, where it can start agents.
+                let bot_chat = thread_id.as_deref().is_some_and(|thread| self.is_bot_chat(thread));
+                let links = self.current_links();
                 let servers = || {
-                    let others =
-                        self.servers.iter().filter(|server| !server.removed && server.device.public_key != server_id);
+                    let others = self.servers.iter().filter(|server| {
+                        let key = server.device.public_key.as_str();
+                        !server.removed
+                            && key != server_id
+                            && (!bot_chat || server_links::linked(links, &server_id, key))
+                    });
                     others.map(Server::known).collect::<Vec<_>>()
                 };
                 if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models(), &servers()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
-                if skills::typed(&before_cursor).is_none() {
+                // A chat without a project, as a bot's, has no skills to offer.
+                if skills::typed(&before_cursor).is_none() || project_id.is_empty() {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
                 }
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
@@ -5876,7 +5899,7 @@ impl Core {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
                 let named = self.named();
-                if motile_protocol::skills::mentions(&text).is_empty() {
+                if motile_protocol::skills::mentions(&text).is_empty() || project_id.is_empty() {
                     let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
                     return self.reply(id, Ok(json!({ "chips": chips })));
                 }
@@ -7834,12 +7857,20 @@ impl Core {
 
     /// The server's bots as the client shows them.
     fn bot_views(&self, server_id: &str) -> Vec<BotView> {
+        self.bot_views_where(server_id, |_| true)
+    }
+
+    fn bot_views_where(&self, server_id: &str, shown: impl Fn(&Bot) -> bool) -> Vec<BotView> {
         let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else {
             return Vec::new();
         };
         let holder = server.bots.values().find(|bot| bot.holds_screen).map(|bot| bot.name.as_str());
         let (out_of_reach, seen_at) = (self.out_of_reach(server_id), |bot: &Bot| self.cache.seen_at(&bot.chat_id));
-        server.bots.values().map(|bot| bots::view(server_id, bot, seen_at(bot), out_of_reach, holder)).collect()
+        let view = |bot: &Bot| {
+            let view = bots::view(server_id, bot, seen_at(bot), out_of_reach, holder);
+            bots::with_children(view, children_of(&server.threads, &bot.chat_id))
+        };
+        server.bots.values().filter(|bot| shown(bot)).map(view).collect()
     }
 
     fn emit_bots(&mut self, server_id: &str) {
@@ -7852,7 +7883,7 @@ impl Core {
     }
 
     fn emit_bot(&mut self, server_id: &str, bot_id: &str) {
-        let Some(view) = self.bot_views(server_id).into_iter().find(|view| view.bot.id == bot_id) else { return };
+        let Some(view) = self.bot_views_where(server_id, |bot| bot.id == bot_id).pop() else { return };
         self.shown_bots.insert(view.bot.id.clone(), view.clone());
         self.emit(Event::BotUpsert { bot: Box::new(view) });
     }
@@ -7924,13 +7955,17 @@ impl Core {
         self.refresh_members();
     }
 
+    /// Whether the thread is a bot's own chat, not a group chat's.
+    fn is_bot_chat(&self, thread_id: &str) -> bool {
+        self.servers.iter().any(|server| server.bots.values().any(|bot| bot.chat_id == thread_id))
+    }
+
     /// Whether the thread is a bot's chat, with no members, or a group chat's, with its members.
     fn chat_of(&self, thread_id: &str) -> Option<Vec<MemberView>> {
         if let Some(group) = self.shown_groups.values().find(|view| view.group.chat_id == thread_id) {
             return Some(group.faces.clone());
         }
-        let bot_chat = self.servers.iter().any(|server| server.bots.values().any(|bot| bot.chat_id == thread_id));
-        bot_chat.then(Vec::new)
+        self.is_bot_chat(thread_id).then(Vec::new)
     }
 
     /// Shows the open chats as bubbles, and the @mentions in group chats of their members as they are now.

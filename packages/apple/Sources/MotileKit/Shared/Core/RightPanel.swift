@@ -83,7 +83,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
 
     /// A bot's tabs, always open in this order.
     static func bot(screen: Bool) -> [PanelTab] {
-        [.routines, .pages, .memory, .media] + (screen ? [.screen] : [])
+        [.routines, .pages, .agents, .memory, .media] + (screen ? [.screen] : [])
     }
 
     /// A group chat's tabs, always open in this order.

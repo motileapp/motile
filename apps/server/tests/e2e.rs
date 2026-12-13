@@ -7915,6 +7915,7 @@ fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
         model: String::new(),
         access,
         origin,
+        routine: false,
     }
 }
 
@@ -7981,6 +7982,42 @@ async fn project_of(harness: &Harness, connection: &Connection) -> Project {
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { projects, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     projects.into_iter().find(|project| project.path == path).expect("the project is there")
+}
+
+#[tokio::test]
+async fn a_bot_starts_an_agent_in_a_fresh_folder_on_a_server_its_server_controls() {
+    let (studio, workshop, connection, _project) = linked_servers(&[(0, 1)]).await;
+    let bot = create_bot(&connection, "Juniper").await;
+    let start = json!({"prompt": "Say hello."});
+    let started = studio.hub.forward_tool(&bot.chat_id, &workshop.key(), "start_agent", start).await.unwrap();
+    let child = workshop.hub.thread(started["id"].as_str().unwrap()).await.unwrap();
+    let no_project = workshop.dir.path().join("no-project");
+    assert_eq!(Path::new(&child.cwd).parent(), Some(no_project.as_path()), "{}", child.cwd);
+}
+
+#[tokio::test]
+async fn a_routine_over_a_link_drives_only_the_threads_it_started() {
+    let (studio, workshop, _connection, project) = linked_servers(&[(0, 1)]).await;
+    let links = studio.hub.links().unwrap();
+    let lead = remote_caller(AgentAccess::Full, project.origin.clone());
+    let other = RemoteCaller { thread_id: "other".into(), ..lead.clone() };
+    let routine = RemoteCaller { routine: true, ..lead.clone() };
+    let mut started = Vec::new();
+    for caller in [lead, other] {
+        let start = tool_call(caller, "start_agent", json!({"prompt": "Say hello.", "wait": true}));
+        let LinkReply::Tool { result } = links.request(&workshop.key(), &start).await.unwrap() else {
+            panic!("the agent starts")
+        };
+        started.push(result["id"].as_str().unwrap().to_string());
+    }
+
+    let message = |id: &str| tool_call(routine.clone(), "message_agent", json!({"id": id, "text": "Say hello again."}));
+    let own = links.request(&workshop.key(), &message(&started[0])).await.unwrap();
+    assert!(matches!(own, LinkReply::Tool { .. }), "{own:?}");
+    let LinkReply::Error { message } = links.request(&workshop.key(), &message(&started[1])).await.unwrap() else {
+        panic!("a routine drives only what it started")
+    };
+    assert!(message.contains("While a routine runs"), "{message}");
 }
 
 #[tokio::test]
@@ -8500,9 +8537,22 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
     let deleted = connection.request(&Request::Delete { thread_id: bot.chat_id.clone() }).await.unwrap();
     assert!(matches!(deleted, Message::Error { .. }), "a bot's chat goes only with its bot");
 
-    let listed =
-        harness.hub.run_tool(&motile_server::hub::Caller::local(bot.chat_id.clone()), "list_threads", json!({})).await;
+    let caller = motile_server::hub::Caller::local(bot.chat_id.clone());
+    let listed = harness.hub.run_tool(&caller, "list_threads", json!({})).await;
     assert_eq!(listed.unwrap()["total"], 0);
+
+    let own = harness.hub.run_tool(&caller, "read_thread", json!({})).await.unwrap();
+    assert!(own.to_string().contains("Remember the deploys run at 9."), "a bot reads its own chat: {own}");
+    let started = harness.hub.run_tool(&caller, "start_agent", json!({"prompt": "Check the deploys."})).await.unwrap();
+    let child = harness.hub.thread(started["id"].as_str().unwrap()).await.unwrap();
+    assert_eq!(child.parent.unwrap().thread_id, bot.chat_id, "the bot hears of the agent it started");
+    let no_project = harness.dir.path().join("no-project");
+    assert_eq!(Path::new(&child.cwd).parent(), Some(no_project.as_path()), "a fresh folder: {}", child.cwd);
+    let retitle = harness.hub.run_tool(&caller, "update_thread", json!({"title": "Deploys"})).await;
+    assert!(format!("{:#}", retitle.unwrap_err()).contains("your chat isn't a thread"));
+
+    assert_eq!(connection.request(&Request::DeleteBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
+    assert!(harness.hub.thread(&child.id).await.is_none(), "the agents a bot started go with it");
 }
 
 async fn create_bot_with_id(connection: &Connection, id: &str) -> Bot {
@@ -9197,11 +9247,13 @@ async fn a_group_chats_members_answer_in_turn_hand_over_and_keep_quiet_with_noth
     };
     assert!(threads.is_empty(), "a group chat is never listed as a thread");
     assert_eq!(groups.iter().map(|group| group.id.as_str()).collect::<Vec<_>>(), [group.id.as_str()]);
-    let listed = harness
-        .hub
-        .run_tool(&motile_server::hub::Caller::local(scout.chat_id.clone()), "list_threads", json!({}))
-        .await;
+    let caller = motile_server::hub::Caller::local(scout.chat_id.clone());
+    let listed = harness.hub.run_tool(&caller, "list_threads", json!({})).await;
     assert_eq!(listed.unwrap()["total"], 0);
+    let start = json!({"prompt": "Check the deploys.", "project": "No project"});
+    let in_group = motile_server::hub::Caller::local(group.chat_id.clone());
+    let refused = format!("{:#}", harness.hub.run_tool(&in_group, "start_agent", start).await.unwrap_err());
+    assert!(refused.contains("create_thread"), "a group chat's member starts threads, not agents: {refused}");
     let deleted = connection.request(&Request::Delete { thread_id: group.chat_id.clone() }).await.unwrap();
     assert!(matches!(deleted, Message::Error { .. }), "a group chat goes only with its group");
 

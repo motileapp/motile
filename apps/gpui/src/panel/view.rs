@@ -1607,7 +1607,11 @@ impl RightPanelView {
         }
         let ready = !agents.is_empty();
         if agents.is_empty() && parent.is_none() {
-            return Self::message("The agents this thread starts show up here.", false, cx);
+            let text = match store.selected_bot() {
+                Some(_) => "The agents this bot starts show up here.",
+                None => "The agents this thread starts show up here.",
+            };
+            return Self::message(text, false, cx);
         }
         let said = if agents.is_empty() { StyledText::new("No agents") } else { summary(&agents, c) };
         let bar = Self::bar(

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::children::{start_call, wait_for};
+use super::routines::RoutineTurn;
 use super::{Hub, LINK_USE_TOLD_AFTER, Live, file_name};
 use crate::links::Links;
 use crate::mcp::{
@@ -123,10 +124,15 @@ impl Hub {
     }
 
     /// The caller's thread: its own, or for an agent of another server, a thread as that agent's
-    /// is, in the project here with the same repository as its own.
+    /// is, in the project here with the same repository as its own. A bot's chat, or a group
+    /// chat's, is in no project: the one it is kept in holds no repository.
     pub(super) async fn own_thread(&self, caller: &Caller) -> anyhow::Result<Thread> {
         let Some((_, remote)) = &caller.remote else {
-            return self.thread(&caller.thread_id).await.context("Your thread is no longer on your server.");
+            let own = self.thread(&caller.thread_id).await.context("Your thread is no longer on your server.")?;
+            return Ok(match self.calls_from_chat(caller) {
+                true => Thread { project_id: String::new(), ..own },
+                false => own,
+            });
         };
         let projects = self.projects_of(&self.projects.lock().await);
         let project = projects.into_iter().find(|project| project.origin.is_some() && project.origin == remote.origin);
@@ -141,6 +147,56 @@ impl Hub {
         let Some(origin) = origin.filter(|_| own.project_id.is_empty()) else { return Ok(own) };
         let project = self.project_of_origin(origin, file_name(origin)).await?;
         Ok(Thread { project_id: project.id, cwd: project.path, ..own })
+    }
+
+    /// Whether the caller is the agent of a bot's chat or a group chat of this server.
+    pub(super) fn calls_from_chat(&self, caller: &Caller) -> bool {
+        caller.remote.is_none() && self.slot(&caller.thread_id).is_some_and(|slot| slot.is_chat())
+    }
+
+    /// The project the caller names, or for a bot's agent that names none, "No project" by its folder.
+    pub(super) fn project_for(&self, caller: &Caller, named: Option<String>) -> Option<String> {
+        let named = named.filter(|named| !named.trim().is_empty());
+        named.or_else(|| self.calls_from_chat(caller).then(|| self.no_project_folder.to_string_lossy().into_owned()))
+    }
+
+    /// Why the caller has no project to start in.
+    pub(super) fn no_project(&self, caller: &Caller) -> &'static str {
+        match self.calls_from_chat(caller) {
+            true => "You are a bot, which has no project of its own.",
+            false => "This server has no project with your repository.",
+        }
+    }
+
+    /// Whether the caller's turn is a bot's routine, which may run while the user is away.
+    pub(super) async fn in_routine(&self, caller: &Caller) -> bool {
+        if let Some((_, remote)) = &caller.remote {
+            return remote.routine;
+        }
+        let Some(live) = self.live(&caller.thread_id).await else { return false };
+        live.routine.as_ref().is_some_and(RoutineTurn::runs)
+    }
+
+    /// Refuses to start an agent for a group chat's member: its notices would reach the group chat,
+    /// whose members answer only the user and each other.
+    pub(super) fn refuse_group_agents(&self, caller: &Caller) -> anyhow::Result<()> {
+        let in_group = caller.remote.is_none() && self.slot(&caller.thread_id).is_some_and(|slot| slot.group.is_some());
+        if in_group {
+            bail!("A group chat can't wait on agents. Start a thread with create_thread instead.");
+        }
+        Ok(())
+    }
+
+    /// The thread `given` names for the caller to read: a thread of this server, or a bot's own
+    /// chat, by its id or, given none, as the chat it works in.
+    fn readable_thread(&self, caller: &Caller, given: &str) -> anyhow::Result<String> {
+        let given = given.trim();
+        let own = &caller.thread_id;
+        let names_own = given.is_empty() || given == own || (given.len() >= 8 && own.starts_with(given));
+        match self.calls_from_chat(caller) && names_own {
+            true => Ok(own.clone()),
+            false => self.thread_id_of(given),
+        }
     }
 
     /// The key of the server `named`, by its name or key, when it is another one.
@@ -189,7 +245,7 @@ impl Hub {
         let result = match tool {
             "read_thread" => {
                 let mut request: ReadThread = read(arguments)?;
-                request.thread_id = self.thread_id_of(&request.thread_id)?;
+                request.thread_id = self.readable_thread(caller, &request.thread_id)?;
                 // A few at a time, so that the agents reading threads leave readers to the clients.
                 let _turn = self.thread_reads.acquire().await?;
                 let store = self.store.clone();
@@ -266,12 +322,27 @@ impl Hub {
         caller: &str,
         server: &str,
         tool: &str,
-        arguments: Value,
+        mut arguments: Value,
     ) -> anyhow::Result<Value> {
+        let local = Caller::local(caller);
+        if tool == "start_agent" {
+            self.refuse_group_agents(&local)?;
+        }
+        let names_none = arguments["project"].as_str().is_none_or(|named| named.trim().is_empty());
+        if ["start_agent", "create_thread"].contains(&tool) && names_none && self.calls_from_chat(&local) {
+            arguments["project"] = Value::String(super::NO_PROJECT.to_string());
+        }
         let links = self.links().context(NO_LINKS)?;
         let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
         let name = self.server_name(&links, server).await;
+        let routine = self.in_routine(&local).await;
         if !links.access.links_to(links.me(), server).await {
+            if routine {
+                bail!(
+                    "Your server doesn't control {name} yet, and a routine doesn't stop to ask the user. Tell the \
+                     user to link them."
+                );
+            }
             let reason = ["prompt", "text"].iter().find_map(|key| arguments[key].as_str()).map(cut);
             self.ask_to_link(caller, &links, server, &name, reason).await?;
         }
@@ -283,6 +354,7 @@ impl Hub {
             model: own.model.clone().unwrap_or_default(),
             access: own.access,
             origin: self.project_origin(&own.project_id).await,
+            routine,
         };
         let prompt = arguments["prompt"].as_str().map(|prompt| prompt.trim().to_string());
         if let Some(prompt) = prompt.as_ref().filter(|_| tool == "start_agent") {
@@ -619,7 +691,7 @@ impl Hub {
             let started = used.agents.iter().find(|agent| agent.server == from && agent.thread_id == notice.thread_id);
             started.cloned()
         };
-        let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+        // Forgotten even when the parent is gone, as a deleted bot's chat is.
         if started.is_some()
             && matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
         {
@@ -627,6 +699,7 @@ impl Hub {
                 agents.retain(|agent| !(agent.server == from && agent.thread_id == notice.thread_id));
             });
         }
+        let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
         if let Some(tool_id) = started.as_ref().and_then(|started| started.tool_id.as_ref()) {
             live.change_tool(&self.store, tool_id, |call| {
                 let Some(agent) = call.agent.as_mut() else { return false };

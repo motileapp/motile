@@ -312,7 +312,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val cutHeight = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.LINES).toDp() }
     val cutFade = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.FADE_LINES).toDp() }
     val chat = actions.chat
-    Column(Modifier.fillMaxWidth().padding(top = if (chat) ChatBubble.speakerGap.dp else 14.dp), horizontalAlignment = Alignment.End) {
+    val bottom = if (chat && user.workBelow) ChatBubble.speakerGap.dp else 0.dp
+    Column(Modifier.fillMaxWidth().padding(top = if (chat) ChatBubble.speakerGap.dp else 14.dp, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(Bubble.radius)
         WithAvatar(user.avatar, user.sender, beside) {
             Column(

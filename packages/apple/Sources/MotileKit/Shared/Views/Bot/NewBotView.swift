@@ -83,6 +83,9 @@ struct NewBotForm: View {
                     if let target = store.newBotPickerTarget(new) {
                         ModelPickerField(target: target, size: .large)
                     }
+                    if let access = store.server(new.serverID ?? store.botServers.first?.id)?.access {
+                        ServerAccessFields(access: access)
+                    }
                 }
                 ActionButton("Create Bot", variant: .primary, size: .large, pending: new.creating, fills: true) { store.createBot() }
                     .disabled(new.trimmedName.isEmpty || store.botServers.isEmpty)
@@ -176,6 +179,10 @@ struct NewBotSheet: View {
                         }
                     } header: {
                         Text("Agent")
+                    } footer: {
+                        if let access = store.server(new.serverID ?? servers.first?.id)?.access {
+                            ServerAccessFooter(access: access)
+                        }
                     }
                 }
                 .scrollDismissesKeyboard(.interactively)

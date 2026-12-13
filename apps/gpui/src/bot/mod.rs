@@ -3,6 +3,7 @@
 pub mod group_settings;
 pub mod new_bot;
 mod routine;
+mod server_access;
 pub mod settings;
 pub mod sheets;
 pub mod welcome;

@@ -17,6 +17,7 @@ use crate::composer::picker::{self, ModelPicker, Opens, PickerTarget};
 use crate::models::{Server, access_detail};
 use crate::panel::state::Loaded;
 use crate::settings::layout::{self, Cut};
+use crate::store::settings::SettingsSection;
 use crate::store::{ModelChoices, Store, model_choices};
 use crate::theme::{ControlSize, Surface, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
@@ -444,6 +445,24 @@ impl BotSettingsRoute {
         layout::group("bot.agent", "Agent", None, true, rows, cx)
     }
 
+    /// The servers it controls, its own first, and those that control its server. Edit Links,
+    /// which leaves the settings, waits until nothing is left unsaved.
+    fn server_access(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let store = self.store.read(cx);
+        let server_id = store.bots.bots.get(&self.bot_id).map(|view| view.server_id.clone());
+        let access = store.server(server_id.as_deref())?.access.clone();
+        let handle = self.store.clone();
+        let edit: super::server_access::EditLinks = std::rc::Rc::new(move |_, cx| {
+            handle.update(cx, |store, cx| {
+                store.bots.editing = None;
+                store.open_settings(SettingsSection::Servers, None);
+                cx.notify();
+            })
+        });
+        let edit = (!self.changed(cx)).then_some(edit);
+        Some(super::server_access::group("bot.access", &access, edit, cx))
+    }
+
     fn notifications(&self, cx: &Context<Self>) -> AnyElement {
         let caption = "No alerts or notifications from it. It still works and shows what it says.";
         let switch =
@@ -465,7 +484,7 @@ impl BotSettingsRoute {
                 cx.notify();
             })
         });
-        let caption = "Its chat, its memory and its home folder are deleted. This can’t be undone.";
+        let caption = "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.";
         let label = layout::label(format!("Delete {}", self.bot.name), Some(caption.into()), None, Cut::Wraps, cx);
         let rows = vec![layout::row(vec![label], vec![button.into_any_element()]).into_any_element()];
         layout::group("bot.delete", "Delete", None, true, rows, cx)
@@ -476,14 +495,14 @@ impl Render for BotSettingsRoute {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let instructions = self.instructions_field(window, cx);
         let caption = "AGENTS.md in its home folder, which it reads before every turn.";
-        let groups = vec![
+        let mut groups = vec![
             self.face(cx),
             self.profile(cx),
             layout::group("bot.instructions", "Instructions", Some(caption), false, vec![instructions], cx),
             self.agent(cx),
-            self.notifications(cx),
-            self.delete(cx),
         ];
+        groups.extend(self.server_access(cx));
+        groups.extend([self.notifications(cx), self.delete(cx)]);
         let page = cx.weak_entity();
         let blank = self.name.read(cx).value().trim().is_empty();
         let save = ActionButton::new("bot-settings-save", "Save")

@@ -251,7 +251,7 @@ sealed interface PanelTab {
 
     companion object {
         /** A bot's tabs, always open in this order. */
-        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Memory, Media) + if (screen) listOf(Screen) else emptyList()
+        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Agents, Memory, Media) + if (screen) listOf(Screen) else emptyList()
 
         /** A group chat's tabs, always open in this order. */
         val group: List<PanelTab> get() = listOf(Members, Media)

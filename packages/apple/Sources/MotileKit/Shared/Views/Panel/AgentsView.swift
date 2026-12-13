@@ -66,7 +66,7 @@ private struct AgentsList: View {
         let agents = store.agents(of: threadID)
         let parent = store.anyThread(threadID)?.parentID.flatMap { store.anyThread($0) }
         if agents.isEmpty && parent == nil {
-            PanelMessage(text: "The agents this thread starts show up here.")
+            PanelMessage(text: store.selectedBot == nil ? "The agents this thread starts show up here." : "The agents this bot starts show up here.")
         } else {
             let working = agents.filter { !$0.previous }
             let ended = agents.filter(\.previous)

@@ -56,9 +56,7 @@ pub fn instructions(turn: &Turn) -> String {
             if let Some(driver) = &mcp.computer_use {
                 text += &crate::computer_use::instructions(driver);
             }
-            if turn.bot.is_none() {
-                text += STARTING_AGENTS;
-            }
+            text += &starting_agents(turn.bot.is_some());
             text += "\n\n";
             text += motile_openui::motile::PREAMBLE;
             text += READING_THE_GUIDE;
@@ -100,21 +98,35 @@ const READING_THE_GUIDE: &str = "\n\nBefore you write a program, read the motile
      in a thread and again when they are no longer in your context. Check a program you aren't sure of with the motile \
      tool check_ui before you send it.";
 
-/// How the agents start agents on the server's other accounts, and reach its other threads.
-const STARTING_AGENTS: &str = "\n\nYou can start agents on the other accounts of the user's server, other Claude Code \
-     logins, Codex or Antigravity, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
-     approve_agent, stop_agent and compact_agent. Use them when the user asks for another account, agent or model, or for work that \
-     goes better apart while you go on. For work your own subagents do as well, use those. Each agent is given only the \
-     prompt you write. You are told when one finishes, asks something or waits for a tool call to be allowed, so end your \
-     turn instead of checking on it, unless you need its result to go on, which start_agent's and agent_status's wait is \
-     for. agent_status also says how full each one's context is; compact_agent frees it. The same tools reach the server's other threads (approve_agent only those you started and theirs), and \
-     create_thread, list_threads, update_thread, thread_queue, list_projects, add_project, read_pull_request, \
-     link_pull_request and git_status start, find and change threads, projects and pull requests when the user asks. \
-     Given `server`, they do it on another of the user's servers, which list_servers lists, and move_thread moves your \
-     thread to one with your work. To point the user at a thread, write the `link` these tools give it, a Markdown \
-     link to motile://thread/…, which the user's clients show as a chip that opens the thread. A motile tool that \
-     isn't listed may load only when first used: look it up with your tool search, or call it by name, before you \
-     decide it's missing.";
+/// How the agents start agents on the server's other accounts, and reach its other threads. A
+/// bot's agent has no project of its own and stays on its server.
+fn starting_agents(bot: bool) -> String {
+    let (projects, moving) = match bot {
+        true => (
+            " You have no project of your own: what you start works in a fresh empty folder unless you name a \
+             project with `project`, which you do only for work in its repository.",
+            "",
+        ),
+        false => ("", ", and move_thread moves your thread to one with your work"),
+    };
+    format!(
+        "\n\nYou can start agents on the other accounts of the user's server, other Claude Code logins, Codex or \
+         Antigravity, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
+         approve_agent, stop_agent and compact_agent. Use them when the user asks for another account, agent or \
+         model, or for work that goes better apart while you go on. For work your own subagents do as well, use \
+         those. Each agent is given only the prompt you write. You are told when one finishes, asks something or \
+         waits for a tool call to be allowed, so end your turn instead of checking on it, unless you need its \
+         result to go on, which start_agent's and agent_status's wait is for. agent_status also says how full each \
+         one's context is; compact_agent frees it. The same tools reach the server's other threads (approve_agent \
+         only those you started and theirs), and create_thread, list_threads, update_thread, thread_queue, \
+         list_projects, add_project, read_pull_request, link_pull_request and git_status start, find and change \
+         threads, projects and pull requests when the user asks.{projects} Given `server`, they do it on another of \
+         the user's servers, which list_servers lists{moving}. To point the user at a thread, write the `link` \
+         these tools give it, a Markdown link to motile://thread/…, which the user's clients show as a chip that \
+         opens the thread. A motile tool that isn't listed may load only when first used: look it up with your tool \
+         search, or call it by name, before you decide it's missing."
+    )
+}
 
 pub use motile_protocol::wire::PLAN_TOOL;
 

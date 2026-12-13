@@ -92,7 +92,7 @@ struct SettingsSections: View {
 /// One section of the settings as a list of the system's groups, scrolled to the group a search
 /// picked.
 struct SettingsPage: View {
-    static let linksCaption = "Agents on connected servers can talk to each other."
+    static let linksCaption = "A server's threads and bots work on the servers it controls too."
 
     @Environment(AppStore.self) private var store
     @Environment(PushNotifications.self) private var push

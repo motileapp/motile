@@ -62,6 +62,8 @@ class RowModel(
         class User(
             val text: MessageText, val attachments: List<AttachedFile>, val at: Double, val collapsible: Boolean,
             val avatar: MessageAvatar = MessageAvatar.None, val sender: MessageSender = MessageSender(),
+            /** In a chat the reply under it starts with work, which keeps no room above it, so the message keeps a speaker's gap under it. */
+            val workBelow: Boolean = false,
         ) : Kind
         /** A chat's reply is a `bubble`. */
         class Prose(val content: ProseContent, val bubble: ChatBubble? = null) : Kind
@@ -153,7 +155,7 @@ class RowModel(
                 "user" -> Kind.User(
                     MessageText(json, muted = false), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
-                    MessageSender(json.obj("sender")),
+                    MessageSender(json.obj("sender")), json.bool("work_below"),
                 )
                 "prose" -> json.obj("bubble")?.let(ChatBubble::of).let { bubble -> Kind.Prose(ProseContent(json, bubbled = bubble != null), bubble) }
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
@@ -764,15 +766,15 @@ class MediaContent(json: JSON) {
 }
 
 /** A chat's reply drawn as a bubble, as the core's `bubble` says. In a group chat the `member`'s name tops the first bubble of its run and its face stands beside the last. */
-class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean, val underLine: Boolean = false) {
+class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean, val underLine: Boolean = false, val afterWork: Boolean = false) {
     val showsName: Boolean get() = first && member != null
     val showsFace: Boolean get() = last && member != null
 
-    /** The room above it: a little within a run of one speaker's, more where another speaks, and none under a line, which keeps its own room. */
-    val above: Float get() = if (underLine) 0f else if (first) speakerGap else runGap
+    /** The room above it: a little within a run of one speaker's or under its work, more where another speaks, and none under a line, which keeps its own room. */
+    val above: Float get() = if (underLine) 0f else if (first && !afterWork) speakerGap else runGap
 
     companion object {
-        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), json.bool("under_line"))
+        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), json.bool("under_line"), json.bool("after_work"))
 
         /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
         val runGap = app.motile.platform.scaled(6f)

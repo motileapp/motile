@@ -15,6 +15,9 @@ struct BotFacts {
     @MainActor init(bot: BotInfo, store: AppStore) {
         var rows = [Row(label: "State", value: Self.state(of: bot), tone: Self.tone(of: bot))]
         rows.append(Row(label: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), tone: .themeForeground))
+        if let access = store.server(bot.serverID)?.access, !access.controlsText.isEmpty {
+            rows.append(Row(label: "Controls", value: access.controlsText, tone: .themeForeground))
+        }
         if let next = Self.nextRoutine(of: bot) { rows.append(Row(label: "Next", value: next, tone: .themeForeground)) }
         self.rows = rows
     }

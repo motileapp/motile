@@ -33,6 +33,7 @@ class BotFacts(bot: BotInfo, store: AppStore, palette: Palette) {
     val rows: List<Row> = listOfNotNull(
         Row("State", state(bot), tone(bot, palette)),
         Row("Model", store.modelLabel(bot.chat)),
+        store.server(bot.serverID)?.access?.controlsText?.takeIf { it.isNotEmpty() }?.let { Row("Controls", it) },
         nextRoutine(bot)?.let { Row("Next", it) },
     )
 

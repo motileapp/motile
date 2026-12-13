@@ -752,12 +752,12 @@ fn bubble_of(model: &RowModel) -> Option<&Bubble> {
     prose.bubble.as_ref()
 }
 
-/// The room a chat's reply keeps above its bubble: a little within a run of one speaker's, more
+/// The room a chat's reply keeps above its bubble: a little within a run of one speaker's or under its work, more
 /// where another speaker's run starts, and none under a line, which keeps its own room.
 fn bubble_above(bubble: &Bubble) -> f32 {
     if bubble.under_line {
         0.
-    } else if bubble.first {
+    } else if bubble.first && !bubble.after_work {
         CHAT_SPEAKER_GAP
     } else {
         CHAT_RUN_GAP
@@ -1350,9 +1350,17 @@ fn user_row(
         ChatText::of(cx).bottom
     };
     let chat = is_chat(ctx, cx);
+    // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
+    let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
     div()
         .pt(px(if chat { CHAT_SPEAKER_GAP } else { 14. }))
-        .pb(px(if chat { 0. } else { 25. }))
+        .pb(px(if !chat {
+            25.
+        } else if work_below {
+            CHAT_SPEAKER_GAP
+        } else {
+            0.
+        }))
         .flex()
         .flex_col()
         .items_end()
@@ -2860,7 +2868,7 @@ fn beside_bubbles(model: &RowModel) -> bool {
 
 fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
     match &model.row.kind {
-        RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender } => {
+        RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender, .. } => {
             let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message =
                 Message { text, links: prose::link_ranges(text, links), skills: prose::skill_ranges(text, skills) };

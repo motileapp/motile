@@ -81,7 +81,9 @@ fun AgentsSurface() {
     val key = store.panelTarget?.key
     val agents = key?.let(store::agentsOf) ?: store.agents
     val parent = store.parentThread
-    if (agents.isEmpty() && parent == null) return PanelMessage("The agents this thread starts show up here.")
+    if (agents.isEmpty() && parent == null) {
+        return PanelMessage(if (store.selectedBot == null) "The agents this thread starts show up here." else "The agents this bot starts show up here.")
+    }
     val palette = LocalPalette.current
     // Whether the agents that ended are shown, once the user has said. Until then they are while none works.
     var showsEnded by remember { mutableStateOf<Boolean?>(null) }

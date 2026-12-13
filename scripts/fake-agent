@@ -2735,6 +2735,21 @@ def use_the_screen(turn, said):
     turn.text(f"The screen said: {answered['text']}")
 
 
+def ask_an_agent_as_bot(turn, said):
+    """Starts an agent that looks over the deploys, on the first server its server links to when
+    asked for another server, and waits for what it found."""
+    start = {"prompt": "Look over the deploys and say what you would change.", "title": "Check the Deploys", "wait": True}
+    where = ""
+    if "another server" in said:
+        linked = [server for server in other_servers(turn) if server.get("linked")]
+        if not linked:
+            return turn.text("My server doesn't control any other.")
+        start["server"] = linked[0]["name"]
+        where = f" on {linked[0]['name']}"
+    found = call_motile(turn, "start_agent", start)
+    turn.text(f"The agent{where} looked over the deploys: {found.get('reply', found.get('error', ''))}")
+
+
 def run_routine(turn, message):
     """A run of one of the bot's routines: quiet when its prompt says "nothing", failed when it
     says "fail", the CI health page updated when it says "page", otherwise a short report."""
@@ -2848,6 +2863,8 @@ def answer_as_bot(message):
     elif "work for a while" in said:
         time.sleep(2)
         turn.text("Done working.")
+    elif "ask another server" in said or "ask an agent" in said:
+        ask_an_agent_as_bot(turn, said)
     elif "write it out" in said:
         turn.text(BOT_LONG_REPLY)
     elif "greet the user in one or two sentences" in said:

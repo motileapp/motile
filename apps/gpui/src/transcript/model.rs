@@ -71,6 +71,7 @@ impl RowModel {
                 at: crate::models::now(),
                 avatar: MessageAvatar::None,
                 sender: Default::default(),
+                work_below: false,
             }
         };
         Self::new(Row { id: Self::PENDING_ID.into(), item: Self::PENDING_ID.into(), nested: false, kind, after: None })

@@ -96,7 +96,7 @@ impl PanelTab {
 
     /// A bot's tabs, always open in this order.
     pub fn bot(screen: bool) -> Vec<PanelTab> {
-        let tabs = [PanelTab::Routines, PanelTab::Pages, PanelTab::Memory, PanelTab::Media];
+        let tabs = [PanelTab::Routines, PanelTab::Pages, PanelTab::Agents, PanelTab::Memory, PanelTab::Media];
         tabs.into_iter().chain(screen.then_some(PanelTab::Screen)).collect()
     }
 
