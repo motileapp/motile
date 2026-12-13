@@ -32,6 +32,7 @@ import app.motile.core.botServers
 import app.motile.core.createGroup
 import app.motile.core.groupServers
 import app.motile.core.groupableBots
+import app.motile.core.namesTitle
 import app.motile.core.updateGroup
 import app.motile.platform.Symbol
 import app.motile.settings.RowText
@@ -62,6 +63,7 @@ import kotlin.math.roundToInt
 import app.motile.ui.PickMark
 
 private const val REORDER_CAPTION = "They answer in this order. Drag to reorder, or @mention who should answer."
+private const val TITLE_CAPTION = "Left empty, it is the members' names."
 
 /**
  * The bots of a server to pick a group chat's members from, each a tile of its own. The picked
@@ -163,6 +165,11 @@ fun NewGroupSheet() {
     SettingsScreen("New Group Chat") {
         Column(Modifier.fillMaxSize()) {
             SettingsList(Modifier.weight(1f), fadesEdges = true) {
+                group(header = "Name") {
+                    row {
+                        SettingsField(store.namesTitle(new.members).ifEmpty { "Optional" }, new.title, { title -> store.newGroup = store.newGroup?.copy(title = title) })
+                    }
+                }
                 if (servers.size > 1) {
                     group {
                         row {
@@ -202,7 +209,7 @@ data class GroupSettingsDraft(val title: String, val members: List<String>, val 
     }
 }
 
-/** A group chat's settings: its title, its members and whether it alerts. */
+/** A group chat's settings: its name, its members and whether it alerts. */
 @Composable
 fun GroupSettingsSheet(group: GroupInfo) {
     val store = LocalStore.current
@@ -210,12 +217,11 @@ fun GroupSettingsSheet(group: GroupInfo) {
     val opened = remember(group.id) { GroupSettingsDraft.of(group) }
     var draft by remember(group.id) { mutableStateOf(opened) }
     val enough = draft.members.size >= 2
-    val names = draft.members.mapNotNull { id -> bots.firstOrNull { it.id == id }?.name }
-    val namesTitle = if (names.size > 1) names.dropLast(1).joinToString(", ") + " & " + names.last() else names.firstOrNull() ?: ""
+    val namesTitle = store.namesTitle(draft.members)
     SettingsScreen("Group Chat Settings") {
         Column(Modifier.fillMaxSize()) {
             SettingsList(Modifier.weight(1f), fadesEdges = true) {
-                group(header = "Title", footer = "Left empty, it is the members' names.") {
+                group(header = "Name", footer = TITLE_CAPTION) {
                     row { SettingsField(namesTitle, draft.title, { draft = draft.copy(title = it) }) }
                 }
                 group(header = "Members", footer = REORDER_CAPTION, bare = true) {

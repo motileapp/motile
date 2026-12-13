@@ -129,7 +129,7 @@ impl GroupSettingsRoute {
             .w(px(FIELD_WIDTH))
             .child(InputField::new(&self.title).size(ControlSize::Large).surface(Surface::Card));
         let caption = "Left empty, it is the members' names.";
-        let label = layout::label("Title", Some(caption.into()), None, Cut::Wraps, cx);
+        let label = layout::label("Name", Some(caption.into()), None, Cut::Wraps, cx);
         let rows = vec![layout::row(vec![label], vec![field.into_any_element()]).into_any_element()];
         layout::group("group.profile", "Profile", None, true, rows, cx)
     }

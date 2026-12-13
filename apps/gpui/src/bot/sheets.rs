@@ -1,9 +1,11 @@
 //! The modals of bots and group chats, as the store asks for them: a new routine, a new group
 //! chat, and asking before deleting either. Their settings are pages in place of the chat.
 
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::group_settings::names;
 use super::routine::{self, NewRoutineSheet};
 use super::{MemberList, form_field, member_picker};
 use crate::store::Store;
@@ -11,7 +13,7 @@ use crate::store::bots::NewGroupForm;
 use crate::theme::{ControlSize, TextSize};
 use crate::ui::modal::{Answer, Confirmation, confirmation, modal, presented};
 use crate::ui::reorder::Handlers;
-use crate::ui::{ActionButton, sharing};
+use crate::ui::{ActionButton, InputField, sharing};
 
 const NEW_GROUP_WIDTH: f32 = 480.;
 
@@ -34,7 +36,12 @@ pub struct BotSheets {
     group_members: MemberList,
     /// The server the new group chat's members were picked of.
     group_server: Option<Option<String>>,
+    /// The new group chat's name, made again each time the form opens.
+    group_title: Option<Entity<InputState>>,
+    /// What the name shows while empty: the picked members' names.
+    group_placeholder: String,
     _subscription: Subscription,
+    _title_subscription: Option<Subscription>,
 }
 
 impl BotSheets {
@@ -48,7 +55,10 @@ impl BotSheets {
             routine: None,
             group_members: MemberList::new(Vec::new()),
             group_server: None,
+            group_title: None,
+            group_placeholder: String::new(),
             _subscription: subscription,
+            _title_subscription: None,
         }
     }
 
@@ -58,8 +68,13 @@ impl BotSheets {
         let server = new_group.map(|form| form.server_id.clone());
         if server != self.group_server {
             self.group_members = MemberList::new(new_group.map(|form| form.members.clone()).unwrap_or_default());
+            let opened = self.group_server.is_none() && server.is_some();
             self.group_server = server;
+            if opened {
+                self.open_group_title(window, cx);
+            }
         }
+        let store = self.store.read(cx);
         let routine = store.bots.new_routine.clone().filter(|id| store.bot(id).is_some());
         let shown = self.routine.as_ref().map(|sheet| sheet.read(cx).bot_id.clone());
         if routine != shown {
@@ -78,6 +93,45 @@ impl BotSheets {
         }
     }
 
+    fn open_group_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_placeholder = String::new();
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Optional"));
+        let store = self.store.clone();
+        self._title_subscription =
+            Some(cx.subscribe_in(&title, window, move |_, input, event: &InputEvent, _, cx| match event {
+                InputEvent::PressEnter { .. } => store.update(cx, |store, cx| {
+                    store.create_group();
+                    cx.notify();
+                }),
+                InputEvent::Change => {
+                    let value = input.read(cx).value().to_string();
+                    store.update(cx, |store, cx| {
+                        if let Some(form) = store.bots.new_group.as_mut() {
+                            form.title = value;
+                        }
+                        cx.notify();
+                    });
+                }
+                _ => {}
+            }));
+        self.group_title = Some(title);
+    }
+
+    /// Shows the picked members' names in the empty name, as the group chat is called without one.
+    fn name_placeholder(&mut self, members: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let store = self.store.read(cx);
+        let picked: Vec<String> =
+            members.iter().filter_map(|id| store.bot(id).map(|view| view.bot.name.clone())).collect();
+        let placeholder = if picked.is_empty() { "Optional".to_string() } else { names(&picked) };
+        if placeholder == self.group_placeholder {
+            return;
+        }
+        self.group_placeholder = placeholder.clone();
+        if let Some(title) = &self.group_title {
+            title.update(cx, |title, cx| title.set_placeholder(placeholder, window, cx));
+        }
+    }
+
     /// Tells the store the new group chat's members, as the list orders them.
     fn put_members(&mut self, cx: &mut Context<Self>) {
         let members = self.group_members.members();
@@ -90,6 +144,7 @@ impl BotSheets {
     }
 
     fn new_group(&mut self, form: &NewGroupForm, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.name_placeholder(&form.members, window, cx);
         let view = cx.weak_entity();
         let store = self.store.read(cx);
         let servers: Vec<_> =
@@ -137,6 +192,11 @@ impl BotSheets {
             .flex()
             .flex_col()
             .child(div().pb(px(16.)).text_size(TextSize::Lg).font_weight(FontWeight::SEMIBOLD).child("New Group Chat"))
+            .children(
+                self.group_title
+                    .as_ref()
+                    .map(|title| div().pb(px(16.)).child(form_field("Name", None, InputField::new(title), cx))),
+            )
             .children(server)
             .child(form_field("Members", Some(caption.into()), members, cx))
             .child(

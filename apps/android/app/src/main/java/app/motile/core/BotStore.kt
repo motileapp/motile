@@ -318,6 +318,12 @@ fun AppStore.setGroups(new: Map<String, GroupInfo>) {
 fun AppStore.groupableBots(serverID: String?): List<BotInfo> =
     bots.values.filter { it.serverID == serverID && !it.deleting }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
 
+/** The title a group chat of `members` has untitled, as the server writes it: "Scout, Nap & Ledger". */
+fun AppStore.namesTitle(members: List<String>): String {
+    val names = members.mapNotNull { bots[it]?.name }
+    return if (names.size > 1) names.dropLast(1).joinToString(", ") + " & " + names.last() else names.firstOrNull() ?: ""
+}
+
 /** The servers with two bots or more, the composer's first. */
 val AppStore.groupServers: List<Server> get() = botServers.filter { groupableBots(it.id).size >= 2 }
 
@@ -337,7 +343,12 @@ fun AppStore.createGroup() {
     val serverID = new.serverID ?: return
     if (new.creating || new.members.size < 2) return
     newGroup = new.copy(creating = true)
-    val group = mapOf("id" to UUID.randomUUID().toString().lowercase(), "members" to new.members)
+    val title = new.title.trim()
+    val group = buildMap {
+        put("id", UUID.randomUUID().toString().lowercase())
+        put("members", new.members)
+        if (title.isNotEmpty()) put("title", title)
+    }
     core.send("request", mapOf("server_id" to serverID, "request" to mapOf("type" to "create_group", "group" to group))) { result ->
         result.onSuccess { answer ->
             val made = GroupInfo.of(JsonObjectWith(answer.obj("group") ?: EmptyJSON, "server_id", serverID))
