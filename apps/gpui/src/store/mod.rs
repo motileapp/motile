@@ -45,6 +45,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
 use futures::StreamExt;
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::all_servers::AllServersView;
@@ -304,6 +305,9 @@ type ReadAnswer = Box<dyn FnOnce(&mut Store, Result<Read, CoreError>, &mut Conte
 
 pub struct Store {
     bridge: Option<Bridge>,
+    /// The first window's store, which keeps the account's duties: notifications, updates and what
+    /// is remembered for the next launch.
+    pub primary: bool,
     answers: HashMap<u64, Answer>,
     read_answers: HashMap<u64, ReadAnswer>,
     pub prefs: Prefs,
@@ -542,10 +546,38 @@ pub struct Store {
 
 impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let data_dir = data_dir();
         let prefs_file =
-            std::env::var("MOTILE_PREFS").map(PathBuf::from).unwrap_or_else(|_| data_dir.join("preferences.json"));
-        let prefs = Prefs::load(prefs_file);
+            std::env::var("MOTILE_PREFS").map(PathBuf::from).unwrap_or_else(|_| data_dir().join("preferences.json"));
+        Self::with_prefs(Prefs::load(prefs_file), true, cx)
+    }
+
+    /// The store of another window, on the first window's core.
+    pub fn beside(bridge: Bridge, events: UnboundedReceiver<Incoming>, prefs: Prefs, cx: &mut Context<Self>) -> Self {
+        let mut store = Self::with_prefs(prefs, false, cx);
+        store.bridge = Some(bridge);
+        store.listen(events, cx);
+        store
+    }
+
+    /// A port to the core for another window's store, with what this one remembers.
+    pub fn open_port(&self) -> Option<(Bridge, UnboundedReceiver<Incoming>, Prefs)> {
+        let (bridge, events) = self.bridge.as_ref()?.open_port();
+        Some((bridge, events, self.prefs.clone()))
+    }
+
+    /// The port of this window's store to the core.
+    pub fn port(&self) -> Option<u64> {
+        self.bridge.as_ref().map(Bridge::port)
+    }
+
+    /// The port of the window that has the thread open, when it isn't this one.
+    pub fn opened_elsewhere(&self, thread_id: &str) -> Option<u64> {
+        let bridge = self.bridge.as_ref()?;
+        bridge.owner_of(thread_id).filter(|port| *port != bridge.port())
+    }
+
+    fn with_prefs(prefs: Prefs, primary: bool, cx: &mut Context<Self>) -> Self {
+        let data_dir = data_dir();
         let preferences = Self::opening_preferences(&prefs);
         let right_panel = RightPanel::new(
             prefs.bool("panel.open"),
@@ -555,6 +587,7 @@ impl Store {
         let terminals = terminals::Terminals::new(cx);
         let mut store = Self {
             bridge: None,
+            primary,
             answers: HashMap::new(),
             read_answers: HashMap::new(),
             prefs,
@@ -726,43 +759,11 @@ impl Store {
             }),
         };
         match Bridge::start(config) {
-            Ok((bridge, mut events)) => {
+            Ok((bridge, events)) => {
                 self.bridge = Some(bridge);
                 self.notifier = crate::notifier::Notifier::start(cx);
                 self.start_screens(cx);
-                self._events = Some(cx.spawn(async move |this, cx| {
-                    let mut queued = std::collections::VecDeque::new();
-                    loop {
-                        if queued.is_empty() {
-                            let Some(first) = events.next().await else { break };
-                            queued.push_back(first);
-                        }
-                        // Whatever else has arrived by now is applied in the same update, for at
-                        // most `APPLIED_FOR`; the rest after the window has drawn.
-                        while let Ok(more) = events.try_recv() {
-                            queued.push_back(more);
-                        }
-                        let applied = this.update(cx, |store, cx| {
-                            let started = std::time::Instant::now();
-                            let mut changed = false;
-                            while let Some(incoming) = queued.pop_front() {
-                                changed |= store.receive(incoming, cx);
-                                if started.elapsed() >= APPLIED_FOR {
-                                    break;
-                                }
-                            }
-                            if changed {
-                                cx.notify();
-                            }
-                        });
-                        if applied.is_err() {
-                            break;
-                        }
-                        if !queued.is_empty() {
-                            cx.background_executor().timer(std::time::Duration::ZERO).await;
-                        }
-                    }
-                }));
+                self.listen(events, cx);
                 self.seed_preferences();
             }
             Err(error) => {
@@ -772,6 +773,50 @@ impl Store {
         }
         if std::env::var("MOTILE_DEMO").as_deref() != Ok("1") {
             self.updater.start(cx);
+        }
+    }
+
+    fn listen(&mut self, mut events: UnboundedReceiver<Incoming>, cx: &mut Context<Self>) {
+        self._events = Some(cx.spawn(async move |this, cx| {
+            let mut queued = std::collections::VecDeque::new();
+            loop {
+                if queued.is_empty() {
+                    let Some(first) = events.next().await else { break };
+                    queued.push_back(first);
+                }
+                // Whatever else has arrived by now is applied in the same update, for at
+                // most `APPLIED_FOR`; the rest after the window has drawn.
+                while let Ok(more) = events.try_recv() {
+                    queued.push_back(more);
+                }
+                let applied = this.update(cx, |store, cx| {
+                    let started = std::time::Instant::now();
+                    let mut changed = false;
+                    while let Some(incoming) = queued.pop_front() {
+                        changed |= store.receive(incoming, cx);
+                        if started.elapsed() >= APPLIED_FOR {
+                            break;
+                        }
+                    }
+                    if changed {
+                        cx.notify();
+                    }
+                });
+                if applied.is_err() {
+                    break;
+                }
+                if !queued.is_empty() {
+                    cx.background_executor().timer(std::time::Duration::ZERO).await;
+                }
+            }
+        }));
+    }
+
+    /// Lets go of what the window showed once it closes, for other windows to open its threads.
+    pub fn leave_window(&mut self, cx: &mut Context<Self>) {
+        self.leave_side_chat(cx);
+        if self.open_thread_id.is_some() {
+            self.open_empty_draft(cx);
         }
     }
 
@@ -1035,6 +1080,7 @@ impl Store {
                 self.open_arrived_threads(cx);
             }
             Event::Unsent { message, error } => self.unsent(*message, error, cx),
+            Event::Replayed { .. } => {}
             Event::Reply { id, ok, value } => {
                 let Some(answer) = self.answers.remove(&id) else { return };
                 let result = if ok { Ok(value) } else { Err(CoreError::of(&value)) };
@@ -1062,8 +1108,8 @@ impl Store {
                 self.ui_confirm = Some(UiConfirm { thread_id, row_id, call_id, command });
             }
             Event::Rows { .. } | Event::AgentRows { .. } => {}
-            Event::OpenUrl { url } => cx.open_url(&url),
-            Event::Copy { text } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            Event::OpenUrl { url, .. } => cx.open_url(&url),
+            Event::Copy { text, .. } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Keybindings { keybindings } => self.shortcuts = keybindings.into(),
             Event::SkillsChanged { server_id, project_id } => self.skills_changed(&server_id, &project_id, cx),
             Event::ThreadSearch { query, searching, matches } => {
@@ -1082,7 +1128,8 @@ impl Store {
             Event::ServerLinks { links } => self.server_links = links,
             Event::Notifications { settings } => self.notifications = settings,
             Event::Alert { alert, server_name, shown } => self.present_alert(alert, server_name, shown, cx),
-            Event::Badge { count } => self.notifier.badge(count),
+            Event::Badge { count } if self.primary => self.notifier.badge(count),
+            Event::Badge { .. } => {}
             Event::Work { .. } => {}
             Event::Bots { server_id, bots } => self.apply_bots(&server_id, bots, cx),
             Event::BotUpsert { bot } => self.upsert_bot(*bot),
@@ -1509,13 +1556,15 @@ impl Store {
         if self.drafts.get(key).map_or("", String::as_str) != text {
             self.typed_since_undo = true;
         }
+        let mut kept: HashMap<String, String> = self.prefs.get("drafts").unwrap_or_default();
         if text.is_empty() {
             self.drafts.remove(key);
+            kept.remove(key);
         } else {
-            self.drafts.insert(key.to_string(), text);
+            self.drafts.insert(key.to_string(), text.clone());
+            kept.insert(key.to_string(), text);
         }
-        let drafts = self.drafts.clone();
-        self.prefs.set("drafts", drafts);
+        self.prefs.set("drafts", kept);
     }
 
     // Preferences
@@ -1536,8 +1585,9 @@ impl Store {
     fn load_preferences(&mut self) {
         self.drafts = self.prefs.get("drafts").unwrap_or_default();
         self.take_back_legacy_sending_drafts();
-        self.last_selection = self.prefs.string("selection");
-        let saved: Vec<ThreadDraft> = self.prefs.get("threadDrafts").unwrap_or_default();
+        self.last_selection = self.prefs.string("selection").filter(|_| self.primary);
+        let saved: Vec<ThreadDraft> =
+            if self.primary { self.prefs.get("threadDrafts").unwrap_or_default() } else { Vec::new() };
         let last = self.last_selection.clone();
         self.thread_drafts = saved
             .into_iter()
@@ -1564,17 +1614,25 @@ impl Store {
     /// Opens the draft or the thread, kept for the next launch.
     fn set_selection(&mut self, selection: Selection) {
         self.selection = selection;
+        if !self.primary {
+            return;
+        }
         let key = self.draft_key();
         self.prefs.set("selection", key);
     }
 
     /// What the open draft said when it was opened, kept for the next launch too.
     fn set_opened_draft_preview(&mut self, preview: Option<String>) {
-        self.prefs.set("openedDraftPreview", preview.clone());
+        if self.primary {
+            self.prefs.set("openedDraftPreview", preview.clone());
+        }
         self.opened_draft_preview = preview;
     }
 
     fn save_thread_drafts(&mut self) {
+        if !self.primary {
+            return;
+        }
         let drafts = self.thread_drafts.clone();
         self.prefs.set("threadDrafts", drafts);
     }

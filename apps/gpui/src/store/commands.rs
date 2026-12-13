@@ -176,6 +176,12 @@ impl Store {
                 }
                 self.open_usage();
             }
+            "window.new" => {
+                if !crate::windows::multiple(&self.prefs) {
+                    return false;
+                }
+                cx.defer(crate::windows::open_new);
+            }
             "appearance.cycle" => {
                 let all = Appearance::ALL;
                 let current = self.prefs.get::<Appearance>("appearance").unwrap_or_default();

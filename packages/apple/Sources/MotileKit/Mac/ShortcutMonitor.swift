@@ -9,7 +9,9 @@ final class ShortcutMonitor {
 
     /// A key is being recorded for a shortcut, so every key is that.
     var recording = false
-    private weak var store: AppStore?
+    private weak var started: AppStore?
+    /// The store of the window in front, which has the keys.
+    private var store: AppStore? { MacWindows.shared.front ?? started }
     private var monitors: [Any] = []
     private var hint: DispatchWorkItem?
     /// How long the threads' keys wait before they show, so a quick ⌘C doesn't flash them.
@@ -24,7 +26,7 @@ final class ShortcutMonitor {
 
     func start(_ store: AppStore) {
         guard monitors.isEmpty else { return }
-        self.store = store
+        started = store
         let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             self?.handle(event) == true ? nil : event
         }
@@ -55,7 +57,7 @@ final class ShortcutMonitor {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        guard let store, !recording, store.viewing == nil, store.expandedPage == nil, store.screen.fullScreen == nil, Modals.shared.isEmpty, NSApp.modalWindow == nil else { return false }
+        guard let store, !recording, store.viewing == nil, store.expandedPage == nil, store.screen.fullScreen == nil, Modals.noneShown, NSApp.modalWindow == nil else { return false }
         guard let window = event.window, !(window is NSPanel), window.attachedSheet == nil, window.sheetParent == nil else { return false }
         if dictationKeys != nil, Self.cancelsHeld.contains(event.keyCode), store.dictation.shortcutCancelled() {
             dictationKeys = nil

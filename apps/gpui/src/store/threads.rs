@@ -97,6 +97,12 @@ impl Store {
     }
 
     pub fn select(&mut self, new: Selection, cx: &mut Context<Self>) {
+        if let Selection::Thread(id) = &new
+            && let Some(port) = self.opened_elsewhere(id)
+        {
+            cx.defer(move |cx| crate::windows::bring_forward_port(port, cx));
+            return;
+        }
         self.last_selection = None;
         self.shows_usage = false;
         self.bots.new_bot = None;

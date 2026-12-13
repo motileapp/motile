@@ -200,6 +200,9 @@ pub enum Command {
     CloseThread {
         thread_id: String,
     },
+    /// What a window that opens beside others needs to show the account as it is now: answered
+    /// with a `replayed` event that carries the events the core would send it from the start.
+    Replay,
     MarkSeen {
         thread_id: String,
     },
@@ -1487,12 +1490,14 @@ pub enum Event {
         call_id: u64,
         command: String,
     },
-    /// A program opens a web page in the browser.
+    /// A program of the thread opens a web page in the browser.
     OpenUrl {
+        thread_id: String,
         url: String,
     },
-    /// A program copies text to the clipboard.
+    /// A program of the thread copies text to the clipboard.
     Copy {
+        thread_id: String,
         text: String,
     },
     /// The highlighting of what the command `id` answered with: the spans of each line of its
@@ -1547,6 +1552,35 @@ pub enum Event {
         /// The answer, or `{"error": …, "offline": …}`, `offline` when the server couldn't be reached.
         value: Value,
     },
+    /// The answer to the `replay` command `id`.
+    Replayed {
+        id: u64,
+        events: Vec<Event>,
+    },
+}
+
+impl Event {
+    /// The thread the event belongs to, which only the window that has it open is told of.
+    pub fn thread_id(&self) -> Option<&str> {
+        match self {
+            Event::Rows { thread_id, .. }
+            | Event::Found { thread_id, .. }
+            | Event::Reveal { thread_id, .. }
+            | Event::Live { thread_id, .. }
+            | Event::Agents { thread_id, .. }
+            | Event::ThreadMedia { thread_id, .. }
+            | Event::AgentRows { thread_id, .. }
+            | Event::Spans { thread_id, .. }
+            | Event::UiPatch { thread_id, .. }
+            | Event::UiConfirm { thread_id, .. }
+            | Event::Activity { thread_id, .. }
+            | Event::ThreadError { thread_id, .. }
+            | Event::OpenUrl { thread_id, .. }
+            | Event::Copy { thread_id, .. } => Some(thread_id),
+            Event::Page { chat_id, .. } => Some(chat_id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]

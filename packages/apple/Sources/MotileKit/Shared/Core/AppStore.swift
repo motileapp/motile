@@ -534,7 +534,7 @@ final class AppStore {
     private(set) var selection: Selection = .draft("") {
         didSet {
             if selection != oldValue { dictation.left(.main) }
-            defaults.set(draftKey, forKey: "selection")
+            if isPrimary { defaults.set(draftKey, forKey: "selection") }
             showSelectedThread()
             pageChanged()
         }
@@ -591,7 +591,7 @@ final class AppStore {
     /// What the open draft said when it was opened, if it said anything. Its row in the sidebar
     /// shows this, so the sidebar doesn't change while the draft is being written.
     private(set) var openedDraftPreview: String? {
-        didSet { defaults.set(openedDraftPreview, forKey: "openedDraftPreview") }
+        didSet { if isPrimary { defaults.set(openedDraftPreview, forKey: "openedDraftPreview") } }
     }
     private(set) var undo: UndoNotice?
     /// The thread the sidebar brings into sight, opening its shelf if it is on one: the one its
@@ -632,7 +632,7 @@ final class AppStore {
     }
     private(set) var messageSearch = MessageSearch()
 
-    let updater = AppUpdater()
+    let updater: AppUpdater
     let rightPanel = RightPanel()
     /// The servers' screens the views show.
     let screen = ScreenModel()
@@ -645,7 +645,19 @@ final class AppStore {
     let ricrac = Ricrac()
     /// The settings alike on every device of the account.
     let preferences = Preferences()
-    @ObservationIgnored let core = CoreBridge()
+    @ObservationIgnored let core: CoreBridge
+    /// The store of the first window, which started the core and keeps what is the app's alone:
+    /// the updater, the system's notifications, the badge. Another window's store has none.
+    @ObservationIgnored let isPrimary: Bool
+    /// Brings forward the window that has the thread open, in place of opening it here too.
+    @ObservationIgnored var showsElsewhere: ((String) -> Bool)?
+    /// Whether this store's window is the one in front, or the last one that was.
+    @ObservationIgnored var isFront: () -> Bool = { true }
+    /// Opens another window, where the platform has windows and the user allows several.
+    @ObservationIgnored var opensWindow: (() -> Void)?
+    /// The drafts this store has had, whose absence from `threadDrafts` means it dropped them.
+    @ObservationIgnored private var ownDraftIDs: Set<String> = []
+    @ObservationIgnored private var becameActive: NSObjectProtocol?
     @ObservationIgnored let transcript = TranscriptModel()
     let find = FindState()
     /// The code view whose code or find bar has the keys, which ⌘F finds in instead of the thread.
@@ -680,6 +692,26 @@ final class AppStore {
     @ObservationIgnored private var draftAwaitingServer: String?
 
     init() {
+        core = CoreBridge()
+        isPrimary = true
+        updater = AppUpdater()
+        setUp()
+        updater.onFound = { [weak self] asked in
+            self?.tellServersOfRelease()
+            self?.showServerUpdates(asked: asked)
+        }
+    }
+
+    /// The store of another window, on the core of the first one's.
+    init(beside primary: AppStore) {
+        core = CoreBridge(beside: primary.core)
+        isPrimary = false
+        updater = primary.updater
+        logFile = primary.logFile
+        setUp()
+    }
+
+    private func setUp() {
         preferences.store = self
         loadPreferences()
         rightPanel.store = self
@@ -690,10 +722,6 @@ final class AppStore {
         dictation.store = self
         linear.store = self
         ricrac.store = self
-        updater.onFound = { [weak self] asked in
-            self?.tellServersOfRelease()
-            self?.showServerUpdates(asked: asked)
-        }
     }
 
     // MARK: Starting
@@ -738,12 +766,38 @@ final class AppStore {
         #if os(iOS)
         watchKeyboard()
         #endif
-        NotificationCenter.default.addObserver(forName: Platform.becameActive, object: nil, queue: .main) { [weak self] _ in
+        followBecomingActive()
+    }
+
+    /// Starts the store of another window: the core tells it the account as it is now.
+    func startBeside() {
+        core.decode = { [weak self] event in self?.decode(event) }
+        core.replay()
+        followBecomingActive()
+    }
+
+    private func followBecomingActive() {
+        becameActive = NotificationCenter.default.addObserver(forName: Platform.becameActive, object: nil, queue: .main) { [weak self] _ in
             self?.markOpenThreadSeen()
             self?.core.send("reload_keybindings")
             self?.readGit(fetch: true)
             self?.readWorktreeStart(fetch: true)
         }
+    }
+
+    /// The window is closed: the threads it had open are left for the other windows to open. The
+    /// first window's store opens on a new draft if its window opens again; another's is done.
+    func windowClosed() {
+        leaveSideChat()
+        guard !isPrimary else { return openEmptyDraft() }
+        leaveOpenThread()
+        if let becameActive { NotificationCenter.default.removeObserver(becameActive) }
+        core.detach()
+    }
+
+    /// Whether this store's window shows the thread.
+    func shows(_ threadID: String) -> Bool {
+        openThreadID == threadID || sideChat?.threadID == threadID
     }
 
     #if os(iOS)
@@ -1884,18 +1938,21 @@ final class AppStore {
     func setText(_ text: String, for key: String) {
         if drafts[key] ?? "" != text { typedSinceUndo = true }
         drafts[key] = text.isEmpty ? nil : text
-        defaults.set(drafts, forKey: "drafts")
+        // Another window's store keeps the texts of its own drafts in the same place.
+        var kept = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
+        kept[key] = drafts[key]
+        defaults.set(kept, forKey: "drafts")
     }
 
     // MARK: Preferences
 
     private func loadPreferences() {
         drafts = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-        lastSelection = defaults.string(forKey: "selection")
-        let saved = defaults.data(forKey: "threadDrafts").flatMap { try? JSONDecoder().decode([ThreadDraft].self, from: $0) }
+        lastSelection = isPrimary ? defaults.string(forKey: "selection") : nil
         // Drafts whose first message the core still sends are kept until it says which.
-        threadDrafts = saved ?? []
-        takeBackLegacySendingDrafts()
+        threadDrafts = savedThreadDrafts()
+        ownDraftIDs = Set(threadDrafts.map(\.id))
+        if isPrimary { takeBackLegacySendingDrafts() }
         let restored = threadDrafts.first { $0.id == lastSelection }
         let restoredPreview = defaults.string(forKey: "openedDraftPreview")
         let opened = restored ?? emptyDraft()
@@ -1907,8 +1964,15 @@ final class AppStore {
         resumeDeletionOffer()
     }
 
+    /// Keeps the drafts, beside those of the other windows' stores.
     private func saveThreadDrafts() {
-        defaults.set(try? JSONEncoder().encode(threadDrafts), forKey: "threadDrafts")
+        let others = savedThreadDrafts().filter { !ownDraftIDs.contains($0.id) }
+        ownDraftIDs.formUnion(threadDrafts.map(\.id))
+        defaults.set(try? JSONEncoder().encode(others + threadDrafts), forKey: "threadDrafts")
+    }
+
+    private func savedThreadDrafts() -> [ThreadDraft] {
+        defaults.data(forKey: "threadDrafts").flatMap { try? JSONDecoder().decode([ThreadDraft].self, from: $0) } ?? []
     }
 
     /// The first messages an earlier client kept itself, which the core doesn't have: they go back
@@ -3144,6 +3208,7 @@ final class AppStore {
     // MARK: Threads
 
     func select(_ new: Selection) {
+        if case .thread(let id) = new, core.elsewhere(id), showsElsewhere?(id) == true { return }
         lastSelection = nil
         showsUsage = false
         let reopens = selectedThread != nil && openThreadID == nil
@@ -3155,12 +3220,7 @@ final class AppStore {
         #endif
         guard new != selection || reopens else { return }
         closeFind()
-        if let open = openThreadID {
-            transcript.leave { keepPlace($0, threadID: open) }
-            core.send("close_thread", ["thread_id": open])
-            threadMedia[open] = nil
-            openThreadID = nil
-        }
+        leaveOpenThread()
         let left = selectedDraft
         selection = new
         if new != revealedThreadID.map(Selection.thread) { revealedThreadID = nil }
@@ -3181,6 +3241,14 @@ final class AppStore {
             return
         }
         open(thread)
+    }
+
+    private func leaveOpenThread() {
+        guard let open = openThreadID else { return }
+        transcript.leave { keepPlace($0, threadID: open) }
+        core.send("close_thread", ["thread_id": open])
+        threadMedia[open] = nil
+        openThreadID = nil
     }
 
     /// Has the core open the transcript of the thread, or of its agent, where it was left.
@@ -3294,7 +3362,7 @@ final class AppStore {
     /// What failed or is still under way keeps its toast.
     private func present(_ event: AlertEvent) {
         alertPresenter?.present(event)
-        guard event.shown.toast, toast.map({ !$0.failed && !$0.pending }) ?? true else { return }
+        guard event.shown.toast, isFront(), toast.map({ !$0.failed && !$0.pending }) ?? true else { return }
         let alert = event.alert
         show(
             Toast(

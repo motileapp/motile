@@ -22,6 +22,11 @@ extension AppStore {
         return context
     }
 
+    static let multipleWindowsKey = "windows.multiple"
+
+    /// Whether the user allows more than one window, on this device.
+    static var multipleWindows: Bool { UserDefaults.standard.bool(forKey: multipleWindowsKey) }
+
     var modelPickerOpen: Bool {
         composerPicker != nil || showsThreadSettings
     }
@@ -77,6 +82,9 @@ extension AppStore {
             let current = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
             let next = all[((all.firstIndex(of: current) ?? 0) + 1) % all.count]
             UserDefaults.standard.set(next.rawValue, forKey: "appearance")
+        case "window.new":
+            guard let opensWindow, AppStore.multipleWindows else { return false }
+            opensWindow()
         case "chat.new":
             guard account.signedIn, !servers.isEmpty else { return false }
             newThread()

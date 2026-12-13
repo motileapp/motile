@@ -840,6 +840,14 @@ impl Store {
         } else {
             self.right_panel.tabs_by_key.insert(key, tabs);
         }
+        self.save_panel_tabs();
+    }
+
+    /// What the first window's panel has open, for the next launch.
+    pub(crate) fn save_panel_tabs(&mut self) {
+        if !self.primary {
+            return;
+        }
         let saved = self.right_panel.tabs_by_key.clone();
         self.prefs.set("panel.tabs", saved);
     }
@@ -1008,8 +1016,7 @@ impl Store {
         if tabs.active.as_ref() == Some(tab) {
             tabs.active = tabs.tabs.get(index.min(tabs.tabs.len().saturating_sub(1))).cloned();
         }
-        let saved = self.right_panel.tabs_by_key.clone();
-        self.prefs.set("panel.tabs", saved);
+        self.save_panel_tabs();
     }
 
     /// Shows `new` in the place of `old`, or only shows it where it is already open.

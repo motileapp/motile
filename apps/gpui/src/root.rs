@@ -47,6 +47,9 @@ impl Root {
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
                 this.store.update(cx, |store, cx| store.set_app_active(active, cx));
+                if active {
+                    crate::app_menu::follow_active(cx);
+                }
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
                 let full_screen = window.is_fullscreen();
@@ -75,6 +78,7 @@ impl Root {
             moving: Default::default(),
             _subscriptions: subscriptions,
         };
+        cx.on_release(|root, cx| root.store.update(cx, |store, cx| store.leave_window(cx))).detach();
         root.apply_appearance(window, cx);
         crate::app_window::hide(window, colors(cx).background);
         window.activate_window();

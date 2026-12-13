@@ -40,12 +40,12 @@ mod ui;
 mod updater;
 mod usage;
 mod window_frame;
+mod windows;
 
 use futures::StreamExt;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::root::Root;
 use crate::store::Store;
 
 fn main() {
@@ -93,22 +93,30 @@ fn main() {
             store.start(cx);
             store
         });
+        windows::set_primary(&store, cx);
         app_menu::install(&store, cx);
-        transcript::thread_links::install(&store, cx);
-        keyboard::install(&store, cx);
+        keyboard::install(cx);
         dev_drive::start(&store, cx);
         lifecycle::start(&store, cx);
         // The browser sends a sign-in back to `motile://auth`, Linear's to `motile://linear` and
-        // Ricrac's to `motile://ricrac`, which the system hands to the app. A launch with nothing to hand over brings it forward.
+        // Ricrac's to `motile://ricrac`, which the system hands to the app. A launch with nothing
+        // to hand over opens a window or brings one forward.
         let signing_in = store.downgrade();
         cx.spawn(async move |cx| {
             while let Some(urls) = opened_urls.next().await {
+                if urls.is_empty() {
+                    cx.update(windows::launched_again);
+                    continue;
+                }
                 cx.update(app_window::bring_forward);
                 for url in urls {
                     if crate::transcript::thread_links::is_link(&url) {
-                        let _ = signing_in.update(cx, |store, cx| {
-                            store.open_link(&url, cx);
-                            cx.notify();
+                        cx.update(|cx| {
+                            let Some(store) = windows::front_store(cx) else { return };
+                            store.update(cx, |store, cx| {
+                                store.open_link(&url, cx);
+                                cx.notify();
+                            });
                         });
                         continue;
                     }
@@ -123,30 +131,7 @@ fn main() {
             }
         })
         .detach();
-        let options = WindowOptions {
-            window_bounds: Some(app_window::bounds(&store.read(cx).prefs, cx)),
-            // Shown by the root once it is invisible, which it stays until it has something to show.
-            show: false,
-            titlebar: Some(TitlebarOptions {
-                title: Some("Motile".into()),
-                // Elsewhere the system's title bar has the window's buttons, which the app doesn't draw.
-                appears_transparent: cfg!(target_os = "macos"),
-                traffic_light_position: Some(point(px(19.), px(19.))),
-            }),
-            window_min_size: Some(size(px(780.), px(500.))),
-            // The top bar is drawn here and moves the window itself; AppKit would otherwise hold
-            // clicks in it back while it waits to see whether they are double clicks.
-            app_owns_titlebar_drag: true,
-            app_id: Some("app.motile.motile".into()),
-            // Where the desktop draws no frame, as GNOME under Wayland, the app draws its own.
-            window_decorations: Some(WindowDecorations::Server),
-            ..Default::default()
-        };
-        let opened = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| Root::new(store.clone(), window, cx)));
-        if let Err(error) = opened {
-            tracing::error!("the window couldn't open: {error:#}");
-            cx.quit();
-        }
+        windows::open(store.clone(), None, cx);
         cx.on_app_quit(move |cx| {
             store.update(cx, |store, _| {
                 store.save_deletion_offer();

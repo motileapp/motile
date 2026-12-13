@@ -45,6 +45,7 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("navigation.back", "Go Back", 0),
     ("navigation.forward", "Go Forward", 0),
     ("appearance.cycle", "Switch the Theme", 0),
+    ("window.new", "New Window", 0),
     ("chat.new", "New Thread", 1),
     ("chat.newLocal", "New Thread in This Project", 1),
     ("chat.newWithoutProject", "New Thread Without a Project", 1),
@@ -142,6 +143,9 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("markup.cancel", "Deselect or Cancel", 6),
 ];
 
+/// The commands only a desktop has, which a phone or a tablet doesn't list.
+const DESKTOP_ONLY: [&str; 1] = ["window.new"];
+
 /// The keys every command has until the user changes them, in order of precedence.
 const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+k", "commandPalette.toggle", None),
@@ -152,6 +156,7 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+[", "navigation.back", None),
     ("mod+]", "navigation.forward", None),
     ("mod+alt+shift+a", "appearance.cycle", None),
+    ("mod+alt+shift+n", "window.new", None),
     ("mod+n", "chat.new", None),
     ("mod+shift+o", "chat.new", None),
     ("mod+shift+n", "chat.newLocal", None),
@@ -405,6 +410,7 @@ pub struct View {
 pub struct Keybindings {
     path: PathBuf,
     apple: bool,
+    desktop: bool,
     custom: Vec<Rule>,
     issues: Vec<String>,
 }
@@ -414,6 +420,7 @@ impl Keybindings {
         let mut keybindings = Keybindings {
             path: data_dir.join(FILE),
             apple: matches!(platform, "macos" | "ios"),
+            desktop: !matches!(platform, "ios" | "android"),
             custom: Vec::new(),
             issues: Vec::new(),
         };
@@ -496,10 +503,17 @@ impl Keybindings {
         })
     }
 
+    /// The commands this device lists.
+    fn commands(&self) -> impl Iterator<Item = &'static (&'static str, &'static str, usize)> {
+        let desktop = self.desktop;
+        COMMANDS.iter().filter(move |(command, ..)| desktop || !DESKTOP_ONLY.contains(command))
+    }
+
     pub fn view(&self) -> View {
         let rules = self.merged();
         let active = rules
             .iter()
+            .filter(|rule| self.desktop || !DESKTOP_ONLY.contains(&rule.command.as_str()))
             .map(|rule| ActiveRule {
                 command: rule.command.clone(),
                 shortcut: self.shortcut(&rule.keys),
@@ -510,7 +524,7 @@ impl Keybindings {
         let changed: Vec<&str> = self.custom.iter().map(Rule::named).collect();
         let mut groups: Vec<Group> =
             GROUPS.iter().map(|title| Group { title: title.to_string(), rows: Vec::new() }).collect();
-        for &(command, label, group) in COMMANDS {
+        for &(command, label, group) in self.commands() {
             let defaults = defaults_of(command);
             let resettable = changed.contains(&command) && !defaults.is_empty();
             let own: Vec<&Compiled> = rules.iter().filter(|rule| rule.command == command).collect();
@@ -547,8 +561,8 @@ impl Keybindings {
             path: self.path.display().to_string(),
             rules: active,
             groups,
-            commands: COMMANDS
-                .iter()
+            commands: self
+                .commands()
                 .map(|&(id, label, _)| CommandInfo { id: id.into(), label: label.into() })
                 .collect(),
             conditions: CONDITIONS.iter().map(|name| name.to_string()).collect(),
@@ -670,6 +684,7 @@ pub fn caps_of(keys: &str, platform: &str) -> Vec<String> {
     let drawing = Keybindings {
         path: PathBuf::new(),
         apple: matches!(platform, "macos" | "ios"),
+        desktop: true,
         custom: vec![],
         issues: vec![],
     };
@@ -1013,12 +1028,25 @@ mod tests {
     #[test]
     fn mod_is_command_on_apple_systems_and_control_elsewhere() {
         let keys = parse_keys("mod+shift+k").unwrap();
-        let mac = Keybindings { path: PathBuf::new(), apple: true, custom: vec![], issues: vec![] };
-        let other = Keybindings { path: PathBuf::new(), apple: false, custom: vec![], issues: vec![] };
+        let mac = Keybindings { path: PathBuf::new(), apple: true, desktop: true, custom: vec![], issues: vec![] };
+        let other = Keybindings { path: PathBuf::new(), apple: false, desktop: true, custom: vec![], issues: vec![] };
         assert!(mac.shortcut(&keys).command && !mac.shortcut(&keys).control);
         assert!(other.shortcut(&keys).control && !other.shortcut(&keys).command);
         assert_eq!(mac.caps(&keys), vec!["⇧", "⌘", "K"]);
         assert_eq!(other.caps(&keys), vec!["Ctrl", "Shift", "K"]);
+    }
+
+    #[test]
+    fn a_phone_or_a_tablet_lists_no_new_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let listed = |platform: &str| {
+            let view = Keybindings::load(dir.path(), platform).view();
+            let listed = view.commands.iter().any(|command| command.id == "window.new");
+            assert_eq!(listed, view.rules.iter().any(|rule| rule.command == "window.new"));
+            listed
+        };
+        assert!(listed("macos") && listed("linux") && listed("windows"));
+        assert!(!listed("ios") && !listed("android"));
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Input from a script, for the dev app. With `MOTILE_DEV_DRIVE=1` the app reads lines from the
-//! `drive` pipe in its data folder and does each to its window as the user's mouse and keyboard
+//! `drive` pipe in its data folder and does each to the window in front as the user's mouse and keyboard
 //! would, then writes the token of a `done` line to `drive.done`. Once the pipe is there it writes
 //! the app's pid to `drive.ready`, which `scripts/do.sh` waits for before it writes:
 //!
@@ -151,8 +151,9 @@ fn run(line: &str, store: &Entity<Store>, done: &PathBuf, cx: &mut AsyncApp) -> 
         "wait" => rest.parse::<f32>().ok().map(Duration::from_secs_f32),
         _ => {
             cx.update(|cx| {
-                let Some(window) = cx.windows().into_iter().next() else { return };
-                let _ = window.update(cx, |_, window, cx| act(verb, rest, store, window, cx));
+                let Some(window) = cx.active_window().or_else(|| cx.windows().into_iter().next()) else { return };
+                let store = crate::windows::store_of(window, cx).unwrap_or_else(|| store.clone());
+                let _ = window.update(cx, |_, window, cx| act(verb, rest, &store, window, cx));
             });
             None
         }

@@ -161,6 +161,7 @@ impl Client {
             | Event::ServerLinks { .. }
             | Event::Keybindings { .. }
             | Event::Reply { .. }
+            | Event::Replayed { .. }
             | Event::ServerUpdate { .. }
             | Event::GitProgress { .. }
             | Event::MediaProgress { .. }

@@ -5,6 +5,7 @@ import SwiftUI
 /// there is more than one, ⌘P on the threads and ⌘K on the commands.
 struct CommandPanel: View {
     @Environment(AppStore.self) private var store
+    @AppStorage(AppStore.multipleWindowsKey) private var multipleWindows = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.leavePushedPanel) private var leavePushedPanel
     /// The panel is pushed on another view's stack, like the settings', not a sheet: each of its
@@ -885,10 +886,16 @@ struct CommandPanel: View {
                 store.openNewGroup()
             }
         ]
+        let window = store.opensWindow == nil || !multipleWindows ? [] : [
+            keyed(PanelItem(id: "new-window", title: "New Window", detail: "Another window, with a thread of its own", icon: .symbol(.appWindow)) {
+                store.opensWindow?()
+            }, "window.new")
+        ]
         let always: [PanelItem] = [
             keyed(PanelItem(id: "new-thread", title: "New Thread", detail: "Choose a project to start in", icon: .symbol(.squarePen), keepsOpen: true) {
                 open(.projects)
             }, "chat.new"),
+        ] + window + [
             PanelItem(id: "new-bot", title: "New Bot", detail: "A persistent assistant with routines and memory", icon: .symbol(.botFace), keepsOpen: true) {
                 open(.newBot)
             },
@@ -907,6 +914,7 @@ struct CommandPanel: View {
         let usage = keyed(PanelItem(id: "usage", title: "Usage", detail: "Activity, cost, tokens and limits", icon: .symbol(.chartColumn)) {
             store.openUsage()
         }, "usage.open")
+
         #if os(macOS)
         let shortcuts = [
             PanelItem(id: "shortcuts", title: "Keybindings", detail: "Change the keys of every command", icon: .symbol(.keyboard)) {

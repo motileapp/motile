@@ -112,7 +112,7 @@ final class ThreadPeek {
 
     private static var behindModal: Bool {
         #if os(macOS)
-        !Modals.shared.isEmpty
+        !Modals.noneShown
         #else
         false
         #endif
