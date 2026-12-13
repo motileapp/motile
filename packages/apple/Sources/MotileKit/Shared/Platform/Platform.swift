@@ -82,6 +82,24 @@ enum Platform {
         #endif
     }
 
+    /// The text copied on this device, if any.
+    static var copiedText: String? {
+        #if os(macOS)
+        NSPasteboard.general.string(forType: .string)
+        #else
+        UIPasteboard.general.string
+        #endif
+    }
+
+    /// Changes each time something is copied on this device.
+    static var clipboardChange: Int {
+        #if os(macOS)
+        NSPasteboard.general.changeCount
+        #else
+        UIPasteboard.general.changeCount
+        #endif
+    }
+
     /// Posted on `NotificationCenter.reduceMotion` when the system's "reduce motion" changes.
     static var reduceMotionChanged: Notification.Name {
         #if os(macOS)

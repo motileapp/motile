@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
+import app.motile.platform.Platform
 import kotlin.math.max
 
 /** A screen a client watches: its server's, named by the server, or a bot's own, `<server>/<bot>`. */
@@ -41,6 +42,8 @@ data class ScreenShown(
     val refused: Boolean,
     /** No app is open on it: it is the screen computer use gives the agents. */
     val empty: Boolean,
+    /** Where the server's pointer is, as parts of the screen, once it says. */
+    val pointer: Offset?,
     val message: String?,
 ) {
     enum class Status(val raw: String) {
@@ -62,6 +65,7 @@ data class ScreenShown(
             locked = json.bool("locked"),
             refused = json.bool("refused"),
             empty = json.bool("empty"),
+            pointer = json.numbers("pointer").takeIf { it.size == 2 }?.let { Offset(it[0].toFloat(), it[1].toFloat()) },
             message = json.optionalString("message"),
         )
     }
@@ -207,6 +211,24 @@ class ScreenModel {
     fun asksToUnlock(serverID: String): Boolean {
         val refused = lockAsks[serverID] ?: return false
         return refused || serverID !in unlocking
+    }
+
+    /** Types the text copied on this device on the screen, each line break as Return, and copies it there too. */
+    fun paste(serverID: String) {
+        val text = Platform.pasted() ?: return
+        input(serverID, mapOf("type" to "clipboard", "text" to text))
+        for ((index, line) in text.replace("\r\n", "\n").split('\n').withIndex()) {
+            if (index > 0) {
+                input(serverID, mapOf("type" to "key", "code" to "Enter", "down" to true))
+                input(serverID, mapOf("type" to "key", "code" to "Enter", "down" to false))
+            }
+            if (line.isNotEmpty()) input(serverID, mapOf("type" to "text", "text" to line))
+        }
+    }
+
+    /** Copies on this device what was copied on a screen's server. */
+    fun copied(serverID: String, text: String) {
+        if (serverID in watched) Platform.copy(text)
     }
 
     /** What the user does to the screen: a `ScreenInput`. */

@@ -880,6 +880,11 @@ class AppStore(private val context: Context) {
                 val shown = ScreenShown.of(event.obj("screen") ?: EmptyJSON)
                 return { screen.received(shown) }
             }
+            "screen_clipboard" -> {
+                val serverID = event.string("screen_id")
+                val text = event.string("text")
+                return { screen.copied(serverID, text) }
+            }
             "terminal" -> {
                 val terminal = TerminalEvent.of(event.obj("terminal") ?: EmptyJSON)
                 return { terminals.received(terminal) }

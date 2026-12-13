@@ -47,6 +47,8 @@ struct ScreenShown: Equatable {
     let refused: Bool
     /// No app is open on it: it is the screen computer use gives the agents.
     let empty: Bool
+    /// Where the server's pointer is, as parts of the screen, once it says.
+    let pointer: CGPoint?
     let message: String?
 
     init(json: JSON) {
@@ -57,6 +59,8 @@ struct ScreenShown: Equatable {
         locked = json.bool("locked")
         refused = json.bool("refused")
         empty = json.bool("empty")
+        let pointer = (json["pointer"] as? [NSNumber])?.map(\.doubleValue)
+        self.pointer = pointer.flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
         message = json.optionalString("message")
     }
 
@@ -112,6 +116,11 @@ final class ScreenModel {
     /// What each screen was last asked to show at.
     @ObservationIgnored private var watched: [String: CGSize] = [:]
     @ObservationIgnored private var syncing = false
+    /// The clipboard's change, and its text, each screen last had, sent or copied from it, so neither copies it back.
+    @ObservationIgnored private var sharedChange: [String: Int] = [:]
+    @ObservationIgnored private var sharedText: [String: String] = [:]
+    /// The most text copied either way, in bytes, as the server takes.
+    private static let mostCopied = 1024 * 1024
     @ObservationIgnored private var inBackground = false
     @ObservationIgnored private let defaults = UserDefaults.standard
 
@@ -222,9 +231,59 @@ final class ScreenModel {
         return refused || !unlocking.contains(screenID)
     }
 
+    /// Types the text copied on this device on the screen, and copies it there too.
+    func paste(_ screenID: String) {
+        guard let text = Platform.copiedText else { return }
+        sharedChange[screenID] = Platform.clipboardChange
+        sharedText[screenID] = text
+        input(screenID, Self.copied(text))
+        for pasted in Self.pasted(text) { input(screenID, pasted) }
+    }
+
+    /// Copies on this device what was copied on a screen's server.
+    func copied(_ text: String, on screenID: String) {
+        guard watched[screenID] != nil else { return }
+        Platform.copy(text)
+        sharedChange[screenID] = Platform.clipboardChange
+        sharedText[screenID] = text
+    }
+
+    /// Copies on the screen what was copied on this device since the screen last had it, so the
+    /// server pastes it, as it does each time a key goes down or a button is pressed on a Mac.
+    private func shareClipboard(_ screenID: String) {
+        let change = Platform.clipboardChange
+        guard sharedChange[screenID] != change else { return }
+        sharedChange[screenID] = change
+        guard let text = Platform.copiedText, text != sharedText[screenID], text.utf8.count <= Self.mostCopied else { return }
+        sharedText[screenID] = text
+        send(Self.copied(text), to: screenID)
+    }
+
+    /// What copies `text` on a screen.
+    static func copied(_ text: String) -> JSON {
+        ["type": "clipboard", "text": text]
+    }
+
+    /// What types `text` on a screen, each line break as Return.
+    static func pasted(_ text: String) -> [JSON] {
+        let lines = text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false)
+        return lines.enumerated().flatMap { index, line -> [JSON] in
+            let enter: [JSON] = index > 0 ? [["type": "key", "code": "Enter", "down": true], ["type": "key", "code": "Enter", "down": false]] : []
+            return enter + (line.isEmpty ? [] : [["type": "text", "text": String(line)]])
+        }
+    }
+
     /// What the user does to the screen: a `ScreenInput` as JSON.
     func input(_ screenID: String, _ input: JSON) {
         guard watched[screenID] != nil else { return }
+        #if os(macOS)
+        let pressed = input["type"] as? String == "key" ? input["down"] as? Bool == true : (input["buttons"] as? Int ?? 0) != 0
+        if pressed { shareClipboard(screenID) }
+        #endif
+        send(input, to: screenID)
+    }
+
+    private func send(_ input: JSON, to screenID: String) {
         store?.core.send("screen_input", ScreenID.request(screenID, ["input": input]))
     }
 

@@ -184,6 +184,7 @@ impl Client {
             | Event::ServerStats { .. }
             | Event::SkillsChanged { .. }
             | Event::Screen { .. }
+            | Event::ScreenClipboard { .. }
             | Event::Terminal { .. }
             | Event::StatsPlaceholders { .. }
             | Event::Notifications { .. }

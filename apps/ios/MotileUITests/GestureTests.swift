@@ -774,6 +774,27 @@ final class GestureTests: XCTestCase {
     }
 
     /// A code row scrolls sideways from anywhere in its box, its header too, which stays put.
+    /// The key bar over a terminal's keyboard scrolls sideways from a swipe that starts on an arrow.
+    func testTheTerminalsKeyBarScrollsFromASwipeOnAnArrow() {
+        app.terminate()
+        app.launchArguments = ["-panel.tabs", "{}"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
+        app.swipeRight()
+        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
+        thread.tap()
+        app.buttons["Files and changes"].tap()
+        guard let terminal = panelButton("Terminal") else { return XCTFail("no terminal") }
+        terminal.tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        let left = app.buttons["Left"]
+        XCTAssertTrue(left.waitForExistence(timeout: 5))
+        let start = left.frame.minX
+        let from = left.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -150, dy: 0)), withVelocity: .fast, thenHoldForDuration: 0.1)
+        XCTAssertTrue(eventually { left.frame.minX < start - 50 }, "the key bar scrolls")
+    }
+
     func testASwipeOnACodeRowsHeaderScrollsItsCodeSideways() {
         openSidebar()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
@@ -952,6 +973,30 @@ final class GestureTests: XCTestCase {
 
     /// On its side with the island on the left, the panel reaches the right edge, and the screen's
     /// buttons there still take taps, again after the full screen is left.
+    /// The key bar over the screen's keyboard holds a modifier for the next key, then lets it go.
+    func testTheScreensKeyBarHoldsAModifierForTheNextKey() {
+        app.terminate()
+        app.launchArguments = ["-panel.tabs", "{}"]
+        app.launch()
+        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
+        app.swipeRight()
+        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
+        thread.tap()
+        app.buttons["Files and changes"].tap()
+        guard let newTab = panelButton("New tab") else { return XCTFail("no new tab button") }
+        newTab.tap()
+        guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }
+        screen.tap()
+        guard let keyboard = panelButton("Keyboard") else { return XCTFail("no keyboard button") }
+        keyboard.tap()
+        let command = app.buttons["cmd"]
+        XCTAssertTrue(command.waitForExistence(timeout: 5))
+        command.tap()
+        XCTAssertTrue(eventually { command.isSelected }, "cmd holds")
+        app.keyboards.keys["c"].tap()
+        XCTAssertTrue(eventually { !command.isSelected }, "cmd lets go after the key")
+    }
+
     func testTheScreenGoesFullScreenAgainAfterLeavingItOnItsSide() {
         openBlankPanel()
         guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }

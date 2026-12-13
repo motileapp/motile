@@ -63,6 +63,7 @@ enum class Symbol(val character: String?) {
     CircleUser("\uE461"),
     CircleX("\uE084"),
     ClipboardList("\uE086"),
+    ClipboardPaste("\uE3E8"),
     Clock("\uE087"),
     Cloud("\uE088"),
     CloudDownload("\uE089"),

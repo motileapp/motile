@@ -48,6 +48,7 @@ fn watch_for(feed: &Arc<Feed>, duration: Duration, mut during: impl FnMut(f64)) 
             during(progress);
         }
         match sent.try_recv() {
+            Ok(Packet::Update(ScreenUpdate::Pointer { .. })) => {}
             Ok(Packet::Update(update)) => watched.updates.push(update),
             Ok(Packet::Frame(frame)) => {
                 first_frame.get_or_insert_with(Instant::now);

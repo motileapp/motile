@@ -199,8 +199,12 @@ fn from_screen(at: CGPoint) -> (f64, f64) {
 }
 
 /// Where the Mac's pointer is now, in global points.
-#[cfg(test)]
 pub fn pointer_location() -> CGPoint {
     let event = CGEvent::new(None);
     CGEvent::location(event.as_deref())
+}
+
+/// Where the Mac's pointer is now, as parts of the picture.
+pub fn pointer_place() -> (f64, f64) {
+    from_screen(pointer_location())
 }

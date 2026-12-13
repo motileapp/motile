@@ -87,9 +87,6 @@ import kotlin.math.min
 private val TERMINAL_INSET = 4.dp
 /** How long a size has to last before the server is told it, so a keyboard that slides in doesn't resize the terminal on the way. */
 private const val RESIZE_SETTLE_MS = 150L
-/** How long a key of the key bar is held before it repeats, and then how often. */
-private const val REPEAT_AFTER_MS = 400L
-private const val REPEAT_EVERY_MS = 50L
 /** How strong dim text is. */
 private const val DIM_ALPHA = 0.6f
 
@@ -492,7 +489,7 @@ private fun TerminalKeyBar(keys: TerminalKeys, hideKeyboard: () -> Unit) {
 }
 
 @Composable
-private fun BarKey(
+internal fun BarKey(
     title: String? = null,
     icon: Symbol? = null,
     help: String? = null,
@@ -500,25 +497,7 @@ private fun BarKey(
     repeats: Boolean = false,
     press: () -> Unit,
 ) {
-    val pressed = rememberUpdatedState(press)
-    val modifier = if (!repeats) Modifier else Modifier.pointerInput(Unit) {
-        coroutineScope {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                pressed.value()
-                val repeating = launch {
-                    delay(REPEAT_AFTER_MS)
-                    while (true) {
-                        pressed.value()
-                        delay(REPEAT_EVERY_MS)
-                    }
-                }
-                waitForUpOrCancellation(PointerEventPass.Initial)
-                repeating.cancel()
-            }
-        }
-    }
-    ActionButton(title, icon, modifier, help = help ?: title, size = ControlSize.Regular, selected = selected) { if (!repeats) press() }
+    ActionButton(title, icon, help = help ?: title, size = ControlSize.Regular, selected = selected, repeats = repeats, onClick = press)
 }
 
 /**

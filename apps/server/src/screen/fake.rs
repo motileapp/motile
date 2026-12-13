@@ -3,7 +3,8 @@
 //! `input.jsonl` and shows a lock screen while `locked` exists, until a password without "wrong" in
 //! it is typed on it, then Return, as on the Mac. While `empty` exists it is the agents' own screen
 //! with nothing open: the wallpaper, and the client told so. While `dialog` exists a dialog shows,
-//! which a click on its buttons closes.
+//! which a click on its buttons closes. `clipboard` holds what is copied on it: a client's copy
+//! writes it, and a change made to it otherwise is sent to the client.
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ const EVERY: Duration = Duration::from_millis(33);
 pub const LOCKED: &str = "locked";
 pub const EMPTY: &str = "empty";
 pub const INPUT: &str = "input.jsonl";
+pub const CLIPBOARD: &str = "clipboard";
 
 #[derive(Default)]
 struct Pointer {
@@ -31,6 +33,8 @@ struct Pointer {
     scrolled: f64,
     /// What was typed on the lock screen since its last Return.
     typed: String,
+    /// What `clipboard` held when last read or written.
+    copied: Option<String>,
 }
 
 struct Fake {
@@ -40,7 +44,8 @@ struct Fake {
 }
 
 pub fn start(folder: PathBuf, feed: Arc<Feed>) -> anyhow::Result<Box<dyn Backend>> {
-    let pointer = Arc::new(Mutex::new(Pointer { x: 0.5, y: 0.5, ..Pointer::default() }));
+    let copied = std::fs::read_to_string(folder.join(CLIPBOARD)).ok();
+    let pointer = Arc::new(Mutex::new(Pointer { x: 0.5, y: 0.5, copied, ..Pointer::default() }));
     let drawn = (feed.clone(), pointer.clone(), folder.clone());
     std::thread::Builder::new()
         .name("screen-stand-in".into())
@@ -64,6 +69,7 @@ impl Backend for Fake {
                     let _ = std::fs::remove_file(self.folder.join(STAND_IN_DIALOG));
                 }
                 (pointer.x, pointer.y, pointer.buttons) = (x, y, buttons);
+                self.feed.set_pointer(x, y);
             }
             ScreenInput::Scroll { dy, .. } => pointer.scrolled += dy,
             ScreenInput::Key { code, down: true } => {
@@ -83,6 +89,9 @@ impl Backend for Fake {
                 pointer.keys += text.chars().count() as u32;
                 pointer.typed.push_str(&text);
             }
+            ScreenInput::Clipboard { text } if std::fs::write(self.folder.join(CLIPBOARD), &text).is_ok() => {
+                pointer.copied = Some(text);
+            }
             _ => {}
         }
     }
@@ -100,9 +109,17 @@ fn draw_loop(feed: &Feed, pointer: &Mutex<Pointer>, folder: &std::path::Path) {
             wallpaper = super::wallpaper::render(WIDTH, HEIGHT).ok();
         }
         let pointer = {
-            let kept = pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut kept = pointer.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let copied = std::fs::read_to_string(folder.join(CLIPBOARD)).ok();
+            if copied != kept.copied {
+                kept.copied.clone_from(&copied);
+                if let Some(text) = copied {
+                    feed.set_clipboard(text);
+                }
+            }
             Pointer {
                 typed: String::new(),
+                copied: None,
                 x: kept.x,
                 y: kept.y,
                 buttons: kept.buttons,

@@ -107,13 +107,14 @@ fun ScreenSurface(target: PanelTarget) {
     }
 }
 
-/** The buttons that take the screen elsewhere, and the one that shows the keyboard: in the tab's bar, or on the float's glass. */
+/** The buttons that take the screen elsewhere, the one that shows the keyboard and the one that pastes what was copied: in the tab's bar. */
 @Composable
 fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) {
     val store = LocalStore.current
     val popOut = rememberPictureInPicture(serverID)
     val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
         add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
+        add(Triple(Symbol.ClipboardPaste, "Paste what you copied") { store.screen.paste(serverID) })
         if (popOut != null) add(Triple(Symbol.PictureInPicture2, "Picture in picture", popOut))
         add(Triple(Symbol.Expand, "Full screen") { store.screen.fullScreen = serverID })
     }
@@ -310,7 +311,7 @@ fun ScreenPictureInPicture(serverID: String) {
 
 /**
  * The server's screen over the whole screen, to work in, with the system's bars hidden and the
- * keyboard's button and the one that leaves it under the picture, or beside it where the room is
+ * keyboard's button, the one that pastes and the one that leaves it under the picture, or beside it where the room is
  * wider than the screen, as far from the screen's edge as from the picture. Back leaves it too. A keyboard with keys types on the server once the
  * picture is touched, as in the tab.
  */
@@ -350,6 +351,10 @@ fun ScreenFullScreen(serverID: String) {
                     icon = Symbol.Keyboard, help = "Keyboard", variant = ButtonVariant.Outline, size = FULL_SCREEN_BUTTON,
                     symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, margin = margin,
                 ) { control.toggleKeyboard() }
+                ActionButton(
+                    icon = Symbol.ClipboardPaste, help = "Paste what you copied", variant = ButtonVariant.Outline, size = FULL_SCREEN_BUTTON,
+                    symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, margin = margin,
+                ) { store.screen.paste(serverID) }
             }
             ActionButton(
                 title = if (aside) null else "Exit Full Screen", icon = Symbol.Shrink, help = "Exit full screen", variant = ButtonVariant.Outline,

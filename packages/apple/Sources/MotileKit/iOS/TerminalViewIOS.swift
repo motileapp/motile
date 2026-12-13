@@ -426,7 +426,7 @@ private struct TerminalKeyBar: View {
 
     private func arrow(_ symbol: Symbol, _ help: String, _ code: String) -> some View {
         ActionButton(icon: symbol, help: help, variant: .secondary, size: .regular) { keys.send(.code(code)) }
-            .repeating { keys.send(.code(code)) }
+            .repeating()
     }
 }
 #endif

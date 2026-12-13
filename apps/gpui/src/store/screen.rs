@@ -11,7 +11,7 @@ use futures::StreamExt;
 use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::screen::{ScreenStatus, ScreenView};
-use motile_protocol::screen::{ScreenInput, ScreenState};
+use motile_protocol::screen::{MAX_CLIPBOARD, ScreenInput, ScreenState};
 
 use super::Store;
 use crate::panel::state::PanelTab;
@@ -103,6 +103,8 @@ pub struct Screens {
     /// The server whose screen covers the window, while one does.
     pub full_screen: Option<String>,
     notes: Option<Task<()>>,
+    /// What each server's screen last had copied, from here or there, so neither copies it back.
+    shared_clipboard: HashMap<String, String>,
 }
 
 impl Screens {
@@ -121,6 +123,7 @@ impl Screens {
             windows: HashMap::new(),
             full_screen: None,
             notes: None,
+            shared_clipboard: HashMap::new(),
         }
     }
 
@@ -279,6 +282,48 @@ impl Store {
         }
         let (server, bot_id) = screen_parts(server_id);
         self.send(Command::ScreenInput { server_id: server.to_string(), bot_id: bot_id.map(String::from), input });
+    }
+
+    /// Copies here what was copied on a watched screen's server.
+    pub(super) fn apply_screen_clipboard(&mut self, server_id: String, text: String, cx: &mut App) {
+        if !self.screens.watched.contains_key(&server_id) {
+            return;
+        }
+        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        self.screens.shared_clipboard.insert(server_id, text);
+    }
+
+    /// Copies on the screen what was copied here since the screen last had it, so the server
+    /// pastes it: before a shortcut or a click goes to it.
+    pub fn share_clipboard(&mut self, server_id: &str, cx: &App) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        self.copy_to_screen(server_id, text);
+    }
+
+    fn copy_to_screen(&mut self, server_id: &str, text: String) {
+        let shared = self.screens.shared_clipboard.get(server_id) == Some(&text);
+        if shared || text.len() > MAX_CLIPBOARD || !self.screens.watched.contains_key(server_id) {
+            return;
+        }
+        self.screen_input(server_id, ScreenInput::Clipboard { text: text.clone() });
+        self.screens.shared_clipboard.insert(server_id.to_string(), text);
+    }
+
+    /// Types the text copied on this device on the screen, each line break as Return, and copies
+    /// it there too.
+    pub fn paste_to_screen(&mut self, server_id: &str, cx: &App) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
+        self.copy_to_screen(server_id, text.clone());
+        for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
+            if index > 0 {
+                for down in [true, false] {
+                    self.screen_input(server_id, ScreenInput::Key { code: "Enter".into(), down });
+                }
+            }
+            if !line.is_empty() {
+                self.screen_input(server_id, ScreenInput::Text { text: line.into() });
+            }
+        }
     }
 
     /// Unlocks the Mac's lock screen, and keeps the user and password for the next time.

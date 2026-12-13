@@ -36,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -666,6 +667,8 @@ fun ControlButton(
     menu: (MenuBuilder.() -> Unit)? = null,
     /** Takes no presses and looks as it does, so they reach what it stands on. */
     inert: Boolean = false,
+    /** It does what it does again and again while held, after a moment, as a keyboard's keys do. A scroll that takes the finger stops it. */
+    repeats: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val held = if (menu != null) rememberMenuState() else null
@@ -674,6 +677,17 @@ fun ControlButton(
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val hovered by interaction.collectIsHoveredAsState()
+    if (repeats) {
+        val clicked = rememberUpdatedState(onClick)
+        LaunchedEffect(pressed) {
+            if (!pressed) return@LaunchedEffect
+            delay(REPEAT_AFTER_MS)
+            while (true) {
+                clicked.value()
+                delay(REPEAT_EVERY_MS)
+            }
+        }
+    }
     val shown = look.copy(
         surface = LocalSurface.current,
         row = LocalRow.current,
@@ -813,6 +827,8 @@ fun ActionButton(
     compactness: Float? = null,
     /** Takes no presses and looks as it does, so they reach what it stands on. */
     inert: Boolean = false,
+    /** It does what it does again and again while held, after a moment, as a keyboard's keys do. */
+    repeats: Boolean = false,
     onClick: () -> Unit,
 ) {
     val words = title?.takeIf { it.isNotEmpty() }
@@ -834,7 +850,7 @@ fun ActionButton(
     if (!inline) {
         return ControlButton(
             look, press, modifier, pending, disabled, margin, words?.let { listOfNotNull(it, tinted).joinToString(" ") } ?: help, onLongClick,
-            stretches = stretches, signals = signals, menu = menu, inert = inert, content = label,
+            stretches = stretches, signals = signals, menu = menu, inert = inert, repeats = repeats, content = label,
         )
     }
     val line = with(LocalDensity.current) { rememberTextMeasurer().measure("M", size.font).size.height.toDp() }
@@ -880,3 +896,7 @@ fun ChevronButton(
         help = help, modifier = modifier, variant = variant, size = size, opens = true, joined = joined, disabled = disabled, onClick = onClick,
     )
 }
+
+/** How long a button that repeats is held before it does what it does again, and how often it then does. */
+private const val REPEAT_AFTER_MS = 400L
+private const val REPEAT_EVERY_MS = 50L

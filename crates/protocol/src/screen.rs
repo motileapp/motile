@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 const MAX_PACKET: u32 = 64 * 1024 * 1024;
+/// The most text a `Clipboard` carries either way: more is left uncopied.
+pub const MAX_CLIPBOARD: usize = 1024 * 1024;
 const KIND_UPDATE: u8 = 0;
 const KIND_FRAME: u8 = 1;
 
@@ -60,6 +62,11 @@ pub enum ScreenUpdate {
     Error { message: String },
     /// Whether no app is open on the screen computer use gives the agents. Only that screen says.
     Empty { empty: bool },
+    /// Where the server's pointer is, as fractions of the picture, sent as it moves, by anyone.
+    Pointer { x: f64, y: f64 },
+    /// The text copied on the server, sent when it changes while the screen is watched, other than
+    /// by the client's own `Clipboard`.
+    Clipboard { text: String },
     /// One a newer server sends.
     #[serde(other)]
     Other,
@@ -99,6 +106,8 @@ pub enum ScreenInput {
     /// The Mac's user and password, for the lock screen of servers that send `NeedsUnlock`. Newer
     /// ones show it as it is, and take the password typed on it.
     Unlock { user: String, password: String },
+    /// The text copied on the client, to paste on the server: it becomes what the server has copied.
+    Clipboard { text: String },
     /// One a newer client sends.
     #[serde(other)]
     Other,
@@ -168,6 +177,8 @@ mod tests {
             Packet::Frame(Frame { timestamp_us: 33_333, keyframe: true, data: vec![0, 0, 0, 1, 0x67, 1, 2] }),
             Packet::Update(ScreenUpdate::NeedsUnlock { refused: true }),
             Packet::Update(ScreenUpdate::Empty { empty: true }),
+            Packet::Update(ScreenUpdate::Pointer { x: 0.25, y: 0.75 }),
+            Packet::Update(ScreenUpdate::Clipboard { text: "copied\non the server".into() }),
         ];
         let mut written = Vec::new();
         for packet in &packets {

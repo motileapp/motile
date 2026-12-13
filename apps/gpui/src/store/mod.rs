@@ -998,6 +998,7 @@ impl Store {
             Event::ServerStats { server_id, stats } => self.apply_server_stats(server_id, stats),
             Event::StatsPlaceholders { .. } => {}
             Event::Screen { screen } => self.apply_screen(screen),
+            Event::ScreenClipboard { screen_id, text } => self.apply_screen_clipboard(screen_id, text, cx),
             Event::Terminal { terminal } => {
                 self.apply_terminal(terminal, cx);
             }

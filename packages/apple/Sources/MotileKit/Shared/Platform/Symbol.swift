@@ -64,6 +64,7 @@ enum Symbol: String {
     case circleUser = "\u{e461}"
     case circleX = "\u{e084}"
     case clipboardList = "\u{e086}"
+    case clipboardPaste = "\u{e3e8}"
     case clock = "\u{e087}"
     case cloud = "\u{e088}"
     case cloudDownload = "\u{e089}"
