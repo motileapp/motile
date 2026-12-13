@@ -56,6 +56,15 @@ public struct PushedAlert: Codable, Hashable, Sendable {
     public let detail: String?
     public let body: String
     public let at: Double
+    /// The bot whose chat it is, and its face, which the notification shows as its sender.
+    public let botId: String?
+    public let face: PushedFace?
+}
+
+/// A bot's face as an alert names it: its shape and colour, "cloud" and "blue".
+public struct PushedFace: Codable, Hashable, Sendable {
+    public let shape: String
+    public let color: String
 }
 
 public enum WorkState: String, Codable, Sendable {

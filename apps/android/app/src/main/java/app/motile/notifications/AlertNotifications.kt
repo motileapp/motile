@@ -12,18 +12,36 @@ import android.os.Build
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import androidx.core.net.toUri
 import app.motile.MainActivity
 import app.motile.R
 import app.motile.core.AlertKind
 import app.motile.core.PushedAlert
+import app.motile.core.PushedFace
 import app.motile.core.ThreadLink
 
-/** What a notification of an alert says, and the channel it goes on. */
-data class AlertNotice(val link: ThreadLink, val title: String, val subtitle: String?, val body: String, val channel: String) {
+/** What a notification of an alert says, and the channel it goes on. A bot's shows as a message from `bot`. */
+data class AlertNotice(
+    val link: ThreadLink,
+    val title: String,
+    val subtitle: String?,
+    val body: String,
+    val channel: String,
+    val bot: Sender? = null,
+    val at: Long = System.currentTimeMillis(),
+) {
+    /** The bot that sends it: its id on its server, its name and its face. */
+    data class Sender(val id: String, val name: String, val face: PushedFace?)
+
     companion object {
         fun of(alert: PushedAlert) = AlertNotice(
             ThreadLink(alert.serverID, alert.threadID), alert.threadTitle, alert.project.ifEmpty { null }, alert.body, channelOf(alert.kind),
+            alert.botID?.let { Sender(it, alert.threadTitle, alert.face) },
+            if (alert.at > 0) (alert.at * 1000).toLong() else System.currentTimeMillis(),
         )
 
         /** What shows of an alert that couldn't be opened. */
@@ -82,7 +100,7 @@ object AlertNotifications {
         if (!allowed(context)) return
         createChannels(context)
         val channel = if (sound) notice.channel else notice.channel + SILENT
-        val notification = NotificationCompat.Builder(context, channel)
+        val builder = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(notice.title)
             .setSubText(notice.subtitle)
@@ -91,8 +109,35 @@ object AlertNotifications {
             .setCategory(if (notice.channel == NEEDS_YOU) NotificationCompat.CATEGORY_REMINDER else NotificationCompat.CATEGORY_STATUS)
             .setContentIntent(opening(context, notice.link))
             .setAutoCancel(true)
+        notice.bot?.let { asMessage(context, builder, notice, it) }
+        NotificationManagerCompat.from(context).notify(notice.link.threadID, ALERT_ID, builder.build())
+    }
+
+    /**
+     * Shows a bot's alert as a message the bot sent, with its face as the sender's picture. Its chat's
+     * shortcut has the system list it among the conversations, with the app's icon on the face.
+     */
+    private fun asMessage(context: Context, builder: NotificationCompat.Builder, notice: AlertNotice, bot: AlertNotice.Sender) {
+        val picture = bot.face?.let { BotPicture.bitmap(it) }
+        val sender = Person.Builder()
+            .setName(bot.name)
+            .setKey("${notice.link.serverID}/${bot.id}")
+            .setIcon(picture?.let(IconCompat::createWithBitmap))
+            .setBot(true)
             .build()
-        NotificationManagerCompat.from(context).notify(notice.link.threadID, ALERT_ID, notification)
+        val shortcut = ShortcutInfoCompat.Builder(context, "bot/${notice.link.serverID}/${bot.id}")
+            .setShortLabel(bot.name)
+            .setLongLived(true)
+            .setPerson(sender)
+            .setIcon(bot.face?.let { BotPicture.bitmap(it, side = 432, faceShare = BotPicture.ADAPTIVE_FACE_SHARE) }?.let(IconCompat::createWithAdaptiveBitmap))
+            .setIntent(Intent(Intent.ACTION_VIEW, notice.link.url.toUri(), context, MainActivity::class.java))
+            .build()
+        runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
+        val you = Person.Builder().setName("You").build()
+        builder
+            .setStyle(NotificationCompat.MessagingStyle(you).addMessage(notice.body, notice.at, sender))
+            .setShortcutInfo(shortcut)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
     }
 
     /** Takes away the notification of the thread, which has been opened. */

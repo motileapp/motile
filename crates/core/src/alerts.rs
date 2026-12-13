@@ -277,6 +277,7 @@ mod tests {
             detail: None,
             bot_id: None,
             group_id: None,
+            face: None,
         };
         Alert::new(new, "a".into(), 1.0)
     }

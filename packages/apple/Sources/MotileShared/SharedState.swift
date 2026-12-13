@@ -6,6 +6,7 @@ public enum SharedState {
     private static let workKey = "work"
     private static let badgeKey = "badge"
     private static let badgeThreadsKey = "badgeThreads"
+    private static let botFacesKey = "botFaces"
 
     static var defaults: UserDefaults = UserDefaults(suiteName: SharedKeys.appGroup) ?? .standard
 
@@ -48,5 +49,21 @@ public enum SharedState {
             badgeThreads = threads
         }
         return badge + threads.count
+    }
+
+    /// Keeps the core's faces, `[{"shape": "cloud", "drawing": {…}}]`, which the notification
+    /// extension draws a bot's picture with.
+    public static func setBotFaces(_ faces: [[String: Any]]) {
+        let drawings = Dictionary(faces.compactMap { face in (face["shape"] as? String).map { ($0, face["drawing"] ?? [:]) } }, uniquingKeysWith: { first, _ in first })
+        guard let data = try? JSONSerialization.data(withJSONObject: drawings), data != defaults.data(forKey: botFacesKey) else { return }
+        defaults.set(data, forKey: botFacesKey)
+    }
+
+    /// The face of `shape` as the app last heard it from the core.
+    public static func botFace(_ shape: String) -> FaceDrawing? {
+        guard let data = defaults.data(forKey: botFacesKey),
+              let drawings = try? JSONSerialization.jsonObject(with: data) as? [String: [String: Any]],
+              let drawing = drawings[shape] else { return nil }
+        return FaceDrawing(json: drawing)
     }
 }

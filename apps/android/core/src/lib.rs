@@ -302,6 +302,20 @@ pub extern "system" fn Java_app_motile_core_Native_openPush<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// The drawing of a bot's face of `shape` ("cloud"), as JSON, for a notification's picture. Any
+/// thread, without the core running.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_botFace<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    shape: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+        JString::from_str(env, motile_core::bots::face::drawing_json(&shape.to_string()))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// Gives the JVM and the application to the crates that ask Android itself through `ndk_context`,
 /// like iroh's DNS resolver, which reads the system's nameservers. The reference is kept for good.
 #[cfg(target_os = "android")]

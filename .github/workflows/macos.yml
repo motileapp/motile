@@ -76,6 +76,15 @@ jobs:
           name: server-aarch64-apple-darwin
           path: motile-aarch64-apple-darwin.tar.gz
 
+      # The Developer ID profile, which lets a bot's alert show as a message from the bot.
+      - name: Install the provisioning profile
+        if: inputs.sign
+        env:
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+        run: |
+          echo "$MACOS_PROVISIONING_PROFILE" | base64 --decode > "$RUNNER_TEMP/Motile.provisionprofile"
+          echo "MOTILE_PROVISIONING_PROFILE=$RUNNER_TEMP/Motile.provisionprofile" >> "$GITHUB_ENV"
+
       - name: Bundle the client
         run: apps/macos/scripts/build-app.sh
 

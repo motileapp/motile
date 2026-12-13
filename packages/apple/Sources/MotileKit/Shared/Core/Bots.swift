@@ -1,3 +1,4 @@
+import MotileShared
 import SwiftUI
 
 /// The shapes a bot's face can have, in the New Bot page's order.
@@ -18,50 +19,7 @@ enum BotColor: String, CaseIterable, Identifiable {
     var color: Color { Theme.named(token).map(Color.init(platform:)) ?? Color.themeForeground }
 }
 
-/// A face as the core draws it, on a square `size` units wide, y down: an outline and two eyes,
-/// each stroked `stroke` wide with round caps and joins.
-struct FaceDrawing: Equatable {
-    enum Segment: Equatable {
-        case move(CGPoint)
-        case line(CGPoint)
-        case quad(CGPoint, control: CGPoint)
-        case cubic(CGPoint, control1: CGPoint, control2: CGPoint)
-        case close
-    }
-
-    struct Eye: Equatable {
-        let x: Double
-        let top: Double
-        let bottom: Double
-    }
-
-    var size = 24.0
-    var stroke = 2.0
-    var body: [Segment] = []
-    var eyes: [Eye] = []
-
-    init() {}
-
-    init(json: JSON) {
-        size = json.optionalDouble("size") ?? 24
-        stroke = json.optionalDouble("stroke") ?? 2
-        body = json.objects("body").compactMap { segment in
-            let point = CGPoint(x: segment.double("x"), y: segment.double("y"))
-            switch segment.string("type") {
-            case "move": return .move(point)
-            case "line": return .line(point)
-            case "quad": return .quad(point, control: CGPoint(x: segment.double("x1"), y: segment.double("y1")))
-            case "cubic":
-                return .cubic(
-                    point, control1: CGPoint(x: segment.double("x1"), y: segment.double("y1")),
-                    control2: CGPoint(x: segment.double("x2"), y: segment.double("y2")))
-            case "close": return .close
-            default: return nil
-            }
-        }
-        eyes = json.objects("eyes").map { Eye(x: $0.double("x"), top: $0.double("top"), bottom: $0.double("bottom")) }
-    }
-
+extension FaceDrawing {
     /// The outline and the eyes in a square `side` points wide.
     func path(side: CGFloat) -> Path {
         var path = outline(side: side)
@@ -69,36 +27,12 @@ struct FaceDrawing: Equatable {
         return path
     }
 
-    /// Where the eyes' middle is, down from the top, as a share of the face's height.
-    var eyesMiddle: Double {
-        guard !eyes.isEmpty, size > 0 else { return 0.5 }
-        return eyes.map { ($0.top + $0.bottom) / 2 }.reduce(0, +) / Double(eyes.count) / size
-    }
-
     func outline(side: CGFloat) -> Path {
-        let scale = side / CGFloat(size)
-        let at = { (point: CGPoint) in CGPoint(x: point.x * scale, y: point.y * scale) }
-        var path = Path()
-        for segment in body {
-            switch segment {
-            case .move(let point): path.move(to: at(point))
-            case .line(let point): path.addLine(to: at(point))
-            case .quad(let point, let control): path.addQuadCurve(to: at(point), control: at(control))
-            case .cubic(let point, let control1, let control2): path.addCurve(to: at(point), control1: at(control1), control2: at(control2))
-            case .close: path.closeSubpath()
-            }
-        }
-        return path
+        Path(outlinePath(side: side))
     }
 
     func eyesPath(side: CGFloat) -> Path {
-        let scale = side / CGFloat(size)
-        var path = Path()
-        for eye in eyes {
-            path.move(to: CGPoint(x: eye.x * scale, y: eye.top * scale))
-            path.addLine(to: CGPoint(x: eye.x * scale, y: eye.bottom * scale))
-        }
-        return path
+        Path(eyesCGPath(side: side))
     }
 }
 
@@ -388,11 +322,15 @@ extension AppStore {
         showSelectedThread()
     }
 
-    /// The faces the New Bot page offers, asked of the core once.
+    /// The faces the New Bot page offers, asked of the core once. A phone keeps them for its
+    /// notification extension, which draws bots' pictures without the core.
     func loadBotFaces() {
         guard botFaces.isEmpty else { return }
         core.send("bot_faces") { [weak self] result in
             guard case .success(let answer) = result else { return }
+            #if os(iOS)
+            SharedState.setBotFaces(answer.objects("faces"))
+            #endif
             let faces = answer.objects("faces").compactMap { face in
                 BotShape(rawValue: face.string("shape")).map { ($0, FaceDrawing(json: face.object("drawing") ?? [:])) }
             }

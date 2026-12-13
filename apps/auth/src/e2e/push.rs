@@ -246,6 +246,7 @@ fn alert(kind: AlertKind) -> Alert {
         at: whole_now(),
         bot_id: None,
         group_id: None,
+        face: None,
     }
 }
 

@@ -26,6 +26,9 @@ const WOKEN_END_WAITS: Duration = Duration::from_secs(5);
 const WORK_EVERY: Duration = Duration::from_secs(2);
 const WORK_TITLE_CHARS: usize = 60;
 const DIALOG_CHARS: usize = 160;
+/// How much of what a bot said its notification shows, which keeps a sealed push well inside the
+/// 4 KB that APNs and FCM take.
+const SAID_CHARS: usize = 300;
 const TARGETS_STAY: Duration = Duration::from_secs(5 * 60);
 const ALERTS_BUFFER: usize = 256;
 /// How many parents up a thread's top parent is looked for.
@@ -297,7 +300,11 @@ impl Watcher {
     fn ended(&mut self, thread: &Thread, kind: AlertKind, at: f64) {
         let state = if kind == AlertKind::Failed { WorkState::Failed } else { WorkState::Finished };
         self.states.insert(thread.id.clone(), (state, at));
-        self.alert(thread, kind, None);
+        let said = match kind.says_what_was_said() && self.bots.contains_key(&thread.id) {
+            true => self.hub.store().latest_reply(&thread.id).ok().flatten().and_then(|(text, _)| said(&text)),
+            false => None,
+        };
+        self.alert(thread, kind, said);
     }
 
     fn alert(&self, thread: &Thread, kind: AlertKind, detail: Option<String>) {
@@ -314,6 +321,7 @@ impl Watcher {
             detail,
             bot_id: bot.map(|bot| bot.id.clone()),
             group_id: group.map(|group| group.id.clone()),
+            face: bot.map(|bot| bot.face),
         };
         let alert = Alert::new(new, uuid::Uuid::new_v4().to_string(), now());
         let _ = self.alerts.send(alert.clone());
@@ -505,6 +513,24 @@ fn ended_kind(outcome: TurnOutcome) -> Option<AlertKind> {
 
 fn names(projects: Vec<Project>) -> HashMap<String, String> {
     projects.into_iter().map(|project| (project.id, project.name)).collect()
+}
+
+/// What a bot's reply says, as a notification shows it: on one line, its quotes as their words and
+/// its code and programs left out. None when nothing is left.
+fn said(text: &str) -> Option<String> {
+    let mut fenced = false;
+    let mut words = Vec::new();
+    for line in motile_protocol::quotes::plain(text).lines() {
+        if line.trim_start().starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if !fenced {
+            words.extend(line.split_whitespace().map(str::to_owned));
+        }
+    }
+    let line = words.join(" ");
+    (!line.is_empty()).then(|| cut(&line, SAID_CHARS))
 }
 
 fn cut(text: &str, chars: usize) -> String {
@@ -815,6 +841,15 @@ mod tests {
     }
 
     #[test]
+    fn a_bots_reply_is_told_on_one_line_without_its_code() {
+        let reply = "Deploys went out **fine**.\n\n```openui-lang\nroot = Card([])\n```\nAll  green.";
+        assert_eq!(said(reply).as_deref(), Some("Deploys went out **fine**. All green."));
+        assert_eq!(said("```openui-lang\nroot = Card([])\n```"), None);
+        let long = said(&"word ".repeat(200)).unwrap();
+        assert!(long.ends_with('…') && long.chars().count() <= SAID_CHARS);
+    }
+
+    #[test]
     fn an_alert_is_sealed_for_each_phone_that_wants_it() {
         let (phone, quiet, other) = (DeviceKey::generate(), DeviceKey::generate(), DeviceKey::generate());
         let target = |key: &DeviceKey, choices, live| PushTarget { device: key.public(), choices, live };
@@ -831,6 +866,7 @@ mod tests {
             detail: None,
             bot_id: None,
             group_id: None,
+            face: None,
         };
         let alert = Alert::new(new, "a".into(), 1.0);
         let sealed = seal_alert(&targets, alert.clone());

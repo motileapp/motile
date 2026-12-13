@@ -51,6 +51,14 @@ pub fn drawing(shape: BotShape) -> FaceDrawing {
     FaceDrawing { size: GRID, stroke: STROKE, body: segments(&body), eyes: [eye(x), eye(round(x + EYES_APART))] }
 }
 
+/// The drawing of the shape a face is named by, "cloud", as JSON, for what draws a bot's face
+/// without the core running, as an Android phone's notification of a push does. A shape this core
+/// doesn't know is a circle.
+pub fn drawing_json(shape: &str) -> String {
+    let shape = serde_json::from_value(serde_json::Value::String(shape.into())).unwrap_or_default();
+    serde_json::to_string(&drawing(shape)).unwrap_or_default()
+}
+
 /// The shape's outline, and its eyes as `[x of the left eye, top, height]`.
 fn outline(shape: BotShape) -> (BezPath, [f64; 3]) {
     match shape {
@@ -203,6 +211,13 @@ mod tests {
             drawing(BotShape::Circle).eyes,
             [Eye { x: 14.0, top: 11.2, bottom: 14.6 }, Eye { x: 17.4, top: 11.2, bottom: 14.6 }]
         );
+    }
+
+    #[test]
+    fn a_face_is_drawn_by_its_shapes_name_and_an_unknown_one_as_a_circle() {
+        let json = |shape| serde_json::from_str::<FaceDrawing>(&drawing_json(shape)).unwrap();
+        assert_eq!(json("cloud"), drawing(BotShape::Cloud));
+        assert_eq!(json("star"), drawing(BotShape::Circle));
     }
 
     #[test]

@@ -1,3 +1,4 @@
+import MotileShared
 import SwiftUI
 
 #if os(macOS)

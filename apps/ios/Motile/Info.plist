@@ -21,6 +21,10 @@
     <false/>
     <key>MotileAuthURL</key>
     <string>$(MOTILE_AUTH_URL)</string>
+    <key>NSUserActivityTypes</key>
+    <array>
+        <string>INSendMessageIntent</string>
+    </array>
     <key>NSSupportsLiveActivities</key>
     <true/>
     <key>UIBackgroundModes</key>

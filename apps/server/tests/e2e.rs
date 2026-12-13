@@ -8460,7 +8460,10 @@ async fn a_sleeping_bot_wakes_by_itself_with_news_and_a_muted_one_never_alerts()
     let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
     assert_eq!((alert.thread_id.as_str(), alert.bot_id.as_deref()), (bot.chat_id.as_str(), Some(bot.id.as_str())));
     assert_eq!((alert.thread_title.as_str(), alert.kind), ("Juniper", AlertKind::Replied));
+    assert_eq!(alert.face, Some(bot.face), "the notification shows the bot's face");
     let woke = bot_rested_after(&mut list, woke.turn_ended_at).await;
+    let said = woke.latest.as_ref().map(|latest| latest.text.as_str());
+    assert_eq!(Some(alert.body.as_str()), said, "the notification says what the bot said");
 
     let woken = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
     assert_eq!(woken, Message::Ok);

@@ -1,3 +1,4 @@
+import MotileShared
 import SwiftUI
 
 /// A member of a group chat as its avatar and its @mentions show it.

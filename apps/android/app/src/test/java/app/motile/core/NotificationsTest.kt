@@ -54,7 +54,12 @@ class NotificationsTest {
         val alert = Pushed.of(
             """{"type":"alert","id":"a1","server_id":"s1","thread_id":"t1","kind":"plan","thread_title":"Fix","project":"motile","body":"Has a plan for you","at":1.0}""",
         )
-        assertEquals(Pushed.Alert(PushedAlert("a1", "s1", "t1", AlertKind.Plan, "Fix", "motile", "Has a plan for you")), alert)
+        assertEquals(Pushed.Alert(PushedAlert("a1", "s1", "t1", AlertKind.Plan, "Fix", "motile", "Has a plan for you", at = 1.0)), alert)
+        val fromBot = Pushed.of(
+            """{"type":"alert","id":"a2","server_id":"s1","thread_id":"t2","kind":"replied","thread_title":"Scout","project":"","body":"Done","at":3.0,"bot_id":"b1","face":{"shape":"cloud","color":"blue"}}""",
+        ) as Pushed.Alert
+        assertEquals("b1", fromBot.alert.botID)
+        assertEquals(PushedFace("cloud", "blue"), fromBot.alert.face)
         val work = Pushed.of("""{"type":"work","server_id":"s1","server_name":"studio","items":[],"at":2.0}""") as Pushed.Work
         assertEquals(0, work.work.working)
         assertNull(Pushed.of(""))
