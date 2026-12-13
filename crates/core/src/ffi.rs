@@ -137,7 +137,7 @@ pub extern "C" fn motile_model_search(input_json: *const c_char) -> *mut c_char 
     CString::new(found).unwrap_or_default().into_raw()
 }
 
-/// The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`):
+/// The times a snooze menu offers, when one it offered ends if picked now, or when a snooze the user wrote ends (`snooze::snooze_json`):
 /// JSON in, JSON out, on any thread. The answer is the caller's to free with `motile_free_string`.
 #[unsafe(no_mangle)]
 pub extern "C" fn motile_snooze(input_json: *const c_char) -> *mut c_char {

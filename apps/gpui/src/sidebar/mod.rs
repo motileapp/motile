@@ -87,11 +87,11 @@ fn first_line_button(button: impl IntoElement, lowered: f32) -> Div {
 /// The times to snooze a thread until, as the core offers them when the menu opens, then the way
 /// to pick another.
 fn snooze_menu(store: &Entity<Store>, thread_id: &str) -> Menu {
-    let menu = snooze_presets().into_iter().fold(Menu::new(), |menu, (title, until)| {
+    let menu = snooze_presets().into_iter().fold(Menu::new(), |menu, (label, title)| {
         let (store, id) = (store.clone(), thread_id.to_string());
         menu.item(title, move |_, cx| {
             store.update(cx, |store, cx| {
-                store.snooze(std::slice::from_ref(&id), until, true, cx);
+                store.snooze_until_preset(std::slice::from_ref(&id), label, true, cx);
                 cx.notify();
             })
         })

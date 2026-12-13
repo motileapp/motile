@@ -3833,6 +3833,12 @@ final class AppStore {
         showUndo(UndoNotice(kind: .archive, threadIDs: changed.map(\.id), text: changed.count == 1 ? "Archived" : "Archived \(changed.count) threads"))
     }
 
+    /// Snoozes threads until the time a menu offered, timed from now.
+    func snooze(_ ids: [String], preset: SnoozePreset, fromSidebar: Bool = false) {
+        guard let until = Snooze.until(preset) else { return }
+        snooze(ids, until: until, fromSidebar: fromSidebar)
+    }
+
     /// Snoozes threads until `until`, out of the sidebar's way until then.
     func snooze(_ ids: [String], until: Double, fromSidebar: Bool = false) {
         let changed = ids.compactMap { anyThread($0) }.filter { snoozes($0) }

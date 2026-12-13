@@ -36,10 +36,10 @@ actions!(
 #[action(namespace = motile, no_json)]
 pub struct Perform(pub &'static str);
 
-/// Snoozes the open thread until the time the Snooze menu offers at the index.
+/// Snoozes the open thread until the time the Snooze menu offers with this label, timed from the click.
 #[derive(Clone, PartialEq, Debug, gpui_kit::Action)]
 #[action(namespace = motile, no_json)]
-pub struct SnoozeOpenThread(pub usize);
+pub struct SnoozeOpenThread(pub &'static str);
 
 actions!(motile, [CustomSnoozeOpenThread, WakeOpenThread]);
 
@@ -267,9 +267,7 @@ fn follow(store: &Entity<Store>, shown: &mut Option<State>, cx: &mut App) {
         chat: store.selected_thread().filter(|thread| thread.is_chat()).map(|thread| thread.asleep.is_some()),
         snooze: store.selected_thread().and_then(|thread| match thread.section {
             Section::Snoozed => Some(SnoozeItem::Wake),
-            _ if store.snoozes(thread) => {
-                Some(SnoozeItem::Presets(snooze_presets().into_iter().map(|(title, _)| title).collect()))
-            }
+            _ if store.snoozes(thread) => Some(SnoozeItem::Presets(snooze_presets())),
             _ => None,
         }),
         read_only: store.open_thread_removed() || store.selected_thread().is_some_and(|thread| thread.deleting),
@@ -325,19 +323,18 @@ fn item(title: impl Into<SharedString>, command: &'static str) -> MenuItem {
 /// The open thread's Snooze item: the times to snooze it until, or the way to wake it.
 #[derive(Clone, PartialEq)]
 enum SnoozeItem {
-    Presets(Vec<String>),
+    Presets(Vec<(&'static str, String)>),
     Wake,
 }
 
 fn snooze_item(snooze: Option<&SnoozeItem>, read_only: bool) -> MenuItem {
     match snooze {
         Some(SnoozeItem::Wake) => MenuItem::action("Wake", WakeOpenThread).disabled(read_only),
-        Some(SnoozeItem::Presets(titles)) => MenuItem::submenu(
+        Some(SnoozeItem::Presets(presets)) => MenuItem::submenu(
             Menu::new("Snooze").items(
-                titles
+                presets
                     .iter()
-                    .enumerate()
-                    .map(|(index, title)| MenuItem::action(title.clone(), SnoozeOpenThread(index)))
+                    .map(|(label, title)| MenuItem::action(title.clone(), SnoozeOpenThread(label)))
                     .chain([MenuItem::separator(), MenuItem::action("Custom", CustomSnoozeOpenThread)]),
             ),
         ),
