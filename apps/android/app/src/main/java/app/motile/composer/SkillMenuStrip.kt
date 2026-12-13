@@ -1,5 +1,7 @@
 package app.motile.composer
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -46,7 +49,8 @@ import app.motile.ui.BotFace
 /**
  * The skills that fit the word being typed, on top of the composer as one of its strips: the best
  * first, each with what it does under its name and where it comes from. The arrows move the light,
- * Enter or Tab puts the lit one in, Esc puts the menu away, and a tap puts in the one tapped.
+ * Enter or Tab puts the lit one in, Esc puts the menu away, and a tap puts in the one tapped. The
+ * row under a finger is lit in place of the arrows' one.
  */
 object SkillMenuStrip {
     /** The description is under the name, where it has room. */
@@ -84,10 +88,14 @@ fun SkillMenuStrip(menu: SkillMenu, modifier: Modifier = Modifier) {
             .padding(vertical = inset)
             .semantics { contentDescription = if (store.selectedGroup != null) "Members" else "Skills" },
     ) {
+        // The row under a finger is lit in place of the one the keys are on.
+        val presses = remember(menu.rows.size) { List(menu.rows.size) { MutableInteractionSource() } }
+        val pressed = presses.map { it.collectIsPressedAsState().value }.indexOf(true)
         menu.rows.forEachIndexed { index, row ->
             HighlightButton(
-                { store.pickSkill(row) }, Modifier.fillMaxWidth(), radius = Radius.md, lit = index == store.skillHighlight,
-                inset = PaddingValues(horizontal = inset), fill = Theme.colors.borderComposer,
+                { store.pickSkill(row) }, Modifier.fillMaxWidth(), radius = Radius.md,
+                lit = pressed == -1 && index == store.skillHighlight,
+                inset = PaddingValues(horizontal = inset), fill = Theme.colors.borderComposer, interactionSource = presses[index],
             ) { SkillMenuRow(row) }
         }
     }

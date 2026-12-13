@@ -578,6 +578,24 @@ final class GestureTests: XCTestCase {
         composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
     }
 
+    func testATapOnASkillInTheMenuPutsItIn() {
+        let composer = app.textViews.firstMatch
+        XCTAssertTrue(shown(composer))
+        composer.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        composer.typeText("$sh")
+        let menu = app.descendants(matching: .any)["Skills"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let row = menu.buttons.firstMatch
+        XCTAssertTrue(shown(row))
+        row.tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 3))
+        let written = composer.value as? String ?? ""
+        XCTAssertFalse(written.contains("$sh"), written)
+        XCTAssertTrue(app.keyboards.firstMatch.exists)
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+    }
+
     func testCommandsOpenInASheetWhosePagesPushAndCloseTakesThemAway() {
         app.swipeRight()
         XCTAssertTrue(shown(newThread))
@@ -596,6 +614,20 @@ final class GestureTests: XCTestCase {
         app.buttons["Close"].tap()
         XCTAssertTrue(title.waitForNonExistence(timeout: 3))
         XCTAssertTrue(shown(newThread))
+    }
+
+    func testATapInASheetBesideItsFieldPutsTheKeyboardAway() {
+        app.swipeRight()
+        XCTAssertTrue(shown(newThread))
+        app.buttons["Commands"].tap()
+        XCTAssertTrue(shown(app.navigationBars["Commands"]))
+        tapRow("Add a Project")
+        tapRow("New Project")
+        let bar = app.navigationBars["New Project"]
+        XCTAssertTrue(shown(bar))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
+        bar.staticTexts["New Project"].tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
     }
 
     /// Commands find only in a thread open on the main screen, which it names, and put the sidebar away to show it.

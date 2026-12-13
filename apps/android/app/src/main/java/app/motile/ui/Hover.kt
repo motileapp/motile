@@ -82,6 +82,7 @@ fun rowText(unlit: Color = LocalPalette.current.mutedForeground): Color =
  * A button that looks as `HoverHighlight` lights: the same light under a finger and a pointer. One
  * that is selected, or `lit` as the one the arrow keys are on, has it without either. All of it
  * takes the press, so wherever it lights it can be pressed. One being moved has its `lift`'s look.
+ * `interactionSource` tells whoever passes it when it is pressed.
  */
 @Composable
 fun HighlightButton(
@@ -100,10 +101,11 @@ fun HighlightButton(
     lift: Lift? = null,
     onLongClick: (() -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
+    interactionSource: MutableInteractionSource? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val usable = enabled && LocalEnabled.current
-    val interaction = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val tracked by interaction.collectIsHoveredAsState()
     val pressing = modifier.arrowPointer().pressesAtOnce(interaction, usable).combinedClickable(
