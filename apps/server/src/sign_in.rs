@@ -13,6 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::agents::antigravity;
 use crate::agents::environment::Environment;
 
 const LINK_WITHIN: Duration = Duration::from_secs(30);
@@ -47,7 +48,8 @@ pub struct Started {
 
 impl SignIns {
     /// Starts signing `agent` in to `folder` in `environment`, and answers with the page to sign
-    /// in on.
+    /// in on. Antigravity won't sign a folder in over a sign-in of `agy login`, so that one is
+    /// signed out first: signing in again replaces it either way.
     pub async fn start(
         self: &std::sync::Arc<Self>,
         agent: Agent,
@@ -55,53 +57,24 @@ impl SignIns {
         folder: String,
     ) -> anyhow::Result<Started> {
         let name = crate::agent_accounts::agent_name(agent);
-        let executable = environment.executable(agent).with_context(|| format!("{name} isn't installed."))?;
-        let arguments = match agent {
-            Agent::Claude => ["auth", "login"],
-            Agent::Codex => ["login", "--device-auth"],
-            Agent::Antigravity => ["acp", "--login"],
-        };
-        let mut command = Command::new(executable);
-        command.args(arguments);
-        if agent == Agent::Antigravity {
-            crate::agents::antigravity::prepare(&mut command, &environment);
-        }
-        let mut child = command
-            .current_dir(std::env::temp_dir())
-            .env_clear()
-            .envs(&environment.variables)
-            .env("BROWSER", "true")
-            .env("NO_COLOR", "1")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()?;
-        let stdin = child.stdin.take().context("no stdin")?;
-        let (lines, mut said) = mpsc::unbounded_channel();
-        forward(child.stdout.take().context("no stdout")?, lines.clone());
-        forward(child.stderr.take().context("no stderr")?, lines);
-        let shown = tokio::time::timeout(LINK_WITHIN, async {
-            let mut link = None;
-            while let Some(line) = said.recv().await {
-                let line = plain(&line);
-                if let Some(found) = line.split_whitespace().find(|word| word.starts_with("https://")) {
-                    link = Some(found.to_string());
-                    if agent != Agent::Codex {
-                        return link.map(|link| (link, None));
-                    }
-                }
-                if let (Some(link), Some(code)) = (&link, device_code(&line)) {
-                    return Some((link.clone(), Some(code)));
-                }
+        let launched = match launch(agent, &environment).await? {
+            Err(said)
+                if agent == Agent::Antigravity
+                    && said.iter().any(|line| line.contains(antigravity::CLI_SIGN_IN_ACTIVE)) =>
+            {
+                tracing::info!("signing Antigravity out of its `agy login` sign-in to sign it in again");
+                antigravity::sign_out(&environment).await.map_err(|error| {
+                    anyhow::anyhow!(
+                        "Antigravity is signed in with `agy login`, and won't sign in again until it signs out, which \
+                         didn't work: {error:#}. Run `agy logout` on the server, then sign in."
+                    )
+                })?;
+                launch(agent, &environment).await?
             }
-            None
-        })
-        .await
-        .ok()
-        .flatten()
-        .with_context(|| format!("{name} didn't give a page to sign in on."))?;
-        let (url, code) = shown;
+            launched => launched,
+        };
+        let Linked { child, stdin, said, url, code } =
+            launched.map_err(|said| anyhow::anyhow!("{}", no_page(name, &said)))?;
         let id = uuid::Uuid::new_v4().to_string();
         let running = Running { agent, child, stdin, said, environment, folder };
         self.running.lock().await.insert(id.clone(), running);
@@ -152,15 +125,94 @@ impl SignIns {
             return Ok((agent, environment, output.iter().find_map(|line| signed_in_as(line))));
         }
         tracing::warn!("{name} didn't sign in: {}", output.join(" / "));
+        let said = last_said(&output).map(|said| format!(" {name} said: {said}")).unwrap_or_default();
         match agent {
-            Agent::Claude | Agent::Antigravity => anyhow::bail!("That code didn't work. Sign in again."),
-            Agent::Codex => anyhow::bail!("Codex didn't sign in. Sign in again."),
+            Agent::Claude | Agent::Antigravity => anyhow::bail!("That code didn't work. Sign in again.{said}"),
+            Agent::Codex => anyhow::bail!("Codex didn't sign in. Sign in again.{said}"),
         }
     }
 
     pub async fn cancel(&self, id: &str) {
         self.running.lock().await.remove(id);
     }
+}
+
+/// An agent's sign-in that gave the page to sign in on.
+struct Linked {
+    child: Child,
+    stdin: ChildStdin,
+    said: mpsc::UnboundedReceiver<String>,
+    url: String,
+    code: Option<String>,
+}
+
+/// Runs the agent's sign-in and waits for the page it links to, or answers with what it said
+/// before it exited without one or went quiet.
+async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Result<Linked, Vec<String>>> {
+    let name = crate::agent_accounts::agent_name(agent);
+    let executable = environment.executable(agent).with_context(|| format!("{name} isn't installed."))?;
+    let arguments = match agent {
+        Agent::Claude => ["auth", "login"],
+        Agent::Codex => ["login", "--device-auth"],
+        Agent::Antigravity => ["acp", "--login"],
+    };
+    let mut command = Command::new(executable);
+    command.args(arguments);
+    if agent == Agent::Antigravity {
+        antigravity::prepare(&mut command, environment);
+    }
+    let mut child = command
+        .current_dir(std::env::temp_dir())
+        .env_clear()
+        .envs(&environment.variables)
+        .env("BROWSER", "true")
+        .env("NO_COLOR", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let stdin = child.stdin.take().context("no stdin")?;
+    let (lines, mut said) = mpsc::unbounded_channel();
+    forward(child.stdout.take().context("no stdout")?, lines.clone());
+    forward(child.stderr.take().context("no stderr")?, lines);
+    let mut heard = Vec::new();
+    let shown = tokio::time::timeout(LINK_WITHIN, async {
+        let mut link = None;
+        while let Some(line) = said.recv().await {
+            let line = plain(&line);
+            if let Some(found) = line.split_whitespace().find(|word| word.starts_with("https://")) {
+                if agent != Agent::Codex {
+                    return Some((found.to_string(), None));
+                }
+                link = Some(found.to_string());
+            }
+            if let (Some(link), Some(code)) = (&link, device_code(&line)) {
+                return Some((link.clone(), Some(code)));
+            }
+            heard.push(line);
+        }
+        None
+    })
+    .await;
+    Ok(match shown {
+        Ok(Some((url, code))) => Ok(Linked { child, stdin, said, url, code }),
+        Ok(None) | Err(_) => Err(heard),
+    })
+}
+
+/// Why there is no page to sign in on, with the last thing the agent said, which says why.
+fn no_page(name: &str, heard: &[String]) -> String {
+    match last_said(heard) {
+        Some(said) => format!("{name} didn't give a page to sign in on. It said: {said}"),
+        None => format!("{name} didn't give a page to sign in on."),
+    }
+}
+
+/// The last line the agent said, without the `Error: ` it may start with.
+fn last_said(heard: &[String]) -> Option<String> {
+    let line = heard.iter().map(|line| line.trim()).rfind(|line| !line.is_empty())?;
+    Some(line.strip_prefix("Error: ").unwrap_or(line).to_string())
 }
 
 /// The line without the colours a terminal would show.
@@ -214,6 +266,21 @@ mod tests {
     fn antigravity_says_who_signed_in() {
         assert_eq!(signed_in_as("Logged in as someone@gmail.com.").as_deref(), Some("someone@gmail.com"));
         assert_eq!(signed_in_as("Then paste the authorization code"), None);
+    }
+
+    #[test]
+    fn a_sign_in_without_a_page_says_what_the_agent_said() {
+        let heard = [
+            "".to_string(),
+            "Error: unified Google session is active; run 'agy login' to sign in again".into(),
+            " ".into(),
+        ];
+        assert_eq!(
+            no_page("Antigravity", &heard),
+            "Antigravity didn't give a page to sign in on. It said: unified Google session is active; run 'agy login' \
+             to sign in again"
+        );
+        assert_eq!(no_page("Claude Code", &[]), "Claude Code didn't give a page to sign in on.");
     }
 
     #[test]
