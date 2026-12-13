@@ -524,7 +524,7 @@ pub async fn push_alerts(
         .filter(|alert| alert.sealed.len() <= MAX_SEALED_CHARS && alert.thread_id.len() <= MAX_THREAD_ID_CHARS)
         .filter_map(|alert| {
             let phone = phones.get(&alert.device)?;
-            phone.registration.choices.allows(alert.kind).then(|| (phone.clone(), alert))
+            phone.registration.choices.might_want(alert.kind).then(|| (phone.clone(), alert))
         })
         .collect();
     if !deliveries.is_empty() {

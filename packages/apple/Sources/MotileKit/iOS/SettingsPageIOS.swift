@@ -295,13 +295,12 @@ struct SettingsPage: View {
                 .foregroundStyle(Color.themeMutedForeground)
         }
 
-        Section(titled: NotificationsText.choices) {
-            ForEach(AlertChoices.rows, id: \.title) { row in
-                Toggle(row.title, isOn: notificationSetting((\NotificationSettings.choices).appending(path: row.choice)))
-            }
-        }
-        .disabled(mode == .off || refused)
-        .settingsTarget("alert-choices")
+        alertChoices(NotificationsText.threads, AlertChoices.threads)
+            .disabled(mode == .off || refused)
+            .settingsTarget("alert-threads")
+        alertChoices(NotificationsText.bots, AlertChoices.bots)
+            .disabled(mode == .off || refused)
+            .settingsTarget("alert-bots")
 
         Section {
             Toggle(isOn: notificationSetting(\.live)) { SettingsItemTitle("Live Activities") }
@@ -315,6 +314,14 @@ struct SettingsPage: View {
         } footer: {
             Text(NotificationsText.widget)
                 .foregroundStyle(Color.themeMutedForeground)
+        }
+    }
+
+    private func alertChoices(_ title: String, _ rows: [AlertChoices.Row]) -> some View {
+        Section(titled: title) {
+            ForEach(rows, id: \.title) { row in
+                Toggle(row.title, isOn: notificationSetting((\NotificationSettings.choices).appending(path: row.choice)))
+            }
         }
     }
 

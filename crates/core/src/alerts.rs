@@ -5,7 +5,7 @@ use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use motile_protocol::alerts::{
-    AlertChoices, AlertKind, ENDED_WORK_STAYS_SECS, PushKey, Pushed, ServerWork, Started, WorkItem, WorkState,
+    Alert, AlertChoices, ENDED_WORK_STAYS_SECS, PushKey, Pushed, ServerWork, Started, WorkItem, WorkState,
 };
 use motile_protocol::auth_api::{PushRegistration, PushService};
 use motile_protocol::identity::DeviceKey;
@@ -115,8 +115,8 @@ pub struct Where {
     pub pushed: bool,
 }
 
-pub fn shown(settings: &Settings, kind: AlertKind, at: &Where) -> Option<Shown> {
-    if !settings.choices.allows(kind) || (at.focused && at.on_thread) || (at.pushed && !at.focused) {
+pub fn shown(settings: &Settings, alert: &Alert, at: &Where) -> Option<Shown> {
+    if !settings.choices.wants(alert) || (at.focused && at.on_thread) || (at.pushed && !at.focused) {
         return None;
     }
     let sound = settings.mode.sounds();
@@ -236,14 +236,7 @@ pub fn registration(device: &PushDevice, settings: &Settings) -> PushRegistratio
         token: device.token.clone(),
         choices: match notifies {
             true => AlertChoices { sound: settings.mode.sounds(), ..settings.choices },
-            false => AlertChoices {
-                finished: false,
-                failed: false,
-                approval: false,
-                question: false,
-                limit: false,
-                sound: false,
-            },
+            false => AlertChoices::none(),
         },
         live: settings.live,
         live_start_token: device.live_start_token.clone(),
@@ -270,7 +263,23 @@ pub fn key_path(data_dir: &Path) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::alerts::{AlertKind, NewAlert};
+
     use super::*;
+
+    fn alert(kind: AlertKind) -> Alert {
+        let new = NewAlert {
+            server_id: "s".into(),
+            thread_id: "t".into(),
+            kind,
+            thread_title: "Fix the login".into(),
+            project: "motile".into(),
+            detail: None,
+            bot_id: None,
+            group_id: None,
+        };
+        Alert::new(new, "a".into(), 1.0)
+    }
 
     fn at(focused: bool, on_thread: bool) -> Where {
         Where { focused, on_thread, pushed: false }
@@ -279,14 +288,14 @@ mod tests {
     #[test]
     fn an_alert_shows_by_where_the_user_is() {
         let settings = Settings { mode: Mode::NotificationsAndSound, toasts: true, ..Settings::default() };
-        let away = shown(&settings, AlertKind::Finished, &at(false, false)).unwrap();
+        let away = shown(&settings, &alert(AlertKind::Finished), &at(false, false)).unwrap();
         assert_eq!(away, Shown { system: true, sound: true, toast: false });
-        let elsewhere = shown(&settings, AlertKind::Finished, &at(true, false)).unwrap();
+        let elsewhere = shown(&settings, &alert(AlertKind::Finished), &at(true, false)).unwrap();
         assert_eq!(elsewhere, Shown { system: false, sound: true, toast: true });
-        let by_default = shown(&Settings::default(), AlertKind::Finished, &at(false, false));
+        let by_default = shown(&Settings::default(), &alert(AlertKind::Finished), &at(false, false));
         assert_eq!(by_default, Some(Shown { system: true, sound: true, toast: false }));
-        assert_eq!(shown(&settings, AlertKind::Finished, &at(true, true)), None);
-        let unfocused_on_thread = shown(&settings, AlertKind::Approval, &at(false, true)).unwrap();
+        assert_eq!(shown(&settings, &alert(AlertKind::Finished), &at(true, true)), None);
+        let unfocused_on_thread = shown(&settings, &alert(AlertKind::Approval), &at(false, true)).unwrap();
         assert!(unfocused_on_thread.system);
     }
 
@@ -310,26 +319,32 @@ mod tests {
     fn settings_and_phones_silence_alerts() {
         let toasts = Settings { toasts: true, ..Settings::default() };
         let phone_away = Where { focused: false, on_thread: false, pushed: true };
-        assert_eq!(shown(&toasts, AlertKind::Approval, &phone_away), None);
+        assert_eq!(shown(&toasts, &alert(AlertKind::Approval), &phone_away), None);
         let phone_in_front = Where { focused: true, on_thread: false, pushed: true };
         assert_eq!(
-            shown(&toasts, AlertKind::Approval, &phone_in_front),
+            shown(&toasts, &alert(AlertKind::Approval), &phone_in_front),
             Some(Shown { system: false, sound: false, toast: true })
         );
-        assert_eq!(shown(&Settings::default(), AlertKind::Approval, &phone_in_front), None);
+        assert_eq!(shown(&Settings::default(), &alert(AlertKind::Approval), &phone_in_front), None);
         let phone_on_thread = Where { focused: true, on_thread: true, pushed: true };
-        assert_eq!(shown(&toasts, AlertKind::Approval, &phone_on_thread), None);
+        assert_eq!(shown(&toasts, &alert(AlertKind::Approval), &phone_on_thread), None);
         let off = Settings { mode: Mode::Off, toasts: false, ..Settings::default() };
-        assert_eq!(shown(&off, AlertKind::Approval, &at(false, false)), None);
-        assert_eq!(shown(&off, AlertKind::Approval, &at(true, false)), None);
+        assert_eq!(shown(&off, &alert(AlertKind::Approval), &at(false, false)), None);
+        assert_eq!(shown(&off, &alert(AlertKind::Approval), &at(true, false)), None);
         let sound_only = Settings { mode: Mode::Sound, ..Settings::default() };
         assert_eq!(
-            shown(&sound_only, AlertKind::Failed, &at(false, false)),
+            shown(&sound_only, &alert(AlertKind::Failed), &at(false, false)),
             Some(Shown { system: false, sound: true, toast: false })
         );
         let no_finished =
             Settings { choices: AlertChoices { finished: false, ..AlertChoices::default() }, ..Settings::default() };
-        assert_eq!(shown(&no_finished, AlertKind::Finished, &at(false, false)), None);
+        assert_eq!(shown(&no_finished, &alert(AlertKind::Finished), &at(false, false)), None);
+        let from_bot = |kind| Alert { bot_id: Some("b".into()), ..alert(kind) };
+        assert!(shown(&no_finished, &from_bot(AlertKind::Replied), &at(false, false)).is_some(), "bots choose apart");
+        let no_routines =
+            Settings { choices: AlertChoices { bot_routine: false, ..AlertChoices::default() }, ..Settings::default() };
+        assert_eq!(shown(&no_routines, &from_bot(AlertKind::Routine), &at(false, false)), None);
+        assert!(shown(&no_routines, &from_bot(AlertKind::Replied), &at(false, false)).is_some());
     }
 
     #[test]
@@ -360,10 +375,10 @@ mod tests {
         let device =
             PushDevice { service: PushService::Fcm, token: "t".into(), live_start_token: None, live_token: None };
         let off = registration(&device, &Settings { mode: Mode::Off, live: true, ..Settings::default() });
-        assert!(!off.choices.allows(AlertKind::Approval));
+        assert!(!off.choices.might_want(AlertKind::Approval));
         assert!(off.live);
         let on = registration(&device, &Settings::default());
-        assert!(on.choices.allows(AlertKind::Finished));
+        assert!(on.choices.might_want(AlertKind::Finished));
         assert!(on.choices.sound);
         let quiet = registration(&device, &Settings { mode: Mode::Notifications, ..Settings::default() });
         assert!(!quiet.choices.sound);

@@ -192,7 +192,7 @@ struct SettingsPage: View {
         let settings = store.notificationSettings
         let alerts = MacAlerts.shared
         let refused = alerts.refused
-        SettingsGroup("notifications", "Alerts", item: true) {
+        SettingsGroup("notifications", NotificationsText.delivery, item: true) {
             SettingsRow {
                 SettingsLabel("Notifications", description: refused ? NotificationsText.refusedOnMac : NotificationsText.mode)
             } trailing: {
@@ -215,8 +215,12 @@ struct SettingsPage: View {
             .settingsItem("toasts")
         }
 
-        SettingsGroup("alert-choices", NotificationsText.choices) {
-            let rows = AlertChoices.rows
+        alertChoices("alert-threads", NotificationsText.threads, AlertChoices.threads)
+        alertChoices("alert-bots", NotificationsText.bots, AlertChoices.bots)
+    }
+
+    private func alertChoices(_ id: String, _ title: String, _ rows: [AlertChoices.Row]) -> some View {
+        SettingsGroup(id, title) {
             ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                 SettingsRow(control: Switch.height) {
                     SettingsLabel(row.title)

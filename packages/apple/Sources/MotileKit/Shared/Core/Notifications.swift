@@ -21,22 +21,50 @@ enum NotificationMode: String, CaseIterable, Identifiable, Codable {
     var notifies: Bool { self == .notifications || self == .notificationsAndSound }
 }
 
-/// Which alerts the user wants.
+/// Which alerts the user wants: those of threads, then those of bots and group chats.
 struct AlertChoices: Codable, Equatable {
     var finished = true
     var failed = true
     var approval = true
-    /// Questions and plans.
     var question = true
+    var plan = true
+    var dialog = true
     var limit = true
+    var botReplied = true
+    var botRoutine = true
+    var groupReplied = true
+    var botFailed = true
+    var botWaits = true
+    var botLimit = true
 
-    /// The switches under "Alert me when an agent", in order.
-    static let rows: [(title: String, choice: WritableKeyPath<AlertChoices, Bool>)] = [
-        ("Finishes", \.finished),
-        ("Fails", \.failed),
-        ("Needs approval", \.approval),
-        ("Asks a question or presents a plan", \.question),
-        ("Reaches its usage limit", \.limit),
+    enum CodingKeys: String, CodingKey {
+        case finished, failed, approval, question, plan, dialog, limit
+        case botReplied = "bot_replied", botRoutine = "bot_routine", groupReplied = "group_replied"
+        case botFailed = "bot_failed", botWaits = "bot_waits", botLimit = "bot_limit"
+    }
+
+    struct Row {
+        let title: String
+        let choice: WritableKeyPath<AlertChoices, Bool>
+    }
+
+    static let threads: [Row] = [
+        Row(title: AlertKind.finished.label, choice: \.finished),
+        Row(title: AlertKind.failed.label, choice: \.failed),
+        Row(title: AlertKind.approval.label, choice: \.approval),
+        Row(title: AlertKind.question.label, choice: \.question),
+        Row(title: AlertKind.plan.label, choice: \.plan),
+        Row(title: AlertKind.dialog.label, choice: \.dialog),
+        Row(title: AlertKind.limit.label, choice: \.limit),
+    ]
+
+    static let bots: [Row] = [
+        Row(title: AlertKind.replied.label, choice: \.botReplied),
+        Row(title: AlertKind.routine.label, choice: \.botRoutine),
+        Row(title: "Group chat replies", choice: \.groupReplied),
+        Row(title: AlertKind.failed.label, choice: \.botFailed),
+        Row(title: AlertKind.other.label, choice: \.botWaits),
+        Row(title: AlertKind.limit.label, choice: \.botLimit),
     ]
 }
 
@@ -66,11 +94,13 @@ struct NotificationSettings: Codable, Equatable {
 
 /// What the settings say of notifications, on every client.
 enum NotificationsText {
-    static let mode = "Alerts when an agent finishes, fails, or needs your approval or an answer."
+    static let delivery = "Delivery"
+    static let mode = "Alerts from your agents, bots and group chats."
     static let refusedOnMac = "Allow notifications for Motile in System Settings."
     static let refusedOnPhone = "Allow notifications for Motile in Settings."
     static let toasts = "When you're looking at another thread."
-    static let choices = "Alert me when an agent"
+    static let threads = "Threads"
+    static let bots = "Bots"
     static let live = "Show what your agents are doing on the Lock Screen while they work."
     static let widget = "Add the Agents widget to your Home Screen or Lock Screen to see them at a glance."
 }
@@ -86,6 +116,8 @@ extension AlertKind {
         case .plan: "Has a plan"
         case .limit: "Usage limit reached"
         case .dialog: "Waits on a dialog"
+        case .replied: "Replied"
+        case .routine: "Ran a routine"
         case .other: "Needs you"
         }
     }
@@ -100,13 +132,15 @@ extension AlertKind {
         case .plan: .clipboardList
         case .limit: .clock
         case .dialog: .appWindow
+        case .replied: .messageSquare
+        case .routine: .repeat
         case .other: .bell
         }
     }
 
     var color: Color {
         switch self {
-        case .finished: .themeSuccess
+        case .finished, .replied, .routine: .themeSuccess
         case .failed: .themeDestructive
         case .approval, .question, .plan, .limit, .dialog, .other: .themeWarning
         }

@@ -36,13 +36,15 @@ fn alert_label(kind: AlertKind) -> (&'static str, &'static str) {
         AlertKind::Plan => ("Has a plan", "clipboard-list"),
         AlertKind::Limit => ("Usage limit reached", "clock"),
         AlertKind::Dialog => ("Waits on a dialog", "app-window"),
+        AlertKind::Replied => ("Replied", "message-square"),
+        AlertKind::Routine => ("Ran a routine", "repeat"),
         AlertKind::Other => ("Needs you", "bell"),
     }
 }
 
 fn alert_color(kind: AlertKind, c: &Colors) -> Hsla {
     match kind {
-        AlertKind::Finished => c.success,
+        AlertKind::Finished | AlertKind::Replied | AlertKind::Routine => c.success,
         AlertKind::Failed => c.destructive,
         _ => c.warning,
     }

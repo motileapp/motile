@@ -8459,7 +8459,7 @@ async fn a_sleeping_bot_wakes_by_itself_with_news_and_a_muted_one_never_alerts()
     send(&connection, Some(bot.chat_id.clone()), None, "And now?").await;
     let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
     assert_eq!((alert.thread_id.as_str(), alert.bot_id.as_deref()), (bot.chat_id.as_str(), Some(bot.id.as_str())));
-    assert_eq!((alert.thread_title.as_str(), alert.kind), ("Juniper", AlertKind::Finished));
+    assert_eq!((alert.thread_title.as_str(), alert.kind), ("Juniper", AlertKind::Replied));
     let woke = bot_rested_after(&mut list, woke.turn_ended_at).await;
 
     let woken = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
@@ -8599,7 +8599,7 @@ async fn a_bot_makes_a_routine_that_runs_on_schedule_and_a_run_with_nothing_new_
     let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
     assert_eq!(
         (alert.bot_id.as_deref(), alert.kind),
-        (Some(bot.id.as_str()), AlertKind::Finished),
+        (Some(bot.id.as_str()), AlertKind::Routine),
         "a run with news alerts"
     );
 

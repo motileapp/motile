@@ -37,7 +37,7 @@ use crate::models::{
 };
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
-use crate::store::settings::{ALERT_CHOICES, PULL_DEFAULT_BRANCH_CAPTION, SettingsSection};
+use crate::store::settings::{BOT_ALERTS, PULL_DEFAULT_BRANCH_CAPTION, SettingsSection, THREAD_ALERTS};
 use crate::store::{PanelPage, Store};
 use crate::theme::{self, Appearance, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
@@ -60,13 +60,24 @@ const LOGO_GAP: f32 = 12.;
 const NOTIFICATION_MODES: [Mode; 4] = [Mode::Off, Mode::Notifications, Mode::Sound, Mode::NotificationsAndSound];
 /// One of the switches of the notification settings: the setting it turns on and off.
 type NotificationSetting = fn(&mut NotificationSettings) -> &mut bool;
-/// The switches of the alerts the user wants, in order.
-const ALERT_CHOICE_ROWS: [(&str, NotificationSetting); 5] = [
-    ("Finishes", |settings| &mut settings.choices.finished),
-    ("Fails", |settings| &mut settings.choices.failed),
+/// A switch of the alerts the user wants: its title and its setting.
+type AlertChoiceRow = (&'static str, NotificationSetting);
+const THREAD_ALERT_ROWS: [AlertChoiceRow; 7] = [
+    ("Finished", |settings| &mut settings.choices.finished),
+    ("Failed", |settings| &mut settings.choices.failed),
     ("Needs approval", |settings| &mut settings.choices.approval),
-    ("Asks a question or presents a plan", |settings| &mut settings.choices.question),
-    ("Reaches its usage limit", |settings| &mut settings.choices.limit),
+    ("Has a question", |settings| &mut settings.choices.question),
+    ("Has a plan", |settings| &mut settings.choices.plan),
+    ("Waits on a dialog", |settings| &mut settings.choices.dialog),
+    ("Usage limit reached", |settings| &mut settings.choices.limit),
+];
+const BOT_ALERT_ROWS: [AlertChoiceRow; 6] = [
+    ("Replied", |settings| &mut settings.choices.bot_replied),
+    ("Ran a routine", |settings| &mut settings.choices.bot_routine),
+    ("Group chat replies", |settings| &mut settings.choices.group_replied),
+    ("Failed", |settings| &mut settings.choices.bot_failed),
+    ("Needs you", |settings| &mut settings.choices.bot_waits),
+    ("Usage limit reached", |settings| &mut settings.choices.bot_limit),
 ];
 const SHOW_IN_FILES: &str = if cfg!(target_os = "macos") {
     "Show in Finder"
@@ -468,7 +479,7 @@ impl SettingsPage {
             })
         })
         .button(outline);
-        let caption = "Alerts when an agent finishes, fails, or needs your approval or an answer.";
+        let caption = "Alerts from your agents, bots and group chats.";
         let mode = found_label("notifications", "Notifications", Some(caption.into()), cx);
         let toasts =
             found_label("toasts", "In-app notifications", Some("When you're looking at another thread.".into()), cx);
@@ -484,18 +495,30 @@ impl SettingsPage {
                 ))
                 .into_any_element(),
         ];
+        vec![
+            item_group("notifications", "Delivery", None, true, rows, cx),
+            self.alert_choices("alert-threads", THREAD_ALERTS, &THREAD_ALERT_ROWS, cx),
+            self.alert_choices("alert-bots", BOT_ALERTS, &BOT_ALERT_ROWS, cx),
+        ]
+    }
+
+    fn alert_choices(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        rows: &[AlertChoiceRow],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let mut choices = Vec::new();
-        for (index, (title, setting)) in ALERT_CHOICE_ROWS.into_iter().enumerate() {
-            let switch = self.notification_switch(("alert-choice", index), setting, cx);
-            choices.push(switch_row(vec![label(title, None, None, Cut::Wraps, cx)], switch).into_any_element());
-            if index + 1 < ALERT_CHOICE_ROWS.len() {
+        for (index, &(title, setting)) in rows.iter().enumerate() {
+            let switch = self.notification_switch((id, index), setting, cx);
+            let label = label(title, None, None, Cut::Wraps, cx);
+            choices.push(switch_row(vec![label], switch).into_any_element());
+            if index + 1 < rows.len() {
                 choices.push(divider_on(Surface::Card, cx).into_any_element());
             }
         }
-        vec![
-            item_group("notifications", "Alerts", None, true, rows, cx),
-            group("alert-choices", ALERT_CHOICES, None, true, choices, cx),
-        ]
+        group(id, title, None, true, choices, cx)
     }
 
     fn notification_switch(
