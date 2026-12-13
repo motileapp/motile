@@ -84,6 +84,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -1083,7 +1084,10 @@ private fun ZoomableImage(image: ImageBitmap, svgSize: Pair<Float, Float>?, pixe
     LaunchedEffect(framing) { snapshotFlow { framing.zoomed }.collect(onZoom) }
     LaunchedEffect(framing) { snapshotFlow { framing.shown }.collect { if (it.width > 0f) onFrame(it) } }
     fun pinched(event: PointerEvent) {
-        framing.zoom(framing.zoom * event.calculateZoom(), event.calculateCentroid(useCurrent = true), event.calculatePan())
+        // As the last finger lifts no finger is down, and the centroid is unspecified.
+        val centroid = event.calculateCentroid(useCurrent = true)
+        if (!centroid.isSpecified) return
+        framing.zoom(framing.zoom * event.calculateZoom(), centroid, event.calculatePan())
         event.changes.forEach { if (it.positionChanged()) it.consume() }
     }
     val gestures = if (markup == null) {
