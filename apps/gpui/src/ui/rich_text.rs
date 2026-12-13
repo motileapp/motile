@@ -214,6 +214,16 @@ impl RichText {
         rich
     }
 
+    /// Text in the window's text style, with stretches of it set off.
+    pub fn with_highlights(
+        id: impl Into<ElementId>,
+        text: impl Into<SharedString>,
+        highlights: Vec<(Range<usize>, HighlightStyle)>,
+    ) -> Self {
+        let text = text.into();
+        Self::styled(id, text.clone(), StyledText::new(text).with_highlights(highlights))
+    }
+
     fn styled(id: impl Into<ElementId>, text: SharedString, styled: StyledText) -> Self {
         Self {
             id: id.into(),
