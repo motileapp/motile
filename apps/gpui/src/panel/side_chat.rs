@@ -9,6 +9,7 @@ use gpui_kit::*;
 
 use super::view::RightPanelView;
 use crate::composer::Composer;
+use crate::composer::room::ComposerRoom;
 use crate::models::{ThreadInfo, ago};
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
@@ -23,9 +24,8 @@ pub struct SideChatView {
     thread_id: String,
     transcript: Entity<TranscriptView>,
     composer: Entity<Composer>,
-    /// How wide and how tall the room of the composer was last drawn: the composer fits its width
-    /// and the transcript leaves room for its height.
-    composer_room: Rc<Cell<(f32, f32)>>,
+    /// How wide the room of the composer was last drawn, which the composer fits.
+    composer_width: Rc<Cell<f32>>,
 }
 
 impl SideChatView {
@@ -35,13 +35,7 @@ impl SideChatView {
         let transcript = cx.new(|cx| TranscriptView::new(store.clone(), model, false, cx).of_side_chat());
         let scope = ComposerScope::SideChat(thread_id.clone());
         let composer = cx.new(|cx| Composer::new(store.clone(), scope, window, cx));
-        Self {
-            store,
-            thread_id,
-            transcript,
-            composer,
-            composer_room: Rc::new(Cell::new((theme::COMPOSER_WIDTH, 120.))),
-        }
+        Self { store, thread_id, transcript, composer, composer_width: Rc::new(Cell::new(theme::COMPOSER_WIDTH)) }
     }
 
     pub fn thread_id(&self) -> &str {
@@ -125,8 +119,8 @@ impl SideChatView {
         store.side_chats_of(&side_chat.parent_id).into_iter().cloned().collect()
     }
 
-    /// The side chats above the composer, whose room `bottom` leaves.
-    fn list(&self, side_chats: Vec<ThreadInfo>, bottom: f32, cx: &App) -> Stateful<Div> {
+    /// The side chats above the composer, which leave room for it at their end.
+    fn list(&self, side_chats: Vec<ThreadInfo>, cx: &App) -> Stateful<Div> {
         let c = colors(cx);
         let header = div()
             .px(px(10.))
@@ -144,7 +138,6 @@ impl SideChatView {
             .overflow_y_scroll()
             .px(px(8.))
             .pt(px(8. - super::ROW_MARGIN))
-            .pb(px(bottom - super::ROW_MARGIN))
             .child(header)
             .children(side_chats.iter().map(|side_chat| self.row(side_chat, cx)))
     }
@@ -213,46 +206,42 @@ impl SideChatView {
 
 impl Render for SideChatView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (width, inset) = self.composer_room.get();
-        self.transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
-        let width = (width - 2. * theme::PANEL_COMPOSER_PADDING).min(theme::COMPOSER_WIDTH);
+        let width = (self.composer_width.get() - 2. * theme::PANEL_COMPOSER_PADDING).min(theme::COMPOSER_WIDTH);
         self.composer.update(cx, |composer, cx| {
             if (composer.width - width).abs() > 0.5 {
                 composer.width = width;
                 cx.notify();
             }
         });
-        let measured = self.composer_room.clone();
         let previous = self.previous(cx);
-        let behind = match previous.is_empty() {
-            true => div().absolute().inset_0().child(self.transcript.clone()),
-            false => div().absolute().inset_0().child(self.list(previous, inset, cx)),
+        let previous = (!previous.is_empty()).then(|| self.list(previous, cx));
+        let (transcript, measured) = (self.transcript.clone(), self.composer_width.clone());
+        let behind = move |room: Size<Pixels>, window: &mut Window, cx: &mut App| {
+            let width = f32::from(room.width);
+            if measured.replace(width) != width {
+                window.request_animation_frame();
+            }
+            let inset = f32::from(room.height);
+            let Some(previous) = previous else {
+                transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
+                return div().size_full().child(transcript).into_any_element();
+            };
+            previous.pb(px(inset - super::ROW_MARGIN)).into_any_element()
         };
-        div().size_full().flex().flex_col().child(self.bar(cx)).child(
-            div().flex_1().min_h_0().relative().child(behind).child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .px(px(theme::PANEL_COMPOSER_PADDING))
-                    .pt(px(COMPOSER_GAP))
-                    .pb(px(theme::PANEL_COMPOSER_PADDING))
-                    .child(
-                        canvas(
-                            move |bounds, window, _| {
-                                let room = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-                                if measured.replace(room) != room {
-                                    window.refresh();
-                                }
-                            },
-                            |_, _, _, _| {},
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(self.composer.clone()),
-            ),
-        )
+        let composer = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .px(px(theme::PANEL_COMPOSER_PADDING))
+            .pt(px(COMPOSER_GAP))
+            .pb(px(theme::PANEL_COMPOSER_PADDING))
+            .child(self.composer.clone());
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.bar(cx))
+            .child(div().flex_1().min_h_0().child(ComposerRoom::new(composer, behind)))
     }
 }

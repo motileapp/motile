@@ -317,6 +317,22 @@ private fun UserRow(row: RowModel, user: RowModel.Kind.User) {
     }
 }
 
+/** How long a message is on its way before it shows as not yet taken: a send that goes through in that time lands as it is, without a flash. */
+private const val SLOW_SEND_MS = 1000L
+
+/** Whether a message sent at `at`, in seconds, has been on its way long enough to dim. */
+@Composable
+private fun slowSend(at: Double): Boolean {
+    val left = SLOW_SEND_MS - (System.currentTimeMillis() - (at * 1000).toLong())
+    var slow by remember(at) { mutableStateOf(left <= 0) }
+    LaunchedEffect(at) {
+        if (slow) return@LaunchedEffect
+        delay(left)
+        slow = true
+    }
+    return slow
+}
+
 /** A message in its bubble: a `more` one is cut, unless it is open, with the button that shows the rest or hides it again. */
 @Composable
 private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedString, more: Boolean, beside: Dp) {
@@ -343,7 +359,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(bubbleRadius())
         WithAvatar(user.avatar, user.sender, beside) {
-            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending).clip(shape).background(palette.bubble, shape)) {
+            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
                 Column(
                     Modifier
                         .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)

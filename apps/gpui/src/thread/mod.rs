@@ -12,9 +12,11 @@ use std::time::Duration;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::render::agents::AgentView;
 
 use crate::composer::Composer;
 use crate::composer::children::agent_bar;
+use crate::composer::room::ComposerRoom;
 use crate::main_view::{PANEL_BUTTONS_INSET, toolbar_button};
 use crate::models::{AgentViewExt, Project};
 use crate::store::{ComposerScope, PanelPage, Store};
@@ -58,8 +60,6 @@ pub struct ThreadPane {
     pub covered: f32,
     /// Files from outside are held over the pane.
     drop_over: bool,
-    /// How tall the composer was last drawn, which the transcript leaves room for.
-    composer_height: Rc<Cell<f32>>,
     /// How tall the toast and the notice were last, which they drop in and rise out by.
     toast_height: Rc<Cell<f32>>,
     notice_height: Rc<Cell<f32>>,
@@ -117,7 +117,6 @@ impl ThreadPane {
             beside_panel: false,
             covered: 0.,
             drop_over: false,
-            composer_height: Rc::new(Cell::new(120.)),
             toast_height: Rc::new(Cell::new(60.)),
             notice_height: Rc::new(Cell::new(40.)),
             git_menu: Anchor::default(),
@@ -606,54 +605,15 @@ impl Render for ThreadPane {
             window,
             cx,
         );
-        let measured = self.composer_height.clone();
-        let inset = self.composer_height.get();
-        let transcript = if shown_agent.is_some() { self.agent_transcript.clone() } else { self.transcript.clone() };
-        transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
-        let float = self.follow_float(is_start, window, cx);
-        let below: AnyElement = match &shown_agent {
-            Some(agent) => agent_bar(&self.store, agent, cx).into_any_element(),
-            None => self.composer.clone().into_any_element(),
+        let float = self.follow_float(window, cx);
+        let pane = div().id("thread-pane").size_full().relative();
+        let pane = match is_start {
+            true => pane.child(self.start(window, cx)).children(float.inspect(|float| {
+                float.update(cx, |float, _| float.bottom_inset = 0.);
+            })),
+            false => pane.child(self.thread(shown_agent.as_ref(), welcome, float, cx)),
         };
-        div()
-            .id("thread-pane")
-            .size_full()
-            .relative()
-            .child(if is_start {
-                self.start(window, cx).into_any_element()
-            } else {
-                div()
-                    .size_full()
-                    .relative()
-                    .child(div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(transcript))
-                    .children(welcome.map(|welcome| {
-                        div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom(px(inset)).child(welcome)
-                    }))
-                    .child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .px(px(theme::COMPOSER_PADDING))
-                            .pt(px(COMPOSER_GAP))
-                            .pb(px(COMPOSER_BOTTOM_GAP))
-                            .flex()
-                            .justify_center()
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| measured.set(f32::from(bounds.size.height)),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset_0(),
-                            )
-                            .child(below),
-                    )
-                    .into_any_element()
-            })
-            .children(float)
-            .child(self.top_bar(cx))
+        pane.child(self.top_bar(cx))
             .when(finding_shown > 0., |pane| pane.child(finding_in_chat::finding_in_chat(finding_shown, cx)))
             .when(finding || toast.is_some() || notice.is_some(), |pane| {
                 pane.child(self.corner(finding, toast, notice, cx))
@@ -687,10 +647,53 @@ impl Render for ThreadPane {
 }
 
 impl ThreadPane {
+    /// The transcript under the top bar with the composer, or the bar of the agent shown, over its
+    /// end, and the screen's box over both, each leaving room for the composer as it is now.
+    fn thread(
+        &self,
+        shown_agent: Option<&AgentView>,
+        welcome: Option<Div>,
+        float: Option<Entity<crate::screen::float::ScreenFloat>>,
+        cx: &mut Context<Self>,
+    ) -> ComposerRoom {
+        let transcript = if shown_agent.is_some() { self.agent_transcript.clone() } else { self.transcript.clone() };
+        let below: AnyElement = match shown_agent {
+            Some(agent) => agent_bar(&self.store, agent, cx).into_any_element(),
+            None => self.composer.clone().into_any_element(),
+        };
+        let composer = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .px(px(theme::COMPOSER_PADDING))
+            .pt(px(COMPOSER_GAP))
+            .pb(px(COMPOSER_BOTTOM_GAP))
+            .flex()
+            .justify_center()
+            .child(below);
+        let behind = move |room: Size<Pixels>, _: &mut Window, cx: &mut App| {
+            let inset = f32::from(room.height);
+            transcript.update(cx, |transcript, cx| transcript.set_bottom_inset(inset, cx));
+            div()
+                .size_full()
+                .child(div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom_0().child(transcript))
+                .children(welcome.map(|welcome| {
+                    div().absolute().top(px(theme::TOP_BAR)).left_0().right_0().bottom(px(inset)).child(welcome)
+                }))
+                .into_any_element()
+        };
+        ComposerRoom::new(composer, behind).when_some(float, |room, float| {
+            room.over(move |room, _, cx| {
+                float.update(cx, |float, _| float.bottom_inset = f32::from(room.height) - COMPOSER_GAP);
+                div().size_full().child(float).into_any_element()
+            })
+        })
+    }
+
     /// The box the thread's server's screen floats in, while the thread has one open.
     fn follow_float(
         &mut self,
-        is_start: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Entity<crate::screen::float::ScreenFloat>> {
@@ -711,8 +714,6 @@ impl ThreadPane {
                 float
             }
         };
-        let inset = if is_start { 0. } else { self.composer_height.get() - COMPOSER_GAP };
-        float.update(cx, |float, _| float.bottom_inset = inset);
         Some(float)
     }
 

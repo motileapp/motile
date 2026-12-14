@@ -18,18 +18,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.composer.ComposerOver
 import app.motile.composer.ComposerView
 import app.motile.core.ComposerScope
 import app.motile.core.LocalComposerScope
@@ -61,8 +56,6 @@ fun SideChatSurface(id: String) {
     val sideChats = store.sideChats
     val parent = store.selectedThread ?: return PanelMessage("Open its thread to see this side chat.")
     val thread = store.anyThread(id)
-    val density = LocalDensity.current
-    var composerHeight by remember { mutableStateOf(120.dp) }
     DisposableEffect(id) {
         sideChats.show(id)
         onDispose { sideChats.hide(id) }
@@ -70,21 +63,23 @@ fun SideChatSurface(id: String) {
     val previous = if (thread == null && sideChats.transcript.pending.isEmpty()) store.sideChatsOf(parent.id) else emptyList()
     Column(Modifier.fillMaxSize()) {
         SideChatBar(id, parent, thread)
-        Box(Modifier.weight(1f).fillMaxWidth().keyboardPadding()) {
+        ComposerOver(
+            composer = {
+                CompositionLocalProvider(LocalComposerScope provides ComposerScope.SideChat(id)) {
+                    ComposerView(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = Theme.panelComposerPadding, end = Theme.panelComposerPadding, top = TranscriptView.overlayGap, bottom = Theme.panelComposerPadding),
+                    )
+                }
+            },
+            Modifier.weight(1f).fillMaxWidth().keyboardPadding(),
+        ) { composerHeight ->
             val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
             if (previous.isEmpty()) {
                 TranscriptView(sideChats.transcript, Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottom), contextFrom = parent.title, inPanel = true)
             } else {
                 PreviousSideChats(previous, id, bottom)
-            }
-            CompositionLocalProvider(LocalComposerScope provides ComposerScope.SideChat(id)) {
-                ComposerView(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .onSizeChanged { composerHeight = with(density) { it.height.toDp() } }
-                        .padding(start = Theme.panelComposerPadding, end = Theme.panelComposerPadding, top = TranscriptView.overlayGap, bottom = Theme.panelComposerPadding),
-                )
             }
         }
     }

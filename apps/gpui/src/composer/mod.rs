@@ -8,6 +8,7 @@ pub mod children;
 pub mod dictation;
 pub mod picker;
 mod questions;
+pub mod room;
 mod skills;
 mod strips;
 mod unlinked;

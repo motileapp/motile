@@ -69,7 +69,6 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.motile.LocalStore
 import app.motile.composer.AgentBar
+import app.motile.composer.ComposerOver
 import app.motile.composer.ComposerView
 import app.motile.composer.MovedThreadBar
 import app.motile.composer.UnlinkedThreadBar
@@ -137,8 +137,6 @@ private val barHeight = GlassButton.side + 10.dp
 @Composable
 fun ThreadScreen(overSidebar: Boolean = true) {
     val store = LocalStore.current
-    val density = LocalDensity.current
-    var composerHeight by remember { mutableStateOf(120.dp) }
     var renaming by remember { mutableStateOf<ThreadInfo?>(null) }
     var deleting by remember { mutableStateOf<ThreadInfo?>(null) }
     val isStart = store.isStart
@@ -152,40 +150,48 @@ fun ThreadScreen(overSidebar: Boolean = true) {
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + barHeight
     FileDrop(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().background(Theme.colors.background)) {
-            if (!isStart) {
-                val bottom = below.asPaddingValues().calculateBottomPadding() + composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
-                val model = if (agent != null) store.agentTranscript else store.transcript
-                key(model) {
-                    val findCover = if (agent == null && store.find.shown && store.selectedThread != null) FindBar.cover else 0.dp
-                    TranscriptView(
-                        model, Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top, bottom = bottom), findCover = findCover,
-                        topTaken = findCover > 0.dp || store.openToast != null || store.showsFinding,
-                    )
-                }
-            }
-            Column(Modifier.fillMaxSize()) {
-                TopBar(overSidebar, rename = { renaming = it }, delete = { deleting = it })
-                Box(Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(below)) {
-                    if (isStart) Start(composerHeight)
-                    if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
-                        ChatWelcome(Modifier.padding(bottom = composerHeight))
+            ComposerOver(
+                composer = {
+                    // The composer's height counts the keyboard or the navigation bar under it, so the rows leave room for both.
+                    Box(Modifier.fillMaxWidth().windowInsetsPadding(below)) {
+                        val closedGroup = store.selectedGroup?.takeIf { it.closed }
+                        val composerPlace = Modifier
+                            .fillMaxWidth()
+                            .padding(start = Theme.composerPadding, end = Theme.composerPadding, top = TranscriptView.overlayGap, bottom = composerBottomGap)
+                        if (agent != null) {
+                            Box(composerPlace, contentAlignment = Alignment.BottomCenter) { AgentBar(agent) }
+                        } else if (removedServer != null) {
+                            Box(composerPlace, contentAlignment = Alignment.BottomCenter) { UnlinkedThreadBar(removedServer) }
+                        } else if (movedOn != null) {
+                            Box(composerPlace, contentAlignment = Alignment.BottomCenter) { MovedThreadBar(movedOn) }
+                        } else if (closedGroup != null) {
+                            Box(composerPlace, contentAlignment = Alignment.BottomCenter) { ClosedGroupBar(closedGroup) }
+                        } else if (!isStart || store.projects.isNotEmpty() || store.noProjects.isNotEmpty()) {
+                            ComposerView(composerPlace)
+                        }
                     }
-                    val closedGroup = store.selectedGroup?.takeIf { it.closed }
-                    val composerPlace = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .onSizeChanged { composerHeight = with(density) { it.height.toDp() } }
-                        .padding(start = Theme.composerPadding, end = Theme.composerPadding, top = TranscriptView.overlayGap, bottom = composerBottomGap)
-                    if (agent != null) {
-                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { AgentBar(agent) }
-                    } else if (removedServer != null) {
-                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { UnlinkedThreadBar(removedServer) }
-                    } else if (movedOn != null) {
-                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { MovedThreadBar(movedOn) }
-                    } else if (closedGroup != null) {
-                        Box(composerPlace, contentAlignment = Alignment.BottomCenter) { ClosedGroupBar(closedGroup) }
-                    } else if (!isStart || store.projects.isNotEmpty() || store.noProjects.isNotEmpty()) {
-                        ComposerView(composerPlace)
+                },
+                Modifier.fillMaxSize(),
+                top = top,
+            ) { composerHeight ->
+                if (!isStart) {
+                    val bottom = composerHeight + TranscriptView.composerGap - TranscriptView.overlayGap
+                    val model = if (agent != null) store.agentTranscript else store.transcript
+                    key(model) {
+                        val findCover = if (agent == null && store.find.shown && store.selectedThread != null) FindBar.cover else 0.dp
+                        TranscriptView(
+                            model, Modifier.fillMaxSize(), contentPadding = PaddingValues(top = top, bottom = bottom), findCover = findCover,
+                            topTaken = findCover > 0.dp || store.openToast != null || store.showsFinding,
+                        )
+                    }
+                }
+                Column(Modifier.fillMaxSize()) {
+                    TopBar(overSidebar, rename = { renaming = it }, delete = { deleting = it })
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (isStart) Start(composerHeight)
+                        if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
+                            ChatWelcome(Modifier.padding(bottom = composerHeight))
+                        }
                     }
                 }
             }

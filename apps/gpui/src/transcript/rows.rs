@@ -1490,6 +1490,20 @@ fn more_button(model: &RowModel, ctx: &RowContext) -> Div {
     div().flex().mx(px(-BUBBLE_PADDING)).child(button)
 }
 
+/// How long a message is on its way before it shows as not yet taken: a send that goes through in
+/// that time lands as it is, without a flash.
+const SLOW_SEND: f64 = 1.;
+
+/// Whether a message sent at `at` has been on its way long enough to dim. Until then the window
+/// draws again, to dim it on time.
+fn slow_send(at: f64, window: &mut Window) -> bool {
+    let slow = crate::models::now() - at >= SLOW_SEND;
+    if !slow {
+        window.request_animation_frame();
+    }
+    slow
+}
+
 /// A message of the user: a bubble against the column's right edge, as wide as its text, with
 /// the images and files it came with above the text, and when it was sent under it.
 #[allow(clippy::too_many_arguments)]
@@ -1510,6 +1524,7 @@ fn user_row(
     let copied_text = text.to_string();
     let chat = is_chat(ctx, cx);
     let sent = chat.then(|| BubbleStamp::new(at, cx));
+    let dimmed = model.is_pending() && slow_send(at, window);
     let trailing = sent.as_ref().map(|sent| sent.room(cx));
     let (bubble, more) = bubble_content(
         model,
@@ -1576,7 +1591,7 @@ fn user_row(
                         .pb(px(bottom))
                         .bg(c.bubble)
                         .rounded(px(BUBBLE_RADIUS))
-                        .when(model.is_pending(), |bubble| bubble.opacity(0.6)),
+                        .when(dimmed, |bubble| bubble.opacity(0.6)),
                 ),
         )
         .when(!chat, |row| {

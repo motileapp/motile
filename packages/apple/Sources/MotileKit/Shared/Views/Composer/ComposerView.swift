@@ -95,6 +95,14 @@ struct ComposerView: View {
         }
     }
 
+    /// An emptied text, as on sending, takes its least height in the same frame: its measured
+    /// height only comes a frame later, and the transcript would show the message over a
+    /// composer still tall.
+    private var shownTextHeight: CGFloat {
+        guard store.draft(scope).isEmpty, store.dictation.pending(in: scope).isEmpty else { return textHeight }
+        return ComposerTextView.minimumHeight
+    }
+
     private var skillMenuOpen: Bool {
         store.skillMenuScope == scope && (store.skillMenu != nil || store.skillMenuLoading)
     }
@@ -122,7 +130,7 @@ struct ComposerView: View {
             VStack(alignment: .leading, spacing: 0) {
                 aboveText
                 text
-                    .frame(height: textHeight)
+                    .frame(height: shownTextHeight)
                     .padding(.horizontal, 14)
                     .padding(.top, 12)
             }
@@ -147,7 +155,7 @@ struct ComposerView: View {
                     .reporting(focus: $focused)
                     .focusing(on: pressed + store.composerPresses(scope))
                     .onAppear { if (scope.sideChat?.focus ?? 0) > 0 { pressed += 1 } }
-                    .frame(height: textHeight)
+                    .frame(height: shownTextHeight)
                     .opacity(listening ? 0 : 1)
                 ComposerTouchControls(collapsed: collapsed)
                 ComposerSettingsRoom()
