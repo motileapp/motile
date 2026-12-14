@@ -21,6 +21,7 @@ use crate::main_view::{PANEL_BUTTONS_INSET, toolbar_button};
 use crate::models::{AgentViewExt, Project};
 use crate::store::{ComposerScope, PanelPage, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
+use crate::transcript::view::TOP_PADDING;
 use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
 use crate::ui::menu::Anchor;
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
@@ -727,6 +728,7 @@ impl ThreadPane {
         let (held, gone) = (self.store.clone(), self.store.clone());
         SwipeAway {
             edges: Edges { top: true, right: true, bottom: false, left: false },
+            under: Edges { top: true, right: false, bottom: false, left: false },
             key,
             on_hold: Rc::new(move |hold, key, cx| {
                 held.update(cx, |store, cx| store.hold_toasts(hold, holder, key, cx))
@@ -753,6 +755,10 @@ impl ThreadPane {
         let bounds: Vec<PlacedCard> = cards.iter().map(|_| Rc::new(Cell::new(None))).collect();
         let faded: Vec<(PlacedCard, f32)> =
             cards.iter().zip(&bounds).map(|((card, _), cell)| (cell.clone(), card.shown * card.swiped.1)).collect();
+        let under: Vec<PlacedCard> = bounds.clone();
+        let band = Rc::new(Cell::new(px(0.)));
+        let band_top = band.clone();
+        let band_top_set = band.clone();
         let shadows = c.shadow(theme::ShadowSize::Lg, theme::Opacity::ShadowStronger);
         let shadow = canvas(
             |_, _, _| {},
@@ -763,9 +769,11 @@ impl ThreadPane {
                 }
                 for (cell, shown) in &faded {
                     let Some(bounds) = cell.get() else { continue };
+                    let clear = f32::from(bounds.top() - band_top.get()) / TOP_PADDING;
+                    let shown = shown * clear.clamp(0., 1.);
                     let faded: Vec<BoxShadow> = shadows
                         .iter()
-                        .map(|shadow| BoxShadow { color: shadow.color.opacity(*shown), ..shadow.clone() })
+                        .map(|shadow| BoxShadow { color: shadow.color.opacity(shown), ..shadow.clone() })
                         .collect();
                     window.paint_drop_shadows(bounds, radii, &faded);
                 }
@@ -786,12 +794,44 @@ impl ThreadPane {
             .absolute()
             .inset_0()
         };
+        // Faded over the band under the top bar as the rows are, when a card is dragged up into it.
+        let background = c.background;
+        let fade = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                let (top, bottom) = (band.get(), band.get() + px(TOP_PADDING));
+                for cell in &under {
+                    let Some(card) = cell.get() else { continue };
+                    let (from, to) = (card.top().max(top), card.bottom().min(bottom));
+                    if from >= to {
+                        continue;
+                    }
+                    let alpha = |y: Pixels| 1. - f32::from(y - top) / TOP_PADDING;
+                    let round = |rounded: bool| if rounded { px(Radius::LG) } else { px(0.) };
+                    let (top_radius, bottom_radius) = (round(card.top() >= top), round(card.bottom() <= bottom));
+                    let gradient = linear_gradient(
+                        180.,
+                        linear_color_stop(background.opacity(alpha(from)), 0.),
+                        linear_color_stop(background.opacity(alpha(to)), 1.),
+                    );
+                    let area = Bounds::from_corners(point(card.left(), from), point(card.right(), to));
+                    window.paint_quad(fill(area, gradient).corner_radii(Corners {
+                        top_left: top_radius,
+                        top_right: top_radius,
+                        bottom_right: bottom_radius,
+                        bottom_left: bottom_radius,
+                    }));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
         // Listed from the bottom up, so that each card is painted under the ones above it and
         // comes out from behind them. Each card's room and the gap under it grow and shrink with
         // it, so that the card below moves along instead of jumping.
-        div()
+        let cards = div()
             .absolute()
-            .top(px(theme::TOP_BAR + find_bar::GAP))
+            .top(px(find_bar::GAP + find_bar::CLEAR_OF_TOP_BAR))
             .right(px(CORNER_INSET))
             .flex()
             .flex_col_reverse()
@@ -814,7 +854,18 @@ impl ThreadPane {
                         .pb(px(find_bar::GAP))
                         .child(div().relative().child(self.find_bar.clone()).child(recorded(bar_bounds, None))),
                 )
-            })
+            });
+        // Cut at the top bar, which a card thrown up goes under.
+        div()
+            .absolute()
+            .top(px(theme::TOP_BAR))
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .overflow_hidden()
+            .child(canvas(move |bounds, _, _| band_top_set.set(bounds.top()), |_, _, _, _| {}).absolute().inset_0())
+            .child(cards)
+            .child(fade)
     }
 }
 

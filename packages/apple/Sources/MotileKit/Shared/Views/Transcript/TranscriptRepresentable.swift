@@ -27,6 +27,7 @@ struct TranscriptRepresentable {
         view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
         view.inPanel = sideChat != nil
+        view.screenBlursTopBar = sideChat == nil && page == nil
         view.wide = page != nil
         view.chat = ofThread && store.selectedChat
         view.facesColumn = facesColumn

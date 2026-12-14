@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -65,7 +66,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,6 +77,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.motile.LocalStore
@@ -186,7 +190,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                     }
                 }
                 Column(Modifier.fillMaxSize()) {
-                    TopBar(overSidebar, rename = { renaming = it }, delete = { deleting = it })
+                    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(barHeight))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         if (isStart) Start(composerHeight)
                         if (store.selectedChat && store.transcriptIsEmpty && agent == null) {
@@ -196,11 +200,29 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                 }
             }
             FindingInChat(Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap))
-            ThreadCorner(Modifier.align(Alignment.TopEnd).padding(top = top, start = 14.dp, end = 14.dp))
+            ThreadCorner(Modifier.fillMaxWidth().fadesUnderBar(top).padding(top = top + FindBar.clearOfTopBar, start = 14.dp, end = 14.dp))
+            // Over the cards, which go under it as the rows do.
+            TopBar(overSidebar, rename = { renaming = it }, delete = { deleting = it })
         }
     }
     ThreadPrompts(renaming, deleting, endRenaming = { renaming = null }, endDeleting = { deleting = null })
 }
+
+/** Fades the thread's corner out as a card goes up under the top bar, `top` tall, as the rows fade under it. */
+private fun Modifier.fadesUnderBar(top: Dp): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val start = top.toPx()
+            val end = start + TranscriptView.topFade.toPx()
+            drawRect(Color.Transparent, size = Size(size.width, start), blendMode = BlendMode.Clear)
+            drawRect(
+                Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = start, endY = end),
+                topLeft = Offset(0f, start),
+                size = Size(size.width, end - start),
+                blendMode = BlendMode.DstIn,
+            )
+        }
 
 /** A new thread with nothing sent yet, which shows where it will start instead of a transcript. */
 private val AppStore.isStart: Boolean
@@ -275,7 +297,7 @@ private fun Modifier.toastCard(key: String, item: Any, cards: CornerCards, trans
     ) { if (it == EnterExitState.Visible) 1f else 0f }
     val swipe = rememberSwipeAway(item)
     cards.fades[key] = { shown * swipe.alpha }
-    return swipeAway(swipe, setOf(SwipeEdge.Right, SwipeEdge.Top), { store.holdToasts(it, key) }, dismiss)
+    return swipeAway(swipe, setOf(SwipeEdge.Right, SwipeEdge.Top), { store.holdToasts(it, key) }, under = setOf(SwipeEdge.Top), dismiss = dismiss)
         .onGloballyPositioned { cards.placed(key, it) }
 }
 

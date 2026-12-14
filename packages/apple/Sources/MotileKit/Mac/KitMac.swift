@@ -986,7 +986,7 @@ final class TranscriptScroller: NSView {
     static let blursUnderTopBar = false
 
     /// How tall the bar over the transcript's top is. The scroller keeps clear of it.
-    func setTopBar(height: CGFloat) {
+    func setTopBar(height: CGFloat, blurs: Bool) {
         scrollView.scrollerInsets = NSEdgeInsets(top: height, left: 0, bottom: 0, right: 0)
     }
 

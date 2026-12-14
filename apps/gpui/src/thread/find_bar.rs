@@ -21,9 +21,13 @@ const HEIGHT: f32 = ControlSize::Regular.height() + 2. * MARGIN;
 /// The room above the bar, and between it and the toast under it.
 pub const GAP: f32 = 6.;
 
+/// How much lower the cards rest than right under the top bar, clear of the rows' fade under it,
+/// so that it does nothing to them until they go under it.
+pub const CLEAR_OF_TOP_BAR: f32 = crate::transcript::view::TOP_PADDING - GAP;
+
 /// What the bar covers of the transcript's top, which a match is scrolled clear of: the gap above
 /// it, itself, and room under it.
-pub const COVER: f32 = GAP + HEIGHT + 8.;
+pub const COVER: f32 = GAP + CLEAR_OF_TOP_BAR + HEIGHT + 8.;
 
 pub struct FindBar {
     store: Entity<Store>,

@@ -8,8 +8,12 @@ extension Animation {
     static let toast = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.5)
     /// How a toast leaves: slow at first, then quickly.
     static let toastOut = Animation.timingCurve(0.4, 0, 1, 1, duration: 0.22)
-    /// How a swiped toast flies out.
-    static let toastThrown = Animation.timingCurve(0.22, 1, 0.36, 1, duration: 0.35)
+    /// How a swiped toast flies out, or goes back, going on as fast as the finger let it go:
+    /// `speed` is in points a second, over the `distance` it has to go.
+    static func toastThrown(speed: CGFloat, distance: CGFloat, bounce: CGFloat = 0) -> Animation {
+        let relative = distance == 0 ? 0 : min(max(speed / distance, 0), 30)
+        return .interpolatingSpring(duration: 0.45, bounce: bounce, initialVelocity: relative)
+    }
 }
 
 extension AnyTransition {
@@ -22,24 +26,27 @@ extension AnyTransition {
 
 extension View {
     /// Lets a drag, or on a Mac a two-finger swipe, throw a toast out past one of `edges`, and
-    /// tells `holding` while it is hovered or dragged. A new `key` is a new toast.
+    /// tells `holding` while it is hovered or dragged. A new `key` is a new toast. Past the edges
+    /// it goes `under`, a bar that hides it as it goes, it goes off the screen without fading.
     func swipeAway(
-        toward edges: Edge.Set, key: some Equatable, holding: @escaping (Bool) -> Void,
+        toward edges: Edge.Set, under: Edge.Set = [], key: some Equatable, holding: @escaping (Bool) -> Void,
         dismiss: @escaping () -> Void
     ) -> some View {
-        modifier(SwipeAway(edges: edges, key: key, holding: holding, dismiss: dismiss))
+        modifier(SwipeAway(edges: edges, under: under, key: key, holding: holding, dismiss: dismiss))
     }
 }
 
 private struct SwipeAway<Key: Equatable>: ViewModifier {
     let edges: Edge.Set
+    let under: Edge.Set
     let key: Key
     let holding: (Bool) -> Void
     let dismiss: () -> Void
 
     @State private var offset = CGSize.zero
     @State private var axis: Axis?
-    @State private var size = CGSize.zero
+    /// Where the toast is on the screen, as it is dragged too.
+    @State private var frame = CGRect.zero
     @State private var thrown = false
     @State private var hovering = false
     /// The drag or swipe the toast was replaced under, which moves nothing more.
@@ -54,7 +61,7 @@ private struct SwipeAway<Key: Equatable>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
             #if os(macOS)
             .background {
                 TrackpadSwipe(generation: generation) { moved(CGSize(width: $0, height: 0)) } ended: { moved, speed in
@@ -106,20 +113,34 @@ private struct SwipeAway<Key: Equatable>: ViewModifier {
         let speed = axis == .horizontal ? velocity.width : velocity.height
         let edge: Edge = axis == .horizontal ? (moved > 0 ? .trailing : .leading) : (moved > 0 ? .bottom : .top)
         let far = abs(moved) >= Self.distance || (abs(moved) >= 8 && speed * moved > 0 && abs(speed) >= Self.flick)
+        let current = axis == .horizontal ? offset.width : offset.height
         guard edges.contains(Edge.Set(edge)), far else {
-            withAnimation(.toast) { offset = .zero }
+            withAnimation(.toastThrown(speed: -speed, distance: current, bounce: 0.15)) { offset = .zero }
             return
         }
-        withAnimation(.toastThrown) {
-            thrown = true
-            offset = switch edge {
-            case .trailing: CGSize(width: size.width + 60, height: 0)
-            case .leading: CGSize(width: -size.width - 60, height: 0)
-            case .top: CGSize(width: 0, height: -size.height - 60)
-            case .bottom: CGSize(width: 0, height: size.height + 60)
-            }
+        let out = target(past: edge)
+        let goes = (axis == .horizontal ? out.width : out.height) - current
+        if !under.contains(Edge.Set(edge)) {
+            withAnimation(.linear(duration: 0.3)) { thrown = true }
+        }
+        withAnimation(.toastThrown(speed: speed, distance: goes)) {
+            offset = out
         } completion: {
             dismiss()
+        }
+    }
+
+    /// Where the toast is thrown to past `edge`: off the screen past a bar it goes under, far
+    /// enough to fade out past any other.
+    private func target(past edge: Edge) -> CGSize {
+        if under.contains(Edge.Set(edge)), edge == .top {
+            return CGSize(width: 0, height: offset.height - frame.maxY - 20)
+        }
+        return switch edge {
+        case .trailing: CGSize(width: frame.width + 60, height: 0)
+        case .leading: CGSize(width: -frame.width - 60, height: 0)
+        case .top: CGSize(width: 0, height: -frame.height - 60)
+        case .bottom: CGSize(width: 0, height: frame.height + 60)
         }
     }
 

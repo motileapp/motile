@@ -9,7 +9,7 @@ struct FindBar: View {
     static let gap: CGFloat = 6
     static let height = FindCard.height
     /// What it covers of the top of the transcript, with a little room under it.
-    static let cover = gap + height + 8
+    static var cover: CGFloat { gap + ThreadCorner.clearOfTopBar + height + 8 }
 
     var body: some View {
         let find = store.find
@@ -127,7 +127,7 @@ struct ThreadCorner: View {
             if let toast = store.openToast {
                 let serial = store.toastSerial
                 ToastView(toast: toast)
-                    .swipeAway(toward: [.trailing, .top], key: serial, holding: { store.holdToasts($0, by: "toast") }) {
+                    .swipeAway(toward: [.trailing, .top], under: Self.underTopBar, key: serial, holding: { store.holdToasts($0, by: "toast") }) {
                         if store.toastSerial == serial { store.dismissToast() }
                     }
                     .appearing(.toast())
@@ -136,7 +136,7 @@ struct ThreadCorner: View {
             if let notice = store.notice {
                 let serial = store.noticeSerial
                 NoticeView(notice: notice)
-                    .swipeAway(toward: [.trailing, .top], key: serial, holding: { store.holdToasts($0, by: "notice") }) {
+                    .swipeAway(toward: [.trailing, .top], under: Self.underTopBar, key: serial, holding: { store.holdToasts($0, by: "notice") }) {
                         if store.noticeSerial == serial { store.dismissNotice() }
                     }
                     .appearing(.toast())
@@ -145,13 +145,57 @@ struct ThreadCorner: View {
         }
         .compositingGroup()
         .shadow(.lg, .shadowStronger)
-        .padding(.top, FindBar.gap)
+        .padding(.top, FindBar.gap + Self.clearOfTopBar)
         .padding(.horizontal, 14)
+        .fadingUnderTopBar()
         // The cards under one that comes or goes move with it.
         .animation(store.openToast == nil ? .toastOut : .toast, value: store.openToast)
         .animation(store.notice == nil ? .toastOut : .toast, value: store.notice)
         .animation(.easeOut(duration: 0.15), value: store.find.shown)
     }
+
+    /// The top bar a card thrown up goes under, which blurs or fades it there as it does the rows.
+    private static let underTopBar = Edge.Set.top
+
+    /// How much lower the cards rest than right under the top bar, clear of what it does to the
+    /// rows under it, so that it does nothing to them until they go under it.
+    static var clearOfTopBar: CGFloat {
+        #if os(iOS)
+        if #available(iOS 26, *) { return 12 }
+        #endif
+        return TranscriptView.topFade - FindBar.gap
+    }
+}
+
+/// Fades a card in the thread's corner out as it goes under the top bar, as the rows fade out
+/// there, except on iOS 26 and later, where the bar blurs both alike.
+private struct FadingUnderTopBar: ViewModifier {
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 26, *) {
+            content
+        } else {
+            faded(content)
+        }
+        #else
+        faded(content)
+        #endif
+    }
+
+    private func faded(_ content: Content) -> some View {
+        // Reaches past the cards' sides and bottom, for one swiped out of them.
+        content.mask {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: TranscriptView.topFade)
+                Color.black
+            }
+            .padding(EdgeInsets(top: 0, leading: -1000, bottom: -1000, trailing: -1000))
+        }
+    }
+}
+
+extension View {
+    fileprivate func fadingUnderTopBar() -> some View { modifier(FadingUnderTopBar()) }
 }
 
 extension AppStore {

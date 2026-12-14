@@ -153,7 +153,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Room above the first row, which the transcript fades out in, the find bar's, and the way
     /// back to the thread that started this one once the first row is the thread's first.
     private var topPadding: CGFloat { fadePadding + findCover + topLineage }
-    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : 20) + topInset }
+    private var fadePadding: CGFloat { (inPanel ? Theme.panelComposerPadding : Self.topFade) + topInset }
+    /// How far below the top bar the rows fade in, where it doesn't blur them.
+    static let topFade: CGFloat = 20
 
     /// It shows in the panel, closer to the sides and the top, as the panel's composer is.
     var inPanel = false {
@@ -165,6 +167,10 @@ final class TranscriptView: FlippedView, RowOwner {
 
     /// Its column takes the whole width, as a bot's page does, not a reading column's.
     var wide = false
+
+    /// It is the thread's, whose screen blurs what goes under the top bar, the rows with the cards
+    /// over them, so that it doesn't itself.
+    var screenBlursTopBar = false
 
     /// A bot's or a group's chat, whose messages sit as close as a messenger's, in a narrower column.
     var chat = false {
@@ -455,7 +461,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
     private func layoutFade() {
         guard bounds.height > 0 else { return }
-        scroller.setTopBar(height: topInset)
+        scroller.setTopBar(height: topInset, blurs: !screenBlursTopBar)
         let fadeTop = TranscriptScroller.blursUnderTopBar ? [0, 0] : [topInset, fadePadding]
         let fadeStart = max(fadePadding + topLineage, bounds.height - bottomFade)
         let stops = fadeTop + [fadeStart, bounds.height]
