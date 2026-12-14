@@ -490,7 +490,7 @@ object ChatText {
                 nameTop = (ink - (name.ascent - name.tall)).toDp(),
                 bottom = (ink - body.descent).toDp(),
                 baseline = ink.toDp(),
-                stampBelowText = (body.descent + small.ascent + app.motile.platform.scaled(3f).dp.roundToPx()).toDp(),
+                stampBelowText = Theme.proseLineHeight.toDp(),
                 stampBelowBox = maxOf(0, ink + small.ascent + app.motile.platform.scaled(6f).dp.roundToPx() - ChatBubbleView.padding.roundToPx()).toDp(),
             )
         }

@@ -757,7 +757,7 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         Quoting { quote, side_chat }
     });
     let chat = ctx.in_bubble;
-    let trailing = bubble_of(model).and_then(|bubble| BubbleStamp::of(bubble, cx)).map(|stamp| stamp.room(cx));
+    let trailing = bubble_of(model).and_then(|bubble| BubbleStamp::of(bubble, cx)).map(|stamp| stamp.room());
     let member = bubble_of(model).and_then(|bubble| bubble.member.as_ref()).map(|member| member.bot_id.as_str());
     let column = prose_blocks(
         &row_id,
@@ -1302,20 +1302,15 @@ impl BubbleStamp {
         (f32::from(text_system.ascent(id, size)), f32::from(text_system.descent(id, size)).abs())
     }
 
-    /// The room a line of its own adds under the text.
-    fn below_text(cx: &App) -> f32 {
-        let (_, descent) = Self::metrics(theme::PROSE_SIZE, cx);
-        (descent + Self::metrics(Self::SIZE, cx).0 + 3.).ceil()
-    }
-
     /// The room it adds under a box, so that it stands clear of it.
     fn below_box(cx: &App) -> f32 {
         (CHAT_INK_PADDING + Self::metrics(Self::SIZE, cx).0 + 6. - BUBBLE_PADDING).ceil().max(0.)
     }
 
-    /// The room it keeps after the text's last line.
-    fn room(&self, cx: &App) -> TrailingRoom {
-        TrailingRoom { width: px(self.width), gap: px(Self::GAP), below: px(Self::below_text(cx)) }
+    /// The room it keeps after the text's last line, or on a line of its own: a line of the text,
+    /// so that it stands where the next one would.
+    fn room(&self) -> TrailingRoom {
+        TrailingRoom { width: px(self.width), gap: px(Self::GAP), below: px(ProseSet::REPLY.line) }
     }
 
     /// The time at the end of a bubble's inside, its baseline `baseline_above` over the bubble's bottom.
@@ -1525,7 +1520,7 @@ fn user_row(
     let chat = is_chat(ctx, cx);
     let sent = chat.then(|| BubbleStamp::new(at, cx));
     let dimmed = model.is_pending() && slow_send(at, window);
-    let trailing = sent.as_ref().map(|sent| sent.room(cx));
+    let trailing = sent.as_ref().map(|sent| sent.room());
     let (bubble, more) = bubble_content(
         model,
         message,
