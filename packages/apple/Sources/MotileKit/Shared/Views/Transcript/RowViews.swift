@@ -1151,6 +1151,8 @@ final class ToolRowView: RowView {
     /// The room above and under what an open row shows, in its box.
     private static let detailPadding: CGFloat = 8
     private var above: CGFloat = 0
+    /// The room the row's model asks for above it, which a chat's fold trades for its own.
+    private var rowAbove: CGFloat = 0
     private let rule = SurfaceView()
     /// When a fold's turn started, at its right, seen while the pointer is over the row. A chat's
     /// fold has none: its answer's bubble says when it was sent.
@@ -1250,7 +1252,6 @@ final class ToolRowView: RowView {
         highlight.fill = .clear
         open = nil
         startedAt = nil
-        rule.isHidden = true
         folds = false
         shownImages = []
         switch row.kind {
@@ -1289,14 +1290,11 @@ final class ToolRowView: RowView {
             hasDetail = true
             detailText = nil
             open = fold.open
-            // In a chat the fold stands under the answer, which needs no rule apart from it.
-            rule.isHidden = owner?.chat == true
         default:
             break
         }
-        above = folds && owner?.chat == true ? Self.underBubble : row.above
+        rowAbove = row.above
         icon.isHidden = folds
-        stamp.isHidden = !folds || !Platform.hoverReveals || owner?.chat == true
         stamp.opacity = showsMeta ? 1 : 0
         shine.sweeps = running
         keepTime()
@@ -1352,12 +1350,20 @@ final class ToolRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
+        // Whether the rows are a chat's is read here and not when the row is configured: a
+        // transcript can take a chat's rows a moment before it learns that they are a chat's.
+        let chat = owner?.chat == true
+        // In a chat the fold stands under the answer, which needs no rule apart from it, and its
+        // answer's bubble says when it was sent.
+        rule.isHidden = !folds || chat
+        stamp.isHidden = !folds || !Platform.hoverReveals || chat
+        above = folds && chat ? Self.underBubble : rowAbove
         let expanded = open == nil && hasDetail && (owner?.isExpanded(id: rowID) ?? false)
         // The rows of an open group stand in from the group's own.
         // A chat's fold under an answer starts its words where the bubble's text does; the Mac's
         // field draws them a little in from its side.
         let wordsIn = (title.natural.width - title.attributed.size().width) / 2
-        let inset: CGFloat = nested ? 24 : folds && owner?.chat == true ? ChatBubble.padding - wordsIn : 0
+        let inset: CGFloat = nested ? 24 : folds && chat ? ChatBubble.padding - wordsIn : 0
         let width = width - inset
         let bleed = Self.bleed
         let middle = { (height: CGFloat) in (1 + (Self.line - height) / 2).rounded() }
@@ -1381,7 +1387,7 @@ final class ToolRowView: RowView {
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
         // A closed fold under a chat's answer lets its light reach into the gap under it, so that
         // the next message stands as far from its words as from a bubble.
-        let chatFold = folds && owner?.chat == true && open != true ? Self.bleed : 0
+        let chatFold = folds && chat && open != true ? Self.bleed : 0
         guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) - chatFold }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
