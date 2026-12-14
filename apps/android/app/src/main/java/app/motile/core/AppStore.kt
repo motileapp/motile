@@ -3068,9 +3068,12 @@ class AppStore(private val context: Context) {
     }
 
     /** Opens the group the settings' search found and lights it. */
-    fun openFoundSetting(entry: SettingsEntry) {
-        openSettings(entry.section, entry.id)
-        settingsLight.light(entry.id)
+    fun openFoundSetting(entry: SettingsEntry) = openSettingsLit(entry.section, entry.id)
+
+    /** Opens the settings at the group or item `target`, scrolled to it, and lights it. */
+    fun openSettingsLit(section: SettingsSection, target: String) {
+        openSettings(section, target)
+        settingsLight.light(target)
     }
 
     fun closeSettings() {

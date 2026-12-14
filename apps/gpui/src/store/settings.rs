@@ -354,13 +354,18 @@ impl Store {
 
     /// Opens what the settings' search found, scrolled to and lit until it fades.
     pub fn open_settings_found(&mut self, entry: &SettingsEntry, cx: &mut Context<Self>) {
-        self.open_settings(entry.section, Some(entry.id.clone()));
-        if self.settings.section != Some(entry.section) {
+        self.open_settings_lit(entry.section, &entry.id, cx);
+    }
+
+    /// Opens the settings at the group or item `target`, scrolled to and lit until it fades.
+    pub fn open_settings_lit(&mut self, section: SettingsSection, target: &str, cx: &mut Context<Self>) {
+        self.open_settings(section, Some(target.to_string()));
+        if self.settings.section != Some(section) {
             return;
         }
         self.settings.lighting += 1;
         let serial = self.settings.lighting;
-        self.settings.lit = Some(SettingsLight { id: entry.id.clone(), fading: false, serial });
+        self.settings.lit = Some(SettingsLight { id: target.to_string(), fading: false, serial });
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(LIT_FOR).await;
             let fading = this.update(cx, |store, cx| store.step_settings_light(serial, true, cx));

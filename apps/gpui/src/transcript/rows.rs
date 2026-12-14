@@ -99,8 +99,6 @@ pub struct RowContext {
     pub side_chat: Option<String>,
     /// What finding in the thread found, by row.
     pub found: Rc<HashMap<String, Marks>>,
-    /// Where group chat members' lines were drawn, and the bubbles on their way from them.
-    pub moves: super::member_moves::Moves,
     /// The row is drawn inside a chat message's bubble, as wide as its inside, which keeps the
     /// room around it.
     pub in_bubble: bool,
@@ -812,19 +810,14 @@ const NAME_TO_BOX: f32 = 8.;
 /// as its text up to nearly the column; one that holds more takes that whole width. In a group
 /// chat the member's name in its colour tops the first bubble of a run, and its face sits beside
 /// the last.
-///
-/// Where it takes the place of its member's line, the face and the name move from the line's to
-/// theirs while only the outline and what it shows fade in.
 fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let row_id = model.row.id.as_str();
     let text = matches!(model.row.kind, RowKind::Prose { .. });
     let room = chat_face_room(ctx, cx);
-    let arrival = ctx.moves.borrow().arrival(row_id);
     let face = bubble.member.as_ref().filter(|_| bubble.last).map(|member| {
         let side = CHAT_FACE;
         let color = crate::ui::bot_face::face_color(&member.color, cx);
-        super::member_moves::arriving_face(&member.drawing, color, side, arrival.clone(), &ctx.moves)
+        crate::ui::bot_face::bot_face(&member.drawing, color, side)
             .relative()
             .top(px(crate::ui::bot_face::ink_below(&member.drawing, side)))
     });
@@ -832,15 +825,14 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
     let named = bubble.member.is_some() && bubble.first;
     let name = bubble.member.as_ref().filter(|_| bubble.first).map(|member| {
         let gap = if text { set.name_gap } else { NAME_TO_BOX };
-        let name = div()
+        div()
             .pb(px(gap))
             .truncate()
             .text_size(NAME_SIZE)
             .line_height(px(NAME_LINE))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(crate::ui::bot_face::face_color(&member.color, cx))
-            .child(member.name.clone());
-        super::member_moves::arriving_name(name, NAME_LINE, arrival.clone(), &ctx.moves)
+            .child(member.name.clone())
     });
     let top = match (bubble.joins_above, text) {
         (true, true) => ProseSet::REPLY.paragraph,
@@ -855,8 +847,6 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         (false, true) => set.bottom,
         (false, false) => BUBBLE_PADDING,
     };
-    // The outline and what it holds fade in as the face and the name move.
-    let shown = arrival.as_ref().map_or(1., |arrival| arrival.progress());
     let widest = (ctx.width - room - CHAT_BESIDE).max(0.);
     let radius = px(BUBBLE_RADIUS);
     let outline = div()
@@ -866,8 +856,7 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         .border_r_1()
         .border_color(c.border)
         .when(!bubble.joins_above, |outline| outline.border_t_1().rounded_tl(radius).rounded_tr(radius))
-        .when(!bubble.joins_below, |outline| outline.border_b_1().rounded_bl(radius).rounded_br(radius))
-        .opacity(shown);
+        .when(!bubble.joins_below, |outline| outline.border_b_1().rounded_bl(radius).rounded_br(radius));
     div()
         .pt(px(bubble_above(bubble, model.row.under_line)))
         .flex()
@@ -887,7 +876,7 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
                 .flex()
                 .flex_col()
                 .children(name)
-                .child(div().opacity(shown).child(content)),
+                .child(content),
         )
         .into_any_element()
 }
@@ -2941,7 +2930,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
         RowKind::Routine { .. } => super::bot_rows::routine_row(model, ctx, cx),
         RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, cx),
-        RowKind::Member { .. } => super::bot_rows::member_row(model, ctx, cx),
+        RowKind::Member { .. } => super::bot_rows::member_row(model, cx),
         RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),

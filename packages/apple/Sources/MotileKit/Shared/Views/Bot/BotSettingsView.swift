@@ -113,12 +113,20 @@ struct BotSettingsView: View {
     let bot: BotInfo
     /// How far the page's title starts from its left edge: past the window's buttons when the
     /// sidebar is hidden. Only the Mac's page has one.
-    var titleInset: CGFloat = 20
+    let titleInset: CGFloat
     @State private var draft: BotSettingsDraft?
     @State private var opened: BotSettingsDraft?
-    @State private var instructions: Loaded<String> = .loading
-    @State private var editedInstructions = ""
+    @State private var instructions: Loaded<String>
+    @State private var editedInstructions: String
     @State private var saving = false
+
+    /// Opens with the instructions as last read, if they were, while it reads them again.
+    init(bot: BotInfo, titleInset: CGFloat = 20) {
+        self.bot = bot
+        self.titleInset = titleInset
+        _instructions = State(initialValue: bot.instructions.map { .ready($0) } ?? .loading)
+        _editedInstructions = State(initialValue: bot.instructions ?? "")
+    }
 
     private var choices: [BotModelChoice] { store.botModelChoices(bot) }
     private var picked: BotModelChoice? { choices.first { $0.id == draft?.choice } }
@@ -135,9 +143,11 @@ struct BotSettingsView: View {
                 store.readBotFile(bot, "instructions") { result in
                     switch result {
                     case .success(let text):
+                        // What was typed meanwhile stays.
+                        if editedInstructions == instructions.value ?? "" { editedInstructions = text }
                         instructions = .ready(text)
-                        editedInstructions = text
                     case .failure(let error):
+                        guard instructions.value == nil else { return }
                         instructions = .failed(error.localizedDescription)
                     }
                 }
@@ -197,11 +207,11 @@ struct BotSettingsView: View {
 
     private var instructionsPlaceholder: String { "Who \(bot.name) is and how it works" }
 
-    /// Leaves the settings for the links that decide what its server controls, so it is offered
-    /// only while nothing is unsaved.
+    /// Leaves the settings for the links that decide what its server controls, scrolled to and
+    /// lit, so it is offered only while nothing is unsaved.
     private func editLinks() {
         store.editingBotID = nil
-        store.openSettings(.servers)
+        store.openSettingsLit(.servers, target: "links")
     }
 
     #if os(macOS)

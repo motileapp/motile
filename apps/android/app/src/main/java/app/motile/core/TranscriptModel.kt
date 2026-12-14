@@ -85,6 +85,8 @@ class TranscriptModel {
     /** Counts up whenever the rows change. */
     var version by mutableIntStateOf(0)
         private set
+    /** The rows that show at once rather than fade in as they stream. */
+    val showsAtOnce = HashSet<String>()
     /** The row that ended the turn the server still reports as running. */
     private var endOfRunningTurn by mutableStateOf<String?>(null)
 
@@ -187,6 +189,7 @@ class TranscriptModel {
             }
             rows.clear()
             rows.addAll(new)
+            showsAtOnce.clear()
             place = at
             endOfRunningTurn = null
             resets += 1
@@ -195,6 +198,10 @@ class TranscriptModel {
         }
         if (start < 0 || remove < 0 || start + remove > rows.size) return
         if (sent) pending = null
+        // A member's bubbles that take the place of its line show at once, as the line did.
+        val kept = new.mapTo(HashSet()) { it.id }
+        val lines = rows.subList(start, start + remove).filter { it.id !in kept }.mapNotNull { (it.kind as? RowModel.Kind.Member)?.member?.botID }
+        if (lines.isNotEmpty()) new.filter { it.bubble?.member?.botID in lines }.mapTo(showsAtOnce) { it.id }
         if (remove > 0) rows.removeRange(start, start + remove)
         rows.addAll(start, new)
         val last = rows.lastOrNull()

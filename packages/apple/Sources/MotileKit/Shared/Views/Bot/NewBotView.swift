@@ -149,7 +149,7 @@ struct NewBotSheet: View {
         let servers = store.botServers
         NavigationStack {
             ScrollViewReader { scroll in
-                SettingsList {
+                SettingsList(endsOnFooter: true) {
                     Section {
                         VStack(spacing: 20) {
                             BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(72))

@@ -1052,7 +1052,7 @@ private struct WorktreeSetupPage: View {
     @State private var script = ""
 
     var body: some View {
-        SettingsList {
+        SettingsList(endsOnFooter: true) {
             Section {
                 SettingsTextEditor(placeholder: "cp \"$MOTILE_PROJECT/.env\" . && pnpm install", text: $script, monospaced: true)
             } footer: {
@@ -1082,7 +1082,7 @@ private struct WriterPage: View {
     let purpose: WriterPurpose
 
     var body: some View {
-        SettingsList {
+        SettingsList(endsOnFooter: true) {
             if let server = store.server(serverID) {
                 Section {
                     WriterRows(server: server, purpose: purpose)
@@ -1189,9 +1189,14 @@ extension View {
 
 /// The settings' list: the system's inset groups, drawn on the theme's colours.
 struct SettingsList<Content: View>: View {
+    /// What a list that ends on a footer has under it beside the list's own: a list leaves less
+    /// room under a footer than under a section, and this makes them alike.
+    private static var footerEnd: CGFloat { 16 }
     private let content: Content
+    private let endsOnFooter: Bool
 
-    init(@ViewBuilder content: () -> Content) {
+    init(endsOnFooter: Bool = false, @ViewBuilder content: () -> Content) {
+        self.endsOnFooter = endsOnFooter
         self.content = content()
     }
 
@@ -1203,6 +1208,7 @@ struct SettingsList<Content: View>: View {
                 .listRowSeparatorTint(Surface.card.border)
         }
         .listStyle(.insetGrouped)
+        .contentMargins(.bottom, endsOnFooter ? Self.footerEnd : 0, for: .scrollContent)
         .scrollContentBackground(.hidden)
         .background(Color.themeBackground.ignoresSafeArea())
         .tint(Color.themePrimary)

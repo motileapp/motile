@@ -1,7 +1,6 @@
 package app.motile.transcript
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.drawBehind
@@ -22,7 +21,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -191,9 +189,6 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** A bot's or a group's chat, whose messages sit as close as a messenger's. */
     val chat: Boolean get() = ofThread && store.selectedChat
 
-    /** The lines of a group chat's members, whose faces and names move to the bubbles that take their place. */
-    val moves = MemberMoves()
-
     /** The room left of a group chat's rows, where its members' faces stand beside their bubbles. */
     val facesColumn: Dp get() = if (ofThread && store.selectedGroup != null) ChatBubbleView.facesColumn else 0.dp
 
@@ -347,8 +342,6 @@ object TranscriptView {
     val jumpButtonSide = 38.dp
     /** How close to the end the viewport has to be to go to the end when the keyboard opens. */
     val nearEnd = 80.dp
-    /** How a member's face and name move from its line to its bubble while the bubble fades in: quick to leave, gentle to land. */
-    val moves = tween<Float>(300, easing = CubicBezierEasing(0.2f, 0f, 0f, 1f))
 
     /** Where the jump button stands above the bottom, over the composer's gap. */
     fun jumpButtonBottom(bottom: Dp): Dp = max(jumpButtonGap.value, (bottom - composerGap + jumpButtonGap).value).dp
@@ -675,11 +668,7 @@ fun TranscriptView(
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
                     .fades(top, topFade, bottomFade)
-                    .onGloballyPositioned {
-                        listTop[0] = it.positionInWindow().y
-                        val seen = it.boundsInRoot()
-                        actions.moves.viewport = with(density) { Rect(seen.left, seen.top + top.toPx(), seen.right, seen.bottom - bottom.toPx()) }
-                    }
+                    .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
                 contentPadding = PaddingValues(
@@ -704,9 +693,7 @@ fun TranscriptView(
                     val entry = entries[index]
                     val row = entry as? RowModel
                     val opening = follower.hold?.let { model.version <= it } == true
-                    // A member's bubble that takes the place of its line fades in itself, past the face and the name that move to it.
-                    val arrival = remember(row?.id) { row?.takeIf { actions.chat }?.let(actions.moves::arrival) }
-                    val fades = animates && !opening && row?.isSentMessage != true && arrival == null
+                    val fades = animates && !opening && row?.isSentMessage != true && row?.id !in model.showsAtOnce
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
                     // The rows span the faces column, so a face beside a row that fades in is drawn in the row and faded with it, not cut off.
                     // The lines across and what is centred keep all of it, to stay in the middle.
@@ -723,7 +710,7 @@ fun TranscriptView(
                                     outlined?.rowIDs?.indexOf(row.id)?.takeIf { it >= 0 }?.let { at ->
                                         ReplyOutline(at == 0, at == outlined.rowIDs.lastIndex, row.room(actions.chat)) { outline.value }
                                     }
-                                    CompositionLocalProvider(LocalRowTexts provides texts, LocalMemberArrival provides arrival) { TranscriptRow(row) }
+                                    CompositionLocalProvider(LocalRowTexts provides texts) { TranscriptRow(row) }
                                 }
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }

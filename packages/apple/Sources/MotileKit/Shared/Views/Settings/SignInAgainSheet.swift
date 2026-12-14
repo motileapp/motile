@@ -107,7 +107,7 @@ struct SignInAgainSheet: View {
         .frame(width: 460)
         #else
         NavigationStack {
-            SettingsList {
+            SettingsList(endsOnFooter: true) {
                 if signsInHere, let account {
                     Section {} header: {
                         Text(message)

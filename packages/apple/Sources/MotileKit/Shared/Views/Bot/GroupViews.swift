@@ -217,7 +217,7 @@ struct NewGroupView: View {
     #else
     var body: some View {
         NavigationStack {
-            SettingsList {
+            SettingsList(endsOnFooter: true) {
                 Section {
                     TextField(namesTitle, text: title)
                 } header: {

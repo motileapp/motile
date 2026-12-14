@@ -111,6 +111,17 @@ struct ChatBubble {
         max(0, width - besides - padding * 2)
     }
 
+    /// How wide the bubble `row` is a part of stands in a column `width` wide, from its left edge
+    /// to its right, or nothing when the row isn't a part of one.
+    static func outerWidth(of row: RowModel, in width: CGFloat) -> CGFloat? {
+        guard let bubble = row.bubble else { return nil }
+        var inner = widest(width)
+        if case .prose(let text, _) = row.kind {
+            inner = Fit(bubble, text: text, widest: inner).innerWidth
+        }
+        return inner + padding * 2
+    }
+
     /// How wide a text part's inside is, and the text in it: as wide as its letters, up to the
     /// widest, or the widest when the bubble is `wide`.
     struct Fit {
@@ -182,53 +193,24 @@ final class BubbleChrome: FlippedView {
         clip.frame = CGRect(x: box.minX, y: top, width: box.width, height: max(0, bottom - top))
         let above = bubble.joinsAbove ? reach : 0
         outline.frame = CGRect(x: 0, y: -above, width: box.width, height: clip.frame.height + above + (bubble.joinsBelow ? reach : 0))
-        Self.put(name, CGRect(x: box.minX + ChatBubble.padding, y: box.minY + ChatBubble.nameTop, width: max(0, box.width - ChatBubble.padding * 2), height: ChatBubble.nameHeight))
+        name.frame = CGRect(x: box.minX + ChatBubble.padding, y: box.minY + ChatBubble.nameTop, width: max(0, box.width - ChatBubble.padding * 2), height: ChatBubble.nameHeight)
         let side = ChatBubble.faceSide
         let faceY = ChatText.onPixels(bottom - side + face.inkBelow(side: side) + 0.001, .down)
-        Self.put(face, CGRect(x: box.minX - ChatBubble.facesColumn, y: faceY, width: side, height: side))
-    }
-
-    /// Places a view that may be on its way somewhere: on iOS its frame would take its move in.
-    static func put(_ view: PlatformView, _ rect: CGRect) {
-        #if os(iOS)
-        view.bounds = CGRect(origin: .zero, size: rect.size)
-        view.center = CGPoint(x: rect.midX, y: rect.midY)
-        #else
-        view.frame = rect
-        #endif
-    }
-
-    /// Where a view was put, whatever move it is on.
-    static func placed(_ view: PlatformView) -> CGRect {
-        #if os(iOS)
-        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height)
-        #else
-        view.frame
-        #endif
+        face.frame = CGRect(x: box.minX - ChatBubble.facesColumn, y: faceY, width: side, height: side)
     }
 }
 
 /// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
-/// place, and the face and the name move to theirs on it, the name only across.
+/// place at once.
 final class MemberRowView: RowView {
-    /// Where the face and the name's baseline start are, in the transcript's document or in a row.
-    struct Marks {
-        var face: CGRect?
-        var name: CGPoint?
-
-        func offsetBy(dx: CGFloat, dy: CGFloat) -> Marks {
-            Marks(face: face?.offsetBy(dx: dx, dy: dy), name: name.map { CGPoint(x: $0.x + dx, y: $0.y + dy) })
-        }
-    }
-
     private static let nameY = ProseRowView.speakerGap + ChatBubble.nameTop
     /// The middle of the name's letters, which the face is centred on, as `levelWithFirstLine`
     /// centres an icon.
     private static let middle = nameY + (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
 
     static let height = (middle + scaled(11) + 2).rounded()
-    /// Smaller than a bubble's, to suit the name alone; it grows to that as the bubble comes.
+    /// Smaller than a bubble's, to suit the name alone.
     private static let faceSide = scaled(20)
 
     private let face = BotFaceView()
@@ -248,12 +230,6 @@ final class MemberRowView: RowView {
         face.show(member.drawing, color: member.color)
         name.name = member.name
         name.color = Theme.named(member.color.token) ?? Theme.foreground
-    }
-
-    /// Where its face and its name are, in its superview.
-    var marks: Marks {
-        Marks(face: face.frame, name: CGPoint(x: name.frame.minX, y: name.frame.minY + ChatBubble.nameBaseline))
-            .offsetBy(dx: frame.minX, dy: frame.minY)
     }
 
     override func layout(width: CGFloat) -> CGFloat {

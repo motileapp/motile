@@ -285,8 +285,6 @@ pub struct Transcript {
     /// The words a quote's chip lit in a row, until they fade, and how many were lit so far.
     lit_words: Option<(String, Marks)>,
     lights: u64,
-    /// Where group chat members' lines were drawn, and the bubbles on their way from them.
-    pub moves: super::member_moves::Moves,
 }
 
 impl Transcript {
@@ -318,7 +316,6 @@ impl Transcript {
             revealing: None,
             lit_words: None,
             lights: 0,
-            moves: Rc::default(),
         }
     }
 
@@ -656,7 +653,6 @@ impl Transcript {
         if self.animates() && !opening {
             self.mark_fresh(start, remove, &rows);
         }
-        self.move_members(start, remove, &rows);
         Rc::make_mut(&mut self.rows).splice(start..start + remove, rows);
         if self.activity.running
             && let Some(last) = self.rows.last()
@@ -668,47 +664,30 @@ impl Transcript {
         self.sync(&changed);
     }
 
-    /// The bubbles of a group chat member that take the place of its line: its face and its name
-    /// move onto them, and they don't fade in as a whole.
-    fn move_members(&mut self, start: usize, remove: usize, rows: &[Arc<RowModel>]) {
-        let kept: HashSet<&str> = rows.iter().map(|row| row.row.id.as_str()).collect();
-        let known: HashSet<&str> = self.rows[start..start + remove].iter().map(|row| row.row.id.as_str()).collect();
-        let bubbles: Vec<(String, String, bool, bool)> = rows
-            .iter()
-            .filter(|row| !known.contains(row.row.id.as_str()))
-            .filter_map(|row| {
-                let bubble = row.row.bubble.as_ref()?;
-                let member = bubble.member.as_ref()?;
-                Some((row.row.id.clone(), member.bot_id.clone(), bubble.first, bubble.last))
-            })
-            .collect();
-        if bubbles.is_empty() {
-            return;
-        }
-        let mut moves = self.moves.borrow_mut();
-        for row in &self.rows[start..start + remove] {
-            if let RowKind::Member { bot_id, .. } = &row.row.kind
-                && !kept.contains(row.row.id.as_str())
-            {
-                moves.replace(&row.row.id, bot_id, &bubbles);
-            }
-        }
-        for (bubble, ..) in &bubbles {
-            if moves.arrival(bubble).is_some() {
-                self.fresh.remove(bubble);
-            }
-        }
-    }
-
-    /// Notes the rows that streamed in and the prose that grew, which fade in.
+    /// Notes the rows that streamed in and the prose that grew, which fade in. A member's bubbles
+    /// that take the place of its line show at once, as the line did.
     fn mark_fresh(&mut self, start: usize, remove: usize, rows: &[Arc<RowModel>]) {
         let now = Instant::now();
         self.fresh.retain(|_, at| at.elapsed() < FADE);
         self.grown.retain(|_, at| at.elapsed() < FADE);
-        let known: HashSet<&str> = self.rows[start..start + remove].iter().map(|row| row.row.id.as_str()).collect();
+        let old = &self.rows[start..start + remove];
+        let known: HashSet<&str> = old.iter().map(|row| row.row.id.as_str()).collect();
+        let kept: HashSet<&str> = rows.iter().map(|row| row.row.id.as_str()).collect();
+        let replaced: HashSet<&str> = old
+            .iter()
+            .filter(|row| !kept.contains(row.row.id.as_str()))
+            .filter_map(|row| match &row.row.kind {
+                RowKind::Member { bot_id, .. } => Some(bot_id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let replaces_line = |row: &RowModel| {
+            let member = row.row.bubble.as_ref().and_then(|bubble| bubble.member.as_ref());
+            member.is_some_and(|member| replaced.contains(member.bot_id.as_str()))
+        };
         for row in rows {
             if !known.contains(row.row.id.as_str()) {
-                if !row.is_sent_message() {
+                if !row.is_sent_message() && !replaces_line(row) {
                     self.fresh.insert(row.row.id.clone(), now);
                 }
             } else if row.prose.is_some() {

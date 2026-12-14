@@ -48,7 +48,7 @@ struct RelaySheet: View {
         .padding(20)
         .frame(width: 460)
         #else
-        SettingsList {
+        SettingsList(endsOnFooter: true) {
             Section {
                 TextField(placeholder, text: $url)
                     .font(.system(.body, design: .monospaced))

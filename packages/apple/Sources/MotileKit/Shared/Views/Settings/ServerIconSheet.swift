@@ -54,7 +54,7 @@ struct ServerIconSheet: View {
             .padding(20)
             .frame(width: 540)
             #else
-            SettingsList {
+            SettingsList(endsOnFooter: true) {
                 Section {
                     ForEach(ServerIcon.allCases) { icon in
                         Button {

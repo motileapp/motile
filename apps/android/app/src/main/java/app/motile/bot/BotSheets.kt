@@ -342,16 +342,19 @@ fun BotSettingsSheet(bot: BotInfo) {
     var pickingModel by remember(bot.id) { mutableStateOf(false) }
     var modelPage by remember(bot.id) { mutableStateOf<ModelPage?>(null) }
     val modelSettings = BotModelSettings(store.server(bot.serverID), choices, draft) { change -> draft = change(draft) }
-    var instructions by remember(bot.id) { mutableStateOf<Loaded<String>>(Loaded.Loading) }
-    var edited by remember(bot.id) { mutableStateOf("") }
+    // The instructions as last read, if they were, while they are read again.
+    var instructions by remember(bot.id) { mutableStateOf<Loaded<String>>(bot.instructions?.let { Loaded.Ready(it) } ?: Loaded.Loading) }
+    var edited by remember(bot.id) { mutableStateOf(bot.instructions ?: "") }
     var saving by remember { mutableStateOf(false) }
     var editingInstructions by remember(bot.id) { mutableStateOf(false) }
     val access = store.server(bot.serverID)?.access
     LaunchedEffect(bot.id) {
         store.loadBotFaces()
         store.readBotFile(bot, "instructions") { result ->
+            // What was typed meanwhile stays.
+            val typed = edited != (instructions.value ?: "")
             instructions = Loaded.of(result, instructions)
-            edited = result.getOrNull() ?: ""
+            if (!typed) edited = instructions.value ?: ""
         }
     }
     val instructionsChanged = instructions.value?.let { it != edited } ?: false
@@ -372,10 +375,10 @@ fun BotSettingsSheet(bot: BotInfo) {
     }
     BackHandler(enabled = editingInstructions) { editingInstructions = false }
     BackHandler(enabled = pickingModel) { pickingModel = false }
-    // Edit Links leaves the settings, so it waits until nothing is left unsaved.
+    // Edit Links leaves the settings for Connect Servers, scrolled to and lit, so it waits until nothing is left unsaved.
     val editLinks = {
         store.editingBotID = null
-        store.openSettings(SettingsSection.Servers)
+        store.openSettingsLit(SettingsSection.Servers, "links")
     }
     Column(Modifier.fillMaxSize()) {
         if (pickingModel) {

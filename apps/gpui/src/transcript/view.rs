@@ -923,7 +923,6 @@ impl Render for TranscriptView {
         let activity = model.activity.clone();
         let started_by = model.started_by.clone();
         let fresh = Rc::new(model.fresh_rows());
-        let moves = model.moves.clone();
         let grown = Rc::new(model.grown_rows());
         let removed = self.store.read(cx).open_thread_removed();
         let ctx = RowContext {
@@ -942,7 +941,6 @@ impl Render for TranscriptView {
             thread_id: model.thread_id.clone(),
             side_chat: model.thread_id.clone().filter(|_| self.side_chat),
             found: model.marks(),
-            moves: moves.clone(),
             in_bubble: false,
         };
         self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < OUTLINE_HOLD + OUTLINE_FADE);
@@ -964,7 +962,6 @@ impl Render for TranscriptView {
                 Bounds::from_corners(point(viewport.left(), viewport.top() + cover), point(viewport.right(), bottom))
             })
         };
-        let viewport_shown = shown_area.clone();
         let placed = self.selection_bar_placed.clone();
         let watch = self.quotes_replies().then(|| self.watch_around_selection_bar(cx));
 
@@ -1092,18 +1089,9 @@ impl Render for TranscriptView {
         // Above the composer, which starts `COMPOSER_GAP` into the inset.
         let jump_bottom = bottom - crate::thread::COMPOSER_GAP + JUMP_BUTTON_GAP;
 
-        // Each frame starts by saying what the viewport shows, before the rows are drawn.
-        let frame = canvas(
-            move |_, _, _| moves.borrow_mut().next_frame(viewport_shown(list_state.viewport_bounds())),
-            |_, _, _, _| {},
-        )
-        .absolute()
-        .size_0();
-
         div()
             .size_full()
             .relative()
-            .child(frame)
             .child(list)
             .child(fade_top)
             .when(bottom > 0., |transcript| transcript.child(fade_bottom))
