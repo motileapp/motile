@@ -28,6 +28,8 @@ import app.motile.core.ViewedMedia
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
+import app.motile.theme.LocalSurface
+import app.motile.theme.Surface
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.MenuBuilder
 import kotlinx.coroutines.CoroutineScope
@@ -38,29 +40,31 @@ import java.io.File
  * The files attached to a message, in its bubble: the images and videos as tiles that open in the
  * viewer, and the others under them as the cards an agent's files are, side by side where they fit.
  * The tiles and the cards are all one size, so the row knows its height before any picture is on
- * this device. `shownIn` is their row, by which the viewer finds them among the thread's images and videos.
+ * this device. `shownIn` is their row, by which the viewer finds them among the thread's images and videos. They take the colours of
+ * the bubble they are in, or a box's on the page under a queued message's outline.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AttachedFiles(files: List<AttachedFile>, modifier: Modifier = Modifier, shownIn: ShownIn? = null) {
     val actions = LocalTranscript.current
     val pictured = files.filter { it.pictured }
+    val surface = LocalSurface.current.inBox
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AttachedFiles.gap)) {
         if (pictured.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AttachedFiles.gap), verticalArrangement = Arrangement.spacedBy(AttachedFiles.gap)) {
                 pictured.forEachIndexed { index, file ->
-                    Tile(file, shownIn) { actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, index) }
+                    Tile(file, shownIn, surface) { actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, index) }
                 }
             }
         }
         val named = files.filter { !it.pictured }
-        if (named.isNotEmpty()) AttachedCards(named)
+        if (named.isNotEmpty()) AttachedCards(named, surface)
     }
 }
 
 /** As many cards to a line as fit at their narrowest, each as wide as its share up to the widest. */
 @Composable
-private fun AttachedCards(files: List<AttachedFile>) {
+private fun AttachedCards(files: List<AttachedFile>, surface: Surface) {
     BoxWithConstraints {
         val gap = AttachedFiles.gap
         val fit = ((maxWidth + gap) / (FileRow.narrowest + gap)).toInt()
@@ -72,7 +76,7 @@ private fun AttachedCards(files: List<AttachedFile>) {
                 Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
                     for (file in line) {
                         val download = file.download
-                        FileCard(download ?: SentFile("", file.size, "", file.name), Modifier.width(width), kept = download != null)
+                        FileCard(download ?: SentFile("", file.size, "", file.name), Modifier.width(width), kept = download != null, surface = surface)
                     }
                 }
             }
@@ -95,7 +99,7 @@ object AttachedFiles {
 
 /** One image or video: all of its picture, fitted in the tile, with a play sign on a video. */
 @Composable
-private fun Tile(file: AttachedFile, shownIn: ShownIn?, open: () -> Unit) {
+private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, open: () -> Unit) {
     val store = LocalStore.current
     val scope = rememberCoroutineScope()
     val key = file.picture?.let { "tile:$it" }
@@ -114,7 +118,7 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, open: () -> Unit) {
         val viewed = file.viewed(shownIn)
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
-        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed) {
+        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed, surface = surface) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }

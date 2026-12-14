@@ -12,6 +12,9 @@ extension Theme {
     static let backgroundSecondary = tone(0xeaecf0, 0x111217)
     static let backgroundSecondaryAccent = tone(0xdfe2e8, 0x191a1f)
     static let backgroundSecondaryAccentStronger = tone(0xd4d8e0, 0x212227)
+    static let bubble = tone(0xeaecf0, 0x16171c)
+    static let bubbleAccent = tone(0xdfe2e8, 0x1e1f24)
+    static let bubbleAccentStronger = tone(0xd4d8e0, 0x26272c)
     static let checkerLight = tone(0xf6f7f9, 0xf6f7f9)
     static let checkerLightAlternate = tone(0xe2e3e5, 0xe2e3e5)
     static let checkerDark = tone(0x191a1e, 0x191a1e)
@@ -62,6 +65,7 @@ extension Theme {
     static let findCurrentForeground = tone(0x22242b, 0x17140c)
     static let border = tone(0xe2e3e5, 0x191a1e)
     static let borderCard = tone(0xe9ebf0, 0x1e1f25)
+    static let borderBubble = tone(0xe2e3e5, 0x1f2025)
     static let borderInput = tone(0xeaecf0, 0x1a1b21)
     static let borderPopover = tone(0xe6e8eb, 0x222228)
     static let borderOverlayButton = tone(0xd9dce5, 0x2b2c32)
@@ -166,6 +170,9 @@ extension Theme {
         case "background-secondary": backgroundSecondary
         case "background-secondary-accent": backgroundSecondaryAccent
         case "background-secondary-accent-stronger": backgroundSecondaryAccentStronger
+        case "bubble": bubble
+        case "bubble-accent": bubbleAccent
+        case "bubble-accent-stronger": bubbleAccentStronger
         case "checker-light": checkerLight
         case "checker-light-alternate": checkerLightAlternate
         case "checker-dark": checkerDark
@@ -216,6 +223,7 @@ extension Theme {
         case "find-current-foreground": findCurrentForeground
         case "border": border
         case "border-card": borderCard
+        case "border-bubble": borderBubble
         case "border-input": borderInput
         case "border-popover": borderPopover
         case "border-overlay-button": borderOverlayButton
@@ -320,6 +328,9 @@ extension Color {
     static let themeBackgroundSecondary = Color(platform: Theme.backgroundSecondary)
     static let themeBackgroundSecondaryAccent = Color(platform: Theme.backgroundSecondaryAccent)
     static let themeBackgroundSecondaryAccentStronger = Color(platform: Theme.backgroundSecondaryAccentStronger)
+    static let themeBubble = Color(platform: Theme.bubble)
+    static let themeBubbleAccent = Color(platform: Theme.bubbleAccent)
+    static let themeBubbleAccentStronger = Color(platform: Theme.bubbleAccentStronger)
     static let themeCheckerLight = Color(platform: Theme.checkerLight)
     static let themeCheckerLightAlternate = Color(platform: Theme.checkerLightAlternate)
     static let themeCheckerDark = Color(platform: Theme.checkerDark)
@@ -370,6 +381,7 @@ extension Color {
     static let themeFindCurrentForeground = Color(platform: Theme.findCurrentForeground)
     static let themeBorder = Color(platform: Theme.border)
     static let themeBorderCard = Color(platform: Theme.borderCard)
+    static let themeBorderBubble = Color(platform: Theme.borderBubble)
     static let themeBorderInput = Color(platform: Theme.borderInput)
     static let themeBorderPopover = Color(platform: Theme.borderPopover)
     static let themeBorderOverlayButton = Color(platform: Theme.borderOverlayButton)

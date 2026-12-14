@@ -13,7 +13,7 @@ use motile_core::render::rows::RowKind;
 use super::{MediaFiles, SAVE_TITLE, file_size, named_copy, native};
 use crate::models::AttachedFile;
 use crate::store::Store;
-use crate::theme::{ControlSize, Radius, TextSize, colors};
+use crate::theme::{ControlSize, Layer, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::{RowButton, progress_ring};
 use crate::transcript::model::RowModel;
 use crate::transcript::rows::RowContext;
@@ -354,7 +354,11 @@ pub fn file_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mu
     div()
         .pt(px(above))
         .pb(px(below))
-        .child(file_card(card_id, &ctx.store, &file, true, ctx.removed, window, cx).w_full().max_w(px(WIDEST)))
+        .child(
+            file_card(card_id, &ctx.store, &file, true, ctx.removed, Surface::Secondary, window, cx)
+                .w_full()
+                .max_w(px(WIDEST)),
+        )
         .into_any_element()
 }
 
@@ -368,12 +372,14 @@ pub fn card_grid(count: usize, width: f32) -> (usize, f32) {
 }
 
 /// A file attached to a message, as the card a file a reply sends is, `width` wide in its bubble.
+#[allow(clippy::too_many_arguments)]
 pub fn attached_card(
     key: String,
     store: &Entity<Store>,
     attached: &AttachedFile,
     width: f32,
     removed: bool,
+    surface: Surface,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -384,18 +390,21 @@ pub fn attached_card(
         alt: String::new(),
         name: attached.name.clone(),
     };
-    file_card(key.into(), store, &file, kept, removed, window, cx).w(px(width)).max_w_full().into_any_element()
+    file_card(key.into(), store, &file, kept, removed, surface, window, cx).w(px(width)).max_w_full().into_any_element()
 }
 
 /// A file as a card with its name, its kind and size. Its icon says where the download is, as a
 /// messaging app's does: an arrow to download it, the progress with a cross that stops it, then
 /// the kind of file, which the card opens. A file its server didn't keep only shows its kind.
+/// Its colours are those of the `surface` it lies on.
+#[allow(clippy::too_many_arguments)]
 fn file_card(
     key: SharedString,
     store: &Entity<Store>,
     file: &SentFile,
     kept: bool,
     removed: bool,
+    surface: Surface,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
@@ -453,7 +462,7 @@ fn file_card(
         .top(px(INSET - border))
         .size(px(TILE_SIDE))
         .rounded(px(Radius::MD))
-        .bg(if lit_card || lit_tile { c.background_secondary_accent_stronger } else { c.background_secondary_accent })
+        .bg(if lit_card || lit_tile { surface.layer(Layer::ControlLit, c) } else { surface.layer(Layer::Control, c) })
         .when_some(ring, |tile, fraction| {
             tile.child(div().absolute().inset(px(RING_INSET)).child(progress_ring(
                 fraction as f32,
@@ -510,7 +519,7 @@ fn file_card(
                     .child(
                         RowButton::new(SharedString::from(format!("reveal-{key}")), REVEAL_TITLE, REVEAL_TITLE)
                             .bordered()
-                            .hover(c.background_secondary_accent)
+                            .hover(surface.layer(Layer::Control, c))
                             .rest(c.background)
                             .on_click(move |_, _, cx| cx.reveal_path(&revealed)),
                     ),
@@ -549,8 +558,8 @@ fn file_card(
         .h(px(CARD_HEIGHT))
         .rounded(px(Radius::LG))
         .border_1()
-        .border_color(c.border)
-        .bg(if lit_card { c.background_secondary_accent } else { c.background_secondary })
+        .border_color(surface.border(c))
+        .bg(if lit_card { surface.layer(Layer::Control, c) } else { surface.color(c) })
         .when(!gone, |card| card.cursor_pointer())
         .child(content)
         .child(tile)

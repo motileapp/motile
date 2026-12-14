@@ -311,7 +311,8 @@ enum ControlSize {
 /// on a surface takes the surface's accent.
 enum Surface {
     /// `composerBox` and `glassBox` are a box on the composer and on glass, like an attachment's tile.
-    case background, secondary, card, popover, composer, composerBox, glass, glassBox
+    /// `bubble` is a message's bubble.
+    case background, secondary, card, popover, composer, composerBox, glass, glassBox, bubble
 
     /// What is drawn on a surface, each in the surface's own accent.
     enum Layer {
@@ -335,6 +336,7 @@ enum Surface {
         switch self {
         case .background: Theme.background
         case .secondary: Theme.backgroundSecondary
+        case .bubble: Theme.bubble
         case .card: Theme.card
         case .popover: Theme.popover
         case .composer: Theme.composer
@@ -350,6 +352,7 @@ enum Surface {
     var border: Color {
         switch self {
         case .background, .secondary: .themeBorder
+        case .bubble: .themeBorderBubble
         case .card: .themeBorderCard
         case .popover: .themeBorderPopover
         case .composer, .glass: .themeBorderComposer
@@ -361,6 +364,7 @@ enum Surface {
     var platformBorder: PlatformColor {
         switch self {
         case .background, .secondary: Theme.border
+        case .bubble: Theme.borderBubble
         case .card: Theme.borderCard
         case .popover: Theme.borderPopover
         case .composer, .glass: Theme.borderComposer
@@ -384,6 +388,11 @@ enum Surface {
             switch layer {
             case .control, .row, .box, .chip: Theme.backgroundSecondaryAccent
             case .controlLit, .controlLitOnSelected, .rowSelected: Theme.backgroundSecondaryAccentStronger
+            }
+        case .bubble:
+            switch layer {
+            case .control, .row, .box, .chip: Theme.bubbleAccent
+            case .controlLit, .controlLitOnSelected, .rowSelected: Theme.bubbleAccentStronger
             }
         case .card: Theme.cardAccent
         case .popover:

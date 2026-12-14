@@ -24,6 +24,9 @@
   --color-background-secondary: var(--background-secondary);
   --color-background-secondary-accent: var(--background-secondary-accent);
   --color-background-secondary-accent-stronger: var(--background-secondary-accent-stronger);
+  --color-bubble: var(--bubble);
+  --color-bubble-accent: var(--bubble-accent);
+  --color-bubble-accent-stronger: var(--bubble-accent-stronger);
   --color-checker-light: var(--checker-light);
   --color-checker-light-alternate: var(--checker-light-alternate);
   --color-checker-dark: var(--checker-dark);
@@ -74,6 +77,7 @@
   --color-find-current-foreground: var(--find-current-foreground);
   --color-border: var(--border);
   --color-border-card: var(--border-card);
+  --color-border-bubble: var(--border-bubble);
   --color-border-input: var(--border-input);
   --color-border-popover: var(--border-popover);
   --color-border-overlay-button: var(--border-overlay-button);

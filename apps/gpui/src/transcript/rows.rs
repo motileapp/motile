@@ -1326,6 +1326,7 @@ fn bubble_content(
     attachments: &[AttachedFile],
     color: Hsla,
     trailing: Option<TrailingRoom>,
+    surface: Surface,
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
@@ -1349,7 +1350,16 @@ fn bubble_content(
         .when(has_files, |bubble| {
             let shown_in = (matches!(model.row.kind, RowKind::User { .. }) && !model.is_pending())
                 .then(|| ShownIn { item: model.row.item.clone(), row: model.row.id.clone() });
-            bubble.child(crate::media::attached_files(&model.row.id, shown_in, ctx, attachments, widest, window, cx))
+            bubble.child(crate::media::attached_files(
+                &model.row.id,
+                shown_in,
+                ctx,
+                attachments,
+                widest,
+                surface,
+                window,
+                cx,
+            ))
         })
         .when(!text.is_empty(), |bubble| {
             let id = format!("{}-text", model.row.id);
@@ -1366,7 +1376,7 @@ fn bubble_content(
                 row_key(&model.row.id),
                 cx,
             ));
-            let fade = || cut_fade(colors(cx).background_secondary);
+            let fade = || cut_fade(surface.color(colors(cx)));
             let body = match cut.filter(|_| !ctx.expanded.contains(&model.row.id)) {
                 Some(height) => body.relative().max_h(px(height)).overflow_hidden().child(fade()),
                 None => body,
@@ -1442,7 +1452,7 @@ fn more_button(model: &RowModel, ctx: &RowContext) -> Div {
         .prose()
         .expands(open)
         .padding(BUBBLE_PADDING - MORE_INSET)
-        .surface(Surface::Secondary)
+        .surface(Surface::Bubble)
         .stretches()
         .margin(Edges { top: MORE_GAP, left: MORE_INSET, bottom: MORE_BELOW, right: 0. })
         .on_click(move |_, _, cx| {
@@ -1472,8 +1482,19 @@ fn user_row(
     let chat = is_chat(ctx, cx);
     let sent = chat.then(|| BubbleStamp::new(at, cx));
     let trailing = sent.as_ref().map(|sent| sent.room(cx));
-    let (bubble, more) =
-        bubble_content(model, message, collapsible, avatar, attachments, c.foreground, trailing, ctx, window, cx);
+    let (bubble, more) = bubble_content(
+        model,
+        message,
+        collapsible,
+        avatar,
+        attachments,
+        c.foreground,
+        trailing,
+        Surface::Bubble,
+        ctx,
+        window,
+        cx,
+    );
     let bottom = if text.is_empty() {
         BUBBLE_PADDING + sent.as_ref().map_or(0., |_| BubbleStamp::below_box(cx))
     } else if more {
@@ -1524,7 +1545,7 @@ fn user_row(
                         .max_w(px(widest))
                         .min_w(px(least + BUBBLE_PADDING * 2.))
                         .pb(px(bottom))
-                        .bg(c.background_secondary)
+                        .bg(c.bubble)
                         .rounded(px(BUBBLE_RADIUS))
                         .when(model.is_pending(), |bubble| bubble.opacity(0.6)),
                 ),
@@ -1651,6 +1672,7 @@ fn queued_row(
                         attachments,
                         c.muted_foreground,
                         None,
+                        Surface::Secondary,
                         ctx,
                         window,
                         cx,

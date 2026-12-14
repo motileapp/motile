@@ -274,11 +274,14 @@ final class FileCard: FlippedView {
     private var state = FileDownloads.State.remote
     private var hovered: CGPoint?
     private var downloadWatch: NSObjectProtocol?
+    /// What the card is filled with: its own colour, a step above it lit and for its icon's tile.
+    private let surface: Surface
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        card.fill = Theme.backgroundSecondary
-        card.stroke = Theme.border
+    init(surface: Surface = .secondary) {
+        self.surface = surface
+        super.init(frame: .zero)
+        card.fill = surface.platform
+        card.stroke = surface.platformBorder
         card.radius = Radius.lg
         addSubview(card)
         tile.radius = Radius.md
@@ -293,7 +296,7 @@ final class FileCard: FlippedView {
             tooltip: MediaFiles.revealTitle,
             radius: RowButton.metrics.radius,
             bordered: true,
-            hover: Theme.backgroundSecondaryAccent,
+            hover: surface.platform(.control),
             rest: Theme.background,
             insets: PlatformEdgeInsets(top: 0, left: 0, bottom: 0, right: 0)
         ) { [weak self] in self?.reveal() }
@@ -380,8 +383,8 @@ final class FileCard: FlippedView {
         let overTile = hovered.map { tile.frame.contains($0) } ?? false
         let litCard = kept && !isFetching && (hovered.map { takesPress(at: $0) } ?? false)
         let litTile = overTile && isFetching
-        card.fill = litCard ? Theme.backgroundSecondaryAccent : Theme.backgroundSecondary
-        tile.fill = litCard || litTile ? Theme.backgroundSecondaryAccentStronger : Theme.backgroundSecondaryAccent
+        card.fill = litCard ? surface.platform(.control) : surface.platform
+        tile.fill = surface.platform(litCard || litTile ? .controlLit : .control)
         icon.tint = litTile ? Theme.foreground : Theme.mutedForeground
     }
 

@@ -68,7 +68,7 @@ fun FileRow(file: SentFile) {
  * server didn't `kept` only shows its kind.
  */
 @Composable
-fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true) {
+fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true, surface: Surface = Surface.Secondary) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     val state = if (kept) FileDownloads.state(file.id, store) else FileDownloads.State.Remote
@@ -89,8 +89,8 @@ fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true
                 .fillMaxWidth()
                 .height(FileRow.cardHeight)
                 .clip(shape)
-                .background(if (cardLit) palette.backgroundSecondaryAccent else palette.backgroundSecondary, shape)
-                .border(1.dp, palette.border, shape)
+                .background(if (cardLit) surface.color(Surface.Layer.Control, palette) else surface.color(palette), shape)
+                .border(1.dp, surface.border(palette), shape)
                 .pressPosition(menu)
                 .semantics { contentDescription = "${file.name}, ${file.detail}" }
                 .pressesAtOnce(card)
@@ -109,7 +109,7 @@ fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true
                 Modifier
                     .size(FileRow.tileSide)
                     .clip(tileShape)
-                    .background(if (cardLit || tileLit) palette.backgroundSecondaryAccentStronger else palette.backgroundSecondaryAccent, tileShape)
+                    .background(surface.color(if (cardLit || tileLit) Surface.Layer.ControlLit else Surface.Layer.Control, palette), tileShape)
                     .then(
                         if (fetching) {
                             Modifier.pressesAtOnce(tile).clickable(tile, null, role = Role.Button, onClickLabel = "Cancel download") { FileDownloads.cancel(file.id, store) }
@@ -141,7 +141,7 @@ fun FileCard(file: SentFile, modifier: Modifier = Modifier, kept: Boolean = true
             }
             if (state is FileDownloads.State.Downloaded) {
                 val margin = (FileRow.cardHeight - RowButton.size.height) / 2
-                CompositionLocalProvider(LocalSurface provides Surface.Secondary) {
+                CompositionLocalProvider(LocalSurface provides surface) {
                     RowButton(MediaFiles.revealTitle, MediaFiles.revealTitle, bordered = true, margin = PaddingValues(end = margin)) {
                         MediaFiles.share(state.file, file.name)
                     }

@@ -20,6 +20,15 @@ final class AttachedFilesView: FlippedView {
     private var shownIn: ShownIn?
     private var tiles: [TileView] = []
     private var cards: [FileCard] = []
+    /// What they lie on: a sent message's bubble, or the page under a queued one's outline.
+    private let surface: Surface
+
+    init(surface: Surface) {
+        self.surface = surface
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
 
     /// What the files add to the height of a row that is `width` wide, to place rows nobody has
     /// scrolled to yet.
@@ -60,7 +69,7 @@ final class AttachedFilesView: FlippedView {
         let pictured = files.filter(\.pictured)
         while tiles.count > pictured.count { tiles.removeLast().removeFromSuperview() }
         while tiles.count < pictured.count {
-            let tile = TileView()
+            let tile = TileView(surface: surface)
             tiles.append(tile)
             addSubview(tile)
         }
@@ -70,7 +79,7 @@ final class AttachedFilesView: FlippedView {
         let named = files.filter { !$0.pictured }
         while cards.count > named.count { cards.removeLast().removeFromSuperview() }
         while cards.count < named.count {
-            let card = FileCard()
+            let card = FileCard(surface: surface)
             cards.append(card)
             addSubview(card)
         }
@@ -110,9 +119,13 @@ final class AttachedFilesView: FlippedView {
         private let picture = PictureView()
         private var playButton: OverlayButton!
         private var shown: AttachedFile?
+        private let surface: Surface
 
-        override init(frame: CGRect) {
-            super.init(frame: frame)
+        init(surface: Surface) {
+            self.surface = surface
+            super.init(frame: .zero)
+            picture.backdrop = surface.platform
+            picture.edge = surface.platformBorder
             addSubview(picture)
             playButton = OverlayButton(.play, size: .regular, tooltip: "Play") { [weak self] in self?.onPress?(.zero) }
             addSubview(playButton)
@@ -162,7 +175,7 @@ final class AttachedFilesView: FlippedView {
         /// Shows the picture, on the checkerboard when it has parts that are seen through.
         private func show(_ image: CGImage?, key: String) {
             picture.picture = image
-            picture.tile = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key).pattern() : Theme.backgroundSecondary
+            picture.tile = Pictures.isSeenThrough(key) ? Pictures.checker(behind: key).pattern() : surface.platform
         }
 
         override func layoutNow() {

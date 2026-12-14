@@ -12,7 +12,7 @@ use motile_protocol::wire::Agent;
 
 use crate::models::{agent_name, last_component};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
 use crate::ui::{ActionButton, GatewayMark, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip};
@@ -97,14 +97,14 @@ impl RenderOnce for SenderAvatar {
                 .child(drop_from(anchor.bounds(), false, window).child(card));
             over_content(layer, window)
         });
-        let lit = c.background_secondary_accent;
+        let lit = Surface::Bubble.layer(Layer::Control, c);
         div()
             .id(self.id)
             .relative()
             .flex_none()
             .size(px(self.side))
             .rounded_full()
-            .bg(if open { lit } else { c.background_secondary })
+            .bg(if open { lit } else { Surface::Bubble.color(c) })
             .hover(move |style| style.bg(lit))
             .flex()
             .items_center()

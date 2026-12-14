@@ -260,7 +260,7 @@ final class ExpandButton: FlippedView {
     }
 
     private func light(_ lit: Bool) {
-        highlight.fill = lit ? Theme.backgroundSecondaryAccent : .clear
+        highlight.fill = lit ? Surface.bubble.platform(.control) : .clear
         title.color = lit ? Theme.foreground : Theme.mutedForeground
     }
 }
@@ -309,6 +309,9 @@ final class PictureView: LayerView {
     var radius = PictureView.radius { didSet { repaint() } }
     /// How large the picture is drawn; all of the box when not set.
     var drawn: CGSize? { didSet { relayout() } }
+    /// What fills the box until the picture is there, and its edge.
+    var backdrop = Theme.backgroundSecondary { didSet { repaint() } }
+    var edge = Theme.border { didSet { repaint() } }
     /// What lies behind a shown picture: `Pictures.checker(behind:)`.
     var tile = Theme.backgroundSecondary { didSet { repaint() } }
     /// Only the picture is hidden, its checkerboard and frame left in place: while the viewer's
@@ -345,11 +348,11 @@ final class PictureView: LayerView {
     override func paint(_ layer: CALayer) {
         if image.superlayer !== layer { layer.addSublayer(image) }
         image.contents = picture
-        layer.backgroundColor = resolved(picture == nil ? Theme.backgroundSecondary : tile)
+        layer.backgroundColor = resolved(picture == nil ? backdrop : tile)
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
         layer.masksToBounds = true
-        layer.borderColor = resolved(Theme.border)
+        layer.borderColor = resolved(edge)
         layer.borderWidth = 1
     }
 }
