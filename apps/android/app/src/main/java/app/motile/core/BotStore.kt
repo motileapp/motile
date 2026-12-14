@@ -255,6 +255,55 @@ fun AppStore.writeBotFile(bot: BotInfo, file: String, text: String, done: (Boole
     }
 }
 
+/** The versions of the bot's memory its server keeps, the latest first. */
+fun AppStore.memoryHistory(bot: BotInfo, done: (Result<List<MemoryVersion>>) -> Unit) {
+    val request = mapOf("type" to "bot_memory_history", "bot_id" to bot.id)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        done(result.map { answer -> answer.objects("versions").map(::MemoryVersion) })
+    }
+}
+
+fun AppStore.readMemoryVersion(bot: BotInfo, version: MemoryVersion, done: (Result<String>) -> Unit) {
+    val request = mapOf("type" to "read_memory_version", "bot_id" to bot.id, "version_id" to version.id)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result -> done(result.map { it.string("text") }) }
+}
+
+/** Writes the version back to its file. `done` says whether it was. */
+fun AppStore.restoreMemoryVersion(bot: BotInfo, version: MemoryVersion, done: (Boolean) -> Unit) {
+    val request = mapOf("type" to "restore_memory_version", "bot_id" to bot.id, "version_id" to version.id)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        if (result.isFailure) alert(result)
+        done(result.isSuccess)
+    }
+}
+
+/** A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server keeps. */
+data class MemoryVersion(
+    val id: Long,
+    val path: String,
+    /** Who changed it: "You", "Ada, in its chat"… */
+    val by: String,
+    val savedAt: Double,
+    val deleted: Boolean,
+    val added: Int,
+    val removed: Int,
+) {
+    constructor(json: JSON) : this(
+        json.long("id"), json.string("path"), json.string("by"), json.double("saved_at"), json.bool("deleted"),
+        json.int("added"), json.int("removed"),
+    )
+
+    /** "5m ago · memory/trips.md · +2 −1", as its row says it under who changed it. */
+    val detail: String
+        get() {
+            val ago = Time.ago(savedAt).let { if (it == "now") "just now" else "$it ago" }
+            val parts = mutableListOf(ago)
+            if (path != "MEMORY.md") parts += path
+            if (deleted) parts += "Deleted · −$removed" else if (added > 0 || removed > 0) parts += "+$added −$removed"
+            return parts.joinToString(" · ")
+        }
+}
+
 fun AppStore.openBotSettings(bot: BotInfo) {
     closePanel()
     if (Platform.panelCoversThread) rightPanel.isOpen = false

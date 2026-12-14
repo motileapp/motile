@@ -2947,7 +2947,7 @@ def answer_as_bot(message):
             turn.text(f"Here it is:\n\n```openui-lang\n{f.read()}```\n\nChange anything you like.")
     elif "greet the user in one or two sentences" in said:
         turn.text(f"Hi, I'm {name}. What would you like me to do for you?")
-    elif "save what matters to memory.md now" in said:
+    elif "save what matters now" in said:
         path = remember("Saved before a new session.")
         turn.tool("Edit", {"file_path": path, "old_string": "", "new_string": "Saved."}, "The file was updated.")
         turn.text("Saved to memory.")

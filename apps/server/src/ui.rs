@@ -310,6 +310,7 @@ note = Badge(\"Tuesday was the best day\", \"success\")";
             summary: None,
             repair: true,
             server: None,
+            journal_only: false,
         };
         item(id, ItemKind::Notice { notice, text: String::new() })
     }

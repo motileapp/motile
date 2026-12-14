@@ -275,6 +275,8 @@ pub struct Hub {
     children_told: broadcast::Sender<String>,
     /// How many of an agent's calls wait for each thread it started, by thread.
     waiting_on: std::sync::Mutex<HashMap<String, usize>>,
+    /// The notices of other servers being heard now, by server and key: one sent again waits.
+    hearing: std::sync::Mutex<linked::Hearing>,
     /// The threads agents started, by the agent that started each and the id it gave the request.
     started: std::sync::Mutex<HashMap<(String, String), String>>,
     /// The way to the account's other servers, once it is served.
@@ -497,6 +499,10 @@ struct Live {
     routine: Option<routines::RoutineTurn>,
     /// The members of a group chat that answer, one after another.
     members: Option<groups::Speaking>,
+    /// The bot's memory, as the process that runs keeps it over its turns.
+    memory: Option<bots::MemoryContext>,
+    /// The bot's turn that runs, for what it changes of its memory.
+    memory_turn: Option<bots::MemoryTurn>,
 }
 
 struct StartedTurn {
@@ -655,6 +661,7 @@ impl Hub {
             children_told,
             children_changes: std::sync::Mutex::new(Some(children_changes)),
             waiting_on: std::sync::Mutex::default(),
+            hearing: std::sync::Mutex::default(),
             started: std::sync::Mutex::default(),
             links: std::sync::OnceLock::new(),
             link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
@@ -2285,7 +2292,9 @@ impl Hub {
             // An agent that is only monitoring takes the message right away.
             let idle = run.received_result;
             live.note_skills(&message.skills);
-            if !idle || !live.write_prompt(&prompt(&message), &message.id) {
+            let (sent, memory) =
+                if idle { live.give_memory(&self.store, &prompt(&message)) } else { (String::new(), None) };
+            if !idle || !live.write_prompt(&sent, &message.id) {
                 live.queued.push(message);
                 if now && !idle && live.quiet.is_none() && live.steer(&self.store, live.queued.len() - 1)? {
                     return Ok(thread_id);
@@ -2294,6 +2303,7 @@ impl Hub {
                 live.send_activity();
                 return Ok(thread_id);
             }
+            live.begin_memory_turn(memory);
             live.append_queued(&self.store, message)?;
             self.resume(live)?;
             return Ok(thread_id);
@@ -5330,9 +5340,12 @@ impl Hub {
     /// resume wasn't there.
     fn start_agent(self: &Arc<Self>, live: &mut Live, prompt: String, retried: bool) -> anyhow::Result<()> {
         live.flush(&self.store)?;
+        live.memory = self.memory_of(live);
         if live.run.as_ref().is_some_and(|run| run.resting.is_some()) {
             let prompt_id = new_id();
-            if live.write_prompt(&prompt, &prompt_id) {
+            let (sent, memory) = live.give_memory(&self.store, &prompt);
+            if live.write_prompt(&sent, &prompt_id) {
+                live.begin_memory_turn(memory);
                 let message_seq = live.last_message_seq.unwrap_or(live.stored.next_seq);
                 live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
                 return self.resume(live);
@@ -5397,6 +5410,9 @@ impl Hub {
             (None, None) => None,
         };
         live.stored.session_id = session.session_id.clone();
+        // A new session reads the bot's memory itself; one resumed is told what changed of it.
+        let resumes = fork_from.is_some() || live.stored.session_id.is_some();
+        let (sent, memory) = live.memory_prompt(&self.store, &prompt, resumes);
         let thread = &live.stored.thread;
         let agent = thread.agent;
         let account = self.account_of(thread);
@@ -5425,6 +5441,7 @@ impl Hub {
             Ok(child) => child,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
         };
+        live.memory_turn = memory;
         if let Some(handoff) = &handoff {
             session.pending_through = Some(handoff.through);
             self.store.save_session(&thread.id, &continuation, &session)?;
@@ -5435,11 +5452,11 @@ impl Hub {
         let prompt_id = new_id();
         // Codex is given what the thread said as messages of its own once its thread is there.
         let opening = match (agent, &handoff) {
-            (Agent::Claude, Some(handoff)) => handoff.inline(&prompt),
-            _ => prompt.clone(),
+            (Agent::Claude, Some(handoff)) => handoff.inline(&sent),
+            _ => sent.clone(),
         };
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
-        let parser = Parser::new(&turn, &thread.cwd, &prompt, &prompt_id, spent_before, started);
+        let parser = Parser::new(&turn, &thread.cwd, &sent, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
             process_id: child.id().unwrap_or_default(),
@@ -5887,11 +5904,17 @@ impl Hub {
                     run.background = background;
                 }
             }
-            AgentEvent::Woke => self.resume(live)?,
+            AgentEvent::Woke => {
+                live.untold_memory_turn();
+                self.resume(live)?
+            }
             AgentEvent::TooLate { id } => {
                 let Some(message) = live.given.iter().find(|given| given.id == id) else { return Ok(()) };
                 let prompt = prompt(message);
-                live.write_prompt(&prompt, &id);
+                let (prompt, memory) = live.give_memory(store, &prompt);
+                if live.write_prompt(&prompt, &id) && memory.is_some() {
+                    live.begin_memory_turn(memory);
+                }
             }
             AgentEvent::Taken { id } => {
                 live.given.retain(|given| given.id != id);
@@ -5936,6 +5959,8 @@ impl Hub {
                     run.input = None;
                 }
                 live.append(store, ItemKind::Error { message, sign_in: None })?;
+                // Its turn ends here, as when the process exits without an answer.
+                live.keep_turn(store, new_id(), TurnOutcome::Failed);
             }
         }
         Ok(())
@@ -6067,6 +6092,8 @@ impl Hub {
             return;
         }
         let settled = live.settle(&self.store, run.as_ref(), exit_code, stderr, interrupted);
+        // The process is gone with any turn of it: what that changed is found as the next starts.
+        live.memory_turn = None;
         if let Err(error) = settled.and_then(|_| self.note_seen(live)) {
             tracing::error!(thread_id, "couldn't save the end of a turn: {error:#}");
         }
@@ -6324,6 +6351,7 @@ impl Hub {
             summary: Some(repair.summary),
             repair: true,
             server: None,
+            journal_only: false,
         };
         self.tell(live, notice, repair.text)
     }
@@ -6371,6 +6399,8 @@ impl Live {
             quiet: None,
             routine: None,
             members: None,
+            memory: None,
+            memory_turn: None,
             session_model: None,
             handoff_item: None,
             skills: Vec::new(),
@@ -6574,9 +6604,11 @@ impl Live {
     fn give(&mut self, store: &Store, index: usize) -> anyhow::Result<bool> {
         self.note_skills(&self.queued[index].skills.clone());
         let (prompt, id) = (prompt(&self.queued[index]), self.queued[index].id.clone());
+        let (prompt, memory) = self.give_memory(store, &prompt);
         if !self.write_prompt(&prompt, &id) {
             return Ok(false);
         }
+        self.begin_memory_turn(memory);
         self.note_given(store, index)?;
         Ok(true)
     }
@@ -6790,6 +6822,8 @@ impl Live {
 
     /// Keeps what the turn that ran did, as ending now with `outcome`.
     fn keep_turn(&mut self, store: &Store, id: String, outcome: TurnOutcome) {
+        self.end_memory_turn(store, outcome);
+        self.keep_for_journal(store, &id, outcome);
         let started = self.run.as_ref().map(|run| now() - run.started.elapsed().as_secs_f64());
         let tally =
             self.tally.take().unwrap_or_else(|| Tally::new(TurnStarter::Server, None, started.unwrap_or_else(now)));
@@ -6806,6 +6840,35 @@ impl Live {
             tracing::error!(thread_id = self.stored.thread.id, "couldn't note the end of a routine's run: {error:#}");
         }
         self.end_member_turn(outcome);
+    }
+
+    /// Keeps how the turn of an agent another started ended, read as it ends, until the journal of
+    /// the bot that started it has it. A turn cut by a usage limit or a restart goes on later.
+    fn keep_for_journal(&self, store: &Store, turn_id: &str, outcome: TurnOutcome) {
+        let settles = matches!(outcome, TurnOutcome::Done | TurnOutcome::Failed | TurnOutcome::Stopped);
+        let thread = &self.stored.thread;
+        if !settles || (thread.started_from().is_none() && self.stored.started_on.is_none()) {
+            return;
+        }
+        let kept = children::ended(store, &thread.id).and_then(|ended| {
+            let (status, summary) = match ended.status {
+                children::Status::Finished => ("finished", ended.reply),
+                children::Status::Failed => ("failed", ended.error),
+                _ => ("stopped", None),
+            };
+            let summary = summary.map(|summary| summary.chars().take(2000).collect());
+            let pending = crate::bot_memory::Pending {
+                thread_id: thread.id.clone(),
+                turn_id: turn_id.to_string(),
+                status: status.to_string(),
+                summary,
+                ended_at: now(),
+            };
+            store.add_pending_journal(&pending)
+        });
+        if let Err(error) = kept {
+            tracing::warn!(thread_id = thread.id, "couldn't keep how a turn ended for a journal: {error:#}");
+        }
     }
 
     /// Notes whether the turn waits for the user now.

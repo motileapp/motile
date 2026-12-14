@@ -7,7 +7,7 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::bots::groups::{GroupView, MemberView};
 use motile_core::bots::{BotView, PageView, RoutineView};
-use motile_protocol::wire::{BotFile, Trigger};
+use motile_protocol::wire::{BotFile, MemoryVersion, Trigger};
 
 use super::ROW_MARGIN;
 use super::state::Loaded;
@@ -254,7 +254,8 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
 
 // Memory
 
-/// The bot's `MEMORY.md`, shown as it reads, and edited in place.
+/// The bot's `MEMORY.md`, shown as it reads, and edited in place; and the versions of its memory
+/// its server keeps, each of which it can restore.
 pub struct MemoryView {
     store: Entity<Store>,
     bot_id: String,
@@ -262,11 +263,41 @@ pub struct MemoryView {
     blocks: Vec<Text>,
     draft: Option<Entity<TextareaState>>,
     saving: bool,
+    /// The versions, while they are shown in place of the memory.
+    history: Option<Loaded<Vec<MemoryVersion>>>,
+    /// The version shown, with its text once read.
+    opened: Option<(MemoryVersion, Loaded<Vec<Text>>)>,
+    restoring: bool,
+    history_scroll: UniformListScrollHandle,
+}
+
+/// Reads the bot's memory into the view, from the store it is asked of.
+fn read_memory(this: WeakEntity<MemoryView>, bot_id: &str, store: &mut Store) {
+    store.read_bot_file(bot_id, BotFile::Memory, move |store, read, cx| {
+        let _ = this.update(cx, |view, cx| match read {
+            Ok(text) => view.show(text, store, cx),
+            Err(message) => {
+                view.memory = Loaded::Failed(message);
+                cx.notify();
+            }
+        });
+    });
 }
 
 impl MemoryView {
     pub fn new(store: Entity<Store>, bot_id: String, cx: &mut Context<Self>) -> Self {
-        let mut view = Self { store, bot_id, memory: Loaded::Loading, blocks: Vec::new(), draft: None, saving: false };
+        let mut view = Self {
+            store,
+            bot_id,
+            memory: Loaded::Loading,
+            blocks: Vec::new(),
+            draft: None,
+            saving: false,
+            history: None,
+            opened: None,
+            restoring: false,
+            history_scroll: UniformListScrollHandle::new(),
+        };
         view.load(cx);
         view
     }
@@ -276,19 +307,8 @@ impl MemoryView {
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
-        let this = cx.entity().downgrade();
-        let bot_id = self.bot_id.clone();
-        self.store.update(cx, |store, _| {
-            store.read_bot_file(&bot_id, BotFile::Memory, move |store, read, cx| {
-                let _ = this.update(cx, |view, cx| match read {
-                    Ok(text) => view.show(text, store, cx),
-                    Err(message) => {
-                        view.memory = Loaded::Failed(message);
-                        cx.notify();
-                    }
-                });
-            });
-        });
+        let (this, bot_id) = (cx.entity().downgrade(), self.bot_id.clone());
+        self.store.update(cx, |store, _| read_memory(this, &bot_id, store));
     }
 
     /// Shows the text once the core has made its Markdown ready to draw.
@@ -339,6 +359,91 @@ impl MemoryView {
         cx.notify();
     }
 
+    fn open_history(&mut self, cx: &mut Context<Self>) {
+        self.history = Some(Loaded::Loading);
+        let (this, bot_id) = (cx.entity().downgrade(), self.bot_id.clone());
+        self.store.update(cx, |store, _| {
+            store.memory_history(&bot_id, move |_, read, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    if view.history.is_none() {
+                        return;
+                    }
+                    view.history = Some(match read {
+                        Ok(versions) => Loaded::Ready(versions),
+                        Err(message) => Loaded::Failed(message),
+                    });
+                    cx.notify();
+                });
+            });
+        });
+        cx.notify();
+    }
+
+    fn open(&mut self, version: MemoryVersion, cx: &mut Context<Self>) {
+        if version.deleted {
+            return;
+        }
+        let (this, bot_id, id) = (cx.entity().downgrade(), self.bot_id.clone(), version.id);
+        self.opened = Some((version, Loaded::Loading));
+        self.store.update(cx, |store, _| {
+            store.read_memory_version(&bot_id, id, move |store, read, cx| {
+                let text = match read {
+                    Ok(text) => text,
+                    Err(message) => {
+                        let _ = this.update(cx, |view, cx| {
+                            if let Some((_, text)) = view.opened.as_mut().filter(|(opened, _)| opened.id == id) {
+                                *text = Loaded::Failed(message);
+                            }
+                            cx.notify();
+                        });
+                        return;
+                    }
+                };
+                store.ask(Command::Markdown { text }, move |_, reply, cx| {
+                    let _ = this.update(cx, |view, cx| {
+                        if !view.opened.as_ref().is_some_and(|(opened, _)| opened.id == id) {
+                            return;
+                        }
+                        if let Some((_, text)) = view.opened.as_mut() {
+                            *text = match reply {
+                                Ok(answer) => Loaded::Ready(read_blocks(&answer["blocks"])),
+                                Err(error) => Loaded::Failed(error.message),
+                            };
+                        }
+                        cx.notify();
+                    });
+                });
+            });
+        });
+        cx.notify();
+    }
+
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        let Some((version, _)) = &self.opened else { return };
+        self.restoring = true;
+        let (this, bot_id, id) = (cx.entity().downgrade(), self.bot_id.clone(), version.id);
+        self.store.update(cx, |store, _| {
+            let reread = bot_id.clone();
+            store.restore_memory_version(&bot_id, id, move |store, restored, cx| {
+                let _ = this.update(cx, |view, cx| {
+                    view.restoring = false;
+                    if restored {
+                        // What was shown is no longer the memory: it is read again before it can be
+                        // edited.
+                        view.memory = Loaded::Loading;
+                        view.opened = None;
+                        view.history = None;
+                    }
+                    cx.notify();
+                });
+                if restored {
+                    read_memory(this, &reread, store);
+                }
+            });
+        });
+        cx.notify();
+    }
+
     fn bar(&self, cx: &mut Context<Self>) -> Div {
         let this = cx.entity().downgrade();
         let buttons = match &self.draft {
@@ -367,10 +472,17 @@ impl MemoryView {
                     )
             }
             None => {
-                let (reload, edit) = (this.clone(), this);
+                let (history, reload, edit) = (this.clone(), this.clone(), this);
                 div()
                     .flex()
                     .items_center()
+                    .child(
+                        ActionButton::icon("memory-history", "rotate-ccw-clock", "The memory's history")
+                            .margin(beside(0., BAR_GAP))
+                            .on_click(move |_, _, cx| {
+                                let _ = history.update(cx, |view, cx| view.open_history(cx));
+                            }),
+                    )
                     .child(
                         ActionButton::icon("memory-reload", "rotate-cw", "Read the memory again")
                             .margin(beside(0., BAR_GAP))
@@ -398,12 +510,169 @@ impl MemoryView {
             cx,
         )
     }
+
+    /// The bar over the history, or over a version of it with the button that restores it.
+    fn back_bar(&self, cx: &mut Context<Self>) -> Div {
+        let c = colors(cx);
+        let this = cx.entity().downgrade();
+        let (title, help) = match &self.opened {
+            Some((version, _)) => (version.path.clone(), "Back to the history"),
+            None => ("History".to_string(), "Back to the memory"),
+        };
+        let back = this.clone();
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap(px(BAR_GAP))
+            .child(ActionButton::icon("memory-back", "arrow-left", help).disabled(self.restoring).on_click(
+                move |_, _, cx| {
+                    let _ = back.update(cx, |view, cx| {
+                        if view.opened.take().is_none() {
+                            view.history = None;
+                        }
+                        cx.notify();
+                    });
+                },
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(TextSize::Sm)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground)
+                    .truncate()
+                    .child(title),
+            )
+            .when_some(self.opened.as_ref(), |content, (_, text)| {
+                content.child(
+                    ActionButton::new("memory-restore", "Restore")
+                        .primary()
+                        .pending(self.restoring)
+                        .disabled(text.value().is_none())
+                        .on_click(move |_, _, cx| {
+                            let _ = this.update(cx, |view, cx| view.restore(cx));
+                        }),
+                )
+            });
+        RightPanelView::bar_leading_button(content, cx)
+    }
+
+    fn history_body(&self, name: &str, cx: &mut Context<Self>) -> AnyElement {
+        match &self.history {
+            None | Some(Loaded::Loading) => RightPanelView::loading(cx),
+            Some(Loaded::Failed(message)) => RightPanelView::message(message.clone(), true, cx),
+            Some(Loaded::Ready(versions)) if versions.is_empty() => RightPanelView::message(
+                format!("No versions are kept yet. One is kept each time {name}'s memory changes."),
+                false,
+                cx,
+            ),
+            Some(Loaded::Ready(versions)) => uniform_list(
+                "memory-history",
+                versions.len(),
+                cx.processor(|view, range: std::ops::Range<usize>, _, cx| {
+                    let Some(Loaded::Ready(versions)) = &view.history else { return Vec::new() };
+                    versions[range].iter().map(|version| view.version_row(version, cx)).collect()
+                }),
+            )
+            .track_scroll(&self.history_scroll)
+            .size_full()
+            .px(px(6.))
+            .py(px(6.))
+            .pb(px(super::END_ROOM))
+            .into_any_element(),
+        }
+    }
+
+    /// A version of the memory: who changed it, when, which file and how much. A deletion can't be
+    /// opened.
+    fn version_row(&self, version: &MemoryVersion, cx: &mut Context<Self>) -> Stateful<Div> {
+        let c = colors(cx);
+        let group: SharedString = format!("memory-version-{}", version.id).into();
+        let detail = version_detail(version);
+        let deleted = version.deleted;
+        let this = cx.entity().downgrade();
+        let by = version.by.clone();
+        let version = version.clone();
+        div()
+            .id(group.clone())
+            .group(group.clone())
+            .relative()
+            .px(px(10.))
+            .py(px(8. + ROW_MARGIN))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .when(!deleted, |row| {
+                row.child(highlight(group, Radius::MD, edges(ROW_MARGIN, 0., ROW_MARGIN, 0.), false, cx))
+            })
+            .child(
+                div()
+                    .relative()
+                    .text_size(TextSize::Sm)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground)
+                    .truncate()
+                    .child(by),
+            )
+            .child(div().relative().text_size(TextSize::Xs).text_color(c.muted_foreground).truncate().child(detail))
+            .when(!deleted, |row| {
+                row.on_click(move |_, _, cx| {
+                    let _ = this.update(cx, |view, cx| view.open(version.clone(), cx));
+                })
+            })
+    }
+}
+
+/// "5m ago · memory/trips.md · +2 −1", as a version's row says it under who changed it.
+fn version_detail(version: &MemoryVersion) -> String {
+    let ago = match crate::models::ago(version.saved_at) {
+        now if now == "now" => "just now".to_string(),
+        ago => format!("{ago} ago"),
+    };
+    let mut parts = vec![ago];
+    if version.path != "MEMORY.md" {
+        parts.push(version.path.clone());
+    }
+    if version.deleted {
+        parts.push(format!("Deleted · −{}", version.removed));
+    } else if version.added > 0 || version.removed > 0 {
+        parts.push(format!("+{} −{}", version.added, version.removed));
+    }
+    parts.join(" · ")
 }
 
 impl Render for MemoryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let bar = self.bar(cx);
         let name = self.store.read(cx).bot(&self.bot_id).map(|bot| bot.bot.name.clone()).unwrap_or_default();
+        if let Some((_, text)) = &self.opened {
+            let body = match text {
+                Loaded::Loading => RightPanelView::loading(cx),
+                Loaded::Failed(message) => RightPanelView::message(message.clone(), true, cx),
+                Loaded::Ready(blocks) if blocks.is_empty() => {
+                    RightPanelView::message("This version is empty.", false, cx)
+                }
+                Loaded::Ready(blocks) => div()
+                    .id("bot-memory-version")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(div().p(px(14.)).pb(px(super::END_ROOM)).child(super::pull_request::text_blocks(
+                        "bot-memory-version",
+                        blocks,
+                        Surface::Background,
+                        cx,
+                    )))
+                    .into_any_element(),
+            };
+            return RightPanelView::surface(self.back_bar(cx), body);
+        }
+        if self.history.is_some() {
+            let body = self.history_body(&name, cx);
+            return RightPanelView::surface(self.back_bar(cx), body);
+        }
+        let bar = self.bar(cx);
         let body = match (&self.draft, &self.memory) {
             (Some(draft), _) => div().size_full().p(px(12.)).child(TextArea::new(draft).fills(true)).into_any_element(),
             (None, Loaded::Loading) => RightPanelView::loading(cx),

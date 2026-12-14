@@ -9,8 +9,8 @@ use motile_core::api::Section;
 use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotSection, BotView};
 use motile_protocol::wire::{
-    Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, ModelInfo, NewBot,
-    NewGroup, NewRoutine, Request,
+    Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, MemoryVersion, ModelInfo,
+    NewBot, NewGroup, NewRoutine, Request,
 };
 
 use super::{ComposerScope, Reply, Selection, Store, preferences};
@@ -584,6 +584,61 @@ impl Store {
                 store.fail(error);
             }
             done(store, written, cx);
+            cx.notify();
+        });
+    }
+
+    /// The versions of the bot's memory its server keeps, the latest first.
+    pub fn memory_history(
+        &mut self,
+        bot_id: &str,
+        then: impl FnOnce(&mut Store, Result<Vec<MemoryVersion>, String>, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::BotMemoryHistory { bot_id: bot_id.to_string() };
+        let command = motile_core::api::Command::Request { server_id, request };
+        let read = |mut answer: serde_json::Value| {
+            serde_json::from_value::<Vec<MemoryVersion>>(answer["versions"].take()).unwrap_or_default()
+        };
+        self.ask_read(command, read, move |store, versions, cx| {
+            then(store, versions.map_err(|error| error.message), cx);
+            cx.notify();
+        });
+    }
+
+    /// The text of a version of the bot's memory.
+    pub fn read_memory_version(
+        &mut self,
+        bot_id: &str,
+        version_id: i64,
+        then: impl FnOnce(&mut Store, Result<String, String>, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::ReadMemoryVersion { bot_id: bot_id.to_string(), version_id };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let text = reply
+                .map(|answer| answer["text"].as_str().unwrap_or_default().to_string())
+                .map_err(|error| error.message);
+            then(store, text, cx);
+            cx.notify();
+        });
+    }
+
+    /// Writes a version of the bot's memory back to its file. `done` hears whether it was.
+    pub fn restore_memory_version(
+        &mut self,
+        bot_id: &str,
+        version_id: i64,
+        done: impl FnOnce(&mut Store, bool, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::RestoreMemoryVersion { bot_id: bot_id.to_string(), version_id };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let restored = reply.is_ok();
+            if let Err(error) = reply {
+                store.fail(error);
+            }
+            done(store, restored, cx);
             cx.notify();
         });
     }

@@ -4005,6 +4005,7 @@ mod tests {
             summary: Some("It compiles.".into()),
             repair: false,
             server: None,
+            journal_only: false,
         };
         let notice = Item { created_at: 12.0, ..item("n", 5, ItemKind::Notice { notice, text: String::new() }) };
         let mut transcript = Transcript::new("");

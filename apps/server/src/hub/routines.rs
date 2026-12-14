@@ -50,6 +50,10 @@ pub(super) struct RoutineTurn {
 }
 
 impl RoutineTurn {
+    pub(super) fn routine_id(&self) -> &str {
+        &self.routine_id
+    }
+
     /// It runs still: the routine's run hasn't ended.
     pub(super) fn runs(&self) -> bool {
         self.outcome.is_none()

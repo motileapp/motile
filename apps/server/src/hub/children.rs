@@ -20,8 +20,8 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
 use super::{Caller, Hub, Live, NewMessage, Slot, TitleSource, agent_name, new_id, plain_message, thread_worktree};
-use crate::git;
 use crate::mcp::StartAgent;
+use crate::{bot_memory, git};
 
 /// The tool call that starts an agent, whatever the agent calls the server.
 const START_TOOL: &str = "__start_agent";
@@ -777,27 +777,9 @@ impl Hub {
         state.status = match now_doing {
             Some(status) => status,
             None => {
-                let items = self.store.last_turn(&thread.id)?;
-                let ended = items.iter().rev().find_map(|item| match &item.kind {
-                    ItemKind::TurnEnd { summary } => Some(summary.clone()),
-                    _ => None,
-                });
-                state.reply = items.iter().rev().find_map(|item| match &item.kind {
-                    ItemKind::Assistant { text } => Some(text.clone()),
-                    ItemKind::Compaction { before, after } => Some(compacted_text(*before, *after)),
-                    _ => None,
-                });
-                state.error = items.iter().rev().find_map(|item| match &item.kind {
-                    ItemKind::Error { message, .. } => Some(message.clone()),
-                    _ => None,
-                });
-                match ended {
-                    Some(summary) if summary.stopped => Status::Stopped,
-                    Some(summary) if summary.is_error => Status::Failed,
-                    _ if state.error.is_some() => Status::Failed,
-                    Some(_) => Status::Finished,
-                    None => Status::Stopped,
-                }
+                let ended = ended(&self.store, &thread.id)?;
+                (state.reply, state.error) = (ended.reply, ended.error);
+                ended.status
             }
         };
         if state.status == Status::WaitingForUsageLimit {
@@ -822,6 +804,7 @@ impl Hub {
         let Some(mut changes) = changes else { return };
         let hub = self.clone();
         tokio::spawn(async move {
+            hub.flush_journals().await;
             while let Some(first) = changes.recv().await {
                 let mut changed = vec![first];
                 while let Ok(more) = changes.try_recv() {
@@ -843,7 +826,7 @@ impl Hub {
     /// started it what it is to hear.
     async fn tell_parent(self: &Arc<Self>, child_id: &str) -> anyhow::Result<()> {
         let Some(parent) = self.slot(child_id).and_then(|slot| slot.reports_to()) else { return Ok(()) };
-        let (agent, notice) = {
+        let (agent, notice, told) = {
             let Some(mut child) = self.live(child_id).await else { return Ok(()) };
             let state = self.state_of(&mut child)?;
             let agent = self.subagent_of(&child, &state)?;
@@ -852,12 +835,38 @@ impl Hub {
             }
             let waited_on = self.lock_waiting().contains_key(child_id);
             let notice = if waited_on { None } else { self.notice_due(&mut child, &state)? };
-            (agent, notice)
+            // The turn a notice tells of, which the parent's server keeps in its bot's journal then.
+            let settled = |notice: &AgentNotice| {
+                matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
+            };
+            let told = match &notice {
+                Some((notice, _)) if parent.server.is_some() && settled(notice) => {
+                    self.store.last_turn_end(child_id)?
+                }
+                _ => None,
+            };
+            (agent, notice, told)
         };
+        let told_turn = told.as_ref().map(|(turn, _)| turn.clone());
+        let heard = self.hear_of_child(&parent, agent, notice, told).await;
+        // After the notice, which may say the turn the journal is to have, is kept to be sent.
+        let told_turn = told_turn.filter(|_| heard.is_ok());
+        self.flush_journal_of(child_id, told_turn.as_deref()).await;
+        heard
+    }
+
+    /// Has the parent's tool call show the agent as it is, and tells it the notice.
+    async fn hear_of_child(
+        self: &Arc<Self>,
+        parent: &ThreadParent,
+        agent: Subagent,
+        notice: Option<(AgentNotice, String)>,
+        told: Option<(String, f64)>,
+    ) -> anyhow::Result<()> {
         if let Some(server) = &parent.server {
             if let Some((notice, text)) = notice {
                 let text = text + &self.reached_here().await;
-                self.send_link_notice(server, &parent.thread_id, notice, text)?;
+                self.send_link_notice(server, &parent.thread_id, notice, text, told)?;
             }
             return Ok(());
         }
@@ -976,6 +985,89 @@ impl Hub {
         Ok(usage.iter().filter_map(|usage| prices.cost(usage)).reduce(|total, cost| total + cost))
     }
 
+    /// Gives the journal of the bot whose chat started the agent the turns of it that it is yet to
+    /// have: on this server, or by a notice only for the journal to the server the chat is on,
+    /// unless the notice the chat is told now, of the turn `told`, says it. Each is kept until it
+    /// has gone.
+    fn flush_journal(&self, child: &Live, told: Option<&str>) -> anyhow::Result<()> {
+        let thread = &child.stored.thread;
+        let pending = self.store.pending_journal(&thread.id)?;
+        if pending.is_empty() {
+            return Ok(());
+        }
+        let parent = self.slot(&thread.id).and_then(|slot| slot.reports_to());
+        let mut written = false;
+        for turn in pending {
+            let (outcome, event) = match turn.status.as_str() {
+                "finished" => ("Finished", NoticeEvent::Finished),
+                "failed" => ("Failed", NoticeEvent::Failed),
+                _ => ("Stopped", NoticeEvent::Stopped),
+            };
+            match &parent {
+                Some(ThreadParent { server: None, thread_id: parent_id, .. }) => {
+                    let line = bot_memory::Unwritten {
+                        chat_id: parent_id.clone(),
+                        thread_id: thread.id.clone(),
+                        turn_id: turn.turn_id.clone(),
+                        title: thread.title.clone(),
+                        server: None,
+                        outcome: outcome.to_string(),
+                        summary: turn.summary.clone(),
+                        at: turn.ended_at,
+                    };
+                    self.store.add_unwritten(&line)?;
+                    written = true;
+                }
+                Some(ThreadParent { server: Some(server), thread_id: parent_id, .. })
+                    if told != Some(turn.turn_id.as_str()) =>
+                {
+                    let notice = AgentNotice {
+                        thread_id: thread.id.clone(),
+                        title: thread.title.clone(),
+                        event,
+                        agent: thread.agent,
+                        summary: turn.summary.as_deref().map(one_line),
+                        repair: false,
+                        server: None,
+                        journal_only: true,
+                    };
+                    // Said only by a server from before `journal_only`, which tells it.
+                    let text = format!("Agent \"{}\" ({}) {}.", thread.title, thread.id, outcome.to_lowercase());
+                    let ended = Some((turn.turn_id.clone(), turn.ended_at));
+                    self.send_link_notice(server, parent_id, notice, text, ended)?;
+                }
+                _ => {}
+            }
+            self.store.journal_has(&thread.id, &turn.turn_id)?;
+        }
+        if written {
+            self.write_journals();
+        }
+        Ok(())
+    }
+
+    /// `flush_journal` of the agent of `child_id`, whose failure is only noted: what it couldn't
+    /// do is kept, and done with the agent's next change or as the server starts.
+    async fn flush_journal_of(&self, child_id: &str, told: Option<&str>) {
+        let Some(child) = self.live(child_id).await else { return };
+        if let Err(error) = self.flush_journal(&child, told) {
+            tracing::warn!(child_id, "couldn't add to a bot's journal: {error:#}");
+        }
+    }
+
+    /// Gives the journals the turns they are yet to have, as the server starts: those that ended
+    /// as it stopped.
+    pub(super) async fn flush_journals(self: &Arc<Self>) {
+        let threads = self.store.threads_pending_journal().unwrap_or_else(|error| {
+            tracing::warn!("couldn't read the turns the journals are yet to have: {error:#}");
+            Vec::new()
+        });
+        for thread_id in threads {
+            self.flush_journal_of(&thread_id, None).await;
+        }
+        self.write_journals();
+    }
+
     /// What the agent that started the thread is to be told of it now, once.
     fn notice_due(&self, live: &mut Live, state: &ChildState) -> anyhow::Result<Option<(AgentNotice, String)>> {
         if !live.stored.reports {
@@ -1070,6 +1162,7 @@ impl Hub {
             summary,
             repair: false,
             server: None,
+            journal_only: false,
         };
         Ok(Some((notice, text)))
     }
@@ -1077,8 +1170,19 @@ impl Hub {
     /// Tells the thread's agent what the notice is about: at once while it works, in a turn of its
     /// own when it doesn't, and after the turn it is about to start otherwise.
     pub(super) fn tell(self: &Arc<Self>, live: &mut Live, notice: AgentNotice, text: String) -> anyhow::Result<()> {
+        self.tell_as(live, notice, text, new_id())
+    }
+
+    /// `tell`, as the message `id`, which it keeps when it waits and in the transcript.
+    pub(super) fn tell_as(
+        self: &Arc<Self>,
+        live: &mut Live,
+        notice: AgentNotice,
+        text: String,
+        id: String,
+    ) -> anyhow::Result<()> {
         let queued = Queued {
-            id: new_id(),
+            id,
             text,
             attachments: Vec::new(),
             media: Vec::new(),
@@ -1360,6 +1464,39 @@ fn reset_json(reset: &motile_protocol::wire::LimitReset) -> Value {
     let expires_at = reset.expires_at.and_then(|at| chrono::DateTime::from_timestamp(at as i64, 0));
     json!({"id": reset.id, "refills": refills, "left": reset.left, "expires_at": expires_at.map(|at| at.to_rfc3339()),
            "usable_now": reset.usable, "only_at_a_limit": reset.needs_limit})
+}
+
+/// How a thread's last turn ended, with its reply or its error.
+pub(super) struct Ended {
+    pub status: Status,
+    pub reply: Option<String>,
+    pub error: Option<String>,
+}
+
+/// How the thread's last turn ended, as its items say.
+pub(super) fn ended(store: &crate::store::Store, thread_id: &str) -> rusqlite::Result<Ended> {
+    let items = store.last_turn(thread_id)?;
+    let summary = items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::TurnEnd { summary } => Some(summary.clone()),
+        _ => None,
+    });
+    let reply = items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::Assistant { text } => Some(text.clone()),
+        ItemKind::Compaction { before, after } => Some(compacted_text(*before, *after)),
+        _ => None,
+    });
+    let error = items.iter().rev().find_map(|item| match &item.kind {
+        ItemKind::Error { message, .. } => Some(message.clone()),
+        _ => None,
+    });
+    let status = match summary {
+        Some(summary) if summary.stopped => Status::Stopped,
+        Some(summary) if summary.is_error => Status::Failed,
+        _ if error.is_some() => Status::Failed,
+        Some(_) => Status::Finished,
+        None => Status::Stopped,
+    };
+    Ok(Ended { status, reply, error })
 }
 
 #[cfg(test)]

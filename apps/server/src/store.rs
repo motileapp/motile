@@ -62,11 +62,16 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0045_groups.sql"),
     include_str!("../migrations/0046_items_showing_media.sql"),
     include_str!("../migrations/0047_worktree_last_branch.sql"),
+    include_str!("../migrations/0048_bot_memory.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
 /// one another.
 const READERS: usize = 4;
+
+/// How long the keys of the notices heard from other servers are kept, in seconds: far longer than
+/// a notice is sent again for.
+const HEARD_KEPT: f64 = 30.0 * 24.0 * 60.0 * 60.0;
 
 pub struct Store {
     connection: Mutex<Connection>,
@@ -182,6 +187,8 @@ pub struct Session {
     pub last_turn_at: Option<f64>,
     /// The id of the account it last took a turn with.
     pub account: Option<String>,
+    /// The latest version of its bot's memory it was told of, or read as it began.
+    pub memory_seen: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -386,7 +393,7 @@ impl Store {
         let connection = self.connection();
         let mut statement = connection.prepare(
             "SELECT agent, sessions_folder, session_id, model, seen_through_seq, pending_through_seq, context_used,
-                    context_window, last_turn_at, account, member
+                    context_window, last_turn_at, account, member, memory_seen
              FROM thread_sessions WHERE thread_id = ?1",
         )?;
         let count = |row: &rusqlite::Row, index| row.get::<_, Option<i64>>(index).map(|count| count.map(|n| n as u64));
@@ -405,6 +412,7 @@ impl Store {
                 context_window: count(row, 7)?,
                 last_turn_at: row.get(8)?,
                 account: row.get(9)?,
+                memory_seen: row.get(11)?,
             };
             Ok((continuation, session))
         })?;
@@ -424,8 +432,9 @@ impl Store {
     ) -> rusqlite::Result<()> {
         self.connection().execute(
             "INSERT OR REPLACE INTO thread_sessions (thread_id, agent, sessions_folder, session_id, model,
-                 seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account, member)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                 seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account, member,
+                 memory_seen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
             params![
                 thread_id,
                 as_text(&continuation.agent),
@@ -439,6 +448,7 @@ impl Store {
                 session.last_turn_at,
                 session.account,
                 continuation.member,
+                session.memory_seen,
             ],
         )?;
         Ok(())
@@ -496,8 +506,22 @@ impl Store {
     }
 
     pub fn delete_thread(&self, thread_id: &str) -> rusqlite::Result<()> {
-        self.connection().execute("DELETE FROM threads WHERE id = ?1", [thread_id])?;
+        let connection = self.connection();
+        connection.execute("DELETE FROM threads WHERE id = ?1", [thread_id])?;
+        connection.execute("DELETE FROM journaled_turns WHERE thread_id = ?1", [thread_id])?;
+        connection.execute("DELETE FROM journal_outbox WHERE thread_id = ?1", [thread_id])?;
         Ok(())
+    }
+
+    /// The id of the thread's latest turn and when it ended, as it was kept then.
+    pub fn last_turn_end(&self, thread_id: &str) -> rusqlite::Result<Option<(String, f64)>> {
+        self.connection()
+            .query_row(
+                "SELECT id, ended_at FROM turns WHERE thread_id = ?1 ORDER BY ended_at DESC, rowid DESC LIMIT 1",
+                [thread_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
     }
 
     pub fn save_media(&self, thread_id: &str, media_id: &str) -> rusqlite::Result<()> {
@@ -969,6 +993,27 @@ impl Store {
     }
 
     /// Keeps a request for `server` until it reaches it.
+    /// Whether the notice `key` from `server` was heard.
+    pub fn heard_link_notice(&self, server: &str, key: &str) -> rusqlite::Result<bool> {
+        self.connection().query_row(
+            "SELECT EXISTS (SELECT 1 FROM heard_link_notices WHERE server = ?1 AND key = ?2)",
+            [server, key],
+            |row| row.get(0),
+        )
+    }
+
+    /// Notes that the notice `key` from `server` was heard, forgetting those heard long ago.
+    pub fn note_link_notice_heard(&self, server: &str, key: &str) -> rusqlite::Result<()> {
+        let connection = self.connection();
+        let now = motile_protocol::now();
+        connection.execute("DELETE FROM heard_link_notices WHERE heard_at < ?1", [now - HEARD_KEPT])?;
+        connection.execute(
+            "INSERT OR IGNORE INTO heard_link_notices (server, key, heard_at) VALUES (?1, ?2, ?3)",
+            params![server, key, now],
+        )?;
+        Ok(())
+    }
+
     pub fn save_link_notice(&self, server: &str, request: &LinkRequest) -> rusqlite::Result<()> {
         let request = serde_json::to_string(request).unwrap_or_default();
         self.connection().execute(
@@ -988,6 +1033,13 @@ impl Store {
             .into_iter()
             .filter_map(|(id, server, request)| Some((id, server, serde_json::from_str(&request).ok()?)));
         Ok(read.collect())
+    }
+
+    /// Whether the notice `id` waits to be sent for longer than `seconds`.
+    pub fn link_notice_older_than(&self, id: i64, seconds: f64) -> bool {
+        let created: rusqlite::Result<f64> =
+            self.connection().query_row("SELECT created_at FROM link_notices WHERE id = ?1", [id], |row| row.get(0));
+        created.is_ok_and(|created| motile_protocol::now() - created > seconds)
     }
 
     pub fn forget_link_notice(&self, id: i64) -> rusqlite::Result<()> {
@@ -1211,6 +1263,17 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_notice_from_another_server_is_heard_once_however_often_it_comes() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        assert!(!store.heard_link_notice("s1", "k1").unwrap());
+        store.note_link_notice_heard("s1", "k1").unwrap();
+        store.note_link_notice_heard("s1", "k1").unwrap();
+        assert!(store.heard_link_notice("s1", "k1").unwrap(), "sent again, its answer lost");
+        assert!(!store.heard_link_notice("s2", "k1").unwrap(), "another server's");
+    }
 
     #[test]
     fn a_threads_media_is_counted_by_message_leaving_out_files_tool_calls_and_its_agents() {

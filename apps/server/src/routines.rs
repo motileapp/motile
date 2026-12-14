@@ -16,8 +16,10 @@ use crate::store::{Store, as_text, from_text};
 
 pub const TIDY_MEMORY: &str = "Tidy memory";
 pub const TIDY_MEMORY_AT: &str = "03:00";
-pub const TIDY_MEMORY_PROMPT: &str = "Tidy MEMORY.md: merge the entries that say the same thing, drop the ones that \
-     are stale or no longer true, and keep it short. If it needs no change, call nothing_new.";
+pub const TIDY_MEMORY_PROMPT: &str = "Tidy your memory: merge the lines of MEMORY.md that say the same thing, keeping \
+     the earliest date, drop the ones that are stale or no longer true, move long ones into memory/<topic>.md, and \
+     keep it short and the newest first. Don't make up dates for lines that have none, and leave memory/journal/ \
+     as it is. If it needs no change, call nothing_new.";
 /// A run due longer ago than this was missed: the server was off or asleep at the time.
 pub const MISSED_AFTER: f64 = 5.0 * 60.0;
 /// How many failed runs in a row pause a routine.
@@ -336,7 +338,8 @@ impl Store {
                 routine.id,
                 record.bot_id,
                 routine.name,
-                routine.prompt,
+                // A built-in routine that keeps the server's prompt follows it as it changes.
+                if routine.built_in && routine.prompt == TIDY_MEMORY_PROMPT { "" } else { routine.prompt.as_str() },
                 serde_json::to_string(&routine.trigger).unwrap_or_default(),
                 routine.enabled,
                 routine.time_zone,
@@ -445,10 +448,10 @@ mod tests {
     #[test]
     fn a_watch_tells_the_bot_what_its_check_returned_cut_short() {
         let mut routine = tidy_memory("b", "UTC", 0.0).routine;
-        assert!(run_prompt(&routine, None).starts_with("The routine \"Tidy memory\" runs now. Tidy MEMORY.md"));
+        assert!(run_prompt(&routine, None).starts_with("The routine \"Tidy memory\" runs now. Tidy your memory"));
         routine.trigger = Trigger::Watch { check: WatchCheck::Command("git log -1".into()), every_minutes: 5 };
         let prompt = run_prompt(&routine, Some(&"x".repeat(5000)));
         assert!(prompt.contains("Its check, `git log -1`, returns something new"));
-        assert!(prompt.contains("[cut short]") && prompt.len() < 4400);
+        assert!(prompt.contains("[cut short]") && prompt.len() < routine.prompt.len() + 4200);
     }
 }

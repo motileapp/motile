@@ -190,6 +190,7 @@ enum Symbol: String {
     case ricrac = "ricrac"
     case rocket = "\u{e286}"
     case `repeat` = "\u{e146}"
+    case rotateCcwClock = "\u{e1f5}"
     case rotateCw = "\u{e149}"
     case scrollText = "\u{e45f}"
     case scissors = "\u{e14e}"

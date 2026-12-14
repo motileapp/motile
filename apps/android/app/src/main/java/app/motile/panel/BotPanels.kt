@@ -47,7 +47,11 @@ import app.motile.core.deleteRoutine
 import app.motile.core.objects
 import app.motile.core.openGroupSettings
 import app.motile.core.openPage
+import app.motile.core.MemoryVersion
+import app.motile.core.memoryHistory
 import app.motile.core.readBotFile
+import app.motile.core.readMemoryVersion
+import app.motile.core.restoreMemoryVersion
 import app.motile.core.runRoutine
 import app.motile.core.setRoutine
 import app.motile.core.writeBotFile
@@ -233,7 +237,10 @@ private sealed interface Memory {
     data class Ready(val text: String, val blocks: List<JSON>) : Memory
 }
 
-/** A bot's `MEMORY.md`, shown as it reads, and edited in place. */
+/** A version of the memory, shown with its text once that is read. */
+private data class OpenedVersion(val version: MemoryVersion, val text: Memory)
+
+/** A bot's `MEMORY.md`, shown as it reads, and edited in place; and the versions of its memory its server keeps, each of which it can restore. */
 @Composable
 fun BotMemorySurface(bot: BotInfo) {
     val store = LocalStore.current
@@ -241,10 +248,38 @@ fun BotMemorySurface(bot: BotInfo) {
     var draft by remember(bot.id) { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
     var asked by remember { mutableIntStateOf(0) }
+    /** The versions, while they are shown in place of the memory. */
+    var history by remember(bot.id) { mutableStateOf<History?>(null) }
+    var opened by remember(bot.id) { mutableStateOf<OpenedVersion?>(null) }
+    var restoring by remember { mutableStateOf(false) }
     val ready = memory as? Memory.Ready
     fun show(text: String) {
         store.core.send("markdown", mapOf("text" to text), read = { it.objects("blocks") }) { result ->
             memory = Memory.Ready(text, result.getOrNull() ?: emptyList())
+        }
+    }
+    fun openHistory() {
+        history = History.Loading
+        store.memoryHistory(bot) { result ->
+            if (history == null) return@memoryHistory
+            history = result.fold({ History.Ready(it) }, { History.Failed(it.message ?: "Couldn't read the memory's history.") })
+        }
+    }
+    fun open(version: MemoryVersion) {
+        if (version.deleted) return
+        opened = OpenedVersion(version, Memory.Loading)
+        store.readMemoryVersion(bot, version) { result ->
+            if (opened?.version != version) return@readMemoryVersion
+            result.onFailure { opened = OpenedVersion(version, Memory.Failed(it.message ?: "Couldn't read that version.")) }
+            result.onSuccess { text ->
+                store.core.send("markdown", mapOf("text" to text), read = { it.objects("blocks") }) { read ->
+                    if (opened?.version != version) return@send
+                    opened = OpenedVersion(
+                        version,
+                        read.fold({ Memory.Ready(text, it) }, { Memory.Failed(it.message ?: "Couldn't show that version.") }),
+                    )
+                }
+            }
         }
     }
     LaunchedEffect(bot.id, asked) {
@@ -253,6 +288,43 @@ fun BotMemorySurface(bot: BotInfo) {
         }
     }
     Column(Modifier.fillMaxSize()) {
+        opened?.let { shown ->
+            PanelBar(leadsWithButton = true) {
+                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the history", disabled = restoring) { opened = null }
+                Text(shown.version.path, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
+                ActionButton("Restore", variant = ButtonVariant.Primary, pending = restoring, disabled = shown.text !is Memory.Ready) {
+                    restoring = true
+                    store.restoreMemoryVersion(bot, shown.version) { restored ->
+                        restoring = false
+                        if (!restored) return@restoreMemoryVersion
+                        // What was shown is no longer the memory: it is read again before it can be edited.
+                        memory = Memory.Loading
+                        opened = null
+                        history = null
+                        asked += 1
+                    }
+                }
+            }
+            return@Column MemoryText(shown.text, empty = "This version is empty.")
+        }
+        history?.let { shown ->
+            PanelBar(leadsWithButton = true) {
+                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the memory") { history = null }
+                Text("History", Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
+            }
+            when (shown) {
+                History.Loading -> PanelLoading()
+                is History.Failed -> PanelMessage(shown.message, failed = true)
+                is History.Ready -> if (shown.versions.isEmpty()) {
+                    PanelMessage("No versions are kept yet. One is kept each time ${bot.name}'s memory changes.")
+                } else {
+                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
+                        items(shown.versions, key = { it.id }) { version -> MemoryVersionRow(version) { open(version) } }
+                    }
+                }
+            }
+            return@Column
+        }
         PanelBar {
             Text("MEMORY.md", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
             Spacer(Modifier.weight(1f))
@@ -269,6 +341,7 @@ fun BotMemorySurface(bot: BotInfo) {
                     }
                 }
             } else {
+                ActionButton(icon = Symbol.RotateCcwClock, help = "The memory's history", margin = beside(end = panelBarGap)) { openHistory() }
                 ActionButton(icon = Symbol.RotateCw, help = "Read the memory again", margin = beside(end = panelBarGap)) { asked += 1 }
                 ActionButton(icon = Symbol.Pencil, help = "Edit the memory", disabled = ready == null) { draft = ready?.text ?: "" }
             }
@@ -276,19 +349,52 @@ fun BotMemorySurface(bot: BotInfo) {
         draft?.let { editing ->
             return@Column TextArea("What ${bot.name} remembers", editing, { draft = it }, Modifier.fillMaxWidth().padding(12.dp), fills = true)
         }
-        when (val shown = memory) {
-            Memory.Loading -> PanelLoading()
-            is Memory.Failed -> PanelMessage(shown.message, failed = true)
-            is Memory.Ready -> if (shown.text.isBlank()) {
-                PanelMessage("${bot.name} remembers nothing yet. Tell it to remember something, or edit its memory.")
-            } else {
-                SelectionContainer {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
-                        val palette = LocalPalette.current
-                        PullRequestTextView(remember(shown, palette) { PullRequestText.blocks(shown.blocks, strong = true) })
-                    }
+        MemoryText(memory, empty = "${bot.name} remembers nothing yet. Tell it to remember something, or edit its memory.")
+    }
+}
+
+/** What the versions of a bot's memory are, as they were last read. */
+private sealed interface History {
+    data object Loading : History
+    data class Failed(val message: String) : History
+    data class Ready(val versions: List<MemoryVersion>) : History
+}
+
+/** A memory's text as it reads, or `empty` when it has none. */
+@Composable
+private fun MemoryText(shown: Memory, empty: String) {
+    when (shown) {
+        Memory.Loading -> PanelLoading()
+        is Memory.Failed -> PanelMessage(shown.message, failed = true)
+        is Memory.Ready -> if (shown.text.isBlank()) {
+            PanelMessage(empty)
+        } else {
+            SelectionContainer {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+                    val palette = LocalPalette.current
+                    PullRequestTextView(remember(shown, palette) { PullRequestText.blocks(shown.blocks, strong = true) })
                 }
             }
+        }
+    }
+}
+
+/** A version of the memory: who changed it, when, which file and how much. A deletion can't be opened. */
+@Composable
+private fun MemoryVersionRow(version: MemoryVersion, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    HighlightButton(
+        onClick,
+        Modifier.fillMaxWidth().semantics { contentDescription = "${version.by}, ${version.detail}" },
+        enabled = !version.deleted,
+        inset = panelRowMargin,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(version.by, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+            Text(version.detail, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
         }
     }
 }
