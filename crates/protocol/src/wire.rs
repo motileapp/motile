@@ -639,6 +639,23 @@ pub enum BotFile {
     Memory,
 }
 
+/// A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server
+/// keeps.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct MemoryVersion {
+    pub id: i64,
+    pub path: String,
+    /// Who changed it, as the clients show it: "You", "Ada, in its chat"…
+    pub by: String,
+    pub saved_at: f64,
+    /// The file was deleted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    /// The lines it has and hasn't against the version of the same file before it.
+    pub added: u32,
+    pub removed: u32,
+}
+
 impl BotFile {
     pub fn name(self) -> &'static str {
         match self {
@@ -1054,6 +1071,9 @@ pub struct AgentNotice {
     /// The server `thread_id` is on, by key, when it is another one, linked to this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// Only for the journal of the bot whose chat started the agent: its agent isn't told.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub journal_only: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -1697,6 +1717,21 @@ pub enum Request {
         bot_id: String,
         file: BotFile,
         text: String,
+    },
+    /// The versions of the bot's memory its server keeps, the latest first. `BotMemoryHistory`
+    /// answers.
+    BotMemoryHistory {
+        bot_id: String,
+    },
+    /// The text of one of them. `BotFile` answers.
+    ReadMemoryVersion {
+        bot_id: String,
+        version_id: i64,
+    },
+    /// Writes one of them back to its file.
+    RestoreMemoryVersion {
+        bot_id: String,
+        version_id: i64,
     },
     /// `Routines` answers.
     ListRoutines {
@@ -4500,6 +4535,9 @@ pub enum Message {
     BotFile {
         text: String,
     },
+    BotMemoryHistory {
+        versions: Vec<MemoryVersion>,
+    },
     Routines {
         routines: Vec<Routine>,
     },
@@ -4898,7 +4936,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (9, "9e08ad7ccd271438".to_string()),
+            (9, "af81ffec321c78e2".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -5033,6 +5071,7 @@ mod tests {
             summary: None,
             repair: true,
             server: None,
+            journal_only: false,
         };
 
         let json = serde_json::to_value(&notice).unwrap();

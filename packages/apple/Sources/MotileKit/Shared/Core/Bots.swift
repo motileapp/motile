@@ -489,6 +489,30 @@ extension AppStore {
         }
     }
 
+    /// The versions of the bot's memory its server keeps, the latest first.
+    func memoryHistory(_ bot: BotInfo, done: @escaping (Result<[MemoryVersion], CoreBridge.CoreError>) -> Void) {
+        let request: JSON = ["type": "bot_memory_history", "bot_id": bot.id]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { result in
+            done(result.map { $0.objects("versions").map(MemoryVersion.init) })
+        }
+    }
+
+    func readMemoryVersion(_ bot: BotInfo, _ version: MemoryVersion, done: @escaping (Result<String, CoreBridge.CoreError>) -> Void) {
+        let request: JSON = ["type": "read_memory_version", "bot_id": bot.id, "version_id": version.id]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { result in
+            done(result.map { $0.string("text") })
+        }
+    }
+
+    /// Writes the version back to its file. `done` says whether it was.
+    func restoreMemoryVersion(_ bot: BotInfo, _ version: MemoryVersion, done: @escaping (Bool) -> Void) {
+        let request: JSON = ["type": "restore_memory_version", "bot_id": bot.id, "version_id": version.id]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+            done((try? result.get()) != nil)
+        }
+    }
+
     func openBotSettings(_ bot: BotInfo) {
         closePanel()
         closeRoute()
@@ -608,5 +632,40 @@ private struct EyeMotion: ViewModifier {
                 LinearKeyframe(0, duration: 1.0)
             }
         }
+    }
+}
+
+/// A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server
+/// keeps.
+struct MemoryVersion: Identifiable, Equatable {
+    let id: Int
+    let path: String
+    /// Who changed it: "You", "Ada, in its chat"…
+    let by: String
+    let savedAt: Double
+    let deleted: Bool
+    let added: Int
+    let removed: Int
+
+    init(_ json: JSON) {
+        id = json.int("id")
+        path = json.string("path")
+        by = json.string("by")
+        savedAt = json.double("saved_at")
+        deleted = json.bool("deleted")
+        added = json.int("added")
+        removed = json.int("removed")
+    }
+
+    /// "5m ago · memory/trips.md · +2 −1", as its row says it under who changed it.
+    var detail: String {
+        var parts = [ActionsTime.ago(savedAt)]
+        if path != "MEMORY.md" { parts.append(path) }
+        if deleted {
+            parts.append("Deleted · −\(removed)")
+        } else if added > 0 || removed > 0 {
+            parts.append("+\(added) −\(removed)")
+        }
+        return parts.joined(separator: " · ")
     }
 }

@@ -1100,8 +1100,7 @@ fn message_meta(
     let c = colors(cx);
     let copied = ctx.copied(row_id);
     let shown = ctx.meta_shown(row_id) || copied;
-    let time =
-        div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).whitespace_nowrap().child(stamp);
+    let time = div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).whitespace_nowrap().child(stamp);
     let buttons = div().flex().items_center().children(buttons.into_iter().map(ActionButton::quiet));
     let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center().gap(px(META_GAP));
     let meta = if trailing { meta.justify_end().child(time).child(buttons) } else { meta.child(buttons).child(time) };

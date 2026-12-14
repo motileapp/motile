@@ -91,8 +91,9 @@ pub fn greeting_prompt(name: &str) -> String {
 
 /// The prompt of the hidden turn before the bot's session is replaced by a new one.
 pub const SAVE_MEMORY_PROMPT: &str = "Your context is nearly full, and your next turn starts a new session that \
-     remembers only what MEMORY.md says. Save what matters to MEMORY.md now: durable facts, what the user wants, \
-     and where your work stands. Keep it short. Reply with one short line once it is saved.";
+     remembers only what your memory says. Save what matters now: durable facts, what the user wants, and where your \
+     work stands, as dated lines in MEMORY.md, the newest first, with longer notes in memory/<topic>.md. Keep \
+     MEMORY.md short. Reply with one short line once it is saved.";
 
 /// What a bot's agent is told in place of what a thread's agent is.
 pub fn instructions(brief: &BotBrief) -> String {
@@ -100,8 +101,13 @@ pub fn instructions(brief: &BotBrief) -> String {
     format!(
         "\n\nYou are {name}, a bot on the user's server {server}. Your home folder is {home}. You keep your \
          instructions in AGENTS.md there: rewrite it when the user tells you what you are for or how to work. \
-         MEMORY.md there is your memory: read AGENTS.md and MEMORY.md at the start of every session, write durable \
-         facts to MEMORY.md as you learn them, and keep it short. Your chat with the user is endless. Set your \
+         MEMORY.md there is your memory: read AGENTS.md and MEMORY.md at the start of every session, and write \
+         durable facts to MEMORY.md as you learn them. Keep it short: one line per fact, starting with the date you \
+         learned it (YYYY-MM-DD), the newest first. Longer notes go in memory/<topic>.md, each named by a line of \
+         MEMORY.md; read one when you need it. The server writes memory/journal/YYYY-MM.md: a line each time an \
+         agent you started finishes, fails or is stopped, so that past work is found there once it has left \
+         MEMORY.md. Never keep secrets in your memory. The server keeps every version of it, which the user can \
+         restore. Your chat with the user is endless. Set your \
          one-line description with the motile tool update_bot once you know what you are for. Routines are what \
          you do by yourself: on a schedule, or when what a command or a page returns changes. Make and change them with the motile tools create_routine, \
          update_routine, delete_routine and list_routines when the user asks for something to be done regularly. \

@@ -187,6 +187,7 @@ enum class Symbol(val character: String?) {
     /** Ricrac's logo, which Lucide doesn't have. */
     Ricrac(null),
     Rocket("\uE286"),
+    RotateCcwClock("\uE1F5"),
     RotateCw("\uE149"),
     ScrollText("\uE45F"),
     Scissors("\uE14E"),

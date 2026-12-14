@@ -629,8 +629,12 @@ impl Hub {
         parent_thread_id: &str,
         notice: AgentNotice,
         text: String,
+        ended: Option<(String, f64)>,
     ) -> anyhow::Result<()> {
-        let request = LinkRequest::Notice { parent_thread_id: parent_thread_id.to_string(), notice, text };
+        let key = Some(super::new_id());
+        let parent_thread_id = parent_thread_id.to_string();
+        let (turn, ended_at) = ended.unzip();
+        let request = LinkRequest::Notice { parent_thread_id, notice, text, key, turn, ended_at };
         self.store.save_link_notice(server, &request)?;
         self.notices_due.notify_one();
         Ok(())
@@ -653,6 +657,14 @@ impl Hub {
                 match links.request(&server, &request).await {
                     Ok(LinkReply::Ok) => {}
                     Ok(LinkReply::Error { message }) => tracing::warn!(server, "a notice was refused: {message}"),
+                    Ok(LinkReply::Retry { message }) if !self.store.link_notice_older_than(id, GIVE_UP_AFTER) => {
+                        tracing::debug!(server, "a notice is to be sent again: {message}");
+                        unreached.insert(server);
+                        continue;
+                    }
+                    Ok(LinkReply::Retry { message }) => {
+                        tracing::warn!(server, "a notice couldn't be heard for a day, and is let go: {message}");
+                    }
                     Ok(other) => tracing::warn!(server, "a notice was answered {other:?}"),
                     Err(error) => {
                         tracing::debug!(server, "couldn't deliver a notice: {error:#}");
@@ -677,15 +689,52 @@ impl Hub {
         }
     }
 
-    /// Tells the agent of `parent_thread_id` what happened to an agent it started on `from`.
-    async fn hear_notice(
+    /// `hear_notice`, once for each `key`: a notice sent again, its answer lost on the way, is only
+    /// answered.
+    async fn hear_notice_once(
         self: &Arc<Self>,
         from: &str,
         parent_thread_id: &str,
-        notice: AgentNotice,
-        text: String,
+        heard: Heard,
+        key: Option<&str>,
     ) -> anyhow::Result<()> {
+        let Some(key) = key else { return self.hear_notice(from, parent_thread_id, heard).await };
+        let id = (from.to_string(), key.to_string());
+        let one = self.lock_hearing().entry(id.clone()).or_default().clone();
+        let heard = {
+            let _hearing = one.lock().await;
+            if self.store.heard_link_notice(from, key)? {
+                Ok(())
+            } else {
+                // Kept as heard once it has been, so that one lost on the way is heard when it comes again.
+                let heard = self.hear_notice(from, parent_thread_id, heard).await;
+                if heard.is_ok() {
+                    self.store.note_link_notice_heard(from, key)?;
+                }
+                heard
+            }
+        };
+        let mut hearing = self.lock_hearing();
+        if hearing.get(&id).is_some_and(|kept| Arc::ptr_eq(kept, &one) && Arc::strong_count(kept) == 2) {
+            hearing.remove(&id);
+        }
+        heard
+    }
+
+    fn lock_hearing(&self) -> std::sync::MutexGuard<'_, Hearing> {
+        self.hearing.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Tells the agent of `parent_thread_id` what happened to an agent it started on `from`.
+    async fn hear_notice(self: &Arc<Self>, from: &str, parent_thread_id: &str, heard: Heard) -> anyhow::Result<()> {
+        let Heard { notice, text, turn, key } = heard;
         let notice = AgentNotice { server: Some(from.to_string()), ..notice };
+        if notice.journal_only {
+            // Only for the journal: of a turn the agent that started it saw, or wasn't told of. What
+            // this server keeps of the agent changes with what it is told.
+            let live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+            return self.journal_heard(&live, &notice, from, turn).await;
+        }
         let started = {
             let used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
             let started = used.agents.iter().find(|agent| agent.server == from && agent.thread_id == notice.thread_id);
@@ -708,7 +757,36 @@ impl Hub {
             })?;
         }
         self.count_agents(&mut live);
-        self.tell(&mut live, notice, text)
+        // Kept for the journal before the agent is told: the whole notice comes again when it can't be.
+        self.journal_heard(&live, &notice, from, turn).await?;
+        let Some(key) = key else { return self.tell(&mut live, notice, text) };
+        // Told as the message `key`: one sent again after the server stopped as it was told isn't
+        // told twice.
+        let told =
+            live.queued.iter().any(|queued| queued.id == key) || self.store.item(parent_thread_id, &key)?.is_some();
+        if told {
+            return Ok(());
+        }
+        self.tell_as(&mut live, notice, text, key)
+    }
+
+    /// Adds what the notice from `from` says to the journal of the bot whose chat `live` is.
+    async fn journal_heard(
+        &self,
+        live: &Live,
+        notice: &AgentNotice,
+        from: &str,
+        turn: Option<(String, f64)>,
+    ) -> anyhow::Result<()> {
+        if live.stored.bot_id.is_none() {
+            return Ok(());
+        }
+        let name = match self.links() {
+            Some(links) => self.server_name(&links, from).await,
+            None => from.chars().take(8).collect(),
+        };
+        let turn = turn.as_ref().map(|(turn, at)| (turn.as_str(), *at));
+        self.note_in_journal(live, notice, &name, turn)
     }
 
     /// Answers a request of another server of the account, along a link the account has: a call or
@@ -736,15 +814,26 @@ impl Hub {
                 let caller = Caller { thread_id: caller.thread_id.clone(), remote: Some((from.to_string(), caller)) };
                 self.run_tool(&caller, &tool, arguments).await.map(|result| LinkReply::Tool { result })
             }
-            LinkRequest::Notice { parent_thread_id, notice, text } => {
-                self.hear_notice(from, &parent_thread_id, notice, text).await.map(|_| LinkReply::Ok)
+            LinkRequest::Notice { parent_thread_id, notice, text, key, turn, ended_at } => {
+                let turn = turn.map(|turn| (turn, ended_at.unwrap_or_else(now)));
+                let heard = Heard { notice, text, turn, key: key.clone() };
+                if self.live(&parent_thread_id).await.is_none() {
+                    // The agent to tell is gone: there is no one to tell, then or later.
+                    return LinkReply::Error { message: "That thread is no longer on this server.".to_string() };
+                }
+                // What fails on the way is this server's own, such as its database: told again later.
+                let heard = self.hear_notice_once(from, &parent_thread_id, heard, key.as_deref()).await;
+                heard.context(TryAgain).map(|_| LinkReply::Ok)
             }
             LinkRequest::Move { moved } => {
                 self.receive_move(from, *moved, recv).await.map(|thread_id| LinkReply::Moved { thread_id })
             }
             LinkRequest::Ping | LinkRequest::Update { .. } | LinkRequest::Back => Ok(LinkReply::Ok),
         };
-        answered.unwrap_or_else(|error| LinkReply::Error { message: error_text(&error) })
+        answered.unwrap_or_else(|error| match error.downcast_ref::<TryAgain>() {
+            Some(_) => LinkReply::Retry { message: error_text(&error) },
+            None => LinkReply::Error { message: error_text(&error) },
+        })
     }
 
     pub(super) fn server_map(&self) -> ServerMap {
@@ -832,4 +921,30 @@ fn cut(text: &str) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.to_string(),
     }
+}
+
+/// How long a notice the other server can't hear yet is sent again for, in seconds.
+const GIVE_UP_AFTER: f64 = 24.0 * 60.0 * 60.0;
+
+/// What another server asked couldn't be done now, but can be later: it is to send it again.
+#[derive(Debug)]
+struct TryAgain;
+
+impl std::fmt::Display for TryAgain {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Try again later.")
+    }
+}
+
+/// The notices of other servers being heard, by server and key, each held while it is.
+pub(super) type Hearing = HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
+
+/// A notice another server sent, with what its agent is told and the turn it tells of.
+struct Heard {
+    notice: AgentNotice,
+    text: String,
+    /// The turn it tells the end of, and when that was.
+    turn: Option<(String, f64)>,
+    /// The same each time it is sent.
+    key: Option<String>,
 }

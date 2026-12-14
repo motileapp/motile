@@ -7,8 +7,8 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use motile_protocol::now;
 use motile_protocol::wire::{
-    Actor, Bot, BotChange, BotFile, BotMessage, ItemKind, Message, NewBot, Page, Thread, ThreadChange, TurnOutcome,
-    TurnStarter, bot_project_id,
+    Actor, AgentNotice, Bot, BotChange, BotFile, BotMessage, ItemKind, MemoryVersion, Message, NewBot, NoticeEvent,
+    Page, Thread, ThreadChange, TurnOutcome, TurnStarter, bot_project_id,
 };
 use rmcp::model::{CallToolRequestParams, CallToolResponse};
 
@@ -16,11 +16,12 @@ use super::routines::Pending;
 use super::{Hub, Live, Slot, checked, new_id};
 use crate::activity::Tally;
 use crate::agents::environment::Environment;
+use crate::bot_memory::{self, Author};
 use crate::bots::{self, BotBrief, BotRecord};
 use crate::computer_use::DriverAccess;
 use crate::computer_use::bots::{BotScreens, Refused};
 use crate::routines::{self as routine, RoutineRecord};
-use crate::store::{Store, StoredThread, TitleSource};
+use crate::store::{Continuation, Store, StoredThread, TitleSource};
 
 /// A bot as the server keeps it, and as the clients were last told.
 pub(super) struct BotState {
@@ -289,6 +290,7 @@ impl Hub {
         }
         self.delete_one(&chat_id).await?;
         self.store.delete_bot(bot_id)?;
+        self.store.delete_memory_of(bot_id)?;
         self.store.delete_routines_of(bot_id)?;
         self.store.delete_pages_of(bot_id)?;
         self.lock_bots().remove(bot_id);
@@ -311,7 +313,138 @@ impl Hub {
 
     pub fn write_bot_file(&self, bot_id: &str, file: BotFile, text: &str) -> anyhow::Result<()> {
         self.known_bot(bot_id)?;
-        bots::write_file(&self.bot_home(bot_id), file, text)
+        match file {
+            BotFile::Memory => bot_memory::write_by_user(&self.store, bot_id, &self.bot_home(bot_id), text),
+            BotFile::Instructions => bots::write_file(&self.bot_home(bot_id), file, text),
+        }
+    }
+
+    /// The versions of the bot's memory the server keeps, the latest first, with who changed each.
+    pub fn memory_history(&self, bot_id: &str) -> anyhow::Result<Vec<MemoryVersion>> {
+        self.known_bot(bot_id)?;
+        let versions = self.store.memory_versions(bot_id)?;
+        Ok(versions
+            .into_iter()
+            .map(|version| MemoryVersion {
+                id: version.id,
+                by: self.memory_author(bot_id, &version.by, version.restored_from.is_some()),
+                path: version.path,
+                saved_at: version.saved_at,
+                deleted: version.text.is_none(),
+                added: version.added,
+                removed: version.removed,
+            })
+            .collect())
+    }
+
+    pub fn read_memory_version(&self, bot_id: &str, version_id: i64) -> anyhow::Result<String> {
+        self.known_bot(bot_id)?;
+        let Some(version) = self.store.memory_version(bot_id, version_id)? else {
+            bail!("That version of the memory is no longer kept.");
+        };
+        version.text.with_context(|| format!("{} was deleted in that version.", version.path))
+    }
+
+    pub fn restore_memory_version(&self, bot_id: &str, version_id: i64) -> anyhow::Result<()> {
+        self.known_bot(bot_id)?;
+        bot_memory::restore(&self.store, bot_id, &self.bot_home(bot_id), version_id)
+    }
+
+    /// Who changed a version of the bot's memory, as the clients show it.
+    fn memory_author(&self, bot_id: &str, by: &Author, restored: bool) -> String {
+        let bots = self.lock_bots();
+        let Some(state) = bots.get(bot_id) else { return String::new() };
+        let name = state.record.name.clone();
+        match by {
+            Author::User if restored => "You, restoring an earlier version".to_string(),
+            Author::User => "You".to_string(),
+            Author::Outside => "Changed outside a turn".to_string(),
+            Author::Start => "As it was when its history began".to_string(),
+            Author::Bot { saving: true, .. } => format!("{name}, before a new session"),
+            Author::Bot { routine: Some(routine_id), .. } => {
+                match state.routines.iter().find(|record| record.routine.id == *routine_id) {
+                    Some(record) => format!("{name}, running {}", record.routine.name),
+                    None => format!("{name}, running a routine"),
+                }
+            }
+            Author::Bot { thread_id, .. } if *thread_id == state.record.chat_id => format!("{name}, in its chat"),
+            Author::Bot { thread_id, .. } => {
+                drop(bots);
+                let group = self.slot(thread_id).and_then(|slot| slot.group);
+                let title = group.and_then(|group| self.lock_groups().get(&group).map(|kept| kept.group.title.clone()));
+                match title.filter(|title| !title.is_empty()) {
+                    Some(title) => format!("{name}, in {title}"),
+                    None => format!("{name}, in a group chat"),
+                }
+            }
+        }
+    }
+
+    /// What the agent of the chat keeps of its bot's memory over its turns: the bot whose memory it
+    /// is, its home, and the session whose turns they are.
+    pub(super) fn memory_of(&self, live: &Live) -> Option<MemoryContext> {
+        let bot_id = live.stored.bot_id.clone().or_else(|| live.speaking().map(str::to_string))?;
+        let home = self.bot_home(&bot_id);
+        Some(MemoryContext { bot_id, home, continuation: self.continuation(&live.stored.thread) })
+    }
+
+    /// Adds to the journal of the bot whose chat this is what came of an agent it started on
+    /// another server, `server`, as the notice from there says: of its turn `turn`, which ended
+    /// `at`, when that server says.
+    pub(super) fn note_in_journal(
+        &self,
+        live: &Live,
+        notice: &AgentNotice,
+        server: &str,
+        turn: Option<(&str, f64)>,
+    ) -> anyhow::Result<()> {
+        let outcome = match notice.event {
+            _ if notice.repair => return Ok(()),
+            NoticeEvent::Finished => "Finished",
+            NoticeEvent::Failed => "Failed",
+            NoticeEvent::Stopped => "Stopped",
+            _ => return Ok(()),
+        };
+        let line = bot_memory::Unwritten {
+            chat_id: live.stored.thread.id.clone(),
+            thread_id: notice.thread_id.clone(),
+            // A server from before turns were sent: its notice is the turn.
+            turn_id: turn.map_or_else(new_id, |(turn, _)| turn.to_string()),
+            title: notice.title.clone(),
+            server: Some(server.to_string()),
+            outcome: outcome.to_string(),
+            summary: notice.summary.clone(),
+            at: turn.map_or_else(now, |(_, at)| at),
+        };
+        self.store.add_unwritten(&line)?;
+        self.write_journals();
+        Ok(())
+    }
+
+    /// Writes the lines the journals are yet to have, each kept until it is: those that couldn't
+    /// be are tried again with the next, and as the server starts.
+    pub(super) fn write_journals(&self) {
+        let lines = self.store.unwritten().unwrap_or_else(|error| {
+            tracing::warn!("couldn't read the lines the journals are yet to have: {error:#}");
+            Vec::new()
+        });
+        for line in lines {
+            let written = self
+                .journal_agent(&line.chat_id, &line.entry())
+                .and_then(|()| Ok(self.store.written(&line.thread_id, &line.turn_id)?));
+            if let Err(error) = written {
+                tracing::warn!(chat_id = line.chat_id, "couldn't add to a bot's journal: {error:#}");
+            }
+        }
+    }
+
+    /// Adds the entry to the journal of the bot whose chat is `chat_id`, when it is one.
+    pub(super) fn journal_agent(&self, chat_id: &str, entry: &bot_memory::Entry) -> anyhow::Result<()> {
+        let Some(bot_id) = self.slot(chat_id).and_then(|slot| slot.bot) else { return Ok(()) };
+        let Some(time_zone) = self.lock_bots().get(&bot_id).map(|state| state.record.time_zone.clone()) else {
+            return Ok(());
+        };
+        bot_memory::journal(&self.store, &bot_id, &self.bot_home(&bot_id), &time_zone, entry)
     }
 
     fn known_bot(&self, bot_id: &str) -> anyhow::Result<()> {
@@ -487,7 +620,102 @@ impl Hub {
     }
 }
 
+/// What the agent of a chat keeps of its bot's memory over its turns.
+#[derive(Clone)]
+pub(super) struct MemoryContext {
+    bot_id: String,
+    home: PathBuf,
+    /// The session whose turns they are.
+    continuation: Continuation,
+}
+
+/// The turn of a bot that runs: the latest version of its memory its session was told of, or read
+/// as it began. `None` for a command or a turn the agent started by itself, which leave what it
+/// has seen as it was.
+pub(super) struct MemoryTurn {
+    offered: Option<i64>,
+}
+
 impl Live {
+    /// The prompt of a turn of the bot that starts now, after what changed of its memory since its
+    /// session last saw it, when the session `resumes`; and the turn, to hand to `begin_memory_turn`
+    /// once the agent was given the prompt. Keeps what changed on disk meanwhile.
+    pub(super) fn memory_prompt(&mut self, store: &Store, prompt: &str, resumes: bool) -> (String, Option<MemoryTurn>) {
+        let Some(memory) = self.memory.clone() else { return (prompt.to_string(), None) };
+        let command = prompt.starts_with('/');
+        let thread_id = self.stored.thread.id.clone();
+        let seen =
+            store.session(&thread_id, &memory.continuation).ok().flatten().and_then(|session| session.memory_seen);
+        let prepared = bot_memory::prepare(store, &memory.bot_id, &memory.home, &thread_id, seen, resumes && !command);
+        let prepared = match prepared {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                tracing::warn!(thread_id, "couldn't read a bot's memory: {error:#}");
+                return (prompt.to_string(), Some(MemoryTurn { offered: None }));
+            }
+        };
+        let turn = MemoryTurn { offered: (!command).then_some(prepared.latest) };
+        match prepared.note {
+            Some(note) => (format!("{note}\n\n{prompt}"), Some(turn)),
+            None => (prompt.to_string(), Some(turn)),
+        }
+    }
+
+    /// The bot's turn that the agent was given now. `None` leaves the turn that runs as it is.
+    pub(super) fn begin_memory_turn(&mut self, turn: Option<MemoryTurn>) {
+        if turn.is_some() {
+            self.memory_turn = turn;
+        }
+    }
+
+    /// The prompt, with what changed of the memory, for a turn the agent is given now unless one
+    /// still runs, whose end is told apart from this one's.
+    pub(super) fn give_memory(&mut self, store: &Store, prompt: &str) -> (String, Option<MemoryTurn>) {
+        if self.memory_turn.is_some() {
+            return (prompt.to_string(), None);
+        }
+        self.memory_prompt(store, prompt, true)
+    }
+
+    /// A turn the agent started by itself, which nothing told of its memory.
+    pub(super) fn untold_memory_turn(&mut self) {
+        if self.memory.is_some() && self.memory_turn.is_none() {
+            self.memory_turn = Some(MemoryTurn { offered: None });
+        }
+    }
+
+    /// Keeps what the bot's turn that ended changed of its memory, and, once it ended as it should,
+    /// what its session has seen.
+    pub(super) fn end_memory_turn(&mut self, store: &Store, outcome: TurnOutcome) {
+        let (Some(mut turn), Some(memory)) = (self.memory_turn.take(), self.memory.clone()) else { return };
+        // One that failed or was stopped may not have read what it was told: it is told again.
+        if outcome != TurnOutcome::Done {
+            turn.offered = None;
+        }
+        let by = Author::Bot {
+            thread_id: self.stored.thread.id.clone(),
+            routine: self.routine.as_ref().map(|run| run.routine_id().to_string()),
+            saving: self.quiet.as_ref().is_some_and(|quiet| !quiet.done),
+        };
+        let thread_id = &self.stored.thread.id;
+        let seen = match bot_memory::end_turn(store, &memory.bot_id, &memory.home, &by, turn.offered) {
+            Ok(seen) => seen,
+            Err(error) => {
+                tracing::warn!(thread_id, "couldn't keep what a bot's turn changed of its memory: {error:#}");
+                return;
+            }
+        };
+        let Some(seen) = seen else { return };
+        let saved = store.session(thread_id, &memory.continuation).and_then(|session| {
+            let mut session = session.unwrap_or_default();
+            session.memory_seen = Some(seen);
+            store.save_session(thread_id, &memory.continuation, &session)
+        });
+        if let Err(error) = saved {
+            tracing::warn!(thread_id, "couldn't note what a session has seen of its memory: {error:#}");
+        }
+    }
+
     /// Ends the hidden turn that saved the bot's memory: the chat shows that it did, and the next
     /// turn starts a new session, told what was said.
     pub(super) fn end_quiet_turn(&mut self, store: &Store, outcome: TurnOutcome) -> anyhow::Result<()> {

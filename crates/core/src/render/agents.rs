@@ -635,6 +635,7 @@ mod tests {
             summary: None,
             repair,
             server: None,
+            journal_only: false,
         };
 
         let repair = noticed(&item, &notice(NoticeEvent::Failed, true));

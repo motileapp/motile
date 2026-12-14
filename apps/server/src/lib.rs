@@ -6,6 +6,7 @@ pub mod agent_accounts;
 pub mod agents;
 pub mod alerts;
 pub mod backup;
+pub mod bot_memory;
 pub mod bots;
 pub mod computer_use;
 pub mod config;

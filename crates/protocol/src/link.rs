@@ -79,6 +79,15 @@ pub enum LinkRequest {
         /// What the parent's agent is told, as it would be of an agent of its own server.
         #[serde(default)]
         text: String,
+        /// The same each time the notice is sent again, so that it is heard once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+        /// The id of the turn whose end it tells of, which the parent's journal keeps once.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        turn: Option<String>,
+        /// When that turn ended.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at: Option<f64>,
     },
     /// A thread moves to the server that hears it; `work_bytes` bytes of its work follow on the
     /// stream, as `MovedThread` describes.
@@ -106,6 +115,11 @@ pub enum LinkReply {
         thread_id: String,
     },
     Error {
+        message: String,
+    },
+    /// It couldn't be done now, but can be later: the sender keeps it and sends it again. A server
+    /// from before it reads it as one it couldn't reach, and does the same.
+    Retry {
         message: String,
     },
 }

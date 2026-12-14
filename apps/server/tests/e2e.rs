@@ -26,13 +26,13 @@ use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
     ComputerUse, ComputerUseState, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind, FileKind, GitAction,
-    GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow, LineComment, MergeMethod,
-    Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference, Preferences,
-    Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued, ReactionKind, Request,
-    RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo, ServerReason, ServerUpdate, Side,
-    Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup,
-    WriterPurpose,
+    GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion,
+    MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference,
+    Preferences, Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
+    ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo,
+    ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall,
+    ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck,
+    WorkflowRunAction, WorktreeCleanup, WriterPurpose,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -4513,7 +4513,8 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
 
 #[tokio::test]
 async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_merged() {
-    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let mut harness =
+        Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("FAKE_GH_CALLS_FILE", "gh-calls.txt")]).await;
     let connection = harness.connect().await;
     let (project, bin) = project_with_a_branch(&harness, &connection).await;
     let repository = harness.dir.path().join("repository");
@@ -4588,8 +4589,24 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     // A thread archived before its agent's pull request was looked up, which merged since, is
     // cleaned up once the server starts again.
     let (thread_id, worktree) = worked("greet-loudly").await;
+    // `gh` writes down the folder of each call, so this counts the server's looks for a pull
+    // request in this worktree; the one on archiving has to find none.
+    let (calls, folder) = (harness.dir.path().join("gh-calls.txt"), std::fs::canonicalize(&worktree).unwrap());
+    let looks = || {
+        let read = std::fs::read_to_string(&calls).unwrap_or_default();
+        let looks = read.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+        looks
+            .filter(|call| {
+                call["arguments"]
+                    .as_array()
+                    .is_some_and(|arguments| arguments.starts_with(&[json!("pr"), json!("view")]))
+                    && call["folder"].as_str().is_some_and(|ran_in| Path::new(ran_in) == folder)
+            })
+            .count()
+    };
+    let looked = looks();
     archive(&connection, &thread_id).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(eventually(|| looks() > looked).await, "the archived thread's pull request wasn't looked up");
     gh(&worktree, &["pr", "create", "--title", "Greet loudly", "--body", "Loudly"]);
     gh(&worktree, &["pr", "merge", "8", "--squash"]);
     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -8168,6 +8185,42 @@ async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across
 }
 
 #[tokio::test]
+async fn a_bot_keeps_each_turn_of_its_agents_on_a_linked_server_in_its_journal_once() {
+    let (studio, workshop, connection, _project) = linked_servers(&[(0, 1)]).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let bot = create_bot(&connection, "Juniper").await;
+    bot_rested_after(&mut list, None).await;
+
+    // One it waits for, which it isn't told of, and one it is told of: its journal has both.
+    let start = |title: &str, wait: bool| json!({"prompt": "Look over greet.py slowly and say what you would change.", "title": title, "wait": wait});
+    let workshop_key = workshop.key();
+    let forward = |start| studio.hub.forward_tool(&bot.chat_id, &workshop_key, "start_agent", start);
+    let waited = forward(start("Waited", true)).await.unwrap()["id"].as_str().unwrap().to_string();
+    let told = forward(start("Told", false)).await.unwrap()["id"].as_str().unwrap().to_string();
+
+    let journal = studio.dir.path().join(format!("bots/{}/memory/journal", bot.id));
+    let lines_of = |id: &str| {
+        let Some(Ok(month)) = std::fs::read_dir(&journal).ok().and_then(|mut months| months.next()) else {
+            return (0, String::new());
+        };
+        let text = std::fs::read_to_string(month.path()).unwrap_or_default();
+        (text.lines().filter(|line| line.contains(&format!("(thread {id}, on "))).count(), text)
+    };
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    while (lines_of(&waited).0 == 0 || lines_of(&told).0 == 0) && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    while !workshop.hub.store().link_notices().unwrap().is_empty() && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (waited_lines, text) = lines_of(&waited);
+    assert_eq!((waited_lines, lines_of(&told).0), (1, 1), "{text}");
+    assert!(text.contains(" Finished \"Waited\" ") && text.contains(" Finished \"Told\" "), "{text}");
+}
+
+#[tokio::test]
 async fn an_agent_on_a_server_without_the_repository_has_it_cloned_there() {
     let (_studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     workshop.hub.remove_project(&project_of(&workshop, &workshop.connect().await).await.id).await.unwrap();
@@ -8517,6 +8570,13 @@ async fn bot_rested_after(list: &mut Follow, after: Option<f64>) -> Bot {
     bot_where(list, |bot| !bot.running && bot.turn_ended_at > after).await
 }
 
+async fn memory_history(connection: &Connection, bot_id: &str) -> Vec<MemoryVersion> {
+    match connection.request(&Request::BotMemoryHistory { bot_id: bot_id.to_string() }).await.unwrap() {
+        Message::BotMemoryHistory { versions } => versions,
+        other => panic!("expected the memory's history, got {other:?}"),
+    }
+}
+
 async fn bot_file(connection: &Connection, bot_id: &str, file: BotFile) -> String {
     let request = Request::ReadBotFile { bot_id: bot_id.to_string(), file };
     match connection.request(&request).await.unwrap() {
@@ -8550,6 +8610,28 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
     let remembered = bot_rested_after(&mut list, greeted.turn_ended_at).await;
     assert_eq!(remembered.latest.unwrap().text, "I'll remember that.");
     assert_eq!(bot_file(&connection, &bot.id, BotFile::Memory).await, "- the deploys run at 9\n");
+    let history = memory_history(&connection, &bot.id).await;
+    let read = |version: &MemoryVersion| (version.path.clone(), version.by.clone(), version.added, version.removed);
+    assert_eq!(
+        history.iter().map(read).collect::<Vec<_>>(),
+        [
+            ("MEMORY.md".to_string(), "Juniper, in its chat".to_string(), 1, 0),
+            ("MEMORY.md".to_string(), "As it was when its history began".to_string(), 0, 0),
+        ]
+    );
+    let write = Request::WriteBotFile { bot_id: bot.id.clone(), file: BotFile::Memory, text: "- mine\n".into() };
+    assert_eq!(connection.request(&write).await.unwrap(), Message::Ok);
+    let bots_line = history[0].id;
+    let read_version = Request::ReadMemoryVersion { bot_id: bot.id.clone(), version_id: bots_line };
+    assert_eq!(
+        connection.request(&read_version).await.unwrap(),
+        Message::BotFile { text: "- the deploys run at 9\n".into() }
+    );
+    let restore = Request::RestoreMemoryVersion { bot_id: bot.id.clone(), version_id: bots_line };
+    assert_eq!(connection.request(&restore).await.unwrap(), Message::Ok);
+    assert_eq!(bot_file(&connection, &bot.id, BotFile::Memory).await, "- the deploys run at 9\n");
+    let bys: Vec<String> = memory_history(&connection, &bot.id).await.into_iter().map(|version| version.by).collect();
+    assert_eq!(bys[..2], ["You, restoring an earlier version", "You"]);
 
     send(&connection, Some(bot.chat_id.clone()), None, "You are for watching the deploys.").await;
     let described = bot_where(&mut list, |bot| bot.description == "Watching the deploys").await;
@@ -8593,11 +8675,81 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
     assert_eq!(child.parent.unwrap().thread_id, bot.chat_id, "the bot hears of the agent it started");
     let no_project = harness.dir.path().join("no-project");
     assert_eq!(Path::new(&child.cwd).parent(), Some(no_project.as_path()), "a fresh folder: {}", child.cwd);
+    let waited = json!({"ids": [child.id.clone()], "wait": true, "timeout_seconds": 60});
+    harness.hub.run_tool(&caller, "agent_status", waited).await.unwrap();
+    let journal = harness.dir.path().join(format!("bots/{}/memory/journal", bot.id));
+    let month = std::fs::read_dir(&journal).unwrap().next().unwrap().unwrap().path();
+    let journaled = std::fs::read_to_string(month).unwrap();
+    let line = journaled.lines().last().unwrap();
+    assert!(line.contains(" Finished \"") && line.contains(&format!("(thread {})", child.id)), "{journaled}");
+
+    // Stopped, then messaged: each turn is kept once, as it ended, though what the bot is shown of
+    // the agent at once is still the turn it stopped.
+    let slow = json!({"prompt": "look over greet.py slowly"});
+    let slow = harness.hub.run_tool(&caller, "start_agent", slow).await.unwrap()["id"].as_str().unwrap().to_string();
+    harness.hub.run_tool(&caller, "stop_agent", json!({"id": slow})).await.unwrap();
+    finished_transcript(&connection, &slow).await;
+    harness.hub.run_tool(&caller, "message_agent", json!({"id": slow, "text": "Say hi."})).await.unwrap();
+    let waited = json!({"ids": [slow.clone()], "wait": true, "timeout_seconds": 60});
+    harness.hub.run_tool(&caller, "agent_status", waited).await.unwrap();
+    let of_slow = || {
+        let month = std::fs::read_dir(&journal).unwrap().next().unwrap().unwrap().path();
+        let journaled = std::fs::read_to_string(month).unwrap();
+        let outcomes: Vec<String> = journaled
+            .lines()
+            .filter(|line| line.contains(&format!("(thread {slow})")))
+            .filter_map(|line| {
+                ["Stopped", "Finished", "Failed"].into_iter().find(|outcome| line.contains(&format!(" {outcome} \"")))
+            })
+            .map(str::to_string)
+            .collect();
+        (outcomes, journaled)
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while of_slow().0.len() < 2 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (outcomes, journaled) = of_slow();
+    assert_eq!(outcomes, ["Stopped", "Finished"], "{journaled}");
     let retitle = harness.hub.run_tool(&caller, "update_thread", json!({"title": "Deploys"})).await;
     assert!(format!("{:#}", retitle.unwrap_err()).contains("your chat isn't a thread"));
 
     assert_eq!(connection.request(&Request::DeleteBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
     assert!(harness.hub.thread(&child.id).await.is_none(), "the agents a bot started go with it");
+}
+
+#[tokio::test]
+async fn a_bot_is_told_what_the_user_changed_of_its_memory_since_its_last_turn() {
+    let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let bot = create_bot(&connection, "Juniper").await;
+    let greeted = bot_rested_after(&mut list, None).await;
+    send(&connection, Some(bot.chat_id.clone()), None, "Remember the deploys run at 9.").await;
+    let remembered = bot_rested_after(&mut list, greeted.turn_ended_at).await;
+
+    let write = Request::WriteBotFile {
+        bot_id: bot.id.clone(),
+        file: BotFile::Memory,
+        text: "- the deploys run at 10\n".into(),
+    };
+    assert_eq!(connection.request(&write).await.unwrap(), Message::Ok);
+    send(&connection, Some(bot.chat_id.clone()), None, "What time are the deploys?").await;
+    let answered = bot_rested_after(&mut list, remembered.turn_ended_at).await;
+    send(&connection, Some(bot.chat_id.clone()), None, "Thanks.").await;
+    bot_rested_after(&mut list, answered.turn_ended_at).await;
+
+    let prompts = harness.recorded_prompts();
+    let told = |text: &str| prompts.iter().find(|prompt| prompt.ends_with(text)).unwrap().clone();
+    assert_eq!(told("Remember the deploys run at 9."), "Remember the deploys run at 9.", "nothing changed before it");
+    assert_eq!(
+        told("What time are the deploys?"),
+        "Your memory changed since your last turn here, by the user.\nMEMORY.md reads now:\n- the deploys run at \
+         10\n\nWhat time are the deploys?"
+    );
+    assert_eq!(told("Thanks."), "Thanks.", "it is told once");
 }
 
 async fn create_bot_with_id(connection: &Connection, id: &str) -> Bot {
