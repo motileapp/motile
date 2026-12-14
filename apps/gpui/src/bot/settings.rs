@@ -204,10 +204,19 @@ impl BotSettingsRoute {
         store.update(cx, |store, _| {
             store.read_bot_file(&bot_id, BotFile::Instructions, move |_, read, cx| {
                 let _ = page.update(cx, |page, cx| {
-                    page.instructions = match read {
-                        Ok(text) => Loaded::Ready(text),
-                        Err(message) => Loaded::Failed(message),
-                    };
+                    match read {
+                        Ok(text) => {
+                            // What was typed meanwhile stays; otherwise the field starts again from what was read.
+                            if page.instructions.value() != Some(&text) && page.edited_instructions(cx).is_none() {
+                                page.edited = None;
+                            }
+                            page.instructions = Loaded::Ready(text);
+                        }
+                        Err(message) if page.instructions.value().is_none() => {
+                            page.instructions = Loaded::Failed(message)
+                        }
+                        Err(_) => {}
+                    }
                     cx.notify();
                 });
             })
@@ -218,7 +227,8 @@ impl BotSettingsRoute {
             bot,
             name,
             description,
-            instructions: Loaded::Loading,
+            // The instructions as last read, if they were, while they are read again.
+            instructions: view.instructions.clone().map_or(Loaded::Loading, Loaded::Ready),
             edited: None,
             opened: draft.clone(),
             draft,
@@ -455,7 +465,7 @@ impl BotSettingsRoute {
         let edit: super::server_access::EditLinks = std::rc::Rc::new(move |_, cx| {
             handle.update(cx, |store, cx| {
                 store.bots.editing = None;
-                store.open_settings(SettingsSection::Servers, None);
+                store.open_settings_lit(SettingsSection::Servers, "links", cx);
                 cx.notify();
             })
         });

@@ -2930,7 +2930,12 @@ def answer_as_bot(message):
         turn.text("Done working.")
     elif "ask another server" in said or "ask an agent" in said:
         ask_an_agent_as_bot(turn, said)
+    elif "look it up" in said:
+        turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
+        turn.text("I looked it up: my instructions say I watch the deploys and tell you how they went.")
     elif "write it out" in said:
+        # It looks something up first, so that its long reply comes after work and folds it.
+        turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
         turn.text(BOT_LONG_REPLY)
     elif "list the hardware" in said:
         turn.text(BOT_HARDWARE_REPLY)

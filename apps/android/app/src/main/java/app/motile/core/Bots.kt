@@ -230,6 +230,8 @@ data class BotInfo(
     /** "Atlas is using the screen", while a bot holds its server's one screen. */
     val screenText: String?,
     val chat: ThreadInfo,
+    /** Its `AGENTS.md` as this device last read it, which its settings open with at once. */
+    val instructions: String? = null,
 ) {
     val isAsleep: Boolean get() = asleepAt != null
 
@@ -277,6 +279,7 @@ data class BotInfo(
                 outOfReach = json.bool("out_of_reach"), routines = json.objects("routines").map(RoutineInfo::of),
                 pages = json.objects("pages").map(PageInfo::of), working = json.optionalString("working"), ownScreen = json.bool("own_screen"),
                 screenText = json.optionalString("screen_text"), chat = chatThread(json, chatID, name, home, section),
+                instructions = json.optionalString("instructions"),
             )
         }
     }

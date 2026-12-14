@@ -62,6 +62,10 @@ pub struct BotView {
     /// How the agents it started are doing, theirs too.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub children: Option<crate::api::Children>,
+    /// Its `AGENTS.md` as this device last read it, which its settings open with at once while
+    /// they read it again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 /// A shape the New Bot page offers, with how it is drawn.
@@ -155,6 +159,7 @@ fn view_at<Tz: chrono::TimeZone>(
         pages: bot.pages.iter().map(|page| pages::view(page, now, zone, hour12)).collect(),
         screen_text: None,
         children: None,
+        instructions: None,
         bot: Bot { routines: Vec::new(), pages: Vec::new(), ..bot.clone() },
     }
 }

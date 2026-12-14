@@ -6,7 +6,6 @@ pub mod file_links;
 pub mod find;
 pub mod kit;
 pub mod map;
-pub mod member_moves;
 pub mod mention_cards;
 pub mod model;
 pub mod openui;

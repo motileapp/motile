@@ -129,6 +129,8 @@ struct BotInfo: Equatable, Identifiable {
     let ownScreen: Bool
     /// "Atlas is using the screen": the bot that holds its server's one screen, while one does.
     let screenText: String?
+    /// Its `AGENTS.md` as this device last read it, which its settings open with at once.
+    let instructions: String?
     /// Its chat as a thread, which the transcript, the composer and the panel open as they open one.
     private(set) var chat: ThreadInfo
 
@@ -169,6 +171,7 @@ struct BotInfo: Equatable, Identifiable {
         working = json.optionalString("working")
         ownScreen = json.bool("own_screen")
         screenText = json.optionalString("screen_text")
+        instructions = json.optionalString("instructions")
         var chat = json
         chat["id"] = chatID
         chat["title"] = name

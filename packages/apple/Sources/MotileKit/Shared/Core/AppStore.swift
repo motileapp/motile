@@ -3140,10 +3140,15 @@ final class AppStore {
 
     /// Opens what the settings' search found, scrolled to and lit until it fades.
     func openSettingsFound(_ entry: SettingsEntry) {
-        openSettings(entry.section, target: entry.id)
+        openSettingsLit(entry.section, target: entry.id)
+    }
+
+    /// Opens the settings at the group or item `target`, scrolled to and lit until it fades.
+    func openSettingsLit(_ section: SettingsSection, target: String) {
+        openSettings(section, target: target)
         settingsLighting += 1
         let lighting = settingsLighting
-        settingsLit = entry.id
+        settingsLit = target
         DispatchQueue.main.asyncAfter(deadline: .now() + FindState.litFor) { [weak self] in
             guard let self, self.settingsLighting == lighting else { return }
             self.settingsLit = nil

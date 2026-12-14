@@ -27,14 +27,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -99,8 +96,6 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
     val density = LocalDensity.current
     val showsName = bubble.showsName && member != null
     val showsFace = bubble.showsFace && member != null && actions.facesColumn > 0.dp
-    val arrival = rememberBubbleArrival(face = showsFace, name = showsName)
-    val shown = Modifier.graphicsLayer { alpha = arrival?.shown() ?: 1f }
     val text = row.kind as? RowModel.Kind.Prose
     val hugs = remember(text, bubble.wide, palette) { text?.takeIf { !bubble.wide }?.content?.blocks?.get(palette) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = row.above.dp)) {
@@ -133,9 +128,8 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
             else -> padding
         }
         Box {
-            // The outline is drawn apart from the name, which comes from its member's line over it while it fades in. It reaches past
-            // the edges where the bubble goes on, so that its parts draw one outline.
-            Box(Modifier.matchParentSize().clipToBounds().then(shown)) {
+            // The outline reaches past the edges where the bubble goes on, so that its parts draw one outline.
+            Box(Modifier.matchParentSize().clipToBounds()) {
                 Box(
                     Modifier.fillMaxSize()
                         .reach(if (bubble.joinsAbove) ChatBubbleView.reach else 0.dp, if (bubble.joinsBelow) ChatBubbleView.reach else 0.dp)
@@ -148,13 +142,10 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                     .padding(start = padding, end = padding, top = top, bottom = bottom),
             ) {
                 if (showsName && member != null) {
-                    Text(
-                        member.name, arrival?.run { Modifier.name() } ?: Modifier,
-                        style = nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+                    Text(member.name, style = nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(if (text != null) ChatText.nameGap.dp else ChatBubbleView.nameToBox))
                 }
-                Column(Modifier.layoutAt(width.advance).then(shown)) {
+                Column(Modifier.layoutAt(width.advance)) {
                     CompositionLocalProvider(LocalInBubble provides true) { content() }
                 }
             }
@@ -163,7 +154,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                     member.drawing, member.color, ChatBubbleView.faceSide,
                     Modifier.align(Alignment.BottomStart).offset {
                         IntOffset(-ChatBubbleView.facesColumn.roundToPx(), (ChatBubbleView.faceSide.toPx() * member.drawing.marginBelow).roundToInt())
-                    }.let { placed -> arrival?.run { placed.face() } ?: placed },
+                    },
                 )
             }
         }
@@ -255,32 +246,24 @@ fun PageCardRow(row: RowModel, card: PageCard) {
 }
 
 private object MemberRowFace {
-    /** Smaller than a bubble's, to suit the name alone; it grows to that as the bubble comes. */
+    /** Smaller than a bubble's, to suit the name alone. */
     val side = scaled(20f).dp
 }
 
-/** Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its place, and the face and the name move to theirs on it, the name only across. */
+/** Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its place. */
 @Composable
 fun MemberRow(member: GroupFace) {
     val palette = LocalPalette.current
-    val moves = LocalTranscript.current.moves
     val nameTop = ChatBubble.speakerGap.dp + ChatText.room(LocalDensity.current).nameTop
-    DisposableEffect(member.botID) { onDispose { moves.gone(member.botID) } }
     Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = scaled(4f).dp)) {
-        Text(
-            member.name, Modifier.onGloballyPositioned { moves.placedName(member.botID, it) },
-            style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Text(member.name, style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
             Box(
                 Modifier.width(ChatBubbleView.faceSide).wrapContentHeight(unbounded = true)
                     .offset { IntOffset(-ChatBubbleView.facesColumn.roundToPx(), 0) },
                 contentAlignment = Alignment.Center,
             ) {
-                BotFace(
-                    member.drawing, member.color, MemberRowFace.side,
-                    Modifier.onGloballyPositioned { moves.placedFace(member.botID, it) },
-                )
+                BotFace(member.drawing, member.color, MemberRowFace.side)
             }
         }
     }

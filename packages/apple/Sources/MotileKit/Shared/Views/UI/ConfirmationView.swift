@@ -36,7 +36,7 @@ struct ConfirmationView: View {
         // until the field is tapped.
         let last = confirmation.answers.last
         NavigationStack {
-            SettingsList {
+            SettingsList(endsOnFooter: true) {
                 Section {
                     if let typed = confirmation.typed {
                         TextField(typed, text: $text)

@@ -136,11 +136,10 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
 
 /// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be.
-/// That bubble takes its place, and the face and the name move to theirs on it, the name only across.
-pub fn member_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+/// That bubble takes its place.
+pub fn member_row(model: &RowModel, cx: &App) -> AnyElement {
     let RowKind::Member { name, drawing, color, .. } = &model.row.kind else { return div().into_any_element() };
     let color = face_color(color, cx);
-    let note = |face| super::member_moves::note(&ctx.moves, &model.row.id, face);
     let top = first_name_top(cx);
     div()
         .pt(px(top))
@@ -149,25 +148,16 @@ pub fn member_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(CHAT_FACE_GAP))
+        .child(div().flex_none().w(px(CHAT_FACE)).flex().justify_center().child(bot_face(drawing, color, MEMBER_FACE)))
         .child(
             div()
-                .flex_none()
-                .w(px(CHAT_FACE))
-                .flex()
-                .justify_center()
-                .child(bot_face(drawing, color, MEMBER_FACE).relative().child(note(true))),
-        )
-        .child(
-            div()
-                .relative()
                 .min_w_0()
                 .truncate()
                 .text_size(NAME_SIZE)
                 .line_height(px(NAME_LINE))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(color)
-                .child(name.clone())
-                .child(note(false)),
+                .child(name.clone()),
         )
         .into_any_element()
 }

@@ -16,6 +16,8 @@ protocol RowOwner: AnyObject {
     /// Opens or closes a group or a fold, whose rows the core adds and removes.
     func toggleRow(id: String)
     func isExpanded(id: String) -> Bool
+    /// How wide the chat bubble right above the row stands in a column `width` wide, if one is.
+    func bubbleWidth(above rowID: String, in width: CGFloat) -> CGFloat?
     func copyReply(endingAt rowID: String)
     /// Hands over the file of an image or a video, or nothing when it can't be had.
     func media(id: String, done: @escaping (URL?) -> Void)
@@ -115,8 +117,6 @@ class RowView: FlippedView {
     private(set) var underLine = false
 
     func configure(_ row: RowModel) {
-        // A view that shows another row now ends an arrival of the one before.
-        if row.id != rowID { settle() }
         rowID = row.id
         itemID = row.itemID
         nested = row.nested
@@ -169,75 +169,6 @@ class RowView: FlippedView {
         #else
         bounds.origin = origin
         #endif
-    }
-
-    /// The bubble takes the place of its member's line: the face and the name move from where the
-    /// line had them, `marks` in the row, to theirs, while the bubble and what it shows fade in,
-    /// all on the platform's own curve. Only what is seen both where it starts and where it ends
-    /// moves; the rest is simply there. `visible` is what the viewport shows, in the row.
-    func arrive(from marks: MemberRowView.Marks, visible: CGRect) {
-        guard let chrome, chatBubble != nil else { return }
-        var moves: [(view: PlatformView, by: CGAffineTransform)] = []
-        if let from = marks.face, !chrome.face.isHidden {
-            let to = convert(BubbleChrome.placed(chrome.face), from: chrome)
-            let scale = to.width > 0 ? from.width / to.width : 1
-            if visible.intersects(from), visible.intersects(to) {
-                moves.append((chrome.face, CGAffineTransform(translationX: from.midX - to.midX, y: from.midY - to.midY).scaledBy(x: scale, y: scale)))
-            }
-        }
-        if let from = marks.name, !chrome.name.isHidden {
-            let placed = convert(BubbleChrome.placed(chrome.name), from: chrome)
-            let to = CGPoint(x: placed.minX, y: placed.minY + ChatBubble.nameBaseline)
-            if visible.contains(from), visible.contains(to) {
-                moves.append((chrome.name, CGAffineTransform(translationX: from.x - to.x, y: from.y - to.y)))
-            }
-        }
-        let fading = subviews.filter { $0 !== chrome } + [chrome.outline]
-        for view in fading { view.opacity = 0 }
-        #if os(iOS)
-        for move in moves { move.view.transform = move.by }
-        UIView.animate(springDuration: 0.5, bounce: 0, options: [.allowUserInteraction]) {
-            for move in moves { move.view.transform = .identity }
-            for view in fading { view.alpha = 1 }
-        }
-        #else
-        // As AppKit animates by default: a quarter of a second on the standard curve.
-        let timing = CAMediaTimingFunction(name: .default)
-        let duration = 0.25
-        for move in moves {
-            guard let layer = move.view.layer else { continue }
-            // The move is about the layer's anchor, which AppKit puts in a corner.
-            let anchor = CGPoint(x: layer.anchorPoint.x * layer.bounds.width, y: layer.anchorPoint.y * layer.bounds.height)
-            let middle = CGPoint(x: layer.bounds.midX - anchor.x, y: layer.bounds.midY - anchor.y)
-            let about = CGAffineTransform(translationX: -middle.x, y: -middle.y).concatenating(move.by).concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
-            let animation = CABasicAnimation(keyPath: "transform")
-            animation.fromValue = CATransform3DMakeAffineTransform(about)
-            animation.toValue = CATransform3DIdentity
-            animation.duration = duration
-            animation.timingFunction = timing
-            layer.add(animation, forKey: "arrive")
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = timing
-            for view in fading { view.animator().alphaValue = 1 }
-        }
-        #endif
-    }
-
-    /// Ends an arrival under way, for the row the view shows now.
-    private func settle() {
-        guard let chrome else { return }
-        let views = subviews.filter { $0 !== chrome } + [chrome.outline, chrome.face, chrome.name]
-        #if os(iOS)
-        for view in views { view.layer.removeAllAnimations() }
-        chrome.face.transform = .identity
-        chrome.name.transform = .identity
-        #else
-        for view in views { view.layer?.removeAllAnimations() }
-        #endif
-        for view in subviews where view !== chrome { view.opacity = 1 }
-        chrome.outline.opacity = 1
     }
 
     func layout(width: CGFloat) -> CGFloat { 0 }
@@ -1178,6 +1109,8 @@ final class ToolRowView: RowView {
     private let rule = SurfaceView()
     /// When a fold's turn started, at its right, seen while the pointer is over the row.
     private let stamp = TextLabel(font: Theme.smallFont, color: Theme.mutedStrongerForeground)
+    /// The least room between a fold's header and its time.
+    private static let stampGap: CGFloat = 8
     private var folds = false
 
     static func height(_ row: RowModel) -> CGFloat {
@@ -1395,7 +1328,11 @@ final class ToolRowView: RowView {
         detailSurface.isHidden = !expanded
         rule.frame = CGRect(x: 0, y: Self.rowHeight + above + Self.ruleGap, width: width, height: 1)
         let stampWidth = stamp.natural.width
-        stamp.frame = CGRect(x: width - stampWidth, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
+        // In a chat the time ends where the bubble of the answer above ends, however wide it is,
+        // but stays clear of the header when the bubble is narrower than it.
+        let stampEnd = folds && owner?.chat == true ? owner?.bubbleWidth(above: rowID, in: width) ?? width : width
+        let stampX = max(stampEnd - stampWidth, header.frame.maxX + Self.stampGap)
+        stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
         // A closed fold under a chat's answer lets its light reach into the gap under it, so that
         // the next message stands as far from its words as from a bubble.
         let chatFold = folds && owner?.chat == true && open != true ? Self.bleed : 0

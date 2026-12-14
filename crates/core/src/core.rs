@@ -24,10 +24,11 @@ use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate};
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
-    Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, Bucket, ComputerUse, ComputerUseState,
-    ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message, NewThread, PageAt,
-    Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill, Thread, ThreadChange,
-    ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose, bot_of_project, group_of_project,
+    Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket, ComputerUse,
+    ComputerUseState, ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message,
+    NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill,
+    Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
+    bot_of_project, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -332,6 +333,12 @@ enum Input {
         key: String,
         value: Value,
     },
+    /// A bot's `AGENTS.md`, read or written.
+    Instructions {
+        server_id: String,
+        bot_id: String,
+        text: String,
+    },
     /// A bot's page that was asked for: it, its program and the state it was left in.
     PageLoaded {
         chat_id: String,
@@ -426,6 +433,8 @@ struct Server {
     bots: HashMap<String, Bot>,
     /// Its group chats, by their ids. Their chats are among `threads`, never listed as threads.
     groups: HashMap<String, GroupChat>,
+    /// Its bots' `AGENTS.md` as last read, by their ids, which their settings open with at once.
+    instructions: HashMap<String, String>,
 }
 
 impl Server {
@@ -1428,6 +1437,7 @@ impl Core {
                     self.limits_kept(server_id);
                 }
             }
+            Input::Instructions { server_id, bot_id, text } => self.instructions_read(&server_id, &bot_id, text),
             Input::Relay => self.start_relay(),
             Input::RelayProgress(progress) => self.relay_progress(progress),
             Input::Relayed(round) => self.relayed(round),
@@ -2015,6 +2025,7 @@ impl Core {
             self.media.remove(&self.cache.remove_server(&server_id));
             self.cache.forget(&bots_key(&server_id));
             self.cache.forget(&groups_key(&server_id));
+            self.cache.forget(&instructions_key(&server_id));
             self.shown_bots.retain(|_, view| view.server_id != server_id);
             self.shown_groups.retain(|_, view| view.server_id != server_id);
             self.emit(Event::Threads { server_id: server_id.clone(), threads: Vec::new() });
@@ -2080,6 +2091,7 @@ impl Core {
                     .into_iter()
                     .map(|group| (group.id.clone(), group))
                     .collect(),
+                instructions: self.cache.kept(&instructions_key(&server_id)).unwrap_or_default(),
             });
             added.push((server_id, views));
         }
@@ -4046,6 +4058,12 @@ impl Core {
                     threads.iter().chain(&chats).map(|thread| (thread.id.clone(), thread.clone())).collect();
                 server.bots = bots.into_iter().map(|bot| (bot.id.clone(), bot)).collect();
                 server.groups = groups.into_iter().map(|group| (group.id.clone(), group)).collect();
+                let bot_ids: Vec<String> = server.bots.keys().cloned().collect();
+                server.instructions.retain(|bot_id, _| bot_ids.contains(bot_id));
+                self.keep_instructions(server_id);
+                for bot_id in &bot_ids {
+                    self.read_instructions(server_id, bot_id);
+                }
                 let views = threads.iter().map(|thread| self.thread_view(server_id, thread)).collect();
                 let Some(server) = self.server_mut(server_id) else { return };
                 // Threads deleted while the client was away are no longer followed.
@@ -5792,6 +5810,20 @@ impl Core {
                 let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
                 tokio::spawn(async move {
                     let answer = link.request(&request).await.map_err(error_text);
+                    // The instructions read or written are kept, for the bot's settings to open with.
+                    let instructions = match (&request, &answer) {
+                        (
+                            Request::ReadBotFile { bot_id, file: BotFile::Instructions },
+                            Ok(Message::BotFile { text }),
+                        )
+                        | (Request::WriteBotFile { bot_id, file: BotFile::Instructions, text }, Ok(_)) => {
+                            Some((bot_id.clone(), text.clone()))
+                        }
+                        _ => None,
+                    };
+                    if let Some((bot_id, text)) = instructions {
+                        let _ = inputs.send(Input::Instructions { server_id: server_id.clone(), bot_id, text });
+                    }
                     if answer.is_err() && !deleting.is_empty() {
                         let _ = inputs.send(Input::DeleteFailed { server_id, thread_ids: deleting });
                     }
@@ -7868,7 +7900,8 @@ impl Core {
         let (out_of_reach, seen_at) = (self.out_of_reach(server_id), |bot: &Bot| self.cache.seen_at(&bot.chat_id));
         let view = |bot: &Bot| {
             let view = bots::view(server_id, bot, seen_at(bot), out_of_reach, holder);
-            bots::with_children(view, children_of(&server.threads, &bot.chat_id))
+            let instructions = server.instructions.get(&bot.id).cloned();
+            BotView { instructions, ..bots::with_children(view, children_of(&server.threads, &bot.chat_id)) }
         };
         server.bots.values().filter(|bot| shown(bot)).map(view).collect()
     }
@@ -7902,14 +7935,46 @@ impl Core {
         self.cache.keep(&bots_key(server_id), &server.bots.values().collect::<Vec<_>>());
     }
 
+    fn keep_instructions(&self, server_id: &str) {
+        let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
+        self.cache.keep(&instructions_key(server_id), &server.instructions);
+    }
+
+    /// Reads the bot's `AGENTS.md` ahead, so that its settings open with it at once.
+    fn read_instructions(&self, server_id: &str, bot_id: &str) {
+        let Ok(link) = self.link(server_id) else { return };
+        let (inputs, server_id, bot_id) = (self.inputs.clone(), server_id.to_string(), bot_id.to_string());
+        tokio::spawn(async move {
+            let request = Request::ReadBotFile { bot_id: bot_id.clone(), file: BotFile::Instructions };
+            if let Ok(Message::BotFile { text }) = link.request(&request).await {
+                let _ = inputs.send(Input::Instructions { server_id, bot_id, text });
+            }
+        });
+    }
+
+    fn instructions_read(&mut self, server_id: &str, bot_id: &str, text: String) {
+        let Some(server) = self.server_mut(server_id) else { return };
+        if !server.bots.contains_key(bot_id) || server.instructions.get(bot_id) == Some(&text) {
+            return;
+        }
+        server.instructions.insert(bot_id.to_string(), text);
+        self.keep_instructions(server_id);
+        self.emit_bot(server_id, bot_id);
+    }
+
     fn bot_changed(&mut self, server_id: &str, bot: Bot) {
         self.page_changed(&bot);
         let chat = bot.chat();
         self.cache.upsert_thread(server_id, &chat);
         let Some(server) = self.server_mut(server_id) else { return };
         let (bot_id, chat_id) = (bot.id.clone(), chat.id.clone());
+        // A new bot's instructions are read ahead, and again after a turn, which may have rewritten them.
+        let read = server.bots.get(&bot_id).is_none_or(|old| old.turn_ended_at != bot.turn_ended_at);
         server.threads.insert(chat_id.clone(), chat);
         server.bots.insert(bot_id.clone(), bot);
+        if read {
+            self.read_instructions(server_id, &bot_id);
+        }
         self.keep_bots(server_id);
         self.emit_bot(server_id, &bot_id);
         self.refresh_bots(server_id);
@@ -7921,11 +7986,13 @@ impl Core {
         let Some(server) = self.server_mut(server_id) else { return };
         let Some(bot) = server.bots.remove(bot_id) else { return };
         server.threads.remove(&bot.chat_id);
+        server.instructions.remove(bot_id);
         self.media.remove(&self.cache.remove_thread(&bot.chat_id));
         self.open.remove(&bot.chat_id);
         self.pages.remove(&bot.chat_id);
         self.followed.remove(&bot.chat_id);
         self.keep_bots(server_id);
+        self.keep_instructions(server_id);
         self.shown_bots.remove(bot_id);
         self.emit(Event::BotDeleted { bot_id: bot_id.to_string() });
         self.refresh_bots(server_id);
@@ -8567,6 +8634,11 @@ fn bots_key(server_id: &str) -> String {
     format!("bots:{server_id}")
 }
 
+/// Where the cache keeps a server's bots' `AGENTS.md`.
+fn instructions_key(server_id: &str) -> String {
+    format!("instructions:{server_id}")
+}
+
 /// Where the cache keeps when the client last had the server connected.
 fn seen_key(server_id: &str) -> String {
     format!("seen:{server_id}")
@@ -8708,6 +8780,7 @@ mod tests {
                 threads: HashMap::new(),
                 bots: HashMap::new(),
                 groups: HashMap::new(),
+                instructions: HashMap::new(),
             }
         };
         let shown = |server: Server| (server.icon().to_string(), server.detected_icon().to_string());

@@ -520,6 +520,8 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
+| "look it up" (a bot) | Reads its `AGENTS.md`, then answers in one line, under the fold of what it did |
+| "write it out" (a bot) | Reads its `AGENTS.md`, then answers at length with a quote, lists and code, under the fold of what it did |
 | "show the ui <name>" (a bot) | Answers with the program `fixtures/openui/<name>.oui` |
 | "delete the page" (a bot) | Deletes the page changed longest ago with `delete_page` |
 | "use the screen" (a bot) | Clicks through the computer use driver and says what the screen said; "for a while" keeps it on three seconds longer |

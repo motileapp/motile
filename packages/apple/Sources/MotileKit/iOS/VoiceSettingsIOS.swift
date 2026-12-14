@@ -283,7 +283,7 @@ private struct VoiceModelsPage: View {
 
     var body: some View {
         let models = store.dictation.models(of: machine.id) ?? VoiceModels()
-        SettingsList {
+        SettingsList(endsOnFooter: true) {
             Section {
                 Picker("Language", selection: $language) {
                     Text("All Languages").tag("auto")
