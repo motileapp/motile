@@ -13,8 +13,8 @@ use motile_protocol::wire::{
 
 use super::sidebar::UNDO_FOR;
 use super::{
-    ComposerScope, Continuation, CustomSnooze, PanelPage, Selection, SendingDraft, StopQuestion, Store, ThreadDraft,
-    UndoKind, UndoNotice, shown_files,
+    ComposerScope, Continuation, CustomSnooze, PanelPage, Reply, Selection, SendingDraft, StopQuestion, Store,
+    ThreadDraft, UndoKind, UndoNotice, shown_files,
 };
 use crate::models::*;
 use crate::panel::state::PanelTab;
@@ -208,8 +208,7 @@ impl Store {
         // Until the thread's rows arrive it shows what was shown before, never a chat's welcome,
         // which would flash over them.
         self.transcript_is_empty = false;
-        let command = Command::OpenThread { server_id: thread.server_id.clone(), thread_id: thread.id.clone() };
-        self.ask(command, move |store, result, cx| {
+        let then = move |store: &mut Store, result: Reply, cx: &mut Context<Store>| {
             if result.is_ok() || store.transcript.read(cx).thread_id.as_deref() != Some(&id) {
                 return;
             }
@@ -218,7 +217,8 @@ impl Store {
                 cx.notify();
                 transcript.is_empty()
             });
-        });
+        };
+        self.open_thread_showing(thread.server_id.clone(), thread.id.clone(), then, cx);
         self.send(Command::MarkSeen { thread_id: thread.id.clone() });
         self.forget_alerts_of(&thread.id, cx);
         self.read_git(true, None::<fn(&mut Store, Vec<motile_protocol::wire::ChangedFile>, &mut Context<Store>)>, cx);

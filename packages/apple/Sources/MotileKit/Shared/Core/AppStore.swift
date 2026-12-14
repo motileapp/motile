@@ -3317,6 +3317,11 @@ final class AppStore {
         transcriptIsEmpty = false
     }
 
+    /// How long switching to a thread waits for its rows from the cache, so that the window never
+    /// shows its header over the rows of the thread before. A thread the cache doesn't have yet
+    /// shows the rows before until its own come.
+    private static let openingWait: TimeInterval = 0.15
+
     private func open(_ thread: ThreadInfo) {
         openThreadID = thread.id
         if toast?.alert?.threadID == thread.id { toast = nil }
@@ -3324,7 +3329,7 @@ final class AppStore {
         activity = Activity(thread: thread)
         transcript.begin(threadID: thread.id, keepingRows: true)
         transcriptIsEmpty = transcript.isEmpty
-        core.send("open_thread", ["server_id": thread.serverID, "thread_id": thread.id]) { [weak self] result in
+        core.openThread(serverID: thread.serverID, threadID: thread.id, wait: Self.openingWait) { [weak self] result in
             guard case .failure = result, let self, self.transcript.threadID == thread.id else { return }
             self.transcript.dropKeptRows()
             self.transcriptIsEmpty = self.transcript.isEmpty

@@ -9,7 +9,9 @@ use std::any::Any;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use motile_core::api::{Command, Config, Event};
@@ -48,6 +50,24 @@ struct Routes {
     readers: HashMap<u64, (u64, Reader)>,
     /// The port each `replay` command came from.
     replays: HashMap<u64, u64>,
+    opening: Option<Opening>,
+}
+
+/// The thread the main thread waits to show the opening rows of, and the command that opens it.
+struct Opening {
+    thread_id: String,
+    command: u64,
+    ready: SyncSender<()>,
+}
+
+impl Routes {
+    /// The main thread waiting for an opening thread's rows has them, or the core's answer that
+    /// they aren't coming.
+    fn opened(&self, matches: impl FnOnce(&Opening) -> bool) {
+        if let Some(opening) = self.opening.as_ref().filter(|opening| matches(opening)) {
+            let _ = opening.ready.try_send(());
+        }
+    }
 }
 
 impl Routes {
@@ -106,7 +126,9 @@ fn route(routes: &Mutex<Routes>, event: Event) {
         Event::Reply { id, ok, value } => {
             let reader = lock(routes).readers.remove(&id);
             let Some((port, read)) = reader else {
-                return lock(routes).broadcast(Event::Reply { id, ok, value }, true);
+                let routes = lock(routes);
+                routes.broadcast(Event::Reply { id, ok, value }, true);
+                return routes.opened(|opening| opening.command == id);
             };
             let result = if ok { Ok(read(value)) } else { Err(CoreError::of(&value)) };
             lock(routes).send(Some(port), Incoming::Read { id, result });
@@ -127,8 +149,16 @@ fn route(routes: &Mutex<Routes>, event: Event) {
         event => {
             let Some(thread_id) = event.thread_id() else { return lock(routes).broadcast(event, false) };
             let owner = lock(routes).owners.get(thread_id).copied();
+            let opens = match &event {
+                Event::Rows { thread_id, reset: true, .. } => Some(thread_id.clone()),
+                _ => None,
+            };
             let incoming = incoming(event);
-            lock(routes).send(owner, incoming);
+            let routes = lock(routes);
+            routes.send(owner, incoming);
+            if let Some(thread_id) = opens {
+                routes.opened(|opening| opening.thread_id == thread_id);
+            }
         }
     }
 }
@@ -207,6 +237,26 @@ impl Bridge {
         self.follow(&command);
         self.hub.handle.send(id, command);
         id
+    }
+
+    /// Opens the thread. `wait_for_opening` then waits for the rows it opens with.
+    pub fn open_thread(&mut self, server_id: String, thread_id: String) -> (u64, Receiver<()>) {
+        let id = self.next_id();
+        let (ready, opened) = sync_channel(2);
+        self.hub.routes().opening = Some(Opening { thread_id: thread_id.clone(), command: id, ready });
+        let command = Command::OpenThread { server_id, thread_id };
+        self.follow(&command);
+        self.hub.handle.send(id, command);
+        (id, opened)
+    }
+
+    /// Waits, `wait` at most, until the port has the rows of the thread `open_thread` opened, or
+    /// the core's answer that they aren't coming. The core reads them from its cache, so this
+    /// takes milliseconds.
+    pub fn wait_for_opening(&self, opened: Receiver<()>, wait: Duration) -> bool {
+        let ready = opened.recv_timeout(wait).is_ok();
+        self.hub.routes().opening = None;
+        ready
     }
 
     /// Sends a command whose answer `read` turns into what the app keeps, off the main thread.
