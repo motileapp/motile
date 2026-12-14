@@ -496,6 +496,8 @@ pub enum BotShape {
     Cloud,
     Drop,
     Ghost,
+    Scroll,
+    Spool,
     /// What a shape of a newer server is drawn as.
     #[default]
     #[serde(other)]
@@ -503,7 +505,7 @@ pub enum BotShape {
 }
 
 impl BotShape {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Circle,
         Self::Blob,
         Self::Square,
@@ -514,6 +516,8 @@ impl BotShape {
         Self::Cloud,
         Self::Drop,
         Self::Ghost,
+        Self::Scroll,
+        Self::Spool,
     ];
 }
 
@@ -521,7 +525,6 @@ impl BotShape {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BotColor {
-    Brown,
     Red,
     Orange,
     Amber,
@@ -531,13 +534,13 @@ pub enum BotColor {
     Blue,
     Purple,
     Pink,
+    Brown,
     #[serde(other)]
     Gray,
 }
 
 impl BotColor {
     pub const ALL: [Self; 10] = [
-        Self::Brown,
         Self::Red,
         Self::Orange,
         Self::Amber,
@@ -546,6 +549,7 @@ impl BotColor {
         Self::Blue,
         Self::Purple,
         Self::Pink,
+        Self::Brown,
         Self::Gray,
     ];
 

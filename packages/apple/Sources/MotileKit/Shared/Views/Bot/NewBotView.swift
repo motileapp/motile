@@ -14,12 +14,12 @@ struct BotFacePicker: View {
     #else
     private static let gap: CGFloat = 8
     #endif
-    /// A colour's circle, as wide as a shape's face looks.
+    /// A colour's circle, as wide as a shape's face looks, unedged: none of the colours fades into the page.
     private static let swatchSide = (ControlSize.regular.height * 0.6).rounded()
 
     var body: some View {
         VStack(spacing: 12) {
-            row(BotShape.allCases, columns: 5) { option, margin in
+            row(BotShape.allCases, columns: 6) { option, margin in
                 ActionButton(
                     "", picture: AnyView(BotFace(drawing: store.botFaces[option] ?? FaceDrawing(), color: color, size: .xl)),
                     help: option.title, variant: .choice, size: .large, selected: option == shape, margin: margin
@@ -38,18 +38,27 @@ struct BotFacePicker: View {
     private func swatch(_ fill: Color) -> some View {
         Circle()
             .fill(fill)
-            .overlay(Circle().strokeBorder(Color.themeBorderAccent, lineWidth: 1))
             .frame(width: Self.swatchSide, height: Self.swatchSide)
     }
 
-    /// The options in a row, each with its half of the room to its neighbours as its own margin.
+    /// The options in rows of `columns`, each with its half of the room to its neighbours as its own margin.
     private func row<Option: Identifiable, Button: View>(
         _ options: [Option], columns: Int, @ViewBuilder button: @escaping (Option, EdgeInsets) -> Button
     ) -> some View {
         #if os(macOS)
-        HStack(spacing: 0) {
-            ForEach(Array(options.enumerated()), id: \.element.id) { index, option in
-                button(option, .sharing(Self.gap, at: index, of: options.count))
+        let lines = (options.count + columns - 1) / columns
+        return VStack(spacing: 0) {
+            ForEach(0..<lines, id: \.self) { line in
+                let row = Array(options[line * columns..<min((line + 1) * columns, options.count)])
+                let vertical = EdgeInsets.sharing(Self.gap, at: line, of: lines, along: .vertical)
+                HStack(spacing: 0) {
+                    ForEach(Array(row.enumerated()), id: \.element.id) { index, option in
+                        let horizontal = EdgeInsets.sharing(Self.gap, at: index, of: row.count)
+                        button(option, EdgeInsets(
+                            top: vertical.top, leading: horizontal.leading, bottom: vertical.bottom, trailing: horizontal.trailing
+                        ))
+                    }
+                }
             }
         }
         #else

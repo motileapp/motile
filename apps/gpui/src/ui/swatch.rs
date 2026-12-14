@@ -70,6 +70,6 @@ impl RenderOnce for Swatch {
 }
 
 /// A colour's dot, `side` wide, edged so that a pale one shows on the background.
-pub fn swatch_dot(color: Hsla, side: f32, cx: &App) -> Div {
+fn swatch_dot(color: Hsla, side: f32, cx: &App) -> Div {
     div().flex_none().size(px(side)).rounded_full().bg(color).border_1().border_color(colors(cx).border_accent)
 }

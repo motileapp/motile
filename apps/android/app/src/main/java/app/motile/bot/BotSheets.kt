@@ -75,7 +75,6 @@ import app.motile.ui.ButtonVariant
 import app.motile.ui.LocalEnabled
 import app.motile.ui.Segmented
 import app.motile.ui.Spinner
-import app.motile.ui.SwatchDot
 import androidx.compose.foundation.layout.PaddingValues
 import app.motile.ui.TimeField
 import java.time.LocalTime
@@ -92,6 +91,8 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 
 /** The face pickers: the shapes and the colours, alike buttons that light when pressed and when chosen, each in two rows on a phone's narrow screen. */
 @Composable
@@ -100,7 +101,7 @@ fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit,
     val palette = LocalPalette.current
     LaunchedEffect(Unit) { store.loadBotFaces() }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        FaceButtons(BotShape.entries, columns = 5, after = 12.dp) { option, margin ->
+        FaceButtons(BotShape.entries, columns = 6, after = 12.dp) { option, margin ->
             val drawing = store.botFaces[option] ?: return@FaceButtons
             ActionButton(
                 picture = { BotFace(drawing, color, IconSize.Xl) }, help = option.title, variant = ButtonVariant.Choice,
@@ -109,7 +110,7 @@ fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit,
         }
         FaceButtons(BotColor.entries, columns = 5) { option, margin ->
             ActionButton(
-                picture = { SwatchDot(option.color(palette), swatchSide) }, help = option.title, variant = ButtonVariant.Choice,
+                picture = { Box(Modifier.size(swatchSide).background(option.color(palette), CircleShape)) }, help = option.title, variant = ButtonVariant.Choice,
                 size = ControlSize.Large, selected = option == color, margin = margin,
             ) { onColor(option) }
         }
@@ -119,7 +120,7 @@ fun BotFacePicker(shape: BotShape, color: BotColor, onShape: (BotShape) -> Unit,
 /** Between two of the face picker's buttons, only seen: each takes the gap after it and the one under it as its own. */
 private val faceGap = 8.dp
 
-/** A colour's dot, as wide as a shape's face looks. */
+/** A colour's dot, as wide as a shape's face looks, unedged: none of the colours fades into the page. */
 private val swatchSide = ControlSize.Regular.height * 0.6f
 
 /**

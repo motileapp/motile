@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** The shapes a bot's face can have, in the New Bot sheet's order. */
 enum class BotShape(val raw: String) {
-    Circle("circle"), Blob("blob"), Square("square"), Pill("pill"), Triangle("triangle"), Home("home"), Hexagon("hexagon"), Cloud("cloud"), Drop("drop"), Ghost("ghost");
+    Circle("circle"), Blob("blob"), Square("square"), Pill("pill"), Triangle("triangle"), Home("home"), Hexagon("hexagon"), Cloud("cloud"), Drop("drop"), Ghost("ghost"), Scroll("scroll"), Spool("spool");
 
     val title: String get() = raw.replaceFirstChar { it.uppercase() }
 
@@ -21,7 +21,7 @@ enum class BotShape(val raw: String) {
 
 /** The colours a bot's face can have, in the New Bot sheet's order. */
 enum class BotColor(val raw: String) {
-    Brown("brown"), Red("red"), Orange("orange"), Amber("amber"), Green("green"), Teal("teal"), Blue("blue"), Purple("purple"), Pink("pink"), Gray("gray");
+    Red("red"), Orange("orange"), Amber("amber"), Green("green"), Teal("teal"), Blue("blue"), Purple("purple"), Pink("pink"), Brown("brown"), Gray("gray");
 
     val title: String get() = raw.replaceFirstChar { it.uppercase() }
     val token: String get() = "bot-$raw"
