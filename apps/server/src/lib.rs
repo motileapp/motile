@@ -29,6 +29,7 @@ pub mod media;
 pub mod pacing;
 pub mod pages;
 pub mod pricing;
+pub mod pull_request_commands;
 pub mod pull_requests;
 pub mod relocate;
 pub mod reply_files;

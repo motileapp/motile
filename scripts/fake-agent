@@ -67,6 +67,9 @@ reply made up on the spot instead:
   preview `recording.png` in its folder and shows the video with the preview in the reply.
 - "greet by name": a turn that really changes its folder: it rewrites `greet.py` and adds
   `docs/greeting.md`.
+- "open and merge the pull request": a turn that renames its branch, commits, pushes, opens the
+  pull request with `gh` without printing its link, merges it and leaves its folder on the merged
+  `main`, detached, each a real command.
 - "hit the limit": a turn that reads a file and is stopped by the usage limit, which resets
   FAKE_AGENT_RESET seconds later.
 - "lose the sign-in": a turn its sign-in has expired for, as Claude Code's and Codex's do once their
@@ -190,6 +193,7 @@ import os
 import queue
 import re
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -2024,6 +2028,25 @@ def greet_by_name():
     turn.done()
 
 
+def open_and_merge_the_pull_request():
+    turn = Turn("00000000-0000-4000-8000-0000000c0de8")
+
+    def shell(command):
+        done = subprocess.run(command, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
+        turn.tool("Bash", {"command": command}, done.stdout + done.stderr, is_error=done.returncode != 0)
+        # The time an agent takes to think of its next command.
+        time.sleep(1)
+
+    shell("git branch -m greet-natively")
+    with open(os.path.join(os.getcwd(), "greet.py"), "w") as f:
+        f.write("print('hello natively')\n")
+    shell("git -c user.name=Agent -c user.email=agent@example.com commit -qam 'Greet natively' && git push -q -u origin greet-natively")
+    shell("gh pr create --title 'Greet natively' --body 'Natively' 2>&1 | tail -0")
+    shell("gh pr merge 7 --squash; git fetch -q origin main && git checkout -q --detach origin/main")
+    turn.text("Merged the pull request and left the folder on `main`.")
+    turn.done()
+
+
 class Stopped(Exception):
     """The turn was asked to stop."""
 
@@ -2621,6 +2644,7 @@ SCRIPTED = {
     "use the calculator": use_the_calculator,
     "show the recording": show_the_recording,
     "greet by name": greet_by_name,
+    "open and merge the pull request": open_and_merge_the_pull_request,
     "resolve the package": resolve_the_package,
     "ask two agents": ask_two_agents,
     "ask a background agent": ask_a_background_agent,

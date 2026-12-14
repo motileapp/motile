@@ -61,6 +61,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0044_pages.sql"),
     include_str!("../migrations/0045_groups.sql"),
     include_str!("../migrations/0046_items_showing_media.sql"),
+    include_str!("../migrations/0047_worktree_last_branch.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -191,6 +192,20 @@ pub struct StoredWorktree {
     pub base: String,
     /// Its build files were cleared, so the setup script runs again before its next turn.
     pub setup_due: bool,
+    /// The branch it was last seen on, which its agent may have renamed or switched to, kept while
+    /// it is on a detached HEAD. `None` until it is seen on another than `branch`.
+    pub last_branch: Option<String>,
+}
+
+impl StoredWorktree {
+    pub fn new(branch: String, base: String) -> Self {
+        StoredWorktree { branch, base, setup_due: false, last_branch: None }
+    }
+
+    /// The branch it was last seen on.
+    pub fn last_branch(&self) -> &str {
+        self.last_branch.as_deref().unwrap_or(&self.branch)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -291,9 +306,9 @@ impl Store {
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
-                                  started_on, moved_to, moved_from, bot_id, group_id)
+                                  started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -310,6 +325,7 @@ impl Store {
                  working_position = excluded.working_position,
                  worktree_branch = excluded.worktree_branch,
                  worktree_setup_due = excluded.worktree_setup_due,
+                 worktree_last_branch = excluded.worktree_last_branch,
                  pull_request = excluded.pull_request,
                  watching = excluded.watching,
                  running = excluded.running,
@@ -359,6 +375,7 @@ impl Store {
                 thread.moved_from.as_ref().and_then(|at| serde_json::to_string(at).ok()),
                 stored.bot_id,
                 stored.group_id,
+                stored.worktree.as_ref().and_then(|worktree| worktree.last_branch.as_ref()),
             ],
         )?;
         Ok(())
@@ -1025,7 +1042,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
                 t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side,
                 t.worktree_setup_due, t.parent_server, t.started_on, t.moved_to, t.moved_from, t.bot_id,
-                t.group_id
+                t.group_id, t.worktree_last_branch
          FROM threads t
          {filter}
          {tail}"
@@ -1086,7 +1103,9 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
             title_source: TitleSource::parse(&row.get::<_, String>(2)?),
             next_seq: next_seq as u64,
             worktree: match worktree {
-                (Some(branch), Some(base)) => Some(StoredWorktree { branch, base, setup_due: row.get(35)? }),
+                (Some(branch), Some(base)) => {
+                    Some(StoredWorktree { branch, base, setup_due: row.get(35)?, last_branch: row.get(42)? })
+                }
                 _ => None,
             },
             reports: row.get(29)?,
@@ -1213,7 +1232,8 @@ mod tests {
         };
         {
             let connection = Connection::open(&path).unwrap();
-            for (index, migration) in MIGRATIONS.iter().take(MIGRATIONS.len() - 1).enumerate() {
+            // Up to 0046, which counts them.
+            for (index, migration) in MIGRATIONS.iter().take(45).enumerate() {
                 connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
             }
             connection
@@ -1248,6 +1268,29 @@ mod tests {
         store.save_item("t", &tool("click", 4)).unwrap();
 
         assert_eq!(store.media_counts("t").unwrap(), [("d".to_string(), 2, 1)]);
+    }
+
+    #[test]
+    fn a_worktree_keeps_the_branch_it_was_last_seen_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at, updated_at,
+                                      worktree_branch, worktree_base)
+                 VALUES ('t', 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0, 'motile/t', 'main')",
+                [],
+            )
+            .unwrap();
+        let mut stored = store.load_threads().unwrap().remove(0);
+        assert_eq!(stored.worktree.as_ref().unwrap().last_branch(), "motile/t");
+
+        stored.worktree.as_mut().unwrap().last_branch = Some("spark-native".to_string());
+        store.save_thread(&stored).unwrap();
+
+        let loaded = store.load_threads().unwrap().remove(0).worktree.unwrap();
+        assert_eq!((loaded.branch.as_str(), loaded.last_branch()), ("motile/t", "spark-native"));
     }
 
     #[test]
