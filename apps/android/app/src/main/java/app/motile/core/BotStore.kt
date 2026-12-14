@@ -212,10 +212,15 @@ fun AppStore.updateBot(bot: BotInfo, change: Map<String, Any?>) = request(bot.se
 fun AppStore.sleep(bot: BotInfo, fromSidebar: Boolean = false) {
     if (bot.isAsleep) return
     if (fromSidebar) leave(listOf(bot.chat))
+    setBot((bots[bot.id] ?: bot).resting(Time.now()))
     request(bot.serverID, mapOf("type" to "sleep_bot", "bot_id" to bot.id))
 }
 
-fun AppStore.wake(bot: BotInfo) = request(bot.serverID, mapOf("type" to "wake_bot", "bot_id" to bot.id))
+fun AppStore.wake(bot: BotInfo) {
+    if (!bot.isAsleep) return
+    setBot((bots[bot.id] ?: bot).resting(null))
+    request(bot.serverID, mapOf("type" to "wake_bot", "bot_id" to bot.id))
+}
 
 fun AppStore.setMuted(bot: BotInfo, muted: Boolean) = updateBot(bot, mapOf("muted" to muted))
 
@@ -418,10 +423,15 @@ fun AppStore.updateGroup(group: GroupInfo, change: Map<String, Any?>) =
 fun AppStore.sleep(group: GroupInfo, fromSidebar: Boolean = false) {
     if (group.isAsleep) return
     if (fromSidebar) leave(listOf(group.chat))
+    setGroup((groups[group.id] ?: group).resting(Time.now()))
     request(group.serverID, mapOf("type" to "sleep_group", "group_id" to group.id))
 }
 
-fun AppStore.wake(group: GroupInfo) = request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id))
+fun AppStore.wake(group: GroupInfo) {
+    if (!group.isAsleep) return
+    setGroup((groups[group.id] ?: group).resting(null))
+    request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id))
+}
 
 /** Deletes the group chat once the user said so. Its bots stay. */
 fun AppStore.deleteGroup(group: GroupInfo) {

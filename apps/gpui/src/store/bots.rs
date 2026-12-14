@@ -14,7 +14,7 @@ use motile_protocol::wire::{
 };
 
 use super::{ComposerScope, Reply, Selection, Store, preferences};
-use crate::models::{Server, ThreadInfo};
+use crate::models::{Server, ThreadInfo, now};
 
 /// What the store keeps of the bots and the group chats, and of the forms that make and change them.
 #[derive(Default)]
@@ -132,6 +132,35 @@ pub fn bot_chat(view: &BotView) -> ThreadInfo {
         out_of_reach: view.out_of_reach,
         asleep: asleep.then(|| view.bot.asleep_at.unwrap_or(view.bot.updated_at)),
     }
+}
+
+/// The bot put to rest at `at`, or woken with `None`, as its server will say it is once it has
+/// done it: here at once, as an archived thread leaves at once.
+fn resting_bot(mut view: BotView, at: Option<f64>) -> BotView {
+    view.bot.asleep_at = at;
+    view.section = match at {
+        Some(_) => BotSection::Asleep,
+        None if view.bot.running && !view.needs_you && !view.out_of_reach => BotSection::Working,
+        None => BotSection::Active,
+    };
+    if at.is_none() {
+        view.bot.position = view.bot.position.max(now());
+    }
+    view
+}
+
+/// The group chat put to rest at `at`, or woken with `None`, here at once as a bot is.
+fn resting_group(mut view: GroupView, at: Option<f64>) -> GroupView {
+    view.group.asleep_at = at;
+    view.section = match at {
+        Some(_) => BotSection::Asleep,
+        None if view.group.running && !view.needs_you && !view.out_of_reach => BotSection::Working,
+        None => BotSection::Active,
+    };
+    if at.is_none() {
+        view.group.position = view.group.position.max(now());
+    }
+    view
 }
 
 /// The group chat's chat as the threads keep it, in the part of the sidebar the group is in.
@@ -437,11 +466,15 @@ impl Store {
         if from_sidebar && let Some(chat) = self.threads.get(&bot.bot.chat_id).cloned() {
             self.leave(&[chat], cx);
         }
-        self.request(&bot.server_id, Request::SleepBot { bot_id: bot_id.to_string() });
+        let server_id = bot.server_id.clone();
+        self.put_bot(resting_bot(bot, Some(now())));
+        self.request(&server_id, Request::SleepBot { bot_id: bot_id.to_string() });
     }
 
     pub fn wake_bot(&mut self, bot_id: &str) {
-        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let Some(bot) = self.bot(bot_id).filter(|bot| bot.bot.asleep_at.is_some()).cloned() else { return };
+        let server_id = bot.server_id.clone();
+        self.put_bot(resting_bot(bot, None));
         self.request(&server_id, Request::WakeBot { bot_id: bot_id.to_string() });
     }
 
@@ -713,11 +746,17 @@ impl Store {
         if from_sidebar && let Some(chat) = self.threads.get(&group.group.chat_id).cloned() {
             self.leave(&[chat], cx);
         }
-        self.request(&group.server_id, Request::SleepGroup { group_id: group_id.to_string() });
+        let server_id = group.server_id.clone();
+        self.put_group(resting_group(group, Some(now())));
+        self.request(&server_id, Request::SleepGroup { group_id: group_id.to_string() });
     }
 
     pub fn wake_group(&mut self, group_id: &str) {
-        let Some(server_id) = self.group(group_id).map(|group| group.server_id.clone()) else { return };
+        let Some(group) = self.group(group_id).filter(|group| group.group.asleep_at.is_some()).cloned() else {
+            return;
+        };
+        let server_id = group.server_id.clone();
+        self.put_group(resting_group(group, None));
         self.request(&server_id, Request::WakeGroup { group_id: group_id.to_string() });
     }
 

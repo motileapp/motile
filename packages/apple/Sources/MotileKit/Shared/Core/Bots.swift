@@ -105,9 +105,9 @@ struct BotInfo: Equatable, Identifiable {
     let effort: String?
     let access: Access
     let createdAt: Double
-    let asleepAt: Double?
+    private(set) var asleepAt: Double?
     let muted: Bool
-    let position: Double
+    private(set) var position: Double
     let workingPosition: Double
     let running: Bool
     private(set) var section: Section
@@ -191,6 +191,20 @@ struct BotInfo: Equatable, Identifiable {
     }
 
     var isAsleep: Bool { asleepAt != nil }
+
+    /// The bot put to rest at `at`, or woken with nil, as its server will say it is: here at once,
+    /// before its server answers.
+    func resting(at: Double?) -> BotInfo {
+        var bot = self
+        bot.asleepAt = at
+        bot.section = at != nil ? .asleep : running && !needsYou && !outOfReach ? .working : .active
+        if at == nil {
+            bot.position = max(position, Date().timeIntervalSince1970)
+            bot.chat.position = bot.position
+        }
+        bot.chat.section = Self.threadSection(bot.section)
+        return bot
+    }
 
     func with(chat: ThreadInfo) -> BotInfo {
         var bot = self
@@ -436,10 +450,13 @@ extension AppStore {
     func sleep(_ bot: BotInfo, fromSidebar: Bool = false) {
         guard !bot.isAsleep else { return }
         if fromSidebar { leave([bot.chat]) }
+        setBot((bots[bot.id] ?? bot).resting(at: Date().timeIntervalSince1970))
         request(bot.serverID, ["type": "sleep_bot", "bot_id": bot.id])
     }
 
     func wake(_ bot: BotInfo) {
+        guard bot.isAsleep else { return }
+        setBot((bots[bot.id] ?? bot).resting(at: nil))
         request(bot.serverID, ["type": "wake_bot", "bot_id": bot.id])
     }
 

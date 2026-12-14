@@ -33,9 +33,9 @@ struct GroupInfo: Equatable, Identifiable {
     /// The members that are still bots of the server, in order: the first is drawn on top.
     let faces: [GroupFace]
     let createdAt: Double
-    let asleepAt: Double?
+    private(set) var asleepAt: Double?
     let muted: Bool
-    let position: Double
+    private(set) var position: Double
     let workingPosition: Double
     /// Fewer than two bots are left: it can only be read.
     let closed: Bool
@@ -87,6 +87,20 @@ struct GroupInfo: Equatable, Identifiable {
     }
 
     var isAsleep: Bool { asleepAt != nil }
+
+    /// The group chat put to rest at `at`, or woken with nil, as its server will say it is: here
+    /// at once, before its server answers.
+    func resting(at: Double?) -> GroupInfo {
+        var group = self
+        group.asleepAt = at
+        group.section = at != nil ? .asleep : chat.running && !needsYou && !outOfReach ? .working : .active
+        if at == nil {
+            group.position = max(position, Date().timeIntervalSince1970)
+            group.chat.position = group.position
+        }
+        group.chat.section = BotInfo.threadSection(group.section)
+        return group
+    }
 
     func with(chat: ThreadInfo) -> GroupInfo {
         var group = self
@@ -246,10 +260,13 @@ extension AppStore {
     func sleep(_ group: GroupInfo, fromSidebar: Bool = false) {
         guard !group.isAsleep else { return }
         if fromSidebar { leave([group.chat]) }
+        setGroup((groups[group.id] ?? group).resting(at: Date().timeIntervalSince1970))
         request(group.serverID, ["type": "sleep_group", "group_id": group.id])
     }
 
     func wake(_ group: GroupInfo) {
+        guard group.isAsleep else { return }
+        setGroup((groups[group.id] ?? group).resting(at: nil))
         request(group.serverID, ["type": "wake_group", "group_id": group.id])
     }
 
