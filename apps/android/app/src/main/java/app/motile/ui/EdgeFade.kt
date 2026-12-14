@@ -19,7 +19,28 @@ import kotlin.math.min
 /** A scroll view's mask that fades its content out at an edge with more behind it, the further the more is hidden, up to `length`. */
 object EdgeFade {
     val length = scaled(24f).dp
+    /** At the sides of what scrolls sideways, such as a table: less, as what it fades is a column's edge. */
+    val side = scaled(16f).dp
 }
+
+/** Fades what scrolls sideways out at a side with more past it. Put it before the `horizontalScroll` of the same state. */
+fun Modifier.fadesHiddenSides(state: ScrollState, length: Dp = EdgeFade.side): Modifier =
+    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (size.width <= 0f || state.maxValue == 0) return@drawWithContent
+            val fade = length.toPx()
+            val edge = min(0.5f, fade / size.width)
+            val start = 1f - min(1f, state.value / fade)
+            val end = 1f - min(1f, (state.maxValue - state.value) / fade)
+            val mask = Brush.horizontalGradient(
+                0f to Color.Black.copy(alpha = start),
+                edge to Color.Black,
+                1f - edge to Color.Black,
+                1f to Color.Black.copy(alpha = end),
+            )
+            drawRect(mask, blendMode = BlendMode.DstIn)
+        }
 
 /** Fades the content out at its top and bottom by how much is hidden past each, in pixels, read as it draws. */
 fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeFade.length): Modifier =

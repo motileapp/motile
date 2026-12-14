@@ -56,6 +56,10 @@ class RowModel(
     val kind: Kind,
     /** The space it keeps from the row above it. */
     val above: Float = 0f,
+    /** In a chat, the part of a reply's bubble it is. */
+    val bubble: ChatBubble? = null,
+    /** In a chat it is right under the time or a line across the chat, whose own room stands in for the gap above it. */
+    val underLine: Boolean = false,
 ) {
     sealed interface Kind {
         /** `collapsible` when it is long enough to be shown cut, with a button that shows the rest. */
@@ -65,8 +69,7 @@ class RowModel(
             /** In a chat the reply under it starts with work, which keeps no room above it, so the message keeps a speaker's gap under it. */
             val workBelow: Boolean = false,
         ) : Kind
-        /** A chat's reply is a `bubble`. */
-        class Prose(val content: ProseContent, val bubble: ChatBubble? = null) : Kind
+        class Prose(val content: ProseContent) : Kind
         class Code(val content: CodeContent) : Kind
         /** A program the core runs, drawn from the tree it resolves. */
         class Ui(val content: UiContent) : Kind
@@ -151,13 +154,15 @@ class RowModel(
         const val pendingID = "pending"
 
         fun parse(json: JSON): RowModel? {
+            val underLine = json.bool("under_line")
+            val bubble = json.obj("bubble")?.let { ChatBubble.of(it, underLine) }
             val kind = when (json.string("kind")) {
                 "user" -> Kind.User(
                     MessageText(json, muted = false), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
                     MessageSender(json.obj("sender")), json.bool("work_below"),
                 )
-                "prose" -> json.obj("bubble")?.let(ChatBubble::of).let { bubble -> Kind.Prose(ProseContent(json, bubbled = bubble != null), bubble) }
+                "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null))
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
                 "ui" -> Kind.Ui(UiContent(json))
                 "tool" -> Kind.Tool(ToolContent(json))
@@ -185,8 +190,8 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            val above = (kind as? Kind.Prose)?.bubble?.above ?: Typesetter.spaceAbove(json)
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above)
+            val above = bubble?.above ?: Typesetter.spaceAbove(json)
+            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine)
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
@@ -765,16 +770,37 @@ class MediaContent(json: JSON) {
     }
 }
 
-/** A chat's reply drawn as a bubble, as the core's `bubble` says. In a group chat the `member`'s name tops the first bubble of its run and its face stands beside the last. */
-class ChatBubble(val member: GroupFace?, val first: Boolean, val last: Boolean, val underLine: Boolean = false, val afterWork: Boolean = false) {
+/**
+ * The part of a chat's reply bubble a row is, as the core's `bubble` says: a reply's text, code, programs, pictures and files are
+ * one bubble, each row a part of it, joined to the part above and below it. In a group chat the `member`'s name tops the first
+ * bubble of its run and its face stands beside the last.
+ */
+class ChatBubble(
+    val member: GroupFace?,
+    val first: Boolean,
+    val last: Boolean,
+    val underLine: Boolean,
+    val afterWork: Boolean,
+    val joinsAbove: Boolean,
+    val joinsBelow: Boolean,
+    /** It holds more than one row, or something other than text, so it takes the whole column instead of hugging its text. */
+    val wide: Boolean,
+) {
     val showsName: Boolean get() = first && member != null
     val showsFace: Boolean get() = last && member != null
 
-    /** The room above it: a little within a run of one speaker's or under its work, more where another speaks, and none under a line, which keeps its own room. */
-    val above: Float get() = if (underLine) 0f else if (first && !afterWork) speakerGap else runGap
+    /** The room above it: none within a bubble or under a line, which keeps its own room, a little within a run of one speaker's or under its work, and more where another speaks. */
+    val above: Float get() = when {
+        joinsAbove || underLine -> 0f
+        first && !afterWork -> speakerGap
+        else -> runGap
+    }
 
     companion object {
-        fun of(json: JSON) = ChatBubble(json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), json.bool("under_line"), json.bool("after_work"))
+        fun of(json: JSON, underLine: Boolean) = ChatBubble(
+            json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), underLine, json.bool("after_work"),
+            json.bool("joins_above"), json.bool("joins_below"), json.bool("wide"),
+        )
 
         /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
         val runGap = app.motile.platform.scaled(6f)

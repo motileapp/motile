@@ -137,10 +137,17 @@ import androidx.compose.ui.layout.positionInParent
 /** The view of one row, by its kind. */
 @Composable
 fun TranscriptRow(row: RowModel) {
+    val bubble = row.bubble
+    if (bubble != null) return ChatBubbleView(row, bubble) { RowOfKind(row) }
+    RowOfKind(row)
+}
+
+@Composable
+private fun RowOfKind(row: RowModel) {
     when (val kind = row.kind) {
         is RowModel.Kind.User -> UserRow(row, kind)
         is RowModel.Kind.Queued -> QueuedRow(row, kind.content)
-        is RowModel.Kind.Prose -> ProseRow(row, kind.content, kind.bubble)
+        is RowModel.Kind.Prose -> ProseRow(row, kind.content)
         is RowModel.Kind.Code -> CodeRow(row, kind.content)
         is RowModel.Kind.Ui -> UiRow(row, kind.content)
         is RowModel.Kind.Tool, is RowModel.Kind.Thinking, is RowModel.Kind.Group, is RowModel.Kind.Fold -> ToolRow(row)
@@ -158,7 +165,7 @@ fun TranscriptRow(row: RowModel) {
         RowModel.Kind.NoteEnd -> Spacer(Modifier.height(noteEndHeight))
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         is RowModel.Kind.Routine -> RoutineRow(row, kind.run)
-        is RowModel.Kind.Page -> PageCardRow(kind.card)
+        is RowModel.Kind.Page -> PageCardRow(row, kind.card)
         is RowModel.Kind.Member -> MemberRow(kind.member)
         is RowModel.Kind.TimeLine -> TimeRow(kind.label)
         RowModel.Kind.Gap -> GapRow(row)
@@ -313,7 +320,12 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val cutFade = with(LocalDensity.current) { (Theme.proseLineHeight * Cut.FADE_LINES).toDp() }
     val chat = actions.chat
     val bottom = if (chat && user.workBelow) ChatBubble.speakerGap.dp else 0.dp
-    Column(Modifier.fillMaxWidth().padding(top = if (chat) ChatBubble.speakerGap.dp else 14.dp, bottom = bottom), horizontalAlignment = Alignment.End) {
+    val top = when {
+        !chat -> 14.dp
+        row.underLine -> 0.dp
+        else -> ChatBubble.speakerGap.dp
+    }
+    Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(Bubble.radius)
         WithAvatar(user.avatar, user.sender, beside) {
             Column(
@@ -475,9 +487,13 @@ fun RowModel.room(chat: Boolean): Pair<Dp, Dp> = when (kind) {
  */
 fun margins(chat: Boolean, above: Dp, below: Dp): Pair<Dp, Dp> = if (chat) ChatBubble.runGap.dp to 0.dp else above to below
 
+/** The room a row keeps around it: `room`, or none in a chat's bubble, which keeps its own. */
+@Composable
+fun boxRoom(room: Pair<Dp, Dp>): Pair<Dp, Dp> = if (LocalInBubble.current) 0.dp to 0.dp else room
+
 /** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread, then Side Chat where it can have side chats. */
 @Composable
-private fun ProseRow(row: RowModel, prose: ProseContent, bubble: ChatBubble?) {
+private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
@@ -505,8 +521,8 @@ private fun ProseRow(row: RowModel, prose: ProseContent, bubble: ChatBubble?) {
             val content: @Composable () -> Unit = {
                 for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
             }
-            val (above, below) = row.room(actions.chat)
-            if (bubble != null) ChatBubbleView(bubble, blocks, row.above, content) else Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { content() }
+            val (above, below) = boxRoom(row.room(actions.chat))
+            Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { content() }
         }
     }
 }
@@ -654,7 +670,7 @@ private fun CodeRow(row: RowModel, content: CodeContent) {
     val typeset = content.text
     val text = remember(typeset, palette) { typeset.get(palette) }
     val found = actions.model.marks(row.id).within(0, text.length)
-    val (above, below) = row.room(actions.chat)
+    val (above, below) = boxRoom(row.room(actions.chat))
     SelectionContainer {
         CodeBox(
             content.language, content.code, text, Modifier.padding(top = above, bottom = below), found = found,
@@ -707,7 +723,12 @@ private fun ToolRow(row: RowModel) {
     val bleed = (line - 16.dp) / 2
     val underBubble = fold != null && actions.chat
     val top = if (underBubble) Modifier.padding(top = ToolRow.underBubble - 1.dp) else Modifier.padding(top = row.above.dp)
-    Column(Modifier.fillMaxWidth().then(top)) {
+    // A closed fold under a chat's bubble lets its light reach into the gap under it, so that the next bubble isn't further off than the line's words.
+    val reach = if (underBubble && open != true) Modifier.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        layout(placeable.width, (placeable.height - bleed.roundToPx()).coerceAtLeast(0)) { placeable.place(0, 0) }
+    } else Modifier
+    Column(Modifier.fillMaxWidth().then(top).then(reach)) {
         Box(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
             HighlightButton(
                 onClick = {

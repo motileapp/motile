@@ -291,11 +291,21 @@ impl ScrollbarHandle for SidewaysScroll {
 pub struct Sideways {
     id: ElementId,
     child: AnyElement,
+    fade: Option<Hsla>,
 }
+
+/// How far what scrolls sideways fades into its ground at a side with more past it.
+const SIDEWAYS_FADE: f32 = 16.;
 
 impl Sideways {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
-        Self { id: id.into(), child: child.into_any_element() }
+        Self { id: id.into(), child: child.into_any_element(), fade: None }
+    }
+
+    /// Fades it into `ground` at a side with more past it, so that it shows there is more.
+    pub fn fades(mut self, ground: Hsla) -> Self {
+        self.fade = Some(ground);
+        self
     }
 }
 
@@ -303,9 +313,24 @@ impl RenderOnce for Sideways {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| SidewaysScroll::default());
         let scroll = state.read(cx).clone();
-        let offset = scroll.0.borrow().offset;
+        let (offset, overflow) = {
+            let state = scroll.0.borrow();
+            (state.offset, state.overflow())
+        };
         let (inner, outer, wheel) = (scroll.clone(), scroll.clone(), scroll.clone());
         let (laid_out, scrolled) = (state.clone(), state);
+        let fades = self.fade.is_some();
+        let side = |left: bool, ground: Hsla| {
+            let (from, to) = if left { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .w(px(SIDEWAYS_FADE))
+                .when(left, |fade| fade.left_0())
+                .when(!left, |fade| fade.right_0())
+                .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+        };
         div()
             .relative()
             .w_full()
@@ -319,6 +344,8 @@ impl RenderOnce for Sideways {
                         inner.0.borrow_mut().content = f32::from(content.size.width);
                     }),
             )
+            .when_some(self.fade.filter(|_| offset > 0.5), |row, ground| row.child(side(true, ground)))
+            .when_some(self.fade.filter(|_| overflow - offset > 0.5), |row, ground| row.child(side(false, ground)))
             .child(
                 div()
                     .absolute()
@@ -329,11 +356,13 @@ impl RenderOnce for Sideways {
                 let Some(row) = bounds.first() else { return };
                 let mut state = outer.0.borrow_mut();
                 state.viewport = *row;
-                let overflow = state.overflow();
-                if state.offset <= overflow {
+                let now = state.overflow();
+                // A fade drawn for what overflowed before is drawn again once it is known what overflows.
+                let faded = fades && (now > 0.5) != (overflow > 0.5);
+                if state.offset <= now && !faded {
                     return;
                 }
-                state.offset = overflow;
+                state.offset = state.offset.min(now);
                 drop(state);
                 laid_out.update(cx, |_, cx| cx.notify());
             })

@@ -862,6 +862,8 @@ final class SidewaysScrollView: NSScrollView {
     /// Whether the gesture under way moves the content sideways. A gesture keeps the way it set
     /// out, so one that scrolls the transcript never drags the content along.
     private var gestureIsSideways: Bool?
+    /// Whether it fades out at a side with more past it, which shows there is more.
+    var fadesSides = false { didSet { fadeSides() } }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -882,9 +884,26 @@ final class SidewaysScrollView: NSScrollView {
         if documentView !== view { documentView = view }
         view.frame = NSRect(origin: .zero, size: size)
         let x = min(contentView.bounds.minX, max(0, size.width - contentView.bounds.width))
+        defer { fadeSides() }
         guard x != contentView.bounds.minX else { return }
         contentView.scroll(to: NSPoint(x: x, y: 0))
         reflectScrolledClipView(contentView)
+    }
+
+    override func reflectScrolledClipView(_ clipView: NSClipView) {
+        super.reflectScrolledClipView(clipView)
+        fadeSides()
+    }
+
+    override func layout() {
+        super.layout()
+        fadeSides()
+    }
+
+    private func fadeSides() {
+        guard fadesSides else { return }
+        let overflow = (documentView?.frame.width ?? 0) - contentView.bounds.width
+        layer?.mask = SideFade.mask(layer?.mask, size: bounds.size, offset: contentView.bounds.minX, overflow: overflow)
     }
 
     private func isSideways(_ event: NSEvent) -> Bool {

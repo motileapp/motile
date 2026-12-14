@@ -236,6 +236,8 @@ final class FileRowView: RowView {
         card.show(content, owner: owner)
     }
 
+    static let boxHeight = FileCard.height
+
     override func layout(width: CGFloat) -> CGFloat {
         let room = margins(above: Self.gap, below: Self.gap)
         card.frame = CGRect(x: 0, y: room.above, width: min(width, FileCard.widest), height: FileCard.height)

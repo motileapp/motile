@@ -153,9 +153,10 @@ enum ProgramInline {
         guard text.length > 0 else { return 0 }
         let single = ProgramText.width(text)
         guard single > width else { return single }
-        let (_, layout, _) = stack(text, width: width)
+        // The storage is kept while the layout is read: a layout manager doesn't keep its storage.
+        let (storage, layout, _) = stack(text, width: width)
         let last = layout.glyphIndexForCharacter(at: text.length - 1)
-        return ceil(layout.lineFragmentUsedRect(forGlyphAt: last, effectiveRange: nil).maxX)
+        return withExtendedLifetime(storage) { ceil(layout.lineFragmentUsedRect(forGlyphAt: last, effectiveRange: nil).maxX) }
     }
 
     private static func stack(_ text: NSAttributedString, width: CGFloat) -> (NSTextStorage, NSLayoutManager, NSTextContainer) {
@@ -382,7 +383,7 @@ enum ProgramTable {
                     least[column] = max(least[column], numeric[column] ? whole : widestWord(text))
                 } else if column < row.count, case .node(let cell) = row[column] {
                     let natural = ProgramLayout.natural(cell.node, env: cellEnv)
-                    least[column] = max(least[column], natural.isFinite ? natural : unknownLeast)
+                    least[column] = max(least[column], natural.isFinite ? leastOfWords(cell.node) ?? natural : unknownLeast)
                     most[column] = max(most[column], natural.isFinite ? natural : unknownMost)
                 }
             }
@@ -453,6 +454,22 @@ enum ProgramTable {
         return ProgramBox(
             node, size: CGSize(width: width, height: y), children: boxes, origins: origins, surface: env.surface, inner: .card, texts: texts,
             extra: Layout(columns: columns, rows: rows, contentWidth: contentWidth))
+    }
+
+    /// How narrow a component in a cell may be, wrapping between its words: a link's widest word with its arrow, a text's widest
+    /// word. Nil for what keeps one line.
+    private static func leastOfWords(_ node: UiNode) -> CGFloat? {
+        switch node.kind {
+        case .link(let link):
+            let look = ProgramStyle.look(.body)
+            let arrow = link.url == nil ? 0 : ProgramLink.arrowSide(look) + ProgramLink.arrowGap
+            return widestWord(ProgramText.plain(link.text, look: look, color: Theme.primary, options: .init())) + arrow
+        case .text(let text) where text.inlines.isEmpty:
+            let options = ProgramText.Options(weight: text.weight == .regular ? nil : text.weight, italic: text.italic, digits: text.digits)
+            return widestWord(ProgramText.set(text.text, look: ProgramStyle.look(text.style), color: Theme.foreground, options: options))
+        default:
+            return nil
+        }
     }
 
     private static func widestWord(_ text: NSAttributedString) -> CGFloat {

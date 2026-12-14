@@ -79,6 +79,7 @@ import app.motile.theme.Surface
 import app.motile.theme.shadow
 import app.motile.transcript.ErrorRow
 import app.motile.transcript.LocalTranscript
+import app.motile.transcript.boxRoom
 import app.motile.transcript.margins
 import app.motile.transcript.RowModel
 import app.motile.ui.lined
@@ -104,7 +105,7 @@ fun UiRow(row: RowModel, content: UiContent) {
     val host = remember(threadID, row.id, content.limited) { UiHost(store, threadID, row.id, content.limited) }
     val tree = content.tree
     val errors = content.errors
-    val (above, below) = margins(actions.chat, 4.dp, 10.dp)
+    val (above, below) = boxRoom(margins(actions.chat, 4.dp, 10.dp))
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
         val width = maxWidth.value
         Column(Modifier.fillMaxWidth()) {

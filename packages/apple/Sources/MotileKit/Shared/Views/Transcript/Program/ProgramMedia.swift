@@ -247,6 +247,7 @@ final class ProgramTableView: ProgramNodeView {
         face.fill = Theme.card
         face.stroke = Theme.borderCard
         header.fill = Theme.cardAccent
+        scroll.fadesSides = true
         addSubview(face)
         addSubview(scroll)
         content.addSubview(header)

@@ -50,6 +50,13 @@ pub struct Row {
     /// the row depends on it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<After>,
+    /// In a chat, the part of a reply's bubble the row is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bubble: Option<Bubble>,
+    /// In a chat it is right under the time or a line across the chat, whose own room stands in
+    /// for the gap above it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub under_line: bool,
 }
 
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
@@ -1282,7 +1289,15 @@ impl Transcript {
         if let Some(moved) = &self.places.moved_to {
             let item = self.items.last().map(|item| item.id.clone()).unwrap_or_default();
             let kind = RowKind::Moved { moved: moved.clone() };
-            shown.push(Cow::Owned(Row { id: "moved/to".to_string(), item, nested: false, kind, after: None }));
+            shown.push(Cow::Owned(Row {
+                id: "moved/to".to_string(),
+                item,
+                nested: false,
+                kind,
+                after: None,
+                bubble: None,
+                under_line: false,
+            }));
         }
         name_servers(&mut shown, &self.places);
         name_mentions(&mut shown, &self.places);
@@ -1439,6 +1454,8 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
             }
         },
         after: None,
+        bubble: None,
+        under_line: false,
     };
     queued.map(row).collect()
 }
@@ -1457,7 +1474,18 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
     let index = index.unwrap_or(rows.len());
     let item = rows.get(index).map(|row| row.item.clone()).unwrap_or_default();
     let kind = RowKind::Moved { moved: moved.clone() };
-    rows.insert(index, Cow::Owned(Row { id: "moved/from".to_string(), item, nested: false, kind, after: None }));
+    rows.insert(
+        index,
+        Cow::Owned(Row {
+            id: "moved/from".to_string(),
+            item,
+            nested: false,
+            kind,
+            after: None,
+            bubble: None,
+            under_line: false,
+        }),
+    );
 }
 
 /// Names the other servers the rows' agents are on.
@@ -1504,7 +1532,18 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
         let Some(index) = below.filter(|index| *index > 0) else { continue };
         let item = rows[index].item.clone();
         let id = gap_row_id(gap);
-        rows.insert(index, Cow::Owned(Row { id, item, nested: false, kind: RowKind::Gap, after: None }));
+        rows.insert(
+            index,
+            Cow::Owned(Row {
+                id,
+                item,
+                nested: false,
+                kind: RowKind::Gap,
+                after: None,
+                bubble: None,
+                under_line: false,
+            }),
+        );
     }
 }
 
@@ -1651,7 +1690,15 @@ fn present_turn<'a>(
         let open = opened.contains(&id);
         folded_at = Some((shown.len(), open, shown_from));
         let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
-        shown.push(Cow::Owned(Row { id, item: items[work_start].id.clone(), nested: false, kind, after: None }));
+        shown.push(Cow::Owned(Row {
+            id,
+            item: items[work_start].id.clone(),
+            nested: false,
+            kind,
+            after: None,
+            bubble: None,
+            under_line: false,
+        }));
         // What the user answered and what the agent sent them stay in view, and so do the agents
         // it started, which the user goes on to.
         if !open {
@@ -1715,6 +1762,8 @@ fn present_turn<'a>(
             nested: false,
             kind: group(run, live, open),
             after: None,
+            bubble: None,
+            under_line: false,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -1758,7 +1807,7 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         at: item.created_at,
         entries,
     };
-    Some(Row { id, item: item.id.clone(), nested: false, kind, after: None })
+    Some(Row { id, item: item.id.clone(), nested: false, kind, after: None, bubble: None, under_line: false })
 }
 
 /// How the changed files of a turn are listed under their folders.
@@ -1893,7 +1942,15 @@ fn present_agents<'a>(
     let id = format!("{}/agents", rows[0].item);
     let open = opened.contains(&id);
     let kind = agents_row(&agents, open);
-    shown.push(Cow::Owned(Row { id, item: rows[0].item.clone(), nested: false, kind, after: None }));
+    shown.push(Cow::Owned(Row {
+        id,
+        item: rows[0].item.clone(),
+        nested: false,
+        kind,
+        after: None,
+        bubble: None,
+        under_line: false,
+    }));
     if !open {
         return;
     }
@@ -2080,6 +2137,8 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         nested: false,
         kind,
         after: None,
+        bubble: None,
+        under_line: false,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2257,6 +2316,8 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             nested: true,
             kind: RowKind::ShowScreen,
             after: None,
+            bubble: None,
+            under_line: false,
         }));
     }
     if !open {
@@ -2269,6 +2330,8 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         nested: true,
         kind: RowKind::NoteEnd,
         after: None,
+        bubble: None,
+        under_line: false,
     }));
 }
 
@@ -2537,39 +2600,73 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     chips
 }
 
-/// A reply of a chat drawn as a bubble: in a group chat, the member's name tops the first of a run
-/// of the same member's bubbles and its face sits beside the last.
+/// The part of a chat's message bubble a row is. Every row of one message (its text, code,
+/// programs, pictures and files) is a part of one bubble: the first draws its top, the last its
+/// bottom. In a group chat the member's name tops the first bubble of a run of the same member's
+/// and its face sits beside the last.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Bubble {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member: Option<ChipMember>,
+    /// The top of the first bubble of a run, which the member's name tops.
     pub first: bool,
+    /// The bottom of the last bubble of a run, which the member's face sits beside.
     pub last: bool,
-    /// Right under a line across the chat, whose own room stands in for the gap above a bubble.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub under_line: bool,
     /// Right under work of its own turn, as an agent it started, it keeps a run's gap above it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub after_work: bool,
+    /// The bubble goes on from the row above: the row draws no top and keeps no gap above it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joins_above: bool,
+    /// The bubble goes on in the row below: the row draws no bottom.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub joins_below: bool,
+    /// The bubble holds more than one row's text: it is as wide as a bubble may be, rather than
+    /// as wide as its text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wide: bool,
 }
 
-/// Makes the rows a chat's: its replies bubbles, in runs of the same speaker that another speaker's
-/// bubble or a message of the user's ends, with no line under each turn, and the time above a
-/// message after a pause or on another day. A member's line stays only where its turn has no bubble.
+/// Whether a row of a message is a part of its bubble: its text, code, programs, pictures and files.
+fn in_bubble(kind: &RowKind) -> bool {
+    matches!(
+        kind,
+        RowKind::Prose { .. }
+            | RowKind::Code { .. }
+            | RowKind::Ui { .. }
+            | RowKind::Media { .. }
+            | RowKind::File { .. }
+    )
+}
+
+/// A row across a chat that ends a run of one speaker's bubbles: the time, or a line.
+fn across(kind: &RowKind) -> bool {
+    matches!(
+        kind,
+        RowKind::Time { .. } | RowKind::Compaction { .. } | RowKind::ServerNote { .. } | RowKind::Routine { .. }
+    )
+}
+
+/// Makes the rows a chat's: each message a bubble, in runs of the same speaker that another
+/// speaker's bubble, a message of the user's, the time or a line ends, with no line under each
+/// turn, and the time above a message after a pause or on another day. A member's line stays only
+/// where its turn has no bubble.
 fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]) {
     let by_id: HashMap<&str, &Item> = items.iter().map(|item| (item.id.as_str(), item)).collect();
     shown.retain(|row| !matches!(row.kind, RowKind::TurnEnd { is_error: false, .. }));
     let speaker = |row: &Row| -> Option<Option<String>> {
         let item = by_id.get(row.item.as_str())?;
-        let reply =
-            !row.nested && matches!(row.kind, RowKind::Prose { .. }) && matches!(item.kind, ItemKind::Assistant { .. });
-        reply.then(|| match &item.actor {
+        let message = match &item.kind {
+            ItemKind::Assistant { .. } => true,
+            ItemKind::Tool { call } => call.sent_to_user().is_some(),
+            _ => false,
+        };
+        (!row.nested && in_bubble(&row.kind) && message).then(|| match &item.actor {
             Actor::Bot { bot_id, .. } => Some(bot_id.clone()),
             _ => None,
         })
     };
     let speakers: Vec<Option<Option<String>>> = shown.iter().map(|row| speaker(row)).collect();
-    let bubbles: Vec<usize> = (0..shown.len()).filter(|&index| speakers[index].is_some()).collect();
     let messages_before: Vec<usize> = shown
         .iter()
         .scan(0, |count, row| {
@@ -2587,21 +2684,26 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             speaker.is_none() && (After::row(&row.kind).is_some() || matches!(row.kind, RowKind::Page { .. }))
         })
         .collect();
-    let after_work: Vec<bool> = (0..shown.len())
-        .map(|index| {
-            index > 0
-                && speakers[index].is_some()
-                && work[index - 1]
-                && messages_before[index - 1] == messages_before[index]
-                && turn_of(&shown[index - 1]) == turn_of(&shown[index])
-        })
-        .collect();
-    for (at, &index) in bubbles.iter().enumerate() {
-        let same =
-            |other: usize| speakers[other] == speakers[index] && messages_before[other] == messages_before[index];
-        let first = at == 0 || !same(bubbles[at - 1]);
-        let last = at + 1 == bubbles.len() || !same(bubbles[at + 1]);
-        let member = speakers[index]
+    let items_of: Vec<String> = shown.iter().map(|row| row.item.clone()).collect();
+    let joins = |index: usize| {
+        index > 0
+            && speakers[index].is_some()
+            && speakers[index - 1].is_some()
+            && items_of[index - 1] == items_of[index]
+    };
+    let mut start = 0;
+    while start < shown.len() {
+        if speakers[start].is_none() {
+            start += 1;
+            continue;
+        }
+        let end = (start + 1..shown.len()).find(|&index| !joins(index)).unwrap_or(shown.len());
+        let wide = end - start > 1 || !matches!(shown[start].kind, RowKind::Prose { .. });
+        let after_work = start > 0
+            && work[start - 1]
+            && messages_before[start - 1] == messages_before[start]
+            && turn_of(&shown[start - 1]) == turn_of(&shown[start]);
+        let member = speakers[start]
             .as_ref()
             .and_then(|bot_id| members.iter().find(|member| Some(&member.bot_id) == bot_id.as_ref()));
         let member = member.map(|member| ChipMember {
@@ -2610,9 +2712,18 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             drawing: Box::new(member.drawing.clone()),
             color: member.color.to_string(),
         });
-        if let RowKind::Prose { prose } = &mut shown[index].to_mut().kind {
-            prose.bubble = Some(Bubble { member, first, last, under_line: false, after_work: after_work[index] });
+        for (index, row) in shown[start..end].iter_mut().enumerate() {
+            row.to_mut().bubble = Some(Bubble {
+                member: member.clone(),
+                first: false,
+                last: false,
+                after_work: after_work && index == 0,
+                joins_above: index > 0,
+                joins_below: start + index + 1 < end,
+                wide,
+            });
         }
+        start = end;
     }
     for index in 1..shown.len() {
         if work[index]
@@ -2621,27 +2732,61 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             *work_below = true;
         }
     }
-    let answered: HashSet<&str> =
-        bubbles.iter().filter_map(|&index| turns.get(shown[index].item.as_str()).copied()).collect();
+    let answered: HashSet<&str> = shown
+        .iter()
+        .filter(|row| row.bubble.is_some())
+        .filter_map(|row| turns.get(row.item.as_str()).copied())
+        .collect();
     shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
     supersede_pages(shown);
     put_times(shown, &by_id);
+    mark_runs(shown);
     mark_under_lines(shown);
 }
 
-/// A bubble right under a line, as a bot's "Updated description", keeps no gap of its own above
-/// it, so that the line stands as far from the rows under it as from those above.
+/// Marks the first and the last bubble of each run of one speaker's, which another speaker's
+/// bubble, a message of the user's, the time or a line ends.
+fn mark_runs(shown: &mut [Cow<'_, Row>]) {
+    let speaker =
+        |row: &Row| row.bubble.as_ref().map(|bubble| bubble.member.as_ref().map(|member| member.bot_id.clone()));
+    let mut run: Option<(Option<String>, usize)> = None;
+    let mut ends = Vec::new();
+    for (index, row) in shown.iter_mut().enumerate() {
+        let breaks = matches!(row.kind, RowKind::User { .. } | RowKind::Queued { .. }) || across(&row.kind);
+        let Some(who) = speaker(row) else {
+            if breaks && let Some((_, last)) = run.take() {
+                ends.push(last);
+            }
+            continue;
+        };
+        match &mut run {
+            Some((current, last)) if *current == who => *last = index,
+            _ => {
+                if let Some((_, last)) = run.replace((who, index)) {
+                    ends.push(last);
+                }
+                if let Some(bubble) = &mut row.to_mut().bubble {
+                    bubble.first = true;
+                }
+            }
+        }
+    }
+    ends.extend(run.map(|(_, last)| last));
+    for index in ends {
+        if let Some(bubble) = &mut shown[index].to_mut().bubble {
+            bubble.last = true;
+        }
+    }
+}
+
+/// A row right under the time or a line, as a bot's "Updated description", keeps no gap of its own
+/// above it, so that the line stands as far from the rows under it as it means to.
 fn mark_under_lines(shown: &mut [Cow<'_, Row>]) {
     for index in 1..shown.len() {
-        let line = matches!(shown[index - 1].kind, RowKind::Compaction { .. } | RowKind::ServerNote { .. });
-        let bubble = matches!(&shown[index].kind, RowKind::Prose { prose } if prose.bubble.is_some());
-        if line
-            && bubble
-            && let RowKind::Prose { prose } = &mut shown[index].to_mut().kind
-            && let Some(bubble) = &mut prose.bubble
-        {
-            bubble.under_line = true;
+        if !across(&shown[index - 1].kind) {
+            continue;
         }
+        shown[index].to_mut().under_line = true;
     }
 }
 
@@ -2688,7 +2833,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) {
         let row = &shown[index];
         let starts = !row.nested
             && match &row.kind {
-                RowKind::Prose { prose } => prose.bubble.as_ref().is_some_and(|bubble| bubble.first),
+                _ if row.bubble.is_some() => row.bubble.as_ref().is_some_and(|bubble| !bubble.joins_above),
                 kind => matches!(
                     kind,
                     RowKind::User { .. }
@@ -2708,7 +2853,8 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) {
             let id = format!("{}/time", row.item);
             let label = super::clock::chat_time(at, motile_protocol::now(), &chrono::Local);
             let kind = RowKind::Time { at, label };
-            let time = Row { id, item: row.item.clone(), nested: false, kind, after: None };
+            let time =
+                Row { id, item: row.item.clone(), nested: false, kind, after: None, bubble: None, under_line: false };
             shown.insert(index, Cow::Owned(time));
             index += 1;
         }
@@ -2779,7 +2925,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
                 }
             }
         };
-        rows.push(Row { id, item: item.id.clone(), nested: false, kind, after: None });
+        rows.push(Row { id, item: item.id.clone(), nested: false, kind, after: None, bubble: None, under_line: false });
     }
     rows
 }
@@ -4770,6 +4916,44 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_s_message_is_one_bubble_around_its_text_code_and_programs_and_the_time_ends_a_run() {
+        let at = |mut item: Item, created_at: f64| {
+            item.created_at = created_at;
+            item
+        };
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            at(item("u", 0, said("List them")), 10.0),
+            at(assistant("a", 1, "Here they are:\n\n```sh\nls\n```\n\nThat's all."), 10.0),
+            at(assistant("b", 2, "Short."), 10.0),
+            at(assistant("c", 3, "Later."), 10.0 + 2.0 * 3600.0),
+        ]);
+        let parts: Vec<(&str, bool, bool, bool, bool, bool)> = chat
+            .rows()
+            .iter()
+            .filter_map(|row| {
+                let bubble = row.bubble.as_ref()?;
+                let kind = if matches!(row.kind, RowKind::Code { .. }) { "code" } else { "prose" };
+                Some((kind, bubble.joins_above, bubble.joins_below, bubble.wide, bubble.first, bubble.last))
+            })
+            .collect();
+        assert_eq!(
+            parts,
+            [
+                ("prose", false, true, true, true, false),
+                ("code", true, true, true, false, false),
+                ("prose", true, false, true, false, false),
+                ("prose", false, false, false, false, true),
+                ("prose", false, false, false, true, true),
+            ]
+        );
+        let under_time: Vec<&str> =
+            chat.rows().iter().filter(|row| row.under_line).map(|row| row.item.as_str()).collect();
+        assert_eq!(under_time, ["u", "c"], "a message under the time keeps no gap of its own");
+    }
+
+    #[test]
     fn a_chat_s_reply_that_starts_with_an_agent_keeps_the_speaker_s_gap_above_the_agent() {
         let mut chat = Transcript::new("");
         chat.set_chat(Some(Vec::new()));
@@ -4785,7 +4969,7 @@ mod tests {
             .iter()
             .filter_map(|row| match &row.kind {
                 RowKind::User { work_below, .. } => Some(("user", *work_below)),
-                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| ("bubble", bubble.after_work)),
+                RowKind::Prose { .. } => row.bubble.as_ref().map(|bubble| ("bubble", bubble.after_work)),
                 RowKind::Agent { .. } => Some(("agent", false)),
                 _ => None,
             })
@@ -4841,7 +5025,7 @@ mod tests {
         let bubbles = |transcript: &Transcript| -> Vec<(String, Option<String>, bool, bool)> {
             let rows = transcript.rows().iter();
             rows.filter_map(|row| match &row.kind {
-                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| {
+                RowKind::Prose { prose } => row.bubble.as_ref().map(|bubble| {
                     let member = bubble.member.as_ref().map(|member| member.bot_id.clone());
                     (prose.text.clone(), member, bubble.first, bubble.last)
                 }),
@@ -4865,7 +5049,7 @@ mod tests {
             .rows()
             .iter()
             .filter_map(|row| match &row.kind {
-                RowKind::Prose { prose } => prose.bubble.as_ref().map(|bubble| bubble.under_line),
+                RowKind::Prose { .. } => row.bubble.as_ref().map(|_| row.under_line),
                 _ => None,
             })
             .collect();

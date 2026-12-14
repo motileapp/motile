@@ -103,7 +103,7 @@ enum DemoDriver {
     /// The last reply that says the words.
     private static func proseRow(saying words: String, store: AppStore) -> RowModel? {
         store.transcript.rows.last { row in
-            guard case .prose(let text, _, _) = row.kind else { return false }
+            guard case .prose(let text, _) = row.kind else { return false }
             return text.string.localizedCaseInsensitiveContains(words)
         }
     }

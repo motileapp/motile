@@ -142,8 +142,8 @@ final class RowModel {
     enum Kind {
         /// `collapsible` when it is long enough to be shown cut, with a button that shows the rest.
         case user(text: NSAttributedString, attachments: [AttachedFile], at: Double, collapsible: Bool, avatar: MessageAvatar, sender: MessageSender)
-        /// `uncoloured` when code inside it still waits for highlighting. A chat's reply is a `bubble`.
-        case prose(NSAttributedString, uncoloured: Bool, bubble: ChatBubble?)
+        /// `uncoloured` when code inside it still waits for highlighting.
+        case prose(NSAttributedString, uncoloured: Bool)
         case code(CodeContent)
         /// A program the core runs, drawn from the tree it resolved.
         case ui(UiContent)
@@ -195,6 +195,10 @@ final class RowModel {
     let above: CGFloat
     /// The space it keeps under it: a chat's message, from a reply that starts with work.
     let below: CGFloat
+    /// In a chat, the part of a message's bubble it is.
+    let bubble: ChatBubble?
+    /// In a chat, a message right under the time or a line, which keeps the room above it.
+    let underLine: Bool
     /// How tall the row is in a column of that width. It is set while the row is decoded, and
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
@@ -206,6 +210,8 @@ final class RowModel {
         self.kind = kind
         above = 0
         below = 0
+        bubble = nil
+        underLine = false
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -215,6 +221,8 @@ final class RowModel {
         nested = row.nested
         above = row.above
         below = row.below
+        bubble = row.bubble
+        underLine = row.underLine
         self.kind = kind
         self.measured = measured
     }
@@ -223,7 +231,9 @@ final class RowModel {
         id = json.string("id")
         itemID = json.string("item")
         nested = json.bool("nested")
-        let bubble = json.object("bubble").map(ChatBubble.init(json:))
+        underLine = json.bool("under_line")
+        let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
+        self.bubble = bubble
         above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)
         below = json.bool("work_below") ? ProseRowView.speakerGap : 0
         switch json.string("kind") {
@@ -234,7 +244,7 @@ final class RowModel {
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
         case "prose":
             let uncoloured = json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
-            kind = .prose(Typesetter.prose(json, chat: bubble != nil), uncoloured: uncoloured, bubble: bubble)
+            kind = .prose(Typesetter.prose(json, chat: bubble != nil), uncoloured: uncoloured)
         case "code":
             kind = .code(CodeContent(language: json.string("language"), code: json.string("code"), spans: json["spans"] as? [NSNumber]))
         case "ui":
@@ -311,7 +321,7 @@ final class RowModel {
     /// The plain text of the row, for copying a whole reply.
     var plainText: String? {
         switch kind {
-        case .prose(let text, _, _): TextSystem.withLineBreaks(Typesetter.words(of: text))
+        case .prose(let text, _): TextSystem.withLineBreaks(Typesetter.words(of: text))
         case .code(let content): "```\(content.language)\n\(content.code)\n```"
         case .ui(let content): "```\(content.code.language)\n\(content.code.code)\n```"
         default: nil
@@ -322,7 +332,7 @@ final class RowModel {
     var needsHighlight: Bool {
         switch kind {
         case .code(let content): !content.highlighted
-        case .prose(_, let uncoloured, _): uncoloured
+        case .prose(_, let uncoloured): uncoloured
         default: false
         }
     }
@@ -893,6 +903,8 @@ enum Typesetter {
     private static let headingGap: CGFloat = 14
 
     static let proseLineSpacing: CGFloat = 7
+    /// From a paragraph's last line to the next one's first.
+    static let paragraphGap = proseLineSpacing + blockGap
 
     private static func bodyStyle(lineSpacing: CGFloat, paragraphSpacing: CGFloat) -> NSParagraphStyle {
         let style = NSMutableParagraphStyle()

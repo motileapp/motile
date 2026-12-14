@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -22,6 +23,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -69,62 +73,90 @@ object ChatBubbleView {
     val faceGap = scaled(6f).dp
     val facesColumn = faceSide + faceGap
     val nameStyle: TextStyle get() = Theme.ui(TextSize.Sm, FontWeight.SemiBold)
+    /** Above a box that goes on from what is above it in the bubble. */
+    val between = padding
+    /** From the name's bottom to a box under it. */
+    val nameToBox = scaled(6f).dp
+    /** How far the outline of a part goes past its edge where the bubble goes on: past its corners' curve. */
+    val reach = radius + 1.dp
 }
 
+/** Whether a row is drawn in a chat's bubble, which keeps the room around it, so that it keeps none of its own and takes the bubble's width. */
+val LocalInBubble = compositionLocalOf { false }
+
 /**
- * A chat's reply: its text in an outlined bubble that may take the whole column, and hugs shorter
- * text. In a group chat the member's name tops the first bubble of its run and its
- * face stands left of the last, in the column the transcript leaves for the faces.
+ * A part of a chat's reply bubble: a row of the reply, inside an outline that is open where the part joins the one above or below it,
+ * so that a reply's text, code, programs, pictures and files are one bubble. A bubble of only text hugs it; one with more takes the
+ * whole column. In a group chat the member's name tops the first bubble of its run and its face stands left of the last, in the
+ * column the transcript leaves for the faces.
  */
 @Composable
-fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, content: @Composable () -> Unit) {
+fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val member = bubble.member
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val shape = RoundedCornerShape(ChatBubbleView.radius)
     val showsName = bubble.showsName && member != null
     val showsFace = bubble.showsFace && member != null && actions.facesColumn > 0.dp
     val arrival = rememberBubbleArrival(face = showsFace, name = showsName)
     val shown = Modifier.graphicsLayer { alpha = arrival?.shown() ?: 1f }
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = above.dp)) {
+    val text = row.kind as? RowModel.Kind.Prose
+    val hugs = remember(text, bubble.wide, palette) { text?.takeIf { !bubble.wide }?.content?.blocks?.get(palette) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(top = row.above.dp)) {
         val padding = ChatBubbleView.padding
         val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
         val nameStyle = ChatBubbleView.nameStyle
-        val width = remember(blocks, widest, member?.name, bubble.showsName, density) {
+        val width = remember(hugs, widest, member?.name, showsName, density) {
             with(density) {
                 val limit = widest.roundToPx()
-                val name = if (bubble.showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0
-                val text = textInk(blocks, limit) { block, room ->
+                if (hugs == null) return@remember ChatInk(limit, limit)
+                val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0
+                val ink = textInk(hugs, limit) { block, room ->
                     measurer.measure(block.text, TextStyle(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = room))
                 }
                 val least = maxOf(name, 12.dp.roundToPx())
-                ChatInk(maxOf(text.advance, least).coerceAtMost(limit), maxOf(text.ink, least).coerceAtMost(limit))
+                ChatInk(maxOf(ink.advance, least).coerceAtMost(limit), maxOf(ink.ink, least).coerceAtMost(limit))
             }
         }
         val side = with(density) { padding.roundToPx() }
         val room = ChatText.room(density)
+        val top = when {
+            bubble.joinsAbove -> if (text != null) Typesetter.PARAGRAPH_GAP.dp else ChatBubbleView.between
+            showsName -> room.nameTop
+            text != null -> room.top
+            else -> padding
+        }
+        val bottom = when {
+            bubble.joinsBelow -> 0.dp
+            text != null -> room.bottom
+            else -> padding
+        }
         Box {
-            // The outline is drawn apart from the name, which comes from its member's line over it while it fades in.
-            Box(Modifier.matchParentSize().then(shown).border(1.dp, palette.border, shape))
+            // The outline is drawn apart from the name, which comes from its member's line over it while it fades in. It reaches past
+            // the edges where the bubble goes on, so that its parts draw one outline.
+            Box(Modifier.matchParentSize().clipToBounds().then(shown)) {
+                Box(
+                    Modifier.fillMaxSize()
+                        .reach(if (bubble.joinsAbove) ChatBubbleView.reach else 0.dp, if (bubble.joinsBelow) ChatBubbleView.reach else 0.dp)
+                        .border(1.dp, palette.border, RoundedCornerShape(ChatBubbleView.radius)),
+                )
+            }
             Column(
                 Modifier
                     .width(with(density) { (width.ink + side * 2).toDp() })
-                    .padding(
-                        start = with(density) { side.toDp() }, end = with(density) { side.toDp() },
-                        top = if (showsName) room.nameTop else room.top,
-                        bottom = room.bottom,
-                    ),
+                    .padding(start = padding, end = padding, top = top, bottom = bottom),
             ) {
                 if (showsName && member != null) {
                     Text(
                         member.name, arrival?.run { Modifier.name() } ?: Modifier,
                         style = nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    Spacer(Modifier.height(ChatText.nameGap.dp))
+                    Spacer(Modifier.height(if (text != null) ChatText.nameGap.dp else ChatBubbleView.nameToBox))
                 }
-                Column(Modifier.layoutAt(width.advance).then(shown)) { content() }
+                Column(Modifier.layoutAt(width.advance).then(shown)) {
+                    CompositionLocalProvider(LocalInBubble provides true) { content() }
+                }
             }
             if (showsFace && member != null) {
                 BotFace(
@@ -136,6 +168,14 @@ fun ChatBubbleView(bubble: ChatBubble, blocks: List<ProseBlock>, above: Float, c
             }
         }
     }
+}
+
+/** Lays its content out `above` taller above it and `below` below it than the room it is given, past which it is cut. */
+private fun Modifier.reach(above: Dp, below: Dp): Modifier = layout { measurable, constraints ->
+    val up = above.roundToPx()
+    val height = constraints.maxHeight + up + below.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(constraints.maxWidth, constraints.maxHeight) { placeable.place(0, -up) }
 }
 
 /** Lays its content out `advance` pixels wide, whatever the room it takes, so that its lines wrap where they were measured to. */
@@ -169,7 +209,7 @@ fun RoutineRow(row: RowModel, run: RoutineRun) {
 
 /** A page the bot saved, as a card with its title and what it is for, which opens the page. */
 @Composable
-fun PageCardRow(card: PageCard) {
+fun PageCardRow(row: RowModel, card: PageCard) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val store = actions.store
@@ -179,7 +219,7 @@ fun PageCardRow(card: PageCard) {
     val shape = RoundedCornerShape(Radius.lg)
     val inset = (FileRow.cardHeight - FileRow.tileSide) / 2
     val (above, below) = margins(actions.chat, 6.dp, 6.dp)
-    Box(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
+    Box(Modifier.fillMaxWidth().padding(top = if (row.underLine) 0.dp else above, bottom = below)) {
         Row(
             Modifier
                 .widthIn(max = FileRow.widest)
@@ -249,7 +289,7 @@ fun MemberRow(member: GroupFace) {
 /** When a chat's messages go on, small and centred, as a messenger shows it. */
 @Composable
 fun TimeRow(label: String) {
-    Box(Modifier.fillMaxWidth().height(scaled(34f).dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(top = scaled(20f).dp, bottom = scaled(8f).dp), contentAlignment = Alignment.Center) {
         Text(label, style = Theme.ui(TextSize.Xs, FontWeight.Medium).copy(textAlign = TextAlign.Center), color = LocalPalette.current.mutedForeground, maxLines = 1)
     }
 }

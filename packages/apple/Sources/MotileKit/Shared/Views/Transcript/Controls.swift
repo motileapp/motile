@@ -1031,3 +1031,26 @@ final class GlassButtonView: FlippedView {
         tip = help
     }
 }
+
+/// The mask that fades what scrolls sideways out at a side with more past it, by how much is past it, up to `length`.
+enum SideFade {
+    static let length: CGFloat = 16
+
+    /// The mask for a viewport `size` wide scrolled `offset` into `overflow` more, `current` reused; none when nothing overflows.
+    static func mask(_ current: CALayer?, size: CGSize, offset: CGFloat, overflow: CGFloat) -> CAGradientLayer? {
+        guard overflow > 0.5, size.width > 0 else { return nil }
+        let mask = current as? CAGradientLayer ?? CAGradientLayer()
+        let edge = min(0.5, length / size.width)
+        let start = 1 - min(1, max(0, offset) / length)
+        let end = 1 - min(1, max(0, overflow - offset) / length)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.startPoint = CGPoint(x: 0, y: 0.5)
+        mask.endPoint = CGPoint(x: 1, y: 0.5)
+        mask.colors = [start, 1, 1, end].map { CGColor(gray: 0, alpha: $0) }
+        mask.locations = [0, edge, 1 - edge, 1].map { NSNumber(value: Double($0)) }
+        mask.frame = CGRect(origin: .zero, size: size)
+        CATransaction.commit()
+        return mask
+    }
+}

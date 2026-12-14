@@ -21,6 +21,14 @@ const CHILDREN_GAP: f32 = 8.;
 const ITEM_EXTRA: f32 = 4.;
 const LINK_ARROW: f32 = 0.85;
 const LINK_GAP: f32 = 2.;
+
+/// The room a link's arrow takes after its text, none without a URL.
+pub(super) fn link_arrow(url: Option<&str>) -> f32 {
+    if url.is_none() {
+        return 0.;
+    }
+    BODY.size.points() * LINK_ARROW + LINK_GAP
+}
 const QUOTE_INDENT: f32 = 14.;
 const CITE_GAP: f32 = 4.;
 /// How far below the baseline an inline component's bottom lies, and how much more a badge is

@@ -943,6 +943,7 @@ impl Render for TranscriptView {
             side_chat: model.thread_id.clone().filter(|_| self.side_chat),
             found: model.marks(),
             moves: moves.clone(),
+            in_bubble: false,
         };
         self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < OUTLINE_HOLD + OUTLINE_FADE);
         let outline = self.outlined.as_ref().and_then(|(row_id, at)| {

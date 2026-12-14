@@ -33,7 +33,9 @@ reply made up on the spot instead:
   `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
   memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
   "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
-  "write it out" answers with a long reply that uses lists, a quote and code,
+  "write it out" answers with a long reply that uses lists, a quote and code, "list the hardware"
+  with prose around a program of a table, "compare the options" with a heading, a table, code and
+  pictures, "show the ui <name>" with that program,
   "use the screen" clicks through the computer use driver the server passes on and says what it
   answered ("for a while" keeps the screen three seconds more),
   "make a page", "make a diagram page" and "make a heatmap page" save a page with `save_page`, "make
@@ -2795,6 +2797,10 @@ def answer_in_group(turn, name, message):
         turn.text(f"{name} here: {sender} handed over to me, and I agree.")
     elif "write it out" in text and name == "Scout":
         turn.text(BOT_LONG_REPLY)
+    elif "list the hardware" in text and name == "Scout":
+        turn.text(BOT_HARDWARE_REPLY)
+    elif "list the hardware" in text:
+        turn.text(f"{name} here: the total looks right to me.")
     elif "write it out" in text:
         turn.text(f"{name} here: Scout has it covered, nothing to add from me.")
     elif "at length" in text:
@@ -2836,6 +2842,41 @@ initial_layer_speed = 50
 I can make these changes in the profile for you once you say so.'''
 
 
+BOT_HARDWARE_REPLY = '''I sent the email to sam@example.com, subject "Bathroom remodel: tub + fixtures". It lists the 6 items you've picked, now on your **Hardware** list with links, prices and stores.
+
+```openui-lang
+root = Col([Title("Hardware list: bathroom", "md"), Table(["Item", "Store", "Price"], [[Link("Mariposa heated whirlpool K-1239", "https://example.com/1"), Badge("Wayfair", "info"), "$3,577.13"], [Link("Elate trim TLS35322", "https://example.com/2"), Badge("G&N Kitchen and Bath"), "$122.31"], [Link("Rite-Temp valve K-8304", "https://example.com/3"), Badge("Amazon", "warning"), "$114.36"], [Link("Purist 2-in-1 K-23219", "https://example.com/4"), Badge("Amazon", "warning"), "$471.51"]]), Row([Text("Open total", "sm", null, "semibold"), Spacer(), Title("$4,285.31", "md")]), Caption("Tub delivery adds $55 (free with Wayfair Rewards). Tax isn't included.")], 3)
+```
+
+From now on, anything you decide to buy goes on this list too.'''
+
+
+BOT_OPTIONS_REPLY = '''You're right that there are plenty, mostly sold under other names: Brizo "Luxe Gold", Moen "Brushed Gold", Kohler "Brushed Moderne Brass". With your three requirements it gets down to a handful:
+
+### Champagne-bronze tub and shower sets
+
+| Set | Spout | Handheld | Price |
+| --- | --- | --- | --- |
+| Brizo Litze | Metal | Yes | $1,240 |
+| Moen Align | Metal | Yes | $689 |
+| Kohler Purist | Metal | No | $1,012 |
+
+The valve body is the same for all three, so the plumber can rough it in now:
+
+```text
+Valve: K-8304-KS-NA (Rite-Temp, 1/2" NPT)
+Outlets: 2 (tub spout, handheld)
+```
+
+```openui-lang
+root = Grid([a, b], 2, 200, 3)
+a = Col([SearchImage("brushed gold shower head"), Text("Brizo Litze", "sm", null, "semibold"), Caption("$1,240 with trim")], 2)
+b = Col([SearchImage("brushed brass rain shower"), Text("Moen Align", "sm", null, "semibold"), Caption("$689 with trim")], 2)
+```
+
+Moen is the best value; Brizo if you want the heavier handle.'''
+
+
 def answer_as_bot(message):
     name = BOT_NAME.group(1)
     said = message.lower()
@@ -2867,6 +2908,14 @@ def answer_as_bot(message):
         ask_an_agent_as_bot(turn, said)
     elif "write it out" in said:
         turn.text(BOT_LONG_REPLY)
+    elif "list the hardware" in said:
+        turn.text(BOT_HARDWARE_REPLY)
+    elif "compare the options" in said:
+        turn.text(BOT_OPTIONS_REPLY)
+    elif "show the ui" in said:
+        named = re.search(r"show the ui ([\w-]+)", said)
+        with open(os.path.join(OPENUI, f"{named.group(1) if named else 'answer'}.oui")) as f:
+            turn.text(f"Here it is:\n\n```openui-lang\n{f.read()}```\n\nChange anything you like.")
     elif "greet the user in one or two sentences" in said:
         turn.text(f"Hi, I'm {name}. What would you like me to do for you?")
     elif "save what matters to memory.md now" in said:

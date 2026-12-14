@@ -8121,6 +8121,8 @@ impl Core {
             nested: false,
             kind: RowKind::Ui { ui: crate::render::openui::UiRow::new(program, true) },
             after: None,
+            bubble: None,
+            under_line: false,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -9077,6 +9079,8 @@ mod tests {
             nested: false,
             kind: RowKind::Gap,
             after: None,
+            bubble: None,
+            under_line: false,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();

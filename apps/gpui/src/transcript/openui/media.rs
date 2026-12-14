@@ -10,8 +10,8 @@ use motile_core::render::openui::tree::{
     Fit, PhotoState, Photos, Radius, TableCell, TableColumn, TextStyle, UiKind, UiNode,
 };
 
-use super::style::{self, LABEL, Look, SMALL, Type};
-use super::text::rich;
+use super::style::{self, BODY, LABEL, Look, SMALL, Type};
+use super::text::{link_arrow, rich};
 use super::{UiCx, framed, node};
 use crate::media::pictures::{Picture, Pictures};
 use crate::theme::{Layer, Surface, colors};
@@ -286,7 +286,7 @@ fn table(
                     (word, line)
                 }
                 Some(TableCell::Node { node }) => match node_width(node, window) {
-                    Some(width) => (width, width),
+                    Some(width) => (node_least(node, window).unwrap_or(width), width),
                     None => (UNKNOWN_CELL.0, UNKNOWN_CELL.1),
                 },
                 None => (0., 0.),
@@ -375,7 +375,7 @@ fn table(
         .bg(c.card)
         .overflow_hidden()
         .child(header_fill)
-        .child(Sideways::new(cx.id(id, "scroll"), grid))
+        .child(Sideways::new(cx.id(id, "scroll"), grid).fades(c.card))
         .child(div().absolute().inset_0().rounded(px(radius)).border_1().border_color(c.border_card))
 }
 
@@ -401,6 +401,19 @@ fn node_width(node: &UiNode, window: &Window) -> Option<f32> {
         }
         UiKind::Title { text, style, .. } | UiKind::Caption { text, style, .. } => Some(words(&text.text, *style)),
         UiKind::Label { text, .. } => Some(style::LABEL.width(text, window)),
+        UiKind::Link { text, url } => Some(BODY.width(text, window) + link_arrow(url.as_deref())),
+        _ => None,
+    }
+}
+
+/// How narrow a component in a cell may be, wrapping between its words: a link's widest word with its
+/// arrow, a text's widest word. None for what keeps one line.
+fn node_least(node: &UiNode, window: &Window) -> Option<f32> {
+    match &node.kind {
+        UiKind::Link { text, url } => Some(widest_word(text, BODY, window) + link_arrow(url.as_deref())),
+        UiKind::Text { text, inlines, style, .. } if inlines.is_empty() => {
+            Some(widest_word(&text.text, style::type_of(*style), window))
+        }
         _ => None,
     }
 }
