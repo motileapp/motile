@@ -37,8 +37,8 @@ pub struct Shown {
     pub image: Arc<RenderImage>,
     pub width: u32,
     pub height: u32,
-    /// How light what it draws is on average, weighed by how opaque it is: `None` when nothing in
-    /// it is seen through.
+    /// How light what it draws is on average, weighed by how opaque it is: `None` when it is opaque
+    /// enough to show without a checkerboard.
     pub ink: Option<f32>,
     /// An SVG's size in points as it asks to be drawn, which is its actual size in the viewer.
     pub svg_size: Option<Size<f32>>,
@@ -479,8 +479,13 @@ pub fn inked(svg: &[u8], color: &str) -> Vec<u8> {
     format!("{} color=\"{color}\"{}", &text[..root], &text[root..]).into_bytes()
 }
 
+/// How opaque a picture is on average, at least, for it to lie on the viewer's usual backdrop
+/// instead of a checkerboard: one seen through only at its rounded corners or a thin edge still
+/// shows where it ends.
+const OPAQUE_ENOUGH: f32 = 0.9;
+
 /// How light what the picture draws is on average, weighed by how opaque it is, from a grid of
-/// its pixels: `None` when nothing in it is seen through.
+/// its pixels: `None` when it is `OPAQUE_ENOUGH` to show without a checkerboard.
 fn ink(image: &RenderImage) -> Option<f32> {
     const GRID: usize = 64;
     let bytes = image.as_bytes(0)?;
@@ -489,13 +494,13 @@ fn ink(image: &RenderImage) -> Option<f32> {
     if width == 0 || height == 0 || bytes.len() < width * height * 4 {
         return None;
     }
-    let (mut sum, mut weight, mut seen_through) = (0f32, 0f32, false);
+    let (mut sum, mut weight, mut opacity) = (0f32, 0f32, 0f32);
     for row in 0..GRID.min(height) {
         for column in 0..GRID.min(width) {
             let (x, y) = (column * width / GRID.min(width), row * height / GRID.min(height));
             let pixel = &bytes[(y * width + x) * 4..][..4];
             let alpha = f32::from(pixel[3]) / 255.;
-            seen_through |= alpha < 0.98;
+            opacity += alpha;
             if alpha <= 0.02 {
                 continue;
             }
@@ -504,7 +509,8 @@ fn ink(image: &RenderImage) -> Option<f32> {
             weight += alpha;
         }
     }
-    (seen_through && weight > 0.).then(|| sum / weight)
+    let samples = (GRID.min(width) * GRID.min(height)) as f32;
+    (opacity / samples < OPAQUE_ENOUGH && weight > 0.).then(|| sum / weight)
 }
 
 fn relative_luminance(red: f32, green: f32, blue: f32) -> f32 {
@@ -755,6 +761,14 @@ mod tests {
             assert_eq!(read_svg(half, "#22242b").checker(colors), Checker::Light);
             assert_eq!(read_svg(opaque, "#000000").checker(colors), Checker::Light);
         }
+    }
+
+    #[test]
+    fn a_picture_seen_through_only_at_its_edges_lies_on_no_checkerboard() {
+        let rounded = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="8" fill="black"/></svg>"#;
+        let tenth = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect y="12" width="100" height="88" fill="black"/></svg>"#;
+        assert_eq!(read_svg(rounded, "#ffffff").ink, None);
+        assert!(read_svg(tenth, "#ffffff").ink.is_some());
     }
 
     fn drawn(svg: &str, max_pixels: u32) -> (u32, u32) {

@@ -543,9 +543,10 @@ struct MainView: View {
             .toolbar {
                 if store.settings == nil {
                     ToolbarItem(placement: .navigation) {
-                        // Kept in place under an expanded page or the screen's full screen, as the
-                        // toolbar would shrink without it.
-                        let covered = store.expandedPage != nil || store.screen.fullScreen != nil
+                        // Hidden under anything that lies over the window, but kept in place, as
+                        // the toolbar would shrink without it.
+                        let covered = store.panel != nil || store.viewing != nil || store.expandedPage != nil
+                            || store.screen.fullScreen != nil || store.linksFullScreen
                         ToolbarButton(symbol: .panelLeft, help: store.shortcuts.help(sidebarHidden ? "Show the sidebar" : "Hide the sidebar", "sidebar.toggle")) {
                             sidebarHidden.toggle()
                         }

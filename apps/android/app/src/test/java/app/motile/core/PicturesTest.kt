@@ -21,6 +21,14 @@ class PicturesTest {
     }
 
     @Test
+    fun aPictureSeenThroughOnlyAtItsEdgesHasNoInk() {
+        val corners = IntArray(100) { if (it < 4) clear else black }
+        assertNull(Pictures.inkLuminance(corners))
+        assertNull(Pictures.inkLuminance(IntArray(100) { if (it < 10) clear else white }))
+        assertEquals(1.0, Pictures.inkLuminance(IntArray(100) { if (it < 11) clear else white })!!, 1e-9)
+    }
+
+    @Test
     fun lightInkLiesOnTheDarkCheckerboardAndAnyOtherOnTheLightOne() {
         val (dark, light) = 0.012 to 0.89
         assertTrue(Pictures.onDark(1.0, dark, light))
