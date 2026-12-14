@@ -39,6 +39,7 @@ import app.motile.theme.LocalSurface
 import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.Theme
+import app.motile.transcript.TranscriptView
 import app.motile.ui.ActionButton
 import app.motile.ui.InputField
 import app.motile.ui.InputVariant
@@ -50,10 +51,12 @@ object FindBar {
     /** Its last button's corner runs along the bar's. */
     internal val margin = radius - ControlSize.Regular.radius
     internal val shape = RoundedCornerShape(radius)
-    /** What the bar covers of the top of the transcript, with a little room under it. */
-    val cover = 6.dp + ControlSize.Regular.height + margin * 2 + 8.dp
     /** The room above the bar, and between it and the toast under it. */
     val gap = 6.dp
+    /** How much lower the cards rest than right under the top bar, clear of the rows' fade under it, so that it does nothing to them until they go under it. */
+    val clearOfTopBar = TranscriptView.topFade - gap
+    /** What the bar covers of the top of the transcript, with a little room under it. */
+    val cover = gap + clearOfTopBar + ControlSize.Regular.height + margin * 2 + 8.dp
 }
 
 /** Finding in the open thread, as a browser finds in a page: a card over the top of the thread, over the toast. */

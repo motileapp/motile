@@ -1014,9 +1014,12 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
     static let indicatorWidth: CGFloat = 10
 
     /// How tall the bar over the transcript's top is. The scroll indicator already keeps clear
-    /// of it, since the bar is in the scroll view's safe area.
-    func setTopBar(height: CGFloat) {
+    /// of it, since the bar is in the scroll view's safe area. Unless the transcript `blurs` under
+    /// it itself, the screen it is on does.
+    func setTopBar(height: CGFloat, blurs: Bool) {
         topBar.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
+        guard #available(iOS 26, *) else { return }
+        scrollView.topEdgeEffect.isHidden = !blurs
     }
 
     func setDocument(width: CGFloat, height: CGFloat) {

@@ -657,6 +657,7 @@ impl LinksCanvas {
         let (canvas, gone) = (cx.weak_entity(), cx.weak_entity());
         let swipe = SwipeAway {
             edges: Edges { top: false, right: false, bottom: true, left: false },
+            under: Edges::default(),
             key: toast.id,
             on_hold: Rc::new(move |held, id, cx| {
                 let _ = canvas.update(cx, |canvas, cx| canvas.hold_toast(held, id, cx));

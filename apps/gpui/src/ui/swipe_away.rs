@@ -17,6 +17,8 @@ pub const EXIT: Duration = Duration::from_millis(220);
 pub const TRAVEL: f32 = 28.;
 /// How long a swiped toast takes to fly out.
 const THROWN: Duration = Duration::from_millis(350);
+/// How long a swiped toast takes to fade out as it flies, evenly, so that it is seen going.
+const FADE: Duration = Duration::from_millis(300);
 /// How far a toast goes before letting go throws it out.
 const DISTANCE: f32 = 40.;
 /// How fast a shorter flick has to go to throw it, in pixels a second.
@@ -58,10 +60,12 @@ pub type OnHold = Rc<dyn Fn(bool, u64, &mut App)>;
 /// Told once a toast is thrown out, with which toast it was.
 pub type OnDismiss = Rc<dyn Fn(u64, &mut App)>;
 
-/// A toast's swipe: the edges it leaves by, which toast it is, and what is told when it is held
-/// and once it is thrown out, with which toast it was.
+/// A toast's swipe: the edges it leaves by, those of them it goes `under`, a bar that hides it as
+/// it goes, so that it doesn't fade, which toast it is, and what is told when it is held and once
+/// it is thrown out, with which toast it was.
 pub struct SwipeAway {
     pub edges: Edges<bool>,
+    pub under: Edges<bool>,
     pub key: u64,
     pub on_hold: OnHold,
     pub on_dismiss: OnDismiss,
@@ -95,7 +99,8 @@ struct Swipe {
     fade: Option<Tween>,
     hovering: bool,
     held: bool,
-    size: Rc<Cell<Size<Pixels>>>,
+    /// Where the card is in the window, as it is dragged too.
+    bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 
 impl Swipe {
@@ -165,7 +170,7 @@ impl Swipe {
 
     /// Lets go `waited` after the last move was expected: throws it out past the edge it was
     /// swiped toward if it went far or fast enough, else sends it back. Says whether it threw it.
-    fn release(&mut self, edges: Edges<bool>, waited: Duration) -> bool {
+    fn release(&mut self, edges: Edges<bool>, under: Edges<bool>, waited: Duration) -> bool {
         let Some(axis) = self.axis else { return false };
         let at = self.follow(edges, axis);
         self.axis = None;
@@ -178,10 +183,19 @@ impl Swipe {
             self.settle = Some(Tween::new(at, 0., ARRIVAL).curve(toast_curve));
             return false;
         }
-        let size = self.size.get();
-        let span = f32::from(if axis == Axis::Horizontal { size.width } else { size.height });
-        self.settle = Some(Tween::new(at, moved.signum() * (span + 60.), THROWN).curve(toast_curve));
-        self.fade = Some(Tween::new(1., 0., THROWN).curve(toast_curve));
+        let bounds = self.bounds.get();
+        let span = f32::from(if axis == Axis::Horizontal { bounds.size.width } else { bounds.size.height });
+        let goes_under = Self::leaves(under, axis, moved > 0.);
+        // Up under the top bar it goes out of the window, else far enough to fade out.
+        let out = if goes_under && axis == Axis::Vertical && moved < 0. {
+            at - f32::from(bounds.bottom()) - 20.
+        } else {
+            moved.signum() * (span + 60.)
+        };
+        self.settle = Some(Tween::new(at, out, THROWN).curve(toast_curve));
+        if !goes_under {
+            self.fade = Some(Tween::new(1., 0., FADE).curve(|t| t));
+        }
         true
     }
 
@@ -271,7 +285,7 @@ impl SwipeAway {
                 *swipe = Swipe {
                     key: this.key,
                     hovering: swipe.hovering,
-                    size: swipe.size.clone(),
+                    bounds: swipe.bounds.clone(),
                     wheel,
                     wheel_at: swipe.wheel_at,
                     ..Swipe::default()
@@ -291,7 +305,7 @@ impl SwipeAway {
             window.request_animation_frame();
         }
         let (dx, dy) = if axis == Axis::Horizontal { (offset, 0.) } else { (0., offset) };
-        let size = swipe.size.clone();
+        let placed = swipe.bounds.clone();
         let following = swipe.press.is_some().then(|| follow_pointer(state.downgrade(), this.clone()));
         let element = div()
             .id(id)
@@ -318,7 +332,7 @@ impl SwipeAway {
                 move |event, _, cx| scrolled(&state, &this, event, cx)
             })
             .child(card)
-            .child(canvas(move |bounds, _, _| size.set(bounds.size), |_, _, _, _| {}).absolute().inset_0())
+            .child(canvas(move |bounds, _, _| placed.set(bounds), |_, _, _, _| {}).absolute().inset_0())
             .children(following);
         (element, opacity)
     }
@@ -343,7 +357,7 @@ fn update(state: &Entity<Swipe>, this: &Rc<SwipeAway>, cx: &mut App, change: imp
 /// is out, unless another took its place.
 fn release(state: &Entity<Swipe>, this: &Rc<SwipeAway>, waited: Duration, cx: &mut App) {
     let mut thrown = false;
-    update(state, this, cx, |swipe| thrown = swipe.release(this.edges, waited));
+    update(state, this, cx, |swipe| thrown = swipe.release(this.edges, this.under, waited));
     if !thrown {
         return;
     }

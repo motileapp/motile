@@ -3,7 +3,10 @@ package app.motile.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.runtime.Composable
@@ -19,7 +22,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -52,6 +57,8 @@ class SwipeAwayState internal constructor(internal val scope: CoroutineScope) {
     internal val offset = Animatable(Offset.Zero, Offset.VectorConverter)
     internal val shown = Animatable(1f)
     internal var size = IntSize.Zero
+    /** How far down the screen it is, when not dragged. */
+    internal var top = 0f
     internal var horizontal: Boolean? = null
     internal var hovering = false
     internal var throwing: Job? = null
@@ -65,12 +72,16 @@ fun rememberSwipeAway(key: Any?): SwipeAwayState {
     return remember(key) { SwipeAwayState(scope) }
 }
 
-/** Lets a finger throw a toast out past one of `toward`'s edges; `holding` is told while it is dragged or hovered. */
+/**
+ * Lets a finger throw a toast out past one of `toward`'s edges; `holding` is told while it is dragged or hovered.
+ * Past the edges it goes `under`, a bar that hides it as it goes, it goes off the screen without fading.
+ */
 @Composable
 fun Modifier.swipeAway(
     state: SwipeAwayState,
     toward: Set<SwipeEdge>,
     holding: (Boolean) -> Unit,
+    under: Set<SwipeEdge> = emptySet(),
     dismiss: () -> Unit,
 ): Modifier {
     val density = LocalDensity.current.density
@@ -85,6 +96,7 @@ fun Modifier.swipeAway(
         }
     }
     return onSizeChanged { state.size = it }
+        .onGloballyPositioned { state.top = it.positionInRoot().y }
         .graphicsLayer {
             translationX = state.offset.value.x
             translationY = state.offset.value.y
@@ -107,7 +119,7 @@ fun Modifier.swipeAway(
                 state.horizontal ?: return
                 state.horizontal = null
                 told()
-                state.scope.launch { state.offset.animateTo(Offset.Zero, toastTween()) }
+                state.scope.launch { state.offset.animateTo(Offset.Zero, settling) }
             }
             fun released() {
                 val horizontal = state.horizontal ?: return
@@ -124,21 +136,23 @@ fun Modifier.swipeAway(
                 val far = dp >= DISTANCE || (dp >= 8 && speed * distance > 0 && abs(speed) / density >= FLICK)
                 // The toast thrown, not whichever is up when the throw ends.
                 val thrown = leave
+                // It goes on as fast as the finger let it go.
+                val going = if (horizontal) Offset(velocity.x, 0f) else Offset(0f, velocity.y)
                 state.throwing = state.scope.launch {
                     if (edge !in toward || !far) {
-                        state.offset.animateTo(Offset.Zero, toastTween())
+                        state.offset.animateTo(Offset.Zero, settling, going)
                         return@launch
                     }
                     val beyond = 60 * density
                     val size = state.size
-                    val out = when (edge) {
+                    val out = if (edge == SwipeEdge.Top && edge in under) Offset(0f, -state.top - size.height - 20 * density) else when (edge) {
                         SwipeEdge.Right -> Offset(size.width + beyond, 0f)
                         SwipeEdge.Left -> Offset(-size.width - beyond, 0f)
                         SwipeEdge.Top -> Offset(0f, -size.height - beyond)
                         SwipeEdge.Bottom -> Offset(0f, size.height + beyond)
                     }
-                    launch { state.shown.animateTo(0f, toastTween(THROW)) }
-                    state.offset.animateTo(out, toastTween(THROW))
+                    if (edge !in under) launch { state.shown.animateTo(0f, tween(FADE, easing = LinearEasing)) }
+                    state.offset.animateTo(out, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow), going)
                     thrown()
                 }
             }
@@ -173,7 +187,10 @@ fun Modifier.swipeAway(
 private const val DISTANCE = 40f
 /** How fast a shorter flick has to go to throw it, in dp a second. */
 private const val FLICK = 500f
-private const val THROW = 350
+/** How long a thrown toast takes to fade out past an edge nothing hides it under. */
+private const val FADE = 300
+/** How a toast let go goes back, from as fast as the finger let it go. */
+private val settling = spring<Offset>(0.8f, Spring.StiffnessMediumLow)
 
 /** How far the toast follows: all the way toward an edge it leaves by, a little the other way. */
 private fun androidx.compose.ui.input.pointer.PointerInputScope.follow(moved: Float, ahead: Boolean, back: Boolean): Float {
