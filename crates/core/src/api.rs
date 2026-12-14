@@ -551,8 +551,11 @@ pub enum Command {
         query: String,
     },
     /// Markdown set for drawing, as `blocks`: what a description looks like before it is saved.
+    /// A bot's `memory` has the files it names linked, `motile-memory:<path>`.
     Markdown {
         text: String,
+        #[serde(default)]
+        memory: bool,
     },
     /// The prompt that hands a line of a pull request and the user's note on it to the agent.
     /// Answers with `prompt`.

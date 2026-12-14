@@ -1054,7 +1054,16 @@ fn file_name(path: &str) -> &str {
 
 /// Markdown as text blocks, its code coloured.
 pub fn text(markdown: &str) -> Vec<Text> {
-    markdown::parse(markdown)
+    texts(markdown::parse(markdown))
+}
+
+/// A bot's memory as `text` has it, with the memory files it names linked.
+pub fn memory_text(markdown: &str) -> Vec<Text> {
+    texts(markdown::parse_memory(markdown))
+}
+
+fn texts(blocks: Vec<Block>) -> Vec<Text> {
+    blocks
         .into_iter()
         .filter_map(|block| match block {
             Block::Prose(mut prose) => {

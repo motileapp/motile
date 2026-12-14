@@ -11,6 +11,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, bail};
 use motile_protocol::now;
+use motile_protocol::wire::MemoryFileKind;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -27,6 +28,10 @@ pub const MAX_CHARS: usize = 200_000;
 const NOTE_CHARS: usize = 4000;
 const TITLE_CHARS: usize = 120;
 const SUMMARY_CHARS: usize = 300;
+const PREVIEW_LINES: usize = 5;
+const PREVIEW_CHARS: usize = 200;
+/// The most of a month of the journal read for its latest entries.
+const JOURNAL_BYTES: u64 = 16 << 20;
 
 const READ_AGAIN: &str = "Your memory may have changed since this session last read it: read MEMORY.md and the \
      files of memory/ that it names again before you rely on them.";
@@ -89,6 +94,202 @@ fn is_topic(name: &str) -> bool {
     name.len() > 3 && name.ends_with(".md") && !name.starts_with('.') && !name.contains(['/', '\\'])
 }
 
+fn is_journal(path: &str) -> bool {
+    path.strip_prefix("memory/journal/").is_some_and(is_month)
+}
+
+/// A month of the journal's name: `YYYY-MM.md`.
+fn is_month(name: &str) -> bool {
+    let Some((year, month)) = name.strip_suffix(".md").and_then(|stem| stem.split_once('-')) else { return false };
+    let digits = |part: &str, count: usize| part.len() == count && part.bytes().all(|byte| byte.is_ascii_digit());
+    digits(year, 4) && digits(month, 2) && (1..=12).contains(&month.parse::<u8>().unwrap_or(0))
+}
+
+/// One of the memory's files on disk, as the clients list it.
+pub struct Listed {
+    pub path: String,
+    pub kind: MemoryFileKind,
+    pub bytes: u64,
+    pub lines: u32,
+    pub preview: String,
+    pub changed_at: f64,
+}
+
+/// `MEMORY.md`, there even before it is written, the topics by name, and the journal's months, the
+/// latest first.
+pub fn list(home: &Path) -> Vec<Listed> {
+    let index = listed(home, MEMORY, MemoryFileKind::Index).unwrap_or(Listed {
+        path: MEMORY.to_string(),
+        kind: MemoryFileKind::Index,
+        bytes: 0,
+        lines: 0,
+        preview: String::new(),
+        changed_at: 0.0,
+    });
+    let topics = names(&home.join(TOPICS), is_topic)
+        .into_iter()
+        .filter_map(|name| listed(home, &format!("{TOPICS}/{name}"), MemoryFileKind::Topic));
+    let months = names(&home.join(TOPICS).join(JOURNAL), is_month)
+        .into_iter()
+        .rev()
+        .filter_map(|name| listed(home, &format!("{TOPICS}/{JOURNAL}/{name}"), MemoryFileKind::Journal));
+    std::iter::once(index).chain(topics).chain(months).collect()
+}
+
+/// The names `keep` takes in a folder that is no link, sorted.
+fn names(folder: &Path, keep: fn(&str) -> bool) -> Vec<String> {
+    if !std::fs::symlink_metadata(folder).is_ok_and(|found| found.is_dir()) {
+        return Vec::new();
+    }
+    let Ok(entries) = std::fs::read_dir(folder) else { return Vec::new() };
+    let mut names: Vec<String> =
+        entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).filter(|name| keep(name)).collect();
+    names.sort();
+    names
+}
+
+fn listed(home: &Path, path: &str, kind: MemoryFileKind) -> Option<Listed> {
+    let full = home.join(path);
+    let found = std::fs::symlink_metadata(&full).ok().filter(|found| found.is_file())?;
+    let changed_at = found
+        .modified()
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0.0, |since| since.as_secs_f64());
+    let text = match kind {
+        MemoryFileKind::Journal => read_within(&full, JOURNAL_BYTES).ok().flatten(),
+        _ => read_bounded(&full).ok().flatten(),
+    };
+    let text = text.unwrap_or_default();
+    let (lines, preview) = match kind {
+        MemoryFileKind::Journal => {
+            let entries: Vec<&str> = text.lines().filter_map(|line| line.strip_prefix("- ")).collect();
+            (entries.len(), entries.last().map(|entry| one_line(entry, PREVIEW_CHARS)).unwrap_or_default())
+        }
+        _ => (lines(&text).count(), preview(&text)),
+    };
+    Some(Listed { path: path.to_string(), kind, bytes: found.len(), lines: lines as u32, preview, changed_at })
+}
+
+/// The first lines of text the file says, past its front matter and headings, without their list
+/// marks.
+fn preview(text: &str) -> String {
+    let mut rest = text.lines().map(str::trim).peekable();
+    if rest.peek() == Some(&"---") {
+        rest.next();
+        rest.by_ref().find(|line| *line == "---");
+    }
+    rest.filter(|line| !line.is_empty() && !line.starts_with('#') && *line != "---")
+        .map(|line| line.trim_start_matches(['-', '*', '+', '>']).trim_start())
+        .filter(|line| !line.is_empty())
+        .take(PREVIEW_LINES)
+        .map(|line| one_line(&plain(line), PREVIEW_CHARS))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// A line without its inline marks: code, bold, and links as their text.
+fn plain(line: &str) -> String {
+    let mut text = String::new();
+    let mut rest = line;
+    while let Some(open) = rest.find('[') {
+        let link = rest[open..].find("](").and_then(|close| Some((close, rest[open + close..].find(')')?)));
+        let Some((close, end)) = link else {
+            text += &rest[..=open];
+            rest = &rest[open + 1..];
+            continue;
+        };
+        text += &rest[..open];
+        text += &rest[open + 1..open + close];
+        rest = &rest[open + close + end + 1..];
+    }
+    text += rest;
+    text.replace("**", "").replace("__", "").replace('`', "")
+}
+
+/// The text of one of the memory's files, or of a month of its journal with only its latest
+/// `entries` when given, and how many earlier entries it leaves out.
+pub fn read_entries(home: &Path, path: &str, entries: Option<u32>) -> anyhow::Result<(String, u32)> {
+    let Some(entries) = entries.filter(|_| is_journal(path)) else { return Ok((read(home, path)?, 0)) };
+    refuse_link(&home.join(TOPICS))?;
+    refuse_link(&home.join(TOPICS).join(JOURNAL))?;
+    let full = home.join(path);
+    match std::fs::symlink_metadata(&full) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((String::new(), 0)),
+        Ok(found) if found.is_file() => {}
+        _ => bail!("{path} isn't a file the server reads."),
+    }
+    let text =
+        read_within(&full, JOURNAL_BYTES)?.with_context(|| format!("{path} is too long to show, or isn't text."))?;
+    Ok(latest_entries(&text, entries as usize))
+}
+
+/// The month's header and its latest `count` entries, and how many before them it leaves out. An
+/// entry is a line that starts with `- `, with the lines under it.
+fn latest_entries(text: &str, count: usize) -> (String, u32) {
+    let starts: Vec<usize> = text
+        .split_inclusive('\n')
+        .scan(0, |at, line| {
+            let start = *at;
+            *at += line.len();
+            Some((start, line))
+        })
+        .filter(|(_, line)| line.starts_with("- "))
+        .map(|(start, _)| start)
+        .collect();
+    if starts.len() <= count {
+        return (text.to_string(), 0);
+    }
+    let earlier = starts.len() - count;
+    let kept = match count {
+        0 => "",
+        _ => &text[starts[earlier]..],
+    };
+    (format!("{}{kept}", &text[..starts[0]]), earlier as u32)
+}
+
+/// When one of the memory's files or the journal's months last changed on disk.
+pub fn changed_at(home: &Path) -> f64 {
+    let modified = |path: &Path| {
+        std::fs::symlink_metadata(path)
+            .and_then(|found| found.modified())
+            .ok()
+            .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0.0, |since| since.as_secs_f64())
+    };
+    let topics = home.join(TOPICS);
+    let journal = topics.join(JOURNAL);
+    let files = names(&topics, is_topic)
+        .into_iter()
+        .map(|name| topics.join(name))
+        .chain(names(&journal, is_month).into_iter().map(|name| journal.join(name)));
+    [home.join(MEMORY), topics.clone(), journal.clone()]
+        .into_iter()
+        .chain(files)
+        .map(|path| modified(&path))
+        .fold(0.0, f64::max)
+}
+
+/// The text of one of the memory's files or a month of its journal; empty when it isn't there.
+pub fn read(home: &Path, path: &str) -> anyhow::Result<String> {
+    if !tracked(path) && !is_journal(path) {
+        bail!("{path} isn't one of the memory's files.");
+    }
+    if path != MEMORY {
+        refuse_link(&home.join(TOPICS))?;
+    }
+    if is_journal(path) {
+        refuse_link(&home.join(TOPICS).join(JOURNAL))?;
+    }
+    let full = home.join(path);
+    match std::fs::symlink_metadata(&full) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Ok(found) if found.is_file() => {}
+        _ => bail!("{path} isn't a file the server reads."),
+    }
+    read_bounded(&full)?.with_context(|| format!("{path} is too long to show, or isn't text."))
+}
+
 /// What the memory's files hold on disk.
 #[derive(Default)]
 struct Scan {
@@ -148,14 +349,18 @@ fn read_into(scan: &mut Scan, home: &Path, path: &str) {
 /// The file's text, read no further than the longest file kept can be: `None` when it is longer,
 /// or isn't text.
 fn read_bounded(path: &Path) -> std::io::Result<Option<String>> {
+    Ok(read_within(path, 4 * MAX_CHARS as u64)?.filter(|text| text.chars().count() <= MAX_CHARS))
+}
+
+/// The file's text, when it is text of at most `most` bytes.
+fn read_within(path: &Path, most: u64) -> std::io::Result<Option<String>> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    let most = 4 * MAX_CHARS as u64;
     std::fs::File::open(path)?.take(most + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > most {
         return Ok(None);
     }
-    Ok(String::from_utf8(bytes).ok().filter(|text| text.chars().count() <= MAX_CHARS))
+    Ok(String::from_utf8(bytes).ok())
 }
 
 /// The lines of a file that count: without what ends them, and not empty.
@@ -298,10 +503,21 @@ pub fn end_turn(
     Ok(Some(if own { store.latest_memory_id(bot_id)? } else { offered }))
 }
 
-/// The user's text for `MEMORY.md`, kept as theirs once what was there is kept too.
-pub fn write_by_user(store: &Store, bot_id: &str, home: &Path, text: &str) -> anyhow::Result<()> {
+/// The user's text for `MEMORY.md` or a topic, kept as theirs once what was there is kept too.
+/// Refused when the file no longer has `base`, the text the user changed.
+pub fn write_by_user(
+    store: &Store,
+    bot_id: &str,
+    home: &Path,
+    path: &str,
+    text: &str,
+    base: Option<&str>,
+) -> anyhow::Result<()> {
+    if !tracked(path) {
+        bail!("{path} isn't one of the memory's files you can write.");
+    }
     let _one = one_at_a_time(bot_id);
-    replace(store, bot_id, home, MEMORY, text, None)
+    replace(store, bot_id, home, path, text, None, base)
 }
 
 /// Writes the version back to its file, kept as the user's once what was there is kept too.
@@ -316,11 +532,12 @@ pub fn restore(store: &Store, bot_id: &str, home: &Path, version_id: i64) -> any
     if !tracked(&version.path) {
         bail!("{} isn't one of the memory's files.", version.path);
     }
-    replace(store, bot_id, home, &version.path, &text, Some(version_id))
+    replace(store, bot_id, home, &version.path, &text, Some(version_id), None)
 }
 
 /// Writes the user's text over one of the memory's files once what was there is kept, and keeps
-/// it as theirs. A file there that couldn't be kept isn't written over.
+/// it as theirs. A file there that couldn't be kept, or that no longer has `base`, isn't written
+/// over.
 fn replace(
     store: &Store,
     bot_id: &str,
@@ -328,6 +545,7 @@ fn replace(
     path: &str,
     text: &str,
     restored: Option<i64>,
+    base: Option<&str>,
 ) -> anyhow::Result<()> {
     if path != MEMORY {
         refuse_link(&home.join(TOPICS))?;
@@ -338,6 +556,9 @@ fn replace(
     read_into(&mut there, home, path);
     if !there.unread.is_empty() {
         bail!("{path} is too long, or isn't text, so the server can't keep it before writing over it.");
+    }
+    if base.is_some_and(|base| there.files.get(path).map_or("", String::as_str) != base) {
+        bail!("{path} changed while you edited it. Save again to replace it with your text.");
     }
     keep_scan(store, bot_id, there, &Author::Outside, Some((path, None)))?;
     write(home, path, text)?;
@@ -928,7 +1149,7 @@ mod tests {
         let started = prepare(&store, "b1", &home, "chat", None, false).unwrap();
         assert_eq!(started.note, None, "a new session reads its memory itself");
         let seen = end_turn(&store, "b1", &home, &by_bot(), Some(started.latest)).unwrap().unwrap();
-        write_by_user(&store, "b1", &home, "2026-12-03 likes coffee\n2026-12-01 has a cat\n").unwrap();
+        write_by_user(&store, "b1", &home, MEMORY, "2026-12-03 likes coffee\n2026-12-01 has a cat\n", None).unwrap();
         put(&home, "memory/cat.md", "Her name is Pamuk.\n");
         let next = prepare(&store, "b1", &home, "chat", Some(seen), true).unwrap();
         let note = next.note.unwrap();
@@ -948,7 +1169,7 @@ mod tests {
         let first = prepare(&store, "b1", &home, "chat", None, true).unwrap();
         assert_eq!(first.note, None, "the memory as it was when the server was updated");
         assert_eq!(prepare(&store, "b1", &home, "group", None, true).unwrap().note, None);
-        write_by_user(&store, "b1", &home, "2026-12-14 likes coffee\n").unwrap();
+        write_by_user(&store, "b1", &home, MEMORY, "2026-12-14 likes coffee\n", None).unwrap();
         let note = prepare(&store, "b1", &home, "group", None, true).unwrap().note.unwrap();
         assert!(note.starts_with("Your memory changed since your last turn here, by the user."), "{note}");
         assert!(note.contains("2026-12-14 likes coffee"), "{note}");
@@ -968,7 +1189,7 @@ mod tests {
         let (_folder, store, home) = bot();
         put(&home, MEMORY, "one\n");
         let offered = prepare(&store, "b1", &home, "chat", None, false).unwrap().latest;
-        write_by_user(&store, "b1", &home, "one\ntwo\n").unwrap();
+        write_by_user(&store, "b1", &home, MEMORY, "one\ntwo\n", None).unwrap();
         put(&home, MEMORY, "one\ntwo\nthree\n");
         assert_eq!(end_turn(&store, "b1", &home, &by_bot(), Some(offered)).unwrap(), Some(offered));
         let offered = prepare(&store, "b1", &home, "chat", Some(offered), true).unwrap().latest;
@@ -996,7 +1217,7 @@ mod tests {
     fn a_file_the_server_couldnt_keep_is_never_written_over() {
         let (_folder, store, home) = bot();
         put(&home, MEMORY, &"x".repeat(MAX_CHARS + 1));
-        assert!(write_by_user(&store, "b1", &home, "mine\n").is_err());
+        assert!(write_by_user(&store, "b1", &home, MEMORY, "mine\n", None).is_err());
         assert_eq!(std::fs::read_to_string(home.join(MEMORY)).unwrap().len(), MAX_CHARS + 1);
     }
 
@@ -1121,6 +1342,80 @@ mod tests {
     }
 
     #[test]
+    fn the_memory_lists_its_index_topics_by_name_and_the_journals_months_latest_first() {
+        let (_folder, _store, home) = bot();
+        put(&home, MEMORY, "# Memory\n\n## Work\n- 2026-12-14 ships on Fridays\n- 2026-12-13 likes tea\n");
+        put(&home, "memory/trips.md", "---\nname: trips\n---\n# Trips\nIzmir in May\n");
+        put(&home, "memory/accounts.md", "* the **bank** is [Ziraat](https://ziraat.com.tr) for `eft`\n");
+        put(&home, "memory/.hidden.md", "no\n");
+        std::fs::create_dir_all(home.join("memory/journal")).unwrap();
+        put(&home, "memory/journal/2026-11.md", "# November 2026\n\n- 2026-11-30 Finished \"a\"\n");
+        put(&home, "memory/journal/2026-12.md", "# December 2026\n\n- first\n- 2026-12-14 Failed \"b\"\n");
+        put(&home, "memory/journal/notes.md", "no\n");
+        let listed = list(&home);
+        let paths: Vec<&str> = listed.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "MEMORY.md",
+                "memory/accounts.md",
+                "memory/trips.md",
+                "memory/journal/2026-12.md",
+                "memory/journal/2026-11.md"
+            ]
+        );
+        assert_eq!(
+            (listed[0].lines, listed[0].preview.as_str()),
+            (4, "2026-12-14 ships on Fridays\n2026-12-13 likes tea")
+        );
+        assert_eq!(listed[1].preview, "the bank is Ziraat for eft", "without its inline marks");
+        assert_eq!(listed[2].preview, "Izmir in May", "past its front matter and heading");
+        assert_eq!((listed[3].kind, listed[3].lines), (MemoryFileKind::Journal, 2));
+        assert_eq!(listed[3].preview, "2026-12-14 Failed \"b\"", "the latest entry");
+
+        std::fs::remove_file(home.join(MEMORY)).unwrap();
+        assert_eq!((list(&home)[0].path.as_str(), list(&home)[0].bytes), (MEMORY, 0), "listed before it is written");
+    }
+
+    #[test]
+    fn only_the_memorys_files_and_journal_are_read_and_only_its_own_written() {
+        let (_folder, store, home) = bot();
+        put(&home, "memory/trips.md", "Izmir in May\n");
+        put(&home, "AGENTS.md", "instructions\n");
+        std::fs::create_dir_all(home.join("memory/journal")).unwrap();
+        put(&home, "memory/journal/2026-12.md", "- one\n");
+        assert_eq!(read(&home, "memory/trips.md").unwrap(), "Izmir in May\n");
+        assert_eq!(read(&home, "memory/journal/2026-12.md").unwrap(), "- one\n");
+        assert_eq!(read(&home, "memory/gone.md").unwrap(), "");
+        for path in [
+            "AGENTS.md",
+            "memory/../AGENTS.md",
+            "memory/journal/../../AGENTS.md",
+            "/etc/hosts",
+            "memory/journal/2026-13.md",
+        ] {
+            assert!(read(&home, path).is_err(), "{path}");
+        }
+
+        write_by_user(&store, "b1", &home, "memory/trips.md", "Izmir in June\n", None).unwrap();
+        assert_eq!(std::fs::read_to_string(home.join("memory/trips.md")).unwrap(), "Izmir in June\n");
+        let latest = &store.memory_versions("b1").unwrap()[0];
+        assert_eq!((latest.path.as_str(), &latest.by), ("memory/trips.md", &Author::User));
+        assert!(write_by_user(&store, "b1", &home, "memory/journal/2026-12.md", "mine\n", None).is_err());
+        assert!(write_by_user(&store, "b1", &home, "AGENTS.md", "mine\n", None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_neither_listed_nor_read() {
+        let (folder, _store, home) = bot();
+        std::fs::write(folder.path().join("secret.md"), "secret\n").unwrap();
+        std::os::unix::fs::symlink(folder.path().join("secret.md"), home.join("memory/secret.md")).unwrap();
+        assert!(list(&home).iter().all(|file| file.path != "memory/secret.md"));
+        assert!(read(&home, "memory/secret.md").is_err());
+    }
+
+    #[test]
     fn a_turn_is_kept_until_the_journal_has_it() {
         let (_folder, store, _home) = bot();
         let pending = |turn: &str, ended_at| Pending {
@@ -1137,5 +1432,45 @@ mod tests {
         assert_eq!(store.threads_pending_journal().unwrap(), ["t1"]);
         store.journal_has("t1", "u1").unwrap();
         assert_eq!(store.pending_journal("t1").unwrap(), [pending("u2", 2.0)]);
+    }
+
+    #[test]
+    fn a_save_is_refused_once_the_file_changed_under_it_and_kept_once_saved_again() {
+        let (_folder, store, home) = bot();
+        put(&home, MEMORY, "2026-12-01 likes tea\n");
+        put(&home, MEMORY, "2026-12-02 likes coffee\n");
+        let refused = write_by_user(&store, "b1", &home, MEMORY, "mine\n", Some("2026-12-01 likes tea\n"));
+        assert!(refused.unwrap_err().to_string().contains("changed while you edited it"));
+        assert_eq!(read(&home, MEMORY).unwrap(), "2026-12-02 likes coffee\n");
+        write_by_user(&store, "b1", &home, MEMORY, "mine\n", Some("2026-12-02 likes coffee\n")).unwrap();
+        assert_eq!(read(&home, MEMORY).unwrap(), "mine\n");
+        write_by_user(&store, "b1", &home, "memory/new.md", "fresh\n", Some("")).unwrap();
+        assert_eq!(read(&home, "memory/new.md").unwrap(), "fresh\n");
+    }
+
+    #[test]
+    fn a_month_of_the_journal_is_read_by_its_latest_entries_under_its_header() {
+        let (_folder, _store, home) = bot();
+        std::fs::create_dir_all(home.join("memory/journal")).unwrap();
+        let header = "# December 2026\n\nThe server writes this.\n\n";
+        let lines: String = (1..=5).map(|day| format!("- 2026-12-0{day} entry {day}\n  more of {day}\n")).collect();
+        put(&home, "memory/journal/2026-12.md", &format!("{header}{lines}"));
+        let (text, earlier) = read_entries(&home, "memory/journal/2026-12.md", Some(2)).unwrap();
+        assert_eq!(earlier, 3);
+        assert_eq!(text, format!("{header}- 2026-12-04 entry 4\n  more of 4\n- 2026-12-05 entry 5\n  more of 5\n"));
+        let (all, earlier) = read_entries(&home, "memory/journal/2026-12.md", Some(10)).unwrap();
+        assert_eq!((all, earlier), (format!("{header}{lines}"), 0));
+        assert_eq!(read_entries(&home, "memory/journal/2026-11.md", Some(2)).unwrap(), (String::new(), 0));
+        assert_eq!(read_entries(&home, MEMORY, Some(2)).unwrap().1, 0);
+    }
+
+    #[test]
+    fn the_memory_changes_when_any_of_its_files_does() {
+        let (_folder, _store, home) = bot();
+        let before = changed_at(&home);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::create_dir_all(home.join("memory/journal")).unwrap();
+        put(&home, "memory/journal/2026-12.md", "- a line\n");
+        assert!(changed_at(&home) > before);
     }
 }

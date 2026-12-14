@@ -625,6 +625,8 @@ final class RowTextView: PointerTextView {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Opens a link before anything else does, saying whether it did.
+    var onLink: ((URL) -> Bool)?
     /// Opens the card of the model, the server or the member a chip names, under the chip's place in the view, and says when it closes.
     var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
@@ -794,6 +796,7 @@ final class RowTextView: PointerTextView {
             return openCard(of: mention, at: range, place: place)
         }
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
+        if onLink?(url) == true { return }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
         guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }

@@ -413,7 +413,7 @@ struct CommitSheet: View {
 }
 
 /// The lines added and removed, as git counts them.
-private struct LineCounts: View {
+struct LineCounts: View {
     let added: Int
     let removed: Int
 

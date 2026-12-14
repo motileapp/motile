@@ -9,8 +9,8 @@ use motile_core::api::Section;
 use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotSection, BotView};
 use motile_protocol::wire::{
-    Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, MemoryVersion, ModelInfo,
-    NewBot, NewGroup, NewRoutine, Request,
+    Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, MemoryFile, MemoryVersion,
+    ModelInfo, NewBot, NewGroup, NewRoutine, Request,
 };
 
 use super::{ComposerScope, Reply, Selection, Store, preferences};
@@ -580,7 +580,7 @@ impl Store {
         });
     }
 
-    /// Reads the bot's `AGENTS.md` or `MEMORY.md`.
+    /// Reads the bot's `AGENTS.md`.
     pub fn read_bot_file(
         &mut self,
         bot_id: &str,
@@ -601,7 +601,7 @@ impl Store {
         );
     }
 
-    /// Writes the bot's `AGENTS.md` or `MEMORY.md`. `done` hears whether it was written.
+    /// Writes the bot's `AGENTS.md`. `done` hears whether it was written.
     pub fn write_bot_file(
         &mut self,
         bot_id: &str,
@@ -611,6 +611,70 @@ impl Store {
     ) {
         let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
         let request = Request::WriteBotFile { bot_id: bot_id.to_string(), file, text };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let written = reply.is_ok();
+            if let Err(error) = reply {
+                store.fail(error);
+            }
+            done(store, written, cx);
+            cx.notify();
+        });
+    }
+
+    /// The bot's memory files: `MEMORY.md`, its topics by name, then the journal's months, the
+    /// latest first.
+    pub fn memory_files(
+        &mut self,
+        bot_id: &str,
+        then: impl FnOnce(&mut Store, Result<Vec<MemoryFile>, String>, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::BotMemoryFiles { bot_id: bot_id.to_string() };
+        let command = motile_core::api::Command::Request { server_id, request };
+        let read = |mut answer: serde_json::Value| {
+            serde_json::from_value::<Vec<MemoryFile>>(answer["files"].take()).unwrap_or_default()
+        };
+        self.ask_read(command, read, move |store, files, cx| {
+            then(store, files.map_err(|error| error.message), cx);
+            cx.notify();
+        });
+    }
+
+    /// One of the bot's memory files, by its path: of a journal's month, its latest `entries`. `then`
+    /// gets its text and how many earlier entries it leaves out.
+    pub fn read_memory(
+        &mut self,
+        bot_id: &str,
+        path: &str,
+        entries: Option<u32>,
+        then: impl FnOnce(&mut Store, Result<(String, u32), String>, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::ReadBotMemory { bot_id: bot_id.to_string(), path: path.to_string(), entries };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let text = reply
+                .map(|answer| {
+                    let text = answer["text"].as_str().unwrap_or_default().to_string();
+                    (text, answer["earlier"].as_u64().unwrap_or_default() as u32)
+                })
+                .map_err(|error| error.message);
+            then(store, text, cx);
+            cx.notify();
+        });
+    }
+
+    /// Writes `MEMORY.md` or a topic, unless it no longer has `base`, the text the edit began from.
+    /// `done` hears whether it was written.
+    pub fn write_memory(
+        &mut self,
+        bot_id: &str,
+        path: &str,
+        text: String,
+        base: Option<String>,
+        done: impl FnOnce(&mut Store, bool, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::WriteBotMemory { bot_id: bot_id.to_string(), path: path.to_string(), text, base };
         self.request_then(&server_id, request, move |store, reply, cx| {
             let written = reply.is_ok();
             if let Err(error) = reply {
@@ -810,6 +874,7 @@ mod tests {
             working_position: 3.,
             running: false,
             agents: 0,
+            memory_changed_at: 0.,
             needs_approval: false,
             asking: None,
             turn_ended_at: None,

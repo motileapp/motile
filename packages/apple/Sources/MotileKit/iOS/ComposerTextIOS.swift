@@ -87,6 +87,7 @@ struct ComposerTextView: UIViewRepresentable {
 
     func updateUIView(_ view: ComposerUITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.enabled = context.environment.isEnabled
         view.onSubmit = onSubmit
         view.onFiles = onFiles
         view.skills = skills
@@ -143,6 +144,8 @@ struct ComposerTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: ComposerTextView
         weak var textView: ComposerUITextView?
+        /// Nothing is typed while the view is disabled, as while what it holds is saved.
+        var enabled = true
         var pressed: Int
         /// The last skill picked from the menu that the text has put in.
         var picked: Int?
@@ -180,7 +183,7 @@ struct ComposerTextView: UIViewRepresentable {
         /// keyboard's Return picks from the skills' menu while it is open or on its way, and starts
         /// a new line when there is no skill to pick.
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            guard pending.shown.isEmpty else { return false }
+            guard pending.shown.isEmpty, enabled else { return false }
             guard text == "\n", textView.markedTextRange == nil, let skills = parent.skills, skills.takesKeys() else { return true }
             skills.key(.pick(orElse: { [weak textView] in textView?.insertText("\n") }))
             return false

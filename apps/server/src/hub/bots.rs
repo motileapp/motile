@@ -1,14 +1,15 @@
 //! The server's bots: their records, their chats on the threads' runtime, sleeping and waking, and
 //! the session a bot goes on in once its context fills.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use motile_protocol::now;
 use motile_protocol::wire::{
-    Actor, AgentNotice, Bot, BotChange, BotFile, BotMessage, ItemKind, MemoryVersion, Message, NewBot, NoticeEvent,
-    Page, Thread, ThreadChange, TurnOutcome, TurnStarter, bot_project_id,
+    Actor, AgentNotice, Bot, BotChange, BotFile, BotMessage, ItemKind, MemoryFile, MemoryFileKind, MemoryVersion,
+    Message, NewBot, NoticeEvent, Page, Thread, ThreadChange, TurnOutcome, TurnStarter, bot_project_id,
 };
 use rmcp::model::{CallToolRequestParams, CallToolResponse};
 
@@ -34,12 +35,23 @@ pub(super) struct BotState {
     pub(super) pending: Vec<Pending>,
     /// The latest changed first.
     pub(super) pages: Vec<Page>,
+    /// The latest version of its memory the clients were told of.
+    pub(super) memory_version: Option<i64>,
 }
 
 impl BotState {
+    /// Tells the clients its memory changed, once they are next told of it.
+    pub(super) fn memory_changed(&mut self) {
+        self.bot.memory_changed_at = (self.bot.memory_changed_at + 0.001).max(now());
+    }
+
     /// The bot as the clients are to be told it, its chat being `chat`.
     fn of(&self, chat: &Thread, latest: Option<BotMessage>) -> Bot {
-        Bot { pages: self.pages.clone(), ..bot_of(&self.record, &self.routines, self.running.as_ref(), chat, latest) }
+        Bot {
+            pages: self.pages.clone(),
+            memory_changed_at: self.bot.memory_changed_at,
+            ..bot_of(&self.record, &self.routines, self.running.as_ref(), chat, latest)
+        }
     }
 }
 
@@ -197,13 +209,25 @@ impl Hub {
         self.store.save_routine(&tidy)?;
         let live = Live::new(stored, self.media.clone(), self.readable.clone());
         let routines = vec![tidy];
-        let bot =
-            Bot { own_screen: self.bot_screens.own(), ..bot_of(&record, &routines, None, &live.stored.thread, None) };
-        let state = BotState { record, bot, routines, running: None, pending: Vec::new(), pages: Vec::new() };
+        let bot = Bot {
+            own_screen: self.bot_screens.own(),
+            memory_changed_at: bot_memory::changed_at(&self.bot_home(&id)),
+            ..bot_of(&record, &routines, None, &live.stored.thread, None)
+        };
+        let state = BotState {
+            record,
+            bot,
+            routines,
+            running: None,
+            pending: Vec::new(),
+            pages: Vec::new(),
+            memory_version: None,
+        };
         let slot = Slot::new(live);
         let mut live = slot.live.clone().lock_owned().await;
         self.lock_threads().insert(state.record.chat_id.clone(), slot);
         self.lock_bots().insert(id.clone(), state);
+        self.follow_memory_folders(&[]);
         self.start_turn(&mut live, bots::greeting_prompt(&name))?;
         let bot = self.lock_bots().get(&id).map(|state| state.bot.clone());
         bot.context("The bot was deleted as it was made.")
@@ -294,6 +318,7 @@ impl Hub {
         self.store.delete_routines_of(bot_id)?;
         self.store.delete_pages_of(bot_id)?;
         self.lock_bots().remove(bot_id);
+        self.follow_memory_folders(&[]);
         self.bot_screens.forget(bot_id).await;
         self.leave_groups(bot_id).await;
         let home = self.bot_home(bot_id);
@@ -314,9 +339,47 @@ impl Hub {
     pub fn write_bot_file(&self, bot_id: &str, file: BotFile, text: &str) -> anyhow::Result<()> {
         self.known_bot(bot_id)?;
         match file {
-            BotFile::Memory => bot_memory::write_by_user(&self.store, bot_id, &self.bot_home(bot_id), text),
+            BotFile::Memory => {
+                bot_memory::write_by_user(&self.store, bot_id, &self.bot_home(bot_id), bot_memory::MEMORY, text, None)
+            }
             BotFile::Instructions => bots::write_file(&self.bot_home(bot_id), file, text),
         }
+    }
+
+    /// The bot's memory files on disk, each with who changed it last.
+    pub fn memory_files(&self, bot_id: &str) -> anyhow::Result<Vec<MemoryFile>> {
+        self.known_bot(bot_id)?;
+        let mut last: HashMap<String, MemoryVersion> = HashMap::new();
+        for version in self.memory_history(bot_id)? {
+            last.entry(version.path.clone()).or_insert(version);
+        }
+        let files = bot_memory::list(&self.bot_home(bot_id));
+        Ok(files
+            .into_iter()
+            .map(|file| MemoryFile {
+                by: match file.kind {
+                    MemoryFileKind::Journal => None,
+                    _ => last.get(&file.path).map(|version| version.by.clone()),
+                },
+                path: file.path,
+                kind: file.kind,
+                bytes: file.bytes,
+                lines: file.lines,
+                preview: file.preview,
+                changed_at: file.changed_at,
+            })
+            .collect())
+    }
+
+    /// The file's text, and how many earlier entries of a month of the journal it leaves out.
+    pub fn read_memory_file(&self, bot_id: &str, path: &str, entries: Option<u32>) -> anyhow::Result<(String, u32)> {
+        self.known_bot(bot_id)?;
+        bot_memory::read_entries(&self.bot_home(bot_id), path, entries)
+    }
+
+    pub fn write_memory_file(&self, bot_id: &str, path: &str, text: &str, base: Option<&str>) -> anyhow::Result<()> {
+        self.known_bot(bot_id)?;
+        bot_memory::write_by_user(&self.store, bot_id, &self.bot_home(bot_id), path, text, base)
     }
 
     /// The versions of the bot's memory the server keeps, the latest first, with who changed each.
@@ -495,6 +558,9 @@ impl Hub {
                 tracing::error!(bot_id, "couldn't keep a bot awake: {error:#}");
             }
         }
+        if ended {
+            self.note_memory_version(state);
+        }
         let latest = latest.map(|(text, at)| BotMessage { text: bots::latest_text(&text), at });
         let latest = latest.or_else(|| state.bot.latest.clone().filter(|_| chat.running));
         let (own_screen, holds_screen) = (self.bot_screens.own(), self.bot_screens.holder().as_deref() == Some(bot_id));
@@ -502,6 +568,30 @@ impl Hub {
         let bot = state.bot.clone();
         drop(bots);
         self.send_list(Message::BotUpsert { bot });
+    }
+
+    /// Tells the clients of the bots whose turn in a group chat ended of the versions it kept.
+    pub(super) fn note_memory_versions(&self, bot_ids: &[String]) {
+        let mut changed = Vec::new();
+        for state in self.lock_bots().values_mut().filter(|state| bot_ids.contains(&state.record.id)) {
+            if self.note_memory_version(state) {
+                changed.push(state.bot.clone());
+            }
+        }
+        for bot in changed {
+            self.send_list(Message::BotUpsert { bot });
+        }
+    }
+
+    /// The versions a turn kept of the bot's memory change its history, if not its files.
+    fn note_memory_version(&self, state: &mut BotState) -> bool {
+        let version = self.store.latest_memory_id(&state.record.id).ok();
+        if version == state.memory_version {
+            return false;
+        }
+        state.memory_version = version;
+        state.memory_changed();
+        true
     }
 
     /// What the bot's agent is given of the computer use driver, which it reaches `through` the server.
@@ -785,12 +875,18 @@ fn bot_of(
         own_screen: false,
         holds_screen: false,
         agents: chat.agents,
+        memory_changed_at: 0.0,
     }
 }
 
-/// The bots of the store with their chats, as they were when the server stopped.
-/// `own_screen` when each bot has a screen of its own.
-pub(super) fn load(store: &Store, chats: &[StoredThread], own_screen: bool) -> anyhow::Result<Vec<BotState>> {
+/// The bots of the store with their chats, as they were when the server stopped, their homes in
+/// `folder`. `own_screen` when each bot has a screen of its own.
+pub(super) fn load(
+    store: &Store,
+    chats: &[StoredThread],
+    folder: &std::path::Path,
+    own_screen: bool,
+) -> anyhow::Result<Vec<BotState>> {
     let records = store.load_bots()?;
     let mut routines = store.load_routines()?;
     let pages = store.load_pages()?;
@@ -805,8 +901,14 @@ pub(super) fn load(store: &Store, chats: &[StoredThread], own_screen: bool) -> a
             own.iter().filter(|kept| kept.due_at.is_some()).map(|kept| Pending::of(&kept.routine.id)).collect();
         let kept = pages.iter().filter(|kept| kept.bot_id == record.id).map(|kept| kept.page.clone()).collect();
         let pages = crate::pages::sorted(kept);
-        let bot = Bot { pages: pages.clone(), own_screen, ..bot_of(&record, &own, None, &chat.thread, latest) };
-        Some(BotState { record, bot, routines: own, running: None, pending, pages })
+        let memory_changed_at = bot_memory::changed_at(&bots::home(folder, &record.id));
+        let bot = Bot {
+            pages: pages.clone(),
+            own_screen,
+            memory_changed_at,
+            ..bot_of(&record, &own, None, &chat.thread, latest)
+        };
+        Some(BotState { record, bot, routines: own, running: None, pending, pages, memory_version: None })
     });
     Ok(states.collect())
 }

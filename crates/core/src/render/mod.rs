@@ -5,5 +5,6 @@ pub mod diff;
 pub mod file_links;
 pub mod highlight;
 pub mod markdown;
+pub mod memory_links;
 pub mod openui;
 pub mod rows;

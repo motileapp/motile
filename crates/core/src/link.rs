@@ -71,6 +71,8 @@ pub const ALERTS_PROTOCOL: u32 = 43;
 const SKILLS_WATCH_PROTOCOL: u32 = 56;
 /// The first protocol whose servers answer `Ping`.
 const PING_PROTOCOL: u32 = 37;
+/// The first protocol whose servers answer `BotMemoryFiles`, `ReadBotMemory` and `WriteBotMemory`.
+const MEMORY_FILES_PROTOCOL: u32 = 58;
 
 #[derive(Clone, Debug)]
 pub enum LinkEvent {
@@ -257,6 +259,11 @@ impl Link {
 
     pub fn status(&self) -> Status {
         self.lock().status.clone()
+    }
+
+    /// Why the server, by the protocol it said it speaks, can't answer the request.
+    pub fn refuses(&self, request: &Request) -> Option<&'static str> {
+        refused(request, self.lock().protocol)
     }
 
     /// Stops for good. The link isn't used again.
@@ -1051,6 +1058,16 @@ struct PeekServer {
     protocol: u32,
 }
 
+/// Why a server that speaks `protocol` can't answer the request; nothing while it hasn't said.
+fn refused(request: &Request, protocol: u32) -> Option<&'static str> {
+    let memory = matches!(
+        request,
+        Request::BotMemoryFiles { .. } | Request::ReadBotMemory { .. } | Request::WriteBotMemory { .. }
+    );
+    (memory && protocol > 0 && protocol < MEMORY_FILES_PROTOCOL)
+        .then_some("This server is older than this app. Update the server to see the bot's memory files.")
+}
+
 /// Which of the two has to be updated, when the client couldn't read the server's welcome `body`
 /// because one of them is behind the other.
 fn outdated(body: &[u8], client_version: Option<&str>) -> Option<Status> {
@@ -1553,6 +1570,15 @@ mod tests {
         assert_eq!(outdated.error.as_deref(), Some("This server is newer than this app. Update the app to connect."));
         assert!(link.connection().await.is_ok(), "the connection was let go");
         link.shutdown();
+    }
+
+    #[test]
+    fn an_older_server_is_never_asked_for_the_memory_files() {
+        let files = Request::BotMemoryFiles { bot_id: "b".into() };
+        assert!(refused(&files, MEMORY_FILES_PROTOCOL - 1).is_some());
+        assert_eq!(refused(&files, MEMORY_FILES_PROTOCOL), None);
+        assert_eq!(refused(&files, 0), None, "a server yet to say");
+        assert_eq!(refused(&Request::Ping, 1), None);
     }
 
     #[test]

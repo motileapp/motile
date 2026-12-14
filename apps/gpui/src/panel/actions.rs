@@ -1199,7 +1199,7 @@ fn run_fact(symbol: &str, text: String) -> Div {
 }
 
 /// "5m ago", or "just now".
-fn ago_said(at: f64) -> String {
+pub(super) fn ago_said(at: f64) -> String {
     match ago(at) {
         now if now == "now" => "just now".to_string(),
         ago => format!("{ago} ago"),

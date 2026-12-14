@@ -72,6 +72,7 @@ mod dialogs;
 mod groups;
 mod linked;
 mod list;
+mod memory_watch;
 mod moves;
 mod pages;
 mod routines;
@@ -225,6 +226,7 @@ pub struct Hub {
     /// The skills of a project, once they changed.
     skill_updates: broadcast::Sender<Message>,
     skill_watch: std::sync::Mutex<skill_watch::SkillWatch>,
+    memory_watch: std::sync::Mutex<memory_watch::MemoryWatch>,
     /// The models and efforts the user picked to write with.
     writers: std::sync::Mutex<Writers>,
     /// How the user wants branches named.
@@ -594,7 +596,7 @@ impl Hub {
         let readable =
             Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder, &bots_folder]);
         let threads = store.load_threads()?;
-        let bot_states = bots::load(&store, &threads, cfg!(target_os = "linux"))?;
+        let bot_states = bots::load(&store, &threads, &bots_folder, cfg!(target_os = "linux"))?;
         let group_chats = groups::load(&store, &threads)?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
         let mut queued = store.load_queued()?;
@@ -690,6 +692,7 @@ impl Hub {
             skills: std::sync::Mutex::default(),
             skill_updates: broadcast::channel(UPDATES_BUFFER).0,
             skill_watch: std::sync::Mutex::default(),
+            memory_watch: std::sync::Mutex::default(),
             writers: std::sync::Mutex::new(Writers {
                 text: WriterPick { model: store.setting(TEXT_MODEL), effort: store.setting(TEXT_EFFORT) },
                 dictation: WriterPick {
