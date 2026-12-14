@@ -47,6 +47,14 @@ final class CoreBridge {
         hub.send(type, fields, from: port, reply: reply)
     }
 
+    /// Opens the thread and waits, `wait` at most, for the rows it opens with, which are shown
+    /// before this returns: the window switches to the thread with its own rows in one frame. The
+    /// core reads them from its cache, so this takes milliseconds.
+    @discardableResult
+    func openThread(serverID: String, threadID: String, wait: TimeInterval, reply: Reply? = nil) -> UInt64 {
+        hub.openThread(["server_id": serverID, "thread_id": threadID], from: port, wait: wait, reply: reply)
+    }
+
     /// Sends a command whose answer is large: `read` turns it into what the client keeps, off the
     /// main thread, and `reply` gets that on the main thread.
     @discardableResult
@@ -105,6 +113,10 @@ final class CoreHub {
     private var takesDecoded = false
     private var tookDecoded: TimeInterval = 0
     private let decodedLock = NSLock()
+    /// The main thread is applying decoded work.
+    private var takingDecoded = false
+    /// The thread whose opening rows the main thread waits for, and the command that opens it.
+    private var opening: (threadID: String, command: UInt64, ready: DispatchSemaphore)?
     private static let frame: TimeInterval = 1.0 / 60
     private static let budget: TimeInterval = 0.008
 
@@ -160,12 +172,30 @@ final class CoreHub {
     }
 
     func send(_ type: String, _ fields: [String: Any], from port: Int, reply: Reply?) -> UInt64 {
+        send(type, fields, from: port, reply: reply, opening: nil)
+    }
+
+    private func send(_ type: String, _ fields: [String: Any], from port: Int, reply: Reply?, opening ready: DispatchSemaphore?) -> UInt64 {
         dispatchPrecondition(condition: .onQueue(.main))
         nextID += 1
         if let reply { replies[nextID] = reply }
+        if let ready, let threadID = fields["thread_id"] as? String {
+            decodedLock.withLock { opening = (threadID, nextID, ready) }
+        }
         own(type, fields, by: port)
         post(type, fields, id: nextID)
         return nextID
+    }
+
+    func openThread(_ fields: [String: Any], from port: Int, wait: TimeInterval, reply: Reply?) -> UInt64 {
+        // Opened from an event's work, the rows would be applied before the work queued ahead of them.
+        guard !takingDecoded else { return send("open_thread", fields, from: port, reply: reply) }
+        let ready = DispatchSemaphore(value: 0)
+        let id = send("open_thread", fields, from: port, reply: reply, opening: ready)
+        let opened = ready.wait(timeout: .now() + wait) == .success
+        decodedLock.withLock { opening = nil }
+        if opened { takeDecoded(all: true) }
+        return id
     }
 
     func send<Read>(
@@ -211,6 +241,7 @@ final class CoreHub {
                 let reader = self.readersLock.withLock { self.readers.removeValue(forKey: id) }
                 let read = event["ok"] as? Bool == true ? reader?(value) : nil
                 self.hand { self.answer(id: id, ok: event["ok"] as? Bool == true, value: value, read: read) }
+                self.opened { $0.command == id }
                 return
             }
             if type == "replayed" {
@@ -221,8 +252,16 @@ final class CoreHub {
                 // The rows a thread opens with are shown at once, not a frame after what came before them.
                 let opens = type == "rows" && event["reset"] as? Bool == true
                 self.hand(apply, now: opens)
+                if opens { self.opened { $0.threadID == event["thread_id"] as? String } }
             }
         }
+    }
+
+    /// The main thread waiting for an opening thread's rows has them, or the core's answer that
+    /// they aren't coming.
+    private func opened(_ matches: ((threadID: String, command: UInt64, ready: DispatchSemaphore)) -> Bool) {
+        let ready = decodedLock.withLock { opening.flatMap { matches($0) ? $0.ready : nil } }
+        ready?.signal()
     }
 
     /// Who decodes the event: the store that has its thread open, or else every store that isn't
@@ -264,19 +303,22 @@ final class CoreHub {
     }
 
     /// Applies what the core sent for at most `budget`, and the rest on the next turn of the run
-    /// loop, after the window has drawn: a flood of events never holds the main thread.
-    private func takeDecoded() {
+    /// loop, after the window has drawn: a flood of events never holds the main thread. `all`
+    /// applies everything now.
+    private func takeDecoded(all: Bool = false) {
         let work = decodedLock.withLock {
             defer { decoded = [] }
             return decoded
         }
         let started = ProcessInfo.processInfo.systemUptime
         var done = 0
+        takingDecoded = true
         while done < work.count {
             work[done]()
             done += 1
-            if ProcessInfo.processInfo.systemUptime - started > Self.budget { break }
+            if !all, ProcessInfo.processInfo.systemUptime - started > Self.budget { break }
         }
+        takingDecoded = false
         let more = decodedLock.withLock {
             if done < work.count { decoded = Array(work[done...]) + decoded }
             guard decoded.isEmpty else { return true }

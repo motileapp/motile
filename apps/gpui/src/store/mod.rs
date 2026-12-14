@@ -42,8 +42,10 @@ mod threads;
 pub mod usage;
 pub mod voice;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use futures::StreamExt;
 use futures::channel::mpsc::UnboundedReceiver;
@@ -80,6 +82,24 @@ use thread_lists::ThreadLists;
 
 /// How long the core's events are applied in one update before the window gets to draw.
 const APPLIED_FOR: std::time::Duration = std::time::Duration::from_millis(8);
+/// How long switching to a thread waits for its rows from the cache, so that the window never
+/// shows its header over the rows of the thread before. A thread the cache doesn't have yet shows
+/// the rows before until its own come.
+const OPENING_WAIT: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// What the core sent the store, and what it took of that and hasn't applied yet.
+struct Inbox {
+    events: UnboundedReceiver<Incoming>,
+    queued: VecDeque<Incoming>,
+}
+
+impl Inbox {
+    fn gather(&mut self) {
+        while let Ok(more) = self.events.try_recv() {
+            self.queued.push_back(more);
+        }
+    }
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Selection {
@@ -548,6 +568,9 @@ pub struct Store {
     pub notifications: motile_core::alerts::Settings,
     notifier: crate::notifier::Notifier,
     _events: Option<Task<()>>,
+    inbox: Option<Rc<RefCell<Inbox>>>,
+    /// The store is applying what the core sent.
+    applying_inbox: bool,
     /// The pages behind and ahead of this one, for Go Back and Go Forward.
     history: history::PageHistory,
     _page_watch: Subscription,
@@ -747,6 +770,8 @@ impl Store {
             notifications: motile_core::alerts::Settings::default(),
             notifier: crate::notifier::Notifier::default(),
             _events: None,
+            inbox: None,
+            applying_inbox: false,
             history: history::PageHistory::default(),
             _page_watch: Self::watch_page(cx),
             _gateway_views: cx.observe_self(|store, _| store.follow_gateway_views()),
@@ -800,40 +825,73 @@ impl Store {
         }
     }
 
-    fn listen(&mut self, mut events: UnboundedReceiver<Incoming>, cx: &mut Context<Self>) {
+    fn listen(&mut self, events: UnboundedReceiver<Incoming>, cx: &mut Context<Self>) {
+        let inbox = Rc::new(RefCell::new(Inbox { events, queued: VecDeque::new() }));
+        self.inbox = Some(inbox.clone());
         self._events = Some(cx.spawn(async move |this, cx| {
-            let mut queued = std::collections::VecDeque::new();
             loop {
-                if queued.is_empty() {
-                    let Some(first) = events.next().await else { break };
-                    queued.push_back(first);
+                if inbox.borrow().queued.is_empty() {
+                    let first = futures::future::poll_fn(|task| inbox.borrow_mut().events.poll_next_unpin(task)).await;
+                    let Some(first) = first else { break };
+                    inbox.borrow_mut().queued.push_back(first);
                 }
                 // Whatever else has arrived by now is applied in the same update, for at
                 // most `APPLIED_FOR`; the rest after the window has drawn.
-                while let Ok(more) = events.try_recv() {
-                    queued.push_back(more);
-                }
-                let applied = this.update(cx, |store, cx| {
-                    let started = std::time::Instant::now();
-                    let mut changed = false;
-                    while let Some(incoming) = queued.pop_front() {
-                        changed |= store.receive(incoming, cx);
-                        if started.elapsed() >= APPLIED_FOR {
-                            break;
-                        }
-                    }
-                    if changed {
-                        cx.notify();
-                    }
-                });
-                if applied.is_err() {
+                inbox.borrow_mut().gather();
+                if this.update(cx, |store, cx| store.apply_inbox(Some(APPLIED_FOR), cx)).is_err() {
                     break;
                 }
-                if !queued.is_empty() {
+                if !inbox.borrow().queued.is_empty() {
                     cx.background_executor().timer(std::time::Duration::ZERO).await;
                 }
             }
         }));
+    }
+
+    /// Applies what the core sent, in order, for `budget` at most.
+    fn apply_inbox(&mut self, budget: Option<std::time::Duration>, cx: &mut Context<Self>) {
+        let Some(inbox) = self.inbox.clone() else { return };
+        let started = std::time::Instant::now();
+        let mut changed = false;
+        self.applying_inbox = true;
+        loop {
+            let Some(incoming) = inbox.borrow_mut().queued.pop_front() else { break };
+            changed |= self.receive(incoming, cx);
+            if budget.is_some_and(|budget| started.elapsed() >= budget) {
+                break;
+            }
+        }
+        self.applying_inbox = false;
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// Opens the thread and waits, `OPENING_WAIT` at most, for the rows it opens with, which are
+    /// applied before this returns: the window switches to the thread with its own rows in one
+    /// frame. `then` gets the core's answer.
+    fn open_thread_showing(
+        &mut self,
+        server_id: String,
+        thread_id: String,
+        then: impl FnOnce(&mut Store, Reply, &mut Context<Store>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        // Opened from an event's work, the rows would be applied before the work queued ahead of them.
+        if self.applying_inbox {
+            self.ask(Command::OpenThread { server_id, thread_id }, then);
+            return;
+        }
+        let Some(bridge) = self.bridge.as_mut() else { return };
+        let (id, opened) = bridge.open_thread(server_id, thread_id);
+        self.answers.insert(id, Box::new(then));
+        let Some(bridge) = self.bridge.as_ref() else { return };
+        if !bridge.wait_for_opening(opened, OPENING_WAIT) {
+            return;
+        }
+        let Some(inbox) = self.inbox.clone() else { return };
+        inbox.borrow_mut().gather();
+        self.apply_inbox(None, cx);
     }
 
     /// Lets go of what the window showed once it closes, for other windows to open its threads.

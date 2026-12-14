@@ -3247,7 +3247,7 @@ class AppStore(private val context: Context) {
         transcript.begin(thread.id, keepingRows = true)
         transcriptIsEmpty = transcript.isEmpty
         showOutboxPending()
-        core.send("open_thread", json("server_id" to thread.serverID, "thread_id" to thread.id)) { result ->
+        core.openThread(thread.serverID, thread.id, OPENING_WAIT_MILLIS) { result ->
             if (result.isFailure && transcript.threadID == thread.id) {
                 transcript.dropKeptRows()
                 transcriptIsEmpty = transcript.isEmpty
@@ -4399,6 +4399,8 @@ class AppStore(private val context: Context) {
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
         private const val THREAD_MEDIA_WAIT = 300L
+        /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. A thread the cache doesn't have yet shows the rows before until its own come. */
+        private const val OPENING_WAIT_MILLIS = 150L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
 
         fun preview(text: String, attachments: Int): String? {
