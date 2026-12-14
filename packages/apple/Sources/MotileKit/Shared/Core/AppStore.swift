@@ -3282,9 +3282,11 @@ final class AppStore {
         alertPresenter?.threadOpened(serverId: thread.serverID, threadId: thread.id)
         activity = Activity(thread: thread)
         transcript.begin(threadID: thread.id, keepingRows: true)
+        transcriptIsEmpty = transcript.isEmpty
         core.send("open_thread", ["server_id": thread.serverID, "thread_id": thread.id]) { [weak self] result in
             guard case .failure = result, let self, self.transcript.threadID == thread.id else { return }
             self.transcript.dropKeptRows()
+            self.transcriptIsEmpty = self.transcript.isEmpty
         }
         core.send("mark_seen", ["thread_id": thread.id])
         readGit(fetch: true)

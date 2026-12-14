@@ -205,14 +205,18 @@ impl Store {
             transcript.begin(Some(id.clone()), false, true);
             cx.notify();
         });
+        // Until the thread's rows arrive it shows what was shown before, never a chat's welcome,
+        // which would flash over them.
+        self.transcript_is_empty = false;
         let command = Command::OpenThread { server_id: thread.server_id.clone(), thread_id: thread.id.clone() };
         self.ask(command, move |store, result, cx| {
             if result.is_ok() || store.transcript.read(cx).thread_id.as_deref() != Some(&id) {
                 return;
             }
-            store.transcript.update(cx, |transcript, cx| {
+            store.transcript_is_empty = store.transcript.update(cx, |transcript, cx| {
                 transcript.drop_kept_rows();
                 cx.notify();
+                transcript.is_empty()
             });
         });
         self.send(Command::MarkSeen { thread_id: thread.id.clone() });

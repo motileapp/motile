@@ -113,7 +113,8 @@ class TranscriptModel {
             return activity.agents > 0 || endOfRunningTurn == null || last?.id != endOfRunningTurn
         }
 
-    val isEmpty: Boolean get() = (keepsRows || rows.isEmpty()) && pending == null
+    /** The open thread's rows are in and there are none. Not while the view keeps the rows of the thread before, so that a chat's welcome doesn't flash over them. */
+    val isEmpty: Boolean get() = !keepsRows && rows.isEmpty() && pending == null
 
     /** The turns that changed files, the first one first. */
     val turns: List<TurnChange>

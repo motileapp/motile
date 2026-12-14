@@ -83,7 +83,9 @@ final class TranscriptModel {
 
     deinit { ShownThreads.set(nil, by: self) }
 
-    var isEmpty: Bool { rows.isEmpty && pending == nil }
+    /// The open thread's rows are in and there are none. Not while the view keeps the rows of the
+    /// thread before, so that a chat's welcome doesn't flash over them.
+    var isEmpty: Bool { !keepsRows && rows.isEmpty && pending == nil }
     var hasPending: Bool { pending != nil }
 
     /// The turns that changed files, the first one first.
