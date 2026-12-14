@@ -147,20 +147,20 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** The pieces of the text of each row on screen, for where finding starts. */
     val texts = HashMap<String, RowTexts>()
 
-    /** Called as a row opens or closes, which mustn't drag the view to the end; `byCore` when its rows come from the core. */
-    var holding: (byCore: Boolean) -> Unit = {}
+    /** Called as a row opens or closes, which mustn't drag the view to the end; `keeping` the row that stays where it is when its rows come from the core. */
+    var holding: (keeping: String?) -> Unit = {}
 
     fun isExpanded(id: String): Boolean = id in expanded
 
     fun toggleExpansion(id: String) {
-        holding(false)
+        holding(null)
         if (expanded.remove(id) == null) expanded[id] = Unit
     }
 
-    /** Opens or closes a group or a fold, whose rows the core adds and removes. */
-    fun toggleRow(id: String) {
+    /** Opens or closes a group or a fold, whose rows the core adds and removes; the row `keeping` stays where it is. */
+    fun toggleRow(id: String, keeping: String = id) {
         val threadID = model.threadID ?: return
-        holding(true)
+        holding(keeping)
         store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to id))
     }
 
@@ -184,7 +184,7 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     }
 
     /** Opens or closes a folder among a turn's changed files. */
-    fun toggleFolder(id: String, rowID: String) = toggleRow(id)
+    fun toggleFolder(id: String, rowID: String) = toggleRow(id, keeping = rowID)
 
     /** The transcript is the open thread's, not an agent's or a side chat's. */
     val ofThread: Boolean get() = model === store.transcript
@@ -276,6 +276,8 @@ private class Follower {
     /** The rows' version a row that opened waits for before the view follows again, and whether it followed before. */
     var hold: Int? = null
     var wasPinned = false
+    /** The row that opened or closed and how far below the viewport's start it stood, which it keeps once the core's rows come. */
+    var kept: Pair<String, Int>? = null
     /** The view has come to rest on the end once since the rows were replaced, and is shown. */
     var settled by mutableStateOf(false)
     var loadingEarlier = false
@@ -450,10 +452,19 @@ fun TranscriptView(
         }
     }
 
-    actions.holding = { byCore ->
+    actions.holding = { keeping ->
         follower.wasPinned = follower.pinned
         follower.pinned = false
-        follower.hold = if (byCore) model.version + 1 else model.version
+        follower.hold = if (keeping != null) model.version + 1 else model.version
+        follower.kept = keeping?.let { id -> state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { id to it.offset } }
+    }
+    // The rows around the one that opened can change with it, as a reply above a fold does; it stays where it was all the same.
+    SideEffect {
+        val (id, offset) = follower.kept ?: return@SideEffect
+        if (model.version < (follower.hold ?: return@SideEffect)) return@SideEffect
+        follower.kept = null
+        val index = entries.indexOfFirst { (it as? RowModel)?.id == id }
+        if (index >= 0) state.requestScrollToItem(index, -offset)
     }
 
     fun loadEarlierIfNear() {

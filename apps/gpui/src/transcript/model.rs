@@ -274,7 +274,7 @@ pub struct Transcript {
     fresh: HashMap<String, Instant>,
     /// Prose rows that grew while a reply streamed, and when.
     grown: HashMap<String, Instant>,
-    /// The group or fold just clicked, whose rows show at once rather than fade in.
+    /// The group or fold just clicked, which stays where it is while its rows show at once.
     pub toggled: Option<String>,
     /// Counts up whenever the rows change, so views that keep state about them can tell.
     pub version: u64,
@@ -649,8 +649,14 @@ impl Transcript {
         if start + remove > self.rows.len() {
             return;
         }
-        let opening = self.toggled.take_if(|id| rows.first().is_some_and(|row| row.row.id == *id)).is_some();
-        if self.animates() && !opening {
+        // The rows around the clicked one can change with it, as a reply above a fold does; it
+        // stays where it was all the same.
+        let opening = self.toggled.take_if(|id| rows.iter().any(|row| row.row.id == *id));
+        let held = opening.as_ref().and_then(|id| {
+            let top = self.list.bounds_for_item(self.item_of(id)?)?.top() - self.list.viewport_bounds().top();
+            Some((id.clone(), top))
+        });
+        if self.animates() && opening.is_none() {
             self.mark_fresh(start, remove, &rows);
         }
         Rc::make_mut(&mut self.rows).splice(start..start + remove, rows);
@@ -662,6 +668,11 @@ impl Transcript {
             self.end_of_running_turn = Some(last.row.id.clone());
         }
         self.sync(&changed);
+        if let Some((id, top)) = held
+            && let Some(item) = self.item_of(&id)
+        {
+            self.list.scroll_to_item_at(item, top);
+        }
     }
 
     /// Notes the rows that streamed in and the prose that grew, which fade in. A member's bubbles

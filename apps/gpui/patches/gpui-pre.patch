@@ -1,3 +1,72 @@
+diff --git a/src/elements/list.rs b/src/elements/list.rs
+index fa21d10..2edbdd5 100644
+--- a/src/elements/list.rs
++++ b/src/elements/list.rs
+@@ -87,6 +87,8 @@ enum PendingScroll {
+     Absolute { item_ix: usize, offset: Pixels },
+     /// Preserve the same fractional offset into the item after it is remeasured.
+     Proportional(PendingScrollFraction),
++    /// Put the item `top` below the top of the list once the items above it are measured.
++    Keep { item_ix: usize, top: Pixels },
+ }
+ 
+ /// Keeps track of a fractional scroll position within an item for restoration
+@@ -673,6 +675,18 @@ impl ListState {
+         state.logical_scroll_top = Some(scroll_top);
+     }
+ 
++    /// Scroll the list so that the item at `ix` stands `top` below its top, as soon as it is laid
++    /// out: the items above it are measured then, even those spliced in since the last layout.
++    pub fn scroll_to_item_at(&self, ix: usize, top: Pixels) {
++        let state = &mut *self.0.borrow_mut();
++        if ix >= state.items.summary().count {
++            return;
++        }
++        state.follow_state.stop_following();
++        state.logical_scroll_top = Some(ListOffset { item_ix: ix, offset_in_item: px(0.) });
++        state.pending_scroll = Some(PendingScroll::Keep { item_ix: ix, top });
++    }
++
+     /// Scroll the list to the given item, such that the item is fully visible.
+     pub fn scroll_to_reveal_item(&self, ix: usize) {
+         let state = &mut *self.0.borrow_mut();
+@@ -854,6 +868,7 @@ impl StateInner {
+         }
+ 
+         self.pending_scroll = match pending {
++            PendingScroll::Keep { .. } => None,
+             PendingScroll::Absolute { .. } => Some(PendingScroll::Absolute {
+                 item_ix: scroll_top.item_ix,
+                 offset: scroll_top.offset_in_item,
+@@ -1059,6 +1074,28 @@ impl StateInner {
+ 
+         let mut cursor = old_items.cursor::<Count>(());
+ 
++        if let Some(PendingScroll::Keep { item_ix, top }) = self.pending_scroll {
++            self.pending_scroll = None;
++            cursor.seek(&Count(item_ix), Bias::Right);
++            let mut above = px(0.);
++            while padding.top + above < top {
++                cursor.prev();
++                let Some(item) = cursor.item() else { break };
++                above += match item {
++                    ListItem::Measured { size, .. } => size.height,
++                    ListItem::Unmeasured { .. } => {
++                        let mut element = render_item(cursor.start().0, window, cx);
++                        element.layout_as_root(available_item_space, window, cx).height
++                    }
++                };
++            }
++            scroll_top = ListOffset {
++                item_ix: cursor.start().0,
++                offset_in_item: (padding.top + above - top).max(px(0.)),
++            };
++            self.logical_scroll_top = Some(scroll_top);
++        }
++
+         // Render items after the scroll top, including those in the trailing overdraw
+         cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
+         for (ix, item) in cursor.by_ref().enumerate() {
 diff --git a/src/elements/text.rs b/src/elements/text.rs
 index d1896ad..87fce7e 100644
 --- a/src/elements/text.rs
