@@ -9,7 +9,7 @@ import {
   SquarePenIcon,
   type LucideIcon,
 } from "lucide-react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, type RefObject } from "react"
 import { ChatHeader, ChatTranscript } from "./chat"
 import { chats as startingChats, type ChatMessage } from "./chats"
 import { Composer } from "./composer"
@@ -35,6 +35,9 @@ export function Demo() {
   const [sidebarShown, setSidebarShown] = useState(true)
   const demoWindow = useRef<HTMLDivElement>(null)
   const { peek, point } = useThreadPeek(demoWindow)
+  const rows = useRef<HTMLDivElement>(null)
+  const composerRoom = useRef<HTMLDivElement>(null)
+  useComposerTop(rows, composerRoom)
   const seconds = useSeconds()
 
   const thread = threads.find((one) => one.id === selectedId) ?? threads[0]
@@ -191,7 +194,10 @@ export function Demo() {
               {!chat && thread.diff && <GitButton />}
             </div>
             <div className="relative min-h-0 flex-1">
-              <div className="absolute inset-0 flex flex-col-reverse overflow-y-auto">
+              <div
+                ref={rows}
+                className="absolute inset-0 flex flex-col-reverse overflow-y-auto"
+              >
                 <div className="mb-auto">
                   {chat ? (
                     <ChatTranscript key={chat.id} chat={chat} />
@@ -220,6 +226,7 @@ export function Demo() {
                 </div>
               </div>
               <div
+                ref={composerRoom}
                 className={cn(
                   COMPOSER_ROOM,
                   "pointer-events-none absolute inset-x-0 bottom-0 z-10 *:pointer-events-auto"
@@ -332,6 +339,28 @@ function TranscriptFade() {
   return (
     <div className="pointer-events-none! absolute inset-0 -z-10 bg-[linear-gradient(to_bottom,transparent,var(--background)_calc(50%+16px))]" />
   )
+}
+
+/**
+ * Keeps `--composer-top` on the rows at how far the composer's top is from their bottom, which a
+ * group chat's faces ride.
+ */
+function useComposerTop(
+  rows: RefObject<HTMLDivElement | null>,
+  room: RefObject<HTMLDivElement | null>
+) {
+  useEffect(() => {
+    const scroller = rows.current
+    const box = room.current
+    if (!scroller || !box) return
+    const observer = new ResizeObserver(() => {
+      const composer = box.lastElementChild as HTMLElement | null
+      const top = box.offsetHeight - (composer?.offsetTop ?? 0)
+      scroller.style.setProperty("--composer-top", `${top}px`)
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [rows, room])
 }
 
 /** Seconds since the page opened, so the timers of working threads count up. */

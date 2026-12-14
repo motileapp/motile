@@ -83,6 +83,7 @@ final class TranscriptView: FlippedView, RowOwner {
             shownBottomInset = bottomInset
             // More room under the rows, as for the keyboard, is glided to, from near the end too.
             if bottomInset > old, !userScrolling, endY - scroller.offsetY < Self.nearEnd { pinned = true }
+            facesGlide = true
             updateVisible(follows: false)
             land()
             jumpButton.frame.origin.y = jumpButtonY
@@ -252,6 +253,11 @@ final class TranscriptView: FlippedView, RowOwner {
     /// `offsets[i]` is where row `i` starts; the last entry is where the rows end.
     private var offsets: [CGFloat] = [0]
     private var views: [String: RowView] = [:]
+    /// The faces of a group chat's members, by the row of the bubble each stands beside.
+    private var faces: [String: BotFaceView] = [:]
+    private var sparedFaces: [BotFaceView] = []
+    /// The composer moved: the faces glide with it, rather than jump.
+    private var facesGlide = false
     /// Views whose content or width changed since they were last laid out.
     private var stale: Set<String> = []
     private var pool: [String: [RowView]] = [:]
@@ -1046,6 +1052,7 @@ final class TranscriptView: FlippedView, RowOwner {
         // so that nothing moves when it does.
         let topInSight = topLineage > 0 && lineageTop.frame.maxY > scroller.offsetY + topInset
         lineageEnd.isHidden = endLineage == 0 || topInSight
+        placeFaces()
         if outlined != nil { placeOutline() }
         placeSelectionBar()
         updateJumpButton()
@@ -1068,6 +1075,73 @@ final class TranscriptView: FlippedView, RowOwner {
             self.revealing = nil
             DispatchQueue.main.async { [weak self] in self?.reveal(rowID: revealing.rowID, range: revealing.range, lit: revealing.lit) }
         }
+    }
+
+    /// Stands each member's face beside the last bubble of its run, as Telegram does its avatars: it
+    /// rides the composer's top, as far over it as the jump to the end, held within the run's bubbles.
+    private func placeFaces() {
+        let glides = facesGlide
+        facesGlide = false
+        var shown = Set<String>()
+        defer {
+            for (id, face) in faces where !shown.contains(id) {
+                face.isHidden = true
+                faces[id] = nil
+                sparedFaces.append(face)
+            }
+        }
+        guard facesColumn > 0, !rows.isEmpty else { return }
+        let line = viewportRect.maxY + (shownBottomInset > 0 ? Self.composerGap - Self.jumpButtonGap : 0)
+        let lowered = workingIndex
+        let workingRoom = showsWorking ? Self.workingHeight : 0
+        let rowTop = { (index: Int) in self.topPadding + self.offsets[index] + (index >= lowered ? workingRoom : 0) }
+        var index = self.index(at: viewportRect.minY - topPadding)
+        while index < rows.count, rowTop(index) < line {
+            guard rows[index].bubble?.member != nil else {
+                index += 1
+                continue
+            }
+            var first = index
+            while first > 0, rows[first].bubble?.first != true { first -= 1 }
+            var last = index
+            while last + 1 < rows.count, rows[last].bubble?.last != true { last += 1 }
+            index = last + 1
+            guard let bubble = rows[last].bubble, bubble.showsFace, let member = bubble.member else { continue }
+            let id = rows[last].id
+            let face = faces[id] ?? sparedFaces.popLast() ?? {
+                let face = BotFaceView()
+                #if os(iOS)
+                face.isUserInteractionEnabled = false
+                #endif
+                document.addSubview(face)
+                return face
+            }()
+            let fresh = faces[id] == nil
+            faces[id] = face
+            shown.insert(id)
+            if fresh { face.show(member.drawing, color: member.color) }
+            let side = ChatBubble.faceSide
+            let rise = side - face.inkBelow(side: side)
+            let top = rowTop(first) + (rows[first].bubble?.above ?? 0)
+            let bottom = rowTop(last) + heights[last]
+            let y = min(bottom - rise, max(top, min(bottom, line) - rise))
+            let frame = CGRect(x: columnX - facesColumn, y: ChatText.onPixels(y + 0.001, .down), width: side, height: side)
+            move(face, to: frame, glides: glides && !fresh)
+            face.isHidden = false
+        }
+    }
+
+    private func move(_ face: BotFaceView, to frame: CGRect, glides: Bool) {
+        guard face.frame != frame else { return }
+        #if os(iOS)
+        guard glides, !reducesMotion else {
+            face.frame = frame
+            return
+        }
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.beginFromCurrentState, .curveEaseOut]) { face.frame = frame }
+        #else
+        face.frame = frame
+        #endif
     }
 
     /// Sizes the document and puts the viewport where it belongs.

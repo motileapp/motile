@@ -50,6 +50,7 @@ import UserNotifications
 ///     pan top|bottom|left|right         drags the viewer's zoomed picture as far as it goes that way
 ///     branches                          opens the branch picker in the thread's settings
 ///     top                               scrolls the transcript to its start
+///     scroll <points> [seconds]         scrolls the transcript by that much, gliding over the seconds given
 ///     focus | blur                      gives the composer the keyboard, or takes it away
 ///     keys <text>                       types in the composer where its cursor is, as a keyboard does
 ///     skill up|down|pick|dismiss        presses a key of the skills' menu
@@ -64,6 +65,20 @@ import UserNotifications
 ///     move [server]                     opens the sheet that moves the open thread, on that server
 enum DemoDriver {
     private static var watcher: Timer?
+
+    /// Scrolls `scroll` by `by`, eased in and out over `seconds`, as a finger would, or at once.
+    private static func glide(_ scroll: UIScrollView, by: Double, seconds: Double) {
+        let most = max(0, scroll.contentSize.height - scroll.bounds.height)
+        let start = scroll.contentOffset.y
+        let move = { (share: Double) in scroll.setContentOffset(CGPoint(x: 0, y: min(most, max(0, start + by * share))), animated: false) }
+        guard seconds > 0 else { return move(1) }
+        let began = CACurrentMediaTime()
+        Timer.scheduledTimer(withTimeInterval: 1.0 / 120, repeats: true) { timer in
+            let t = min(1, (CACurrentMediaTime() - began) / seconds)
+            move(t < 0.5 ? 2 * t * t : 1 - pow(2 - 2 * t, 2) / 2)
+            if t >= 1 { timer.invalidate() }
+        }
+    }
     private static var done = 0
 
     static func startIfRequested(store: AppStore, drawer: Drawer) {
@@ -528,9 +543,9 @@ enum DemoDriver {
             button.onPress?(CGPoint(x: button.bounds.midX, y: button.bounds.midY))
         case "scroll":
             let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-            guard let scroll = UIView.first(TranscriptScroller.self, in: window)?.subviews.first as? UIScrollView, let by = Double(rest) else { return }
-            let most = max(0, scroll.contentSize.height - scroll.bounds.height)
-            scroll.setContentOffset(CGPoint(x: 0, y: min(most, max(0, scroll.contentOffset.y + by))), animated: false)
+            let words = rest.split(separator: " ")
+            guard let scroll = UIView.first(TranscriptScroller.self, in: window)?.subviews.first as? UIScrollView, let by = words.first.flatMap({ Double($0) }) else { return }
+            glide(scroll, by: by, seconds: words.dropFirst().first.flatMap { Double($0) } ?? 0)
         case "scroll-sheet":
             // The longest scroll view of what is presented: the sheet's page.
             let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first

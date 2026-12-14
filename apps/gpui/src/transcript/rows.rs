@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::bots::FaceDrawing;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
     AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind,
@@ -777,7 +778,7 @@ fn bubble_of(model: &RowModel) -> Option<&Bubble> {
 /// The room a part of a chat's message keeps above its bubble: a little within a run of one
 /// speaker's or under its work, more where another speaker's run starts, and none inside the bubble
 /// or under a line, which keeps its own room.
-fn bubble_above(bubble: &Bubble, under_line: bool) -> f32 {
+pub(super) fn bubble_above(bubble: &Bubble, under_line: bool) -> f32 {
     if under_line || bubble.joins_above {
         0.
     } else if bubble.first && !bubble.after_work {
@@ -785,6 +786,17 @@ fn bubble_above(bubble: &Bubble, under_line: bool) -> f32 {
     } else {
         CHAT_RUN_GAP
     }
+}
+
+/// Where a group chat member's face beside the last bubble of its run stands, as Telegram's
+/// avatars do: its ink on the `line` over the composer, held between its run's `top` and
+/// `bottom`.
+pub(super) fn chat_face_top(drawing: &FaceDrawing, top: f32, bottom: f32, line: f32) -> f32 {
+    face_top(CHAT_FACE - crate::ui::bot_face::ink_below(drawing, CHAT_FACE), top, bottom, line)
+}
+
+fn face_top(rise: f32, top: f32, bottom: f32, line: f32) -> f32 {
+    (bottom - rise).min(top.max(bottom.min(line) - rise))
 }
 
 /// Where a group chat's first bubble of a speaker puts its name's line, from the row's top.
@@ -830,19 +842,12 @@ const NAME_TO_BOX: f32 = 8.;
 /// A part of a chat's message: what a row shows inside its part of an outlined bubble on the left,
 /// open where the bubble goes on in the rows above or below it. A bubble of text alone is as wide
 /// as its text up to nearly the column; one that holds more takes that whole width. In a group
-/// chat the member's name in its colour tops the first bubble of a run, and its face sits beside
-/// the last.
+/// chat the member's name in its colour tops the first bubble of a run, and the transcript stands
+/// its face beside the last.
 fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
     let text = matches!(model.row.kind, RowKind::Prose { .. });
     let room = chat_face_room(ctx, cx);
-    let face = bubble.member.as_ref().filter(|_| bubble.last).map(|member| {
-        let side = CHAT_FACE;
-        let color = crate::ui::bot_face::face_color(&member.color, cx);
-        crate::ui::bot_face::bot_face(&member.drawing, color, side)
-            .relative()
-            .top(px(crate::ui::bot_face::ink_below(&member.drawing, side)))
-    });
     let set = ChatText::of(cx);
     let named = bubble.member.is_some() && bubble.first;
     let name = bubble.member.as_ref().filter(|_| bubble.first).map(|member| {
@@ -884,10 +889,8 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         .when(!bubble.joins_below, |outline| outline.border_b_1().rounded_bl(radius).rounded_br(radius));
     div()
         .pt(px(bubble_above(bubble, model.row.under_line)))
+        .pl(px(room))
         .flex()
-        .items_end()
-        .gap(px(CHAT_FACE_GAP))
-        .when(room > 0., |row| row.child(div().flex_none().self_end().w(px(CHAT_FACE)).children(face)))
         .child(
             div()
                 .map(|part| if bubble.wide { part.w(px(widest)) } else { part.max_w(px(widest)) })
@@ -3094,7 +3097,17 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
 
 #[cfg(test)]
 mod tests {
-    use super::plain_parts;
+    use super::{face_top, plain_parts};
+
+    #[test]
+    fn a_face_rides_the_line_and_stays_beside_its_bubble() {
+        let (rise, top, bottom) = (24., 100., 400.);
+        assert_eq!(face_top(rise, top, bottom, 300.), 276.);
+        assert_eq!(face_top(rise, top, bottom, 600.), 376.);
+        assert_eq!(face_top(rise, top, bottom, 110.), 100.);
+        assert_eq!(face_top(rise, f32::NEG_INFINITY, f32::INFINITY, 50.), 26.);
+        assert_eq!(face_top(rise, 100., 110., 300.), 86.);
+    }
 
     #[test]
     fn each_line_of_a_message_keeps_the_blank_lines_after_it() {
