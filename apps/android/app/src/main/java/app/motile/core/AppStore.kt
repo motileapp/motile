@@ -162,6 +162,10 @@ data class UndoNotice(val kind: Kind, val threadIDs: List<String>, val text: Str
         data class Discard(val draft: ThreadDraft, val index: Int, val wasOpen: Boolean) : Kind
         /** Its threads are only deleted on their servers once the offer goes. */
         data class Delete(val wasOpen: Boolean) : Kind
+        /** The bot is only deleted on its server once the offer goes. */
+        data class DeleteBot(val id: String, val wasOpen: Boolean) : Kind
+        /** The group chat is only deleted on its server once the offer goes. */
+        data class DeleteGroup(val id: String, val wasOpen: Boolean) : Kind
     }
 }
 
@@ -694,6 +698,20 @@ class AppStore(private val context: Context) {
         }
     /** The deleted threads as their servers last had them, to bring back on undo. */
     private val deletedThreads = mutableMapOf<String, ThreadInfo>()
+    /** The servers of the bots and the group chats deleted here, hidden as the threads are. */
+    internal var botDeletions: Map<String, String> = emptyMap()
+        set(value) {
+            field = value
+            Preferences.set("botDeletions", value)
+        }
+    internal var groupDeletions: Map<String, String> = emptyMap()
+        set(value) {
+            field = value
+            Preferences.set("groupDeletions", value)
+        }
+    /** The deleted bots and group chats as their servers last had them, to bring back on undo. */
+    internal val deletedBots = mutableMapOf<String, BotInfo>()
+    internal val deletedGroups = mutableMapOf<String, GroupInfo>()
     private val sendingDeletions = mutableSetOf<String>()
     private var openThreadID: String? = null
     /** The thread that was open when the client was last closed, until it has been opened again. */
@@ -1971,6 +1989,8 @@ class AppStore(private val context: Context) {
         openedDraftPreview = if (restored == null) null else restoredPreview
         showSendingMessage()
         deletions = Preferences.strings("deletions")
+        botDeletions = Preferences.strings("botDeletions")
+        groupDeletions = Preferences.strings("groupDeletions")
         resumeDeletionOffer()
     }
 
@@ -2191,6 +2211,10 @@ class AppStore(private val context: Context) {
         undo = null
         deletions = emptyMap()
         deletedThreads.clear()
+        botDeletions = emptyMap()
+        groupDeletions = emptyMap()
+        deletedBots.clear()
+        deletedGroups.clear()
         saveDeletionOffer()
         drafts = emptyMap()
         attachmentsByKey = emptyMap()
@@ -3251,7 +3275,7 @@ class AppStore(private val context: Context) {
         val sending = selectedDraft?.let { sendingDrafts[it.id] } ?: return
         activity = sending.activity
         transcript.changeActivity(activity)
-        transcript.setPending(sending.text, sending.attachments)
+        transcript.setPending(sending.text, sending.attachments, collapsible = collapsesOnItsWay(sending.text))
         transcriptIsEmpty = false
     }
 
@@ -3579,13 +3603,8 @@ class AppStore(private val context: Context) {
         }
         val shown = attached.map { it.attached }
         val known = shownSpans(text, written)
-        transcript.setPending(text, shown, queued, known.orEmpty())
+        transcript.setPending(text, shown, queued, known.orEmpty(), collapsesOnItsWay(text, queued))
         if (known == null) readSkillSpans(text) { spans -> transcript.setPendingSkills(spans, text, shown, queued) }
-        if (!queued) {
-            core.send("collapses", mapOf("text" to text)) { result ->
-                if (result.getOrNull()?.bool("collapsible") == true) transcript.setPendingCollapsible(text, shown)
-            }
-        }
         transcriptIsEmpty = false
 
         // The core keeps the message in its outbox until the server has it; `unsent` says if it won't be sent.
@@ -3690,7 +3709,7 @@ class AppStore(private val context: Context) {
         if (transcript.threadID != threadID || transcript.pending.isNotEmpty()) return
         val message = outbox.lastOrNull { it.threadID == threadID && !it.startsThread } ?: return
         if (transcript.has(message.id)) return
-        transcript.setPending(message.text, message.attachments)
+        transcript.setPending(message.text, message.attachments, collapsible = collapsesOnItsWay(message.text))
         transcriptIsEmpty = false
     }
 
@@ -3871,15 +3890,47 @@ class AppStore(private val context: Context) {
         showUndo(UndoNotice(UndoNotice.Kind.Delete(wasOpen), listOf(thread.id), "Deleted"))
     }
 
-    /** Deletes the threads whose offer to undo it has gone on their servers, once they are connected. */
+    /** Hides the bot at once, and deletes it with its chat and its home folder on its server once the offer to undo it goes. */
+    fun deleteBot(bot: BotInfo) {
+        if (bot.id in botDeletions) return
+        endUndo()
+        val wasOpen = selection == Selection.Thread(bot.chatID)
+        if (editingBotID == bot.id) editingBotID = null
+        leave(listOf(bot.chat))
+        botDeletions = botDeletions + (bot.id to bot.serverID)
+        deletedBots[bot.id] = bots[bot.id] ?: bot
+        hideBot(bot.id)
+        showUndo(UndoNotice(UndoNotice.Kind.DeleteBot(bot.id, wasOpen), listOf(bot.chatID), "Deleted"))
+    }
+
+    /** Hides the group chat at once, and deletes it on its server once the offer to undo it goes. Its bots stay. */
+    fun deleteGroup(group: GroupInfo) {
+        if (group.id in groupDeletions) return
+        endUndo()
+        val wasOpen = selection == Selection.Thread(group.chatID)
+        if (editingGroupID == group.id) editingGroupID = null
+        leave(listOf(group.chat))
+        groupDeletions = groupDeletions + (group.id to group.serverID)
+        deletedGroups[group.id] = groups[group.id] ?: group
+        hideGroup(group.id)
+        showUndo(UndoNotice(UndoNotice.Kind.DeleteGroup(group.id, wasOpen), listOf(group.chatID), "Deleted"))
+    }
+
+    /** Deletes the threads, bots and group chats whose offer to undo it has gone on their servers, once they are connected. */
     private fun sendDeletions() {
+        sendDeletions(deletions, { mapOf("type" to "delete", "thread_id" to it) }, ::restoreDeleted)
+        sendDeletions(botDeletions, { mapOf("type" to "delete_bot", "bot_id" to it) }, ::restoreDeletedBot)
+        sendDeletions(groupDeletions, { mapOf("type" to "delete_group", "group_id" to it) }, ::restoreDeletedGroup)
+    }
+
+    private fun sendDeletions(pending: Map<String, String>, deletion: (String) -> Map<String, Any?>, restore: (String) -> Unit) {
         val offered = offeredDeletions
-        for ((id, serverID) in deletions) {
+        for ((id, serverID) in pending) {
             if (id in offered || id in sendingDeletions || !deletesNow(serverID)) continue
             sendingDeletions += id
-            request(serverID, mapOf("type" to "delete", "thread_id" to id), done = { sendingDeletions -= id }, failed = {
+            request(serverID, deletion(id), done = { sendingDeletions -= id }, failed = {
                 sendingDeletions -= id
-                restoreDeleted(id)
+                restore(id)
             })
         }
     }
@@ -3893,13 +3944,30 @@ class AppStore(private val context: Context) {
     private val offeredDeletions: List<String>
         get() {
             val notice = undo ?: return emptyList()
-            return if (notice.kind is UndoNotice.Kind.Delete) notice.threadIDs else emptyList()
+            return when (val kind = notice.kind) {
+                is UndoNotice.Kind.Delete -> notice.threadIDs
+                is UndoNotice.Kind.DeleteBot -> listOf(kind.id)
+                is UndoNotice.Kind.DeleteGroup -> listOf(kind.id)
+                else -> emptyList()
+            }
         }
 
     private fun restoreDeleted(id: String) {
         deletions = deletions - id
         val thread = deletedThreads.remove(id) ?: return
         setThread(thread, id)
+    }
+
+    private fun restoreDeletedBot(id: String) {
+        botDeletions = botDeletions - id
+        val bot = deletedBots.remove(id) ?: return
+        setBot(bot)
+    }
+
+    private fun restoreDeletedGroup(id: String) {
+        groupDeletions = groupDeletions - id
+        val group = deletedGroups.remove(id) ?: return
+        setGroup(group)
     }
 
     /** Keeps a deleted thread as its server last had it, or lets it go once its server has deleted it. */
@@ -4148,7 +4216,7 @@ class AppStore(private val context: Context) {
         when (val kind = notice.kind) {
             UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze -> Unit
             is UndoNotice.Kind.Discard -> forget(kind.draft)
-            is UndoNotice.Kind.Delete -> sendDeletions()
+            is UndoNotice.Kind.Delete, is UndoNotice.Kind.DeleteBot, is UndoNotice.Kind.DeleteGroup -> sendDeletions()
         }
     }
 
@@ -4168,6 +4236,16 @@ class AppStore(private val context: Context) {
                 notice.threadIDs.forEach(::restoreDeleted)
                 val id = notice.threadIDs.firstOrNull()
                 if (kind.wasOpen && id != null && anyThread(id) != null) select(Selection.Thread(id))
+            }
+            is UndoNotice.Kind.DeleteBot -> {
+                restoreDeletedBot(kind.id)
+                val bot = bots[kind.id]
+                if (kind.wasOpen && bot != null) select(Selection.Thread(bot.chatID))
+            }
+            is UndoNotice.Kind.DeleteGroup -> {
+                restoreDeletedGroup(kind.id)
+                val group = groups[kind.id]
+                if (kind.wasOpen && group != null) select(Selection.Thread(group.chatID))
             }
         }
     }

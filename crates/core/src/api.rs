@@ -267,11 +267,6 @@ pub enum Command {
         #[serde(default)]
         thread_id: Option<String>,
     },
-    /// Whether a message of `text` is shown cut, for the copy shown while it travels. Answers with
-    /// `collapsible`.
-    Collapses {
-        text: String,
-    },
     /// Sends the message with `attachments`, the paths `upload` answered with. Answers with
     /// `thread_id`. With `now`, a turn that runs takes the message at once instead of the next
     /// turn starting with it. With `side_chat_of`, the message starts a side chat of that thread,

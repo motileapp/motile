@@ -306,6 +306,7 @@ impl Sidebar {
             chat_status(&look, chat, cx)
         };
         let title_color = if selected || hovering { c.foreground } else { c.muted_foreground };
+        let preview_color = if look.unread { title_color } else { c.muted_stronger_foreground };
         let content = div()
             .relative()
             .size_full()
@@ -350,7 +351,7 @@ impl Sidebar {
                             .line_height(px(PREVIEW_HEIGHT))
                             .min_w_0()
                             .text_size(TextSize::Xs)
-                            .text_color(c.muted_stronger_foreground)
+                            .text_color(preview_color)
                             .truncate()
                             .child(look.preview.clone()),
                     ),

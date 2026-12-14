@@ -32,7 +32,7 @@ struct GroupRow: View, Equatable {
                 .offset(y: BotRow.lineTuck)
                 Text(group.speakingName.map { "\($0) is answering" } ?? (group.preview.isEmpty ? "Group chat" : group.preview))
                     .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                    .chatPreviewText(unread: group.unread)
                     .lineLimit(1)
                     .frame(height: scaled(18))
                     .offset(y: -BotRow.lineTuck)

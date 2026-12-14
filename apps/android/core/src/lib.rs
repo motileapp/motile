@@ -238,6 +238,20 @@ pub extern "system" fn Java_app_motile_core_Native_uiPage<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Whether a message of `text` is shown cut, for the copy shown while it travels. Synchronous, on
+/// any thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_collapses<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    text: JString<'caller>,
+) -> bool {
+    env.with_env(|_env| -> Result<bool, jni::errors::Error> {
+        Ok(motile_core::render::rows::collapses(&text.to_string(), &[]))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`),
 /// JSON in and out. Synchronous, on any thread.
 #[unsafe(no_mangle)]

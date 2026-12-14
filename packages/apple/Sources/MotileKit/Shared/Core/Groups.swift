@@ -153,6 +153,10 @@ extension AppStore {
     func apply(groups new: [GroupInfo], serverID: String) {
         var kept = groups.filter { $0.value.serverID != serverID }
         for group in new { kept[group.id] = group }
+        for (id, server) in groupDeletions where server == serverID && !new.contains(where: { $0.id == id }) {
+            groupDeletions[id] = nil
+            deletedGroups[id] = nil
+        }
         setGroups(kept)
         if case .thread(let id) = selection, anyThread(id) == nil { openEmptyDraft() }
         markOpenThreadSeen()
@@ -172,6 +176,13 @@ extension AppStore {
     }
 
     func removeGroup(_ id: String) {
+        groupDeletions[id] = nil
+        deletedGroups[id] = nil
+        hideGroup(id)
+    }
+
+    /// Takes the group chat out of every list and out of view.
+    func hideGroup(_ id: String) {
         guard let group = groups[id] else { return }
         var all = groups
         all[id] = nil
@@ -183,6 +194,11 @@ extension AppStore {
 
     /// Puts every group chat where the sidebar lists it, beside the bots.
     func setGroups(_ new: [String: GroupInfo]) {
+        var new = new
+        for id in groupDeletions.keys {
+            guard let deleted = new.removeValue(forKey: id) else { continue }
+            deletedGroups[id] = deleted
+        }
         groups = new
         groupIDsByChat = Dictionary(new.values.map { ($0.chatID, $0.id) }, uniquingKeysWith: { first, _ in first })
         let listed = new.values.map { workingShelf ? $0 : $0.unshelved }.sorted { ($0.listedAt, $0.id) > ($1.listedAt, $1.id) }
@@ -270,13 +286,6 @@ extension AppStore {
         request(group.serverID, ["type": "wake_group", "group_id": group.id])
     }
 
-    /// Deletes the group chat once the user said so. Its bots stay.
-    func deleteGroup(_ group: GroupInfo) {
-        if editingGroupID == group.id { editingGroupID = nil }
-        leave([group.chat])
-        request(group.serverID, ["type": "delete_group", "group_id": group.id])
-    }
-
     func openGroupSettings(_ group: GroupInfo) {
         closePanel()
         closeRoute()
@@ -307,7 +316,7 @@ extension GroupInfo {
     /// What the user is asked before the group chat is deleted.
     func deletion(_ store: AppStore) -> Confirmation {
         Confirmation(
-            title: "Delete \(title)?", message: "Its chat is deleted. Its bots stay. This can’t be undone.",
+            title: "Delete \(title)?", message: "Its chat is deleted. Its bots stay.",
             answers: [Answer(title: "Delete", variant: .danger) { store.deleteGroup(self) }],
             typed: "I want to delete \(title)"
         )

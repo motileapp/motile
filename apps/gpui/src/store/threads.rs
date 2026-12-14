@@ -826,23 +826,33 @@ impl Store {
         self.show_undo(notice, UNDO_FOR, cx);
     }
 
-    /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
+    /// Deletes the threads, bots and group chats whose offer to undo it has gone on their servers,
+    /// once they are connected.
     pub(super) fn send_deletions(&mut self) {
+        let threads = self.deletions.clone();
+        self.send_pending(threads, |thread_id| Request::Delete { thread_id }, Self::restore_deleted);
+        let bots = self.bots.deletions.clone();
+        self.send_pending(bots, |bot_id| Request::DeleteBot { bot_id }, Self::restore_deleted_bot);
+        let groups = self.bots.group_deletions.clone();
+        self.send_pending(groups, |group_id| Request::DeleteGroup { group_id }, Self::restore_deleted_group);
+    }
+
+    fn send_pending(
+        &mut self,
+        pending: HashMap<String, String>,
+        deletion: fn(String) -> Request,
+        restore: fn(&mut Self, &str),
+    ) {
         let offered = self.offered_deletions();
-        let ready: Vec<(String, String)> = self
-            .deletions
-            .iter()
-            .filter(|(id, server_id)| {
-                !offered.contains(id) && !self.sending_deletions.contains(*id) && self.deletes_now(server_id)
-            })
-            .map(|(id, server_id)| (id.clone(), server_id.clone()))
-            .collect();
-        for (id, server_id) in ready {
+        for (id, server_id) in pending {
+            if offered.contains(&id) || self.sending_deletions.contains(&id) || !self.deletes_now(&server_id) {
+                continue;
+            }
             self.sending_deletions.insert(id.clone());
-            self.request_then(&server_id, Request::Delete { thread_id: id.clone() }, move |store, result, _| {
+            self.request_then(&server_id, deletion(id.clone()), move |store, result, _| {
                 store.sending_deletions.remove(&id);
                 if let Err(error) = result {
-                    store.restore_deleted(&id);
+                    restore(store, &id);
                     store.fail(error);
                 }
             });
@@ -861,6 +871,10 @@ impl Store {
     fn offered_deletions(&self) -> Vec<String> {
         match &self.undo {
             Some(UndoNotice { kind: UndoKind::Delete { .. }, thread_ids, .. }) => thread_ids.clone(),
+            Some(UndoNotice {
+                kind: UndoKind::DeleteBot { bot_id: id, .. } | UndoKind::DeleteGroup { group_id: id, .. },
+                ..
+            }) => vec![id.clone()],
             _ => Vec::new(),
         }
     }
@@ -1147,6 +1161,20 @@ impl Store {
                 let reopened = notice.thread_ids.first().filter(|id| was_open && self.threads.contains_key(*id));
                 if let Some(id) = reopened {
                     self.select(Selection::Thread(id.clone()), cx);
+                }
+            }
+            UndoKind::DeleteBot { bot_id, was_open } => {
+                self.restore_deleted_bot(&bot_id);
+                let reopened = self.bot(&bot_id).filter(|_| was_open).map(|bot| bot.bot.chat_id.clone());
+                if let Some(chat_id) = reopened {
+                    self.select(Selection::Thread(chat_id), cx);
+                }
+            }
+            UndoKind::DeleteGroup { group_id, was_open } => {
+                self.restore_deleted_group(&group_id);
+                let reopened = self.group(&group_id).filter(|_| was_open).map(|group| group.group.chat_id.clone());
+                if let Some(chat_id) = reopened {
+                    self.select(Selection::Thread(chat_id), cx);
                 }
             }
         }

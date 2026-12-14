@@ -72,7 +72,7 @@ use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, collapses, short_model_name, with_mentions,
+    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_name, with_mentions,
 };
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
@@ -5943,9 +5943,6 @@ impl Core {
                 self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
                     json!({ "chips": with_mentions(skills::chips(&text, skills, &named, side_chats), &text, &members) })
                 });
-            }
-            Command::Collapses { text } => {
-                self.reply(id, Ok(json!({ "collapsible": collapses(&text, &[]) })));
             }
             Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {
                 if let Err(error) = self.link(&server_id) {

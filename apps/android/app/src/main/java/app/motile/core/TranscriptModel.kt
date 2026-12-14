@@ -98,7 +98,6 @@ class TranscriptModel {
     private var keptLive = false
     /** The text of the message on its way. */
     private var pendingText: String? = null
-    private var pendingSkills: List<SkillSpan> = emptyList()
     private var pendingCollapsible = false
     /** In a chat, when a message sent from then on gets the time above it, as the core says. */
     private var timeAfter: Double? = null
@@ -220,6 +219,7 @@ class TranscriptModel {
         version += 1
     }
 
+    /** Shows the message on its way, cut from the start when `collapsible` (see `collapsesOnItsWay`). */
     fun setPending(
         text: String?,
         attachments: List<AttachedFile> = emptyList(),
@@ -228,7 +228,6 @@ class TranscriptModel {
         collapsible: Boolean = false,
     ) {
         pendingText = text
-        pendingSkills = skills
         pendingCollapsible = collapsible
         pending = text?.let { text ->
             val now = Time.now()
@@ -248,12 +247,6 @@ class TranscriptModel {
     fun setPendingSkills(skills: List<SkillSpan>, text: String, attachments: List<AttachedFile>, queued: Boolean) {
         if (skills.isEmpty() || pending.isEmpty() || pendingText != text) return
         setPending(text, attachments, queued, skills, pendingCollapsible)
-    }
-
-    /** Shows the message on its way cut, as it will be once the server has it. */
-    fun setPendingCollapsible(text: String, attachments: List<AttachedFile>) {
-        if (pending.isEmpty() || pendingText != text) return
-        setPending(text, attachments, skills = pendingSkills, collapsible = true)
     }
 
     fun changeActivity(activity: Activity) {
@@ -325,3 +318,6 @@ class TranscriptModel {
         program.content.patch(ops)
     }
 }
+
+/** Whether a message on its way is shown cut, as it will be once the server has it. */
+fun collapsesOnItsWay(text: String, queued: Boolean = false): Boolean = !queued && Native.collapses(text)

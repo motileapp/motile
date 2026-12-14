@@ -37,7 +37,7 @@ struct BotRow: View, Equatable {
                 .offset(y: Self.lineTuck)
                 Text(bot.preview.isEmpty ? "Bot" : bot.preview)
                     .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
+                    .chatPreviewText(unread: bot.unread)
                     .lineLimit(1)
                     .frame(height: scaled(18))
                     .offset(y: -Self.lineTuck)
@@ -142,6 +142,17 @@ struct SlimBotRow: View, Equatable {
         #if os(macOS)
         .contextMenu { RowActionItems(groups: store.botActions(for: bot)) }
         #endif
+    }
+}
+
+extension View {
+    /// What a bot or a group chat said last: as bright as its name until it is read, quieter after.
+    @ViewBuilder func chatPreviewText(unread: Bool) -> some View {
+        if unread {
+            rowText()
+        } else {
+            foregroundStyle(Color.themeMutedStrongerForeground)
+        }
     }
 }
 

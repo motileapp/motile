@@ -257,7 +257,9 @@ impl Render for BotSheets {
             .when_some(deleting, |sheets, (bot, leaving)| {
                 let (store, close) = (self.store.clone(), self.closing(|store| store.bots.deleting = None));
                 let asked = Confirmation::new(format!("Delete {}?", bot.name))
-                    .message("Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.")
+                    .message(
+                        "Its chat, its memory, its home folder and the agents it started on its server are deleted.",
+                    )
                     .typed(format!("I want to delete {}", bot.name))
                     .answer(
                         Answer::new("Delete", move |_, cx| store.update(cx, |store, cx| store.delete_bot(&bot.id, cx)))
@@ -268,7 +270,7 @@ impl Render for BotSheets {
             .when_some(deleting_group, |sheets, (group, leaving)| {
                 let (store, close) = (self.store.clone(), self.closing(|store| store.bots.deleting_group = None));
                 let asked = Confirmation::new(format!("Delete {}?", group.title))
-                    .message("Its chat is deleted. Its bots stay. This can’t be undone.")
+                    .message("Its chat is deleted. Its bots stay.")
                     .typed(format!("I want to delete {}", group.title))
                     .answer(
                         Answer::new("Delete", move |_, cx| {

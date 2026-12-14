@@ -185,6 +185,10 @@ struct UndoNotice: Equatable {
         case discard(ThreadDraft, at: Int, wasOpen: Bool)
         /// Its threads are only deleted on their servers once the offer goes.
         case delete(wasOpen: Bool)
+        /// The bot, by its ID, is only deleted on its server once the offer goes.
+        case deleteBot(String, wasOpen: Bool)
+        /// The group chat, by its ID, is only deleted on its server once the offer goes.
+        case deleteGroup(String, wasOpen: Bool)
     }
 
     let kind: Kind
@@ -704,6 +708,16 @@ final class AppStore {
     }
     /// The deleted threads as their servers last had them, to bring back on undo.
     @ObservationIgnored private var deletedThreads: [String: ThreadInfo] = [:]
+    /// The servers of the bots and the group chats deleted here, hidden as the threads are.
+    @ObservationIgnored var botDeletions: [String: String] = [:] {
+        didSet { defaults.set(botDeletions, forKey: "botDeletions") }
+    }
+    @ObservationIgnored var groupDeletions: [String: String] = [:] {
+        didSet { defaults.set(groupDeletions, forKey: "groupDeletions") }
+    }
+    /// The deleted bots and group chats as their servers last had them, to bring back on undo.
+    @ObservationIgnored var deletedBots: [String: BotInfo] = [:]
+    @ObservationIgnored var deletedGroups: [String: GroupInfo] = [:]
     @ObservationIgnored private var sendingDeletions: Set<String> = []
     @ObservationIgnored private var openThreadID: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
@@ -1997,6 +2011,8 @@ final class AppStore {
         openedDraftPreview = restored == nil ? nil : restoredPreview
         showSendingMessage()
         deletions = defaults.dictionary(forKey: "deletions") as? [String: String] ?? [:]
+        botDeletions = defaults.dictionary(forKey: "botDeletions") as? [String: String] ?? [:]
+        groupDeletions = defaults.dictionary(forKey: "groupDeletions") as? [String: String] ?? [:]
         resumeDeletionOffer()
     }
 
@@ -2242,6 +2258,10 @@ final class AppStore {
         undo = nil
         deletions = [:]
         deletedThreads = [:]
+        botDeletions = [:]
+        groupDeletions = [:]
+        deletedBots = [:]
+        deletedGroups = [:]
         saveDeletionOffer()
         drafts = [:]
         attachmentsByKey = [:]
@@ -3568,12 +3588,6 @@ final class AppStore {
                 self?.transcript.setPendingSkills(spans, of: text, attachments: attached.map(\.attached), queued: queued)
             }
         }
-        if !queued {
-            core.send("collapses", ["text": text]) { [weak self] result in
-                guard case .success(let answer) = result, answer.bool("collapsible") else { return }
-                self?.transcript.setPendingCollapsible(of: text, attachments: attached.map(\.attached))
-            }
-        }
         transcriptIsEmpty = false
         let serverID = command["server_id"] as? String ?? ""
         core.send("send", command) { [weak self] result in
@@ -3847,16 +3861,51 @@ final class AppStore {
         showUndo(UndoNotice(kind: .delete(wasOpen: wasOpen), threadIDs: [thread.id], text: "Deleted"))
     }
 
-    /// Deletes the threads whose offer to undo it has gone on their servers, once they are connected.
+    /// Hides the bot at once, and deletes it with its chat and its home folder on its server once
+    /// the offer to undo it goes.
+    func deleteBot(_ bot: BotInfo) {
+        guard botDeletions[bot.id] == nil else { return }
+        endUndo()
+        let wasOpen = selection == .thread(bot.chatID)
+        if editingBotID == bot.id { editingBotID = nil }
+        leave([bot.chat])
+        botDeletions[bot.id] = bot.serverID
+        deletedBots[bot.id] = bots[bot.id] ?? bot
+        hideBot(bot.id)
+        showUndo(UndoNotice(kind: .deleteBot(bot.id, wasOpen: wasOpen), threadIDs: [bot.chatID], text: "Deleted"))
+    }
+
+    /// Hides the group chat at once, and deletes it on its server once the offer to undo it goes.
+    /// Its bots stay.
+    func deleteGroup(_ group: GroupInfo) {
+        guard groupDeletions[group.id] == nil else { return }
+        endUndo()
+        let wasOpen = selection == .thread(group.chatID)
+        if editingGroupID == group.id { editingGroupID = nil }
+        leave([group.chat])
+        groupDeletions[group.id] = group.serverID
+        deletedGroups[group.id] = groups[group.id] ?? group
+        hideGroup(group.id)
+        showUndo(UndoNotice(kind: .deleteGroup(group.id, wasOpen: wasOpen), threadIDs: [group.chatID], text: "Deleted"))
+    }
+
+    /// Deletes the threads, bots and group chats whose offer to undo it has gone on their servers,
+    /// once they are connected.
     private func sendDeletions() {
+        sendDeletions(deletions, { ["type": "delete", "thread_id": $0] }, restore: { [weak self] in self?.restoreDeleted($0) })
+        sendDeletions(botDeletions, { ["type": "delete_bot", "bot_id": $0] }, restore: { [weak self] in self?.restoreDeletedBot($0) })
+        sendDeletions(groupDeletions, { ["type": "delete_group", "group_id": $0] }, restore: { [weak self] in self?.restoreDeletedGroup($0) })
+    }
+
+    private func sendDeletions(_ pending: [String: String], _ deletion: (String) -> JSON, restore: @escaping (String) -> Void) {
         let offered = offeredDeletions
-        for (id, serverID) in deletions where !offered.contains(id) && !sendingDeletions.contains(id) && deletesNow(on: serverID) {
+        for (id, serverID) in pending where !offered.contains(id) && !sendingDeletions.contains(id) && deletesNow(on: serverID) {
             sendingDeletions.insert(id)
-            request(serverID, ["type": "delete", "thread_id": id], done: { [weak self] in
+            request(serverID, deletion(id), done: { [weak self] in
                 self?.sendingDeletions.remove(id)
             }, failed: { [weak self] in
                 self?.sendingDeletions.remove(id)
-                self?.restoreDeleted(id)
+                restore(id)
             })
         }
     }
@@ -3869,14 +3918,29 @@ final class AppStore {
     }
 
     private var offeredDeletions: [String] {
-        guard let undo, case .delete = undo.kind else { return [] }
-        return undo.threadIDs
+        switch undo?.kind {
+        case .delete: undo?.threadIDs ?? []
+        case .deleteBot(let id, _), .deleteGroup(let id, _): [id]
+        default: []
+        }
     }
 
     private func restoreDeleted(_ id: String) {
         deletions[id] = nil
         guard let thread = deletedThreads.removeValue(forKey: id) else { return }
         setThread(thread, id: id)
+    }
+
+    private func restoreDeletedBot(_ id: String) {
+        botDeletions[id] = nil
+        guard let bot = deletedBots.removeValue(forKey: id) else { return }
+        setBot(bot)
+    }
+
+    private func restoreDeletedGroup(_ id: String) {
+        groupDeletions[id] = nil
+        guard let group = deletedGroups.removeValue(forKey: id) else { return }
+        setGroup(group)
     }
 
     /// Keeps the time left of the offer to undo a deletion, for it to go on from there after a
@@ -4176,7 +4240,7 @@ final class AppStore {
         switch notice.kind {
         case .archive, .snooze: break
         case .discard(let draft, _, _): forget(draft)
-        case .delete: sendDeletions()
+        case .delete, .deleteBot, .deleteGroup: sendDeletions()
         }
     }
 
@@ -4194,6 +4258,12 @@ final class AppStore {
         case .delete(let wasOpen):
             notice.threadIDs.forEach(restoreDeleted)
             if wasOpen, let id = notice.threadIDs.first, anyThread(id) != nil { select(.thread(id)) }
+        case .deleteBot(let id, let wasOpen):
+            restoreDeletedBot(id)
+            if wasOpen, let bot = bots[id] { select(.thread(bot.chatID)) }
+        case .deleteGroup(let id, let wasOpen):
+            restoreDeletedGroup(id)
+            if wasOpen, let group = groups[id] { select(.thread(group.chatID)) }
         }
     }
 

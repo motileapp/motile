@@ -96,8 +96,6 @@ import app.motile.core.bot
 import app.motile.core.group
 import app.motile.core.shownPage
 import app.motile.core.goBackFromPage
-import app.motile.core.deleteBot
-import app.motile.core.deleteGroup
 import app.motile.bot.NewBotSheet
 import app.motile.bot.BotSettingsSheet
 import app.motile.bot.NewRoutineSheet
@@ -297,14 +295,14 @@ fun Root(store: AppStore) {
         }
         Asking(store.deletingBot, onDismiss = { store.deletingBot = null }) { bot ->
             Confirmation(
-                "Delete ${bot.name}?", "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.",
+                "Delete ${bot.name}?", "Its chat, its memory, its home folder and the agents it started on its server are deleted.",
                 listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteBot(bot) }),
                 typed = "I want to delete ${bot.name}",
             )
         }
         Asking(store.deletingGroup, onDismiss = { store.deletingGroup = null }) { group ->
             Confirmation(
-                "Delete ${group.title}?", "Its chat is deleted. Its bots stay. This can’t be undone.",
+                "Delete ${group.title}?", "Its chat is deleted. Its bots stay.",
                 listOf(Answer("Delete", ButtonVariant.Danger) { store.deleteGroup(group) }),
                 typed = "I want to delete ${group.title}",
             )

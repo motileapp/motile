@@ -201,6 +201,7 @@ impl Store {
         self.deletions.clear();
         self.save_deletions();
         self.deleted_threads.clear();
+        self.forget_bot_deletions();
         self.drafts.clear();
         self.attachments_by_key.clear();
         self.thread_drafts.clear();

@@ -305,6 +305,16 @@ pub enum UndoKind {
     Delete {
         was_open: bool,
     },
+    /// The bot is only deleted on its server once the offer goes.
+    DeleteBot {
+        bot_id: String,
+        was_open: bool,
+    },
+    /// The group chat is only deleted on its server once the offer goes.
+    DeleteGroup {
+        group_id: String,
+        was_open: bool,
+    },
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -1698,6 +1708,8 @@ impl Store {
         self.set_selection(Selection::Draft(opened.id.clone()));
         self.set_opened_draft_preview(restored.and(restored_preview));
         self.deletions = self.prefs.get("deletions").unwrap_or_default();
+        self.bots.deletions = self.prefs.get(bots::BOT_DELETIONS).unwrap_or_default();
+        self.bots.group_deletions = self.prefs.get(bots::GROUP_DELETIONS).unwrap_or_default();
     }
 
     /// Opens the draft or the thread, kept for the next launch.

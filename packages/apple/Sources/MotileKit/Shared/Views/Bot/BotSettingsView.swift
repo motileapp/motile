@@ -99,7 +99,7 @@ extension AppStore {
 extension BotInfo {
     func deletion(_ store: AppStore) -> Confirmation {
         Confirmation(
-            title: "Delete \(name)?", message: "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.",
+            title: "Delete \(name)?", message: "Its chat, its memory, its home folder and the agents it started on its server are deleted.",
             answers: [Answer(title: "Delete", variant: .danger) { store.deleteBot(self) }],
             typed: "I want to delete \(name)"
         )
@@ -274,7 +274,7 @@ struct BotSettingsView: View {
                     }
                     SettingsGroup("bot.delete", "Delete") {
                         SettingsRow {
-                            SettingsLabel("Delete \(bot.name)", description: "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.")
+                            SettingsLabel("Delete \(bot.name)", description: "Its chat, its memory, its home folder and the agents it started on its server are deleted.")
                         } trailing: {
                             ActionButton("Delete Bot", variant: .danger, size: .large) {
                                 store.editingBotID = nil
