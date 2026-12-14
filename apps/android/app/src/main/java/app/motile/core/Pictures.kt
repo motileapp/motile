@@ -94,18 +94,27 @@ object Pictures {
     private fun hex(argb: Int) = "#%06x".format(argb and 0xffffff)
 
     /**
+     * How opaque a picture is on average, at least, for it to lie on the viewer's usual backdrop
+     * instead of a checkerboard: one seen through only at its rounded corners or a thin edge still
+     * shows where it ends.
+     */
+    const val OPAQUE_ENOUGH = 0.9
+
+    /**
      * How light what a picture draws is on average, weighed by how opaque it is, from its pixels as
-     * ARGB: null when nothing in it is seen through.
+     * ARGB: null when it is `OPAQUE_ENOUGH` to show without a checkerboard.
      */
     fun inkLuminance(pixels: IntArray): Double? {
-        var (sum, weight, seenThrough) = Triple(0.0, 0.0, false)
+        if (pixels.isEmpty()) return null
+        var (sum, weight, opacity) = Triple(0.0, 0.0, 0.0)
         for (pixel in pixels) {
             val alpha = (pixel ushr 24) / 255.0
-            seenThrough = seenThrough || alpha < 0.98
+            opacity += alpha
             if (alpha <= 0.02) continue
             sum += relativeLuminance((pixel shr 16 and 0xff) / 255.0, (pixel shr 8 and 0xff) / 255.0, (pixel and 0xff) / 255.0) * alpha
             weight += alpha
         }
+        val seenThrough = opacity / pixels.size < OPAQUE_ENOUGH
         return if (seenThrough && weight > 0) sum / weight else null
     }
 

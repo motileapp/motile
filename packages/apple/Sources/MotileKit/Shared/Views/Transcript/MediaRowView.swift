@@ -121,7 +121,7 @@ enum Pictures {
         return contrast(ink, Checker.dark.luminance) > contrast(ink, Checker.light.luminance) ? .dark : .light
     }
 
-    /// Whether the picture has parts that are seen through.
+    /// Whether enough of the picture is seen through to lie on a checkerboard.
     static func isSeenThrough(_ id: String) -> Bool {
         ink(id) != nil
     }
@@ -275,8 +275,13 @@ enum Pictures {
             provider: provider, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
     }
 
-    /// How light what the picture draws is on average, weighed by how opaque it is: nil when
-    /// nothing in it is seen through.
+    /// How opaque a picture is on average, at least, for it to lie on the viewer's usual backdrop
+    /// instead of a checkerboard: one seen through only at its rounded corners or a thin edge still
+    /// shows where it ends.
+    static let opaqueEnough = 0.9
+
+    /// How light what the picture draws is on average, weighed by how opaque it is: nil when it is
+    /// `opaqueEnough` to show without a checkerboard.
     private static func inkLuminance(_ image: CGImage) -> Double? {
         switch image.alphaInfo {
         case .none, .noneSkipFirst, .noneSkipLast: return nil
@@ -290,15 +295,16 @@ enum Pictures {
         canvas.interpolationQuality = .medium
         canvas.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         let pixels = data.bindMemory(to: UInt8.self, capacity: side * side * 4)
-        var (sum, weight, seenThrough) = (0.0, 0.0, false)
+        var (sum, weight, opacity) = (0.0, 0.0, 0.0)
         for index in stride(from: 0, to: side * side * 4, by: 4) {
             let alpha = Double(pixels[index + 3]) / 255
-            seenThrough = seenThrough || alpha < 0.98
+            opacity += alpha
             guard alpha > 0.02 else { continue }
             let channel = { (offset: Int) in Double(pixels[index + offset]) / 255 / alpha }
             sum += relativeLuminance(channel(0), channel(1), channel(2)) * alpha
             weight += alpha
         }
+        let seenThrough = opacity / Double(side * side) < opaqueEnough
         return seenThrough && weight > 0 ? sum / weight : nil
     }
 
