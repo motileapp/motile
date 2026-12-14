@@ -13,9 +13,9 @@ import org.junit.Test
 class NoticesTest {
     @Test
     fun anAlertShowsItsThreadProjectAndBodyOnTheChannelOfItsKind() {
-        val alert = PushedAlert("a1", "s1", "t1", AlertKind.Approval, "Fix the login", "motile", "Needs your approval · Run greet.py")
+        val alert = PushedAlert("a1", "s1", "t1", AlertKind.Approval, "Fix the login", "motile", "Needs your approval · Run greet.py", at = 1_700_000_000.5)
         assertEquals(
-            AlertNotice(ThreadLink("s1", "t1"), "Fix the login", "motile", "Needs your approval · Run greet.py", AlertNotifications.NEEDS_YOU),
+            AlertNotice(ThreadLink("s1", "t1"), "Fix the login", "motile", "Needs your approval · Run greet.py", AlertNotifications.NEEDS_YOU, at = 1_700_000_000_500),
             AlertNotice.of(alert),
         )
         assertEquals(null, AlertNotice.of(alert.copy(project = "")).subtitle)

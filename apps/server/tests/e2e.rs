@@ -4513,7 +4513,8 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
 
 #[tokio::test]
 async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_merged() {
-    let mut harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let mut harness =
+        Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("FAKE_GH_CALLS_FILE", "gh-calls.txt")]).await;
     let connection = harness.connect().await;
     let (project, bin) = project_with_a_branch(&harness, &connection).await;
     let repository = harness.dir.path().join("repository");
@@ -4588,8 +4589,24 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     // A thread archived before its agent's pull request was looked up, which merged since, is
     // cleaned up once the server starts again.
     let (thread_id, worktree) = worked("greet-loudly").await;
+    // `gh` writes down the folder of each call, so this counts the server's looks for a pull
+    // request in this worktree; the one on archiving has to find none.
+    let (calls, folder) = (harness.dir.path().join("gh-calls.txt"), std::fs::canonicalize(&worktree).unwrap());
+    let looks = || {
+        let read = std::fs::read_to_string(&calls).unwrap_or_default();
+        let looks = read.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
+        looks
+            .filter(|call| {
+                call["arguments"]
+                    .as_array()
+                    .is_some_and(|arguments| arguments.starts_with(&[json!("pr"), json!("view")]))
+                    && call["folder"].as_str().is_some_and(|ran_in| Path::new(ran_in) == folder)
+            })
+            .count()
+    };
+    let looked = looks();
     archive(&connection, &thread_id).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(eventually(|| looks() > looked).await, "the archived thread's pull request wasn't looked up");
     gh(&worktree, &["pr", "create", "--title", "Greet loudly", "--body", "Loudly"]);
     gh(&worktree, &["pr", "merge", "8", "--squash"]);
     tokio::time::sleep(Duration::from_millis(500)).await;
