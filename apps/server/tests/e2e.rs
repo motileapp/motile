@@ -2797,6 +2797,43 @@ async fn stopping_a_turn_keeps_its_queued_messages_until_they_are_sent(agent: Ag
 }
 
 #[tokio::test]
+async fn a_message_sent_to_claude_as_it_stops_starts_the_next_turn() {
+    a_message_sent_as_a_turn_stops_starts_the_next_turn(Agent::Claude).await;
+}
+
+#[tokio::test]
+async fn a_message_sent_to_codex_as_it_stops_starts_the_next_turn() {
+    a_message_sent_as_a_turn_stops_starts_the_next_turn(Agent::Codex).await;
+}
+
+async fn a_message_sent_as_a_turn_stops_starts_the_next_turn(agent: Agent) {
+    let harness = Harness::start_with(fixture(agent), "0", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, agent).await.unwrap();
+    let new_thread = NewThread { access: AgentAccess::Full, ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while transcript.tools().is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+    send(&connection, Some(thread_id.clone()), None, "What does the note say?").await;
+
+    connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap();
+    steer(&connection, &thread_id, "Say hi.").await;
+    while transcript.turn_ends().len() < 2 {
+        transcript.apply(next(&mut follow).await);
+    }
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(messages_and_turn_ends(&transcript), vec!["Look over greet.py", "(turn end)", "Say hi.", "(turn end)"]);
+    let queued: Vec<(&str, bool)> =
+        transcript.queued.iter().map(|queued| (queued.text.as_str(), queued.held)).collect();
+    assert_eq!(queued, [("What does the note say?", true)], "what waited before the stop stays until it is sent");
+    assert_eq!(harness.recorded_turns().len(), 2);
+}
+
+#[tokio::test]
 async fn a_turn_ends_while_its_background_agent_works_and_the_agent_wakes_once_it_reports() {
     let harness = Harness::start_with("fixtures/read-and-bash.jsonl", "0", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
     let connection = harness.connect().await;
@@ -8683,15 +8720,18 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
     let line = journaled.lines().last().unwrap();
     assert!(line.contains(" Finished \"") && line.contains(&format!("(thread {})", child.id)), "{journaled}");
 
-    // Stopped, then messaged: each turn is kept once, as it ended, though what the bot is shown of
-    // the agent at once is still the turn it stopped.
+    // Messaged as it stops: the message starts the next turn once the stop is done, which the bot
+    // waits for, and each turn is kept once, as it ended.
     let slow = json!({"prompt": "look over greet.py slowly"});
     let slow = harness.hub.run_tool(&caller, "start_agent", slow).await.unwrap()["id"].as_str().unwrap().to_string();
     harness.hub.run_tool(&caller, "stop_agent", json!({"id": slow})).await.unwrap();
-    finished_transcript(&connection, &slow).await;
     harness.hub.run_tool(&caller, "message_agent", json!({"id": slow, "text": "Say hi."})).await.unwrap();
     let waited = json!({"ids": [slow.clone()], "wait": true, "timeout_seconds": 60});
-    harness.hub.run_tool(&caller, "agent_status", waited).await.unwrap();
+    let status = harness.hub.run_tool(&caller, "agent_status", waited).await.unwrap();
+    assert_eq!(status[0]["status"], "finished", "{status}");
+    let messaged = finished_transcript(&connection, &slow).await;
+    assert_eq!(messaged.user_texts(), ["look over greet.py slowly", "Say hi."]);
+    assert!(messaged.queued.is_empty());
     let of_slow = || {
         let month = std::fs::read_dir(&journal).unwrap().next().unwrap().unwrap().path();
         let journaled = std::fs::read_to_string(month).unwrap();

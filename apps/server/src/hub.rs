@@ -2282,7 +2282,8 @@ impl Hub {
             self.send_to_group(live, message)?;
             return Ok(thread_id);
         }
-        if live.preparing.is_some() {
+        // What comes while the stopped process ends starts the turn after it.
+        if live.preparing.is_some() || live.stopping() {
             live.queued.push(message);
             live.save_queued(&self.store)?;
             live.send_activity();
@@ -2776,6 +2777,12 @@ impl Hub {
         if live.preparing.is_some() {
             bail!("The agent isn't ready yet. Send it again in a moment.");
         }
+        if live.stopping() {
+            live.queued[index].held = false;
+            live.save_queued(&self.store)?;
+            live.send_activity();
+            return Ok(());
+        }
         let Some(run) = live.run.as_ref().filter(|run| run.resting.is_none()) else {
             let queued = live.queued.remove(index);
             return self.start_next_turn(live, queued);
@@ -2901,6 +2908,15 @@ impl Hub {
         let process_id = run.process_id;
         let thread = &live.stored.thread;
         let stop = agents::stop(thread.agent, live.stored.session_id.as_deref(), run.turn_id.as_deref());
+        // What the user stopped doesn't go on by itself, not even once its usage limit resets: the
+        // messages that waited stay until they are sent. Those sent after the stop start the next turn.
+        for queued in &mut live.queued {
+            queued.held = true;
+        }
+        if let Err(error) = live.save_queued(&self.store) {
+            tracing::error!(thread_id, "couldn't save the queued messages: {error:#}");
+        }
+        live.send_activity();
         // A process that is asked to stop ends its turn itself, and is only signalled if it doesn't.
         let asked = stop.is_some_and(|line| live.write(line));
         if !asked && let Some(run) = &mut live.run {
@@ -6120,14 +6136,6 @@ impl Hub {
         live.server_asks.clear();
         live.open.clear();
 
-        // What the user stopped doesn't go on by itself, not even once its usage limit resets: the
-        // messages that waited stay until they are sent.
-        for queued in &mut live.queued {
-            queued.held |= interrupted;
-        }
-        if let Err(error) = live.save_queued(&self.store) {
-            tracing::error!(thread_id, "couldn't save the queued messages: {error:#}");
-        }
         // What the agent was given and didn't take starts the next turn, already in the transcript.
         let given = std::mem::take(&mut live.given);
         let group = live.stored.group_id.is_some();
@@ -6567,6 +6575,11 @@ impl Live {
         Ok(())
     }
 
+    /// The process was stopped and hasn't ended yet.
+    fn stopping(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.interrupted.load(Ordering::Relaxed))
+    }
+
     /// A message was sent now to the turn that runs, and the agent hasn't taken it yet.
     fn steering(&self) -> bool {
         let stopped = self.run.as_ref().is_some_and(|run| run.interrupted.load(Ordering::Relaxed));
@@ -6635,7 +6648,8 @@ impl Live {
         Ok(true)
     }
 
-    /// Moves a message the agent was given from the queue into the transcript.
+    /// Moves a message the agent was given from the queue into the transcript. Done after it was
+    /// written, so that a crash between the two tells the agent twice rather than never.
     fn note_given(&mut self, store: &Store, index: usize) -> anyhow::Result<()> {
         let queued = self.queued.remove(index);
         self.save_queued(store)?;
