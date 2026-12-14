@@ -472,6 +472,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "resolve the package" | Runs `swift package resolve`, which opens a keychain dialog on the stand-in screen and waits until a click on its buttons closes it; says whether it was told of the dialog (Claude Code) |
 | "use the calculator" | Works out 12 × 7 in Calculator through the computer use driver's tools, one of which shows a screenshot (Claude Code) |
 | "greet by name" | Really changes files in its folder |
+| "open and merge the pull request" | Renames its branch, commits, pushes, opens the pull request with `gh` without printing its link, merges it and leaves its folder detached on `main`, each a real command |
 | "ask two agents" (Claude Code), "ask an agent" (Codex) | Starts agents that say what they do and report |
 | "ask another account" | Starts Codex through `start_agent` to look over greet.py and waits for it (Claude Code) |
 | "ask agents in the background" | Starts Codex and Claude Code through `start_agent` and ends; told one finished, says what it found (Claude Code) |

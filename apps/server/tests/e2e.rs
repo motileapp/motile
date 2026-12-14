@@ -4602,6 +4602,51 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     assert_eq!(merged.map(|found| (found.number, found.merged)), Some((8, true)));
 }
 
+#[tokio::test]
+async fn a_pull_request_its_agent_opened_and_merged_in_a_shell_is_the_threads_after_it_left_the_branch() {
+    let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
+    let connection = harness.connect().await;
+    let (project, _) = project_with_a_branch(&harness, &connection).await;
+    git(&harness.dir.path().join("repository"), &["switch", "-q", "main"]);
+    let settings = Request::SetPullRequestSettings {
+        done_on_merge: None,
+        remove_merged_worktrees: Some(true),
+        clean_merged_worktrees: None,
+        pull_default_branch: None,
+    };
+    assert_eq!(connection.request(&settings).await.unwrap(), Message::Ok);
+    let new_thread = NewThread {
+        id: None,
+        project_id: project.id.clone(),
+        agent: Agent::Claude,
+        agent_account: None,
+        model: None,
+        effort: None,
+        access: AgentAccess::Full,
+        worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
+        from: None,
+        side_chat_of: None,
+    };
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+
+    // Its agent renames the branch, opens the pull request with `gh` without printing its link,
+    // then merges it and checks out the merged `main` in one command.
+    let thread_id = send(&connection, None, Some(new_thread), "Open and merge the pull request").await;
+    let merged = thread_where(&mut list, |thread| {
+        thread.id == thread_id && thread.pull_request.as_ref().is_some_and(|found| found.merged)
+    })
+    .await;
+    assert_eq!(merged.pull_request.map(|found| found.number), Some(7));
+    finished_transcript(&connection, &thread_id).await;
+    let worktree = PathBuf::from(&merged.cwd);
+    assert_eq!(git_says(&worktree, &["rev-parse", "--abbrev-ref", "HEAD"]), "HEAD");
+
+    // Detached on a commit the remote holds, nothing in it is lost.
+    archive(&connection, &thread_id).await;
+    assert!(eventually(|| !worktree.exists()).await, "the merged worktree is still there");
+}
+
 async fn archive(connection: &Connection, thread_id: &str) {
     let change = ThreadChange { archived: Some(true), ..Default::default() };
     let update = Request::Update { thread_id: thread_id.to_string(), change };

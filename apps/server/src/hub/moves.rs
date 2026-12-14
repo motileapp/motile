@@ -260,7 +260,7 @@ impl Hub {
         stored.title_source = TitleSource::Generated;
         stored.thread.moved_from = Some(ThreadAt { server: from.to_string(), thread_id: source.id.clone() });
         let base = project.branch.clone().unwrap_or_default();
-        stored.worktree = branch.map(|branch| StoredWorktree { branch, base, setup_due: false });
+        stored.worktree = branch.map(|branch| StoredWorktree::new(branch, base));
         self.store.save_thread(&stored)?;
         let thread_id = stored.thread.id.clone();
         if let Some((thread_id, worktree)) = thread_worktree(&stored) {

@@ -2,8 +2,8 @@
 """Stand-in for GitHub's `gh`, for tests and the dev apps.
 
 It keeps the pull requests of the repository it is run in in FAKE_GH_STATE, a JSON file beside it
-unless that says where, and answers the calls the server makes: `pr view` and `pr create` for the
-git button; `api graphql` for the pull request tab, its reactions, conversations and viewed files;
+unless that says where, and answers the calls the server makes: `pr view` (of a number, a branch or the
+branch checked out) and `pr create` for the git button; `api graphql` for the pull request tab, its reactions, conversations and viewed files;
 `pr list` for the list of pull requests; `pr diff` and `api …/commits/<sha>` for their changes;
 `api …/stacks` for stacks; `api …/pulls/<n>/reviews` for a review with comments on lines; and
 `pr merge`, `ready`, `close`, `reopen`, `update-branch`, `revert`, `comment`, `review` and `edit` for
@@ -119,12 +119,15 @@ def new_id(state, prefix):
 
 
 def find(state, arguments):
-    """The pull request a command names by number, or the open one of the branch checked out."""
-    numbers = [word for word in arguments[2:] if word.isdigit()]
-    if numbers:
-        pull = numbered(state, int(numbers[0]))
+    """The pull request a command names by number, or the open one of the branch it names or that
+    is checked out."""
+    named = arguments[2] if len(arguments) > 2 and not arguments[2].startswith("-") else None
+    if named and named.isdigit():
+        pull = numbered(state, int(named))
     else:
-        branch = git("rev-parse", "--abbrev-ref", "HEAD")
+        branch = named or git("symbolic-ref", "--quiet", "--short", "HEAD")
+        if not branch:
+            fail("could not determine current branch: not on any branch")
         mine = [pull for pull in state["pulls"] if pull["head"] == branch]
         pull = next((pull for pull in reversed(mine) if pull["state"] == "OPEN"), mine[-1] if mine else None)
     if pull is None:
@@ -620,7 +623,7 @@ def main(arguments):
         act_on_run(state, arguments)
         return
     if command == "pr create":
-        head = git("rev-parse", "--abbrev-ref", "HEAD")
+        head = option(arguments, "--head") or git("rev-parse", "--abbrev-ref", "HEAD")
         base = option(arguments, "--base") or git("config", f"branch.{head}.gh-merge-base") or "main"
         pull = opened(state, option(arguments, "--title") or head, body(arguments), head, base)
         pull["isDraft"] = "--draft" in arguments

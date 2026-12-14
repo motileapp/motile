@@ -53,6 +53,7 @@ use crate::linear::Linear;
 use crate::mcp::{self, McpAccess};
 use crate::media::{self, MediaStore};
 use crate::pricing::{self, Prices};
+use crate::pull_request_commands::{self, PullRequestCommands};
 use crate::relocate;
 use crate::ricrac::Ricrac;
 use crate::screen::Screen;
@@ -403,6 +404,7 @@ struct ThreadWorktree {
     project_id: String,
     path: String,
     branch: String,
+    last_branch: String,
 }
 
 struct GitRead {
@@ -446,6 +448,8 @@ struct Live {
     /// Messages given to the agent that it hasn't taken yet. They are in the transcript already.
     given: Vec<Queued>,
     title_needs_refinement: bool,
+    /// A command of the agent's merged, closed or reopened a pull request in the turn that runs.
+    ended_pull_request: bool,
     /// What the agent says the turn that runs has cost so far.
     cost_usd: Option<f64>,
     /// The position of the user's last message, which starts the next turn.
@@ -2469,7 +2473,7 @@ impl Hub {
                     Some(wanted) => git::free_branch_name(&project.path, &self.environment, &wanted).await,
                     None => temporary_branch(&folder.to_string_lossy()),
                 };
-                let worktree = StoredWorktree { branch, base: new.base, setup_due: false };
+                let worktree = StoredWorktree::new(branch, new.base);
                 Some((folder.to_string_lossy().into_owned(), worktree))
             }
             None => None,
@@ -4224,13 +4228,21 @@ impl Hub {
     }
 
     /// Reads the folder's status. GitHub is asked for the branch's pull request when it was last
-    /// asked a while ago or for another commit, and always with `ask_again`.
+    /// asked a while ago or for another commit, and always with `ask_again`. On a detached HEAD
+    /// that is the branch a thread's worktree was last on.
     async fn read_git(&self, path: &str, ask_again: bool) -> (Option<GitStatus>, Vec<ChangedFile>) {
         let Some((mut status, files, head)) = git::status(path, &self.environment).await else {
             if self.lock_git().remove(path).is_some() {
                 self.announce_projects(&self.projects.lock().await);
             }
             return (None, Vec::new());
+        };
+        if let Some(branch) = &status.branch {
+            self.follow_worktree_branches(path, branch).await;
+        }
+        let detached_from = match &status.branch {
+            Some(_) => None,
+            None => self.last_branch_at(path).filter(|branch| status.default_branch.as_ref() != Some(branch)),
         };
         let known = match self.lock_git().get(path) {
             Some(read) if !ask_again && read.head == head && read.status.branch == status.branch => {
@@ -4241,8 +4253,8 @@ impl Hub {
         let pushed = status.upstream || (status.ahead == 0 && !status.default);
         let (pull_request, pull_request_read) = match known {
             Some(known) if known.1.elapsed() < PULL_REQUEST_FRESH => known,
-            _ if status.pull_requests && status.branch.is_some() && pushed => {
-                let found = git::pull_request(path, &self.environment).await;
+            _ if status.pull_requests && (detached_from.is_some() || (status.branch.is_some() && pushed)) => {
+                let found = git::pull_request(path, &self.environment, detached_from.as_deref()).await;
                 // On the default branch a merged or closed one is another branch's history.
                 (found.filter(|found| found.is_open() || !status.default), Instant::now())
             }
@@ -4445,22 +4457,27 @@ impl Hub {
         let unknown = self
             .each_thread(|live| {
                 let thread = &live.stored.thread;
-                let unknown = live.stored.worktree.is_some() && thread.pull_request.is_none() && !thread.running;
-                let archived_at = thread.archived_at.filter(|_| unknown)?;
-                Some((thread.id.clone(), archived_at.to_bits(), thread.cwd.clone()))
+                let worktree =
+                    live.stored.worktree.as_ref().filter(|_| thread.pull_request.is_none() && !thread.running)?;
+                let archived_at = thread.archived_at?;
+                Some((thread.id.clone(), archived_at.to_bits(), thread.cwd.clone(), worktree.last_branch().to_string()))
             })
             .await;
-        for (thread_id, archived_at, path) in unknown {
+        for (thread_id, archived_at, path, last_branch) in unknown {
             let looked_up = self.lock_pull_requests_looked_up().insert(thread_id, archived_at);
             if looked_up == Some(archived_at) || !Path::new(&path).is_dir() {
                 continue;
             }
             let Some((status, _, _)) = git::status(&path, &self.environment).await else { continue };
+            let detached_from = status.branch.is_none().then_some(last_branch);
             let pushed = status.upstream || status.ahead == 0;
-            if !status.pull_requests || status.branch.is_none() || status.default || !pushed {
+            if !status.pull_requests
+                || status.default
+                || (detached_from.is_none() && (status.branch.is_none() || !pushed))
+            {
                 continue;
             }
-            if let Some(found) = git::pull_request(&path, &self.environment).await {
+            if let Some(found) = git::pull_request(&path, &self.environment, detached_from.as_deref()).await {
                 self.follow_pull_request_of(&path, &found).await;
             }
         }
@@ -4489,10 +4506,12 @@ impl Hub {
     }
 
     /// Removes the worktree of a thread whose pull request merged, when all it has is pushed and
-    /// committed. The thread's next turn makes it again.
+    /// committed: on a detached HEAD, when a remote branch holds it. The thread's next turn makes
+    /// it again.
     async fn remove_merged_worktree(&self, path: &str, project_id: &str) {
         let Some((status, _, _)) = git::status(path, &self.environment).await else { return };
-        if status.changed > 0 || !status.upstream || status.ahead > 0 {
+        let pushed = status.upstream || status.branch.is_none();
+        if status.changed > 0 || !pushed || status.ahead > 0 {
             return;
         }
         let Ok(repository) = self.project_path(project_id).await else { return };
@@ -4502,6 +4521,100 @@ impl Hub {
         }
         self.lock_git().remove(path);
         self.announce_projects(&self.projects.lock().await);
+    }
+
+    /// Keeps the branch each thread's worktree at `path` is on as the one it was last seen on.
+    async fn follow_worktree_branches(&self, path: &str, branch: &str) {
+        let behind: Vec<String> = self
+            .lock_worktrees()
+            .iter()
+            .filter(|(_, own)| own.path == path && own.last_branch != branch)
+            .map(|(thread_id, _)| thread_id.clone())
+            .collect();
+        for thread_id in behind {
+            if let Some(mut live) = self.live(&thread_id).await {
+                self.follow_worktree_branch(&mut live);
+            }
+        }
+    }
+
+    /// Keeps the branch the thread's worktree is on as the one it was last seen on, which its
+    /// agent may have renamed or switched to. A detached HEAD leaves it as it was.
+    fn follow_worktree_branch(&self, live: &mut Live) {
+        let (thread_id, cwd) = (live.stored.thread.id.clone(), live.stored.thread.cwd.clone());
+        let Some(worktree) = live.stored.worktree.as_mut() else { return };
+        let Some(branch) = git::checked_out_branch(&cwd) else { return };
+        if worktree.last_branch() == branch {
+            return;
+        }
+        worktree.last_branch = Some(branch.clone());
+        if let Some(own) = self.lock_worktrees().get_mut(&thread_id) {
+            own.last_branch = branch;
+        }
+        if let Err(error) = self.store.save_thread(&live.stored) {
+            tracing::error!(thread_id, "couldn't save a thread: {error:#}");
+        }
+    }
+
+    /// The branch the thread's worktree at `path` was last seen on.
+    fn last_branch_at(&self, path: &str) -> Option<String> {
+        self.lock_worktrees().values().find(|own| own.path == path).map(|own| own.last_branch.clone())
+    }
+
+    /// Follows what a shell command of the agent's did to its worktree's branch and to pull
+    /// requests, which GitHub sends no word of.
+    fn after_command(self: &Arc<Self>, live: &mut Live, tool_id: &str) {
+        let Some(call) = live.tool_call(tool_id).filter(|call| call.name == "Bash") else { return };
+        self.follow_worktree_branch(live);
+        let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
+        let output = call.output.as_deref().unwrap_or_default();
+        let commands = pull_request_commands::read(input["command"].as_str().unwrap_or_default(), output);
+        if !commands.any() {
+            return;
+        }
+        live.ended_pull_request |= commands.ended;
+        tokio::spawn(self.clone().follow_pull_request_commands(live.stored.thread.id.clone(), commands));
+    }
+
+    /// Gives the thread the pull request its agent opened, and reads again the one it merged,
+    /// closed or reopened.
+    async fn follow_pull_request_commands(self: Arc<Self>, thread_id: String, commands: PullRequestCommands) {
+        let Some(thread) = self.thread(&thread_id).await else { return };
+        let (folder, environment) = (thread.cwd.as_str(), &self.environment);
+        for opened in &commands.opened {
+            let found = git::pull_request_numbered(folder, environment, opened.number).await;
+            if let Some(found) = found.filter(|found| same_link(&found.url, &opened.url)) {
+                self.give_pull_request(&thread_id, found).await;
+            }
+        }
+        let elsewhere =
+            commands.head.as_deref().filter(|head| git::checked_out_branch(folder).as_deref() != Some(*head));
+        if let Some(head) = elsewhere
+            && let Some(found) = git::pull_request(folder, environment, Some(head)).await
+        {
+            self.give_pull_request(&thread_id, found).await;
+        }
+        if commands.ended
+            && let Some(own) = &thread.pull_request
+            && let Some(found) = git::pull_request_numbered(folder, environment, own.number).await
+        {
+            self.set_pull_request(Some(&thread_id), found).await;
+        }
+        let (status, _) = self.read_git(folder, true).await;
+        if commands.creates
+            && let Some(found) = status.and_then(|status| status.pull_request)
+        {
+            self.give_pull_request(&thread_id, found).await;
+        }
+    }
+
+    /// Makes the pull request the thread's own, unless it has another that is open.
+    async fn give_pull_request(&self, thread_id: &str, found: PullRequest) {
+        let Some(thread) = self.thread(thread_id).await else { return };
+        if thread.pull_request.as_ref().is_some_and(|own| own.number != found.number && own.is_open()) {
+            return;
+        }
+        self.set_pull_request(Some(thread_id), found).await;
     }
 
     /// Keeps what GitHub now says of a pull request on the threads in that folder that opened it.
@@ -4683,7 +4796,7 @@ impl Hub {
             pushed = git::upstream(path, environment).await;
         }
         if opens {
-            if let Some(open) = git::pull_request(path, environment).await.filter(PullRequest::is_open) {
+            if let Some(open) = git::pull_request(path, environment, None).await.filter(PullRequest::is_open) {
                 self.set_pull_request(run.thread_id.as_deref(), open.clone()).await;
                 return done(format!("PR #{} is already open", open.number), Some(open.title), Some(open.url), None);
             }
@@ -4697,7 +4810,7 @@ impl Hub {
             started(GitStage::PullRequest).await;
             let url = git::open_pull_request(path, environment, &base, &title, &body).await?;
             let number = url.rsplit('/').next().unwrap_or_default();
-            let opened = match (git::pull_request(path, environment).await, number.parse()) {
+            let opened = match (git::pull_request(path, environment, None).await, number.parse()) {
                 (Some(opened), _) => Some(opened),
                 (None, Ok(number)) => {
                     let (title, url) = (title.clone(), url.clone());
@@ -4841,7 +4954,7 @@ impl Hub {
             let mut list: Vec<Worktree> = own
                 .map(|own| Worktree {
                     path: own.path.clone(),
-                    branch: status(&own.path).and_then(|git| git.branch).or_else(|| Some(own.branch.clone())),
+                    branch: status(&own.path).and_then(|git| git.branch).or_else(|| Some(own.last_branch.clone())),
                     git: status(&own.path),
                 })
                 .collect();
@@ -5077,9 +5190,10 @@ impl Hub {
         }
         if let Some(own) = self.lock_worktrees().get_mut(&thread_id) {
             own.branch = name.clone();
+            own.last_branch = name.clone();
         }
         let Some(mut live) = self.live(&thread_id).await else { return };
-        live.stored.worktree = Some(StoredWorktree { branch: name, ..worktree });
+        live.stored.worktree = Some(StoredWorktree { branch: name, last_branch: None, ..worktree });
         if let Err(error) = self.store.save_thread(&live.stored) {
             tracing::error!(thread_id, "couldn't save a thread: {error:#}");
         }
@@ -5571,8 +5685,12 @@ impl Hub {
         let settles =
             events.iter().any(|event| matches!(event, AgentEvent::Completed { .. } | AgentEvent::Background(_)));
         for event in events {
+            let ended = ended_tool(&event);
             if let Err(error) = self.apply_event(live, event) {
                 tracing::error!(thread_id, "couldn't save a thread update: {error:#}");
+            }
+            if let Some(tool_id) = ended {
+                self.after_command(live, &tool_id);
             }
         }
         // Decided once everything the agent said with the turn's end is known.
@@ -6098,6 +6216,12 @@ impl Hub {
 
     fn after_turn(self: &Arc<Self>, live: &mut Live) {
         self.search_files_soon(live);
+        self.follow_worktree_branch(live);
+        // `gh pr merge --auto` returns before it merges.
+        if std::mem::take(&mut live.ended_pull_request) {
+            let ended = PullRequestCommands { ended: true, ..PullRequestCommands::default() };
+            tokio::spawn(self.clone().follow_pull_request_commands(live.stored.thread.id.clone(), ended));
+        }
         self.save_memory_if_full(live);
         self.start_due_routine(live);
         self.go_on_in_group(live);
@@ -6227,6 +6351,7 @@ impl Live {
             queued: Vec::new(),
             given: Vec::new(),
             title_needs_refinement: false,
+            ended_pull_request: false,
             cost_usd: None,
             last_message_seq: None,
             turn: None,
@@ -7262,6 +7387,22 @@ fn same_folder(a: &str, b: &str) -> bool {
     a == b || real(a) == real(b)
 }
 
+/// The tool call the event says has ended.
+fn ended_tool(event: &AgentEvent) -> Option<String> {
+    match event {
+        AgentEvent::ToolResult { id, .. } => Some(id.clone()),
+        AgentEvent::Tool { call } if call.output.is_some() && call.status != ToolStatus::Running => {
+            Some(call.id.clone())
+        }
+        AgentEvent::Sub { event, .. } => ended_tool(event),
+        _ => None,
+    }
+}
+
+fn same_link(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/').eq_ignore_ascii_case(b.trim_end_matches('/'))
+}
+
 fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
     let worktree = stored.worktree.as_ref()?;
     let thread = &stored.thread;
@@ -7269,6 +7410,7 @@ fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
         project_id: thread.project_id.clone(),
         path: thread.cwd.clone(),
         branch: worktree.branch.clone(),
+        last_branch: worktree.last_branch().to_string(),
     };
     Some((thread.id.clone(), own))
 }

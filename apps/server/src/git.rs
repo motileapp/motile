@@ -124,20 +124,29 @@ pub fn in_repository(folder: &str) -> bool {
     Path::new(folder).ancestors().any(|folder| folder.join(".git").exists())
 }
 
-/// The branch checked out in the folder, read from git's own files.
+/// The branch checked out in the folder, read from git's own files, or the start of the commit
+/// on a detached HEAD.
 pub fn current_branch(path: &str) -> Option<String> {
+    let head = head_file(path)?;
+    match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => Some(branch.to_string()),
+        None => Some(head.chars().take(7).collect()),
+    }
+}
+
+/// The branch checked out in the folder, read from git's own files. `None` on a detached HEAD.
+pub fn checked_out_branch(path: &str) -> Option<String> {
+    head_file(path)?.strip_prefix("ref: refs/heads/").map(str::to_string)
+}
+
+fn head_file(path: &str) -> Option<String> {
     let dot_git = Path::new(path).join(".git");
     // In a worktree `.git` is a file that points at the real folder.
     let git_dir = match std::fs::read_to_string(&dot_git) {
         Ok(pointer) => Path::new(path).join(pointer.trim().strip_prefix("gitdir:")?.trim()),
         Err(_) => dot_git,
     };
-    let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-    let head = head.trim();
-    match head.strip_prefix("ref: refs/heads/") {
-        Some(branch) => Some(branch.to_string()),
-        None => Some(head.chars().take(7).collect()),
-    }
+    Some(std::fs::read_to_string(git_dir.join("HEAD")).ok()?.trim().to_string())
 }
 
 /// Where the folder's repository was cloned from, as `github.com/owner/name`, read from git's own
@@ -584,16 +593,15 @@ async fn fetch_retrying(folder: &str, environment: &Environment, what: &[&str]) 
     }
 }
 
-/// What GitHub's `gh` says of a pull request, and the commit at its head: the one with that
-/// number, or the one of the branch that is checked out.
+/// What GitHub's `gh` says of a pull request, and the commit at its head: the one `wanted` names
+/// by number or branch, or the one of the branch that is checked out.
 async fn viewed_pull_request(
     folder: &str,
     environment: &Environment,
-    number: Option<u64>,
+    wanted: Option<&str>,
 ) -> Option<(PullRequest, String)> {
-    let number = number.map(|number| number.to_string());
     let mut arguments = vec!["pr", "view"];
-    arguments.extend(number.as_deref());
+    arguments.extend(wanted);
     arguments.extend(["--json", "number,title,url,state,isDraft,headRefOid"]);
     let view = command("gh", folder, environment, &arguments);
     let answer: serde_json::Value = serde_json::from_str(&run(view, None, QUICK).await.ok()?).ok()?;
@@ -613,19 +621,31 @@ async fn viewed_pull_request(
     Some((found, answer["headRefOid"].as_str().unwrap_or_default().to_string()))
 }
 
-/// The pull request of the branch that is checked out: the open one, or the merged or closed one
-/// while the branch has no commit since.
-pub async fn pull_request(folder: &str, environment: &Environment) -> Option<PullRequest> {
-    let (found, head) = viewed_pull_request(folder, environment, None).await?;
-    if !found.is_open() {
-        git(folder, environment, &["merge-base", "--is-ancestor", "HEAD", &head]).await.ok()?;
+/// The pull request of the branch that is checked out, or of `branch` when given: the open one,
+/// or the merged or closed one while the branch has no commit since. A branch that is gone made
+/// none since.
+pub async fn pull_request(folder: &str, environment: &Environment, branch: Option<&str>) -> Option<PullRequest> {
+    let Some(branch) = branch else {
+        let (found, head) = viewed_pull_request(folder, environment, None).await?;
+        if !found.is_open() {
+            git(folder, environment, &["merge-base", "--is-ancestor", "HEAD", &head]).await.ok()?;
+        }
+        return Some(found);
+    };
+    let local = format!("refs/heads/{branch}");
+    let pushed_as = git(folder, environment, &["for-each-ref", "--format=%(upstream:lstrip=3)", &local]).await;
+    let pushed_as = pushed_as.ok().map(|name| name.trim().to_string()).filter(|name| !name.is_empty());
+    let (found, head) = viewed_pull_request(folder, environment, Some(pushed_as.as_deref().unwrap_or(branch))).await?;
+    if found.is_open() || git(folder, environment, &["rev-parse", "--verify", "--quiet", &local]).await.is_err() {
+        return Some(found);
     }
+    git(folder, environment, &["merge-base", "--is-ancestor", &local, &head]).await.ok()?;
     Some(found)
 }
 
 /// The pull request with that number, whatever became of it.
 pub async fn pull_request_numbered(folder: &str, environment: &Environment, number: u64) -> Option<PullRequest> {
-    Some(viewed_pull_request(folder, environment, Some(number)).await?.0)
+    Some(viewed_pull_request(folder, environment, Some(&number.to_string())).await?.0)
 }
 
 /// The names and the patch of the changes at `paths` that aren't committed, all of them when it
