@@ -55,26 +55,25 @@ fn main() {
         return;
     }
     #[cfg(not(target_os = "macos"))]
-    if !updater::relaunched() && instance::hand_over(&instance::opened_urls()) {
+    if !updater::relaunched() && instance::hand_over(&instance::launched()) {
         return;
     }
     motile_core::log::init(&store::data_dir());
     updater::remove_replaced();
     let app = gpui_kit::application().with_assets(assets::Assets);
-    let (url_sender, mut opened_urls) = futures::channel::mpsc::unbounded::<Vec<String>>();
+    let (url_sender, mut launches) = futures::channel::mpsc::unbounded::<windows::Launch>();
     #[cfg(not(target_os = "macos"))]
     {
         instance::listen(url_sender.clone());
-        let opened = instance::opened_urls();
-        if !opened.is_empty() {
-            let _ = url_sender.unbounded_send(opened);
+        for launch in instance::opened_by_first_copy(instance::launched()) {
+            let _ = url_sender.unbounded_send(launch);
         }
         if option_env!("MOTILE_PACKAGED").is_none() {
             std::thread::spawn(instance::register_scheme);
         }
     }
     app.on_open_urls(move |urls| {
-        let _ = url_sender.unbounded_send(urls);
+        let _ = url_sender.unbounded_send(windows::Launch { urls, new_window: false });
     });
     app.run(move |cx| {
         gpui_kit::init(cx);
@@ -100,24 +99,20 @@ fn main() {
         lifecycle::start(&store, cx);
         // The browser sends a sign-in back to `motile://auth`, Linear's to `motile://linear` and
         // Ricrac's to `motile://ricrac`, which the system hands to the app. A launch with nothing
-        // to hand over brings the window in front forward.
+        // to hand over brings the window in front forward, or opens one with `--new-window`.
         let signing_in = store.downgrade();
         cx.spawn(async move |cx| {
-            while let Some(urls) = opened_urls.next().await {
-                if urls.is_empty() {
-                    cx.update(app_window::bring_forward);
+            while let Some(launch) = launches.next().await {
+                if launch.urls.is_empty() && launch.new_window {
+                    cx.update(windows::open_new);
                     continue;
                 }
-                cx.update(app_window::bring_forward);
-                for url in urls {
+                if !launch.new_window {
+                    cx.update(app_window::bring_forward);
+                }
+                for url in launch.urls {
                     if crate::transcript::thread_links::is_link(&url) {
-                        cx.update(|cx| {
-                            let Some(store) = windows::front_store(cx) else { return };
-                            store.update(cx, |store, cx| {
-                                store.open_link(&url, cx);
-                                cx.notify();
-                            });
-                        });
+                        cx.update(|cx| windows::open_link(&url, launch.new_window, cx));
                         continue;
                     }
                     if sign_in::deliver(&url) || !url.starts_with(motile_protocol::APP_REDIRECT) {

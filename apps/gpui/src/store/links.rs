@@ -1,5 +1,8 @@
 //! Which of the account's servers command which, as the links canvas shows and changes them, the
-//! asks of agents to link their server or move their thread, and moving a thread to another server.
+//! asks of agents to link their server or move their thread, moving a thread to another server, and
+//! opening a thread or a link once the client has it.
+
+use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
@@ -10,6 +13,11 @@ use serde_json::Value;
 
 use super::{Selection, Store};
 use crate::models::{Server, ThreadInfo};
+use crate::transcript::thread_links::{is_well_formed, thread_id_of};
+
+/// How long a launch's link waits for the client to have what it names, as a new window's store
+/// takes a moment to.
+const LINK_WAIT: Duration = Duration::from_secs(10);
 
 /// A thread the user picked a server to move to, until they say to or not.
 #[derive(Clone, PartialEq, Debug)]
@@ -178,5 +186,37 @@ impl Store {
         if self.threads.get(&thread_id).is_some_and(|thread| thread.server_id == server_id) {
             self.open_thread_on(&server_id, &thread_id, cx);
         }
+    }
+
+    /// Opens a launch's link now, or once the client has what it names. After `LINK_WAIT` it says
+    /// it isn't on any of the account's servers.
+    pub fn open_link_when_known(&mut self, url: &str, cx: &mut Context<Self>) {
+        if self.knows_link(url) || !is_well_formed(url) {
+            self.pending_link = None;
+            return self.open_link(url, cx);
+        }
+        let gives_up = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LINK_WAIT).await;
+            let _ = this.update(cx, |store, cx| {
+                let Some((url, _)) = store.pending_link.take() else { return };
+                store.open_link(&url, cx);
+                cx.notify();
+            });
+        });
+        self.pending_link = Some((url.to_string(), gives_up));
+    }
+
+    /// Opens the launch's link that waited, once the client has what it names.
+    pub(super) fn open_pending_link(&mut self, cx: &mut Context<Self>) {
+        let Some((url, _)) = &self.pending_link else { return };
+        if !self.knows_link(url) {
+            return;
+        }
+        let Some((url, _)) = self.pending_link.take() else { return };
+        self.open_link(&url, cx);
+    }
+
+    fn knows_link(&self, url: &str) -> bool {
+        thread_id_of(url, self).is_some_and(|thread_id| self.threads.contains_key(&thread_id))
     }
 }
