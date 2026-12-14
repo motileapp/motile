@@ -42,6 +42,8 @@ const FOLD_RULE_GAP: f32 = 4.;
 /// The line under a message or a reply with its time and the button that copies it: as tall as
 /// the button.
 const META_HEIGHT: f32 = 28.;
+/// Between the buttons under a message, side by side, and its time.
+const META_GAP: f32 = 4.;
 pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
 const BUBBLE_PADDING: f32 = 14.;
 const BUBBLE_RADIUS: f32 = 18.;
@@ -1098,16 +1100,11 @@ fn message_meta(
     let c = colors(cx);
     let copied = ctx.copied(row_id);
     let shown = ctx.meta_shown(row_id) || copied;
-    let time = div()
-        .px(px(2.))
-        .text_size(TextSize::Xs)
-        .text_color(c.muted_stronger_foreground)
-        .whitespace_nowrap()
-        .child(stamp);
-    let buttons = buttons.into_iter().map(ActionButton::quiet);
-    let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center();
-    let meta =
-        if trailing { meta.justify_end().child(time).children(buttons) } else { meta.children(buttons).child(time) };
+    let time =
+        div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).whitespace_nowrap().child(stamp);
+    let buttons = div().flex().items_center().children(buttons.into_iter().map(ActionButton::quiet));
+    let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center().gap(px(META_GAP));
+    let meta = if trailing { meta.justify_end().child(time).child(buttons) } else { meta.child(buttons).child(time) };
     fade_meta(row_id, shown, copied, meta, ctx)
 }
 

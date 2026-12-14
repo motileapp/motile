@@ -2628,6 +2628,8 @@ final class RoutineRowView: NoteLineRowView {
 /// while the pointer is over its message.
 final class MessageMeta: FlippedView {
     static let height = IconButton.side
+    /// Between the buttons, side by side, and the time.
+    static let gap = scaled(4)
 
     var onCopy: (() -> Void)?
     /// Answers the reply, with a button of its own after the copy button.
@@ -2688,15 +2690,15 @@ final class MessageMeta: FlippedView {
         let lineY = ((side - lineHeight) / 2).rounded()
         let words = ceil(time.string.size(withAttributes: [.font: Theme.smallFont]).width)
         let buttons = replyButton == nil ? side : side * 2
-        let timeWidth = min(words + 4, max(0, bounds.width - buttons))
+        let timeWidth = min(words, max(0, bounds.width - buttons - Self.gap))
         guard trailing else {
             button.frame = CGRect(x: 0, y: 0, width: side, height: side)
             replyButton?.frame = CGRect(x: side, y: 0, width: side, height: side)
-            time.frame = CGRect(x: buttons, y: lineY, width: timeWidth, height: lineHeight)
+            time.frame = CGRect(x: buttons + Self.gap, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
         button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
-        time.frame = CGRect(x: button.frame.minX - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
+        time.frame = CGRect(x: button.frame.minX - Self.gap - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
     }
 
     /// The check mark that says it was copied stays to be seen, also when the pointer has left.
