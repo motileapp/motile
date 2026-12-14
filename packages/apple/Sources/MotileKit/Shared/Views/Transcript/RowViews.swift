@@ -535,7 +535,26 @@ final class UserRowView: RowView {
         text.isHidden = content.length == 0
         pending = row.id == RowModel.pendingID
         attachments.show(files, owner: owner, shownIn: pending ? nil : ShownIn(item: row.itemID, row: row.id))
-        bubble.opacity = pending ? 0.6 : 1
+        dimIfSlow(sentAt: at)
+    }
+
+    /// How long a message is on its way before it shows as not yet taken: a send that goes
+    /// through in that time lands as it is, without a flash.
+    static let slowSend: TimeInterval = 1
+    private var dimming: DispatchWorkItem?
+
+    private func dimIfSlow(sentAt: Double) {
+        dimming?.cancel()
+        bubble.opacity = 1
+        guard pending else { return }
+        let wait = Self.slowSend - (Date().timeIntervalSince1970 - sentAt)
+        guard wait > 0 else {
+            bubble.opacity = 0.6
+            return
+        }
+        let dim = DispatchWorkItem { [weak self] in self?.bubble.opacity = 0.6 }
+        dimming = dim
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: dim)
     }
 
     private static let margin: CGFloat = 14
@@ -669,6 +688,7 @@ final class UserRowView: RowView {
 
 
     override func recycled() {
+        dimming?.cancel()
         guard HungDropdown.shared.isOpen(from: avatarView) else { return }
         HungDropdown.shared.close()
     }
