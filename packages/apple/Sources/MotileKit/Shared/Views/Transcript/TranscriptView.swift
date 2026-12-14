@@ -661,7 +661,8 @@ final class TranscriptView: FlippedView, RowOwner {
     func splice(start: Int, remove: Int, rows new: [RowModel]) {
         let coreCount = rows.count - (hasPending ? 1 : 0)
         guard start >= 0, remove >= 0, start + remove <= coreCount else { return }
-        let opening = toggled.flatMap { $0.id == new.first?.id ? $0 : nil }
+        // The rows around the clicked one can change with it, as a reply above a fold does.
+        let opening = toggled.flatMap { toggled in new.contains { $0.id == toggled.id } ? toggled : nil }
         let anchor = opening ?? currentAnchor()
         let range = start..<(start + remove)
         // The server has the message now: its row takes the place of the copy shown while it
