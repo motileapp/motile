@@ -25,7 +25,6 @@ use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::control::Alignment;
 use crate::ui::dropdown_list as list;
 use crate::ui::reorder::{Handlers, Reorder};
-use crate::ui::swatch::swatch_dot;
 use crate::ui::{ActionButton, ChoiceDropdown, DropdownChoice, PickMark, Variant, edges, highlight, icons, sharing};
 
 type Pick<T> = std::rc::Rc<dyn Fn(T, &mut Window, &mut App)>;
@@ -38,7 +37,10 @@ pub fn title<T: std::fmt::Debug>(choice: T) -> String {
 /// The room between the face picker's buttons, and between its two rows.
 const PICK_GAP: f32 = 4.;
 const PICK_ROW_GAP: f32 = 12.;
-/// A colour's dot, as wide as a shape's face looks.
+/// How many shapes, and how many colours, stand in a row of the face picker.
+const SHAPE_COLUMNS: usize = 6;
+const COLOR_COLUMNS: usize = 5;
+/// A colour's dot, as wide as a shape's face looks, unedged: none of the colours fades into the page.
 const SWATCH: f32 = 19.;
 
 /// A form's field that picks one of `servers`, as the Mac app's `ServerField`: the chosen one's
@@ -85,8 +87,8 @@ pub fn server_field(
     })
 }
 
-/// A row of shapes and a row of colours, the chosen one of each marked. Each button takes the
-/// presses of its half of the room around it.
+/// The shapes in rows of six over the colours in rows of five, the chosen one of each marked. Each
+/// button takes the presses of its half of the room around it.
 pub fn face_picker(
     id: &str,
     shape: BotShape,
@@ -108,26 +110,43 @@ pub fn face_picker(
             .selected(selected)
             .margin(margin)
     };
-    let colors = BotColor::ALL.into_iter().enumerate().map(|(index, option)| {
+    let colors = pick_rows(&BotColor::ALL, COLOR_COLUMNS, PICK_ROW_GAP / 2., 0., |index, option, margin| {
         let pick = on_color.clone();
-        let margin = Edges { top: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotColor::ALL.len()) };
-        let dot = swatch_dot(face_color(option.token(), cx), SWATCH, cx).into_any_element();
+        let dot =
+            div().flex_none().size(px(SWATCH)).rounded_full().bg(face_color(option.token(), cx)).into_any_element();
         pick_button(format!("{id}-color-{index}"), dot, title(option), option == color, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
+            .into_any_element()
     });
-    let shapes = BotShape::ALL.into_iter().enumerate().map(|(index, option)| {
+    let shapes = pick_rows(&BotShape::ALL, SHAPE_COLUMNS, 0., PICK_ROW_GAP / 2., |index, option, margin| {
         let pick = on_shape.clone();
-        let margin = Edges { bottom: PICK_ROW_GAP / 2., ..sharing(PICK_GAP, index, BotShape::ALL.len()) };
         let face = bot_face(&drawing(option), tint, IconSize::Xl.side()).into_any_element();
         pick_button(format!("{id}-shape-{index}"), face, title(option), option == shape, margin)
             .on_click(move |_, window, cx| pick(option, window, cx))
+            .into_any_element()
     });
-    div()
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(div().flex().items_center().children(shapes))
-        .child(div().flex().items_center().children(colors))
+    div().flex().flex_col().items_center().child(shapes).child(colors)
+}
+
+/// `options` in rows of `columns`, each button given its half of the gaps to its neighbours as its
+/// margin, and the first row `before` above it and the last `after` under it.
+fn pick_rows<T: Copy>(
+    options: &[T],
+    columns: usize,
+    before: f32,
+    after: f32,
+    button: impl Fn(usize, T, Edges<f32>) -> AnyElement,
+) -> Div {
+    let lines = options.len().div_ceil(columns);
+    let rows = options.chunks(columns).enumerate().map(|(line, row)| {
+        let top = if line == 0 { before } else { PICK_GAP / 2. };
+        let bottom = if line + 1 == lines { after } else { PICK_GAP / 2. };
+        let buttons = row.iter().enumerate().map(|(index, &option)| {
+            button(line * columns + index, option, Edges { top, bottom, ..sharing(PICK_GAP, index, row.len()) })
+        });
+        div().flex().items_center().children(buttons.collect::<Vec<_>>())
+    });
+    div().flex().flex_col().items_center().children(rows.collect::<Vec<_>>())
 }
 
 /// A field of a form: its title over it, and what it is for under it.

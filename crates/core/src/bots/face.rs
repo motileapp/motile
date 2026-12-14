@@ -1,10 +1,12 @@
 //! A bot's face: its shape's outline and two eyes looking to the side, on a 24-unit grid, which every
 //! client strokes alike in the bot's colour.
 //!
-//! The cloud's and the drop's outlines are Lucide's, under the licence in `LICENSE-lucide`. The cloud's
-//! right puff is larger than Lucide's, so that it stays clear of the eyes under it.
+//! The cloud's outline is Lucide's, under the licence in `LICENSE-lucide`, with its right puff
+//! larger than Lucide's, so that it stays clear of the eyes under it.
 
-use kurbo::{BezPath, Ellipse, PathEl, Point, RoundedRect, Shape};
+use std::f64::consts::{PI, TAU};
+
+use kurbo::{Arc, BezPath, Ellipse, PathEl, Point, RoundedRect, Shape};
 use motile_protocol::wire::BotShape;
 use serde::{Deserialize, Serialize};
 
@@ -90,17 +92,44 @@ fn outline(shape: BotShape) -> (BezPath, [f64; 3]) {
             (rounded_polygon(&corners, 3.0), [13.8, 10.8, 3.6])
         }
         BotShape::Cloud => (svg("M16 19H9a7 7 0 1 1 4.9-12H16a6 6 0 1 1 0 12Z"), [12.8, 12.6, 3.0]),
-        BotShape::Drop => (
-            svg(
-                "M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z",
-            ),
-            [12.7, 14.6, 2.6],
-        ),
+        BotShape::Drop => (drop(), [14.0, 12.9, 3.4]),
         // A domed head over a hem that waves.
         BotShape::Ghost => {
             (svg("M2.5 12.5A9.5 9.5 0 0 1 21.5 12.5V21Q18.333 19 15.167 21T8.833 21T2.5 21Z"), [14.0, 11.6, 3.4])
         }
+        // A sheet leaning to the left, its top left and bottom right corners curled.
+        BotShape::Scroll => {
+            let corners = [(2.0, 2.0), (22.0, 2.0), (20.0, 17.2), (22.0, 22.0), (2.0, 22.0), (4.0, 6.8)];
+            (arc_corners(&corners.map(Point::from), 4.0), [14.0, 10.8, 3.6])
+        }
+        // A square whose sides pinch in at the middle.
+        BotShape::Spool => {
+            let corners = [(0.5, 2.0), (23.5, 2.0), (19.9, 12.0), (23.5, 22.0), (0.5, 22.0), (4.1, 12.0)];
+            (arc_corners(&corners.map(Point::from), 4.0), [12.6, 10.8, 3.6])
+        }
     }
+}
+
+/// A circle 20 across whose top is drawn up to a point at (12, 2) and whose lower half is squashed
+/// to 7.5 tall. Its curvature only grows from where the sides turn out under the tip to the widest
+/// points, and only shrinks from there to the bottom, so that no bend or flat shows anywhere.
+fn drop() -> BezPath {
+    let (tip_across, tip_down): (f64, f64) = (1.25, 3.0);
+    let above = 5.75;
+    let bottom: f64 = 6.0;
+    // A cubic's curvature where it meets a point is 2/3 · |a × b| / |a|³, `a` the handle from that
+    // point and `b` the step on to the next control point. At the right side that is
+    // 2/3 · (10 − tip_across) / above² above it and 2/3 · (10 − bottom) / below² under it, which
+    // `below` makes the same.
+    let below = above * ((10.0 - bottom) / (10.0 - tip_across)).sqrt();
+    let mut path = BezPath::new();
+    path.move_to((12.0, 2.0));
+    path.curve_to((12.0 + tip_across, 2.0 + tip_down), (22.0, 14.5 - above), (22.0, 14.5));
+    path.curve_to((22.0, 14.5 + below), (12.0 + bottom, 22.0), (12.0, 22.0));
+    path.curve_to((12.0 - bottom, 22.0), (2.0, 14.5 + below), (2.0, 14.5));
+    path.curve_to((2.0, 14.5 - above), (12.0 - tip_across, 2.0 + tip_down), (12.0, 2.0));
+    path.close_path();
+    path
 }
 
 fn svg(path: &str) -> BezPath {
@@ -130,6 +159,35 @@ fn rounded_corners(corners: &[(Point, f64)]) -> BezPath {
         let (corner, before, after) = around(index);
         path.line_to(before);
         path.quad_to(corner, after);
+    }
+    path.close_path();
+    path
+}
+
+/// A polygon whose corners are each rounded with an arc of `radius`, as a design tool rounds a
+/// path's corners: an arc that would run past half of a side it touches is made smaller to fit.
+fn arc_corners(corners: &[Point], radius: f64) -> BezPath {
+    let count = corners.len();
+    let mut path = BezPath::new();
+    for index in 0..count {
+        let corner = corners[index];
+        let (before, after) = (corners[(index + count - 1) % count] - corner, corners[(index + 1) % count] - corner);
+        let (toward_before, toward_after) = (before.normalize(), after.normalize());
+        let half = toward_before.dot(toward_after).clamp(-1.0, 1.0).acos() / 2.0;
+        let along = (radius / half.tan()).min(before.hypot().min(after.hypot()) / 2.0);
+        let radius = along * half.tan();
+        let (start, end) = (corner + toward_before * along, corner + toward_after * along);
+        let center = corner + (toward_before + toward_after).normalize() * (radius / half.sin());
+        let start_angle = (start - center).atan2();
+        let sweep = ((end - center).atan2() - start_angle + PI).rem_euclid(TAU) - PI;
+        if index == 0 {
+            path.move_to(start);
+        } else {
+            path.line_to(start);
+        }
+        for element in Arc::new(center, (radius, radius), start_angle, sweep, 0.0).append_iter(TOLERANCE) {
+            path.push(element);
+        }
     }
     path.close_path();
     path
@@ -206,11 +264,42 @@ mod tests {
         assert_eq!(reach(&drawing(BotShape::Square)), [2.0, 2.0, 22.0, 22.0]);
         assert_eq!(reach(&drawing(BotShape::Pill)), [2.0, 6.0, 22.0, 18.0]);
         assert_eq!(reach(&drawing(BotShape::Cloud)), [2.0, 5.0, 22.0, 19.0]);
-        assert_eq!(reach(&drawing(BotShape::Drop)), [5.0, 3.0, 19.0, 22.0]);
+        assert_eq!(reach(&drawing(BotShape::Drop)), [2.0, 2.0, 22.0, 22.0]);
+        assert_eq!(reach(&drawing(BotShape::Scroll)), [2.6, 2.0, 21.4, 22.0]);
+        assert_eq!(reach(&drawing(BotShape::Spool)), [2.1, 2.0, 21.9, 22.0]);
         assert_eq!(
             drawing(BotShape::Circle).eyes,
             [Eye { x: 14.0, top: 11.2, bottom: 14.6 }, Eye { x: 17.4, top: 11.2, bottom: 14.6 }]
         );
+    }
+
+    #[test]
+    fn the_drop_bends_alike_either_side_of_its_widest_points() {
+        let curves: Vec<[Point; 4]> = {
+            let mut from = Point::ZERO;
+            let mut curves = Vec::new();
+            for segment in drawing(BotShape::Drop).body {
+                match segment {
+                    Segment::Move { x, y } => from = Point::new(x, y),
+                    Segment::Cubic { x1, y1, x2, y2, x, y } => {
+                        let to = Point::new(x, y);
+                        curves.push([from, Point::new(x1, y1), Point::new(x2, y2), to]);
+                        from = to;
+                    }
+                    _ => {}
+                }
+            }
+            curves
+        };
+        // The curvature where a cubic meets its first point.
+        let bend = |[start, first, second, _]: [Point; 4]| {
+            let (handle, step) = (first - start, second - first);
+            2.0 / 3.0 * handle.cross(step).abs() / handle.hypot().powi(3)
+        };
+        let reversed = |[a, b, c, d]: [Point; 4]| [d, c, b, a];
+        for (into, out_of) in [(curves[0], curves[1]), (curves[2], curves[3])] {
+            assert!((bend(reversed(into)) - bend(out_of)).abs() < 1e-3, "{into:?} {out_of:?}");
+        }
     }
 
     #[test]

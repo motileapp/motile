@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The shapes a bot's face can have, in the New Bot page's order.
 enum BotShape: String, CaseIterable, Identifiable {
-    case circle, blob, square, pill, triangle, home, hexagon, cloud, drop, ghost
+    case circle, blob, square, pill, triangle, home, hexagon, cloud, drop, ghost, scroll, spool
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
@@ -11,7 +11,7 @@ enum BotShape: String, CaseIterable, Identifiable {
 
 /// The colours a bot's face can have, in the New Bot page's order.
 enum BotColor: String, CaseIterable, Identifiable {
-    case brown, red, orange, amber, green, teal, blue, purple, pink, gray
+    case red, orange, amber, green, teal, blue, purple, pink, brown, gray
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
