@@ -5,88 +5,54 @@ import SwiftUI
 struct BotMemorySurface: View {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
-    @State private var files: Loaded<[MemoryFile]> = .loading
-    @State private var asked = 0
-    /// The file shown in place of the list, with its text once read.
-    @State private var file: OpenedFile?
-    @State private var draft: String?
-    /// The text the draft was begun from, which a save is refused without.
-    @State private var base: String?
-    @State private var saving = false
-    /// The versions, while they are shown: of the open file, or of every file.
-    @State private var history: Loaded<[MemoryVersion]>?
-    /// The version shown, with its text once read.
-    @State private var opened: (version: MemoryVersion, text: Loaded<[PullRequestText]>)?
-    @State private var restoring = false
-    /// Each read, save and change of what is shown counts one, so that an answer to one before it is dropped.
-    @State private var reads = 0
-    @State private var listings = 0
-    @State private var histories = 0
-    @State private var edits = 0
-
-    private struct OpenedFile {
-        let file: MemoryFile
-        var text: Loaded<String> = .loading
-        var blocks: [PullRequestText] = []
-        /// Of a journal's month, how many of its latest entries were read, and how many earlier ones weren't.
-        var entries: Int?
-        var earlier = 0
-        /// The entries asked for since, while they are read.
-        var asking: Int?
-        var readingEarlier: Bool { asking != nil }
-
-        init(file: MemoryFile) {
-            self.file = file
-            entries = file.kind == .journal ? MemoryFile.journalPage : nil
-        }
-    }
 
     var body: some View {
+        let memory = store.memory(of: bot)
         VStack(spacing: 0) {
-            if let opened {
-                PanelBar(leadsWithButton: true) { versionBar(opened.version) }
+            if let opened = memory.opened {
+                PanelBar(leadsWithButton: true) { versionBar(opened.version, memory) }
                 versionContent(opened.text)
-            } else if let history {
-                PanelBar(leadsWithButton: true) { historyBar }
-                historyContent(history)
-            } else if let file {
-                PanelBar(leadsWithButton: true) { fileBar(file.file) }
-                if let draft {
-                    TextArea(placeholder(file.file), text: Binding(get: { draft }, set: { self.draft = $0 }), fills: true)
-                        .disabled(saving)
+            } else if let history = memory.history {
+                PanelBar(leadsWithButton: true) { historyBar(memory) }
+                historyContent(history, memory)
+            } else if let file = memory.file {
+                PanelBar(leadsWithButton: true) { fileBar(file.file, memory) }
+                if let draft = memory.draft {
+                    TextArea(placeholder(file.file), text: Binding(get: { draft }, set: { memory.draft = $0 }), fills: true)
+                        .disabled(memory.saving)
                         .padding(12)
                 } else {
-                    fileContent(file)
+                    fileContent(file, memory)
                 }
             } else {
-                PanelBar { listBar }
-                listContent
+                PanelBar { listBar(memory) }
+                listContent(memory)
             }
         }
-        .task(id: asked) { loadFiles() }
-        .onChange(of: bot.memoryChangedAt) { refresh() }
+        .task { memory.refresh() }
+        .onChange(of: bot.memoryChangedAt) { memory.refresh() }
     }
 
     // The list
 
-    @ViewBuilder private var listBar: some View {
-        Text(filesCount)
+    @ViewBuilder private func listBar(_ memory: BotMemory) -> some View {
+        Text(filesCount(memory.files))
             .font(.ui(.xs, weight: .medium))
             .foregroundStyle(Color.themeMutedForeground)
         Spacer(minLength: 4)
         HStack(spacing: 0) {
-            ActionButton(icon: .rotateCcwClock, help: "The memory's history", margin: .beside(trailing: panelBarGap)) { openHistory() }
-            ActionButton(icon: .rotateCw, help: "Read the memory again") { asked += 1 }
+            ActionButton(icon: .rotateCcwClock, help: "The memory's history", margin: .beside(trailing: panelBarGap)) { memory.openHistory() }
+            ActionButton(icon: .rotateCw, help: "Read the memory again") { memory.loadFiles() }
         }
     }
 
-    private var filesCount: String {
+    private func filesCount(_ files: Loaded<[MemoryFile]>) -> String {
         guard let count = files.value?.count else { return "Memory" }
         return count == 1 ? "1 file" : "\(count) files"
     }
 
-    @ViewBuilder private var listContent: some View {
-        switch files {
+    @ViewBuilder private func listContent(_ memory: BotMemory) -> some View {
+        switch memory.files {
         case .loading: PanelLoading()
         case .failed(let message): PanelMessage(text: message, failed: true)
         case .ready(let files):
@@ -95,18 +61,18 @@ struct BotMemorySurface: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(files.filter { $0.kind == .index }) { file in
-                        MemoryFileRow(file: file, empty: "\(bot.name) remembers nothing yet.") { open(file) }
+                        MemoryFileRow(file: file, empty: "\(bot.name) remembers nothing yet.") { memory.open(file) }
                     }
                     if !topics.isEmpty {
                         MemorySectionHeader(title: "Topics", count: topics.count)
                         ForEach(topics) { file in
-                            MemoryFileRow(file: file) { open(file) }
+                            MemoryFileRow(file: file) { memory.open(file) }
                         }
                     }
                     if !months.isEmpty {
                         MemorySectionHeader(title: "Journal", count: months.count)
                         ForEach(months) { file in
-                            MemoryFileRow(file: file) { open(file) }
+                            MemoryFileRow(file: file) { memory.open(file) }
                         }
                     }
                 }
@@ -118,34 +84,34 @@ struct BotMemorySurface: View {
 
     // A file
 
-    @ViewBuilder private func fileBar(_ file: MemoryFile) -> some View {
-        ActionButton(icon: .arrowLeft, help: "Back to the memory") { close() }
-            .disabled(draft != nil)
+    @ViewBuilder private func fileBar(_ file: MemoryFile, _ memory: BotMemory) -> some View {
+        ActionButton(icon: .arrowLeft, help: "Back to the memory") { memory.close() }
+            .disabled(memory.draft != nil)
         Text(file.name)
             .font(.ui(.sm, weight: .medium))
             .foregroundStyle(Color.themeForeground)
             .lineLimit(1)
             .truncationMode(.middle)
         Spacer(minLength: 4)
-        if let draft {
+        if let draft = memory.draft {
             HStack(spacing: 0) {
-                ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: panelBarGap)) { cancelEdit() }
-                    .disabled(saving)
-                ActionButton("Save", variant: .primary, pending: saving) { save(draft, to: file) }
-                    .disabled(draft == self.file?.text.value)
+                ActionButton("Cancel", variant: .ghost, margin: .beside(trailing: panelBarGap)) { memory.cancelEdit() }
+                    .disabled(memory.saving)
+                ActionButton("Save", variant: .primary, pending: memory.saving) { memory.save(draft, to: file) }
+                    .disabled(draft == memory.file?.text.value)
             }
         } else {
             if file.kind != .journal {
                 HStack(spacing: 0) {
-                    ActionButton(icon: .rotateCcwClock, help: "This file's history", margin: .beside(trailing: panelBarGap)) { openHistory() }
-                    ActionButton(icon: .pencil, help: "Edit it") { edit() }
-                        .disabled(self.file?.text.value == nil)
+                    ActionButton(icon: .rotateCcwClock, help: "This file's history", margin: .beside(trailing: panelBarGap)) { memory.openHistory() }
+                    ActionButton(icon: .pencil, help: "Edit it") { memory.edit() }
+                        .disabled(memory.file?.text.value == nil)
                 }
             }
         }
     }
 
-    @ViewBuilder private func fileContent(_ file: OpenedFile) -> some View {
+    @ViewBuilder private func fileContent(_ file: BotMemory.OpenedFile, _ memory: BotMemory) -> some View {
         switch file.text {
         case .loading: PanelLoading()
         case .failed(let message): PanelMessage(text: message, failed: true)
@@ -158,14 +124,14 @@ struct BotMemorySurface: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if file.earlier > 0 {
                         ActionButton(MemoryFile.showEarlier(file.earlier), size: .small, pending: file.readingEarlier, fills: true) {
-                            read(file.file, entries: (file.entries ?? 0) + MemoryFile.journalPage)
+                            memory.readEarlier()
                         }
                     }
                     PullRequestTextView(blocks: file.blocks)
                         .textSelection(.enabled)
                         .environment(\.opensLink) { url in
                             guard let path = MemoryFile.path(of: url) else { return false }
-                            open(files.value?.first { $0.path == path } ?? MemoryFile(path: path))
+                            memory.open(path: path)
                             return true
                         }
                 }
@@ -182,13 +148,13 @@ struct BotMemorySurface: View {
 
     // The history
 
-    @ViewBuilder private var historyBar: some View {
-        ActionButton(icon: .arrowLeft, help: file == nil ? "Back to the memory" : "Back to the file") { history = nil; refresh() }
+    @ViewBuilder private func historyBar(_ memory: BotMemory) -> some View {
+        ActionButton(icon: .arrowLeft, help: memory.file == nil ? "Back to the memory" : "Back to the file") { memory.closeHistory() }
         HStack(spacing: 6) {
             Text("History")
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)
-            if let file {
+            if let file = memory.file {
                 Text(file.file.name)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
@@ -199,21 +165,21 @@ struct BotMemorySurface: View {
         Spacer(minLength: 4)
     }
 
-    @ViewBuilder private func historyContent(_ history: Loaded<[MemoryVersion]>) -> some View {
+    @ViewBuilder private func historyContent(_ history: Loaded<[MemoryVersion]>, _ memory: BotMemory) -> some View {
         switch history {
         case .loading: PanelLoading()
         case .failed(let message): PanelMessage(text: message, failed: true)
         case .ready(let all):
-            let versions = file.map { file in all.filter { $0.path == file.file.path } } ?? all
+            let versions = memory.file.map { file in all.filter { $0.path == file.file.path } } ?? all
             if versions.isEmpty {
-                PanelMessage(text: file == nil
+                PanelMessage(text: memory.file == nil
                     ? "No versions are kept yet. One is kept each time \(bot.name)'s memory changes."
                     : "No versions of this file are kept yet. One is kept each time it changes.")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(versions) { version in
-                            MemoryVersionRow(version: version, showsPath: file == nil) { open(version) }
+                            MemoryVersionRow(version: version, showsPath: memory.file == nil) { memory.open(version) }
                         }
                     }
                     .padding(6)
@@ -223,17 +189,17 @@ struct BotMemorySurface: View {
         }
     }
 
-    @ViewBuilder private func versionBar(_ version: MemoryVersion) -> some View {
-        ActionButton(icon: .arrowLeft, help: "Back to the history") { opened = nil; refresh() }
-            .disabled(restoring)
+    @ViewBuilder private func versionBar(_ version: MemoryVersion, _ memory: BotMemory) -> some View {
+        ActionButton(icon: .arrowLeft, help: "Back to the history") { memory.closeVersion() }
+            .disabled(memory.restoring)
         Text(version.path)
             .font(.ui(.sm, weight: .medium))
             .foregroundStyle(Color.themeForeground)
             .lineLimit(1)
             .truncationMode(.middle)
         Spacer(minLength: 4)
-        ActionButton("Restore", variant: .primary, pending: restoring) { restore(version) }
-            .disabled(opened?.text.value == nil)
+        ActionButton("Restore", variant: .primary, pending: memory.restoring) { memory.restore(version) }
+            .disabled(memory.opened?.text.value == nil)
     }
 
     @ViewBuilder private func versionContent(_ text: Loaded<[PullRequestText]>) -> some View {
@@ -249,169 +215,6 @@ struct BotMemorySurface: View {
                     .padding(14)
                     .padding(.bottom, panelEndRoom - 14)
             }
-        }
-    }
-
-    // Reading and writing
-
-    private func loadFiles() {
-        listings += 1
-        let listing = listings
-        store.memoryFiles(bot) { result in
-            guard listing == listings else { return }
-            switch result {
-            case .success(let read): files = .ready(read)
-            case .failure(let error) where files.value == nil: files = .failed(error.localizedDescription)
-            case .failure: break
-            }
-        }
-    }
-
-    /// Reads again what is shown once the memory changed: never a draft, and nothing under a version.
-    private func refresh() {
-        guard opened == nil else { return }
-        loadFiles()
-        if history != nil { loadHistory() }
-        if let file, draft == nil, history == nil { read(file.file, entries: file.asking ?? file.entries) }
-    }
-
-    private func open(_ file: MemoryFile) {
-        reads += 1
-        draft = nil
-        self.file = OpenedFile(file: file)
-        read(file, entries: self.file?.entries)
-    }
-
-    private func close() {
-        reads += 1
-        file = nil
-        draft = nil
-        asked += 1
-    }
-
-    private func edit() {
-        guard let text = file?.text.value else { return }
-        edits += 1
-        base = text
-        draft = text
-    }
-
-    private func cancelEdit() {
-        edits += 1
-        draft = nil
-        base = nil
-        refresh()
-    }
-
-    /// Reads the file, of a journal's month its latest `entries`, showing what it showed until it is read.
-    private func read(_ file: MemoryFile, entries: Int?, done: @escaping () -> Void = {}) {
-        reads += 1
-        let reading = reads
-        self.file?.asking = entries != self.file?.entries ? entries : nil
-        store.readMemory(bot, file.path, entries: entries) { result in
-            guard reading == reads else { return }
-            switch result {
-            case .success(let read): show(read.text, of: file, entries: entries, earlier: read.earlier, reading: reading, done: done)
-            case .failure(let error):
-                self.file?.asking = nil
-                if self.file?.text.value == nil { self.file?.text = .failed(error.localizedDescription) }
-                done()
-            }
-        }
-    }
-
-    private func show(_ text: String, of file: MemoryFile, entries: Int?, earlier: Int, reading: Int, done: @escaping () -> Void = {}) {
-        store.core.send("markdown", ["text": text, "memory": true], read: { PullRequestText.blocks($0.objects("blocks")) }) { result in
-            defer { done() }
-            guard reading == reads else { return }
-            if case .success(let read) = result { self.file?.blocks = read }
-            self.file?.text = .ready(text)
-            self.file?.entries = entries
-            self.file?.earlier = earlier
-            self.file?.asking = nil
-        }
-    }
-
-    /// Saves the draft unless the file changed meanwhile; then what it has now is read, and saving again replaces it.
-    private func save(_ text: String, to file: MemoryFile) {
-        saving = true
-        let editing = edits
-        reads += 1
-        let reading = reads
-        store.writeMemory(bot, file.path, text: text, base: base) { saved in
-            guard editing == edits else { return saving = false }
-            guard saved else { return reread(file) }
-            saving = false
-            draft = nil
-            base = nil
-            show(text, of: file, entries: nil, earlier: 0, reading: reading)
-        }
-    }
-
-    private func reread(_ file: MemoryFile) {
-        let editing = edits
-        store.readMemory(bot, file.path) { result in
-            saving = false
-            guard case .success(let read) = result, editing == edits, self.file?.file.path == file.path else { return }
-            base = read.text
-            reads += 1
-            show(read.text, of: file, entries: nil, earlier: 0, reading: reads)
-        }
-    }
-
-    private func openHistory() {
-        history = .loading
-        loadHistory()
-    }
-
-    private func loadHistory() {
-        histories += 1
-        let listing = histories
-        store.memoryHistory(bot) { result in
-            guard history != nil, listing == histories else { return }
-            switch result {
-            case .success(let versions): history = .ready(versions)
-            case .failure(let error) where history?.value == nil: history = .failed(error.localizedDescription)
-            case .failure: break
-            }
-        }
-    }
-
-    private func open(_ version: MemoryVersion) {
-        guard !version.deleted else { return }
-        opened = (version, .loading)
-        store.readMemoryVersion(bot, version) { result in
-            guard opened?.version == version else { return }
-            switch result {
-            case .success(let text):
-                store.core.send("markdown", ["text": text], read: { PullRequestText.blocks($0.objects("blocks")) }) { read in
-                    guard opened?.version == version else { return }
-                    switch read {
-                    case .success(let blocks): opened = (version, .ready(blocks))
-                    case .failure(let error): opened = (version, .failed(error.localizedDescription))
-                    }
-                }
-            case .failure(let error):
-                opened = (version, .failed(error.localizedDescription))
-            }
-        }
-    }
-
-    private func restore(_ version: MemoryVersion) {
-        restoring = true
-        store.restoreMemoryVersion(bot, version) { restored in
-            restoring = false
-            guard restored else { return }
-            // What was shown is no longer there: it is read again before it can be edited.
-            opened = nil
-            history = nil
-            if let file, file.file.path == version.path {
-                self.file?.text = .loading
-                read(file.file, entries: file.entries)
-            } else {
-                file = nil
-            }
-            asked += 1
         }
     }
 }
@@ -501,7 +304,7 @@ private struct MemorySectionHeader: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.top, 16)
-        .padding(.bottom, 2)
+        .padding(.bottom, 4)
     }
 }
 

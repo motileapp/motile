@@ -474,10 +474,6 @@ impl MemoryView {
         view
     }
 
-    pub fn bot_id(&self) -> &str {
-        &self.bot_id
-    }
-
     fn bot_name(&self, cx: &App) -> String {
         self.store.read(cx).bot(&self.bot_id).map(|bot| bot.bot.name.clone()).unwrap_or_default()
     }
@@ -560,6 +556,14 @@ impl MemoryView {
         }
         self.seen_changed_at = changed_at;
         self.refresh(cx);
+    }
+
+    /// Reads again what shows as the tab shows again, but for a version.
+    pub fn revalidate(&mut self, cx: &mut Context<Self>) {
+        if self.opened.is_some() {
+            return;
+        }
+        self.catch_up(cx);
     }
 
     /// Reads again what was left as it was while a draft or a version showed, as of the bot's
@@ -1211,7 +1215,7 @@ fn section_header(title: &'static str, count: usize, cx: &App) -> Div {
     div()
         .px(px(10.))
         .pt(px(16.))
-        .pb(px(2.))
+        .pb(px(4.))
         .flex()
         .items_center()
         .gap(px(8.))

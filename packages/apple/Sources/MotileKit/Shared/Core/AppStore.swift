@@ -217,6 +217,8 @@ final class AppStore {
     /// The MCP server signing in again, whose card shows it pending.
     var mcpServerSigningIn: String?
     @ObservationIgnored var mcpServerSession: SignInSession?
+    /// Each bot's Memory tab as it was left, by the bot.
+    @ObservationIgnored var memories: [String: BotMemory] = [:]
     var showsAddServer = false
     /// The bucket the backup's sheet sets up or changes, while it is open.
     var editedBackup: EditedBackup?
@@ -2265,6 +2267,7 @@ final class AppStore {
         saveDeletionOffer()
         drafts = [:]
         attachmentsByKey = [:]
+        memories = [:]
         threadDrafts = []
         defaults.removeObject(forKey: "drafts")
         openEmptyDraft()

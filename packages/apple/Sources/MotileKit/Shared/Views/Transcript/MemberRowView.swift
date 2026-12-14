@@ -160,8 +160,8 @@ struct BubbleStamp {
     static let gap = scaled(10)
     /// The time's baseline stands as far over the bubble's bottom as the text's last line's.
     static let baselineAbove = ChatText.inkPadding
-    /// The room a line of its own adds under the text.
-    static let belowText = ChatText.onPixels(ChatText.descent + font.ascender + scaled(3), .up)
+    /// The room a line of its own adds under the text: a line of the text, so that it stands where the next one would.
+    static let belowText = ChatText.lineHeight + ChatText.lineSpacing
     /// The room it adds under a box, so that it stands clear of it.
     static let belowBox = max(0, ChatText.onPixels(baselineAbove + font.ascender + scaled(6) - ChatBubble.padding, .up))
 

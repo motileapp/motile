@@ -116,8 +116,10 @@ pub struct RightPanelView {
     side_chat: Option<Entity<SideChatView>>,
     /// The screen tab's picture, while it shows.
     screen: Option<Entity<ScreenPicture>>,
-    /// The open bot's memory tab, while it shows.
-    memory: Option<Entity<super::bot::MemoryView>>,
+    /// Each bot's memory tab as it was left, by the bot.
+    memories: HashMap<String, Entity<super::bot::MemoryView>>,
+    /// The bot whose memory tab showed when last looked.
+    memory_shown: Option<String>,
     /// The terminal tab that shows.
     terminal: Option<Entity<TerminalView>>,
     /// The thread whose Media tab shows, which the core counted the images and videos of.
@@ -411,7 +413,8 @@ impl RightPanelView {
             media: None,
             side_chat: None,
             screen: None,
-            memory: None,
+            memories: HashMap::new(),
+            memory_shown: None,
             terminal: None,
             media_counted: None,
             line_comment: None,
@@ -1950,15 +1953,12 @@ impl RightPanelView {
             (PanelTab::Members, _, Some(group)) => Some(super::bot::members_surface(group, &self.store, cx)),
             (PanelTab::Memory, Some(bot), _) => {
                 let bot_id = bot.bot.id.clone();
-                let view = match &self.memory {
-                    Some(view) if view.read(cx).bot_id() == bot_id => view.clone(),
-                    _ => {
-                        let store = self.store.clone();
-                        let view = cx.new(|cx| super::bot::MemoryView::new(store, bot_id, cx));
-                        self.memory = Some(view.clone());
-                        view
-                    }
-                };
+                let store = self.store.clone();
+                let view = self
+                    .memories
+                    .entry(bot_id.clone())
+                    .or_insert_with(|| cx.new(|cx| super::bot::MemoryView::new(store, bot_id, cx)))
+                    .clone();
                 Some(div().size_full().child(view).into_any_element())
             }
             _ => None,
@@ -1976,18 +1976,19 @@ impl RightPanelView {
         }
     }
 
-    /// Has the memory tab read the bot's memory again when it changes, while it shows.
+    /// Has the memory tab read the bot's memory again when it changes while it shows, and as it
+    /// shows again.
     fn follow_memory(&mut self, cx: &mut Context<Self>) {
-        let Some(memory) = self.memory.clone() else { return };
         let store = self.store.read(cx);
-        let shows = store.right_panel.is_open
-            && store.panel_tabs().active == Some(PanelTab::Memory)
-            && store.shown_detail().is_none()
-            && store.selected_bot().is_some_and(|bot| bot.bot.id == memory.read(cx).bot_id());
-        if !shows {
-            return;
-        }
-        memory.update(cx, |view, cx| view.follow_changes(cx));
+        let shown = store
+            .selected_bot()
+            .map(|bot| bot.bot.id.clone())
+            .filter(|_| store.right_panel.is_open && store.panel_tabs().active == Some(PanelTab::Memory))
+            .filter(|_| store.shown_detail().is_none());
+        let again = shown != self.memory_shown;
+        self.memory_shown = shown.clone();
+        let Some(memory) = shown.and_then(|bot_id| self.memories.get(&bot_id).cloned()) else { return };
+        memory.update(cx, |view, cx| if again { view.revalidate(cx) } else { view.follow_changes(cx) });
     }
 
     /// Lets go of the terminal once its tab doesn't show in an open panel, which stops it being sent.
@@ -2094,11 +2095,7 @@ impl RightPanelView {
         if active != Some(PanelTab::Media) {
             self.media = None;
         }
-        let memory_of =
-            store.selected_bot().map(|bot| bot.bot.id.as_str()).filter(|_| active == Some(PanelTab::Memory));
-        if self.memory.as_ref().is_some_and(|view| Some(view.read(cx).bot_id()) != memory_of) {
-            self.memory = None;
-        }
+        self.memories.retain(|bot_id, _| store.bot(bot_id).is_some());
         let side_chat = active.as_ref().and_then(PanelTab::side_chat);
         if self.side_chat.as_ref().is_some_and(|view| Some(view.read(cx).thread_id()) != side_chat) {
             self.side_chat = None;

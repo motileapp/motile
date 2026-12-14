@@ -15,6 +15,7 @@ import app.motile.composer.SkillChip
 import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
+import app.motile.panel.BotMemory
 import app.motile.panel.CodeFind
 import app.motile.panel.PanelDetail
 import app.motile.panel.PanelTab
@@ -657,6 +658,8 @@ class AppStore(private val context: Context) {
 
     val updater = AppUpdater()
     val rightPanel = RightPanel()
+    /** Each bot's memory tab as it was left. */
+    val botMemories = mutableMapOf<String, BotMemory>()
     /** The servers' screens the views show. */
     val screen = ScreenModel()
     val terminals = TerminalModel()
@@ -2220,6 +2223,7 @@ class AppStore(private val context: Context) {
         attachmentsByKey = emptyMap()
         threadDrafts = emptyList()
         Preferences.remove("drafts")
+        botMemories.clear()
         openEmptyDraft()
         core.send("sign_out")
     }
