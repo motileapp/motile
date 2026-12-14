@@ -23,6 +23,12 @@ pub fn stamp(seconds: f64) -> String {
         .unwrap_or_else(|| time.format(if today { "%H:%M" } else { "%b %-d, %Y at %H:%M" }).to_string())
 }
 
+/// The time of day alone, as a chat's bubble shows when it was sent: "2:03 PM".
+pub fn clock(seconds: f64) -> String {
+    let Some(time) = Local.timestamp_opt(seconds as i64, 0).single() else { return String::new() };
+    system::stamp(seconds, false).unwrap_or_else(|| time.format("%H:%M").to_string())
+}
+
 /// "$0.05", "$642.5", "$12.45K", "$1.2M": at most four significant digits, never past the cent.
 pub fn usd(value: f64) -> String {
     if value > 0. && value < 0.01 {

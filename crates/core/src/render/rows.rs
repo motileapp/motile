@@ -2625,6 +2625,9 @@ pub struct Bubble {
     /// as wide as its text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wide: bool,
+    /// When the message was sent, which the last part of its bubble shows at its bottom end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<f64>,
 }
 
 /// Whether a row of a message is a part of its bubble: its text, code, programs, pictures and files.
@@ -2712,15 +2715,18 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             drawing: Box::new(member.drawing.clone()),
             color: member.color.to_string(),
         });
+        let at = by_id.get(shown[start].item.as_str()).map(|item| item.created_at);
         for (index, row) in shown[start..end].iter_mut().enumerate() {
+            let ends = start + index + 1 == end;
             row.to_mut().bubble = Some(Bubble {
                 member: member.clone(),
                 first: false,
                 last: false,
                 after_work: after_work && index == 0,
                 joins_above: index > 0,
-                joins_below: start + index + 1 < end,
+                joins_below: !ends,
                 wide,
+                at: at.filter(|_| ends),
             });
         }
         start = end;
@@ -4948,6 +4954,13 @@ mod tests {
                 ("prose", false, false, false, false, true),
                 ("prose", false, false, false, true, true),
             ]
+        );
+        let sent: Vec<Option<f64>> =
+            chat.rows().iter().filter_map(|row| row.bubble.as_ref()).map(|bubble| bubble.at).collect();
+        assert_eq!(
+            sent,
+            [None, None, Some(10.0), Some(10.0), Some(10.0 + 2.0 * 3600.0)],
+            "a message's last part says when it was sent"
         );
         let under_time: Vec<&str> =
             chat.rows().iter().filter(|row| row.under_line).map(|row| row.item.as_str()).collect();

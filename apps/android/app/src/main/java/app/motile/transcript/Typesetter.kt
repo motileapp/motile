@@ -453,8 +453,11 @@ object Typesetter {
  * in the middle as the pixels allow.
  */
 object ChatText {
-    /** The room above a bubble's text, above its name when it has one, and below its text. */
-    class Room(val top: Dp, val nameTop: Dp, val bottom: Dp)
+    /**
+     * The room above a bubble's text, above its name when it has one, and below its text; how far its last baseline stands over its
+     * bottom; and the room a message's time adds on a line of its own under the text, and under a box to stand clear of it.
+     */
+    class Room(val top: Dp, val nameTop: Dp, val bottom: Dp, val baseline: Dp, val stampBelowText: Dp, val stampBelowBox: Dp)
 
     /** A font's line above and below its baseline, and its tallest letters, "l", above it, in whole pixels as the text is drawn. */
     private class Metrics(val ascent: Int, val descent: Int, val tall: Int)
@@ -478,10 +481,14 @@ object ChatText {
             val ink = inkPadding.dp.roundToPx()
             val body = metrics(Theme.proseSize.toPx(), 400)
             val name = metrics(app.motile.theme.TextSize.Sm.fontSize.toPx(), 600)
+            val small = metrics(Theme.smallFont.fontSize.toPx(), 400)
             Room(
                 top = (ink - (body.ascent - body.tall)).toDp(),
                 nameTop = (ink - (name.ascent - name.tall)).toDp(),
                 bottom = (ink - body.descent).toDp(),
+                baseline = ink.toDp(),
+                stampBelowText = (body.descent + small.ascent + app.motile.platform.scaled(3f).dp.roundToPx()).toDp(),
+                stampBelowBox = maxOf(0, ink + small.ascent + app.motile.platform.scaled(6f).dp.roundToPx() - ChatBubbleView.padding.roundToPx()).toDp(),
             )
         }
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.paddingFromBaseline
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -59,13 +61,13 @@ import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Text
 import androidx.compose.ui.unit.IntOffset
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
 
 object ChatBubbleView {
     val padding = 14.dp
-    val radius = 18.dp
     val faceSide = scaled(26f).dp
     val faceGap = scaled(6f).dp
     val facesColumn = faceSide + faceGap
@@ -74,8 +76,6 @@ object ChatBubbleView {
     val between = padding
     /** From the name's bottom to a box under it. */
     val nameToBox = scaled(6f).dp
-    /** How far the outline of a part goes past its edge where the bubble goes on: past its corners' curve. */
-    val reach = radius + 1.dp
 }
 
 /** Whether a row is drawn in a chat's bubble, which keeps the room around it, so that it keeps none of its own and takes the bubble's width. */
@@ -97,25 +97,33 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
     val showsName = bubble.showsName && member != null
     val showsFace = bubble.showsFace && member != null && actions.facesColumn > 0.dp
     val text = row.kind as? RowModel.Kind.Prose
-    val hugs = remember(text, bubble.wide, palette) { text?.takeIf { !bubble.wide }?.content?.blocks?.get(palette) }
+    val blocks = remember(text, palette) { text?.content?.blocks?.get(palette) }
+    val stamp = bubble.stamp
     BoxWithConstraints(Modifier.fillMaxWidth().padding(top = row.above.dp)) {
         val padding = ChatBubbleView.padding
         val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
         val nameStyle = ChatBubbleView.nameStyle
-        val width = remember(hugs, widest, member?.name, showsName, density) {
+        val room = ChatText.room(density)
+        val width = remember(blocks, bubble.wide, widest, member?.name, showsName, stamp, density) {
             with(density) {
                 val limit = widest.roundToPx()
-                if (hugs == null) return@remember ChatInk(limit, limit)
-                val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0
-                val ink = textInk(hugs, limit) { block, room ->
-                    measurer.measure(block.text, TextStyle(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = room))
+                val measure = { block: TextBlock, space: Int ->
+                    measurer.measure(block.text, TextStyle(lineHeight = block.lineHeight), constraints = Constraints(maxWidth = space))
                 }
-                val least = maxOf(name, 12.dp.roundToPx())
-                ChatInk(maxOf(ink.advance, least).coerceAtMost(limit), maxOf(ink.ink, least).coerceAtMost(limit))
+                val ink = if (blocks == null || bubble.wide) ChatInk(limit, limit) else {
+                    val name = if (showsName && member != null) measurer.measure(member.name, nameStyle).size.width else 0
+                    val ink = textInk(blocks, limit, measure)
+                    val least = maxOf(name, 12.dp.roundToPx())
+                    ChatInk(maxOf(ink.advance, least).coerceAtMost(limit), maxOf(ink.ink, least).coerceAtMost(limit))
+                }
+                if (stamp == null) return@remember PartFit(ink.advance, ink.ink, 0.dp)
+                if (blocks == null) return@remember PartFit(ink.advance, ink.ink, room.stampBelowBox)
+                val time = BubbleStamp.ink(stamp, density).width
+                val fit = BubbleStamp.fit(lastLineEnd(blocks, limit, measure), time, BubbleStamp.gap.roundToPx(), ink.ink, limit, grows = !bubble.wide)
+                PartFit(ink.advance, fit.inner, if (fit.ownLine) room.stampBelowText else 0.dp)
             }
         }
         val side = with(density) { padding.roundToPx() }
-        val room = ChatText.room(density)
         val top = when {
             bubble.joinsAbove -> if (text != null) Typesetter.PARAGRAPH_GAP.dp else ChatBubbleView.between
             showsName -> room.nameTop
@@ -126,19 +134,20 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
             bubble.joinsBelow -> 0.dp
             text != null -> room.bottom
             else -> padding
-        }
+        } + width.stampBelow
+        val radius = bubbleRadius()
         Box {
-            // The outline reaches past the edges where the bubble goes on, so that its parts draw one outline.
+            // The outline reaches past the edges where the bubble goes on, past its corners' curve, so that its parts draw one outline.
             Box(Modifier.matchParentSize().clipToBounds()) {
                 Box(
                     Modifier.fillMaxSize()
-                        .reach(if (bubble.joinsAbove) ChatBubbleView.reach else 0.dp, if (bubble.joinsBelow) ChatBubbleView.reach else 0.dp)
-                        .border(1.dp, palette.border, RoundedCornerShape(ChatBubbleView.radius)),
+                        .reach(if (bubble.joinsAbove) radius + 1.dp else 0.dp, if (bubble.joinsBelow) radius + 1.dp else 0.dp)
+                        .border(1.dp, palette.border, RoundedCornerShape(radius)),
                 )
             }
             Column(
                 Modifier
-                    .width(with(density) { (width.ink + side * 2).toDp() })
+                    .width(with(density) { (width.inner + side * 2).toDp() })
                     .padding(start = padding, end = padding, top = top, bottom = bottom),
             ) {
                 if (showsName && member != null) {
@@ -149,6 +158,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                     CompositionLocalProvider(LocalInBubble provides true) { content() }
                 }
             }
+            if (stamp != null) BubbleTime(stamp, padding)
             if (showsFace && member != null) {
                 BotFace(
                     member.drawing, member.color, ChatBubbleView.faceSide,
@@ -159,6 +169,62 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
             }
         }
     }
+}
+
+/** How wide a part's inside is, in pixels: what its text is laid out in and what it holds; and the room its message's time adds under it. */
+private class PartFit(val advance: Int, val inner: Int, val stampBelow: Dp)
+
+/**
+ * When a chat's message was sent, at the bottom end of its bubble as a messenger shows it: on the text's last line where that has room,
+ * or else on a line of its own under it.
+ */
+object BubbleStamp {
+    val style: TextStyle get() = Theme.smallFont
+    /** Between the text's last word and the time. */
+    val gap = scaled(10f).dp
+
+    class Fit(val inner: Int, val ownLine: Boolean)
+
+    /** From where its words start to where their last letter's ink ends, which lines up with the text's ink above it, and the room the last letter leaves after its ink as it is drawn. In pixels. */
+    class Ink(val width: Int, val after: Int)
+
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val bounds = android.graphics.Rect()
+
+    fun ink(words: String, density: Density): Ink = synchronized(paint) {
+        paint.textSize = with(density) { style.fontSize.toPx() }
+        paint.typeface = android.graphics.Typeface.create(null, 400, false)
+        paint.getTextBounds(words, 0, words.length, bounds)
+        Ink(bounds.right, maxOf(0, ceil(paint.measureText(words)).toInt() - bounds.right))
+    }
+
+    /**
+     * How a time `width` wide fits beside text whose last line ends at `lastLineEnd` in a bubble's inside `inner` wide: on that line, or
+     * on a bubble that `grows` up to `widest` for it, or on a line of its own. In pixels.
+     */
+    fun fit(lastLineEnd: Float, width: Int, gap: Int, inner: Int, widest: Int, grows: Boolean): Fit {
+        val needs = ceil(lastLineEnd).toInt() + gap + width
+        if (needs <= inner) return Fit(inner, false)
+        if (grows && needs <= widest) return Fit(needs, false)
+        return Fit(maxOf(inner, minOf(widest, width)), true)
+    }
+}
+
+/** A chat message's time. */
+@Composable
+fun StampText(words: String, modifier: Modifier = Modifier) {
+    Text(words, modifier, style = BubbleStamp.style, color = LocalPalette.current.mutedStrongerForeground, maxLines = 1)
+}
+
+/** The time at a bubble's bottom end, its ink `end` in from its edge, its baseline as far over its bottom as the text's last line's. */
+@Composable
+fun BoxScope.BubbleTime(words: String, end: Dp) {
+    val density = LocalDensity.current
+    val after = remember(words, density) { BubbleStamp.ink(words, density).after }
+    StampText(
+        words,
+        Modifier.align(Alignment.BottomEnd).padding(end = end).paddingFromBaseline(bottom = ChatText.room(density).baseline).offset { IntOffset(after, 0) },
+    )
 }
 
 /** Lays its content out `above` taller above it and `below` below it than the room it is given, past which it is cut. */
@@ -183,6 +249,15 @@ private fun Density.textInk(blocks: List<ProseBlock>, limit: Int, measure: (Text
         measure(block, (limit - start).coerceAtLeast(1)) to start
     }
     return ChatInk.of(laid, this, Theme.proseSize)
+}
+
+/** Where the last line of the blocks' last one ends when they are set `limit` wide, or `limit` when the last isn't text. */
+private fun Density.lastLineEnd(blocks: List<ProseBlock>, limit: Int, measure: (TextBlock, Int) -> TextLayoutResult): Float {
+    val last = blocks.lastOrNull() as? TextBlock ?: return limit.toFloat()
+    val start = last.indent.dp.roundToPx()
+    val laid = measure(last, (limit - start).coerceAtLeast(1))
+    if (laid.lineCount == 0) return start.toFloat()
+    return start + laid.getLineRight(laid.lineCount - 1)
 }
 
 /** A run of one of the bot's routines, which opens onto what it did when it did something. */

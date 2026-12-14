@@ -61,7 +61,7 @@ export function Demo() {
   const send = (text: string) => {
     if (chat) {
       const bot = chat.members[0]
-      say(chat.id, { text })
+      say(chat.id, { text, at: clock() })
       setTimeout(() => {
         const reply =
           "this is a demo, so nothing ran. On your own server, I'd be on it now."
@@ -70,6 +70,7 @@ export function Demo() {
           text: chat.group
             ? `${bot.name} here: ${reply}`
             : reply[0].toUpperCase() + reply.slice(1),
+          at: clock(),
         })
       }, 1400)
       return
@@ -349,4 +350,12 @@ function formatElapsed(seconds: number) {
   if (seconds < 3600)
     return `${Math.floor(seconds / 60)}m ${twoDigits(seconds % 60)}s`
   return `${Math.floor(seconds / 3600)}h ${twoDigits(Math.floor((seconds % 3600) / 60))}m`
+}
+
+/** The time of day, as a chat's bubble says when its message was sent. */
+function clock() {
+  return new Date().toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+  })
 }

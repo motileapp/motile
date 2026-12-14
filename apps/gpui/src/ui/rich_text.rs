@@ -65,6 +65,8 @@ pub struct RichText {
     on_quote: Option<Quoting>,
     /// As wide as its widest line rather than as the room it wraps in, as a bubble's text is.
     fitted: bool,
+    /// The room its last line keeps for what is drawn at its end.
+    trailing: Option<TrailingRoom>,
     /// Where it comes in the window's text, which a copied selection keeps to.
     order: u64,
 }
@@ -237,6 +239,7 @@ impl RichText {
             skills: Vec::new(),
             faces: Vec::new(),
             fitted: false,
+            trailing: None,
             runs: None,
             found: Vec::new(),
             row: None,
@@ -270,6 +273,12 @@ impl RichText {
     /// it wraps in.
     pub fn fitted(mut self) -> Self {
         self.fitted = true;
+        self
+    }
+
+    /// Keeps room after its last line for what is drawn at its end, as a chat's time.
+    pub fn trailing(mut self, trailing: Option<TrailingRoom>) -> Self {
+        self.trailing = trailing;
         self
     }
 
@@ -589,7 +598,7 @@ impl Element for RichText {
             copied.links = self.links.clone();
         }
         let styled = std::mem::replace(&mut self.styled, StyledText::new(""));
-        let styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips());
+        let styled = styled.with_spacing(self.tint_room()).with_kept(self.kept_chips()).with_trailing(self.trailing);
         self.styled = if self.fitted { styled.with_fitted_width() } else { styled };
         let (layout_id, ()) = self.styled.request_layout(global_id, inspector_id, window, cx);
         (layout_id, kept)
@@ -1321,6 +1330,51 @@ mod tests {
             (100..160).filter_map(|row| first_line_below(row, px(25.))).map(|unit| unit as usize).collect();
         let widest = &breaks[breaks.len().saturating_sub(5)..];
         assert!(widest.len() == 5 && widest.iter().all(|at| *at == chip.start), "the chip breaks: {breaks:?}");
+    }
+
+    /// Fitted text in a column 300 wide, keeping `room` after its last line.
+    struct Trailed {
+        words: &'static str,
+        room: Option<TrailingRoom>,
+        layout: Rc<RefCell<Option<TextLayout>>>,
+    }
+
+    impl Render for Trailed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let text = RichText::new("trailed", self.words).fitted().trailing(self.room);
+            self.layout.replace(Some(text.text_layout()));
+            div()
+                .font_family(crate::theme::UI_FONT)
+                .text_size(TextSize::Md)
+                .line_height(px(20.))
+                .w(px(300.))
+                .flex()
+                .flex_col()
+                .items_start()
+                .child(text)
+        }
+    }
+
+    fn trailed_size(words: &'static str, room: Option<TrailingRoom>) -> Option<Size<Pixels>> {
+        let layout = Rc::new(RefCell::new(None));
+        let shared = layout.clone();
+        let (mut cx, window) = headless_window(move |_| Trailed { words, room, layout: shared })?;
+        draw(&mut cx, window);
+        let bounds = layout.borrow().as_ref().map(TextLayout::bounds);
+        bounds.map(|bounds| bounds.size)
+    }
+
+    #[test]
+    fn a_time_sits_on_the_last_line_where_it_has_room_and_else_under_it() {
+        let room = |width: f32| Some(TrailingRoom { width: px(width), gap: px(10.), below: px(15.) });
+        let Some(plain) = trailed_size("aaaa bbbb", None) else { return };
+        let beside = trailed_size("aaaa bbbb", room(40.)).expect("a layout");
+        assert_eq!(beside.height, plain.height, "on its last line");
+        let widened = beside.width - plain.width;
+        assert!(widened >= px(45.) && widened <= px(55.), "widened by {widened:?}");
+        let under = trailed_size("aaaa bbbb", room(260.)).expect("a layout");
+        assert_eq!(under.height, plain.height + px(15.), "on a line of its own");
+        assert_eq!(under.width, px(260.));
     }
 
     #[test]

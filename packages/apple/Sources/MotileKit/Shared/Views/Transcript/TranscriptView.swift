@@ -1487,11 +1487,6 @@ final class TranscriptView: FlippedView, RowOwner {
 
     func isExpanded(id: String) -> Bool { expanded.contains(id) }
 
-    func bubbleWidth(above rowID: String, in width: CGFloat) -> CGFloat? {
-        guard let index = rows.firstIndex(where: { $0.id == rowID }), index > 0 else { return nil }
-        return ChatBubble.outerWidth(of: rows[index - 1], in: width)
-    }
-
     func loadGap(id: String) {
         onLoadGap?(id)
     }

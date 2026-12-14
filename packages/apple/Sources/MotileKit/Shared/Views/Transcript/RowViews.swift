@@ -16,8 +16,6 @@ protocol RowOwner: AnyObject {
     /// Opens or closes a group or a fold, whose rows the core adds and removes.
     func toggleRow(id: String)
     func isExpanded(id: String) -> Bool
-    /// How wide the chat bubble right above the row stands in a column `width` wide, if one is.
-    func bubbleWidth(above rowID: String, in width: CGFloat) -> CGFloat?
     func copyReply(endingAt rowID: String)
     /// Hands over the file of an image or a video, or nothing when it can't be had.
     func media(id: String, done: @escaping (URL?) -> Void)
@@ -149,7 +147,7 @@ class RowView: FlippedView {
         let padding = ChatBubble.padding
         let top = bubble.above + bubble.top
         shift(to: CGPoint(x: -padding, y: -top))
-        let height = top + layout(width: inner) + bubble.bottom
+        let height = top + layout(width: inner) + bubble.bottom + stampBelow(bubble)
         let row = CGRect(x: -padding, y: -top, width: width, height: height)
         let box = CGRect(x: -padding, y: bubble.above - top, width: inner + padding * 2, height: height - bubble.above)
         chrome?.layout(bubble, box: box, row: row)
@@ -159,6 +157,9 @@ class RowView: FlippedView {
     /// How wide what the row shows is in its bubble, whose inside is at most `widest`: as wide as
     /// a bubble may be, unless its text hugs it.
     func bubbleWidth(_ widest: CGFloat, bubble: ChatBubble) -> CGFloat { widest }
+
+    /// The room the message's time adds under what the row shows, in its bubble's last part.
+    func stampBelow(_ bubble: ChatBubble) -> CGFloat { bubble.joinsBelow ? 0 : bubble.stampBelowBox }
 
     /// Moves what the row shows by its bounds' origin, so that it lies inside its bubble: at an
     /// origin of (-10, -20) a view at (0, 0) shows 10 right of the row's edge and 20 under its top.
@@ -244,9 +245,12 @@ class RowView: FlippedView {
     /// as wide as the bubble's inside, measured as its view lays it out.
     private class func bubbleHeight(_ row: RowModel, bubble: ChatBubble, width: CGFloat) -> CGFloat {
         let widest = ChatBubble.widest(width)
+        if case .prose(let text, _) = row.kind {
+            let fit = ChatBubble.Fit(bubble, text: text, widest: widest)
+            return bubble.above + bubble.top + TextMeasure.height(of: text, width: fit.textWidth) + bubble.bottom + fit.stampBelow
+        }
+        let stampBelow = bubble.joinsBelow ? 0 : bubble.stampBelowBox
         let shown: CGFloat = switch row.kind {
-        case .prose(let text, _):
-            TextMeasure.height(of: text, width: ChatBubble.Fit(bubble, text: text, widest: widest).textWidth)
         case .ui(let content):
             ProgramRowView.contentHeight(content, width: widest)
         case .code(let content):
@@ -258,7 +262,7 @@ class RowView: FlippedView {
         default:
             estimatedHeight(row, width: widest)
         }
-        return bubble.above + bubble.top + shown + bubble.bottom
+        return bubble.above + bubble.top + shown + bubble.bottom + stampBelow
     }
 
     /// What the row would be without measuring its text, until it has been measured.
@@ -407,20 +411,38 @@ struct BubbleFit {
     let textWidth: CGFloat
     let top: CGFloat
     let between: CGFloat
+    /// The room a chat's message's time adds under it, unless the button of a cut message has room for it.
+    let stampBelow: CGFloat
 
-    /// A `collapsible` message is at least as wide as the button that shows the rest of it, and
-    /// one with an `avatar` leaves it room at its left.
-    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, avatar: MessageAvatar = .none) {
+    /// A `collapsible` message is at least as wide as the button that shows the rest of it, one
+    /// with an `avatar` leaves it room at its left, and one with a `stamp` shows it at its bottom end.
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, avatar: MessageAvatar = .none, stamp: BubbleStamp? = nil) {
         let beside = avatar == .none ? 0 : UserRowView.avatarSide + UserRowView.avatarGap
         let widest = min(max(120, width * 0.8), width - beside) - Self.padding * 2
         let natural = TextMeasure.widths(of: text, wrappingAt: widest)
         hasText = text.length > 0
         files = AttachedFilesView.size(attachments, width: widest)
         let buttonWidth = collapsible ? UserRowView.moreWidth : 0
-        innerWidth = min(widest, max(hasText ? natural.ink : 0, files.width, buttonWidth, least))
-        textWidth = max(innerWidth, natural.advance)
+        let inner = min(widest, max(hasText ? natural.ink : 0, files.width, buttonWidth, least))
         top = files.height > 0 ? Self.padding : ChatText.top
         between = files.height > 0 && hasText ? 8 : 0
+        guard let stamp else {
+            innerWidth = inner
+            textWidth = max(inner, natural.advance)
+            stampBelow = 0
+            return
+        }
+        guard hasText else {
+            innerWidth = min(widest, max(inner, stamp.width))
+            textWidth = innerWidth
+            stampBelow = BubbleStamp.belowBox
+            return
+        }
+        let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, natural.advance))
+        let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: true)
+        innerWidth = fit.inner
+        textWidth = max(fit.inner, natural.advance)
+        stampBelow = fit.below
     }
 }
 
@@ -433,6 +455,9 @@ final class UserRowView: RowView {
     private var more: ExpandButton!
     private let attachments = AttachedFilesView()
     private let meta = MessageMeta(trailing: true, tooltip: "Copy message")
+    /// In a chat, when it was sent, at the bubble's bottom end.
+    private let stamp = TextLabel(font: BubbleStamp.font, color: Theme.mutedStrongerForeground)
+    private var sentAt: Double = 0
     private let avatarView = MessageAvatarView()
     private var files: [AttachedFile] = []
     private var collapsible = false
@@ -447,7 +472,7 @@ final class UserRowView: RowView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         bubble.fill = Theme.backgroundSecondary
-        bubble.radius = 18
+        bubble.radius = ChatBubble.radius
         addSubview(bubble)
         bubble.addSubview(clip)
         clip.addSubview(text)
@@ -463,6 +488,7 @@ final class UserRowView: RowView {
         }
         bubble.addSubview(more)
         bubble.addSubview(attachments)
+        bubble.addSubview(stamp)
         addSubview(avatarView)
         avatarView.onOpen = { [weak self] in
             guard let self else { return nil }
@@ -495,6 +521,7 @@ final class UserRowView: RowView {
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
         below = row.below
         meta.show(Time.stamp(at))
+        sentAt = at
         found.show(content, in: text)
         text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         self.files = files
@@ -527,7 +554,8 @@ final class UserRowView: RowView {
     private static func bubbleHeight(_ fit: BubbleFit, shown: Shown) -> CGFloat {
         let more = shown.more ? moreHeight : 0
         let bottom: CGFloat = if shown.more { ExpandButton.below } else if fit.hasText { ChatText.bottom } else { BubbleFit.padding }
-        return fit.top + fit.files.height + fit.between + shown.textHeight + more + bottom
+        let stampBelow = shown.more ? 0 : fit.stampBelow
+        return fit.top + fit.files.height + fit.between + shown.textHeight + more + bottom + stampBelow
     }
 
     /// The text as the bubble shows it: a long message cut, unless it is open, with the button that
@@ -568,13 +596,14 @@ final class UserRowView: RowView {
 
     override func layout(width: CGFloat) -> CGFloat {
         let padding = BubbleFit.padding
-        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, avatar: avatar)
+        let chat = owner?.chat == true
+        let sent = chat ? BubbleStamp(sentAt) : nil
+        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, avatar: avatar, stamp: sent)
         let textHeight = fit.hasText ? text.height(forWidth: fit.textWidth) : 0
         let open = owner?.isExpanded(id: rowID) ?? false
         let tops = collapsible && fit.hasText ? text.lineTops(Self.linesCounted, forWidth: fit.textWidth) : []
         let shown = Shown(textHeight: textHeight, lineTops: tops, open: open)
         let bubbleSize = CGSize(width: fit.innerWidth + padding * 2, height: Self.bubbleHeight(fit, shown: shown))
-        let chat = owner?.chat == true
         let chatAbove = chat ? (underLine ? 0 : ProseRowView.speakerGap) : nil
         let top = chatAbove ?? Self.margin
         bubble.frame = CGRect(x: width - bubbleSize.width, y: top, width: bubbleSize.width, height: bubbleSize.height)
@@ -586,8 +615,19 @@ final class UserRowView: RowView {
         clip.frame = CGRect(x: padding - RowTextView.overhang, y: fit.top + fit.files.height + fit.between, width: fit.textWidth + 2 * RowTextView.overhang, height: shown.textHeight)
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
+        layoutStamp(sent, shown: shown)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
         return Self.height(fit, shown: shown, chatAbove: chatAbove) + below
+    }
+
+    /// The time at the bubble's bottom end, on the line of a cut message's button when it has one.
+    private func layoutStamp(_ sent: BubbleStamp?, shown: Shown) {
+        stamp.isHidden = sent == nil
+        guard let sent else { return }
+        stamp.string = sent.words
+        let height = bubble.frame.height
+        let baseline = shown.more ? height - ExpandButton.below - ExpandButton.size.height + ExpandButton.baseline : height - BubbleStamp.baselineAbove
+        sent.place(stamp, end: bubble.frame.width - BubbleFit.padding, baseline: baseline)
     }
 
     /// The button under a long message, and the fade over the end of its text while it is cut.
@@ -808,6 +848,8 @@ final class ProseRowView: RowView {
     private var above: CGFloat = 0
     /// What the text is laid out in inside a bubble that hugs it.
     private var textWidth: CGFloat?
+    /// The room the message's time adds under the text in its bubble.
+    private var stampRoom: CGFloat = 0
     private var headers: [CodeHeader] = []
     #if os(iOS)
     private var tables: [TableView] = []
@@ -879,8 +921,11 @@ final class ProseRowView: RowView {
     override func bubbleWidth(_ widest: CGFloat, bubble: ChatBubble) -> CGFloat {
         let fit = ChatBubble.Fit(bubble, text: text.content, widest: widest)
         textWidth = fit.textWidth
+        stampRoom = fit.stampBelow
         return fit.innerWidth
     }
+
+    override func stampBelow(_ bubble: ChatBubble) -> CGFloat { stampRoom }
 
     override func layout(width: CGFloat) -> CGFloat {
         if chatBubble != nil { return layoutInBubble(width: textWidth ?? width) }
@@ -1107,7 +1152,8 @@ final class ToolRowView: RowView {
     private static let detailPadding: CGFloat = 8
     private var above: CGFloat = 0
     private let rule = SurfaceView()
-    /// When a fold's turn started, at its right, seen while the pointer is over the row.
+    /// When a fold's turn started, at its right, seen while the pointer is over the row. A chat's
+    /// fold has none: its answer's bubble says when it was sent.
     private let stamp = TextLabel(font: Theme.smallFont, color: Theme.mutedStrongerForeground)
     /// The least room between a fold's header and its time.
     private static let stampGap: CGFloat = 8
@@ -1250,7 +1296,7 @@ final class ToolRowView: RowView {
         }
         above = folds && owner?.chat == true ? Self.underBubble : row.above
         icon.isHidden = folds
-        stamp.isHidden = !folds || !Platform.hoverReveals
+        stamp.isHidden = !folds || !Platform.hoverReveals || owner?.chat == true
         stamp.opacity = showsMeta ? 1 : 0
         shine.sweeps = running
         keepTime()
@@ -1308,7 +1354,10 @@ final class ToolRowView: RowView {
     override func layout(width: CGFloat) -> CGFloat {
         let expanded = open == nil && hasDetail && (owner?.isExpanded(id: rowID) ?? false)
         // The rows of an open group stand in from the group's own.
-        let inset: CGFloat = nested ? 24 : 0
+        // A chat's fold under an answer starts its words where the bubble's text does; the Mac's
+        // field draws them a little in from its side.
+        let wordsIn = (title.natural.width - title.attributed.size().width) / 2
+        let inset: CGFloat = nested ? 24 : folds && owner?.chat == true ? ChatBubble.padding - wordsIn : 0
         let width = width - inset
         let bleed = Self.bleed
         let middle = { (height: CGFloat) in (1 + (Self.line - height) / 2).rounded() }
@@ -1328,10 +1377,7 @@ final class ToolRowView: RowView {
         detailSurface.isHidden = !expanded
         rule.frame = CGRect(x: 0, y: Self.rowHeight + above + Self.ruleGap, width: width, height: 1)
         let stampWidth = stamp.natural.width
-        // In a chat the time ends where the bubble of the answer above ends, however wide it is,
-        // but stays clear of the header when the bubble is narrower than it.
-        let stampEnd = folds && owner?.chat == true ? owner?.bubbleWidth(above: rowID, in: width) ?? width : width
-        let stampX = max(stampEnd - stampWidth, header.frame.maxX + Self.stampGap)
+        let stampX = max(width - stampWidth, header.frame.maxX + Self.stampGap)
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
         // A closed fold under a chat's answer lets its light reach into the gap under it, so that
         // the next message stands as far from its words as from a bubble.

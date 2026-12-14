@@ -785,8 +785,12 @@ class ChatBubble(
     val joinsBelow: Boolean,
     /** It holds more than one row, or something other than text, so it takes the whole column instead of hugging its text. */
     val wide: Boolean,
+    /** When the message was sent, which the last part of its bubble shows at its bottom end. */
+    val at: Double?,
 ) {
     val showsName: Boolean get() = first && member != null
+    /** The time it was sent, on the bubble's last part. */
+    val stamp: String? get() = at?.takeIf { !joinsBelow }?.let(Time::clock)
     val showsFace: Boolean get() = last && member != null
 
     /** The room above it: none within a bubble or under a line, which keeps its own room, a little within a run of one speaker's or under its work, and more where another speaks. */
@@ -799,7 +803,7 @@ class ChatBubble(
     companion object {
         fun of(json: JSON, underLine: Boolean) = ChatBubble(
             json.obj("member")?.let(GroupFace::of), json.bool("first"), json.bool("last"), underLine, json.bool("after_work"),
-            json.bool("joins_above"), json.bool("joins_below"), json.bool("wide"),
+            json.bool("joins_above"), json.bool("joins_below"), json.bool("wide"), json.optionalDouble("at"),
         )
 
         /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
