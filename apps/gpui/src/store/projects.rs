@@ -341,7 +341,7 @@ impl Store {
     /// Clones the toast's repository again, into the folder it offers.
     pub fn clone_toast_repo_again(&mut self, cx: &mut Context<Self>) {
         let Some(clone_as) = self.toast.as_ref().and_then(|toast| toast.clone_as.clone()) else { return };
-        self.toast = None;
+        self.clear_toast();
         self.clone_repo(clone_as.repo, Some(clone_as.folder), &clone_as.server_id, cx);
     }
 

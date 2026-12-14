@@ -413,6 +413,8 @@ enum DemoDriver {
             }
         case "relay":
             if rest == "off" { store.useIrohRelays() } else { store.setRelay(rest) { _ in } }
+        case "shortcut": _ = store.perform(rest)
+        case "toast": store.showNotice(rest)
         case "appearance":
             UserDefaults.standard.set(rest, forKey: "appearance")
             (Appearance(rawValue: rest) ?? .system).apply()

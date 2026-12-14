@@ -302,7 +302,26 @@ final class AppStore {
     private(set) var initializingGit: Set<String> = []
     /// The `draftWorktreeKey`s whose base is being pulled.
     private(set) var pullingBases: Set<String> = []
-    private(set) var toast: Toast?
+    /// Each time a toast is shown is a new one, with its own `toastSerial`, and its time stops
+    /// with it however it goes.
+    private(set) var toast: Toast? {
+        didSet {
+            toastCountdown.cancel()
+            if toast != nil { toastSerial += 1 }
+        }
+    }
+    private(set) var toastSerial = 0
+    private(set) var notice: Notice? {
+        didSet {
+            noticeCountdown.cancel()
+            if notice != nil { noticeSerial += 1 }
+        }
+    }
+    private(set) var noticeSerial = 0
+    @ObservationIgnored private let toastCountdown = Countdown()
+    @ObservationIgnored private let noticeCountdown = Countdown()
+    /// What holds the toasts up: the pointer over one, or a finger dragging one.
+    @ObservationIgnored private var toastHolds: Set<String> = []
     /// The row Show in Chat looks for, which the thread shows it looks for once that takes a moment.
     var finding: Finding?
     /// The accounts a limit reset is being used of, by their resets' target.
@@ -3006,14 +3025,36 @@ final class AppStore {
     private func show(_ toast: Toast, lasting seconds: Double = 10) {
         self.toast = toast
         guard !toast.failed, !toast.pending else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
-            if self?.toast == toast { self?.toast = nil }
+        let serial = toastSerial
+        toastCountdown.start(seconds) { [weak self] in
+            if self?.toastSerial == serial { self?.toast = nil }
         }
     }
 
     /// A line that goes away by itself.
     func showNotice(_ title: String) {
         show(Toast(title: title))
+    }
+
+    /// Says what a shortcut did for a moment, beside whatever toast is up.
+    func flash(_ notice: Notice) {
+        self.notice = notice
+        let serial = noticeSerial
+        noticeCountdown.start(1.5) { [weak self] in
+            if self?.noticeSerial == serial { self?.notice = nil }
+        }
+    }
+
+    func dismissNotice() {
+        notice = nil
+    }
+
+    /// Stops the toasts going away by themselves while `holder` holds them, as the pointer over
+    /// one does, and lets them go on with the time they had left once nothing does.
+    func holdToasts(_ held: Bool, by holder: String) {
+        if held { toastHolds.insert(holder) } else { toastHolds.remove(holder) }
+        toastCountdown.hold(!toastHolds.isEmpty)
+        noticeCountdown.hold(!toastHolds.isEmpty)
     }
 
     /// Says what didn't work, until it is closed.

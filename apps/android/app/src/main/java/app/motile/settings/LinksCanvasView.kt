@@ -25,7 +25,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -64,6 +72,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.motile.core.LinksCanvas
+import app.motile.core.Countdown
 import app.motile.core.LinksFrame
 import app.motile.core.json
 import app.motile.platform.Symbol
@@ -87,10 +96,15 @@ import app.motile.ui.MenuPopup
 import app.motile.ui.Segmented
 import app.motile.ui.Text
 import app.motile.ui.floatingSurface
+import app.motile.ui.SwipeEdge
 import app.motile.ui.rememberMenuState
+import app.motile.ui.rememberSwipeAway
+import app.motile.ui.swipeAway
+import app.motile.ui.ToastTravel
+import app.motile.ui.toastExitTween
+import app.motile.ui.toastTween
 import kotlin.math.hypot
 import kotlin.math.roundToInt
-import kotlinx.coroutines.delay
 
 /** How far a wheel's notch moves the canvas, in points. */
 private const val WHEEL_STEP = 40f
@@ -389,19 +403,34 @@ fun LinksToolbar(items: List<LinksFrame.ToolbarItem>, canvas: LinksCanvas, modif
 /** The toast of what the canvas just did, with Undo where it can be undone, for as long as it says. */
 @Composable
 fun BoxScope.LinksToast(canvas: LinksCanvas, modifier: Modifier = Modifier) {
-    val toast = canvas.toast ?: return
-    LaunchedEffect(toast.id) {
-        delay((toast.seconds * 1000).toLong())
-        canvas.toastEnded(toast.id)
+    val toast = canvas.toast
+    val kept = remember { arrayOfNulls<LinksFrame.Toast>(1) }
+    if (toast != null) kept[0] = toast
+    val countdown = remember { Countdown(Handler(Looper.getMainLooper())) }
+    DisposableEffect(Unit) { onDispose { countdown.cancel() } }
+    LaunchedEffect(toast?.id) {
+        val shown = toast ?: return@LaunchedEffect countdown.cancel()
+        countdown.start((shown.seconds * 1000).toLong()) { canvas.toastEnded(shown.id) }
     }
-    Row(
-        modifier.align(Alignment.BottomCenter).floatingSurface(RoundedCornerShape(Radius.xl)).padding(start = 14.dp, end = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val travel = with(LocalDensity.current) { ToastTravel.roundToPx() }
+    AnimatedVisibility(
+        toast != null, modifier.align(Alignment.BottomCenter),
+        enter = slideInVertically(toastTween()) { travel } + fadeIn(toastTween()),
+        exit = slideOutVertically(toastExitTween()) { travel } + fadeOut(toastExitTween()),
     ) {
-        Text(toast.text, Modifier.padding(vertical = 10.dp).weight(1f, fill = false), size = TextSize.Sm, color = LocalPalette.current.foreground, maxLines = 2)
-        if (toast.undo) {
-            ActionButton("Undo", variant = ButtonVariant.Link, margin = PaddingValues(vertical = 4.dp)) { canvas.command(json("name" to "undo")) }
+        // Read afresh while one shows, so a replacement takes the place of the one before; the last stays only while it leaves.
+        val shown = canvas.toast ?: kept[0] ?: return@AnimatedVisibility
+        val swipe = rememberSwipeAway(shown.id)
+        Row(
+            Modifier.swipeAway(swipe, setOf(SwipeEdge.Bottom), { countdown.hold(it) }) { canvas.toastEnded(shown.id) }
+                .floatingSurface(RoundedCornerShape(Radius.xl)).padding(start = 14.dp, end = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(shown.text, Modifier.padding(vertical = 10.dp).weight(1f, fill = false), size = TextSize.Sm, color = LocalPalette.current.foreground, maxLines = 2)
+            if (shown.undo) {
+                ActionButton("Undo", variant = ButtonVariant.Link, margin = PaddingValues(vertical = 4.dp)) { canvas.command(json("name" to "undo")) }
+            }
         }
     }
 }

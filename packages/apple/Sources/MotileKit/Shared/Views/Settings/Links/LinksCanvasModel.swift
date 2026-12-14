@@ -105,7 +105,7 @@ final class LinksCanvasModel {
     @ObservationIgnored private var ticker: CADisplayLink?
     @ObservationIgnored private lazy var clock = LinksClock { [weak self] link in MainActor.assumeIsolated { self?.tick(link) } }
     @ObservationIgnored private var dismissedToast: UInt64?
-    @ObservationIgnored private var toastTimer: Timer?
+    @ObservationIgnored private let toastCountdown = Countdown()
 
     /// The canvas shown last, which the demo drivers drive.
     static weak var shown: LinksCanvasModel?
@@ -130,7 +130,7 @@ final class LinksCanvasModel {
         if let motionWatch { NotificationCenter.reduceMotion.removeObserver(motionWatch) }
         motionWatch = nil
         stopTicking()
-        toastTimer?.invalidate()
+        toastCountdown.cancel()
         engine.close()
         opened = false
     }
@@ -229,9 +229,15 @@ final class LinksCanvasModel {
         command(.command(name, fields))
     }
 
+    /// Stops the toast going away by itself while the pointer is over it or a finger drags it.
+    func holdToast(_ held: Bool) {
+        toastCountdown.hold(held)
+    }
+
     func dismissToast() {
         guard let toast else { return }
         dismissedToast = toast.id
+        toastCountdown.cancel()
         self.toast = nil
         command("dismiss_toast")
     }
@@ -281,6 +287,7 @@ final class LinksCanvasModel {
     /// Shows a toast from the first frame with its id, for its seconds.
     private func show(_ toast: LinksFrame.Toast?) {
         guard let toast else {
+            toastCountdown.cancel()
             if self.toast != nil { self.toast = nil }
             return
         }
@@ -288,8 +295,7 @@ final class LinksCanvasModel {
         let fresh = toast.id != self.toast?.id
         self.toast = toast
         guard fresh else { return }
-        toastTimer?.invalidate()
-        toastTimer = Timer.scheduledTimer(withTimeInterval: toast.seconds, repeats: false) { [weak self] _ in
+        toastCountdown.start(toast.seconds) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.toast?.id == toast.id else { return }
                 self.dismissToast()

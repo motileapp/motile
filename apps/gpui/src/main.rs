@@ -9,6 +9,7 @@ mod bot;
 mod bridge;
 mod command_panel;
 mod composer;
+mod countdown;
 mod dev_drive;
 mod dictation;
 mod fonts;

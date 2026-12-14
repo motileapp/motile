@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -260,8 +261,27 @@ class AppStore(private val context: Context) {
     /** The `draftWorktreeKey`s whose base is being pulled. */
     var pullingBases by mutableStateOf(setOf<String>())
         private set
-    var toast by mutableStateOf<Toast?>(null)
+    private var shownToast by mutableStateOf<Toast?>(null)
+    private var shownNotice by mutableStateOf<Notice?>(null)
+    private var shownCount = 0L
+    /** Which showing of the toast and of the notice this is, new each time another comes, so a swipe dismisses only the one it threw. */
+    var toastSerial by mutableLongStateOf(0L)
         private set
+    var noticeSerial by mutableLongStateOf(0L)
+        private set
+    /** Gone, by any way, it takes its countdown with it. */
+    var toast: Toast?
+        get() = shownToast
+        private set(value) {
+            if (value == null) toastCountdown.cancel() else if (value != shownToast) toastSerial = ++shownCount
+            shownToast = value
+        }
+    var notice: Notice?
+        get() = shownNotice
+        private set(value) {
+            if (value == null) noticeCountdown.cancel() else noticeSerial = ++shownCount
+            shownNotice = value
+        }
     /** The row Show in Chat looks for, which the thread shows it looks for once that takes a moment. */
     var finding by mutableStateOf<Finding?>(null)
     /** The servers whose toast the user closed while they can't be reached, until they are back. */
@@ -654,6 +674,10 @@ class AppStore(private val context: Context) {
     private val lifecycle = Lifecycle()
     val engagement = Engagement()
     private val main = Handler(Looper.getMainLooper())
+    private val toastCountdown = Countdown(main)
+    private val noticeCountdown = Countdown(main)
+    /** What holds the toasts up: a finger dragging one. */
+    private val toastHolds = mutableSetOf<String>()
     private var undoTimer: Runnable? = null
     private var undoHeld = false
     /** Something was typed since the offer to undo came, so Ctrl+Z is the text's again. */
@@ -2952,8 +2976,34 @@ class AppStore(private val context: Context) {
     /** What worked goes away by itself; what failed or is still under way stays until it is closed or replaced. */
     internal fun show(toast: Toast, lastingMillis: Long = 10_000) {
         this.toast = toast
-        if (toast.failed || toast.pending) return
-        main.postDelayed({ if (this.toast == toast) this.toast = null }, lastingMillis)
+        if (toast.failed || toast.pending) return toastCountdown.cancel()
+        toastCountdown.start(lastingMillis) { if (this.toast == toast) this.toast = null }
+    }
+
+    /** Says what a shortcut did for a moment, beside whatever toast is up. */
+    internal fun flash(notice: Notice) {
+        this.notice = notice
+        noticeCountdown.start(1_500) { this.notice = null }
+    }
+
+    fun dismissNotice() {
+        notice = null
+    }
+
+    /** Dismisses the toast or the notice only while it is still the showing `serial` names. */
+    fun dismissToast(serial: Long) {
+        if (toast != null && toastSerial == serial) dismissToast()
+    }
+
+    fun dismissNotice(serial: Long) {
+        if (notice != null && noticeSerial == serial) dismissNotice()
+    }
+
+    /** Stops the toasts going away by themselves while `holder` holds them, and lets them go on with the time they had left once nothing does. */
+    fun holdToasts(held: Boolean, holder: String) {
+        if (held) toastHolds.add(holder) else toastHolds.remove(holder)
+        toastCountdown.hold(toastHolds.isNotEmpty())
+        noticeCountdown.hold(toastHolds.isNotEmpty())
     }
 
     /** Shows an alert of another thread inside the client, unless what failed or is still under way has the toast. */

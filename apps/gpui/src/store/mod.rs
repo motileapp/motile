@@ -9,6 +9,7 @@ mod bot_panel;
 pub mod bots;
 mod commands;
 mod composer;
+mod countdown;
 pub mod dictation;
 pub mod engaged;
 pub mod find;
@@ -59,6 +60,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use self::alerts::AlertToast;
+pub use self::commands::Notice;
 pub use self::composer::{ComposerScope, ModelChoices, model_choices};
 pub use self::git::{CloneAs, PendingGit, Toast, stage_label};
 pub use self::projects::RepoListing;
@@ -356,6 +358,14 @@ pub struct Store {
     /// The stage a project's git action is at, by project.
     pub git_stages: HashMap<String, GitStage>,
     pub toast: Option<Toast>,
+    pub notice: Option<Notice>,
+    notice_serial: u64,
+    /// The last toast's serial, which only goes up.
+    toast_serials: u64,
+    toast_countdown: crate::countdown::Countdown<Store>,
+    notice_countdown: crate::countdown::Countdown<Store>,
+    /// What holds the toasts up: the pointer over one, or a drag on one.
+    toast_holds: HashMap<&'static str, u64>,
     /// The servers whose toast saying they can't be reached was dismissed, until they connect.
     pub dismissed_outages: HashSet<String>,
     /// The projects whose folders their servers are making git repositories.
@@ -625,6 +635,12 @@ impl Store {
             pending_git: None,
             git_stages: HashMap::new(),
             toast: None,
+            notice: None,
+            notice_serial: 0,
+            toast_serials: 0,
+            toast_countdown: Default::default(),
+            notice_countdown: Default::default(),
+            toast_holds: HashMap::new(),
             dismissed_outages: HashSet::new(),
             initializing_git: HashSet::new(),
             pulling_bases: HashSet::new(),

@@ -21,6 +21,7 @@ pub mod selection_bar;
 pub mod skill_chip;
 pub mod slider;
 pub mod swatch;
+pub mod swipe_away;
 pub mod underline_tabs;
 
 use std::rc::Rc;
