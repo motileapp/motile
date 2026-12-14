@@ -382,7 +382,7 @@ fun TranscriptView(
     val resets = model.resets
     val rows = model.rows
     val pending = model.pending
-    val shown = remember(model.version, pending) { if (pending == null) rows.toList() else rows + pending }
+    val shown = remember(model.version, pending) { rows + pending }
     // The way back to a parent and the room under the rows stay the kept rows' until the next thread's replace them.
     val parentNow = if (ofThread) store.parentThread?.id else null
     val kept = remember(model) { Kept(parentNow, contentPadding.calculateBottomPadding()) }
@@ -584,7 +584,7 @@ fun TranscriptView(
         snapshotFlow { state.layoutInfo.visibleItemsInfo.map { it.key } to model.version }.collect { (keys, _) ->
             val threadID = model.threadID ?: return@collect
             val visible = keys.toSet()
-            val wanted = (model.rows + listOfNotNull(model.pending))
+            val wanted = (model.rows + model.pending)
                 .filter { it.id in visible && it.needsHighlight && it.id !in follower.highlighted }
                 .map { it.id }
             if (wanted.isEmpty()) return@collect
@@ -709,7 +709,7 @@ fun TranscriptView(
                     val entry = entries[index]
                     val row = entry as? RowModel
                     val opening = follower.hold?.let { model.version <= it } == true
-                    val fades = animates && !opening && row?.isSentMessage != true && row?.id !in model.showsAtOnce
+                    val fades = animates && !opening && row?.isSentMessage != true && row?.itemID != RowModel.pendingID && row?.id !in model.showsAtOnce
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
                     // The rows leave the faces column, but the lines across and what is centred span it, to stay in the middle.
                     val spans = row?.spansFaces ?: (entry is StartedBy || entry is ContextFrom)
@@ -784,8 +784,8 @@ fun TranscriptView(
 }
 
 /** The row the working line goes above: the first of the messages that wait for the agent, which are the last rows, the one on its way among them. Without them it goes under every row. */
-private fun workingIndex(rows: List<RowModel>, pending: RowModel?): Int {
-    val end = rows.size - (if (pending != null && !pending.isQueued) 1 else 0)
+private fun workingIndex(rows: List<RowModel>, pending: List<RowModel>): Int {
+    val end = rows.size - (if (pending.lastOrNull()?.isQueued == false) pending.size else 0)
     var index = end
     while (index > 0 && rows[index - 1].isQueued) index -= 1
     return if (index == end) rows.size else index

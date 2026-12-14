@@ -1036,7 +1036,7 @@ impl Render for TranscriptView {
                     Some(parent) => (rows::started_by(*end, parent, &ctx, cx), None),
                     None => (div().into_any_element(), None),
                 },
-                Item::Pending => match &pending {
+                Item::Pending(index) => match pending.get(*index) {
                     Some(model) => (rows::render_row(model, &ctx, window, cx), key(model)),
                     None => (div().into_any_element(), None),
                 },

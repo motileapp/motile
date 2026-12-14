@@ -4484,6 +4484,7 @@ impl Core {
             true
         });
         let place = self.opening_place(thread_id).filter(|_| reset);
+        let time_after = self.open.get(thread_id).and_then(|open| open.transcript.time_after());
         self.emit(Event::Rows {
             thread_id: thread_id.to_string(),
             reset,
@@ -4492,6 +4493,7 @@ impl Core {
             at: place.and_then(|place| place.among(&splice.rows)),
             rows: splice.rows,
             earlier,
+            time_after,
         });
         if finds {
             self.emit_found(thread_id);

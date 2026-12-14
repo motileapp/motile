@@ -176,7 +176,7 @@ impl Store {
         let Some(thread) = self.threads.get(&side_chat.thread_id) else { return };
         let (thread_id, server_id) = (thread.id.clone(), thread.server_id.clone());
         let resting = Activity { running: thread.running, monitoring: thread.monitoring, ..Activity::default() };
-        let sending = self.side_transcript.read(cx).pending.is_some();
+        let sending = self.side_transcript.read(cx).has_pending();
         let Some(side_chat) = self.side_chat.as_mut() else { return };
         side_chat.opened = true;
         if !sending {

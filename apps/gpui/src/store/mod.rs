@@ -447,6 +447,8 @@ pub struct Store {
     /// Always a draft or a thread; `load_preferences` opens the first draft.
     pub selection: Selection,
     pub activity: Activity,
+    /// The agent shown at work since a message was sent to it, until its server says how it is.
+    started_by_sending: Option<Activity>,
     /// How much of its context window the open thread's session takes, once it is known.
     pub context: Option<ContextFill>,
     /// How far the questions of each tool call that asks some are answered, by its id.
@@ -699,6 +701,7 @@ impl Store {
             updating_by_hand: None,
             selection: Selection::Draft(String::new()),
             activity: Activity::default(),
+            started_by_sending: None,
             context: None,
             question_answers: HashMap::new(),
             transcript_is_empty: true,
@@ -1015,10 +1018,10 @@ impl Store {
 
     fn apply_rows(&mut self, prepared: Prepared, cx: &mut Context<Self>) {
         match prepared {
-            Prepared::Rows { thread_id, reset, start, remove, rows, earlier, at } => {
+            Prepared::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after } => {
                 if self.side_transcript.read(cx).thread_id.as_deref() == Some(&thread_id) {
                     self.side_transcript.update(cx, |transcript, cx| {
-                        transcript.apply(reset, start, remove, rows, earlier, at);
+                        transcript.apply(reset, start, remove, rows, earlier, at, time_after);
                         cx.notify();
                     });
                     return;
@@ -1027,7 +1030,7 @@ impl Store {
                     return;
                 }
                 let (is_empty, turns) = self.transcript.update(cx, |transcript, cx| {
-                    transcript.apply(reset, start, remove, rows, earlier, at);
+                    transcript.apply(reset, start, remove, rows, earlier, at, time_after);
                     cx.notify();
                     (transcript.is_empty(), transcript.turns())
                 });
@@ -1046,7 +1049,7 @@ impl Store {
                     return;
                 }
                 self.agent_transcript.update(cx, |transcript, cx| {
-                    transcript.apply(reset, start, remove, rows, false, at);
+                    transcript.apply(reset, start, remove, rows, false, at, None);
                     cx.notify();
                 });
             }

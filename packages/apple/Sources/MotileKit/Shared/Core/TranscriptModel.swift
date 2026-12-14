@@ -44,7 +44,9 @@ final class TranscriptModel {
         /// The view keeps what it shows until the next reset.
         let keep: () -> Void
         let splice: (Int, Int, [RowModel]) -> Void
-        let pending: (RowModel?) -> Void
+        /// The rows of the message on its way, shown after the core's: the message, with the time
+        /// above it when it starts a chat's run of messages anew.
+        let pending: ([RowModel]) -> Void
         let activity: (Activity) -> Void
         let recolor: (String, CodeContent) -> Void
         /// Whether the thread has turns before the first row.
@@ -70,7 +72,9 @@ final class TranscriptModel {
     private(set) var live = false
     /// The view still shows the rows of the thread that was open before.
     private var keepsRows = false
-    private var pending: RowModel?
+    private var pending: [RowModel] = []
+    /// In a chat, when a message sent from then on gets the time above it, as the core says.
+    private var timeAfter: Double?
     /// The text of the message on its way.
     private var pendingText: String?
     private var pendingSkills: [SkillSpan] = []
@@ -85,8 +89,8 @@ final class TranscriptModel {
 
     /// The open thread's rows are in and there are none. Not while the view keeps the rows of the
     /// thread before, so that a chat's welcome doesn't flash over them.
-    var isEmpty: Bool { !keepsRows && rows.isEmpty && pending == nil }
-    var hasPending: Bool { pending != nil }
+    var isEmpty: Bool { !keepsRows && rows.isEmpty && pending.isEmpty }
+    var hasPending: Bool { !pending.isEmpty }
 
     /// The turns that changed files, the first one first.
     var turns: [TurnChange] {
@@ -125,7 +129,8 @@ final class TranscriptModel {
         self.threadID = threadID
         rows = []
         place = nil
-        pending = nil
+        pending = []
+        timeAfter = nil
         found = [:]
         revealing = nil
         activity = Activity()
@@ -163,29 +168,32 @@ final class TranscriptModel {
         self.threadID = threadID
     }
 
-    func apply(reset: Bool, start: Int, remove: Int, rows new: [RowModel], earlier: Bool, at: TranscriptPlace? = nil) {
+    func apply(
+        reset: Bool, start: Int, remove: Int, rows new: [RowModel], earlier: Bool, at: TranscriptPlace? = nil, timeAfter: Double? = nil
+    ) {
         // A thread opens with a reset: what comes before it was sent while it was last open.
         guard reset || !keepsRows else { return }
         hasEarlier = earlier
+        self.timeAfter = timeAfter
         defer { hooks?.earlier(earlier) }
         // The server has the message now, so the copy shown while it travelled goes. The view lets
         // go of its own with these rows, so that the message doesn't move. Rows put in front are
         // earlier turns.
         let inFront = !reset && start == 0 && remove == 0 && !rows.isEmpty
-        let sent = pending != nil && !inFront && new.contains(where: \.isSentMessage)
+        let sent = !pending.isEmpty && !inFront && new.contains(where: \.isSentMessage)
         if reset {
-            if sent { pending = nil }
+            if sent { pending = [] }
             rows = new
             place = at
             hooks?.reset(new, at)
-            if let pending { hooks?.pending(pending) }
+            if !pending.isEmpty { hooks?.pending(pending) }
             guard keepsRows else { return }
             keepsRows = false
             hooks?.activity(activity)
             return
         }
         guard start >= 0, remove >= 0, start + remove <= rows.count else { return }
-        if sent { pending = nil }
+        if sent { pending = [] }
         rows.replaceSubrange(start..<(start + remove), with: new)
         hooks?.splice(start, remove, new)
     }
@@ -194,19 +202,29 @@ final class TranscriptModel {
         pendingText = text
         pendingSkills = skills
         pendingCollapsible = collapsible
-        pending = text.map { RowModel.pending(text: $0, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible) }
+        pending = text.map { text in
+            let now = Date().timeIntervalSince1970
+            // In a chat it comes under the time as it will once the server has it, so that the time
+            // doesn't push it up then. A queued message waits under the work, without one.
+            let timed = !queued && timeAfter.map { now >= $0 } == true
+            let message = RowModel.pending(
+                text: text, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible, underLine: timed
+            )
+            guard timed else { return [message] }
+            return [RowModel(id: RowModel.pendingID + "/time", itemID: RowModel.pendingID, kind: .time("Today \(Time.clock(now))")), message]
+        } ?? []
         hooks?.pending(pending)
     }
 
     /// Shows the skills of the message on its way as chips, while it is still the one shown.
     func setPendingSkills(_ skills: [SkillSpan], of text: String, attachments: [AttachedFile], queued: Bool) {
-        guard !skills.isEmpty, pending != nil, pendingText == text else { return }
+        guard !skills.isEmpty, !pending.isEmpty, pendingText == text else { return }
         setPending(text, attachments: attachments, queued: queued, skills: skills, collapsible: pendingCollapsible)
     }
 
     /// Shows the message on its way cut, as it will be once the server has it.
     func setPendingCollapsible(of text: String, attachments: [AttachedFile]) {
-        guard pending != nil, pendingText == text else { return }
+        guard !pending.isEmpty, pendingText == text else { return }
         setPending(text, attachments: attachments, skills: pendingSkills, collapsible: true)
     }
 

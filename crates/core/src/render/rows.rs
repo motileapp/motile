@@ -894,6 +894,8 @@ pub struct Transcript {
     merged: HashMap<String, (String, String, String)>,
     /// The ranges of `seq` between the loaded items that the client doesn't have.
     gaps: Vec<Range<u64>>,
+    /// In a chat, when a message sent from then on gets the time above it; see `time_after`.
+    time_after: Option<f64>,
 }
 
 /// The agents a thread's agent started, as they are now, and whether it is a chat.
@@ -928,6 +930,15 @@ impl Transcript {
 
     pub fn rows(&self) -> &[Row] {
         &self.rows
+    }
+
+    /// In a chat, when a message sent from then on gets the time above it, as the rows will have it
+    /// once its server has it: an hour after the last message or at the start of the next day,
+    /// whichever comes first, and 0 before the chat's first message. `None` outside a chat. The
+    /// client puts the time above the message it shows on its way, so that nothing moves when the
+    /// message arrives.
+    pub fn time_after(&self) -> Option<f64> {
+        self.time_after
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -1301,9 +1312,7 @@ impl Transcript {
         }
         name_servers(&mut shown, &self.places);
         name_mentions(&mut shown, &self.places);
-        if let Some(members) = &self.agents.chat {
-            as_chat(&mut shown, &self.items, members);
-        }
+        self.time_after = self.agents.chat.as_ref().map(|members| as_chat(&mut shown, &self.items, members));
         if self.frozen {
             shown.iter_mut().for_each(stop_clock);
         }
@@ -2663,7 +2672,8 @@ fn across(kind: &RowKind) -> bool {
 /// speaker's bubble, a message of the user's, the time or a line ends, with no line under each
 /// turn, and the time above a message after a pause or on another day. A member's line stays only
 /// where its turn has no bubble.
-fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]) {
+/// Returns when a message sent from then on gets the time above it.
+fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]) -> f64 {
     let by_id: HashMap<&str, &Item> = items.iter().map(|item| (item.id.as_str(), item)).collect();
     let in_folds = in_open_folds(shown);
     shown.retain(|row| !matches!(row.kind, RowKind::TurnEnd { is_error: false, .. }));
@@ -2757,9 +2767,10 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
         .collect();
     shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
     supersede_pages(shown);
-    put_times(shown, &by_id);
+    let time_after = put_times(shown, &by_id);
     mark_runs(shown);
     mark_under_lines(shown);
+    time_after
 }
 
 /// The rows an open fold shows: those under it until its turn ends or another starts. In a chat the
@@ -2864,11 +2875,15 @@ fn member_turns(items: &[Item]) -> HashMap<&str, &str> {
 }
 
 /// The time above a chat's first message, and above one that comes an hour or more after the one
-/// before it or on another day.
-fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) {
+/// before it or on another day. Returns when a message sent from then on gets one too.
+fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) -> f64 {
     const PAUSE: f64 = 60.0 * 60.0;
     let day = |at: f64| {
         chrono::DateTime::from_timestamp(at as i64, 0).map(|time| time.with_timezone(&chrono::Local).date_naive())
+    };
+    let next_day = |at: f64| {
+        let midnight = day(at)?.succ_opt()?.and_hms_opt(0, 0, 0)?;
+        midnight.and_local_timezone(chrono::Local).earliest().map(|time| time.timestamp() as f64)
     };
     let mut before: Option<f64> = None;
     let mut index = 0;
@@ -2903,6 +2918,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) {
         }
         index += 1;
     }
+    before.map_or(0.0, |before| next_day(before).map_or(before + PAUSE, |next| next.min(before + PAUSE)))
 }
 
 /// A message's text with the side chats it pointed at before side chats were links, linked after it.
@@ -5040,6 +5056,31 @@ mod tests {
             })
             .collect();
         assert_eq!(gaps, [("user", true), ("agent", false), ("bubble", true), ("user", false), ("bubble", false)]);
+    }
+
+    #[test]
+    fn a_chat_says_when_a_message_sent_next_gets_the_time_above_it() {
+        use chrono::TimeZone;
+        let local =
+            |hour, minute| chrono::Local.with_ymd_and_hms(2026, 3, 10, hour, minute, 0).unwrap().timestamp() as f64;
+        let said_at = |id: &str, seq, created_at| {
+            let mut said = item(id, seq, said("Hi"));
+            said.created_at = created_at;
+            said
+        };
+        let mut thread = Transcript::new("");
+        thread.load(vec![said_at("u", 0, local(12, 0))]);
+        assert_eq!(thread.time_after(), None, "a thread isn't a chat");
+
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(Vec::new());
+        assert_eq!(chat.time_after(), Some(0.0), "the first message gets the time");
+        chat.load(vec![said_at("u", 0, local(12, 0))]);
+        assert_eq!(chat.time_after(), Some(local(13, 0)), "an hour after the last message");
+        chat.load(vec![said_at("u", 0, local(23, 30))]);
+        let midnight = chrono::Local.with_ymd_and_hms(2026, 3, 11, 0, 0, 0).unwrap().timestamp() as f64;
+        assert_eq!(chat.time_after(), Some(midnight), "or on the next day, if that comes first");
     }
 
     #[test]

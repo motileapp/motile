@@ -576,6 +576,8 @@ final class AppStore {
     private(set) var sendingDrafts: [String: OutgoingMessage] = [:]
     /// The messages on their way to their servers, as the core keeps them.
     @ObservationIgnored private var outbox: [OutgoingMessage] = []
+    /// The agent shown at work since a message was sent to it, until its server says how it is.
+    @ObservationIgnored private var startedBySending: Activity?
     /// The error of each message of the outbox that was shown, so that it is shown once.
     @ObservationIgnored private var shownOutboxErrors: [String: String] = [:]
     /// The message of the outbox the open thread shows on its way since the client restarted, or
@@ -1036,13 +1038,16 @@ final class AppStore {
             let rows = event.objects("rows").compactMap { RowModel(json: $0) }
             let earlier = event.bool("earlier")
             let at = TranscriptPlace(json: event["at"] as? [String: Any])
+            let timeAfter = (event["time_after"] as? NSNumber)?.doubleValue
             return { [weak self] in
                 guard let self else { return }
                 if let sideChat = self.sideChat, sideChat.threadID == threadID {
                     sideChat.transcript.apply(reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at)
                 }
                 guard self.transcript.threadID == threadID else { return }
-                self.transcript.apply(reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at)
+                self.transcript.apply(
+                    reset: reset, start: start, remove: remove, rows: rows, earlier: earlier, at: at, timeAfter: timeAfter
+                )
                 if reset { self.restorePending() }
                 // Assigned only when it changes: every assignment makes the views that read it
                 // update, and rows arrive many times a second.
@@ -3546,6 +3551,16 @@ final class AppStore {
         attachmentsByKey[key] = nil
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing != nil && activity.running && !steers
+        // Otherwise the message starts the agent, which shows at work under it at once, as it will
+        // once the server has the message, so that the line doesn't push the message up then.
+        if existing != nil, !activity.running, !activity.outOfReach {
+            var starting = activity
+            starting.running = true
+            starting.startedAt = Date().timeIntervalSince1970
+            activity = starting
+            startedBySending = starting
+            transcript.setActivity(starting)
+        }
         let known = shownSpans(of: text, in: written)
         transcript.setPending(text, attachments: attached.map(\.attached), queued: queued, skills: known ?? [])
         if known == nil {
@@ -3656,6 +3671,11 @@ final class AppStore {
         transcript.setPending(nil)
         transcriptIsEmpty = transcript.isEmpty
         if message.startsThread { activity = Activity() }
+        if let started = startedBySending, activity == started {
+            activity.running = false
+            activity.startedAt = nil
+        }
+        startedBySending = nil
         transcript.setActivity(activity)
     }
 

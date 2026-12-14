@@ -203,7 +203,7 @@ final class RowModel {
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
 
-    init(id: String, itemID: String, kind: Kind) {
+    init(id: String, itemID: String, kind: Kind, underLine: Bool = false) {
         self.id = id
         self.itemID = itemID
         nested = false
@@ -211,7 +211,7 @@ final class RowModel {
         above = 0
         below = 0
         bubble = nil
-        underLine = false
+        self.underLine = underLine
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -306,14 +306,20 @@ final class RowModel {
     /// A user message shown the moment it is sent, before the server has it.
     /// A message on its way to the server. One sent while the agent works will wait for it, so
     /// it shows as it will once the server has it.
-    static func pending(text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false) -> RowModel {
+    /// The message on its way; `underLine` when it shows under the time, as the core's row will.
+    static func pending(
+        text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false, underLine: Bool = false
+    ) -> RowModel {
         let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
         SkillChip.set(skills, in: typeset)
         guard !queued else {
             let content = QueuedContent(text: typeset, attachments: attachments, status: "Queued")
             return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content))
         }
-        return RowModel(id: pendingID, itemID: pendingID, kind: .user(text: typeset, attachments: attachments, at: Date().timeIntervalSince1970, collapsible: collapsible, avatar: .none, sender: MessageSender(json: [:])))
+        let kind = Kind.user(
+            text: typeset, attachments: attachments, at: Date().timeIntervalSince1970, collapsible: collapsible, avatar: .none,
+            sender: MessageSender(json: [:]))
+        return RowModel(id: pendingID, itemID: pendingID, kind: kind, underLine: underLine)
     }
 
     static let pendingID = "pending"
@@ -344,6 +350,11 @@ final class RowModel {
 
     var isQueued: Bool {
         if case .queued = kind { return true }
+        return false
+    }
+
+    var isTime: Bool {
+        if case .time = kind { return true }
         return false
     }
 

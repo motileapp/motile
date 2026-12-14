@@ -247,7 +247,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private let fadeMask = CALayer()
 
     private var rows: [RowModel] = []
-    private var hasPending = false
+    /// How many of the last rows are the message on its way: it, and the time above it in a chat.
+    private var pendingCount = 0
+    private var hasPending: Bool { pendingCount > 0 }
     private var heights: [CGFloat] = []
     private var measured: [Bool] = []
     /// `offsets[i]` is where row `i` starts; the last entry is where the rows end.
@@ -440,7 +442,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// which are the last rows, the one on its way to the server among them. Without them it goes
     /// under every row.
     private var workingIndex: Int {
-        let end = rows.count - (hasPending && rows.last?.isQueued == false ? 1 : 0)
+        let end = rows.count - (hasPending && rows.last?.isQueued == false ? pendingCount : 0)
         var index = end
         while index > 0, rows[index - 1].isQueued { index -= 1 }
         return index == end ? rows.count : index
@@ -623,7 +625,7 @@ final class TranscriptView: FlippedView, RowOwner {
         hideSelectionBar()
         for id in Array(views.keys) { recycle(id) }
         rows = new
-        hasPending = false
+        pendingCount = 0
         expanded.removeAll()
         heights = new.map(height(of:))
         measured = [Bool](repeating: false, count: new.count)
@@ -659,7 +661,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     func splice(start: Int, remove: Int, rows new: [RowModel]) {
-        let coreCount = rows.count - (hasPending ? 1 : 0)
+        let coreCount = rows.count - pendingCount
         guard start >= 0, remove >= 0, start + remove <= coreCount else { return }
         // The rows around the clicked one can change with it, as a reply above a fold does.
         let opening = toggled.flatMap { toggled in new.contains { $0.id == toggled.id } ? toggled : nil }
@@ -669,6 +671,7 @@ final class TranscriptView: FlippedView, RowOwner {
         // travelled, and as a first guess its height.
         let inFront = start == 0 && remove == 0 && coreCount > 0
         let sentHeight = hasPending && !inFront && new.contains(where: \.isSentMessage) ? heights.last : nil
+        let timeHeight = sentHeight != nil && pendingCount > 1 ? heights[heights.count - 2] : nil
         if sentHeight != nil { removePending() }
 
         // A row that is replaced by one with the same id keeps its view and, as a first guess,
@@ -701,7 +704,8 @@ final class TranscriptView: FlippedView, RowOwner {
             endOfRunningTurn = last.id
         }
         heights.replaceSubrange(range, with: new.map { row in
-            measuredHeight(of: row) ?? known[row.id] ?? (row.isSentMessage ? sentHeight : nil) ?? height(of: row)
+            measuredHeight(of: row) ?? known[row.id] ?? (row.isSentMessage ? sentHeight : nil) ?? (row.isTime ? timeHeight : nil)
+                ?? height(of: row)
         })
         measured.replaceSubrange(range, with: [Bool](repeating: false, count: new.count))
         offsets = []
@@ -784,14 +788,15 @@ final class TranscriptView: FlippedView, RowOwner {
         onTrimEarlier?(rows.count - keptFrom) { [weak self] in self?.trimming = false }
     }
 
-    /// Shows a message at the end before the server has confirmed it, or takes it away again.
-    func setPending(_ row: RowModel?) {
+    /// Shows a message at the end before the server has confirmed it, with the time above it in a
+    /// chat, or takes it away again.
+    func setPending(_ new: [RowModel]) {
         removePending()
-        if let row {
-            rows.append(row)
-            heights.append(height(of: row))
-            measured.append(false)
-            hasPending = true
+        if !new.isEmpty {
+            rows.append(contentsOf: new)
+            heights.append(contentsOf: new.map(height(of:)))
+            measured.append(contentsOf: [Bool](repeating: false, count: new.count))
+            pendingCount = new.count
             pin()
         }
         offsets = []
@@ -801,11 +806,11 @@ final class TranscriptView: FlippedView, RowOwner {
 
     private func removePending() {
         guard hasPending else { return }
-        recycle(rows[rows.count - 1].id)
-        rows.removeLast()
-        heights.removeLast()
-        measured.removeLast()
-        hasPending = false
+        for row in rows.suffix(pendingCount) { recycle(row.id) }
+        rows.removeLast(pendingCount)
+        heights.removeLast(pendingCount)
+        measured.removeLast(pendingCount)
+        pendingCount = 0
     }
 
     func setActivity(_ activity: Activity) {

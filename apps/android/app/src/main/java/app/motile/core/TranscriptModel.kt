@@ -49,8 +49,8 @@ class TranscriptModel {
 
     /** What the transcript draws. While `keepsRows` it still shows the rows of the thread open before. */
     val rows = mutableStateListOf<RowModel>()
-    /** The message on its way to the server, drawn after the rows. */
-    var pending by mutableStateOf<RowModel?>(null)
+    /** The rows of the message on its way to the server, drawn after the rows: it, with the time above it when it starts a chat's run of messages anew. */
+    var pending by mutableStateOf<List<RowModel>>(emptyList())
         private set
     var activity by mutableStateOf(Activity())
         private set
@@ -100,6 +100,8 @@ class TranscriptModel {
     private var pendingText: String? = null
     private var pendingSkills: List<SkillSpan> = emptyList()
     private var pendingCollapsible = false
+    /** In a chat, when a message sent from then on gets the time above it, as the core says. */
+    private var timeAfter: Double? = null
 
     /**
      * Whether the line that says the agent is at work shows under the rows. The row that ends a
@@ -109,12 +111,12 @@ class TranscriptModel {
     val showsWorking: Boolean
         get() {
             if (!activity.running || activity.outOfReach) return false
-            val last = pending ?: rows.lastOrNull()
+            val last = pending.lastOrNull() ?: rows.lastOrNull()
             return activity.agents > 0 || endOfRunningTurn == null || last?.id != endOfRunningTurn
         }
 
     /** The open thread's rows are in and there are none. Not while the view keeps the rows of the thread before, so that a chat's welcome doesn't flash over them. */
-    val isEmpty: Boolean get() = !keepsRows && rows.isEmpty() && pending == null
+    val isEmpty: Boolean get() = !keepsRows && rows.isEmpty() && pending.isEmpty()
 
     /** The turns that changed files, the first one first. */
     val turns: List<TurnChange>
@@ -127,8 +129,9 @@ class TranscriptModel {
     fun begin(threadID: String?, live: Boolean = false, keepingRows: Boolean = false) {
         this.threadID = threadID
         place = null
-        pending = null
+        pending = emptyList()
         pendingText = null
+        timeAfter = null
         found.clear()
         revealing = null
         litWords = null
@@ -174,15 +177,20 @@ class TranscriptModel {
         this.threadID = threadID
     }
 
-    fun apply(reset: Boolean, start: Int, remove: Int, new: List<RowModel>, earlier: Boolean, at: TranscriptPlace? = null) {
+    fun apply(
+        reset: Boolean, start: Int, remove: Int, new: List<RowModel>, earlier: Boolean, at: TranscriptPlace? = null, timeAfter: Double? = null,
+    ) {
         if (keepsRows && !reset) return
         this.earlier = earlier
+        this.timeAfter = timeAfter
         // The server has the message now, so the copy shown while it travelled goes. Rows put in
         // front are earlier turns.
         val inFront = !reset && start == 0 && remove == 0 && rows.isNotEmpty()
-        val sent = pending != null && !inFront && new.any { it.isSentMessage }
+        val sent = pending.isNotEmpty() && !inFront && new.any { it.isSentMessage }
+        // The time that takes the place of the one shown above it shows at once, as that one did.
+        val time = if (sent && pending.size > 1) timeAboveSent(new) else null
         if (reset) {
-            if (sent) pending = null
+            if (sent) pending = emptyList()
             if (keepsRows) {
                 keepsRows = false
                 activity = keptActivity
@@ -191,6 +199,7 @@ class TranscriptModel {
             rows.clear()
             rows.addAll(new)
             showsAtOnce.clear()
+            time?.let(showsAtOnce::add)
             place = at
             endOfRunningTurn = null
             resets += 1
@@ -198,7 +207,8 @@ class TranscriptModel {
             return
         }
         if (start < 0 || remove < 0 || start + remove > rows.size) return
-        if (sent) pending = null
+        if (sent) pending = emptyList()
+        time?.let(showsAtOnce::add)
         // A member's bubbles that take the place of its line show at once, as the line did.
         val kept = new.mapTo(HashSet()) { it.id }
         val lines = rows.subList(start, start + remove).filter { it.id !in kept }.mapNotNull { (it.kind as? RowModel.Kind.Member)?.member?.botID }
@@ -220,18 +230,29 @@ class TranscriptModel {
         pendingText = text
         pendingSkills = skills
         pendingCollapsible = collapsible
-        pending = text?.let { RowModel.pending(it, attachments, queued, skills, collapsible) }
+        pending = text?.let { text ->
+            val now = Time.now()
+            // In a chat it comes under the time as it will once the server has it, so that the time
+            // doesn't push it up then. A queued message waits under the work, without one.
+            val timed = !queued && timeAfter?.let { now >= it } == true
+            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = timed)
+            if (timed) listOf(RowModel.pendingTime(now), message) else listOf(message)
+        } ?: emptyList()
     }
+
+    /** The time right above the last message of `new`. */
+    private fun timeAboveSent(new: List<RowModel>): String? =
+        new.zipWithNext().lastOrNull { (above, row) -> row.isSentMessage && above.kind is RowModel.Kind.TimeLine }?.first?.id
 
     /** Shows the skills of the message on its way as chips, while it is still the one shown. */
     fun setPendingSkills(skills: List<SkillSpan>, text: String, attachments: List<AttachedFile>, queued: Boolean) {
-        if (skills.isEmpty() || pending == null || pendingText != text) return
+        if (skills.isEmpty() || pending.isEmpty() || pendingText != text) return
         setPending(text, attachments, queued, skills, pendingCollapsible)
     }
 
     /** Shows the message on its way cut, as it will be once the server has it. */
     fun setPendingCollapsible(text: String, attachments: List<AttachedFile>) {
-        if (pending == null || pendingText != text) return
+        if (pending.isEmpty() || pendingText != text) return
         setPending(text, attachments, skills = pendingSkills, collapsible = true)
     }
 
