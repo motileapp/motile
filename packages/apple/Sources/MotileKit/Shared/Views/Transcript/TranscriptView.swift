@@ -546,7 +546,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let top = scroller.offsetY + topInset + cover - topPadding
         let index = self.index(at: top)
         let row = rows[index]
-        return FindFrom(rowID: row.id, offset: views[row.id]?.textOffset(below: top - offsets[index]) ?? 0)
+        return FindFrom(rowID: row.id, offset: views[row.id].map { $0.textOffset(below: top - offsets[index] + $0.bounds.minY) } ?? 0)
     }
 
     private func viewportAnchor() -> Anchor? {
@@ -895,7 +895,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// What of a member's line that just left a bubble takes: the name atop the first bubble of its
     /// run, the face beside the last.
     private func arrival(of row: RowModel) -> MemberRowView.Marks? {
-        guard case .prose(_, _, let bubble?) = row.kind, let botID = bubble.member?.botID, var left = departed[botID] else { return nil }
+        guard let bubble = row.bubble, let botID = bubble.member?.botID, var left = departed[botID] else { return nil }
         var taken = MemberRowView.Marks()
         if bubble.showsName { swap(&taken.name, &left.name) }
         if bubble.showsFace { swap(&taken.face, &left.face) }
@@ -1027,7 +1027,7 @@ final class TranscriptView: FlippedView, RowOwner {
                 let view = self.view(for: row)
                 let reach = view.spansFaces ? facesColumn : 0
                 if !measured[index] || stale.contains(row.id) {
-                    let height = view.layout(width: width + reach)
+                    let height = view.place(width: width + reach)
                     stale.remove(row.id)
                     laidOut.insert(row.id)
                     measured[index] = true
@@ -1051,7 +1051,7 @@ final class TranscriptView: FlippedView, RowOwner {
         position(anchor: anchor, follows: follows, glides: glides)
         if viewportHeight > 0 { placed = nil }
         for (id, marks) in arriving {
-            guard let view = views[id] as? ProseRowView else { continue }
+            guard let view = views[id] else { continue }
             view.arrive(from: marks.offsetBy(dx: -view.frame.minX, dy: -view.frame.minY), visible: viewportRect.offsetBy(dx: -view.frame.minX, dy: -view.frame.minY))
         }
         arriving.removeAll()
@@ -1442,8 +1442,8 @@ final class TranscriptView: FlippedView, RowOwner {
         guard let view = views[rowID] else { return }
         let height = lit == .reply ? replyHeight(startingAt: rowID) ?? view.bounds.height : view.bounds.height
         let rect = range.flatMap { view.rect(of: $0) } ?? CGRect(x: 0, y: 0, width: view.bounds.width, height: min(height, visible))
-        let top = view.frame.minY + rect.minY
-        let bottom = view.frame.minY + rect.maxY
+        let top = view.frame.minY + rect.minY - view.bounds.minY
+        let bottom = view.frame.minY + rect.maxY - view.bounds.minY
         let shownTop = scroller.offsetY + covered
         let shownBottom = scroller.offsetY + viewportHeight - bottomInset - reach
         guard top < shownTop || bottom > shownBottom else { return updateJumpButton() }

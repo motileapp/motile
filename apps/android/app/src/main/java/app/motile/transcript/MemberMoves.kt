@@ -50,7 +50,7 @@ class MemberMoves {
 
     /** What of its member's line a bubble that just came takes, if the line was in view as it left. */
     fun arrival(row: RowModel): MemberMarks? {
-        val bubble = (row.kind as? RowModel.Kind.Prose)?.bubble ?: return null
+        val bubble = row.bubble ?: return null
         val botID = bubble.member?.botID ?: return null
         val line = lines[botID] ?: return null
         if (Platform.reducesMotion || line.goneAt?.let { SystemClock.uptimeMillis() - it > LEFT_WITHIN } == true) return null.also { lines.remove(botID) }

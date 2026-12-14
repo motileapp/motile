@@ -92,6 +92,8 @@ object Typesetter {
     const val AFTER_HEADING = 8f
     private const val HEADING_GAP = 14f
     private const val BODY_LINE_SPACING = 7f
+    /** In a chat's bubble, what text keeps from what is above it: a paragraph's gap. */
+    const val PARAGRAPH_GAP = BODY_LINE_SPACING + BLOCK_GAP
     /** The room a prose row has around its text, which is what keeps two rows apart. */
     const val PROSE_GAP = 9f
     /** What a tool row keeps from a paragraph above it, so that the two are a paragraph apart. */

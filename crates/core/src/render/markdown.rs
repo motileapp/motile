@@ -15,7 +15,7 @@ use motile_protocol::wire::PointedFile;
 
 use super::file_links;
 use super::highlight::Spans;
-use super::rows::{Bubble, ChipFile, ChipThread, SkillChip, mention_chips};
+use super::rows::{ChipFile, ChipThread, SkillChip, mention_chips};
 use crate::bots::groups::MemberView;
 
 /// A prose block is closed at the next top-level boundary once it is this long, so that no
@@ -61,9 +61,6 @@ pub struct Prose {
     /// points at.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub chips: Vec<SkillChip>,
-    /// A chat's reply is a bubble.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bubble: Option<Bubble>,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

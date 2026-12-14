@@ -88,6 +88,7 @@ import app.motile.ui.Glyph
 import app.motile.ui.Icon
 import app.motile.ui.Spinner
 import app.motile.ui.Text
+import app.motile.ui.fadesHiddenSides
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -244,6 +245,7 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
     val horizontal = if (narrow) 10.dp else 12.dp
     val vertical = if (narrow) 8.dp else 10.dp
     val policy = remember(columns) { TablePolicy(columns) }
+    val scroll = rememberScrollState()
     Box(
         Modifier.uiNode(node).fillMaxWidth().clip(shape).background(palette.card, shape).border(1.dp, palette.borderCard, shape),
     ) {
@@ -262,7 +264,7 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
                         for (column in 0 until columns) {
                             val numeric = kind.columns[column].numeric
                             val cell = row.getOrNull(column)
-                            Cell(numeric, null, line = index < kind.rows.lastIndex, horizontal, vertical, oneLine = cell is UiTableCell.Node) {
+                            Cell(numeric, null, line = index < kind.rows.lastIndex, horizontal, vertical, oneLine = cell is UiTableCell.Node && !wrapsInCell(cell.node)) {
                                 when (cell) {
                                     is UiTableCell.Text -> {
                                         val style = UiStyle.text(UiTextStyle.Small).let { if (numeric) it.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End) else it }
@@ -277,7 +279,7 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
                         }
                     }
                 },
-                modifier = Modifier.then(TableWidth(policy)).horizontalScroll(rememberScrollState()),
+                modifier = Modifier.then(TableWidth(policy)).fadesHiddenSides(scroll).horizontalScroll(scroll),
                 measurePolicy = policy,
             )
         }
@@ -302,6 +304,13 @@ private fun Cell(
             .padding(horizontal = horizontal, vertical = vertical),
         contentAlignment = if (trailing) Alignment.CenterEnd else Alignment.CenterStart,
     ) { content() }
+}
+
+/** A link or a text without inline parts wraps between its words in a cell; any other component keeps one line. */
+private fun wrapsInCell(node: UiNode): Boolean = when (val kind = node.kind) {
+    is UiKind.Link -> true
+    is UiKind.Text -> kind.inlines.isEmpty()
+    else -> false
 }
 
 private const val ONE_LINE = "one line"

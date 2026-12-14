@@ -55,7 +55,7 @@ import java.io.File
 /** A file a reply sends, as its card. */
 @Composable
 fun FileRow(file: SentFile) {
-    val (above, below) = margins(LocalTranscript.current.chat, 6.dp, 6.dp)
+    val (above, below) = boxRoom(margins(LocalTranscript.current.chat, 6.dp, 6.dp))
     Box(Modifier.fillMaxWidth().padding(top = above, bottom = below)) {
         FileCard(file, Modifier.widthIn(max = FileRow.widest).fillMaxWidth())
     }

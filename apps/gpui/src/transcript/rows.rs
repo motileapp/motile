@@ -101,6 +101,9 @@ pub struct RowContext {
     pub found: Rc<HashMap<String, Marks>>,
     /// Where group chat members' lines were drawn, and the bubbles on their way from them.
     pub moves: super::member_moves::Moves,
+    /// The row is drawn inside a chat message's bubble, as wide as its inside, which keeps the
+    /// room around it.
+    pub in_bubble: bool,
 }
 
 /// What the text of a row is known by, so that a selection keeps to the row.
@@ -735,27 +738,27 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
             Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
         Quoting { quote, side_chat }
     });
-    let chat = bubble_of(model).is_some();
+    let chat = ctx.in_bubble;
     let column =
         prose_blocks(&row_id, prepared, chat, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
     let grown = ctx.grown.get(&row_id).copied();
     let column = GrowthFade::new(SharedString::from(format!("growth-{row_id}")), grown, colors(cx).background, column);
-    if let Some(bubble) = bubble_of(model) {
-        return chat_bubble(&row_id, bubble, column, ctx, cx);
+    if chat {
+        return column.into_any_element();
     }
     div().pt(px(PROSE_ABOVE + above)).pb(px(PROSE_GAP)).child(column).into_any_element()
 }
 
-/// The bubble a chat's reply is drawn in.
+/// The part of a chat message's bubble a row is.
 fn bubble_of(model: &RowModel) -> Option<&Bubble> {
-    let RowKind::Prose { prose } = &model.row.kind else { return None };
-    prose.bubble.as_ref()
+    model.row.bubble.as_ref()
 }
 
-/// The room a chat's reply keeps above its bubble: a little within a run of one speaker's or under its work, more
-/// where another speaker's run starts, and none under a line, which keeps its own room.
-fn bubble_above(bubble: &Bubble) -> f32 {
-    if bubble.under_line {
+/// The room a part of a chat's message keeps above its bubble: a little within a run of one
+/// speaker's or under its work, more where another speaker's run starts, and none inside the bubble
+/// or under a line, which keeps its own room.
+fn bubble_above(bubble: &Bubble, under_line: bool) -> f32 {
+    if under_line || bubble.joins_above {
         0.
     } else if bubble.first && !bubble.after_work {
         CHAT_SPEAKER_GAP
@@ -776,15 +779,18 @@ fn is_chat(ctx: &RowContext, cx: &App) -> bool {
 }
 
 /// The room a card, a box of code, a picture or a program keeps above and below it: its own in a
-/// thread, and in a chat a bubble's within a run, so that what a bot says in a run stands as far
-/// apart as its bubbles.
+/// thread, a bubble's in a chat, and none inside a bubble, whose part keeps it.
 pub fn box_margins(above: f32, below: f32, ctx: &RowContext, cx: &App) -> (f32, f32) {
+    if ctx.in_bubble {
+        return (0., 0.);
+    }
     if is_chat(ctx, cx) { (CHAT_RUN_GAP, 0.) } else { (above, below) }
 }
 
-/// How wide a box that would take the column is: in a chat as wide as the widest bubble.
+/// How wide a box that would take the column is: in a chat as wide as the widest bubble, and
+/// inside a bubble as wide as its inside.
 pub fn box_width(ctx: &RowContext, cx: &App) -> f32 {
-    if is_chat(ctx, cx) { (ctx.width - CHAT_BESIDE).max(0.) } else { ctx.width }
+    if is_chat(ctx, cx) && !ctx.in_bubble { (ctx.width - CHAT_BESIDE).max(0.) } else { ctx.width }
 }
 
 /// The room a group chat's rows keep at their left for the members' faces beside their bubbles.
@@ -796,14 +802,23 @@ pub(super) fn chat_face_room(ctx: &RowContext, cx: &App) -> f32 {
     CHAT_FACE + CHAT_FACE_GAP
 }
 
-/// A chat's reply as a bubble on the left, outlined, as wide as its text up to nearly the column.
-/// In a group chat the member's name in its colour tops the first bubble of a run, and its face
-/// sits beside the last.
+/// The room above a box inside a bubble; text stands a paragraph from what is above it.
+const BUBBLE_BETWEEN: f32 = BUBBLE_PADDING;
+/// From a member's name's line to a box under it.
+const NAME_TO_BOX: f32 = 8.;
+
+/// A part of a chat's message: what a row shows inside its part of an outlined bubble on the left,
+/// open where the bubble goes on in the rows above or below it. A bubble of text alone is as wide
+/// as its text up to nearly the column; one that holds more takes that whole width. In a group
+/// chat the member's name in its colour tops the first bubble of a run, and its face sits beside
+/// the last.
 ///
 /// Where it takes the place of its member's line, the face and the name move from the line's to
-/// theirs while only the outline and the text fade in.
-fn chat_bubble(row_id: &str, bubble: &Bubble, content: impl IntoElement, ctx: &RowContext, cx: &App) -> AnyElement {
+/// theirs while only the outline and what it shows fade in.
+fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &RowContext, cx: &App) -> AnyElement {
     let c = colors(cx);
+    let row_id = model.row.id.as_str();
+    let text = matches!(model.row.kind, RowKind::Prose { .. });
     let room = chat_face_room(ctx, cx);
     let arrival = ctx.moves.borrow().arrival(row_id);
     let face = bubble.member.as_ref().filter(|_| bubble.last).map(|member| {
@@ -816,8 +831,9 @@ fn chat_bubble(row_id: &str, bubble: &Bubble, content: impl IntoElement, ctx: &R
     let set = ChatText::of(cx);
     let named = bubble.member.is_some() && bubble.first;
     let name = bubble.member.as_ref().filter(|_| bubble.first).map(|member| {
+        let gap = if text { set.name_gap } else { NAME_TO_BOX };
         let name = div()
-            .pb(px(set.name_gap))
+            .pb(px(gap))
             .truncate()
             .text_size(NAME_SIZE)
             .line_height(px(NAME_LINE))
@@ -826,39 +842,59 @@ fn chat_bubble(row_id: &str, bubble: &Bubble, content: impl IntoElement, ctx: &R
             .child(member.name.clone());
         super::member_moves::arriving_name(name, NAME_LINE, arrival.clone(), &ctx.moves)
     });
-    // The outline and the text fade in as the face and the name move.
+    let top = match (bubble.joins_above, text) {
+        (true, true) => ProseSet::REPLY.paragraph,
+        (true, false) => BUBBLE_BETWEEN,
+        (false, true) if named => set.name_top,
+        (false, true) => set.top,
+        (false, false) if named => set.name_top,
+        (false, false) => BUBBLE_PADDING,
+    };
+    let bottom = match (bubble.joins_below, text) {
+        (true, _) => 0.,
+        (false, true) => set.bottom,
+        (false, false) => BUBBLE_PADDING,
+    };
+    // The outline and what it holds fade in as the face and the name move.
     let shown = arrival.as_ref().map_or(1., |arrival| arrival.progress());
     let widest = (ctx.width - room - CHAT_BESIDE).max(0.);
+    let radius = px(BUBBLE_RADIUS);
+    let outline = div()
+        .absolute()
+        .inset_0()
+        .border_l_1()
+        .border_r_1()
+        .border_color(c.border)
+        .when(!bubble.joins_above, |outline| outline.border_t_1().rounded_tl(radius).rounded_tr(radius))
+        .when(!bubble.joins_below, |outline| outline.border_b_1().rounded_bl(radius).rounded_br(radius))
+        .opacity(shown);
     div()
-        .pt(px(bubble_above(bubble)))
+        .pt(px(bubble_above(bubble, model.row.under_line)))
         .flex()
         .items_end()
         .gap(px(CHAT_FACE_GAP))
         .when(room > 0., |row| row.child(div().flex_none().self_end().w(px(CHAT_FACE)).children(face)))
         .child(
             div()
-                .max_w(px(widest))
+                .map(|part| if bubble.wide { part.w(px(widest)) } else { part.max_w(px(widest)) })
                 .min_w(px(12. + BUBBLE_PADDING * 2.))
                 // The outline is drawn over the padding, inside the bubble's bounds.
                 .px(px(BUBBLE_PADDING))
-                .pt(px(if named { set.name_top } else { set.top }))
-                .pb(px(set.bottom))
+                .pt(px(top))
+                .pb(px(bottom))
                 .relative()
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(BUBBLE_RADIUS))
-                        .border_1()
-                        .border_color(c.border)
-                        .opacity(shown),
-                )
+                .child(outline)
                 .flex()
                 .flex_col()
                 .children(name)
                 .child(div().opacity(shown).child(content)),
         )
         .into_any_element()
+}
+
+/// The widest a chat bubble's inside may be in the column the rows are in.
+fn bubble_inside(ctx: &RowContext, cx: &App) -> f32 {
+    (ctx.width - chat_face_room(ctx, cx) - CHAT_BESIDE - BUBBLE_PADDING * 2.).max(0.)
 }
 
 /// How a reply's text is set, and the text of every chat bubble alike: the lines of its
@@ -1353,7 +1389,11 @@ fn user_row(
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
     div()
-        .pt(px(if chat { CHAT_SPEAKER_GAP } else { 14. }))
+        .pt(px(match (chat, model.row.under_line) {
+            (true, true) => 0.,
+            (true, false) => CHAT_SPEAKER_GAP,
+            (false, _) => 14.,
+        }))
         .pb(px(if !chat {
             25.
         } else if work_below {
@@ -1520,7 +1560,7 @@ fn queued_row(
 /// its text, a code row's around its box.
 pub fn content_insets(model: &RowModel, ctx: &RowContext, cx: &App) -> (f32, f32) {
     if let Some(bubble) = bubble_of(model) {
-        return (bubble_above(bubble), 0.);
+        return (bubble_above(bubble, model.row.under_line), 0.);
     }
     match &model.row.kind {
         RowKind::Prose { .. } => {
@@ -1826,7 +1866,9 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .max_w_full()
         .ml(px(inset - bleed))
         .mt(px(if chat_fold { CHAT_FOLD_GAP } else { 1. + above }))
-        .mb(px(1.))
+        // A closed fold under a chat's answer lets its light reach into the gap under it, so that
+        // the next message stands as far from its words as from a bubble.
+        .mb(px(if chat_fold && !chevron_open { 1. - bleed } else { 1. }))
         .h(px(TOOL_ROW_HEIGHT - 2.))
         .pl(px(bleed))
         .pr(px(end))
@@ -2840,6 +2882,11 @@ fn fitted(from: f32, to: f32, room: f32) -> (f32, f32) {
 }
 
 pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
+    if let Some(bubble) = bubble_of(model) {
+        let inside = RowContext { width: bubble_inside(ctx, cx), in_bubble: true, ..ctx.clone() };
+        let content = row_of_kind(model, &inside, window, cx);
+        return chat_bubble(model, bubble, content, ctx, cx);
+    }
     let room = chat_face_room(ctx, cx);
     if room == 0. || !beside_bubbles(model) {
         return row_of_kind(model, ctx, window, cx);
@@ -2851,19 +2898,18 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
 /// Whether a group chat's row lines up with the bubbles, beside the members' faces: what a turn
 /// shows outside its bubbles.
 fn beside_bubbles(model: &RowModel) -> bool {
-    match &model.row.kind {
-        RowKind::Prose { .. } => bubble_of(model).is_none(),
+    !matches!(
+        &model.row.kind,
         RowKind::User { .. }
-        | RowKind::Queued { .. }
-        | RowKind::Member { .. }
-        | RowKind::ServerNote { .. }
-        | RowKind::ShowScreen
-        | RowKind::NoteEnd
-        | RowKind::Gap
-        | RowKind::Time { .. }
-        | RowKind::Moved { .. } => false,
-        _ => true,
-    }
+            | RowKind::Queued { .. }
+            | RowKind::Member { .. }
+            | RowKind::ServerNote { .. }
+            | RowKind::ShowScreen
+            | RowKind::NoteEnd
+            | RowKind::Gap
+            | RowKind::Time { .. }
+            | RowKind::Moved { .. }
+    )
 }
 
 fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {

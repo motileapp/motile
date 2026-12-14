@@ -25,8 +25,9 @@ const CARD_LINE: f32 = 16.;
 const MEMBER_BELOW: f32 = 13.;
 /// A member's face beside its name alone, smaller than a bubble's; it grows to that as the bubble comes.
 const MEMBER_FACE: f32 = 20.;
-const TIME_ABOVE: f32 = 14.;
-const TIME_BELOW: f32 = 6.;
+/// The time belongs to the message under it: it stands further from what is above it.
+const TIME_ABOVE: f32 = 20.;
+const TIME_BELOW: f32 = 8.;
 
 /// "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went.
 pub fn routine_label(name: &str, at: f64, outcome: Option<RunOutcome>, detail: &str) -> String {
@@ -129,6 +130,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
         .child(div().ml(px(TILE_INSET - 4.)).child(button))
         .on_click(open);
     let (above, below) = super::rows::box_margins(CARD_GAP, CARD_GAP, ctx, cx);
+    let above = if model.row.under_line { 0. } else { above };
     div().pt(px(above)).pb(px(below)).child(card).into_any_element()
 }
 

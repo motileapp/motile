@@ -22,28 +22,63 @@ struct MemberLine {
     }
 }
 
-/// A chat's reply drawn as a bubble, as the core's `bubble` says. In a group chat the `member`'s
-/// name tops the first bubble of its run and its face stands beside the last.
+/// The part of a chat message's bubble a row is, as the core's `bubble` says. Every row of a
+/// message (its text, code, programs, pictures and files) is a part of one bubble: the first draws
+/// its top, the last its bottom. In a group chat the `member`'s name tops the first bubble of its
+/// run and its face stands beside the last.
 struct ChatBubble {
     let member: MemberLine?
     let first: Bool
     let last: Bool
-    /// Right under a line across the chat, which keeps its own room.
+    /// Right under the time or a line across the chat, which keeps its own room.
     let underLine: Bool
     /// Right under work of its own speaker's, as an agent it started.
     let afterWork: Bool
+    let joinsAbove: Bool
+    let joinsBelow: Bool
+    /// As wide as a bubble may be, rather than as wide as its text.
+    let wide: Bool
+    /// The part shows text, whose room is measured from its letters, not its line's box.
+    let text: Bool
 
-    init(json: JSON) {
+    init(json: JSON, text: Bool, underLine: Bool) {
         member = json.object("member").map(MemberLine.init(json:))
         first = json.bool("first")
         last = json.bool("last")
-        underLine = json.bool("under_line")
+        self.underLine = underLine
         afterWork = json.bool("after_work")
+        joinsAbove = json.bool("joins_above")
+        joinsBelow = json.bool("joins_below")
+        wide = json.bool("wide")
+        self.text = text
     }
 
-    /// The room above it: a little within a run of one speaker's or under its work, more where
-    /// another speaks, and none under a line.
-    var above: CGFloat { underLine ? 0 : first && !afterWork ? ProseRowView.speakerGap : ProseRowView.runGap }
+    /// The room above it, outside the bubble: a little within a run of one speaker's or under its
+    /// work, more where another speaks, and none under a line or inside the bubble.
+    var above: CGFloat {
+        guard !joinsAbove, !underLine else { return 0 }
+        return first && !afterWork ? ProseRowView.speakerGap : ProseRowView.runGap
+    }
+
+    /// The bubble's padding, and the room between the boxes and the text inside it.
+    static let padding = BubbleFit.padding
+    static let radius: CGFloat = 18
+    /// The room above a box inside a bubble; text stands a paragraph from what is above it.
+    static let between = padding
+    /// From the top of the part to what it shows, inside the bubble.
+    var top: CGFloat {
+        if joinsAbove {
+            return text ? Typesetter.paragraphGap : Self.between
+        }
+        guard showsName else { return text ? ChatText.top : Self.padding }
+        return text ? ChatText.onPixels(Self.nameTop + Self.nameToText) : ChatText.onPixels(Self.nameTop + Self.nameBaseline + Self.nameBelow)
+    }
+
+    /// From what it shows to the bottom of the part, inside the bubble.
+    var bottom: CGFloat {
+        guard !joinsBelow else { return 0 }
+        return text ? ChatText.bottom : Self.padding
+    }
 
     /// The room left of a group chat's bubbles, where the faces stand.
     static let facesColumn = faceSide + faceGap
@@ -64,29 +99,112 @@ struct ChatBubble {
     static let nameTop = ChatText.onPixels(ChatText.inkPadding - (nameBaseline - ChatText.inkHeight(nameFont)), .up)
     /// The name's baseline is a line above the text's first.
     private static let nameToText = nameBaseline + ChatText.belowBaseline
+    /// From the name's baseline to a box under it.
+    private static let nameBelow = scaled(10)
 
     var showsName: Bool { first && member != nil }
     var showsFace: Bool { last && member != nil }
 
-    /// Where the bubble's text and its member's name go in a column `width` wide: the bubble takes
-    /// the whole column on a phone and nearly all of it on a computer, and hugs shorter text.
+    /// The widest a bubble's inside may be in a column `width` wide: the whole column on a phone
+    /// and nearly all of it on a computer.
+    static func widest(_ width: CGFloat) -> CGFloat {
+        max(0, width - besides - padding * 2)
+    }
+
+    /// How wide a text part's inside is, and the text in it: as wide as its letters, up to the
+    /// widest, or the widest when the bubble is `wide`.
     struct Fit {
         let innerWidth: CGFloat
         /// What the text is laid out in: as wide as the bubble, or the little wider its last
         /// letters' advance needs.
         let textWidth: CGFloat
-        let textTop: CGFloat
-        let height: CGFloat
 
-        init(_ bubble: ChatBubble, text: NSAttributedString, width: CGFloat, textHeight: (CGFloat) -> CGFloat) {
-            let widest = max(0, width - ChatBubble.besides - BubbleFit.padding * 2)
+        init(_ bubble: ChatBubble, text: NSAttributedString, widest: CGFloat) {
+            guard !bubble.wide else {
+                innerWidth = widest
+                textWidth = widest
+                return
+            }
             let name = bubble.showsName ? NSAttributedString(string: bubble.member?.name ?? "", attributes: [.font: ChatBubble.nameFont]).size().width : 0
             let measured = TextMeasure.widths(of: text, wrappingAt: widest)
             innerWidth = min(widest, max(measured.ink, ceil(name), 12))
             textWidth = max(innerWidth, measured.advance)
-            textTop = bubble.showsName ? ChatText.onPixels(ChatBubble.nameTop + ChatBubble.nameToText) : ChatText.top
-            height = textTop + textHeight(textWidth) + ChatText.bottom
         }
+    }
+}
+
+/// A row's part of a chat message's bubble: its outline, open where the bubble goes on above or
+/// below it, the member's name atop the first bubble of a run and its face beside the last.
+final class BubbleChrome: FlippedView {
+    private let clip = FlippedView()
+    let outline = SurfaceView()
+    let name = NameLineView()
+    let face = BotFaceView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        outline.stroke = Theme.border
+        outline.radius = ChatBubble.radius
+        #if os(macOS)
+        clip.wantsLayer = true
+        clip.layer?.masksToBounds = true
+        #else
+        clip.clipsToBounds = true
+        isUserInteractionEnabled = false
+        #endif
+        clip.addSubview(outline)
+        [clip, name, face].forEach { addSubview($0) }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    #endif
+
+    func show(_ bubble: ChatBubble) {
+        name.isHidden = !bubble.showsName
+        face.isHidden = !bubble.showsFace
+        guard let member = bubble.member else { return }
+        name.name = member.name
+        name.color = Theme.named(member.color.token) ?? Theme.foreground
+        face.show(member.drawing, color: member.color)
+    }
+
+    /// Lays the part out: `box` is the bubble's part in the row, which reaches past the row's top
+    /// and bottom where the bubble goes on, so that only its sides show there.
+    func layout(_ bubble: ChatBubble, box: CGRect, row: CGRect) {
+        frame = row
+        let box = box.offsetBy(dx: -row.minX, dy: -row.minY)
+        let reach = ChatBubble.radius + 1
+        let top = bubble.joinsAbove ? 0 : box.minY
+        let bottom = bubble.joinsBelow ? row.height : box.maxY
+        clip.frame = CGRect(x: box.minX, y: top, width: box.width, height: max(0, bottom - top))
+        let above = bubble.joinsAbove ? reach : 0
+        outline.frame = CGRect(x: 0, y: -above, width: box.width, height: clip.frame.height + above + (bubble.joinsBelow ? reach : 0))
+        Self.put(name, CGRect(x: box.minX + ChatBubble.padding, y: box.minY + ChatBubble.nameTop, width: max(0, box.width - ChatBubble.padding * 2), height: ChatBubble.nameHeight))
+        let side = ChatBubble.faceSide
+        let faceY = ChatText.onPixels(bottom - side + face.inkBelow(side: side) + 0.001, .down)
+        Self.put(face, CGRect(x: box.minX - ChatBubble.facesColumn, y: faceY, width: side, height: side))
+    }
+
+    /// Places a view that may be on its way somewhere: on iOS its frame would take its move in.
+    static func put(_ view: PlatformView, _ rect: CGRect) {
+        #if os(iOS)
+        view.bounds = CGRect(origin: .zero, size: rect.size)
+        view.center = CGPoint(x: rect.midX, y: rect.midY)
+        #else
+        view.frame = rect
+        #endif
+    }
+
+    /// Where a view was put, whatever move it is on.
+    static func placed(_ view: PlatformView) -> CGRect {
+        #if os(iOS)
+        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height)
+        #else
+        view.frame
+        #endif
     }
 }
 

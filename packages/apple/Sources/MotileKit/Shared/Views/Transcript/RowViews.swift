@@ -108,10 +108,136 @@ class RowView: FlippedView {
     /// Set when the row grew while its reply streams: the next layout fades the new part in.
     var fadesGrowth = false
 
+    /// In a chat, the part of a message's bubble the row is, drawn around what it shows.
+    private(set) var chatBubble: ChatBubble?
+    private var chrome: BubbleChrome?
+    /// In a chat it is right under the time or a line, which keeps the room above it.
+    private(set) var underLine = false
+
     func configure(_ row: RowModel) {
+        // A view that shows another row now ends an arrival of the one before.
+        if row.id != rowID { settle() }
         rowID = row.id
         itemID = row.itemID
         nested = row.nested
+        chatBubble = row.bubble
+        underLine = row.underLine
+        chrome?.isHidden = chatBubble == nil
+        guard let bubble = chatBubble else { return }
+        let chrome = chrome ?? {
+            let chrome = BubbleChrome()
+            #if os(macOS)
+            addSubview(chrome, positioned: .below, relativeTo: nil)
+            #else
+            insertSubview(chrome, at: 0)
+            #endif
+            self.chrome = chrome
+            return chrome
+        }()
+        chrome.show(bubble)
+    }
+
+    /// Lays out what the row shows in a column `width` wide and says how tall the row is. In a
+    /// chat's bubble what it shows lies inside the bubble's padding, which its part of the bubble
+    /// is drawn around.
+    final func place(width: CGFloat) -> CGFloat {
+        guard let bubble = chatBubble else {
+            shift(to: .zero)
+            return layout(width: width)
+        }
+        let inner = bubbleWidth(ChatBubble.widest(width), bubble: bubble)
+        let padding = ChatBubble.padding
+        let top = bubble.above + bubble.top
+        shift(to: CGPoint(x: -padding, y: -top))
+        let height = top + layout(width: inner) + bubble.bottom
+        let row = CGRect(x: -padding, y: -top, width: width, height: height)
+        let box = CGRect(x: -padding, y: bubble.above - top, width: inner + padding * 2, height: height - bubble.above)
+        chrome?.layout(bubble, box: box, row: row)
+        return height
+    }
+
+    /// How wide what the row shows is in its bubble, whose inside is at most `widest`: as wide as
+    /// a bubble may be, unless its text hugs it.
+    func bubbleWidth(_ widest: CGFloat, bubble: ChatBubble) -> CGFloat { widest }
+
+    /// Moves what the row shows by its bounds' origin, so that it lies inside its bubble: at an
+    /// origin of (-10, -20) a view at (0, 0) shows 10 right of the row's edge and 20 under its top.
+    private func shift(to origin: CGPoint) {
+        guard bounds.origin != origin else { return }
+        #if os(macOS)
+        setBoundsOrigin(origin)
+        #else
+        bounds.origin = origin
+        #endif
+    }
+
+    /// The bubble takes the place of its member's line: the face and the name move from where the
+    /// line had them, `marks` in the row, to theirs, while the bubble and what it shows fade in,
+    /// all on the platform's own curve. Only what is seen both where it starts and where it ends
+    /// moves; the rest is simply there. `visible` is what the viewport shows, in the row.
+    func arrive(from marks: MemberRowView.Marks, visible: CGRect) {
+        guard let chrome, chatBubble != nil else { return }
+        var moves: [(view: PlatformView, by: CGAffineTransform)] = []
+        if let from = marks.face, !chrome.face.isHidden {
+            let to = convert(BubbleChrome.placed(chrome.face), from: chrome)
+            let scale = to.width > 0 ? from.width / to.width : 1
+            if visible.intersects(from), visible.intersects(to) {
+                moves.append((chrome.face, CGAffineTransform(translationX: from.midX - to.midX, y: from.midY - to.midY).scaledBy(x: scale, y: scale)))
+            }
+        }
+        if let from = marks.name, !chrome.name.isHidden {
+            let placed = convert(BubbleChrome.placed(chrome.name), from: chrome)
+            let to = CGPoint(x: placed.minX, y: placed.minY + ChatBubble.nameBaseline)
+            if visible.contains(from), visible.contains(to) {
+                moves.append((chrome.name, CGAffineTransform(translationX: from.x - to.x, y: from.y - to.y)))
+            }
+        }
+        let fading = subviews.filter { $0 !== chrome } + [chrome.outline]
+        for view in fading { view.opacity = 0 }
+        #if os(iOS)
+        for move in moves { move.view.transform = move.by }
+        UIView.animate(springDuration: 0.5, bounce: 0, options: [.allowUserInteraction]) {
+            for move in moves { move.view.transform = .identity }
+            for view in fading { view.alpha = 1 }
+        }
+        #else
+        // As AppKit animates by default: a quarter of a second on the standard curve.
+        let timing = CAMediaTimingFunction(name: .default)
+        let duration = 0.25
+        for move in moves {
+            guard let layer = move.view.layer else { continue }
+            // The move is about the layer's anchor, which AppKit puts in a corner.
+            let anchor = CGPoint(x: layer.anchorPoint.x * layer.bounds.width, y: layer.anchorPoint.y * layer.bounds.height)
+            let middle = CGPoint(x: layer.bounds.midX - anchor.x, y: layer.bounds.midY - anchor.y)
+            let about = CGAffineTransform(translationX: -middle.x, y: -middle.y).concatenating(move.by).concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
+            let animation = CABasicAnimation(keyPath: "transform")
+            animation.fromValue = CATransform3DMakeAffineTransform(about)
+            animation.toValue = CATransform3DIdentity
+            animation.duration = duration
+            animation.timingFunction = timing
+            layer.add(animation, forKey: "arrive")
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            context.timingFunction = timing
+            for view in fading { view.animator().alphaValue = 1 }
+        }
+        #endif
+    }
+
+    /// Ends an arrival under way, for the row the view shows now.
+    private func settle() {
+        guard let chrome else { return }
+        let views = subviews.filter { $0 !== chrome } + [chrome.outline, chrome.face, chrome.name]
+        #if os(iOS)
+        for view in views { view.layer.removeAllAnimations() }
+        chrome.face.transform = .identity
+        chrome.name.transform = .identity
+        #else
+        for view in views { view.layer?.removeAllAnimations() }
+        #endif
+        for view in subviews where view !== chrome { view.opacity = 1 }
+        chrome.outline.opacity = 1
     }
 
     func layout(width: CGFloat) -> CGFloat { 0 }
@@ -145,15 +271,17 @@ class RowView: FlippedView {
     /// Where what the row shows is, without the room that keeps it from the rows around it.
     var shownFrame: CGRect { bounds }
 
-    /// The room a card, a code box or a picture keeps above and below it: its own in a thread, and
-    /// in a chat a bubble's, so that what a bot says in a run stands as far apart as its bubbles.
+    /// The room a card, a code box or a picture keeps above and below it: its own in a thread, a
+    /// bubble's in a chat, and none inside a bubble, whose part keeps it.
     func margins(above: CGFloat, below: CGFloat) -> (above: CGFloat, below: CGFloat) {
-        owner?.chat == true ? (ProseRowView.runGap, 0) : (above, below)
+        if chatBubble != nil { return (0, 0) }
+        return owner?.chat == true ? (underLine ? 0 : ProseRowView.runGap, 0) : (above, below)
     }
 
-    /// How wide a box that would take the column is: in a chat as wide as the widest bubble.
+    /// How wide a box that would take the column is: in a chat as wide as the widest bubble, and
+    /// inside a bubble as wide as its inside.
     func boxWidth(_ width: CGFloat) -> CGFloat {
-        owner?.chat == true ? max(0, width - ChatBubble.besides) : width
+        owner?.chat == true && chatBubble == nil ? max(0, width - ChatBubble.besides) : width
     }
 
     /// What the row says about its message, like when it was sent, is shown or faded out.
@@ -162,15 +290,14 @@ class RowView: FlippedView {
     /// How tall the row is in a column `width` wide, as its view lays it out closed. It runs off
     /// the main thread. A queued message is only estimated: it is always among the last rows.
     class func height(_ row: RowModel, width: CGFloat) -> CGFloat {
+        if let bubble = row.bubble { return bubbleHeight(row, bubble: bubble, width: width) }
         switch row.kind {
         case .user(let text, let attachments, _, let collapsible, let avatar, _):
             let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible, avatar: avatar)
             let textHeight = fit.hasText ? TextMeasure.height(of: text, width: fit.textWidth) : 0
             let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
             return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
-        case .prose(let text, _, let bubble?):
-            return ChatBubble.Fit(bubble, text: text, width: width) { TextMeasure.height(of: text, width: $0) }.height + row.above
-        case .prose(let text, _, nil):
+        case .prose(let text, _):
             return TextMeasure.height(of: text, width: width) + ProseRowView.gap + row.above
         case .error(let text, let signIn):
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
@@ -182,6 +309,27 @@ class RowView: FlippedView {
         }
     }
 
+    /// How tall a part of a chat's bubble is: the room above it, its padding, and what it shows
+    /// as wide as the bubble's inside, measured as its view lays it out.
+    private class func bubbleHeight(_ row: RowModel, bubble: ChatBubble, width: CGFloat) -> CGFloat {
+        let widest = ChatBubble.widest(width)
+        let shown: CGFloat = switch row.kind {
+        case .prose(let text, _):
+            TextMeasure.height(of: text, width: ChatBubble.Fit(bubble, text: text, widest: widest).textWidth)
+        case .ui(let content):
+            ProgramRowView.contentHeight(content, width: widest)
+        case .code(let content):
+            CodeRowView.boxHeight(lines: content.lineCount)
+        case .media(let content):
+            content.box(width: widest).height
+        case .file:
+            FileRowView.boxHeight
+        default:
+            estimatedHeight(row, width: widest)
+        }
+        return bubble.above + bubble.top + shown + bubble.bottom
+    }
+
     /// What the row would be without measuring its text, until it has been measured.
     class func estimatedHeight(_ row: RowModel, width: CGFloat) -> CGFloat {
         switch row.kind {
@@ -189,9 +337,9 @@ class RowView: FlippedView {
             let full = estimatedTextHeight(text.length, width: width * 0.75)
             let shown = collapsible ? min(full, UserRowView.cutHeight + UserRowView.moreHeight) : full
             return shown + 34 + UserRowView.footHeight + AttachedFilesView.height(attachments, width: width)
-        case .prose(let text, _, let bubble):
-            guard bubble != nil else { return estimatedTextHeight(text.length, width: width) + ProseRowView.gap + row.above }
-            return estimatedTextHeight(text.length, width: width * 0.8) + ChatText.top + ChatText.bottom + ChatBubble.nameHeight + row.above
+        case .prose(let text, _):
+            guard let bubble = row.bubble else { return estimatedTextHeight(text.length, width: width) + ProseRowView.gap + row.above }
+            return estimatedTextHeight(text.length, width: ChatBubble.widest(width)) + bubble.above + bubble.top + bubble.bottom
         case .time:
             return TimeRowView.height
         case .code(let content):
@@ -440,8 +588,8 @@ final class UserRowView: RowView {
 
     /// In a chat a message sits as close to the others as a reply's bubble, with no foot: the times
     /// stand between the messages.
-    static func height(_ fit: BubbleFit, shown: Shown, chat: Bool = false) -> CGFloat {
-        guard !chat else { return ProseRowView.speakerGap + bubbleHeight(fit, shown: shown) }
+    static func height(_ fit: BubbleFit, shown: Shown, chatAbove: CGFloat? = nil) -> CGFloat {
+        if let chatAbove { return chatAbove + bubbleHeight(fit, shown: shown) }
         return margin + bubbleHeight(fit, shown: shown) + footHeight
     }
 
@@ -496,7 +644,8 @@ final class UserRowView: RowView {
         let shown = Shown(textHeight: textHeight, lineTops: tops, open: open)
         let bubbleSize = CGSize(width: fit.innerWidth + padding * 2, height: Self.bubbleHeight(fit, shown: shown))
         let chat = owner?.chat == true
-        let top = chat ? ProseRowView.speakerGap : Self.margin
+        let chatAbove = chat ? (underLine ? 0 : ProseRowView.speakerGap) : nil
+        let top = chatAbove ?? Self.margin
         bubble.frame = CGRect(x: width - bubbleSize.width, y: top, width: bubbleSize.width, height: bubbleSize.height)
         let side = Self.avatarSide
         avatarView.frame = CGRect(x: bubble.frame.minX - Self.avatarGap - side, y: top, width: side, height: side)
@@ -507,7 +656,7 @@ final class UserRowView: RowView {
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
-        return Self.height(fit, shown: shown, chat: chat) + below
+        return Self.height(fit, shown: shown, chatAbove: chatAbove) + below
     }
 
     /// The button under a long message, and the fade over the end of its text while it is cut.
@@ -726,10 +875,8 @@ final class ProseRowView: RowView {
     private let text = RowTextView.make()
     private var found = FoundText()
     private var above: CGFloat = 0
-    private let bubbleView = SurfaceView()
-    private let name = NameLineView()
-    private let face = BotFaceView()
-    private var bubble: ChatBubble?
+    /// What the text is laid out in inside a bubble that hugs it.
+    private var textWidth: CGFloat?
     private var headers: [CodeHeader] = []
     #if os(iOS)
     private var tables: [TableView] = []
@@ -737,9 +884,7 @@ final class ProseRowView: RowView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        bubbleView.stroke = Theme.border
-        bubbleView.radius = 18
-        [bubbleView, name, face, text].forEach { addSubview($0) }
+        addSubview(text)
         text.onSelect = { [weak self] in
             guard let self else { return }
             self.owner?.rowWillSelect(self)
@@ -763,19 +908,8 @@ final class ProseRowView: RowView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ row: RowModel) {
-        // A view that shows another row now ends an arrival of the one before.
-        if row.id != rowID { settle() }
         super.configure(row)
-        guard case .prose(let content, _, let bubble) = row.kind else { return }
-        self.bubble = bubble
-        bubbleView.isHidden = bubble == nil
-        name.isHidden = bubble?.showsName != true
-        face.isHidden = bubble?.showsFace != true
-        if let member = bubble?.member {
-            name.name = member.name
-            name.color = Theme.named(member.color.token) ?? Theme.foreground
-            face.show(member.drawing, color: member.color)
-        }
+        guard case .prose(let content, _) = row.kind else { return }
         found.show(content, in: text)
         text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         text.onQuote = owner?.quotesReplies == true ? { [weak self] words in
@@ -811,8 +945,14 @@ final class ProseRowView: RowView {
 
     override var shownFrame: CGRect { text.frame }
 
+    override func bubbleWidth(_ widest: CGFloat, bubble: ChatBubble) -> CGFloat {
+        let fit = ChatBubble.Fit(bubble, text: text.content, widest: widest)
+        textWidth = fit.textWidth
+        return fit.innerWidth
+    }
+
     override func layout(width: CGFloat) -> CGFloat {
-        if let bubble { return layoutBubble(bubble, width: width) }
+        if chatBubble != nil { return layoutInBubble(width: textWidth ?? width) }
         let before = CGSize(width: text.frame.width - 2 * RowTextView.overhang, height: text.frame.height)
         let height = text.height(forWidth: width)
         text.place(CGRect(x: 0, y: 3 + above, width: width, height: height))
@@ -827,109 +967,16 @@ final class ProseRowView: RowView {
         return height + Self.gap + above
     }
 
-    /// A chat's reply: its text in an outlined bubble, the member's name atop it and its face
-    /// left of it, in the column the transcript leaves for the faces.
-    private func layoutBubble(_ bubble: ChatBubble, width: CGFloat) -> CGFloat {
-        let fit = ChatBubble.Fit(bubble, text: text.content, width: width) { text.height(forWidth: $0) }
-        let padding = BubbleFit.padding
-        bubbleView.frame = CGRect(x: 0, y: above, width: fit.innerWidth + padding * 2, height: fit.height)
-        Self.put(name, CGRect(x: padding, y: above + ChatBubble.nameTop, width: fit.innerWidth, height: ChatBubble.nameHeight))
-        text.place(CGRect(x: padding, y: above + fit.textTop, width: fit.textWidth, height: text.height(forWidth: fit.textWidth)))
-        let side = ChatBubble.faceSide
-        Self.put(face, CGRect(x: -ChatBubble.facesColumn, y: ChatText.onPixels(bubbleView.frame.maxY - side + face.inkBelow(side: side) + 0.001, .down), width: side, height: side))
+    /// A chat's reply: its text inside its part of the bubble, which the row draws around it.
+    private func layoutInBubble(width: CGFloat) -> CGFloat {
+        let height = text.height(forWidth: width)
+        text.place(CGRect(x: 0, y: 0, width: width, height: height))
         placeHeaders()
         #if os(iOS)
         tables = TableView.place(text.tableBoxes(), in: text, reusing: tables)
         #endif
         fadesGrowth = false
-        return above + fit.height
-    }
-
-    /// The bubble takes the place of its member's line: the face and the name move from where the
-    /// line had them, `marks` in the row, to theirs, while the bubble and its text fade in, all on
-    /// the platform's own curve. Only what is seen both where it starts and where it ends moves;
-    /// the rest is simply there. `visible` is what the viewport shows, in the row.
-    func arrive(from marks: MemberRowView.Marks, visible: CGRect) {
-        var moves: [(view: PlatformView, by: CGAffineTransform)] = []
-        if let from = marks.face, !face.isHidden {
-            let to = Self.placed(face)
-            let scale = to.width > 0 ? from.width / to.width : 1
-            if visible.intersects(from), visible.intersects(to) {
-                moves.append((face, CGAffineTransform(translationX: from.midX - to.midX, y: from.midY - to.midY).scaledBy(x: scale, y: scale)))
-            }
-        }
-        if let from = marks.name, !name.isHidden {
-            let placed = Self.placed(name)
-            let to = CGPoint(x: placed.minX, y: placed.minY + ChatBubble.nameBaseline)
-            if visible.contains(from), visible.contains(to) {
-                moves.append((name, CGAffineTransform(translationX: from.x - to.x, y: from.y - to.y)))
-            }
-        }
-        bubbleView.opacity = 0
-        text.opacity = 0
-        #if os(iOS)
-        for move in moves { move.view.transform = move.by }
-        UIView.animate(springDuration: 0.5, bounce: 0, options: [.allowUserInteraction]) {
-            for move in moves { move.view.transform = .identity }
-            self.bubbleView.alpha = 1
-            self.text.alpha = 1
-        }
-        #else
-        // As AppKit animates by default: a quarter of a second on the standard curve.
-        let timing = CAMediaTimingFunction(name: .default)
-        let duration = 0.25
-        for move in moves {
-            guard let layer = move.view.layer else { continue }
-            // The move is about the layer's anchor, which AppKit puts in a corner.
-            let anchor = CGPoint(x: layer.anchorPoint.x * layer.bounds.width, y: layer.anchorPoint.y * layer.bounds.height)
-            let middle = CGPoint(x: layer.bounds.midX - anchor.x, y: layer.bounds.midY - anchor.y)
-            let about = CGAffineTransform(translationX: -middle.x, y: -middle.y).concatenating(move.by).concatenating(CGAffineTransform(translationX: middle.x, y: middle.y))
-            let animation = CABasicAnimation(keyPath: "transform")
-            animation.fromValue = CATransform3DMakeAffineTransform(about)
-            animation.toValue = CATransform3DIdentity
-            animation.duration = duration
-            animation.timingFunction = timing
-            layer.add(animation, forKey: "arrive")
-        }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = duration
-            context.timingFunction = timing
-            bubbleView.animator().alphaValue = 1
-            text.animator().alphaValue = 1
-        }
-        #endif
-    }
-
-    /// Ends an arrival under way, for the row the view shows now.
-    private func settle() {
-        #if os(iOS)
-        for view in [face, name, bubbleView, text] as [UIView] { view.layer.removeAllAnimations() }
-        face.transform = .identity
-        name.transform = .identity
-        #else
-        for view in [face, name, bubbleView, text] as [NSView] { view.layer?.removeAllAnimations() }
-        #endif
-        bubbleView.opacity = 1
-        text.opacity = 1
-    }
-
-    /// Where a view was put, whatever move it is on.
-    private static func placed(_ view: PlatformView) -> CGRect {
-        #if os(iOS)
-        CGRect(x: view.center.x - view.bounds.width / 2, y: view.center.y - view.bounds.height / 2, width: view.bounds.width, height: view.bounds.height)
-        #else
-        view.frame
-        #endif
-    }
-
-    /// Places a view that may be on its way somewhere: on iOS its frame would take its move in.
-    private static func put(_ view: PlatformView, _ rect: CGRect) {
-        #if os(iOS)
-        view.bounds = CGRect(origin: .zero, size: rect.size)
-        view.center = CGPoint(x: rect.midX, y: rect.midY)
-        #else
-        view.frame = rect
-        #endif
+        return height
     }
 
     /// Puts the language and a copy button in the top of every code box.
@@ -1021,7 +1068,11 @@ final class CodeRowView: RowView {
     private var widestLine = 0
 
     static func height(lines: Int) -> CGFloat {
-        CodeHeader.height + bodyHeight(lines: lines) + bottomPadding + 14
+        boxHeight(lines: lines) + 14
+    }
+
+    static func boxHeight(lines: Int) -> CGFloat {
+        CodeHeader.height + bodyHeight(lines: lines) + bottomPadding
     }
 
     private static func bodyHeight(lines: Int) -> CGFloat {
@@ -1345,7 +1396,10 @@ final class ToolRowView: RowView {
         rule.frame = CGRect(x: 0, y: Self.rowHeight + above + Self.ruleGap, width: width, height: 1)
         let stampWidth = stamp.natural.width
         stamp.frame = CGRect(x: width - stampWidth, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
-        guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) }
+        // A closed fold under a chat's answer lets its light reach into the gap under it, so that
+        // the next message stands as far from its words as from a bubble.
+        let chatFold = folds && owner?.chat == true && open != true ? Self.bleed : 0
+        guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) - chatFold }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
             showImages()
@@ -2291,9 +2345,14 @@ final class GapRowView: RowView {
 final class TimeRowView: RowView {
     override var spansFaces: Bool { true }
 
-    static let height = scaled(34)
+    private static let font = PlatformFont.ui(.xs, weight: .medium)
+    private static let lineHeight = ceil(font.ascender - font.descender)
+    /// The time belongs to the message under it: it stands further from what is above it.
+    private static let above = scaled(20)
+    private static let below = scaled(8)
+    static let height = above + lineHeight + below
 
-    private let label = TextLabel(font: .ui(.xs, weight: .medium), color: Theme.mutedForeground)
+    private let label = TextLabel(font: font, color: Theme.mutedForeground)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2310,7 +2369,7 @@ final class TimeRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        label.frame = CGRect(x: 0, y: 0, width: width, height: Self.height)
+        label.frame = CGRect(x: 0, y: Self.above, width: width, height: Self.lineHeight)
         return Self.height
     }
 }

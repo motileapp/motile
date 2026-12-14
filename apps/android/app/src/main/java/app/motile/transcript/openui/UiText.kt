@@ -48,6 +48,7 @@ import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -260,14 +261,23 @@ fun UiLink(node: UiNode, kind: UiKind.Link) {
         Text(kind.text, Modifier.uiNode(node), style = style, color = palette.foreground)
         return
     }
-    Row(
-        Modifier.uiNode(node).clickable(role = Role.Button) { Platform.open(url) }.semantics { role = Role.Button },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(kind.text, Modifier.weight(1f, fill = false), style = style, color = palette.primary)
-        Icon(Symbol.ArrowUpRight, (style.fontSize.value * 0.85f).roundToInt().dp, Modifier.padding(start = 2.dp), color = palette.primary)
+    // The arrow follows the last word on its line, held to it by a word joiner, where the link wraps.
+    val side = (style.fontSize.value * 0.85f).roundToInt().dp
+    val density = LocalDensity.current
+    val arrow = remember(side, density, palette.primary) {
+        val placeholder = with(density) { Placeholder((side + 2.dp).toSp(), side.toSp(), PlaceholderVerticalAlign.TextCenter) }
+        mapOf(LINK_ARROW to InlineTextContent(placeholder) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) { Icon(Symbol.ArrowUpRight, side, color = palette.primary) }
+        })
     }
+    val text = remember(kind.text) { buildAnnotatedString { append(kind.text); append('\u2060'); appendInlineContent(LINK_ARROW, "↗") } }
+    Text(
+        text, Modifier.uiNode(node).clickable(role = Role.Button) { Platform.open(url) }.semantics { role = Role.Button },
+        style = style, color = palette.primary, inlineContent = arrow,
+    )
 }
+
+private const val LINK_ARROW = "arrow"
 
 /** A quote as prose draws one: a bar, the text in from it, and who said it under it. */
 @Composable

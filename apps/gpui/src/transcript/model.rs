@@ -74,7 +74,15 @@ impl RowModel {
                 work_below: false,
             }
         };
-        Self::new(Row { id: Self::PENDING_ID.into(), item: Self::PENDING_ID.into(), nested: false, kind, after: None })
+        Self::new(Row {
+            id: Self::PENDING_ID.into(),
+            item: Self::PENDING_ID.into(),
+            nested: false,
+            kind,
+            after: None,
+            bubble: None,
+            under_line: false,
+        })
     }
 
     pub fn is_pending(&self) -> bool {
@@ -669,8 +677,7 @@ impl Transcript {
             .iter()
             .filter(|row| !known.contains(row.row.id.as_str()))
             .filter_map(|row| {
-                let RowKind::Prose { prose } = &row.row.kind else { return None };
-                let bubble = prose.bubble.as_ref()?;
+                let bubble = row.row.bubble.as_ref()?;
                 let member = bubble.member.as_ref()?;
                 Some((row.row.id.clone(), member.bot_id.clone(), bubble.first, bubble.last))
             })

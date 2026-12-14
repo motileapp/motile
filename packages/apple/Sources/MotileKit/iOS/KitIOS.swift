@@ -870,6 +870,9 @@ extension RowTextView: ProgramSelectable {}
 
 /// Shows code that is wider than the column and scrolls it sideways.
 final class SidewaysScrollView: UIScrollView {
+    /// Whether it fades out at a side with more past it, which shows there is more.
+    var fadesSides = false { didSet { fadeSides() } }
+
     override init(frame: CGRect) {
         super.init(frame: frame)
         showsVerticalScrollIndicator = false
@@ -886,6 +889,20 @@ final class SidewaysScrollView: UIScrollView {
         view.frame = CGRect(origin: .zero, size: size)
         // Only as tall as it is shown, so that it never scrolls up or down.
         contentSize = CGSize(width: size.width, height: 1)
+        fadeSides()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fadeSides()
+    }
+
+    /// The mask lies in the bounds, which move as it scrolls, so it is put where they are.
+    private func fadeSides() {
+        guard fadesSides else { return }
+        let mask = SideFade.mask(layer.mask, size: bounds.size, offset: contentOffset.x, overflow: contentSize.width - bounds.width)
+        mask?.frame.origin = bounds.origin
+        layer.mask = mask
     }
 }
 

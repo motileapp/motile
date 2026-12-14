@@ -517,6 +517,9 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
 | "make a page", "make a diagram page", "make a heatmap page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
+| "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
+| "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
+| "show the ui <name>" (a bot) | Answers with the program `fixtures/openui/<name>.oui` |
 | "delete the page" (a bot) | Deletes the page changed longest ago with `delete_page` |
 | "use the screen" (a bot) | Clicks through the computer use driver and says what the screen said; "for a while" keeps it on three seconds longer |
 | A routine's run (a bot) | Calls `nothing_new` when the routine's prompt says "nothing", fails when it says "fail", updates the "CI health" page when it says "page", runs greet.py when it says "greet.py" (asking first under supervised access), and otherwise reports that the deploys went out fine |
