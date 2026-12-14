@@ -416,9 +416,20 @@ impl Store {
         }
         // The server queues what is sent while the agent works, unless the message steers it.
         let queued = existing.is_some() && self.activity.running && !steers;
+        // Otherwise the message starts the agent, which shows at work under it at once, as it will
+        // once the server has the message, so that the line doesn't push the message up then.
+        let starting = (existing.is_some() && !self.activity.running && !self.activity.out_of_reach)
+            .then(|| Activity { running: true, started_at: Some(now()), ..self.activity.clone() });
+        if let Some(starting) = &starting {
+            self.activity = starting.clone();
+            self.started_by_sending = Some(starting.clone());
+        }
         let files = attached.iter().map(Attachment::attached).collect();
         let pending = RowModel::pending(text.clone(), files, queued, shown);
         self.transcript.update(cx, |transcript, cx| {
+            if let Some(starting) = starting {
+                transcript.set_activity(starting);
+            }
             transcript.set_pending(Some(pending));
             cx.notify();
         });
@@ -446,6 +457,7 @@ impl Store {
             if store.draft_key() != key {
                 return;
             }
+            store.stop_started_by_sending();
             let activity = store.activity.clone();
             let is_empty = store.transcript.update(cx, |transcript, cx| {
                 transcript.set_pending(None);
@@ -528,7 +540,7 @@ impl Store {
         }
         self.told_outbox_errors.retain(|id, _| messages.iter().any(|message| &message.id == id));
         self.outbox = messages;
-        if self.transcript.read(cx).pending.is_none() {
+        if !self.transcript.read(cx).has_pending() {
             self.show_sending_message(cx);
         }
         self.show_outbox_message(cx);
@@ -542,7 +554,7 @@ impl Store {
             self.outbox.iter().rev().find(|message| &message.thread_id == thread_id && message.new_thread.is_none());
         let Some(message) = outgoing else { return };
         let transcript = self.transcript.read(cx);
-        let shown = transcript.pending.is_some() || transcript.rows.iter().any(|row| row.row.item == message.id);
+        let shown = transcript.has_pending() || transcript.rows.iter().any(|row| row.row.item == message.id);
         if shown || transcript.thread_id.as_deref() != Some(thread_id) {
             return;
         }
@@ -570,6 +582,7 @@ impl Store {
         if self.draft_key() != key {
             return;
         }
+        self.stop_started_by_sending();
         let activity = self.activity.clone();
         let is_empty = self.transcript.update(cx, |transcript, cx| {
             transcript.set_pending(None);
@@ -578,6 +591,16 @@ impl Store {
             transcript.is_empty()
         });
         self.transcript_is_empty = is_empty;
+    }
+
+    /// The agent shown at work since a message was sent to it rests again, as the message is back
+    /// in its composer, unless its server said how it is since.
+    fn stop_started_by_sending(&mut self) {
+        let Some(started) = self.started_by_sending.take() else { return };
+        if self.activity == started {
+            self.activity.running = false;
+            self.activity.started_at = None;
+        }
     }
 
     /// Puts a message back in the composer of `key`, before what was written there since.

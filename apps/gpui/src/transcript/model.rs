@@ -85,6 +85,20 @@ impl RowModel {
         })
     }
 
+    /// The time above the message on its way, which starts a chat's run of messages anew.
+    fn pending_time(now: f64) -> Self {
+        let label = motile_core::render::clock::chat_time(now, now, &chrono::Local);
+        Self::new(Row {
+            id: format!("{}/time", Self::PENDING_ID),
+            item: Self::PENDING_ID.into(),
+            nested: false,
+            kind: RowKind::Time { at: now, label },
+            after: None,
+            bubble: None,
+            under_line: false,
+        })
+    }
+
     pub fn is_pending(&self) -> bool {
         self.row.id == Self::PENDING_ID
     }
@@ -162,6 +176,7 @@ pub enum Prepared {
         rows: Vec<Arc<RowModel>>,
         earlier: bool,
         at: Option<ScrollAt>,
+        time_after: Option<f64>,
     },
     AgentRows {
         thread_id: String,
@@ -178,7 +193,7 @@ pub enum Prepared {
 #[allow(clippy::result_large_err)]
 pub fn prepare(event: Event) -> Result<Prepared, Event> {
     match event {
-        Event::Rows { thread_id, reset, start, remove, rows, earlier, at } => Ok(Prepared::Rows {
+        Event::Rows { thread_id, reset, start, remove, rows, earlier, at, time_after } => Ok(Prepared::Rows {
             thread_id,
             reset,
             start,
@@ -186,6 +201,7 @@ pub fn prepare(event: Event) -> Result<Prepared, Event> {
             rows: rows.into_iter().map(|row| Arc::new(RowModel::new(row))).collect(),
             earlier,
             at,
+            time_after,
         }),
         Event::AgentRows { thread_id, agent_id, reset, start, remove, rows, at } => Ok(Prepared::AgentRows {
             thread_id,
@@ -218,8 +234,8 @@ pub enum Item {
     Row(usize),
     /// The line that says the agent works.
     Working,
-    /// The message on its way to the server.
-    Pending,
+    /// The row at that index of the message on its way to the server: it, after the time in a chat.
+    Pending(usize),
     /// The way back to the thread whose agent started this one, above the first row or, with
     /// `true`, under the last.
     StartedBy(bool),
@@ -232,7 +248,7 @@ enum Key {
     Top,
     Row(String),
     Working,
-    Pending,
+    Pending(usize),
     StartedBy(bool),
     Bottom,
 }
@@ -246,7 +262,11 @@ pub struct Transcript {
     pub thread_id: Option<String>,
     /// Shared with the frame that draws them, so that drawing doesn't copy them.
     pub rows: Rc<Vec<Arc<RowModel>>>,
-    pub pending: Option<Arc<RowModel>>,
+    /// The rows of the message on its way, shown after the core's: the message, with the time
+    /// above it when it starts a chat's run of messages anew.
+    pub pending: Vec<Arc<RowModel>>,
+    /// In a chat, when a message sent from then on gets the time above it, as the core says.
+    time_after: Option<f64>,
     pub activity: Activity,
     /// The thread has turns before the first row.
     pub earlier: bool,
@@ -295,7 +315,8 @@ impl Transcript {
         Self {
             thread_id: None,
             rows: Rc::default(),
-            pending: None,
+            pending: Vec::new(),
+            time_after: None,
             activity: Activity::default(),
             earlier: false,
             started_by: None,
@@ -347,7 +368,11 @@ impl Transcript {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.rows.is_empty() && self.pending.is_none()
+        self.rows.is_empty() && self.pending.is_empty()
+    }
+
+    pub fn has_pending(&self) -> bool {
+        !self.pending.is_empty()
     }
 
     /// The turns that changed files, the first one first.
@@ -379,13 +404,13 @@ impl Transcript {
     /// messages that wait for the agent, which are the last rows, the one on its way among them.
     /// Without them it goes under every row.
     fn working_index(&self) -> usize {
-        let pending_queued = self.pending.as_ref().map(|pending| pending.is_queued());
-        let count = self.rows.len() + usize::from(pending_queued.is_some());
+        let count = self.rows.len() + self.pending.len();
         let queued = |index: usize| match self.rows.get(index) {
             Some(row) => row.is_queued(),
-            None => pending_queued == Some(true),
+            None => self.pending.get(index - self.rows.len()).is_some_and(|row| row.is_queued()),
         };
-        let end = count - usize::from(pending_queued == Some(false));
+        let pending_sent = self.pending.last().is_some_and(|row| !row.is_queued());
+        let end = count - if pending_sent { self.pending.len() } else { 0 };
         let mut index = end;
         while index > 0 && queued(index - 1) {
             index -= 1;
@@ -417,15 +442,15 @@ impl Transcript {
             items.push(Item::Row(index));
             keys.push(Key::Row(row.row.id.clone()));
         }
-        if self.pending.is_some() {
-            if working == Some(self.rows.len()) {
+        for index in 0..self.pending.len() {
+            if working == Some(self.rows.len() + index) {
                 items.push(Item::Working);
                 keys.push(Key::Working);
             }
-            items.push(Item::Pending);
-            keys.push(Key::Pending);
+            items.push(Item::Pending(index));
+            keys.push(Key::Pending(index));
         }
-        if working.is_some() && working == Some(self.rows.len() + usize::from(self.pending.is_some())) {
+        if working == Some(self.rows.len() + self.pending.len()) {
             items.push(Item::Working);
             keys.push(Key::Working);
         }
@@ -438,7 +463,7 @@ impl Transcript {
         let same = |old: &Key, new: &Key| {
             old == new
                 && !matches!(new, Key::Row(id) if changed.contains(id))
-                && !(pending_changed && *new == Key::Pending)
+                && !(pending_changed && matches!(new, Key::Pending(_)))
         };
         let prefix = self.keys.iter().zip(&keys).take_while(|(old, new)| same(old, new)).count();
         let room = self.keys.len().min(keys.len()) - prefix;
@@ -461,7 +486,8 @@ impl Transcript {
         self.found = Rc::default();
         self.revealing = None;
         self.lit_words = None;
-        self.pending = None;
+        self.pending.clear();
+        self.time_after = None;
         self.earlier = false;
         self.live = live;
         self.opened_activity = Activity::default();
@@ -609,6 +635,7 @@ impl Transcript {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn apply(
         &mut self,
         reset: bool,
@@ -617,18 +644,20 @@ impl Transcript {
         rows: Vec<Arc<RowModel>>,
         earlier: bool,
         at: Option<ScrollAt>,
+        time_after: Option<f64>,
     ) {
         // A thread opens with a reset: what comes before it was sent while it was last open.
         if self.keeps_rows && !reset {
             return;
         }
         self.earlier = earlier;
+        self.time_after = time_after;
         // The server has the message now, so the copy shown while it travelled goes. Rows put in
         // front are earlier turns.
         let in_front = !reset && start == 0 && remove == 0 && !self.rows.is_empty();
-        let sent = self.pending.is_some() && !in_front && rows.iter().any(|row| row.is_sent_message());
+        let sent = !self.pending.is_empty() && !in_front && rows.iter().any(|row| row.is_sent_message());
         if sent {
-            self.pending = None;
+            self.pending.clear();
         }
         let changed: HashSet<String> = rows.iter().map(|row| row.row.id.clone()).collect();
         if reset {
@@ -707,10 +736,22 @@ impl Transcript {
         }
     }
 
+    /// Shows the message on its way, or takes it away again. In a chat it comes under the time as
+    /// it will once the server has it, so that the time doesn't push it up then. A queued message
+    /// waits under the work, without one.
     pub fn set_pending(&mut self, pending: Option<RowModel>) {
-        self.pending = pending.map(Arc::new);
+        self.pending.clear();
+        if let Some(mut message) = pending {
+            let now = crate::models::now();
+            if message.is_user() && self.time_after.is_some_and(|after| now >= after) {
+                self.pending.push(Arc::new(RowModel::pending_time(now)));
+                // Right under the time, it keeps no gap above it, as the core's row won't.
+                message.row.under_line = true;
+            }
+            self.pending.push(Arc::new(message));
+        }
         self.sync_with(&HashSet::new(), true);
-        if self.pending.is_some() {
+        if !self.pending.is_empty() {
             self.list.scroll_to_end();
         }
     }
@@ -782,7 +823,9 @@ impl Transcript {
     pub fn meta_row(&self, item: &Item) -> Option<String> {
         let index = match item {
             Item::Row(index) => *index,
-            Item::Pending => return self.pending.as_ref().filter(|row| row.is_user()).map(|row| row.row.id.clone()),
+            Item::Pending(index) => {
+                return self.pending.get(*index).filter(|row| row.is_user()).map(|row| row.row.id.clone());
+            }
             Item::Working | Item::Top | Item::Bottom | Item::StartedBy(_) => return None,
         };
         let under = self.rows.get(index)?;
@@ -798,5 +841,63 @@ impl Transcript {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    fn message(queued: bool) -> Option<RowModel> {
+        Some(RowModel::pending("Hi".into(), Vec::new(), queued, Vec::new()))
+    }
+
+    fn time_after(transcript: &mut Transcript, after: Option<f64>) {
+        transcript.apply(true, 0, 0, Vec::new(), false, None, after);
+    }
+
+    fn shown(transcript: &Transcript) -> Vec<String> {
+        transcript.pending.iter().map(|row| row.row.id.clone()).collect()
+    }
+
+    #[test]
+    fn a_chat_shows_the_time_above_a_message_on_its_way_when_it_will_have_one() {
+        let mut transcript = Transcript::new();
+        time_after(&mut transcript, Some(0.));
+        transcript.set_pending(message(false));
+        assert_eq!(shown(&transcript), ["pending/time", "pending"]);
+        assert!(matches!(&transcript.pending[0].row.kind, RowKind::Time { label, .. } if label.starts_with("Today ")));
+        assert_eq!(transcript.items[1..3], [Item::Pending(0), Item::Pending(1)]);
+        assert!(transcript.pending[1].row.under_line, "under the time it keeps no gap, as the core's row won't");
+
+        transcript.set_pending(None);
+        assert!(transcript.pending.is_empty() && transcript.is_empty());
+    }
+
+    #[test]
+    fn a_message_on_its_way_has_no_time_above_it_when_it_wont_or_waits() {
+        let mut transcript = Transcript::new();
+        time_after(&mut transcript, None);
+        transcript.set_pending(message(false));
+        assert_eq!(shown(&transcript), ["pending"]);
+
+        time_after(&mut transcript, Some(crate::models::now() + 3600.));
+        transcript.set_pending(message(false));
+        assert_eq!(shown(&transcript), ["pending"]);
+
+        time_after(&mut transcript, Some(0.));
+        transcript.set_pending(message(true));
+        assert_eq!(shown(&transcript), ["pending"]);
+    }
+
+    #[test]
+    fn the_working_line_goes_under_a_message_on_its_way_and_its_time() {
+        let mut transcript = Transcript::new();
+        time_after(&mut transcript, Some(0.));
+        transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
+        transcript.set_pending(message(false));
+        assert_eq!(transcript.items[1..4], [Item::Pending(0), Item::Pending(1), Item::Working]);
     }
 }

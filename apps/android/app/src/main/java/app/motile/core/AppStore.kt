@@ -549,6 +549,8 @@ class AppStore(private val context: Context) {
     /** The messages on their way to their servers, as the core's outbox keeps them. */
     var outbox by mutableStateOf(emptyList<OutgoingMessage>())
         private set
+    /** The agent shown at work since a message was sent to it, until its server says how it is. */
+    private var startedBySending: Activity? = null
     /** The errors of the outbox's messages already shown, by message and error. */
     private val alertedOutbox = mutableSetOf<String>()
     /** The threads drafts started under another id than theirs, with their drafts. */
@@ -1001,10 +1003,11 @@ class AppStore(private val context: Context) {
                 val rows = event.objects("rows").mapNotNull(RowModel::parse)
                 val earlier = event.bool("earlier")
                 val at = TranscriptPlace.of(event.obj("at"))
+                val timeAfter = event.optionalDouble("time_after")
                 return {
                     if (sideChats.transcript.threadID == threadID) sideChats.transcript.apply(reset, start, remove, rows, earlier, at)
                     if (transcript.threadID == threadID) {
-                        transcript.apply(reset, start, remove, rows, earlier, at)
+                        transcript.apply(reset, start, remove, rows, earlier, at, timeAfter)
                         if (outbox.isNotEmpty()) showOutboxPending()
                         // Assigned only when it changes: rows arrive many times a second.
                         val isEmpty = transcript.isEmpty
@@ -3566,6 +3569,14 @@ class AppStore(private val context: Context) {
         attachmentsByKey = attachmentsByKey - key
         // The server queues what is sent while the agent works, unless the message steers it.
         val queued = existing != null && activity.running && !steers
+        // Otherwise the message starts the agent, which shows at work under it at once, as it will
+        // once the server has the message, so that the line doesn't push the message up then.
+        if (existing != null && !activity.running && !activity.outOfReach) {
+            val starting = activity.copy(running = true, startedAt = Time.now())
+            activity = starting
+            startedBySending = starting
+            transcript.changeActivity(starting)
+        }
         val shown = attached.map { it.attached }
         val known = shownSpans(text, written)
         transcript.setPending(text, shown, queued, known.orEmpty())
@@ -3588,7 +3599,7 @@ class AppStore(private val context: Context) {
             if (draftKey != key) return@send
             transcript.setPending(null)
             transcriptIsEmpty = transcript.isEmpty
-            transcript.changeActivity(activity)
+            stopStartedBySending()
         }
     }
 
@@ -3663,13 +3674,20 @@ class AppStore(private val context: Context) {
         if (draftKey != message.threadID) return
         transcript.setPending(null)
         transcriptIsEmpty = transcript.isEmpty
+        stopStartedBySending()
+    }
+
+    /** The message put back didn't start the agent: it no longer shows at work, unless its server said it is since. */
+    private fun stopStartedBySending() {
+        if (startedBySending != null && activity == startedBySending) activity = activity.copy(running = false, startedAt = null)
+        startedBySending = null
         transcript.changeActivity(activity)
     }
 
     /** The open thread's newest message still in the outbox, on screen as it travels: after a restart, or once the thread's rows took the copy shown away before the server had it. */
     private fun showOutboxPending() {
         val threadID = (selection as? Selection.Thread)?.id ?: return
-        if (transcript.threadID != threadID || transcript.pending != null) return
+        if (transcript.threadID != threadID || transcript.pending.isNotEmpty()) return
         val message = outbox.lastOrNull { it.threadID == threadID && !it.startsThread } ?: return
         if (transcript.has(message.id)) return
         transcript.setPending(message.text, message.attachments)

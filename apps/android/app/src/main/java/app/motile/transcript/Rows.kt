@@ -197,11 +197,17 @@ class RowModel(
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
 
         /** A message on its way to the server. One sent while the agent works will wait for it, so it shows as it will once the server has it. */
-        fun pending(text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false): RowModel {
+        fun pending(
+            text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false,
+            at: Double = Time.now(), underLine: Boolean = false,
+        ): RowModel {
             val message = MessageText(text, emptyList(), skills, muted = queued)
-            val kind = if (queued) Kind.Queued(QueuedContent(message, attachments, "Queued")) else Kind.User(message, attachments, Time.now(), collapsible)
-            return RowModel(pendingID, pendingID, false, kind)
+            val kind = if (queued) Kind.Queued(QueuedContent(message, attachments, "Queued")) else Kind.User(message, attachments, at, collapsible)
+            return RowModel(pendingID, pendingID, false, kind, underLine = underLine)
         }
+
+        /** The time above a chat's message on its way, as the core puts it above the message once the server has it. */
+        fun pendingTime(at: Double): RowModel = RowModel("$pendingID/time", pendingID, false, Kind.TimeLine("Today ${Time.clock(at)}"))
     }
 }
 

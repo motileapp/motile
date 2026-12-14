@@ -67,7 +67,7 @@ fun SideChatSurface(id: String) {
         sideChats.show(id)
         onDispose { sideChats.hide(id) }
     }
-    val previous = if (thread == null && sideChats.transcript.pending == null) store.sideChatsOf(parent.id) else emptyList()
+    val previous = if (thread == null && sideChats.transcript.pending.isEmpty()) store.sideChatsOf(parent.id) else emptyList()
     Column(Modifier.fillMaxSize()) {
         SideChatBar(id, parent, thread)
         Box(Modifier.weight(1f).fillMaxWidth().keyboardPadding()) {

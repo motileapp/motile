@@ -140,7 +140,7 @@ struct TranscriptRepresentable {
             place: { [weak view] in view?.place },
             keep: { [weak view] in view?.keepRows() },
             splice: { [weak view] start, remove, rows in view?.splice(start: start, remove: remove, rows: rows) },
-            pending: { [weak view] row in view?.setPending(row) },
+            pending: { [weak view] rows in view?.setPending(rows) },
             activity: { [weak view] activity in view?.setActivity(activity) },
             recolor: { [weak view] rowID, content in view?.recolor(rowID: rowID, content: content) },
             earlier: { [weak view] earlier in view?.setEarlier(earlier) },

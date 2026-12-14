@@ -101,7 +101,7 @@ class SideChats {
     /** The shown side chat's newest message still in the outbox, on screen as it travels, a first one with the turn it starts. */
     fun showPending() {
         val id = transcript.threadID ?: return
-        if (transcript.pending != null) return
+        if (transcript.pending.isNotEmpty()) return
         val message = store.outbox.lastOrNull { it.threadID == id } ?: return
         if (transcript.has(message.id)) return
         transcript.setPending(message.text, message.attachments)

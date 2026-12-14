@@ -1421,6 +1421,10 @@ pub enum Event {
         /// With `reset`, where the client left the transcript, which shows that in place of the end.
         #[serde(skip_serializing_if = "Option::is_none")]
         at: Option<ScrollAt>,
+        /// In a chat, when a message sent from then on gets the time above it: the client shows
+        /// the time above the message on its way too, so that nothing moves when it arrives.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        time_after: Option<f64>,
     },
     /// What finding in the thread found: how many matches, which is the current one, and where
     /// they are in the rows the client has. Sent again whenever those rows change. `ready` once
