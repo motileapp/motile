@@ -2305,6 +2305,11 @@ enum Time {
         return "\(Int((seconds / 86400).rounded(.up)))d"
     }
 
+    /// The time of day alone, as a chat's bubble shows when it was sent.
+    static func clock(_ timestamp: Double) -> String {
+        Date(timeIntervalSince1970: timestamp).formatted(date: .omitted, time: .shortened)
+    }
+
     /// The time of day, with the date before it when that isn't today.
     static func stamp(_ timestamp: Double) -> String {
         let date = Date(timeIntervalSince1970: timestamp)

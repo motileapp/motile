@@ -341,6 +341,16 @@ pub struct ControlLabel {
     pub chevron_color: Option<Hsla>,
 }
 
+/// Where the baseline of prose words on a control `size` tall stands from its top: the middle of
+/// their capitals and of their small letters is the control's.
+pub fn prose_baseline(size: ControlSize, cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&crate::transcript::rows::font(crate::theme::UI_FONT, FontWeight::NORMAL, false));
+    let text = Pixels::from(crate::theme::PROSE_SIZE);
+    let (cap, x) = (f32::from(system.cap_height(id, text)), f32::from(system.x_height(id, text)));
+    (size.height() / 2. + (cap + x) / 4.).round()
+}
+
 impl ControlLabel {
     pub fn new(size: ControlSize) -> Self {
         Self {
@@ -388,8 +398,8 @@ impl ControlLabel {
         let system = cx.text_system();
         let id = system.resolve_font(&crate::transcript::rows::font(crate::theme::UI_FONT, self.weight(), false));
         let size = Pixels::from(self.text_size());
-        let (cap, x) = (f32::from(system.cap_height(id, size)), f32::from(system.x_height(id, size)));
-        let baseline = (height / 2. + (cap + x) / 4.).round();
+        let x = f32::from(system.x_height(id, size));
+        let baseline = prose_baseline(self.size, cx);
         // A line centres its ascent and descent, which the font gives below its baseline as negative.
         let (ascent, descent) = (f32::from(system.ascent(id, size)), f32::from(system.descent(id, size)).abs());
         let drawn = (height - ascent - descent) / 2. + ascent;

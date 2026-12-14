@@ -1,5 +1,5 @@
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..0ce8402 100644
+index d1896ad..87fce7e 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
 @@ -271,7 +271,7 @@ impl Element for &'static str {
@@ -7,7 +7,7 @@ index d1896ad..0ce8402 100644
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
 -        let layout_id = state.layout(SharedString::from(*self), None, window, cx);
-+        let layout_id = state.layout(SharedString::from(*self), None, Vec::new(), Vec::new(), false, window, cx);
++        let layout_id = state.layout(SharedString::from(*self), None, Vec::new(), Vec::new(), false, None, window, cx);
          (layout_id, state)
      }
  
@@ -16,27 +16,45 @@ index d1896ad..0ce8402 100644
      ) -> (LayoutId, Self::RequestLayoutState) {
          let mut state = TextLayout::default();
 -        let layout_id = state.layout(self.clone(), None, window, cx);
-+        let layout_id = state.layout(self.clone(), None, Vec::new(), Vec::new(), false, window, cx);
++        let layout_id = state.layout(self.clone(), None, Vec::new(), Vec::new(), false, None, window, cx);
          (layout_id, state)
      }
  
-@@ -393,6 +393,9 @@ pub struct StyledText {
+@@ -393,9 +393,26 @@ pub struct StyledText {
      runs: Option<Vec<TextRun>>,
      delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
      delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
 +    spacing: Vec<(usize, Pixels)>,
 +    kept: Vec<Range<usize>>,
 +    fitted: bool,
++    trailing: Option<TrailingRoom>,
      layout: TextLayout,
  }
  
-@@ -404,10 +407,33 @@ impl StyledText {
++/// Room kept after a text's last line for something drawn at its end, as a messenger's time: on
++/// that line, `gap` after its words and `width` wide, where the room it wraps in has it, or else
++/// on a line of its own, `below` under the text.
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub struct TrailingRoom {
++    /// How wide what is drawn there is.
++    pub width: Pixels,
++    /// The room between the last line's words and it.
++    pub gap: Pixels,
++    /// How much taller the text grows when it takes a line of its own.
++    pub below: Pixels,
++}
++
+ impl StyledText {
+     /// Construct a new styled text element from the given string.
+     pub fn new(text: impl Into<SharedString>) -> Self {
+@@ -404,10 +421,40 @@ impl StyledText {
              runs: None,
              delayed_highlights: None,
              delayed_font_family_overrides: None,
 +            spacing: Vec::new(),
 +            kept: Vec::new(),
 +            fitted: false,
++            trailing: None,
              layout: TextLayout::default(),
          }
      }
@@ -61,10 +79,16 @@ index d1896ad..0ce8402 100644
 +        self
 +    }
 +
++    /// Keeps room after its last line, widening it up to the room it wraps in, or else grows taller.
++    pub fn with_trailing(mut self, trailing: Option<TrailingRoom>) -> Self {
++        self.trailing = trailing;
++        self
++    }
++
      /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
      pub fn layout(&self) -> &TextLayout {
          &self.layout
-@@ -571,7 +597,10 @@ impl Element for StyledText {
+@@ -571,7 +618,10 @@ impl Element for StyledText {
              Self::apply_font_family_overrides(runs, overrides);
          }
  
@@ -72,21 +96,22 @@ index d1896ad..0ce8402 100644
 +        let spacing = std::mem::take(&mut self.spacing);
 +        let kept = std::mem::take(&mut self.kept);
 +        let layout_id =
-+            self.layout.layout(self.text.clone(), runs, spacing, kept, self.fitted, window, cx);
++            self.layout.layout(self.text.clone(), runs, spacing, kept, self.fitted, self.trailing, window, cx);
          (layout_id, ())
      }
  
-@@ -635,6 +664,9 @@ impl TextLayout {
+@@ -635,6 +685,10 @@ impl TextLayout {
          &self,
          text: SharedString,
          runs: Option<Vec<TextRun>>,
 +        spacing: Vec<(usize, Pixels)>,
 +        kept: Vec<Range<usize>>,
 +        fitted: bool,
++        trailing: Option<TrailingRoom>,
          window: &mut Window,
          _: &mut App,
      ) -> LayoutId {
-@@ -653,6 +685,8 @@ impl TextLayout {
+@@ -653,6 +707,8 @@ impl TextLayout {
          };
          window.request_measured_layout(Default::default(), {
              let element_state = self.clone();
@@ -95,7 +120,7 @@ index d1896ad..0ce8402 100644
  
              move |known_dimensions, available_space, window, cx| {
                  let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-@@ -663,6 +697,14 @@ impl TextLayout {
+@@ -663,6 +719,14 @@ impl TextLayout {
                  } else {
                      None
                  };
@@ -110,7 +135,7 @@ index d1896ad..0ce8402 100644
  
                  let (truncate_width, truncation_affix, truncate_from) =
                      if let Some(text_overflow) = text_style.text_overflow.clone() {
-@@ -741,13 +783,18 @@ impl TextLayout {
+@@ -741,13 +805,18 @@ impl TextLayout {
                      (text.clone(), Cow::Borrowed(&*runs))
                  };
                  let len = text.len();
@@ -130,7 +155,7 @@ index d1896ad..0ce8402 100644
                          wrap_width,            // Wrap if we know the width.
                          text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                      )
-@@ -766,10 +813,18 @@ impl TextLayout {
+@@ -766,10 +835,30 @@ impl TextLayout {
                  };
  
                  let mut size: Size<Pixels> = Size::default();
@@ -147,10 +172,22 @@ index d1896ad..0ce8402 100644
 +                        line_size.width
 +                    };
 +                    size.width = size.width.max(width).ceil();
++                }
++                if let Some(trailing) = trailing
++                    && let Some(last) = lines.last()
++                {
++                    let needs = last.last_line_end().ceil() + trailing.gap + trailing.width;
++                    if wrap_width.is_none_or(|width| needs <= width) {
++                        size.width = size.width.max(needs);
++                    } else {
++                        let least = wrap_width.map_or(trailing.width, |width| trailing.width.min(width));
++                        size.width = size.width.max(least);
++                        size.height += trailing.below;
++                    }
                  }
  
                  element_state.0.borrow_mut().replace(TextLayoutInner {
-@@ -781,6 +836,9 @@ impl TextLayout {
+@@ -781,6 +870,9 @@ impl TextLayout {
                      size: Some(size),
                      bounds: None,
                  });
@@ -400,10 +437,10 @@ index 0000000..b27121b
 +    }
 +}
 diff --git a/src/text_system.rs b/src/text_system.rs
-index cf6bb10..611e7ab 100644
+index cf6bb10..e36a57d 100644
 --- a/src/text_system.rs
 +++ b/src/text_system.rs
-@@ -441,6 +441,15 @@ impl TextSystem {
+@@ -441,6 +441,24 @@ impl TextSystem {
          Ok(result * font_size)
      }
  
@@ -416,10 +453,19 @@ index cf6bb10..611e7ab 100644
 +        Ok(((bounds / per_em * font_size.0).map(px), px(advance.width / per_em * font_size.0)))
 +    }
 +
++    /// The ink of a character's glyph and its advance, as [`Self::glyph_ink`] gives a glyph's.
++    pub fn char_ink(&self, font_id: FontId, font_size: Pixels, ch: char) -> Result<(Bounds<Pixels>, Pixels)> {
++        let glyph_id = self
++            .platform_text_system
++            .glyph_for_char(font_id, ch)
++            .with_context(|| format!("glyph not found for character '{ch}'"))?;
++        self.glyph_ink(font_id, font_size, glyph_id)
++    }
++
      // Consider removing this?
      /// Returns the shaped layout width of for the given character, in the given font and size.
      pub fn layout_width(&self, font_id: FontId, font_size: Pixels, ch: char) -> Pixels {
-@@ -754,6 +763,21 @@ impl WindowTextSystem {
+@@ -754,6 +772,21 @@ impl WindowTextSystem {
          runs: &[TextRun],
          wrap_width: Option<Pixels>,
          line_clamp: Option<usize>,
@@ -441,7 +487,7 @@ index cf6bb10..611e7ab 100644
      ) -> Result<SmallVec<[WrappedLine; 1]>> {
          let mut runs = runs.iter().filter(|run| run.len > 0).cloned().peekable();
          let mut font_runs = self.font_runs_pool.lock().pop().unwrap_or_default();
-@@ -815,10 +839,22 @@ impl WindowTextSystem {
+@@ -815,10 +848,22 @@ impl WindowTextSystem {
                  run_start += run_len_within_line;
              }
  
@@ -464,7 +510,7 @@ index cf6bb10..611e7ab 100644
                  wrap_width,
                  max_wrap_lines.map(|max| max.saturating_sub(wrapped_lines)),
              );
-@@ -926,6 +962,7 @@ impl WindowTextSystem {
+@@ -926,6 +971,7 @@ impl WindowTextSystem {
              &SharedString::new(text),
              font_size,
              &font_runs,
@@ -472,7 +518,7 @@ index cf6bb10..611e7ab 100644
              force_width,
          );
  
-@@ -946,6 +983,7 @@ impl WindowTextSystem {
+@@ -946,6 +992,7 @@ impl WindowTextSystem {
                      len: buffer.len(),
                      font_id,
                  }],
@@ -481,7 +527,7 @@ index cf6bb10..611e7ab 100644
              )
              .width
 diff --git a/src/text_system/line.rs b/src/text_system/line.rs
-index f521005..b382b05 100644
+index f521005..d974e88 100644
 --- a/src/text_system/line.rs
 +++ b/src/text_system/line.rs
 @@ -1,6 +1,6 @@
@@ -492,7 +538,7 @@ index f521005..b382b05 100644
      WrappedLineLayout, black, fill, point, px, size, underline_y_offset,
  };
  use derive_more::{Deref, DerefMut};
-@@ -450,6 +450,51 @@ pub struct WrappedLine {
+@@ -450,6 +450,62 @@ pub struct WrappedLine {
  }
  
  impl WrappedLine {
@@ -539,6 +585,17 @@ index f521005..b382b05 100644
 +            return (Pixels::ZERO, Pixels::ZERO);
 +        }
 +        ((widest + room).round(), advances.ceil())
++    }
++
++    /// How far its last line's words reach from that line's start, without the space it ends in.
++    pub fn last_line_end(&self) -> Pixels {
++        let layout = &self.layout.unwrapped_layout;
++        let start = self.layout.wrap_boundaries.last().map_or(0, |boundary| {
++            layout.runs[boundary.run_ix].glyphs[boundary.glyph_ix].index
++        });
++        let words = self.text.get(start..).unwrap_or_default();
++        let end = start + words.trim_end_matches([' ', '\t', '\n']).len();
++        layout.x_for_index(end) - layout.x_for_index(start)
 +    }
 +
      /// The length of the underlying, unwrapped layout, in utf-8 bytes.

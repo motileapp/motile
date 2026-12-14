@@ -76,6 +76,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.layout.AlignmentLine
+import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -188,7 +190,6 @@ fun ticking(running: Boolean): Double {
 
 private object Bubble {
     const val PADDING = 14f
-    val radius = 18.dp
     val avatarGap = 8.dp
 }
 
@@ -212,6 +213,10 @@ private fun avatarBeside(avatar: MessageAvatar): Dp {
     return avatarSide() + Bubble.avatarGap
 }
 
+/** Half as tall as a bubble of one line, which is then a pill. */
+@Composable
+fun bubbleRadius(): Dp = avatarSide() / 2
+
 /** The avatar beside a message the user didn't write is a circle as tall as a bubble of one line. */
 @Composable
 private fun avatarSide(): Dp {
@@ -230,7 +235,7 @@ private val messageStyle: TextStyle get() = TextStyle(fontSize = Theme.proseSize
  * in its paragraph. A match's place is from the first one's top.
  */
 @Composable
-private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onCurrent: (Rect, Rect) -> Unit, sent: (Int) -> Int) {
+private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onCurrent: (Rect, Rect) -> Unit, sent: (Int) -> Int, stamp: String? = null) {
     val pieces = remember(text) { paragraphs(text.text) }
     val tops = remember(pieces) { FloatArray(pieces.size) }
     val measurer = rememberTextMeasurer()
@@ -253,10 +258,16 @@ private fun MessageParagraphs(text: AnnotatedString, found: List<FoundSpan>, onC
         val laid = pieces.map { measurer.measure(text.subSequence(it.first, it.last + 1), messageStyle, constraints = room) to 0 }
         val ink = ChatInk.of(laid, this, Theme.proseSize)
         val advance = ink.advance.coerceIn(constraints.minWidth, constraints.maxWidth)
-        val width = ink.ink.coerceIn(constraints.minWidth, constraints.maxWidth)
         val placeables = measurables.map { it.measure(Constraints.fixedWidth(advance)) }
         val gap = Typesetter.BLOCK_GAP.dp.roundToPx()
-        layout(width, placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0)) {
+        val fit = stamp?.let {
+            val last = laid.last().first
+            val time = BubbleStamp.ink(it, this).width
+            BubbleStamp.fit(last.getLineRight(last.lineCount - 1), time, BubbleStamp.gap.roundToPx(), ink.ink, constraints.maxWidth, grows = true)
+        }
+        val width = (fit?.inner ?: ink.ink).coerceIn(constraints.minWidth, constraints.maxWidth)
+        val below = if (fit?.ownLine == true) ChatText.room(this).stampBelowText.roundToPx() else 0
+        layout(width, placeables.sumOf { it.height } + gap * (placeables.size - 1).coerceAtLeast(0) + below) {
             var y = 0
             for (placeable in placeables) {
                 placeable.place(0, y)
@@ -325,49 +336,54 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
         row.underLine -> 0.dp
         else -> ChatBubble.speakerGap.dp
     }
+    val stamp = if (chat) Time.clock(user.at) else null
+    val room = ChatText.room(LocalDensity.current)
+    val density = LocalDensity.current
+    val stampWidth = with(density) { remember(stamp, density) { stamp?.let { BubbleStamp.ink(it, density).width } ?: 0 }.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
-        val shape = RoundedCornerShape(Bubble.radius)
+        val shape = RoundedCornerShape(bubbleRadius())
         WithAvatar(user.avatar, user.sender, beside) {
-            Column(
-                Modifier
-                    .bubbleWidth(beside)
-                    .opacity(Opacity.Disabled, on = pending)
-                    .clip(shape)
-                    .background(palette.backgroundSecondary, shape)
-                    .padding(
-                        start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
-                        top = if (hasFiles) Bubble.PADDING.dp else ChatText.room(LocalDensity.current).top,
-                        bottom = when {
-                            more -> 0.dp
-                            hasText -> ChatText.room(LocalDensity.current).bottom
-                            else -> Bubble.PADDING.dp
-                        },
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CompositionLocalProvider(LocalSurface provides Surface.Secondary) {
-                    if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
-                    if (hasText) {
-                        MessageWithMore(more) {
-                            val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
-                            val found = user.text.found(actions.model.marks(row.id))
-                            val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
-                            MessageSelection(shown) {
-                                MessageParagraphs(text, found, onCurrent = { local, window ->
-                                    actions.currentMatch(row.id, window)
-                                    if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
-                                }, sent = user.text::sentOffset)
-                            }
-                            if (more) {
-                                ActionButton(
-                                    if (open) "Show Less" else "Show More", variant = ButtonVariant.Ghost, prose = true, expanded = open,
-                                    padding = Bubble.PADDING.dp - Cut.inset, stretches = true,
-                                    margin = PaddingValues(start = Cut.inset, top = Cut.gap, bottom = Cut.below),
-                                ) { actions.toggleExpansion(row.id) }
+            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending).clip(shape).background(palette.backgroundSecondary, shape)) {
+                Column(
+                    Modifier
+                        .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)
+                        .padding(
+                            start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
+                            top = if (hasFiles) Bubble.PADDING.dp else room.top,
+                            bottom = when {
+                                more -> 0.dp
+                                hasText -> room.bottom
+                                stamp != null -> Bubble.PADDING.dp + room.stampBelowBox
+                                else -> Bubble.PADDING.dp
+                            },
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CompositionLocalProvider(LocalSurface provides Surface.Secondary) {
+                        if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
+                        if (hasText) {
+                            MessageWithMore(more, stamp) {
+                                val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
+                                val found = user.text.found(actions.model.marks(row.id))
+                                val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
+                                MessageSelection(shown) {
+                                    MessageParagraphs(text, found, onCurrent = { local, window ->
+                                        actions.currentMatch(row.id, window)
+                                        if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
+                                    }, sent = user.text::sentOffset, stamp = stamp.takeIf { !more })
+                                }
+                                if (more) {
+                                    ActionButton(
+                                        if (open) "Show Less" else "Show More", variant = ButtonVariant.Ghost, prose = true, expanded = open,
+                                        padding = Bubble.PADDING.dp - Cut.inset, stretches = true,
+                                        margin = PaddingValues(start = Cut.inset, top = Cut.gap, bottom = Cut.below),
+                                    ) { actions.toggleExpansion(row.id) }
+                                }
                             }
                         }
                     }
                 }
+                if (stamp != null && !more) BubbleTime(stamp, Bubble.PADDING.dp)
             }
         }
         if (!chat) {
@@ -419,19 +435,29 @@ private fun MessageAvatarView(avatar: MessageAvatar, sender: MessageSender, side
 /**
  * A message's text, and under a `more` one the button that shows the rest, whose press takes the
  * strip from the text across the whole bubble. The text is at least as wide as the button's light.
+ * In a chat the message's time ends the button's line.
  */
 @Composable
-private fun MessageWithMore(more: Boolean, content: @Composable () -> Unit) {
-    Layout(content) { measurables, constraints ->
+private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable () -> Unit) {
+    Layout({
+        content()
+        if (more && stamp != null) StampText(stamp)
+    }) { measurables, constraints ->
         val side = Bubble.PADDING.dp.roundToPx()
         val button = measurables.getOrNull(1)?.takeIf { more }
         val least = button?.let { it.maxIntrinsicWidth(constraints.maxHeight) + Cut.inset.roundToPx() - side * 2 } ?: 0
         val text = measurables[0].measure(constraints.copy(minWidth = 0))
         val width = maxOf(text.width, least).coerceAtMost(constraints.maxWidth)
         val placed = button?.measure(Constraints.fixedWidth(width + side * 2))
+        val time = measurables.getOrNull(2)?.measure(Constraints())
+        val after = stamp?.let { BubbleStamp.ink(it, this).after } ?: 0
         layout(width, text.height + (placed?.height ?: 0)) {
             text.place(0, 0)
             placed?.place(-side, text.height)
+            if (placed == null || time == null) return@layout
+            val baseline = placed[FirstBaseline]
+            val y = if (baseline == AlignmentLine.Unspecified) (placed.height - time.height) / 2 else baseline - time[FirstBaseline]
+            time.place(width - time.width + after, text.height + y)
         }
     }
 }
@@ -718,10 +744,15 @@ private fun ToolRow(row: RowModel) {
         }
         if (tool?.asked.isNullOrEmpty()) toolTitle(words, target, failed, running, palette) else questionsTitle(words, target, failed, palette)
     }
-    val inset = if (row.nested) 24.dp else 0.dp
+    val underBubble = fold != null && actions.chat
+    // The rows of an open group stand in from the group's own, and a chat's fold starts its words where its answer's bubble's text does.
+    val inset = when {
+        row.nested -> 24.dp
+        underBubble -> ChatBubbleView.padding
+        else -> 0.dp
+    }
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
-    val underBubble = fold != null && actions.chat
     val top = if (underBubble) Modifier.padding(top = ToolRow.underBubble - 1.dp) else Modifier.padding(top = row.above.dp)
     // A closed fold under a chat's bubble lets its light reach into the gap under it, so that the next bubble isn't further off than the line's words.
     val reach = if (underBubble && open != true) Modifier.layout { measurable, constraints ->

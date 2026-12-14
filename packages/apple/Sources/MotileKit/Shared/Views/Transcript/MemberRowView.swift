@@ -40,6 +40,8 @@ struct ChatBubble {
     let wide: Bool
     /// The part shows text, whose room is measured from its letters, not its line's box.
     let text: Bool
+    /// When the message was sent, which the last part of its bubble shows at its bottom end.
+    let stamp: BubbleStamp?
 
     init(json: JSON, text: Bool, underLine: Bool) {
         member = json.object("member").map(MemberLine.init(json:))
@@ -51,6 +53,7 @@ struct ChatBubble {
         joinsBelow = json.bool("joins_below")
         wide = json.bool("wide")
         self.text = text
+        stamp = BubbleStamp(json.optionalDouble("at"))
     }
 
     /// The room above it, outside the bubble: a little within a run of one speaker's or under its
@@ -62,7 +65,8 @@ struct ChatBubble {
 
     /// The bubble's padding, and the room between the boxes and the text inside it.
     static let padding = BubbleFit.padding
-    static let radius: CGFloat = 18
+    /// Half as tall as a bubble of one line, which is then a pill.
+    static let radius = UserRowView.avatarSide / 2
     /// The room above a box inside a bubble; text stands a paragraph from what is above it.
     static let between = padding
     /// From the top of the part to what it shows, inside the bubble.
@@ -74,11 +78,15 @@ struct ChatBubble {
         return text ? ChatText.onPixels(Self.nameTop + Self.nameToText) : ChatText.onPixels(Self.nameTop + Self.nameBaseline + Self.nameBelow)
     }
 
-    /// From what it shows to the bottom of the part, inside the bubble.
+    /// From what it shows to the bottom of the part, inside the bubble, without the room its time
+    /// may add under it.
     var bottom: CGFloat {
         guard !joinsBelow else { return 0 }
         return text ? ChatText.bottom : Self.padding
     }
+
+    /// The room the time adds under a part that isn't text, to stand clear of what it shows.
+    var stampBelowBox: CGFloat { stamp == nil ? 0 : BubbleStamp.belowBox }
 
     /// The room left of a group chat's bubbles, where the faces stand.
     static let facesColumn = faceSide + faceGap
@@ -111,36 +119,86 @@ struct ChatBubble {
         max(0, width - besides - padding * 2)
     }
 
-    /// How wide the bubble `row` is a part of stands in a column `width` wide, from its left edge
-    /// to its right, or nothing when the row isn't a part of one.
-    static func outerWidth(of row: RowModel, in width: CGFloat) -> CGFloat? {
-        guard let bubble = row.bubble else { return nil }
-        var inner = widest(width)
-        if case .prose(let text, _) = row.kind {
-            inner = Fit(bubble, text: text, widest: inner).innerWidth
-        }
-        return inner + padding * 2
-    }
-
     /// How wide a text part's inside is, and the text in it: as wide as its letters, up to the
-    /// widest, or the widest when the bubble is `wide`.
+    /// widest, or the widest when the bubble is `wide`, and the room its time adds under it.
     struct Fit {
         let innerWidth: CGFloat
         /// What the text is laid out in: as wide as the bubble, or the little wider its last
         /// letters' advance needs.
         let textWidth: CGFloat
+        let stampBelow: CGFloat
 
         init(_ bubble: ChatBubble, text: NSAttributedString, widest: CGFloat) {
-            guard !bubble.wide else {
-                innerWidth = widest
-                textWidth = widest
+            var inner = widest
+            var advance = widest
+            if !bubble.wide {
+                let name = bubble.showsName ? NSAttributedString(string: bubble.member?.name ?? "", attributes: [.font: ChatBubble.nameFont]).size().width : 0
+                let measured = TextMeasure.widths(of: text, wrappingAt: widest)
+                inner = min(widest, max(measured.ink, ceil(name), 12))
+                advance = measured.advance
+            }
+            guard let stamp = bubble.joinsBelow ? nil : bubble.stamp else {
+                innerWidth = inner
+                textWidth = max(inner, advance)
+                stampBelow = 0
                 return
             }
-            let name = bubble.showsName ? NSAttributedString(string: bubble.member?.name ?? "", attributes: [.font: ChatBubble.nameFont]).size().width : 0
-            let measured = TextMeasure.widths(of: text, wrappingAt: widest)
-            innerWidth = min(widest, max(measured.ink, ceil(name), 12))
-            textWidth = max(innerWidth, measured.advance)
+            let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, advance))
+            let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: !bubble.wide)
+            innerWidth = fit.inner
+            textWidth = max(fit.inner, advance)
+            stampBelow = fit.below
         }
+    }
+}
+
+/// When a chat's message was sent, at the bottom end of its bubble as a messenger shows it: on the
+/// text's last line where that has room, or else on a line of its own under it.
+struct BubbleStamp {
+    static let font = Theme.smallFont
+    /// Between the text's last word and the time.
+    static let gap = scaled(10)
+    /// The time's baseline stands as far over the bubble's bottom as the text's last line's.
+    static let baselineAbove = ChatText.inkPadding
+    /// The room a line of its own adds under the text.
+    static let belowText = ChatText.onPixels(ChatText.descent + font.ascender + scaled(3), .up)
+    /// The room it adds under a box, so that it stands clear of it.
+    static let belowBox = max(0, ChatText.onPixels(baselineAbove + font.ascender + scaled(6) - ChatBubble.padding, .up))
+
+    let words: String
+    /// From where its words start to where their last letter's ink ends, which lines up with the
+    /// text's ink above it.
+    let width: CGFloat
+    /// The room the last letter leaves after its ink.
+    private let after: CGFloat
+
+    init?(_ at: Double?) {
+        guard let at else { return nil }
+        words = Time.clock(at)
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: words, attributes: [.font: Self.font]))
+        let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
+        let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds).maxX
+        width = ceil(ink)
+        after = max(0, advance - ink)
+    }
+
+    /// Places `label` so that its words' ink ends at `end`, on `baseline`.
+    func place(_ label: TextLabel, end: CGFloat, baseline: CGFloat) {
+        let advance = width + after
+        // The Mac's field draws its words a little in from its sides.
+        let room = (label.natural.width - advance) / 2
+        label.frame = CGRect(x: end + after - advance - room, y: 0, width: advance + room * 2, height: label.natural.height)
+        label.frame.origin.y = (baseline - label.baselineFromTop).rounded()
+    }
+
+    /// How it fits beside text whose last line ends at `lastLineEnd` in a bubble's inside `inner`
+    /// wide: on that line, or on a bubble that `grows` up to `widest` for it, or on a line of its own.
+    /// Says how wide the inside is then, and the room it adds under the text.
+    func fit(lastLineEnd: CGFloat, inner: CGFloat, widest: CGFloat, grows: Bool) -> (inner: CGFloat, below: CGFloat) {
+        let needs = ceil(lastLineEnd) + Self.gap + width
+        if needs <= inner { return (inner, 0) }
+        if grows && needs <= widest { return (needs, 0) }
+        return (max(inner, min(widest, width)), Self.belowText)
     }
 }
 
@@ -151,6 +209,7 @@ final class BubbleChrome: FlippedView {
     let outline = SurfaceView()
     let name = NameLineView()
     let face = BotFaceView()
+    let stamp = TextLabel(font: BubbleStamp.font, color: Theme.mutedStrongerForeground)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -164,7 +223,7 @@ final class BubbleChrome: FlippedView {
         isUserInteractionEnabled = false
         #endif
         clip.addSubview(outline)
-        [clip, name, face].forEach { addSubview($0) }
+        [clip, name, face, stamp].forEach { addSubview($0) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -176,6 +235,8 @@ final class BubbleChrome: FlippedView {
     func show(_ bubble: ChatBubble) {
         name.isHidden = !bubble.showsName
         face.isHidden = !bubble.showsFace
+        stamp.isHidden = bubble.joinsBelow || bubble.stamp == nil
+        stamp.string = bubble.stamp?.words ?? ""
         guard let member = bubble.member else { return }
         name.name = member.name
         name.color = Theme.named(member.color.token) ?? Theme.foreground
@@ -197,6 +258,8 @@ final class BubbleChrome: FlippedView {
         let side = ChatBubble.faceSide
         let faceY = ChatText.onPixels(bottom - side + face.inkBelow(side: side) + 0.001, .down)
         face.frame = CGRect(x: box.minX - ChatBubble.facesColumn, y: faceY, width: side, height: side)
+        guard let words = bubble.stamp, !bubble.joinsBelow else { return }
+        words.place(stamp, end: box.maxX - ChatBubble.padding, baseline: box.maxY - BubbleStamp.baselineAbove)
     }
 }
 

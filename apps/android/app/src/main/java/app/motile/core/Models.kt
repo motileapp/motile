@@ -2089,6 +2089,10 @@ object Time {
         }
     }
 
+    /** The time of day alone, as a chat's bubble shows when it was sent. */
+    fun clock(timestamp: Double): String =
+        Instant.ofEpochMilli((timestamp * 1000).toLong()).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+
     /** The time of day, with the date before it when that isn't today. */
     fun stamp(timestamp: Double): String {
         val date = Instant.ofEpochMilli((timestamp * 1000).toLong()).atZone(ZoneId.systemDefault())

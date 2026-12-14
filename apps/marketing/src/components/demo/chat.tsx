@@ -215,8 +215,13 @@ export function ChatTranscript({ chat }: { chat: Chat }) {
               />
             ) : (
               <div className="flex justify-end">
-                <Fitted className="max-w-[80%] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]">
-                  <Words text={message.text} chat={chat} />
+                <Fitted
+                  className="relative max-w-[80%] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
+                  stamp={
+                    <Stamp at={message.at} className="right-3.5 bottom-[9px]" />
+                  }
+                >
+                  <Words text={message.text} chat={chat} at={message.at} />
                 </Fitted>
               </div>
             )}
@@ -252,9 +257,10 @@ function BotBubble({
       )}
       <Fitted
         className={cn(
-          "max-w-[80%] rounded-[18px] border px-[13px] pb-2",
+          "relative max-w-[80%] rounded-[18px] border px-[13px] pb-2",
           named ? "pt-2.5" : "pt-[9px]"
         )}
+        stamp={<Stamp at={message.at} className="right-[13px] bottom-2" />}
         heading={
           named && (
             <p
@@ -268,7 +274,7 @@ function BotBubble({
           )
         }
       >
-        <Words text={message.text} chat={chat} />
+        <Words text={message.text} chat={chat} at={message.at} />
       </Fitted>
     </div>
   )
@@ -281,10 +287,12 @@ function BotBubble({
 function Fitted({
   className,
   heading,
+  stamp,
   children,
 }: {
   className: string
   heading?: ReactNode
+  stamp?: ReactNode
   children: ReactNode
 }) {
   const text = useRef<HTMLDivElement>(null)
@@ -308,28 +316,60 @@ function Fitted({
       <div ref={text} className="max-w-full">
         {children}
       </div>
+      {stamp}
     </div>
+  )
+}
+
+/** When a message was sent, at its bubble's bottom end on its last line's baseline. */
+function Stamp({ at, className }: { at: string; className: string }) {
+  return (
+    <span
+      className={cn(
+        "absolute text-(length:--type-md) leading-[18px] whitespace-nowrap",
+        className
+      )}
+    >
+      <span className="text-(length:--type-xs) text-muted-stronger-foreground">
+        {at}
+      </span>
+    </span>
   )
 }
 
 /**
  * A message's words: a newline breaks the line, blank lines start a paragraph a step below, and a
- * member's @name is a chip with its face.
+ * member's @name is a chip with its face. Room as wide as the time it was sent, `at`, ends the last
+ * line, so that the time at the bubble's bottom end stands on that line where it has room, or
+ * else on a line of its own.
  */
-function Words({ text, chat }: { text: string; chat: Chat }) {
-  return text.split(/\n\s*\n/).map((paragraph, index) => (
-    <p
-      key={index}
-      className="text-(length:--type-md) leading-[18px] text-foreground not-last:mb-[5px]"
-    >
-      {paragraph.split("\n").map((line, at) => (
-        <Fragment key={at}>
-          {at > 0 && <br />}
-          <Mentions line={line} chat={chat} />
-        </Fragment>
+function Words({ text, chat, at }: { text: string; chat: Chat; at: string }) {
+  const paragraphs = text.split(/\n\s*\n/)
+  return (
+    <>
+      {paragraphs.map((paragraph, index) => (
+        <p
+          key={index}
+          className="text-(length:--type-md) leading-[18px] text-foreground not-last:mb-[5px]"
+        >
+          {paragraph.split("\n").map((line, row) => (
+            <Fragment key={row}>
+              {row > 0 && <br />}
+              <Mentions line={line} chat={chat} />
+            </Fragment>
+          ))}
+          {index === paragraphs.length - 1 && (
+            <span
+              aria-hidden
+              className="invisible inline-block pl-2.5 text-(length:--type-xs) leading-none whitespace-nowrap"
+            >
+              {at}
+            </span>
+          )}
+        </p>
       ))}
-    </p>
-  ))
+    </>
+  )
 }
 
 function Mentions({ line, chat }: { line: string; chat: Chat }) {

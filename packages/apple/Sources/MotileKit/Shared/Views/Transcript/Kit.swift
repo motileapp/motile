@@ -189,7 +189,7 @@ final class ExpandButton: FlippedView {
     private static let chevronSize = PlatformImage.symbol(.chevronDown, size: size.chevron, trimmed: true).size
     /// The words are mostly small letters, so they sit where the middle of their capitals and of
     /// their small letters is the middle of the light, and the chevron on the small letters' middle.
-    private static let baseline = (size.height / 2 + (font.capHeight + font.xHeight) / 4).rounded()
+    static let baseline = (size.height / 2 + (font.capHeight + font.xHeight) / 4).rounded()
     private static let titles = (more: "Show More", less: "Show Less")
     private static let titleHeight = ceil(titles.more.size(withAttributes: [.font: font]).height)
 

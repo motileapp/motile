@@ -494,6 +494,17 @@ final class TextSystem {
         return (min(ChatText.onPixels(ink + before), fitted), fitted)
     }
 
+    /// Where the last line's words end when it wraps at `width`, or `width` when a code box ends it.
+    func lastLineEnd(forWidth width: CGFloat) -> CGFloat {
+        guard height(forWidth: width) > 0 else { return 0 }
+        let string = storage.string as NSString
+        guard storage.attribute(.motileCode, at: string.length - 1, effectiveRange: nil) == nil else { return width }
+        var last = string.length - 1
+        while last > 0, Self.blank(string.character(at: last)) { last -= 1 }
+        let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: last, length: 1), actualCharacterRange: nil)
+        return layout.boundingRect(forGlyphRange: glyphs, in: container).maxX - container.lineFragmentPadding
+    }
+
     /// Where a letter's ink lies on its line, unless it is a chip's or inline code's, whose box
     /// reaches further.
     private func ink(ofGlyph glyph: Int, in line: CGRect) -> ClosedRange<CGFloat>? {
@@ -608,6 +619,14 @@ enum TextMeasure {
         defer { lock.unlock() }
         system.storage.setAttributedString(text)
         return system.usedWidths(forWidth: width)
+    }
+
+    static func lastLineEnd(of text: NSAttributedString, wrappingAt width: CGFloat) -> CGFloat {
+        guard text.length > 0 else { return 0 }
+        lock.lock()
+        defer { lock.unlock() }
+        system.storage.setAttributedString(text)
+        return system.lastLineEnd(forWidth: width)
     }
 
     static func lineTops(of text: NSAttributedString, count: Int, width: CGFloat) -> [CGFloat] {

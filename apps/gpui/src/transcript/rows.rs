@@ -46,7 +46,8 @@ const META_HEIGHT: f32 = 28.;
 const META_GAP: f32 = 4.;
 pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
 const BUBBLE_PADDING: f32 = 14.;
-const BUBBLE_RADIUS: f32 = 18.;
+/// Half as tall as a bubble of one line, which is then a pill.
+const BUBBLE_RADIUS: f32 = AVATAR_SIDE / 2.;
 /// The avatar beside a message the user didn't write is a circle as tall as a message of one line.
 const AVATAR_SIDE: f32 = 36.;
 const AVATAR_GAP: f32 = 8.;
@@ -271,15 +272,17 @@ struct ParaLook {
     quote: Option<Quoting>,
     /// As wide as its widest line, as a bubble's text is.
     fitted: bool,
+    /// The room its last line keeps for its message's time.
+    trailing: Option<TrailingRoom>,
 }
 
 /// A paragraph of prose, selectable, its links opening in the browser.
 fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Marks>, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let ParaLook { size, weight, color, heading, key, quote, fitted } = look;
+    let ParaLook { size, weight, color, heading, key, quote, fitted, trailing } = look;
     if para.text.is_empty() {
         let runs = vec![run(1, font(theme::UI_FONT, weight, false), color)];
-        return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).into_any_element();
+        return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).trailing(trailing).into_any_element();
     }
     let plain = Plain { family: theme::UI_FONT, size, color, weight, heading };
     let found = marks.map(|marks| marks.in_text(&para.text, para.source)).unwrap_or_default();
@@ -305,6 +308,7 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         .found(found, cx)
         .sent(find::stretch(text, para.source))
         .when(fitted, |text| text.fitted())
+        .trailing(trailing)
         .into_any_element()
 }
 
@@ -317,8 +321,9 @@ enum Breaks {
     /// The room under each line, as the Mac keeps after a paragraph, and blank lines as lines.
     Lines(f32),
     /// A bubble's, set as a reply's paragraphs are: a newline only breaks the line, and blank
-    /// lines end a paragraph, which keeps a reply's paragraph's room under it.
-    Bubble,
+    /// lines end a paragraph, which keeps a reply's paragraph's room under it. The last line keeps
+    /// the room its message's time takes.
+    Bubble(Option<TrailingRoom>),
 }
 
 /// Plain text, selectable, with its web addresses clickable and the names of its skills on chips,
@@ -363,6 +368,10 @@ fn plain(
         let words: SharedString = text[part.clone()].to_string().into();
         let newlines = 1 + words.len() - words.trim_end_matches('\n').len();
         let last = index + 1 == count;
+        let in_bubble = match breaks {
+            Breaks::Bubble(trailing) => Some(trailing.filter(|_| last)),
+            Breaks::Lines(_) => None,
+        };
         let plain = Plain {
             family: theme::UI_FONT,
             size: theme::PROSE_SIZE,
@@ -377,7 +386,7 @@ fn plain(
             .skills(skills)
             .faces(faces)
             .found(found, cx)
-            .when(matches!(breaks, Breaks::Bubble), |text| text.fitted());
+            .when_some(in_bubble, |text, trailing| text.fitted().trailing(trailing));
         let text = match sent.cloned() {
             Some(sent) => {
                 let start = part.start;
@@ -388,7 +397,7 @@ fn plain(
         let under = match breaks {
             Breaks::Lines(_) if last => 0.,
             Breaks::Lines(gap) => gap * newlines as f32,
-            Breaks::Bubble => -((newlines - 1) as f32) * ProseSet::REPLY.line,
+            Breaks::Bubble(_) => -((newlines - 1) as f32) * ProseSet::REPLY.line,
         };
         (div().mb(px(under)).child(text), newlines > 1 || last, last)
     });
@@ -739,8 +748,19 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         Quoting { quote, side_chat }
     });
     let chat = ctx.in_bubble;
-    let column =
-        prose_blocks(&row_id, prepared, chat, key, &copy, quote, Surface::Background, ctx.found.get(&row_id), cx);
+    let trailing = bubble_of(model).and_then(|bubble| BubbleStamp::of(bubble, cx)).map(|stamp| stamp.room(cx));
+    let column = prose_blocks(
+        &row_id,
+        prepared,
+        chat,
+        trailing,
+        key,
+        &copy,
+        quote,
+        Surface::Background,
+        ctx.found.get(&row_id),
+        cx,
+    );
     let grown = ctx.grown.get(&row_id).copied();
     let column = GrowthFade::new(SharedString::from(format!("growth-{row_id}")), grown, colors(cx).background, column);
     if chat {
@@ -844,12 +864,15 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         (false, false) if named => set.name_top,
         (false, false) => BUBBLE_PADDING,
     };
+    let stamp = BubbleStamp::of(bubble, cx);
     let bottom = match (bubble.joins_below, text) {
         (true, _) => 0.,
         (false, true) => set.bottom,
+        (false, false) if stamp.is_some() => BUBBLE_PADDING + BubbleStamp::below_box(cx),
         (false, false) => BUBBLE_PADDING,
     };
     let widest = (ctx.width - room - CHAT_BESIDE).max(0.);
+    let least = stamp.as_ref().map_or(0., |stamp| stamp.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
     let radius = px(BUBBLE_RADIUS);
     let outline = div()
         .absolute()
@@ -868,7 +891,7 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         .child(
             div()
                 .map(|part| if bubble.wide { part.w(px(widest)) } else { part.max_w(px(widest)) })
-                .min_w(px(12. + BUBBLE_PADDING * 2.))
+                .min_w(px(least + BUBBLE_PADDING * 2.))
                 // The outline is drawn over the padding, inside the bubble's bounds.
                 .px(px(BUBBLE_PADDING))
                 .pt(px(top))
@@ -878,7 +901,8 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
                 .flex()
                 .flex_col()
                 .children(name)
-                .child(content),
+                .child(content)
+                .children(stamp.map(|stamp| stamp.element(CHAT_INK_PADDING, cx))),
         )
         .into_any_element()
 }
@@ -914,12 +938,13 @@ impl ProseSet {
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
 /// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, is in the text's colour
-/// and as wide as its widest line.
+/// and as wide as its widest line, and keeps the `trailing` room its message's time takes.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
     prepared: &prose::PreparedProse,
     chat: bool,
+    trailing: Option<TrailingRoom>,
     key: u64,
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
     quote: Option<Quoting>,
@@ -954,7 +979,8 @@ pub fn prose_blocks(
                     ParaStyle::Quote(_) => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.quote),
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
-                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone(), fitted: chat };
+                let trailing = trailing.filter(|_| last);
+                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone(), fitted: chat, trailing };
                 let text = paragraph(id, para, look, marks, cx);
                 let body = text_box(size, line).text_color(color).child(text);
                 let element = match &para.style {
@@ -1014,7 +1040,9 @@ pub fn prose_blocks(
         };
         column = column.child(element);
     }
-    column
+    let ends_in_text = matches!(prepared.blocks.last(), Some(ProseBlock::Para(_)));
+    let below = trailing.filter(|_| !ends_in_text).map_or(0., |trailing| f32::from(trailing.below));
+    column.when(below > 0., |column| column.pb(px(below)))
 }
 
 fn quote_bars(depth: u8, c: &Colors) -> impl IntoElement {
@@ -1067,6 +1095,7 @@ fn table(
                         key,
                         quote: quote.clone(),
                         fitted: false,
+                        trailing: None,
                     };
                     slot.child(
                         text_box(TextSize::Sm, 18.6)
@@ -1199,6 +1228,84 @@ impl ChatText {
     }
 }
 
+/// When a chat's message was sent, at the bottom end of its bubble as a messenger shows it: on the
+/// text's last line where that has room, or else on a line of its own under it.
+struct BubbleStamp {
+    words: String,
+    /// To its last letter's ink, which lines up with the text's above it.
+    width: f32,
+    /// The room its last letter's advance leaves after its ink.
+    after: f32,
+}
+
+impl BubbleStamp {
+    const SIZE: TextSize = TextSize::Xs;
+    const LINE: f32 = 16.;
+    /// Between the text's last word and the time.
+    const GAP: f32 = 10.;
+
+    fn new(at: f64, cx: &App) -> Self {
+        let words = crate::format::clock(at);
+        let text_system = cx.text_system();
+        let id = text_system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+        let size = px(Self::SIZE.points());
+        let advance = |ch: char| text_system.advance(id, size, ch).map_or(0., |advance| f32::from(advance.width));
+        let advances = words.chars().map(advance).sum::<f32>();
+        let after = words
+            .chars()
+            .last()
+            .and_then(|last| text_system.char_ink(id, size, last).ok())
+            .map_or(0., |(ink, advance)| f32::from(advance - ink.right()).max(0.));
+        Self { width: (advances - after).ceil(), after, words }
+    }
+
+    /// The time a bubble's last part shows.
+    fn of(bubble: &Bubble, cx: &App) -> Option<Self> {
+        let at = bubble.at.filter(|_| !bubble.joins_below)?;
+        Some(Self::new(at, cx))
+    }
+
+    /// How far the UI font `size` big stands over its baseline and hangs under it.
+    fn metrics(size: TextSize, cx: &App) -> (f32, f32) {
+        let text_system = cx.text_system();
+        let id = text_system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+        let size = px(size.points());
+        (f32::from(text_system.ascent(id, size)), f32::from(text_system.descent(id, size)).abs())
+    }
+
+    /// The room a line of its own adds under the text.
+    fn below_text(cx: &App) -> f32 {
+        let (_, descent) = Self::metrics(theme::PROSE_SIZE, cx);
+        (descent + Self::metrics(Self::SIZE, cx).0 + 3.).ceil()
+    }
+
+    /// The room it adds under a box, so that it stands clear of it.
+    fn below_box(cx: &App) -> f32 {
+        (CHAT_INK_PADDING + Self::metrics(Self::SIZE, cx).0 + 6. - BUBBLE_PADDING).ceil().max(0.)
+    }
+
+    /// The room it keeps after the text's last line.
+    fn room(&self, cx: &App) -> TrailingRoom {
+        TrailingRoom { width: px(self.width), gap: px(Self::GAP), below: px(Self::below_text(cx)) }
+    }
+
+    /// The time at the end of a bubble's inside, its baseline `baseline_above` over the bubble's bottom.
+    fn element(&self, baseline_above: f32, cx: &App) -> Div {
+        let (ascent, descent) = Self::metrics(Self::SIZE, cx);
+        let baseline = (Self::LINE - ascent - descent) / 2. + ascent;
+        div()
+            .absolute()
+            .right(px(BUBBLE_PADDING - self.after))
+            .bottom(px((baseline_above - (Self::LINE - baseline)).round()))
+            .h(px(Self::LINE))
+            .line_height(px(Self::LINE))
+            .text_size(Self::SIZE)
+            .text_color(colors(cx).muted_stronger_foreground)
+            .whitespace_nowrap()
+            .child(self.words.clone())
+    }
+}
+
 /// The room between a long message's text and the button under it.
 const MORE_GAP: f32 = 8.;
 /// The button's light is this far from the bubble's side, so that its words start where the
@@ -1209,7 +1316,7 @@ const MORE_BELOW: f32 = 10.;
 
 /// The message and the files of a bubble, as wide as they are up to the widest a bubble may be.
 /// A `collapsible` message too long for it is cut, and wants a button under it that shows the
-/// rest; says whether it does.
+/// rest; says whether it does. Unless it does, its last line keeps the `trailing` room its time takes.
 #[allow(clippy::too_many_arguments)]
 fn bubble_content(
     model: &RowModel,
@@ -1218,6 +1325,7 @@ fn bubble_content(
     avatar: MessageAvatar,
     attachments: &[AttachedFile],
     color: Hsla,
+    trailing: Option<TrailingRoom>,
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
@@ -1254,7 +1362,7 @@ fn bubble_content(
                 &found,
                 Some(&sent),
                 color,
-                Breaks::Bubble,
+                Breaks::Bubble(trailing.filter(|_| !more)),
                 row_key(&model.row.id),
                 cx,
             ));
@@ -1361,16 +1469,27 @@ fn user_row(
     let c = colors(cx);
     let text = message.text;
     let copied_text = text.to_string();
+    let chat = is_chat(ctx, cx);
+    let sent = chat.then(|| BubbleStamp::new(at, cx));
+    let trailing = sent.as_ref().map(|sent| sent.room(cx));
     let (bubble, more) =
-        bubble_content(model, message, collapsible, avatar, attachments, c.foreground, ctx, window, cx);
+        bubble_content(model, message, collapsible, avatar, attachments, c.foreground, trailing, ctx, window, cx);
     let bottom = if text.is_empty() {
-        BUBBLE_PADDING
+        BUBBLE_PADDING + sent.as_ref().map_or(0., |_| BubbleStamp::below_box(cx))
     } else if more {
         0.
     } else {
         ChatText::of(cx).bottom
     };
-    let chat = is_chat(ctx, cx);
+    // A cut message's time stands on its button's line.
+    let stamp_baseline = if more {
+        let button = ControlSize::Regular;
+        MORE_BELOW + button.height() - crate::ui::control::prose_baseline(button, cx)
+    } else {
+        CHAT_INK_PADDING
+    };
+    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar);
+    let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
     div()
@@ -1399,9 +1518,11 @@ fn user_row(
                 .children(message_avatar(model, avatar, sender, ctx))
                 .child(
                     bubble
+                        .relative()
                         .when(more, |bubble| bubble.child(more_button(model, ctx)))
-                        .max_w(px(bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar)))
-                        .min_w(px(12. + BUBBLE_PADDING * 2.))
+                        .children(sent.map(|sent| sent.element(stamp_baseline, cx)))
+                        .max_w(px(widest))
+                        .min_w(px(least + BUBBLE_PADDING * 2.))
                         .pb(px(bottom))
                         .bg(c.background_secondary)
                         .rounded(px(BUBBLE_RADIUS))
@@ -1529,6 +1650,7 @@ fn queued_row(
                         MessageAvatar::None,
                         attachments,
                         c.muted_foreground,
+                        None,
                         ctx,
                         window,
                         cx,
@@ -1689,7 +1811,16 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
     let c = colors(cx);
     let row_id = model.row.id.clone();
     let expanded_here = ctx.expanded.contains(&row_id);
-    let inset = if model.row.nested { 24. } else { 0. };
+    // A chat's fold is one small line, its words close under its answer and starting where its
+    // bubble's text does.
+    let chat_fold = matches!(model.row.kind, RowKind::Fold { .. }) && is_chat(ctx, cx);
+    let inset = if model.row.nested {
+        24.
+    } else if chat_fold {
+        BUBBLE_PADDING
+    } else {
+        0.
+    };
     let mut detail: Option<Div> = None;
     let line = match &model.row.kind {
         RowKind::Tool { tool } => {
@@ -1795,8 +1926,6 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         _ => return div().into_any_element(),
     };
     let toggles_in_core = matches!(model.row.kind, RowKind::Group { .. } | RowKind::Fold { .. });
-    // A chat's fold is one small line, its words close under its answer.
-    let chat_fold = matches!(model.row.kind, RowKind::Fold { .. }) && is_chat(ctx, cx);
     let started = match model.row.kind {
         RowKind::Fold { at, .. } if !chat_fold => Some(at),
         _ => None,
