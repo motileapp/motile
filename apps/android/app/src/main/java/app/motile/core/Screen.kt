@@ -97,7 +97,7 @@ class ScreenModel {
     var pictureInPicture by mutableStateOf<String?>(null)
     /** The server whose screen covers the whole screen, while it does. */
     var fullScreen by mutableStateOf<String?>(null)
-    /** Where on each server's screen its picture zooms in next: a dialog to answer. */
+    /** Where on each server's screen its picture zooms in next, once: a dialog to answer. */
     val focus = mutableStateMapOf<String, ScreenFocus>()
 
     private class Viewer(val serverID: String, val pixels: IntSize, val background: Boolean)
