@@ -3195,9 +3195,13 @@ class AppStore(private val context: Context) {
         AlertNotifications.cancel(context, thread.id)
         activity = Activity.of(thread)
         transcript.begin(thread.id, keepingRows = true)
+        transcriptIsEmpty = transcript.isEmpty
         showOutboxPending()
         core.send("open_thread", json("server_id" to thread.serverID, "thread_id" to thread.id)) { result ->
-            if (result.isFailure && transcript.threadID == thread.id) transcript.dropKeptRows()
+            if (result.isFailure && transcript.threadID == thread.id) {
+                transcript.dropKeptRows()
+                transcriptIsEmpty = transcript.isEmpty
+            }
         }
         core.send("mark_seen", json("thread_id" to thread.id))
         readGit(fetch = true)
