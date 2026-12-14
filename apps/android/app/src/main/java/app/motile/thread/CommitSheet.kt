@@ -164,7 +164,7 @@ private fun FileRow(file: ChangedFile, isExcluded: Boolean, editing: Boolean, to
 
 /** The lines added and removed, as git counts them. */
 @Composable
-private fun LineCounts(added: Int, removed: Int) {
+fun LineCounts(added: Int, removed: Int) {
     val palette = Theme.colors
     val style = Theme.uiDigits(TextSize.Xs, FontWeight.Medium)
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

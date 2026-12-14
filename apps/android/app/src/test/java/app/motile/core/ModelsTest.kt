@@ -16,6 +16,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Locale
 
 class ModelsTest {
     private fun thread(id: String, position: Double, section: String = "active", doneAt: Double? = null, snoozedUntil: Double? = null) = ThreadInfo(
@@ -136,6 +137,57 @@ class ModelsTest {
         assertEquals(listOf("motile"), projects.matching("YEKTA mot").map { it.name })
         assertEquals(listOf("Notes"), projects.matching("srv notes").map { it.name })
         assertTrue(projects.matching("motile srv").isEmpty())
+    }
+
+    @Test
+    fun aMemoryFileIsNamedAndDescribedByItsKind() {
+        fun file(path: String, kind: String, bytes: Int = 10, lines: Int = 1, by: String? = null) = MemoryFile(
+            json("path" to path, "kind" to kind, "bytes" to bytes, "lines" to lines, "preview" to "", "changed_at" to 0.0, "by" to by),
+        )
+        val locale = Locale.getDefault()
+        Locale.setDefault(Locale.US)
+        try {
+            assertEquals("December 2026", file("memory/journal/2026-12.md", "journal").name)
+        } finally {
+            Locale.setDefault(locale)
+        }
+        assertEquals("MEMORY.md", file("MEMORY.md", "index").name)
+        assertEquals("trips.md", file("memory/trips.md", "topic").name)
+        assertEquals("2026-13.md", file("memory/journal/2026-13.md", "journal").name)
+        assertEquals("14 lines · 2h ago · You", file("MEMORY.md", "index", lines = 14, by = "You").detail(now = 2 * 3600.0))
+        assertEquals("1 line · just now", file("memory/trips.md", "topic").detail(now = 30.0))
+        assertEquals("3 entries · 5m ago", file("memory/journal/2026-12.md", "journal", lines = 3).detail(now = 300.0))
+        assertEquals("1 entry · 2d ago", file("memory/journal/2026-11.md", "journal").detail(now = 2 * 86400.0))
+        assertEquals("Empty", file("memory/trips.md", "topic", bytes = 0, lines = 0, by = "You").detail(now = 300.0))
+    }
+
+    @Test
+    fun aMemoryLinkOpensTheFileItNames() {
+        assertEquals("memory/deploys.md", MemoryFile.pathOf("motile-memory:memory/deploys.md"))
+        assertNull(MemoryFile.pathOf("https://motile.app"))
+        assertNull(MemoryFile.pathOf("motile-memory:"))
+        assertEquals("memory/my notes.md", MemoryFile.pathOf("motile-memory:memory/my%20notes.md"))
+        assertEquals("memory/50%25 done.md", MemoryFile.pathOf("motile-memory:memory/50%2525%20done.md"))
+        assertEquals("memory/c++.md", MemoryFile.pathOf("motile-memory:memory/c++.md"))
+        assertEquals(MemoryFile.Kind.Topic, MemoryFile.of("memory/deploys.md").kind)
+        assertEquals(MemoryFile.Kind.Journal, MemoryFile.of("memory/journal/2026-12.md").kind)
+        val index = MemoryFile.of("MEMORY.md")
+        assertEquals(MemoryFile.Kind.Index, index.kind)
+        assertEquals("", index.preview)
+        assertEquals(0, index.bytes)
+    }
+
+    @Test
+    fun aJournalMonthOffersItsEarlierEntriesAPageAtATime() {
+        assertEquals("Show 1 earlier entry", MemoryFile.showEarlier(1))
+        assertEquals("Show 37 earlier entries", MemoryFile.showEarlier(37))
+        assertEquals("Show 100 earlier entries", MemoryFile.showEarlier(250))
+    }
+
+    @Test
+    fun aBotKeepsWhenItsMemoryLastChanged() {
+        assertEquals(1765700000.5, BotInfo.of(json("id" to "b", "memory_changed_at" to 1765700000.5)).memoryChangedAt, 0.0)
+        assertEquals(0.0, BotInfo.of(json("id" to "b")).memoryChangedAt, 0.0)
     }
 
     @Test

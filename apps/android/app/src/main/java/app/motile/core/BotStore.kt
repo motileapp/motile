@@ -7,6 +7,10 @@ import app.motile.panel.PanelTab
 import app.motile.platform.Platform
 import app.motile.transcript.RowModel
 import app.motile.ui.MenuBuilder
+import java.net.URLDecoder
+import java.time.Month
+import java.time.format.TextStyle
+import java.util.Locale
 import java.util.TimeZone
 import java.util.UUID
 
@@ -260,6 +264,45 @@ fun AppStore.writeBotFile(bot: BotInfo, file: String, text: String, done: (Boole
     }
 }
 
+/** The bot's memory files: `MEMORY.md`, its topics by name, then the journal's months, the latest first. */
+fun AppStore.memoryFiles(bot: BotInfo, done: (Result<List<MemoryFile>>) -> Unit) {
+    val request = mapOf("type" to "bot_memory_files", "bot_id" to bot.id)
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        done(result.map { answer -> answer.objects("files").map(::MemoryFile) })
+    }
+}
+
+/** A memory file's text: of a journal's month only its latest entries, with how many `earlier` ones it leaves out. */
+data class MemoryRead(val text: String, val earlier: Int)
+
+/** Reads the file, of a journal's month only its latest `entries`. */
+fun AppStore.readMemory(bot: BotInfo, path: String, entries: Int? = null, done: (Result<MemoryRead>) -> Unit) {
+    val request = buildMap {
+        put("type", "read_bot_memory")
+        put("bot_id", bot.id)
+        put("path", path)
+        if (entries != null) put("entries", entries)
+    }
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        done(result.map { MemoryRead(it.string("text"), it.int("earlier")) })
+    }
+}
+
+/** Writes the file, refused when it no longer has `base`, the text the user changed. */
+fun AppStore.writeMemory(bot: BotInfo, path: String, text: String, base: String?, done: (Boolean) -> Unit) {
+    val request = buildMap {
+        put("type", "write_bot_memory")
+        put("bot_id", bot.id)
+        put("path", path)
+        put("text", text)
+        if (base != null) put("base", base)
+    }
+    core.send("request", mapOf("server_id" to bot.serverID, "request" to request)) { result ->
+        if (result.isFailure) alert(result)
+        done(result.isSuccess)
+    }
+}
+
 /** The versions of the bot's memory its server keeps, the latest first. */
 fun AppStore.memoryHistory(bot: BotInfo, done: (Result<List<MemoryVersion>>) -> Unit) {
     val request = mapOf("type" to "bot_memory_history", "bot_id" to bot.id)
@@ -282,6 +325,80 @@ fun AppStore.restoreMemoryVersion(bot: BotInfo, version: MemoryVersion, done: (B
     }
 }
 
+/** One of a bot's memory files, as the Memory tab lists it. */
+data class MemoryFile(
+    val path: String,
+    val kind: Kind,
+    val bytes: Int,
+    val lines: Int,
+    val preview: String,
+    val changedAt: Double,
+    val by: String?,
+) {
+    enum class Kind { Index, Topic, Journal }
+
+    constructor(json: JSON) : this(
+        json.string("path"), Kind.entries.firstOrNull { it.name.lowercase() == json.string("kind") } ?: Kind.Topic,
+        json.int("bytes"), json.int("lines"), json.string("preview"), json.double("changed_at"), json.optionalString("by"),
+    )
+
+    companion object {
+        /** What a link to one of the memory's files starts with, before its path. */
+        const val LINK_SCHEME = "motile-memory:"
+
+        /** How many entries of a journal's month are read at a time. */
+        const val JOURNAL_PAGE = 100
+
+        /** The file a link names, before the list has it. */
+        fun of(path: String): MemoryFile {
+            val kind = when {
+                path == "MEMORY.md" -> Kind.Index
+                path.startsWith("memory/journal/") -> Kind.Journal
+                else -> Kind.Topic
+            }
+            return MemoryFile(path, kind, bytes = 0, lines = 0, preview = "", changedAt = 0.0, by = null)
+        }
+
+        /** The path a memory link opens, percent-decoded: `motile-memory:memory/my%20notes.md` opens `memory/my notes.md`. */
+        fun pathOf(url: String): String? {
+            if (!url.startsWith(LINK_SCHEME)) return null
+            val path = url.removePrefix(LINK_SCHEME).takeIf { it.isNotEmpty() } ?: return null
+            // URLDecoder reads `+` as a space, which a path's `+` is not.
+            return runCatching { URLDecoder.decode(path.replace("+", "%2B"), "UTF-8") }.getOrDefault(path)
+        }
+
+        /** "Show 100 earlier entries", or as many as are left. */
+        fun showEarlier(earlier: Int): String {
+            val count = minOf(earlier, JOURNAL_PAGE)
+            return if (count == 1) "Show 1 earlier entry" else "Show $count earlier entries"
+        }
+    }
+
+    /** `MEMORY.md`, a topic's file name, or a journal's month: "December 2026". */
+    val name: String
+        get() {
+            val file = path.substringAfterLast('/')
+            if (kind != Kind.Journal) return file
+            val parts = file.replace(".md", "").split("-").mapNotNull { it.toIntOrNull() }
+            if (parts.size != 2 || parts[1] !in 1..12) return file
+            return "${Month.of(parts[1]).getDisplayName(TextStyle.FULL_STANDALONE, Locale.getDefault())} ${parts[0]}"
+        }
+
+    /** "14 lines · 2h ago · You", or a journal's "3 entries · 2h ago". */
+    fun detail(now: Double = Time.now()): String {
+        if (bytes <= 0) return "Empty"
+        val count = if (kind == Kind.Journal) {
+            if (lines == 1) "1 entry" else "$lines entries"
+        } else {
+            if (lines == 1) "1 line" else "$lines lines"
+        }
+        return (listOf(count, agoText(changedAt, now)) + listOfNotNull(by)).joinToString(" · ")
+    }
+}
+
+/** "5m ago", or "just now". */
+private fun agoText(at: Double, now: Double): String = Time.ago(at, now).let { if (it == "now") "just now" else "$it ago" }
+
 /** A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server keeps. */
 data class MemoryVersion(
     val id: Long,
@@ -298,15 +415,16 @@ data class MemoryVersion(
         json.int("added"), json.int("removed"),
     )
 
-    /** "5m ago · memory/trips.md · +2 −1", as its row says it under who changed it. */
-    val detail: String
-        get() {
-            val ago = Time.ago(savedAt).let { if (it == "now") "just now" else "$it ago" }
-            val parts = mutableListOf(ago)
-            if (path != "MEMORY.md") parts += path
-            if (deleted) parts += "Deleted · −$removed" else if (added > 0 || removed > 0) parts += "+$added −$removed"
-            return parts.joinToString(" · ")
-        }
+    /**
+     * "5m ago · memory/trips.md", as its row says it under who changed it, the file left out in that file's own
+     * history; the lines it changed are beside who did.
+     */
+    fun detail(showsPath: Boolean): String {
+        val parts = mutableListOf(agoText(savedAt, Time.now()))
+        if (showsPath && path != "MEMORY.md") parts += path
+        if (deleted) parts += "Deleted"
+        return parts.joinToString(" · ")
+    }
 }
 
 fun AppStore.openBotSettings(bot: BotInfo) {

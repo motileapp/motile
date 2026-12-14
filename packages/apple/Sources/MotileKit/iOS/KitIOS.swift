@@ -545,6 +545,8 @@ final class RowTextView: UITextView, UITextViewDelegate {
     var onQuoteLink: ((QuoteLink) -> Void)?
     /// Opens the file a chip points at.
     var onFileLink: ((FileLink) -> Void)?
+    /// Opens a link before anything else does, saying whether it did.
+    var onLink: ((URL) -> Bool)?
     /// Opens the sheet of the model, the server or the member a chip names, given the chip's place in the view, and says when it closes.
     var onMentionLink: ((ChipMention, CGRect, _ closed: @escaping () -> Void) -> Void)?
     /// Quotes the words selected, or starts a side chat that quotes them, which the menu of a selection offers.
@@ -745,6 +747,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
     }
 
     private func open(_ url: URL) {
+        if onLink?(url) == true { return }
         if let file = FileLink(url: url) {
             onFileLink?(file)
         } else if let quote = system.storage.quoteLink(to: url) {

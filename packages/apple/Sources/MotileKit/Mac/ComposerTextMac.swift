@@ -141,7 +141,8 @@ struct ComposerTextView: NSViewRepresentable {
             pendingText.strike(struck, in: storage)
             view.needsDisplay = true
         }
-        if view.isEditable != pending.isEmpty { view.isEditable = pending.isEmpty }
+        let editable = pending.isEmpty && context.environment.isEnabled
+        if view.isEditable != editable { view.isEditable = editable }
         if let pick = skills?.pick, pick.id != context.coordinator.picked {
             context.coordinator.picked = pick.id
             // Out of the view update, so that the text and the height it writes are taken.

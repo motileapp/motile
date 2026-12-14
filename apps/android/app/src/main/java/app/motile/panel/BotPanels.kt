@@ -1,8 +1,10 @@
 package app.motile.panel
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,66 +12,30 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import app.motile.LocalStore
-import app.motile.core.BotInfo
-import app.motile.core.GroupFace
-import app.motile.core.GroupInfo
-import app.motile.core.PageInfo
-import app.motile.core.RoutineInfo
-import app.motile.core.Selection
-import app.motile.core.bot
-import app.motile.core.deleteRoutine
-import app.motile.core.objects
-import app.motile.core.openGroupSettings
-import app.motile.core.openPage
-import app.motile.core.MemoryVersion
-import app.motile.core.memoryHistory
-import app.motile.core.readBotFile
-import app.motile.core.readMemoryVersion
-import app.motile.core.restoreMemoryVersion
-import app.motile.core.runRoutine
-import app.motile.core.setRoutine
-import app.motile.core.writeBotFile
-import app.motile.platform.Platform
-import app.motile.platform.Symbol
-import app.motile.theme.ControlSize
-import app.motile.theme.IconSize
-import app.motile.theme.LocalPalette
-import app.motile.theme.TextSize
-import app.motile.ui.ActionButton
-import app.motile.ui.BotFace
-import app.motile.ui.ButtonVariant
-import app.motile.ui.ContextMenuArea
-import app.motile.ui.HighlightButton
-import app.motile.ui.Icon
-import app.motile.ui.Switch
-import app.motile.ui.Text
-import app.motile.ui.TextArea
-import app.motile.ui.beside
-import app.motile.core.JSON
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -82,11 +48,60 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
+import app.motile.LocalStore
 import app.motile.composer.FirstThatFits
+import app.motile.core.BotInfo
+import app.motile.core.GroupFace
+import app.motile.core.GroupInfo
+import app.motile.core.JSON
+import app.motile.core.Loaded
+import app.motile.core.MemoryFile
+import app.motile.core.MemoryVersion
+import app.motile.core.PageInfo
+import app.motile.core.RoutineInfo
+import app.motile.core.Selection
+import app.motile.core.bot
+import app.motile.core.deleteRoutine
+import app.motile.core.memoryFiles
+import app.motile.core.memoryHistory
+import app.motile.core.objects
+import app.motile.core.openGroupSettings
+import app.motile.core.openPage
+import app.motile.core.readMemory
+import app.motile.core.readMemoryVersion
+import app.motile.core.restoreMemoryVersion
+import app.motile.core.runRoutine
+import app.motile.core.setRoutine
+import app.motile.core.writeMemory
+import app.motile.platform.Platform
+import app.motile.platform.Symbol
 import app.motile.platform.scaled
+import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
+import app.motile.theme.LocalPalette
+import app.motile.theme.TextSize
+import app.motile.theme.symbolSide
+import app.motile.thread.LineCounts
+import app.motile.ui.ActionButton
+import app.motile.ui.BotFace
+import app.motile.ui.ButtonVariant
+import app.motile.ui.ContextMenuArea
+import app.motile.ui.HighlightButton
+import app.motile.ui.Icon
+import app.motile.ui.Switch
+import app.motile.ui.Text
+import app.motile.ui.TextArea
+import app.motile.ui.beside
 import app.motile.ui.fadesHiddenSides
 import kotlin.math.roundToInt
 
@@ -326,7 +341,7 @@ private fun PageRow(page: PageInfo, open: Boolean, onClick: () -> Unit) {
     }
 }
 
-/** What a bot's memory is, as it was last read. */
+/** What a memory file or a version of it is, as it was last read. */
 private sealed interface Memory {
     data object Loading : Memory
     data class Failed(val message: String) : Memory
@@ -334,35 +349,163 @@ private sealed interface Memory {
     data class Ready(val text: String, val blocks: List<JSON>) : Memory
 }
 
+/**
+ * The file shown in place of the list, with its text once read. Of a journal's month, how many of its latest `entries` were last
+ * read, how many `earlier` ones weren't, and how many are `asking` while more are read.
+ */
+private data class OpenedFile(
+    val file: MemoryFile,
+    val text: Memory = Memory.Loading,
+    val entries: Int? = if (file.kind == MemoryFile.Kind.Journal) MemoryFile.JOURNAL_PAGE else null,
+    val earlier: Int = 0,
+    val asking: Int? = null,
+) {
+    val readingEarlier: Boolean get() = asking != null
+}
+
 /** A version of the memory, shown with its text once that is read. */
 private data class OpenedVersion(val version: MemoryVersion, val text: Memory)
 
-/** A bot's `MEMORY.md`, shown as it reads, and edited in place; and the versions of its memory its server keeps, each of which it can restore. */
+/** How many times the memory surface asked for each thing, so that only the answer to its latest ask is shown. */
+private class MemoryAsks {
+    var file = 0
+    var list = 0
+    var history = 0
+    var edit = 0
+}
+
+/**
+ * A bot's memory as its files: `MEMORY.md`, its topics and its journal's months. A file opens as it reads, and is edited in place; and
+ * the versions its server keeps can each be restored. What is shown is read again whenever the memory changes.
+ */
 @Composable
 fun BotMemorySurface(bot: BotInfo) {
     val store = LocalStore.current
-    var memory by remember(bot.id) { mutableStateOf<Memory>(Memory.Loading) }
-    var draft by remember(bot.id) { mutableStateOf<String?>(null) }
-    var saving by remember { mutableStateOf(false) }
+    var files by remember(bot.id) { mutableStateOf<Loaded<List<MemoryFile>>>(Loaded.Loading) }
     var asked by remember { mutableIntStateOf(0) }
-    /** The versions, while they are shown in place of the memory. */
-    var history by remember(bot.id) { mutableStateOf<History?>(null) }
+    var file by remember(bot.id) { mutableStateOf<OpenedFile?>(null) }
+    var draft by remember(bot.id) { mutableStateOf<String?>(null) }
+    /** The text the draft was begun from, which a save is refused without. */
+    var base by remember(bot.id) { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    /** The versions, while they are shown: of the open file, or of every file. */
+    var history by remember(bot.id) { mutableStateOf<Loaded<List<MemoryVersion>>?>(null) }
     var opened by remember(bot.id) { mutableStateOf<OpenedVersion?>(null) }
     var restoring by remember { mutableStateOf(false) }
-    val ready = memory as? Memory.Ready
-    fun show(text: String) {
-        store.core.send("markdown", mapOf("text" to text), read = { it.objects("blocks") }) { result ->
-            memory = Memory.Ready(text, result.getOrNull() ?: emptyList())
+    val asks = remember(bot.id) { MemoryAsks() }
+    /** Shows the file's text once its links are set, unless the file was asked for again meanwhile. */
+    fun show(text: String, of: MemoryFile, entries: Int?, earlier: Int, ask: Int) {
+        store.core.send("markdown", mapOf("text" to text, "memory" to true), read = { it.objects("blocks") }) { result ->
+            if (asks.file != ask) return@send
+            val shown = file ?: return@send
+            if (shown.file.path != of.path) return@send
+            file = shown.copy(text = Memory.Ready(text, result.getOrNull() ?: emptyList()), entries = entries, earlier = earlier, asking = null)
+        }
+    }
+    /** Reads the file, of a journal's month its latest `entries`, showing what it showed until it is read. */
+    fun read(of: MemoryFile, entries: Int?) {
+        val ask = ++asks.file
+        store.readMemory(bot, of.path, entries) { result ->
+            if (asks.file != ask) return@readMemory
+            val shown = file ?: return@readMemory
+            if (shown.file.path != of.path) return@readMemory
+            result.onSuccess { show(it.text, of, entries, it.earlier, ask) }.onFailure {
+                file = if (shown.text is Memory.Ready) shown.copy(asking = null) else shown.copy(text = Memory.Failed(it.message ?: "Couldn't read that file."))
+            }
+        }
+    }
+    fun openFile(of: MemoryFile) {
+        val opening = OpenedFile(of)
+        file = opening
+        read(of, opening.entries)
+    }
+    fun readEarlier() {
+        val shown = file ?: return
+        val entries = shown.entries ?: return
+        if (shown.readingEarlier) return
+        val asking = entries + MemoryFile.JOURNAL_PAGE
+        file = shown.copy(asking = asking)
+        read(shown.file, asking)
+    }
+    fun close() {
+        asks.file += 1
+        asks.edit += 1
+        file = null
+        draft = null
+        base = null
+        asked += 1
+    }
+    fun loadFiles() {
+        val ask = ++asks.list
+        store.memoryFiles(bot) { result ->
+            if (asks.list != ask) return@memoryFiles
+            result.onSuccess { files = Loaded.Ready(it) }.onFailure { if (files !is Loaded.Ready) files = Loaded.Failed(it.message ?: "Couldn't read the memory.") }
+        }
+    }
+    fun loadHistory() {
+        val ask = ++asks.history
+        store.memoryHistory(bot) { result ->
+            if (asks.history != ask) return@memoryHistory
+            val shown = history ?: return@memoryHistory
+            result.onSuccess { history = Loaded.Ready(it) }.onFailure { if (shown !is Loaded.Ready) history = Loaded.Failed(it.message ?: "Couldn't read the memory's history.") }
         }
     }
     fun openHistory() {
-        history = History.Loading
-        store.memoryHistory(bot) { result ->
-            if (history == null) return@memoryHistory
-            history = result.fold({ History.Ready(it) }, { History.Failed(it.message ?: "Couldn't read the memory's history.") })
+        history = Loaded.Loading
+        loadHistory()
+    }
+    /** Reads again what is shown: nothing while a version is, and never a draft. */
+    fun refresh() {
+        if (opened != null) return
+        loadFiles()
+        if (history != null) loadHistory()
+        val shown = file ?: return
+        if (draft == null) read(shown.file, shown.asking ?: shown.entries)
+    }
+    fun edit() {
+        val text = (file?.text as? Memory.Ready)?.text ?: return
+        asks.edit += 1
+        base = text
+        draft = text
+    }
+    fun cancelEdit() {
+        asks.edit += 1
+        draft = null
+        base = null
+        refresh()
+    }
+    /** After a refused save, what the file has now becomes the draft's base, so that saving again replaces it. */
+    fun reread(of: MemoryFile, edit: Int) {
+        val ask = ++asks.file
+        store.readMemory(bot, of.path, file?.entries) { result ->
+            val read = result.getOrNull()
+            if (asks.edit == edit && draft != null && read != null) base = read.text
+            saving = false
+            if (read == null || asks.file != ask || file?.file?.path != of.path) return@readMemory
+            show(read.text, of, file?.entries, read.earlier, ask)
         }
     }
-    fun open(version: MemoryVersion) {
+    fun save(text: String, to: MemoryFile) {
+        val edit = asks.edit
+        val ask = ++asks.file
+        saving = true
+        store.writeMemory(bot, to.path, text, base) { saved ->
+            if (asks.edit != edit) {
+                saving = false
+                return@writeMemory
+            }
+            if (!saved) return@writeMemory reread(to, edit)
+            saving = false
+            asks.edit += 1
+            draft = null
+            base = null
+            if (asks.file == ask) show(text, to, file?.entries, 0, ask)
+        }
+    }
+    fun openLink(path: String) {
+        openFile(files.value?.firstOrNull { it.path == path } ?: MemoryFile.of(path))
+    }
+    fun openVersion(version: MemoryVersion) {
         if (version.deleted) return
         opened = OpenedVersion(version, Memory.Loading)
         store.readMemoryVersion(bot, version) { result ->
@@ -379,110 +522,254 @@ fun BotMemorySurface(bot: BotInfo) {
             }
         }
     }
-    LaunchedEffect(bot.id, asked) {
-        store.readBotFile(bot, "memory") { result ->
-            result.onSuccess(::show).onFailure { memory = Memory.Failed(it.message ?: "Couldn't read the memory.") }
+    fun backFromVersion() {
+        opened = null
+        refresh()
+    }
+    fun restore(version: MemoryVersion) {
+        restoring = true
+        store.restoreMemoryVersion(bot, version) { restored ->
+            restoring = false
+            if (!restored) return@restoreMemoryVersion
+            opened = null
+            history = null
+            val shown = file
+            if (shown != null && shown.file.path == version.path) {
+                openFile(shown.file)
+            } else {
+                asks.file += 1
+                file = null
+            }
+            asked += 1
         }
     }
+    LaunchedEffect(bot.id, asked) { loadFiles() }
+    var seenChange by remember(bot.id) { mutableDoubleStateOf(bot.memoryChangedAt) }
+    LaunchedEffect(bot.memoryChangedAt) {
+        if (bot.memoryChangedAt == seenChange) return@LaunchedEffect
+        seenChange = bot.memoryChangedAt
+        refresh()
+    }
+    val palette = LocalPalette.current
     Column(Modifier.fillMaxSize()) {
         opened?.let { shown ->
             PanelBar(leadsWithButton = true) {
-                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the history", disabled = restoring) { opened = null }
-                Text(shown.version.path, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
-                ActionButton("Restore", variant = ButtonVariant.Primary, pending = restoring, disabled = shown.text !is Memory.Ready) {
-                    restoring = true
-                    store.restoreMemoryVersion(bot, shown.version) { restored ->
-                        restoring = false
-                        if (!restored) return@restoreMemoryVersion
-                        // What was shown is no longer the memory: it is read again before it can be edited.
-                        memory = Memory.Loading
-                        opened = null
-                        history = null
-                        asked += 1
-                    }
-                }
+                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the history", disabled = restoring) { backFromVersion() }
+                Text(
+                    shown.version.path, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
+                ActionButton("Restore", variant = ButtonVariant.Primary, pending = restoring, disabled = shown.text !is Memory.Ready) { restore(shown.version) }
             }
             return@Column MemoryText(shown.text, empty = "This version is empty.")
         }
         history?.let { shown ->
+            val of = file?.file
             PanelBar(leadsWithButton = true) {
-                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the memory") { history = null }
-                Text("History", Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
-            }
-            when (shown) {
-                History.Loading -> PanelLoading()
-                is History.Failed -> PanelMessage(shown.message, failed = true)
-                is History.Ready -> if (shown.versions.isEmpty()) {
-                    PanelMessage("No versions are kept yet. One is kept each time ${bot.name}'s memory changes.")
+                ActionButton(icon = Symbol.ArrowLeft, help = if (of == null) "Back to the memory" else "Back to the file") { history = null }
+                Text("History", size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
+                if (of != null) {
+                    Text(of.name, Modifier.weight(1f).padding(start = 6.dp - panelBarGap), size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 } else {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
-                        items(shown.versions, key = { it.id }) { version -> MemoryVersionRow(version) { open(version) } }
-                    }
+                    Spacer(Modifier.weight(1f))
                 }
             }
-            return@Column
+            return@Column MemoryHistory(shown, of, bot) { openVersion(it) }
+        }
+        file?.let { shown ->
+            val text = (shown.text as? Memory.Ready)?.text
+            PanelBar(leadsWithButton = true) {
+                ActionButton(icon = Symbol.ArrowLeft, help = "Back to the memory", disabled = draft != null) { close() }
+                Text(
+                    shown.file.name, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground,
+                    maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+                )
+                val editing = draft
+                if (editing != null) {
+                    ActionButton("Cancel", variant = ButtonVariant.Ghost, margin = beside(end = panelBarGap), disabled = saving) { cancelEdit() }
+                    ActionButton("Save", variant = ButtonVariant.Primary, pending = saving, disabled = editing == text) { save(editing, shown.file) }
+                } else if (shown.file.kind != MemoryFile.Kind.Journal) {
+                    ActionButton(icon = Symbol.RotateCcwClock, help = "This file's history", margin = beside(end = panelBarGap)) { openHistory() }
+                    ActionButton(icon = Symbol.Pencil, help = "Edit it", disabled = text == null) { edit() }
+                }
+            }
+            draft?.let { editing ->
+                val placeholder = if (shown.file.kind == MemoryFile.Kind.Index) "What ${bot.name} remembers" else "What ${bot.name} keeps in ${shown.file.name}"
+                return@Column TextArea(placeholder, editing, { draft = it }, Modifier.fillMaxWidth().padding(12.dp), fills = true, readOnly = saving)
+            }
+            val empty = if (shown.file.kind == MemoryFile.Kind.Index) {
+                "${bot.name} remembers nothing yet. Tell it to remember something, or edit its memory."
+            } else {
+                "This file is empty."
+            }
+            return@Column key(shown.file.path) {
+                MemoryText(shown.text, empty, opensMemory = ::openLink) {
+                    if (shown.earlier <= 0) return@MemoryText
+                    ActionButton(
+                        MemoryFile.showEarlier(shown.earlier), modifier = Modifier.fillMaxWidth(), size = ControlSize.Small, fills = true,
+                        pending = shown.readingEarlier,
+                    ) { readEarlier() }
+                }
+            }
         }
         PanelBar {
-            Text("MEMORY.md", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
+            val count = files.value?.size
+            Text(
+                when (count) {
+                    null -> "Memory"
+                    1 -> "1 file"
+                    else -> "$count files"
+                },
+                size = TextSize.Xs, weight = FontWeight.Medium, color = palette.mutedForeground,
+            )
             Spacer(Modifier.weight(1f))
-            val editing = draft
-            if (editing != null) {
-                ActionButton("Cancel", variant = ButtonVariant.Ghost, margin = beside(end = panelBarGap)) { draft = null }
-                ActionButton("Save", variant = ButtonVariant.Primary, pending = saving, disabled = editing == ready?.text) {
-                    saving = true
-                    store.writeBotFile(bot, "memory", editing) { saved ->
-                        saving = false
-                        if (!saved) return@writeBotFile
-                        draft = null
-                        show(editing)
-                    }
-                }
-            } else {
-                ActionButton(icon = Symbol.RotateCcwClock, help = "The memory's history", margin = beside(end = panelBarGap)) { openHistory() }
-                ActionButton(icon = Symbol.RotateCw, help = "Read the memory again", margin = beside(end = panelBarGap)) { asked += 1 }
-                ActionButton(icon = Symbol.Pencil, help = "Edit the memory", disabled = ready == null) { draft = ready?.text ?: "" }
-            }
+            ActionButton(icon = Symbol.RotateCcwClock, help = "The memory's history", margin = beside(end = panelBarGap)) { openHistory() }
+            ActionButton(icon = Symbol.RotateCw, help = "Read the memory again") { asked += 1 }
         }
-        draft?.let { editing ->
-            return@Column TextArea("What ${bot.name} remembers", editing, { draft = it }, Modifier.fillMaxWidth().padding(12.dp), fills = true)
-        }
-        MemoryText(memory, empty = "${bot.name} remembers nothing yet. Tell it to remember something, or edit its memory.")
+        MemoryFiles(files, bot) { openFile(it) }
     }
 }
 
-/** What the versions of a bot's memory are, as they were last read. */
-private sealed interface History {
-    data object Loading : History
-    data class Failed(val message: String) : History
-    data class Ready(val versions: List<MemoryVersion>) : History
+/** The memory's files: `MEMORY.md`, then its topics and its journal's months under their headers. */
+@Composable
+private fun MemoryFiles(files: Loaded<List<MemoryFile>>, bot: BotInfo, open: (MemoryFile) -> Unit) {
+    when (files) {
+        Loaded.Loading -> PanelLoading()
+        is Loaded.Failed -> PanelMessage(files.message, failed = true)
+        is Loaded.Ready -> {
+            val index = files.value.filter { it.kind == MemoryFile.Kind.Index }
+            val topics = files.value.filter { it.kind == MemoryFile.Kind.Topic }
+            val months = files.value.filter { it.kind == MemoryFile.Kind.Journal }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = panelEndRoom)) {
+                items(index, key = { it.path }) { MemoryFileRow(it, empty = "${bot.name} remembers nothing yet.") { open(it) } }
+                if (topics.isNotEmpty()) {
+                    item(key = "topics") { MemorySectionHeader("Topics", topics.size) }
+                    items(topics, key = { it.path }) { MemoryFileRow(it) { open(it) } }
+                }
+                if (months.isNotEmpty()) {
+                    item(key = "journal") { MemorySectionHeader("Journal", months.size) }
+                    items(months, key = { it.path }) { MemoryFileRow(it) { open(it) } }
+                }
+            }
+        }
+    }
 }
 
-/** A memory's text as it reads, or `empty` when it has none. */
+/** The versions the server keeps, of `of` alone when a file is open. */
 @Composable
-private fun MemoryText(shown: Memory, empty: String) {
+private fun MemoryHistory(history: Loaded<List<MemoryVersion>>, of: MemoryFile?, bot: BotInfo, open: (MemoryVersion) -> Unit) {
+    when (history) {
+        Loaded.Loading -> PanelLoading()
+        is Loaded.Failed -> PanelMessage(history.message, failed = true)
+        is Loaded.Ready -> {
+            val versions = of?.let { file -> history.value.filter { it.path == file.path } } ?: history.value
+            if (versions.isEmpty()) {
+                return PanelMessage(
+                    if (of == null) {
+                        "No versions are kept yet. One is kept each time ${bot.name}'s memory changes."
+                    } else {
+                        "No versions of this file are kept yet. One is kept each time it changes."
+                    },
+                )
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = panelEndRoom)) {
+                items(versions, key = { it.id }) { version -> MemoryVersionRow(version, showsPath = of == null) { open(version) } }
+            }
+        }
+    }
+}
+
+/**
+ * A memory's text as it reads, or `empty` when it has none, with what goes `above` it. A link to another of the memory's files
+ * `opensMemory` with its path; the others open as they do anywhere.
+ */
+@Composable
+private fun MemoryText(shown: Memory, empty: String, opensMemory: ((String) -> Unit)? = null, above: @Composable () -> Unit = {}) {
     when (shown) {
         Memory.Loading -> PanelLoading()
         is Memory.Failed -> PanelMessage(shown.message, failed = true)
         is Memory.Ready -> if (shown.text.isBlank()) {
             PanelMessage(empty)
         } else {
-            SelectionContainer {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp)) {
+            val opens = LocalUriHandler.current
+            val handler = remember(opens, opensMemory) {
+                object : UriHandler {
+                    override fun openUri(uri: String) {
+                        val path = MemoryFile.pathOf(uri)
+                        if (path == null || opensMemory == null) return opens.openUri(uri)
+                        opensMemory(path)
+                    }
+                }
+            }
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = panelEndRoom),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                above()
+                SelectionContainer {
                     val palette = LocalPalette.current
-                    PullRequestTextView(remember(shown, palette) { PullRequestText.blocks(shown.blocks, strong = true) })
+                    CompositionLocalProvider(LocalUriHandler provides handler) {
+                        PullRequestTextView(remember(shown, palette) { PullRequestText.blocks(shown.blocks, strong = true) })
+                    }
                 }
             }
         }
     }
 }
 
+/** One of the memory's files: its name, its first lines, and how long it is and who changed it. */
+@Composable
+private fun MemoryFileRow(file: MemoryFile, empty: String? = null, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val detail = file.detail()
+    val icon = when (file.kind) {
+        MemoryFile.Kind.Index -> Symbol.Brain
+        MemoryFile.Kind.Topic -> Symbol.FileText
+        MemoryFile.Kind.Journal -> Symbol.Calendar
+    }
+    val iconSide = symbolSide(IconSize.Md)
+    val iconGap = 10.dp
+    val index = file.kind == MemoryFile.Kind.Index
+    // Between the lines of MEMORY.md's row, which lists entries rather than describing a file.
+    val gap = if (index) (Platform.scale * 6).dp else 2.dp
+    val lines = file.preview.lines().filter { it.isNotEmpty() }.let { if (index) it else it.take(1) }
+    HighlightButton(onClick, Modifier.fillMaxWidth().semantics { contentDescription = "${file.name}, $detail" }, inset = panelRowMargin) {
+        Column(Modifier.padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(iconGap), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(iconSide), contentAlignment = Alignment.Center) { Icon(icon, IconSize.Md) }
+                Text(file.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+            }
+            Column(Modifier.padding(start = iconSide + iconGap), verticalArrangement = Arrangement.spacedBy(gap)) {
+                if (file.preview.isEmpty() && empty != null) Text(empty, size = TextSize.Xs, color = palette.mutedForeground)
+                lines.forEach { Text(it, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1) }
+                Text(detail, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+            }
+        }
+    }
+}
+
+/** Over the topics or the journal: what they are, and how many. */
+@Composable
+private fun MemorySectionHeader(title: String, count: Int) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 16.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, size = TextSize.Xs, weight = FontWeight.SemiBold, color = palette.foreground, maxLines = 1)
+        Text("$count", size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+    }
+}
+
 /** A version of the memory: who changed it, when, which file and how much. A deletion can't be opened. */
 @Composable
-private fun MemoryVersionRow(version: MemoryVersion, onClick: () -> Unit) {
+private fun MemoryVersionRow(version: MemoryVersion, showsPath: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val detail = version.detail(showsPath)
     HighlightButton(
         onClick,
-        Modifier.fillMaxWidth().semantics { contentDescription = "${version.by}, ${version.detail}" },
+        Modifier.fillMaxWidth().semantics { contentDescription = "${version.by}, $detail, +${version.added} −${version.removed}" },
         enabled = !version.deleted,
         inset = panelRowMargin,
     ) {
@@ -490,8 +777,11 @@ private fun MemoryVersionRow(version: MemoryVersion, onClick: () -> Unit) {
             Modifier.fillMaxWidth().padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(version.by, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
-            Text(version.detail, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(version.by, Modifier.weight(1f), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+                if (version.added + version.removed > 0) LineCounts(version.added, version.removed)
+            }
+            Text(detail, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
         }
     }
 }

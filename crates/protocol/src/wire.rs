@@ -262,6 +262,10 @@ pub struct Bot {
     /// How many of the agents it started work now, on its server and on others.
     #[serde(default)]
     pub agents: u32,
+    /// When one of its memory's files last changed on disk, for a client showing them to read
+    /// them again.
+    #[serde(default)]
+    pub memory_changed_at: f64,
 }
 
 impl Bot {
@@ -658,6 +662,33 @@ pub struct MemoryVersion {
     /// The lines it has and hasn't against the version of the same file before it.
     pub added: u32,
     pub removed: u32,
+}
+
+/// One of a bot's memory files, as the Memory tab lists it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct MemoryFile {
+    /// `MEMORY.md`, `memory/<topic>.md` or `memory/journal/YYYY-MM.md`.
+    pub path: String,
+    pub kind: MemoryFileKind,
+    pub bytes: u64,
+    /// Its lines with text; a journal's, its entries.
+    pub lines: u32,
+    /// Its first lines of text, or a journal's latest entry.
+    pub preview: String,
+    pub changed_at: f64,
+    /// Who changed it last, as the history says it; a journal's is the server's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryFileKind {
+    /// `MEMORY.md`, which every session reads.
+    Index,
+    Topic,
+    /// A month of the journal the server writes, which only it changes.
+    Journal,
 }
 
 impl BotFile {
@@ -1721,6 +1752,28 @@ pub enum Request {
         bot_id: String,
         file: BotFile,
         text: String,
+    },
+    /// The bot's memory files: `MEMORY.md`, its topics by name, then the journal's months, the
+    /// latest first. `BotMemoryFiles` answers.
+    BotMemoryFiles {
+        bot_id: String,
+    },
+    /// One of them, by its `path`: of a month of the journal, its latest `entries` when given.
+    /// `BotMemoryText` answers.
+    ReadBotMemory {
+        bot_id: String,
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        entries: Option<u32>,
+    },
+    /// Writes `MEMORY.md` or a topic; the journal is the server's. Refused when the file no longer
+    /// has `base`, the text it was changed from.
+    WriteBotMemory {
+        bot_id: String,
+        path: String,
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
     },
     /// The versions of the bot's memory its server keeps, the latest first. `BotMemoryHistory`
     /// answers.
@@ -4538,6 +4591,15 @@ pub enum Message {
     },
     BotFile {
         text: String,
+    },
+    BotMemoryFiles {
+        files: Vec<MemoryFile>,
+    },
+    /// A memory file's text, without the `earlier` entries of a month of the journal it leaves out.
+    BotMemoryText {
+        text: String,
+        #[serde(default)]
+        earlier: u32,
     },
     BotMemoryHistory {
         versions: Vec<MemoryVersion>,

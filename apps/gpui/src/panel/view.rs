@@ -382,6 +382,7 @@ impl RightPanelView {
             this.follow_media_tab(cx);
             this.follow_screen(cx);
             this.follow_terminal(cx);
+            this.follow_memory(cx);
             cx.notify()
         })
         .detach();
@@ -1973,6 +1974,20 @@ impl RightPanelView {
         if self.screen.as_ref().is_some_and(|picture| Some(picture.read(cx).server_id()) != server_id.as_deref()) {
             self.screen = None;
         }
+    }
+
+    /// Has the memory tab read the bot's memory again when it changes, while it shows.
+    fn follow_memory(&mut self, cx: &mut Context<Self>) {
+        let Some(memory) = self.memory.clone() else { return };
+        let store = self.store.read(cx);
+        let shows = store.right_panel.is_open
+            && store.panel_tabs().active == Some(PanelTab::Memory)
+            && store.shown_detail().is_none()
+            && store.selected_bot().is_some_and(|bot| bot.bot.id == memory.read(cx).bot_id());
+        if !shows {
+            return;
+        }
+        memory.update(cx, |view, cx| view.follow_changes(cx));
     }
 
     /// Lets go of the terminal once its tab doesn't show in an open panel, which stops it being sent.

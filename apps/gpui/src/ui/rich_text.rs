@@ -17,7 +17,8 @@ use gpui_kit::*;
 
 use crate::ui::skill_chip::{self, Kind};
 
-type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Opens a link of the text.
+pub type OnLink = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// Does something with the words selected.
 pub type OnQuote = Rc<dyn Fn(String, &mut App)>;
 
@@ -917,7 +918,14 @@ fn prose_runs(para: &TextPara, color: Hsla, weight: FontWeight, cx: &App) -> Vec
         .collect()
 }
 
-fn prose_paragraph(id: ElementId, para: &TextPara, color: Hsla, weight: FontWeight, cx: &App) -> AnyElement {
+fn prose_paragraph(
+    id: ElementId,
+    para: &TextPara,
+    color: Hsla,
+    weight: FontWeight,
+    on_link: &OnLink,
+    cx: &App,
+) -> AnyElement {
     if para.text.is_empty() {
         return div().into_any_element();
     }
@@ -925,7 +933,10 @@ fn prose_paragraph(id: ElementId, para: &TextPara, color: Hsla, weight: FontWeig
     let code: Vec<Range<usize>> =
         para.runs.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
     RichText::with_runs(id, para.text.clone(), prose_runs(para, color, weight, cx))
-        .links(para.links.clone(), |url, _, cx| cx.open_url(url))
+        .links(para.links.clone(), {
+            let on_link = on_link.clone();
+            move |url, window, cx| on_link(url, window, cx)
+        })
         .tinted(code, tint)
         .into_any_element()
 }
@@ -970,8 +981,16 @@ pub fn code_block(
         })
 }
 
-/// Prose at `size`: its paragraphs, lists, quotes, code, rules and tables.
-pub fn prose_blocks(id: &str, prepared: &PreparedProse, size: TextSize, surface: theme::Surface, cx: &App) -> Div {
+/// Prose at `size`: its paragraphs, lists, quotes, code, rules and tables, whose links `on_link`
+/// opens.
+pub fn prose_blocks(
+    id: &str,
+    prepared: &PreparedProse,
+    size: TextSize,
+    surface: theme::Surface,
+    on_link: OnLink,
+    cx: &App,
+) -> Div {
     let c = colors(cx);
     let line = (size.points() * 1.5).round();
     let count = prepared.blocks.len();
@@ -995,7 +1014,7 @@ pub fn prose_blocks(id: &str, prepared: &PreparedProse, size: TextSize, surface:
                     .text_size(text_size)
                     .line_height(px(text_line))
                     .text_color(color)
-                    .child(prose_paragraph(block_id.into(), para, color, weight, cx));
+                    .child(prose_paragraph(block_id.into(), para, color, weight, &on_link, cx));
                 let quote_bars = |depth: u8| {
                     div()
                         .absolute()
@@ -1059,6 +1078,7 @@ pub fn prose_blocks(id: &str, prepared: &PreparedProse, size: TextSize, surface:
                                     &cell.para,
                                     color,
                                     weight,
+                                    &on_link,
                                     cx,
                                 ))
                             })

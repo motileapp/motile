@@ -412,6 +412,15 @@ impl Server {
             Request::WriteBotFile { bot_id, file, text } => {
                 hub.write_bot_file(&bot_id, file, &text).map(|_| Message::Ok)
             }
+            Request::BotMemoryFiles { bot_id } => {
+                hub.memory_files(&bot_id).map(|files| Message::BotMemoryFiles { files })
+            }
+            Request::ReadBotMemory { bot_id, path, entries } => hub
+                .read_memory_file(&bot_id, &path, entries)
+                .map(|(text, earlier)| Message::BotMemoryText { text, earlier }),
+            Request::WriteBotMemory { bot_id, path, text, base } => {
+                hub.write_memory_file(&bot_id, &path, &text, base.as_deref()).map(|_| Message::Ok)
+            }
             Request::BotMemoryHistory { bot_id } => {
                 hub.memory_history(&bot_id).map(|versions| Message::BotMemoryHistory { versions })
             }

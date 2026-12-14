@@ -15,6 +15,7 @@ use motile_protocol::wire::PointedFile;
 
 use super::file_links;
 use super::highlight::Spans;
+use super::memory_links;
 use super::rows::{ChipFile, ChipThread, SkillChip, mention_chips};
 use crate::bots::groups::MemberView;
 
@@ -183,12 +184,28 @@ struct Builder<'a> {
     strike: u32,
     /// The links open around the text.
     links: Vec<OpenLink>,
+    /// It is a bot's memory, whose links to its other files open them.
+    memory: bool,
 }
 
-const OPTIONS: Options = Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH).union(Options::ENABLE_TASKLISTS);
+pub(super) const OPTIONS: Options =
+    Options::ENABLE_TABLES.union(Options::ENABLE_STRIKETHROUGH).union(Options::ENABLE_TASKLISTS);
 
 pub fn parse(markdown: &str) -> Vec<Block> {
     parse_in(markdown, &[], &[])
+}
+
+/// Like `parse`, for a bot's memory: the memory files it names are links that open them.
+pub fn parse_memory(markdown: &str) -> Vec<Block> {
+    let markdown = memory_links::linked(markdown);
+    let mut builder = Builder { memory: true, ..Builder::default() };
+    for (event, range) in TextMergeWithOffset::new(Parser::new_ext(&markdown, OPTIONS).into_offset_iter()) {
+        if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
+            builder.fence_closed = has_closing_fence(&markdown[range]);
+        }
+        builder.event(event);
+    }
+    builder.finish()
 }
 
 /// Like `parse`, for a thread's reply: the images that point at one of `shown` are blocks of their
@@ -217,7 +234,7 @@ fn has_closing_fence(block: &str) -> bool {
 }
 
 /// Where the web addresses written out in `text` are, in bytes.
-fn urls(text: &str) -> Vec<Range<usize>> {
+pub(super) fn urls(text: &str) -> Vec<Range<usize>> {
     let mut finder = LinkFinder::new();
     finder.kinds(&[LinkKind::Url]);
     finder
@@ -574,6 +591,10 @@ impl Builder<'_> {
             Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
                 self.ensure_open();
                 let start = self.length;
+                let dest_url = match self.memory {
+                    true => memory_links::destination(&dest_url).map_or(dest_url, Into::into),
+                    false => dest_url,
+                };
                 let target = self.target(&dest_url);
                 if matches!(target, Target::Thread) {
                     self.prose.text.push(CHIP_ROOM);

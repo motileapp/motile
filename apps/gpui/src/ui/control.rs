@@ -2353,6 +2353,7 @@ pub struct TextArea {
     monospaced: bool,
     fills: bool,
     surface: Surface,
+    read_only: bool,
 }
 
 impl TextArea {
@@ -2363,11 +2364,18 @@ impl TextArea {
             monospaced: false,
             fills: false,
             surface: Surface::Background,
+            read_only: false,
         }
     }
 
     pub fn size(mut self, size: ControlSize) -> Self {
         self.size = size;
+        self
+    }
+
+    /// It keeps its look and can be selected and copied, but takes no changes.
+    pub fn read_only(mut self, read_only: bool) -> Self {
+        self.read_only = read_only;
         self
     }
 
@@ -2402,6 +2410,7 @@ impl RenderOnce for TextArea {
             .child(
                 component::input::Textarea::new(&self.state)
                     .appearance(false)
+                    .readonly(self.read_only)
                     .when(self.fills, |area| area.h(relative(1.)))
                     .text_size(size.text_size())
                     .when(self.monospaced, |area| area.font_family(crate::theme::MONO_FONT)),

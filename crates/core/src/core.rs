@@ -5802,6 +5802,9 @@ impl Core {
                     Ok(link) => link,
                     Err(error) => return self.reply(id, Err(error)),
                 };
+                if let Some(refused) = link.refuses(&request) {
+                    return self.reply(id, Err(refused.to_string()));
+                }
                 let deleting = match &request {
                     Request::Delete { .. } if link.status().state != State::Connected => {
                         return self.reply(id, Err(NOT_CONNECTED.to_string()));
@@ -6952,10 +6955,11 @@ impl Core {
                 });
             }
             Command::UseLimitReset { target, reset } => self.use_limit_reset(id, target, reset),
-            Command::Markdown { text } => {
+            Command::Markdown { text, memory } => {
                 let sink = self.sink.clone();
                 tokio::task::spawn_blocking(move || {
-                    reply(&sink, id, Ok(json!({ "blocks": pull_request::text(&text) })))
+                    let blocks = if memory { pull_request::memory_text(&text) } else { pull_request::text(&text) };
+                    reply(&sink, id, Ok(json!({ "blocks": blocks })))
                 });
             }
             Command::LinePrompt { number, url, head, path, line, code, note } => {

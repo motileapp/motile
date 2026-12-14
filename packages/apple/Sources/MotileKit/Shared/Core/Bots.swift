@@ -134,6 +134,8 @@ struct BotInfo: Equatable, Identifiable {
     let screenText: String?
     /// Its `AGENTS.md` as this device last read it, which its settings open with at once.
     let instructions: String?
+    /// When one of its memory's files last changed, for its Memory tab to read them again.
+    let memoryChangedAt: Double
     /// Its chat as a thread, which the transcript, the composer and the panel open as they open one.
     private(set) var chat: ThreadInfo
 
@@ -175,6 +177,7 @@ struct BotInfo: Equatable, Identifiable {
         ownScreen = json.bool("own_screen")
         screenText = json.optionalString("screen_text")
         instructions = json.optionalString("instructions")
+        memoryChangedAt = json.double("memory_changed_at")
         var chat = json
         chat["id"] = chatID
         chat["title"] = name
@@ -509,6 +512,33 @@ extension AppStore {
         }
     }
 
+    /// The bot's memory files: `MEMORY.md`, its topics by name, then the journal's months, the latest first.
+    func memoryFiles(_ bot: BotInfo, done: @escaping (Result<[MemoryFile], CoreBridge.CoreError>) -> Void) {
+        let request: JSON = ["type": "bot_memory_files", "bot_id": bot.id]
+        core.send("request", ["server_id": bot.serverID, "request": request]) { result in
+            done(result.map { $0.objects("files").map(MemoryFile.init) })
+        }
+    }
+
+    /// The file's text: of a journal's month only its latest `entries`, with how many `earlier` ones it leaves out.
+    func readMemory(_ bot: BotInfo, _ path: String, entries: Int? = nil, done: @escaping (Result<(text: String, earlier: Int), CoreBridge.CoreError>) -> Void) {
+        var request: JSON = ["type": "read_bot_memory", "bot_id": bot.id, "path": path]
+        request["entries"] = entries
+        core.send("request", ["server_id": bot.serverID, "request": request]) { result in
+            done(result.map { ($0.string("text"), $0.int("earlier")) })
+        }
+    }
+
+    /// Writes the file, refused when it no longer has `base`, the text the user changed.
+    func writeMemory(_ bot: BotInfo, _ path: String, text: String, base: String?, done: @escaping (Bool) -> Void) {
+        var request: JSON = ["type": "write_bot_memory", "bot_id": bot.id, "path": path, "text": text]
+        request["base"] = base
+        core.send("request", ["server_id": bot.serverID, "request": request]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+            done((try? result.get()) != nil)
+        }
+    }
+
     /// The versions of the bot's memory its server keeps, the latest first.
     func memoryHistory(_ bot: BotInfo, done: @escaping (Result<[MemoryVersion], CoreBridge.CoreError>) -> Void) {
         let request: JSON = ["type": "bot_memory_history", "bot_id": bot.id]
@@ -655,6 +685,80 @@ private struct EyeMotion: ViewModifier {
     }
 }
 
+/// One of a bot's memory files, as the Memory tab lists it.
+struct MemoryFile: Identifiable, Equatable {
+    enum Kind: String {
+        case index, topic, journal
+    }
+
+    var id: String { path }
+    let path: String
+    let kind: Kind
+    let bytes: Int
+    let lines: Int
+    let preview: String
+    let changedAt: Double
+    let by: String?
+
+    init(_ json: JSON) {
+        path = json.string("path")
+        kind = Kind(rawValue: json.string("kind")) ?? .topic
+        bytes = json.int("bytes")
+        lines = json.int("lines")
+        preview = json.string("preview")
+        changedAt = json.double("changed_at")
+        by = json.optionalString("by")
+    }
+
+    /// The file a link names, before the list has it.
+    init(path: String) {
+        self.path = path
+        kind = path == "MEMORY.md" ? .index : path.hasPrefix("memory/journal/") ? .journal : .topic
+        bytes = 0
+        lines = 0
+        preview = ""
+        changedAt = 0
+        by = nil
+    }
+
+    /// The path a memory link opens: `motile-memory:memory/deploys.md`.
+    static func path(of url: URL) -> String? {
+        let link = url.absoluteString
+        guard link.hasPrefix(linkScheme) else { return nil }
+        let path = String(link.dropFirst(linkScheme.count))
+        return path.removingPercentEncoding ?? path
+    }
+
+    static let linkScheme = "motile-memory:"
+
+    /// How many entries of a journal's month are read at a time.
+    static let journalPage = 100
+
+    /// "Show 100 earlier entries", or as many as are left.
+    static func showEarlier(_ earlier: Int) -> String {
+        let count = min(earlier, journalPage)
+        return count == 1 ? "Show 1 earlier entry" : "Show \(count) earlier entries"
+    }
+
+    /// `MEMORY.md`, a topic's file name, or a journal's month: "December 2026".
+    var name: String {
+        let file = String(path.split(separator: "/").last ?? "")
+        guard kind == .journal else { return file }
+        let parts = file.replacingOccurrences(of: ".md", with: "").split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 2, (1...12).contains(parts[1]) else { return file }
+        return "\(DateFormatter().standaloneMonthSymbols[parts[1] - 1]) \(parts[0])"
+    }
+
+    /// "14 lines · 2h ago · You", or a journal's "3 entries · 2h ago".
+    var detail: String {
+        guard bytes > 0 else { return "Empty" }
+        let count = kind == .journal
+            ? (lines == 1 ? "1 entry" : "\(lines) entries")
+            : (lines == 1 ? "1 line" : "\(lines) lines")
+        return ([count, ActionsTime.ago(changedAt)] + [by].compactMap { $0 }).joined(separator: " · ")
+    }
+}
+
 /// A version of one of a bot's memory files, `MEMORY.md` or `memory/<topic>.md`, that its server
 /// keeps.
 struct MemoryVersion: Identifiable, Equatable {
@@ -677,15 +781,12 @@ struct MemoryVersion: Identifiable, Equatable {
         removed = json.int("removed")
     }
 
-    /// "5m ago · memory/trips.md · +2 −1", as its row says it under who changed it.
-    var detail: String {
+    /// "5m ago · memory/trips.md", as its row says it under who changed it, the file left out in
+    /// that file's own history; the lines it changed are beside who did.
+    func detail(showsPath: Bool) -> String {
         var parts = [ActionsTime.ago(savedAt)]
-        if path != "MEMORY.md" { parts.append(path) }
-        if deleted {
-            parts.append("Deleted · −\(removed)")
-        } else if added > 0 || removed > 0 {
-            parts.append("+\(added) −\(removed)")
-        }
+        if showsPath, path != "MEMORY.md" { parts.append(path) }
+        if deleted { parts.append("Deleted") }
         return parts.joined(separator: " · ")
     }
 }

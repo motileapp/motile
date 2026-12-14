@@ -123,6 +123,11 @@ struct PullRequestNoticeBar: View {
     }
 }
 
+extension EnvironmentValues {
+    /// Opens a link of the text before the text itself does, saying whether it did.
+    @Entry var opensLink: ((URL) -> Bool)?
+}
+
 /// Markdown from the pull request, drawn as the transcript draws a reply.
 struct PullRequestTextView: View {
     let blocks: [PullRequestText]
@@ -258,6 +263,7 @@ extension ProseTextView: NSViewRepresentable {
 
     func updateNSView(_ view: RowTextView, context: Context) {
         view.putAway(context.environment.putAway)
+        view.onLink = context.environment.opensLink
         view.content = text
     }
 
@@ -272,6 +278,7 @@ extension ProseTextView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: RowTextView, context: Context) {
+        view.onLink = context.environment.opensLink
         view.content = text
     }
 

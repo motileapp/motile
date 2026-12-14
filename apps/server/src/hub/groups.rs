@@ -281,8 +281,12 @@ impl Hub {
         let group = self.group_of(&state.record, chat, state.going, state.speaking.clone());
         state.group = GroupChat { latest, ..group };
         let group = state.group.clone();
+        let members = state.record.members.clone();
         drop(groups);
         self.send_list(Message::GroupUpsert { group });
+        if ended {
+            self.note_memory_versions(&members);
+        }
     }
 
     /// The group chat as the clients are told it, its chat being `chat`.

@@ -142,6 +142,7 @@ mod tests {
             own_screen: false,
             holds_screen: false,
             agents: 0,
+            memory_changed_at: 0.0,
         }
     }
 

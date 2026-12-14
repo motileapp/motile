@@ -25,6 +25,7 @@ use crate::store::pull_requests::{
 use crate::theme::{self, ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::ui::menu::Menu;
 use crate::ui::modal::{Answer, Confirmation, confirmation, modal, present_sheet, presented};
+use crate::ui::rich_text::OnLink;
 use crate::ui::{
     ActionButton, ActionMenu, Chip, Highlight, InputField, Segmented, TextArea, Variant, beside, divider, edges,
     highlight, icons, sharing, spinner, text_area_state,
@@ -136,10 +137,17 @@ pub fn line_counts(added: u32, removed: u32, cx: &App) -> Option<Div> {
 
 /// Markdown from the pull request, drawn as the transcript draws a reply, on `surface`.
 pub fn text_blocks(id: &str, blocks: &[Text], surface: Surface, cx: &App) -> Div {
+    text_blocks_opening(id, blocks, surface, Rc::new(|url, _, cx| cx.open_url(url)), cx)
+}
+
+/// Markdown whose links `on_link` opens.
+pub fn text_blocks_opening(id: &str, blocks: &[Text], surface: Surface, on_link: OnLink, cx: &App) -> Div {
     div().w_full().flex().flex_col().gap(px(10.)).children(blocks.iter().enumerate().map(|(index, block)| {
         let block_id = format!("{id}-{index}");
         match block {
-            Text::Prose(prose) => crate::ui::rich_text::prose_blocks(&block_id, prose, TextSize::Sm, surface, cx),
+            Text::Prose(prose) => {
+                crate::ui::rich_text::prose_blocks(&block_id, prose, TextSize::Sm, surface, on_link.clone(), cx)
+            }
             Text::Code { code, spans, .. } => crate::ui::rich_text::code_block(&block_id, code, spans, surface, cx),
         }
     }))
@@ -2347,7 +2355,7 @@ impl DescriptionEditor {
         let text = self.text.read(cx).value().to_string();
         let this = cx.entity().downgrade();
         self.store.update(cx, |store, _| {
-            store.ask(Command::Markdown { text }, move |_, reply, cx| {
+            store.ask(Command::Markdown { text, memory: false }, move |_, reply, cx| {
                 let Ok(answer) = reply else { return };
                 let _ = this.update(cx, |editor, cx| {
                     editor.preview = read_blocks(&answer["blocks"]);
