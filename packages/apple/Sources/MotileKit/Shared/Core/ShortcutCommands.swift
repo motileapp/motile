@@ -77,6 +77,7 @@ extension AppStore {
             let current = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
             let next = all[((all.firstIndex(of: current) ?? 0) + 1) % all.count]
             UserDefaults.standard.set(next.rawValue, forKey: "appearance")
+            flash(.theme(next))
         case "window.new":
             guard let opensWindow else { return false }
             opensWindow()
@@ -118,9 +119,11 @@ extension AppStore {
         case "pullRequest.copyLink":
             guard let url = shownPullRequest?.url else { return false }
             Platform.copy(url.absoluteString)
+            flash(.copied("Link copied"))
         case "pullRequest.copyNumber":
             guard let number = shownPullRequest?.number else { return false }
             Platform.copy("#\(number)")
+            flash(.copied("#\(number) copied"))
         case "dictation.toggle", "dictation.send":
             guard settings == nil, !showsUsage, dictation.busy || dictation.available else { return false }
             dictation.shortcutPressed(in: dictation.busy ? dictation.scope ?? typingIn : typingIn, sends: command == "dictation.send")

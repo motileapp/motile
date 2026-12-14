@@ -7,8 +7,8 @@ use motile_core::link::State;
 use motile_protocol::alerts::AlertKind;
 use motile_protocol::wire::RestartWhen;
 
-use crate::store::{AlertToast, Store, Toast};
-use crate::theme::{Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
+use crate::store::{AlertToast, Notice, Store, Toast};
+use crate::theme::{Appearance, Colors, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
 use crate::ui::rich_text::RichText;
 use crate::ui::{ActionButton, FadingScroll, Spinner, Variant, icons, sharing};
 
@@ -62,7 +62,6 @@ fn card(c: &Colors) -> Div {
         .rounded(px(NOTICE_RADIUS))
         .border_1()
         .border_color(c.border_popover)
-        .block_mouse_except_scroll()
 }
 
 fn close_button(store: &Entity<Store>) -> impl IntoElement {
@@ -73,7 +72,7 @@ fn close_button(store: &Entity<Store>) -> impl IntoElement {
             .surface(Surface::Popover)
             .on_click(move |_, _, cx| {
                 close.update(cx, |store, cx| {
-                    store.dismiss_toast();
+                    store.dismiss_toast(cx);
                     cx.notify();
                 })
             }),
@@ -318,4 +317,39 @@ pub fn toast_view(store: &Entity<Store>, toast: &Toast, cx: &App) -> impl IntoEl
                 }),
         )
         .child(close_button(store))
+}
+
+/// What a shortcut did, on a card of the toast's kind, for a moment.
+pub fn notice_view(notice: &Notice, cx: &App) -> impl IntoElement {
+    let c = colors(cx);
+    let (symbol, title) = match notice {
+        Notice::Theme(Appearance::System) => {
+            // The system's theme says which it is now, as following it may change nothing on screen.
+            let now = if crate::theme::is_dark(cx) { "Dark" } else { "Light" };
+            ("monitor", format!("Theme: System ({now})"))
+        }
+        Notice::Theme(appearance) => {
+            (if *appearance == Appearance::Light { "sun" } else { "moon" }, format!("Theme: {}", appearance.label()))
+        }
+        Notice::Copied(title) => ("copy", title.clone()),
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .py(px(10. - 1.))
+        .px(px(NOTICE_PADDING - 1.))
+        .bg(c.popover)
+        .rounded(px(NOTICE_RADIUS))
+        .border_1()
+        .border_color(c.border_popover)
+        .child(icons::symbol(symbol, IconSize::Md).text_color(c.muted_foreground))
+        .child(
+            div()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.foreground)
+                .whitespace_nowrap()
+                .child(title),
+        )
 }

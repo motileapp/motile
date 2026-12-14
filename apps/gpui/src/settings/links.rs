@@ -18,12 +18,14 @@ use motile_protocol::wire::ServerMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use crate::countdown::Countdown;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
 use crate::theme::{self, ControlSize, Radius, Surface, TextSize, colors};
 use crate::transcript::canvas::{Palette, Prepared, learn_icons, paint_scene};
 use crate::ui::control::Segmented;
 use crate::ui::menu::{Menu, MenuIcon};
+use crate::ui::swipe_away::{self, EXIT, SwipeAway, TRAVEL};
 use crate::ui::{ActionButton, popover_card};
 
 /// How tall the canvas is, and the line that stands in for it with fewer than two servers.
@@ -239,7 +241,7 @@ pub struct LinksCanvas {
     moving: Rc<Cell<bool>>,
     toast: Option<Toast>,
     toast_id: u64,
-    _toast_timer: Option<Task<()>>,
+    toast_countdown: Countdown<LinksCanvas>,
     _subscription: Subscription,
 }
 
@@ -263,7 +265,7 @@ impl LinksCanvas {
             moving: Rc::default(),
             toast: None,
             toast_id: 0,
-            _toast_timer: None,
+            toast_countdown: Countdown::default(),
             _subscription: subscription,
         };
         let weak = cx.weak_entity();
@@ -340,6 +342,7 @@ impl LinksCanvas {
     /// Shows a toast that is new for its time; it goes, and the engine is told, once it is up.
     fn show_toast(&mut self, toast: Option<Toast>, cx: &mut Context<Self>) {
         let Some(toast) = toast else {
+            self.toast_countdown.cancel();
             self.toast = None;
             return;
         };
@@ -349,16 +352,35 @@ impl LinksCanvas {
         let (id, seconds) = (toast.id, toast.seconds.max(1.));
         self.toast_id = id;
         self.toast = Some(toast);
-        self._toast_timer = Some(cx.spawn(async move |canvas, cx| {
-            cx.background_executor().timer(Duration::from_secs_f64(seconds)).await;
-            let _ = canvas.update(cx, |canvas, cx| {
+        Countdown::hold(self, |canvas| &mut canvas.toast_countdown, false, cx);
+        Countdown::start(
+            self,
+            |canvas| &mut canvas.toast_countdown,
+            Duration::from_secs_f64(seconds),
+            move |canvas, cx| {
                 if canvas.toast.as_ref().is_some_and(|toast| toast.id == id) {
-                    canvas.toast = None;
-                    canvas.run(json!({ "op": "command", "command": { "name": "dismiss_toast" } }), None, cx);
-                    cx.notify();
+                    canvas.dismiss_toast(cx);
                 }
-            });
-        }));
+            },
+            cx,
+        );
+    }
+
+    fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        self.toast_countdown.cancel();
+        self.toast = None;
+        self.run(json!({ "op": "command", "command": { "name": "dismiss_toast" } }), None, cx);
+        cx.notify();
+    }
+
+    /// Stops the toast going away by itself while the pointer is over it or it is dragged. Letting
+    /// go of one that has gone lets go too, unless another took its place.
+    fn hold_toast(&mut self, held: bool, id: u64, cx: &mut Context<Self>) {
+        let current = self.toast.as_ref().map(|toast| toast.id);
+        if current.is_some_and(|current| current != id) || (held && current.is_none()) {
+            return;
+        }
+        Countdown::hold(self, |canvas| &mut canvas.toast_countdown, held, cx);
     }
 
     /// Gives the open canvas what changed of the servers and their links.
@@ -611,8 +633,10 @@ impl LinksCanvas {
         )
     }
 
-    fn toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let toast = self.toast.clone()?;
+    fn toast(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let toast = crate::ui::motion::lingering("links-toast", self.toast.clone(), EXIT, window, cx);
+        let shown = swipe_away::shown("links-toast-shown", toast.as_ref().is_some_and(|(_, going)| !going), window, cx);
+        let (toast, _) = toast?;
         let c = colors(cx);
         let undo = toast.undo.then(|| {
             ActionButton::new("links-undo", "Undo")
@@ -630,15 +654,33 @@ impl LinksCanvas {
             .min_h(px(ControlSize::Small.height() + BAR_INSET * 2.))
             .child(div().text_size(TextSize::Sm).text_color(c.foreground).child(toast.text))
             .children(undo);
+        let (canvas, gone) = (cx.weak_entity(), cx.weak_entity());
+        let swipe = SwipeAway {
+            edges: Edges { top: false, right: false, bottom: true, left: false },
+            key: toast.id,
+            on_hold: Rc::new(move |held, id, cx| {
+                let _ = canvas.update(cx, |canvas, cx| canvas.hold_toast(held, id, cx));
+            }),
+            on_dismiss: Rc::new(move |id, cx| {
+                let _ = gone.update(cx, |canvas, cx| {
+                    if canvas.toast.as_ref().is_some_and(|toast| toast.id == id) {
+                        canvas.dismiss_toast(cx);
+                    }
+                });
+            }),
+        };
+        let (swiped, _) = swipe.render("links-toast", popover_card(card, BAR_RADIUS, cx), window, cx);
+        let bottom = BAR_MARGIN * 2. + TOOLBAR_HEIGHT;
         Some(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom(px(BAR_MARGIN * 2. + TOOLBAR_HEIGHT))
+                .bottom(px(bottom - (1. - shown) * TRAVEL))
+                .opacity(shown)
                 .flex()
                 .justify_center()
-                .child(popover_card(card, BAR_RADIUS, cx).id("links-toast").occlude())
+                .child(swiped.occlude())
                 .into_any_element(),
         )
     }
@@ -850,7 +892,7 @@ impl Render for LinksCanvas {
                 canvas
                     .children(self.link_bar(cx))
                     .children(self.toolbar(cx))
-                    .children(self.toast(cx))
+                    .children(self.toast(window, cx))
                     .children(self.tip(cx))
             })
             .when(shows_bars && !full_screen, |canvas| canvas.child(self.expand_button(cx)));

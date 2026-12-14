@@ -956,6 +956,12 @@ struct Toast: Equatable {
     }
 }
 
+/// What a shortcut did that nothing else on screen shows, said for a moment under the toast.
+enum Notice: Equatable {
+    case theme(Appearance)
+    case copied(String)
+}
+
 /// A repository to clone again, into a folder of another name.
 struct CloneRetry: Equatable {
     let repo: String

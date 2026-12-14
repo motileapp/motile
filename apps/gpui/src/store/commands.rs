@@ -10,6 +10,7 @@ use super::integrations::Integration;
 use super::shortcuts::ShortcutContext;
 use super::usage::{UsageMeasure, UsagePeriod, UsageTab};
 use super::{ComposerScope, PanelPage, Selection, Store};
+use crate::countdown::Countdown;
 use crate::models::{Project, ThreadInfo};
 use crate::panel::state::PanelTab;
 use crate::theme::Appearance;
@@ -17,8 +18,44 @@ use crate::theme::Appearance;
 /// How long the modifiers of the threads' keys are held before the keys show, so that a quick
 /// ⌘C doesn't flash them.
 const HINT_DELAY: Duration = Duration::from_millis(200);
+/// How long a shortcut's notice stays.
+const NOTICE_LASTS: Duration = Duration::from_millis(1500);
+
+/// What a shortcut did that nothing else on screen shows, said for a moment under the toast.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Notice {
+    Theme(Appearance),
+    Copied(String),
+}
 
 impl Store {
+    /// Says what a shortcut did for a moment, beside whatever toast is up.
+    pub fn flash(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        self.notice_serial += 1;
+        self.notice = Some(notice);
+        self.refresh_holds(cx);
+        Countdown::start(self, |store| &mut store.notice_countdown, NOTICE_LASTS, |store, _| store.notice = None, cx);
+    }
+
+    pub fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice_countdown.cancel();
+        self.toast_holds.remove("notice");
+        self.notice = None;
+        self.refresh_holds(cx);
+    }
+
+    /// Dismisses the notice if it is still the one with `serial`, as a swipe that threw it does.
+    pub fn dismiss_notice_if(&mut self, serial: u64, cx: &mut Context<Self>) {
+        if self.notice.is_some() && self.notice_serial == serial {
+            self.dismiss_notice(cx);
+        }
+    }
+
+    /// Tells one notice from the next, so that a new one starts in place.
+    pub fn notice_serial(&self) -> u64 {
+        self.notice_serial
+    }
+
     /// The names that hold now for the rules' conditions, with what has the keys: the composer,
     /// or another field to type in.
     pub fn shortcut_context(&self, composer_focus: bool, editable_focus: bool) -> ShortcutContext {
@@ -183,7 +220,9 @@ impl Store {
                 let all = Appearance::ALL;
                 let current = self.prefs.get::<Appearance>("appearance").unwrap_or_default();
                 let index = all.iter().position(|appearance| *appearance == current).unwrap_or(0);
-                self.prefs.set("appearance", all[(index + 1) % all.len()]);
+                let next = all[(index + 1) % all.len()];
+                self.prefs.set("appearance", next);
+                self.flash(Notice::Theme(next), cx);
             }
             "sidebar.toggle" => {
                 let hidden = !self.prefs.bool("sidebar.hidden");
@@ -250,10 +289,12 @@ impl Store {
             "pullRequest.copyLink" => {
                 let Some(url) = self.shown_pull_request().map(|page| page.url.clone()) else { return false };
                 cx.write_to_clipboard(ClipboardItem::new_string(url));
+                self.flash(Notice::Copied("Link copied".into()), cx);
             }
             "pullRequest.copyNumber" => {
                 let Some(number) = self.shown_pull_request().map(|page| page.number) else { return false };
                 cx.write_to_clipboard(ClipboardItem::new_string(format!("#{number}")));
+                self.flash(Notice::Copied(format!("#{number} copied")), cx);
             }
             "composer.sendAlternate" => {
                 let scope = self.typing_in.clone();

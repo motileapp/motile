@@ -903,6 +903,12 @@ data class Toast(
         }
 }
 
+/** What a shortcut did that nothing else on screen shows, said for a moment under the toast. */
+sealed interface Notice {
+    data class Theme(val appearance: Appearance) : Notice
+    data class Copied(val title: String) : Notice
+}
+
 /** The repository a toast offers to clone again, into the folder named. */
 data class CloneAgain(val repo: String, val serverID: String, val folder: String)
 

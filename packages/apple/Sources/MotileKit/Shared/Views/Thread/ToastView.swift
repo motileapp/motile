@@ -177,3 +177,49 @@ struct ToastView: View {
         .padding(.trailing, Self.padding - Self.trailing)
     }
 }
+
+/// What a shortcut did, on a card of the toast's kind, for a moment.
+struct NoticeView: View {
+    @Environment(\.colorScheme) private var scheme
+    let notice: Notice
+
+    private static let radius = Radius.lg
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(symbol, size: .md)
+                .foregroundStyle(Color.themeMutedForeground)
+            Text(title)
+                .font(.ui(.sm, weight: .medium))
+                .foregroundStyle(Color.themeForeground)
+                .lineLimit(1)
+        }
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .background {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Color.themePopover)
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.themeBorderPopover, lineWidth: 1)
+        }
+        .environment(\.surface, .popover)
+    }
+
+    private var symbol: Symbol {
+        switch notice {
+        case .theme(.system): .monitor
+        case .theme(.light): .sun
+        case .theme(.dark): .moon
+        case .copied: .copy
+        }
+    }
+
+    /// The system's theme says which it is now, as following it may change nothing on screen.
+    private var title: String {
+        switch notice {
+        case .theme(.system): "Theme: System (\(scheme == .dark ? "Dark" : "Light"))"
+        case .theme(let appearance): "Theme: \(appearance.label)"
+        case .copied(let title): title
+        }
+    }
+}

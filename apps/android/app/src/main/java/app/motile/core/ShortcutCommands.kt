@@ -78,7 +78,9 @@ fun AppStore.perform(command: String): Boolean {
         }
         "appearance.cycle" -> {
             val all = Appearance.entries
-            Appearance.choose(all[(all.indexOf(Appearance.chosen) + 1) % all.size])
+            val next = all[(all.indexOf(Appearance.chosen) + 1) % all.size]
+            Appearance.choose(next)
+            flash(Notice.Theme(next))
         }
         "chat.new" -> {
             if (!account.signedIn || servers.isEmpty()) return false
@@ -129,8 +131,15 @@ fun AppStore.perform(command: String): Boolean {
             if (selectedThread == null || panel != null || settings != null || showsUsage) return false
             stepFind(back = command == "find.previous")
         }
-        "pullRequest.copyLink" -> Platform.copy(shownPullRequest?.first ?: return false)
-        "pullRequest.copyNumber" -> Platform.copy("#${shownPullRequest?.second ?: return false}")
+        "pullRequest.copyLink" -> {
+            Platform.copy(shownPullRequest?.first ?: return false)
+            flash(Notice.Copied("Link copied"))
+        }
+        "pullRequest.copyNumber" -> {
+            val number = shownPullRequest?.second ?: return false
+            Platform.copy("#$number")
+            flash(Notice.Copied("#$number copied"))
+        }
         "composer.sendAlternate" -> {
             if (selectedThread == null || !activity.running || !canSend) return false
             send(alternate = true)

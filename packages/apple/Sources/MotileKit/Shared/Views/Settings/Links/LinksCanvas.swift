@@ -38,7 +38,7 @@ struct LinksCanvas: View {
             .coordinateSpace(.named(Self.space))
             .clipped()
             .animation(.spring(duration: 0.25, bounce: 0.2), value: model.linkBar?.a)
-            .animation(.spring(duration: 0.3, bounce: 0.15), value: model.toast?.id)
+            .animation(model.toast == nil ? .toastOut : .toast, value: model.toast?.id)
             .onChange(of: store.linksInput, initial: true) { model.set(input: store.linksInput) }
             .onAppear {
                 model.set(bottomInset: interactive ? Self.toolbarRoom : 0)
@@ -90,8 +90,11 @@ struct LinksCanvas: View {
             VStack(spacing: 8) {
                 if let toast = model.toast {
                     LinksToast(toast: toast, model: model)
+                        .swipeAway(toward: .bottom, key: toast.id, holding: { model.holdToast($0) }) {
+                            if model.toast?.id == toast.id { model.dismissToast() }
+                        }
                         .control("toast", of: model)
-                        .appearing(.move(edge: .bottom).combined(with: .opacity))
+                        .appearing(.toast(rising: true))
                 }
                 if !model.toolbar.isEmpty, model.hint?.empty != true {
                     LinksToolbar(items: model.toolbar, model: model)

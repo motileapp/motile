@@ -22,6 +22,7 @@ use crate::theme::{self, ControlSize, IconSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{Mood, face_color, group_faces, moving_face};
 use crate::ui::menu::Anchor;
 use crate::ui::modal::{Answer, Confirmation, Modal, confirmation, present_sheet, presented};
+use crate::ui::swipe_away::{self, EXIT, SwipeAway, TRAVEL};
 use crate::ui::{ActionButton, Highlight, TOOLBAR_WIDTH, icons, logos};
 
 /// The room between the last row and the composer, which the transcript fades out in.
@@ -34,6 +35,8 @@ const COMPOSER_BOTTOM_GAP: f32 = 16.;
 const START_LIFT: f32 = 0.03;
 const HEADLINE_SIZE: TextSize = TextSize::Xxl;
 const TOAST_FADE: Duration = Duration::from_millis(150);
+/// How far the thread's corner is from the pane's right side.
+const CORNER_INSET: f32 = 14.;
 
 /// How far the title starts from the pane's side beside the sidebar.
 pub const BESIDE_SIDEBAR_INSET: f32 = 20.;
@@ -57,6 +60,9 @@ pub struct ThreadPane {
     drop_over: bool,
     /// How tall the composer was last drawn, which the transcript leaves room for.
     composer_height: Rc<Cell<f32>>,
+    /// How tall the toast and the notice were last, which they drop in and rise out by.
+    toast_height: Rc<Cell<f32>>,
+    notice_height: Rc<Cell<f32>>,
     git_menu: Anchor,
     commit_sheet: Option<Entity<crate::git::CommitSheet>>,
     find_bar: Entity<find_bar::FindBar>,
@@ -112,6 +118,8 @@ impl ThreadPane {
             covered: 0.,
             drop_over: false,
             composer_height: Rc::new(Cell::new(120.)),
+            toast_height: Rc::new(Cell::new(60.)),
+            notice_height: Rc::new(Cell::new(40.)),
             git_menu: Anchor::default(),
             commit_sheet: None,
             find_bar,
@@ -539,6 +547,8 @@ impl Render for ThreadPane {
             store.selected_draft().is_some_and(|draft| store.transcript_is_empty && !store.is_sending(&draft.id));
         let pending_git = store.pending_git.clone();
         let toast = store.open_toast();
+        let notice = store.notice.clone();
+        let notice_key = store.notice_serial();
         let shows_finding = store.shows_finding(cx);
         let finding = store.find.shown && store.selected_thread().is_some() && !is_start;
         let removing = store.removing_project.clone();
@@ -571,16 +581,23 @@ impl Render for ThreadPane {
             window,
             cx,
         );
-        // The toast slides and fades in and out, and changes in place when another follows it.
-        let toast = crate::ui::motion::lingering("toast", toast, TOAST_FADE, window, cx);
-        let toast_shown = crate::ui::motion::eased_from(
-            "toast-shown",
-            0.,
-            if toast.as_ref().is_some_and(|(_, going)| !going) { 1. } else { 0. },
-            TOAST_FADE,
-            window,
-            cx,
-        );
+        // The toast fades in as it comes down and out as it rises, and changes in place when another
+        // follows it.
+        let toast = crate::ui::motion::lingering("toast", toast, EXIT, window, cx);
+        let toast_shown = swipe_away::shown("toast-shown", toast.as_ref().is_some_and(|(_, going)| !going), window, cx);
+        let notice = crate::ui::motion::lingering("notice", notice, EXIT, window, cx);
+        let notice_shown =
+            swipe_away::shown("notice-shown", notice.as_ref().is_some_and(|(_, going)| !going), window, cx);
+        let toast = toast.map(|(toast, _)| {
+            let swipe = self.swipe_away("toast", toast.serial, Store::dismiss_toast_if);
+            let card = toast::toast_view(&self.store, &toast, cx).into_any_element();
+            Corner { swiped: swipe.render("toast-swipe", card, window, cx), shown: toast_shown }
+        });
+        let notice = notice.map(|(notice, _)| {
+            let swipe = self.swipe_away("notice", notice_key, Store::dismiss_notice_if);
+            let card = toast::notice_view(&notice, cx).into_any_element();
+            Corner { swiped: swipe.render("notice-swipe", card, window, cx), shown: notice_shown }
+        });
         let finding_shown = crate::ui::motion::eased_from(
             "finding-in-chat",
             0.,
@@ -638,9 +655,8 @@ impl Render for ThreadPane {
             .children(float)
             .child(self.top_bar(cx))
             .when(finding_shown > 0., |pane| pane.child(finding_in_chat::finding_in_chat(finding_shown, cx)))
-            .when(finding || toast.is_some(), |pane| {
-                let toast = toast.map(|(toast, _)| toast);
-                pane.child(self.corner(finding, toast.as_ref(), toast_shown, cx))
+            .when(finding || toast.is_some() || notice.is_some(), |pane| {
+                pane.child(self.corner(finding, toast, notice, cx))
             })
             .when(cover > 0., |pane| pane.child(self.drop_cover(cover, cx)))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<ExternalPaths>, _, cx| {
@@ -700,12 +716,42 @@ impl ThreadPane {
         Some(float)
     }
 
-    /// The thread's top corner: the find bar, and the toast under it, on one plane. Both cards'
-    /// shadows are drawn before either card, so that neither shades the other.
-    fn corner(&self, finding: bool, toast: Option<&crate::store::Toast>, toast_shown: f32, cx: &App) -> Div {
+    /// What a toast's or a notice's swipe tells the store: that it is held, and that it went.
+    fn swipe_away(
+        &self,
+        holder: &'static str,
+        key: u64,
+        dismiss: fn(&mut Store, u64, &mut Context<Store>),
+    ) -> SwipeAway {
+        let (held, gone) = (self.store.clone(), self.store.clone());
+        SwipeAway {
+            edges: Edges { top: true, right: true, bottom: false, left: false },
+            key,
+            on_hold: Rc::new(move |hold, key, cx| {
+                held.update(cx, |store, cx| store.hold_toasts(hold, holder, key, cx))
+            }),
+            on_dismiss: Rc::new(move |key, cx| {
+                gone.update(cx, |store, cx| {
+                    dismiss(store, key, cx);
+                    cx.notify();
+                })
+            }),
+        }
+    }
+
+    /// The thread's top corner: the find bar, the toast under it and a shortcut's notice under
+    /// that, on one plane. Every card's shadow is drawn before any card, so that none shades another.
+    fn corner(&self, finding: bool, toast: Option<Corner>, notice: Option<Corner>, cx: &App) -> Div {
         let c = colors(cx);
-        let (bar_bounds, toast_bounds) = (Rc::new(Cell::new(None)), Rc::new(Cell::new(None)));
-        let (bar_cell, toast_cell) = (bar_bounds.clone(), toast_bounds.clone());
+        let bar_bounds = Rc::new(Cell::new(None));
+        let bar_cell = bar_bounds.clone();
+        let cards: Vec<(Corner, Rc<Cell<f32>>)> = [(toast, &self.toast_height), (notice, &self.notice_height)]
+            .into_iter()
+            .filter_map(|(card, height)| card.map(|card| (card, height.clone())))
+            .collect();
+        let bounds: Vec<PlacedCard> = cards.iter().map(|_| Rc::new(Cell::new(None))).collect();
+        let faded: Vec<(PlacedCard, f32)> =
+            cards.iter().zip(&bounds).map(|((card, _), cell)| (cell.clone(), card.shown * card.swiped.1)).collect();
         let shadows = c.shadow(theme::ShadowSize::Lg, theme::Opacity::ShadowStronger);
         let shadow = canvas(
             |_, _, _| {},
@@ -714,10 +760,11 @@ impl ThreadPane {
                 if let Some(bounds) = bar_cell.get() {
                     window.paint_drop_shadows(bounds, radii, &shadows);
                 }
-                if let Some(bounds) = toast_cell.get() {
+                for (cell, shown) in &faded {
+                    let Some(bounds) = cell.get() else { continue };
                     let faded: Vec<BoxShadow> = shadows
                         .iter()
-                        .map(|shadow| BoxShadow { color: shadow.color.opacity(toast_shown), ..shadow.clone() })
+                        .map(|shadow| BoxShadow { color: shadow.color.opacity(*shown), ..shadow.clone() })
                         .collect();
                     window.paint_drop_shadows(bounds, radii, &faded);
                 }
@@ -725,32 +772,59 @@ impl ThreadPane {
         )
         .absolute()
         .inset_0();
-        let recorded = |cell: Rc<Cell<Option<Bounds<Pixels>>>>| {
-            canvas(move |bounds, _, _| cell.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0()
+        let recorded = |cell: Rc<Cell<Option<Bounds<Pixels>>>>, height: Option<Rc<Cell<f32>>>| {
+            canvas(
+                move |bounds, _, _| {
+                    cell.set(Some(bounds));
+                    if let Some(height) = &height {
+                        height.set(f32::from(bounds.size.height));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0()
         };
+        // Listed from the bottom up, so that each card is painted under the ones above it and
+        // comes out from behind them. Each card's room and the gap under it grow and shrink with
+        // it, so that the card below moves along instead of jumping.
         div()
             .absolute()
             .top(px(theme::TOP_BAR + find_bar::GAP))
-            .right(px(14.))
+            .right(px(CORNER_INSET))
             .flex()
-            .flex_col()
+            .flex_col_reverse()
             .items_end()
-            .gap(px(find_bar::GAP))
             .child(shadow)
-            .when(finding, |corner| {
-                corner.child(div().relative().child(self.find_bar.clone()).child(recorded(bar_bounds)))
-            })
-            .when_some(toast, |corner, toast| {
-                corner.child(
+            .children(cards.into_iter().zip(bounds).rev().map(|((card, height), cell)| {
+                let ((swiped, _), shown) = (card.swiped, card.shown);
+                div().flex_none().h(px((height.get() + find_bar::GAP) * shown)).child(
                     div()
                         .relative()
-                        .top(px(-6. * (1. - toast_shown)))
-                        .opacity(toast_shown)
-                        .child(toast::toast_view(&self.store, toast, cx))
-                        .child(recorded(toast_bounds)),
+                        .top(px(-(1. - shown) * TRAVEL))
+                        .opacity(shown)
+                        .child(swiped.block_mouse_except_scroll().child(recorded(cell, Some(height)))),
+                )
+            }))
+            .when(finding, |corner| {
+                corner.child(
+                    div()
+                        .flex_none()
+                        .pb(px(find_bar::GAP))
+                        .child(div().relative().child(self.find_bar.clone()).child(recorded(bar_bounds, None))),
                 )
             })
     }
+}
+
+/// Where a card of the corner was laid out, for its shadow.
+type PlacedCard = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// A toast or a notice in the thread's corner: the card its swipe moves, with how opaque the swipe
+/// leaves it, and how far it has come in.
+struct Corner {
+    swiped: (Stateful<Div>, f32),
+    shown: f32,
 }
 
 /// The line over a thread's title: its project's icon, then its parts with muted dots between.

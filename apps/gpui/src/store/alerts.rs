@@ -84,7 +84,7 @@ impl Store {
         self.notifier.dismiss(thread_id, cx);
         if self.toast.as_ref().and_then(|toast| toast.alert.as_ref()).is_some_and(|alert| alert.thread_id == thread_id)
         {
-            self.toast = None;
+            self.clear_toast();
         }
     }
 }

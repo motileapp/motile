@@ -9,6 +9,7 @@ use motile_core::link::State;
 use motile_protocol::wire::{Branch, ChangedFile, GitAction, GitStage, Request};
 
 use super::{ComposerScope, Store};
+use crate::countdown::Countdown;
 use crate::models::Project;
 
 /// What a git action or a project add did, or why it couldn't, or that a server can't be reached,
@@ -205,7 +206,7 @@ impl Store {
         if !self.pulling_bases.insert(key.clone()) {
             return;
         }
-        self.toast = None;
+        self.clear_toast();
         let request = Request::UpdateBase { project_id: project.id.clone(), base: base.clone() };
         let server_id = project.server_id.clone();
         self.request_then(&server_id, request, move |store, result, cx| {
@@ -427,7 +428,7 @@ impl Store {
     /// Opens the pull request's tab in the right panel, or the pull request on GitHub when its
     /// number isn't in the address.
     pub fn show_pull_request(&mut self, url: &str, cx: &mut Context<Self>) {
-        self.toast = None;
+        self.clear_toast();
         let number = crate::panel::pull_request::parse_number(url);
         if self.pull_request_unavailable().is_some() {
             return cx.open_url(url);
@@ -504,7 +505,7 @@ impl Store {
         let checkout_id = project.checkout_id();
         let written = message.as_ref().is_some_and(|message| !message.is_empty()) && !new_branch;
         self.git_stages.insert(checkout_id.clone(), Self::first_stage(action, project, written));
-        self.toast = None;
+        self.clear_toast();
         let thread_id =
             self.selected_thread().filter(|thread| thread.project_id == project.id).map(|thread| thread.id.clone());
         let command = Command::GitRun {
@@ -544,33 +545,59 @@ impl Store {
     }
 
     pub(super) fn show_toast_for(&mut self, mut toast: Toast, lasting: Duration, cx: &mut Context<Self>) {
-        toast.serial = self.toast.as_ref().map_or(0, |shown| shown.serial) + 1;
+        toast.serial = self.next_toast_serial();
         let stays = toast.failed || toast.pending;
         self.toast = Some(toast.clone());
         if stays {
-            return;
+            self.toast_countdown.cancel();
+            return self.refresh_holds(cx);
         }
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(lasting).await;
-            let _ = this.update(cx, |store, cx| {
-                if store.toast.as_ref() == Some(&toast) {
+        let shown = toast.clone();
+        self.refresh_holds(cx);
+        Countdown::start(
+            self,
+            |store| &mut store.toast_countdown,
+            lasting,
+            move |store, _| {
+                if store.toast.as_ref() == Some(&shown) {
                     store.toast = None;
-                    cx.notify();
                 }
-            });
-        })
-        .detach();
+            },
+            cx,
+        );
     }
 
-    pub fn dismiss_toast(&mut self) {
-        let Some(toast) = self.toast.take() else { return };
+    pub fn dismiss_toast(&mut self, cx: &mut Context<Self>) {
+        let Some(toast) = self.clear_toast() else { return };
         self.dismissed_outages.extend(toast.server_id);
+        self.refresh_holds(cx);
+    }
+
+    /// Dismisses the toast if it is still the one with `serial`, as a swipe that threw it does.
+    pub fn dismiss_toast_if(&mut self, serial: u64, cx: &mut Context<Self>) {
+        if self.toast.as_ref().is_some_and(|toast| toast.serial == serial) {
+            self.dismiss_toast(cx);
+        }
+    }
+
+    /// Takes the toast down, with its countdown and what held it.
+    pub(super) fn clear_toast(&mut self) -> Option<Toast> {
+        self.toast_countdown.cancel();
+        self.toast_holds.remove("toast");
+        self.toast.take()
+    }
+
+    /// A toast's serial, never one an earlier toast had.
+    fn next_toast_serial(&mut self) -> u64 {
+        self.toast_serials += 1;
+        self.toast_serials
     }
 
     /// Says a server can't be reached, until it is again or the toast is dismissed, unless
     /// another failed or waiting toast is up.
     pub(super) fn toast_outages(&mut self) {
         let mut toast = self.toast.clone();
+        let next_serial = self.toast_serials + 1;
         for server in self.servers.iter().filter(|server| !server.removed) {
             let own = toast.as_ref().is_some_and(|toast| toast.server_id.as_ref() == Some(&server.id));
             if server.connected() {
@@ -596,12 +623,18 @@ impl Store {
             };
             let outage = Toast {
                 server_id: Some(server.id.clone()),
-                serial: if own { serial } else { serial + 1 },
+                serial: if own { serial } else { next_serial },
                 ..Toast::failure(title, error)
             };
             if toast.as_ref() != Some(&outage) {
                 toast = Some(outage);
             }
+        }
+        if toast.as_ref().map(|toast| toast.serial) == Some(next_serial) {
+            self.toast_serials = next_serial;
+        }
+        if toast.as_ref().map(|toast| toast.serial) != self.toast.as_ref().map(|toast| toast.serial) {
+            self.clear_toast();
         }
         self.toast = toast;
     }
@@ -617,7 +650,7 @@ impl Store {
         let confirm = project.git_control.as_ref().and_then(|control| {
             control.menu.iter().find(|item| item.action == next).and_then(|item| item.confirm.clone())
         });
-        self.toast = None;
+        self.clear_toast();
         self.start_git(next, &project, confirm, cx);
     }
 
@@ -627,7 +660,7 @@ impl Store {
         else {
             return;
         };
-        self.toast = None;
+        self.clear_toast();
         self.open_thread_in(&project, cx);
     }
 }

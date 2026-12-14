@@ -26,6 +26,8 @@ import androidx.compose.ui.unit.sp
 import app.motile.LocalStore
 import app.motile.core.AlertKind
 import app.motile.core.AlertToast
+import app.motile.core.Appearance
+import app.motile.core.Notice
 import app.motile.core.Server
 import app.motile.core.Toast
 import app.motile.platform.Platform
@@ -34,6 +36,7 @@ import app.motile.platform.scaled
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
+import app.motile.theme.LocalDark
 import app.motile.theme.LocalForeground
 import app.motile.theme.LocalRow
 import app.motile.theme.LocalSurface
@@ -213,6 +216,34 @@ private fun Output(text: String) {
             SelectionContainer {
                 Text(text, Modifier.fillMaxWidth(), style = style, color = Theme.colors.mutedForeground)
             }
+        }
+    }
+}
+
+/** What a shortcut did, on a card of the toast's kind, for a moment. */
+@Composable
+fun NoticeView(notice: Notice, modifier: Modifier = Modifier) {
+    val palette = Theme.colors
+    val (symbol, title) = when (notice) {
+        // The system's theme says which it is now, as following it may change nothing on screen.
+        is Notice.Theme -> when (notice.appearance) {
+            Appearance.System -> Symbol.Monitor to "Theme: System (${if (LocalDark.current) "Dark" else "Light"})"
+            Appearance.Light -> Symbol.Sun to "Theme: Light"
+            Appearance.Dark -> Symbol.Moon to "Theme: Dark"
+        }
+        is Notice.Copied -> Symbol.Copy to notice.title
+    }
+    CompositionLocalProvider(LocalSurface provides Surface.Popover, LocalRow provides null, LocalForeground provides palette.foreground) {
+        Row(
+            modifier
+                .background(palette.popover, ToastView.shape)
+                .border(1.dp, palette.borderPopover, ToastView.shape)
+                .padding(horizontal = ToastView.edge, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(symbol, iconSize(text = TextSize.Sm), color = palette.mutedForeground)
+            Text(title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
         }
     }
 }

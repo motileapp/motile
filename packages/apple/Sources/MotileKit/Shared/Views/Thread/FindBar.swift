@@ -112,8 +112,9 @@ enum FieldFocus {
     }
 }
 
-/// The find bar and the toast in the thread's top corner, the bar first, on one layer that casts
-/// one shadow behind both, so that neither shades the other.
+/// The find bar, the toast and a shortcut's notice in the thread's top corner, in that order, on
+/// one layer that casts one shadow behind them all, so that none shades another. The toasts fade in
+/// as they come down from the top bar, from behind the cards above them.
 struct ThreadCorner: View {
     @Environment(AppStore.self) private var store
 
@@ -124,15 +125,31 @@ struct ThreadCorner: View {
                     .appearing(.opacity.combined(with: .offset(y: -6)))
             }
             if let toast = store.openToast {
+                let serial = store.toastSerial
                 ToastView(toast: toast)
-                    .appearing(.opacity.combined(with: .offset(y: -6)))
+                    .swipeAway(toward: [.trailing, .top], key: serial, holding: { store.holdToasts($0, by: "toast") }) {
+                        if store.toastSerial == serial { store.dismissToast() }
+                    }
+                    .appearing(.toast())
+                    .zIndex(-1)
+            }
+            if let notice = store.notice {
+                let serial = store.noticeSerial
+                NoticeView(notice: notice)
+                    .swipeAway(toward: [.trailing, .top], key: serial, holding: { store.holdToasts($0, by: "notice") }) {
+                        if store.noticeSerial == serial { store.dismissNotice() }
+                    }
+                    .appearing(.toast())
+                    .zIndex(-2)
             }
         }
         .compositingGroup()
         .shadow(.lg, .shadowStronger)
         .padding(.top, FindBar.gap)
         .padding(.horizontal, 14)
-        .animation(.easeOut(duration: 0.15), value: store.toast)
+        // The cards under one that comes or goes move with it.
+        .animation(store.openToast == nil ? .toastOut : .toast, value: store.openToast)
+        .animation(store.notice == nil ? .toastOut : .toast, value: store.notice)
         .animation(.easeOut(duration: 0.15), value: store.find.shown)
     }
 }

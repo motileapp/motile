@@ -3,9 +3,20 @@ package app.motile.thread
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
+import app.motile.ui.SwipeEdge
+import app.motile.ui.rememberSwipeAway
+import app.motile.ui.swipeAway
+import app.motile.ui.ToastTravel
+import app.motile.ui.toastExitTween
+import app.motile.ui.toastTween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +76,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.motile.LocalStore
 import app.motile.composer.AgentBar
 import app.motile.composer.ComposerView
@@ -74,6 +86,7 @@ import app.motile.core.AppStore
 import app.motile.core.openBotSettings
 import app.motile.core.openGroupSettings
 import app.motile.core.Toast
+import app.motile.core.Notice
 import app.motile.core.PanelPage
 import app.motile.core.Project
 import app.motile.core.Selection
@@ -177,7 +190,7 @@ fun ThreadScreen(overSidebar: Boolean = true) {
                 }
             }
             FindingInChat(Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap))
-            ThreadCorner(Modifier.align(Alignment.TopEnd).padding(top = top + FindBar.gap, start = 14.dp, end = 14.dp))
+            ThreadCorner(Modifier.align(Alignment.TopEnd).padding(top = top, start = 14.dp, end = 14.dp))
         }
     }
     ThreadPrompts(renaming, deleting, endRenaming = { renaming = null }, endDeleting = { deleting = null })
@@ -191,18 +204,29 @@ private val AppStore.isStart: Boolean
     }
 
 /**
- * The find bar and the toast at the top of the thread, one under the other on one plane: one shadow
- * falls behind both, so neither shades the other. Each comes down a little as it appears.
+ * The find bar, the toast and a shortcut's notice at the top of the thread, one under another on one
+ * plane: one shadow falls behind them all, so none shades another. The find bar comes down a little as it
+ * appears; the toast and the notice fade in as they come down from the top bar, from behind the cards above them.
  */
 @Composable
 private fun ThreadCorner(modifier: Modifier) {
     val store = LocalStore.current
-    val toast = store.openToast
-    val kept = remember { arrayOfNulls<Toast>(1) }
+    // What showed last stays drawn only while it leaves; while one shows it is read afresh, so a replacement takes its place.
+    val toast = store.openToast?.let { it to store.toastSerial }
+    val kept = remember { arrayOfNulls<Pair<Toast, Long>>(1) }
     if (toast != null) kept[0] = toast
+    val notice = store.notice?.let { it to store.noticeSerial }
+    val keptNotice = remember { arrayOfNulls<Pair<Notice, Long>>(1) }
+    if (notice != null) keptNotice[0] = notice
     val rise = with(LocalDensity.current) { 6.dp.roundToPx() }
     val enter = fadeIn(tween(150)) + slideInVertically(tween(150)) { -rise }
     val exit = fadeOut(tween(150)) + slideOutVertically(tween(150)) { -rise }
+    val travel = with(LocalDensity.current) { ToastTravel.roundToPx() }
+    // The slot grows and shrinks with the card, so the card under it moves instead of jumping.
+    val arrive = fadeIn(toastTween()) + slideInVertically(toastTween()) { -travel } +
+        expandVertically(toastTween(), Alignment.Top, clip = false)
+    val leave = fadeOut(toastExitTween()) + slideOutVertically(toastExitTween()) { -travel } +
+        shrinkVertically(toastExitTween(), Alignment.Top, clip = false)
     val cards = remember { CornerCards() }
     val palette = Theme.colors
     val shadow = palette.shadow.at(Opacity.ShadowStronger)
@@ -211,22 +235,51 @@ private fun ThreadCorner(modifier: Modifier) {
             .onGloballyPositioned { cards.column = it }
             .drawBehind { cards.drawShadows(this, palette.popover, shadow) },
         horizontalAlignment = Alignment.End,
-        verticalArrangement = Arrangement.spacedBy(FindBar.gap),
     ) {
-        AnimatedVisibility(store.find.shown && store.selectedThread != null, enter = enter, exit = exit) {
-            FindBar(Modifier.onGloballyPositioned { cards.placed("bar", it) })
+        // Each card is drawn under the ones above it, and keeps its gap in its slot so the gap comes and goes with it.
+        AnimatedVisibility(store.find.shown && store.selectedThread != null, Modifier.zIndex(2f), enter = enter, exit = exit) {
+            FindBar(Modifier.padding(top = FindBar.gap).onGloballyPositioned { cards.placed("bar", it) })
         }
-        AnimatedVisibility(toast != null, enter = enter, exit = exit) {
-            kept[0]?.let { ToastView(it, Modifier.onGloballyPositioned { coordinates -> cards.placed("toast", coordinates) }) }
+        AnimatedVisibility(toast != null, Modifier.zIndex(1f), enter = arrive, exit = leave) {
+            val (shown, serial) = store.openToast?.let { it to store.toastSerial } ?: kept[0] ?: return@AnimatedVisibility
+            key(serial) {
+                ToastView(shown, Modifier.padding(top = FindBar.gap).toastCard("toast", serial, cards, transition) {
+                    store.dismissToast(serial)
+                })
+            }
+        }
+        AnimatedVisibility(notice != null, enter = arrive, exit = leave) {
+            val (shown, serial) = store.notice?.let { it to store.noticeSerial } ?: keptNotice[0] ?: return@AnimatedVisibility
+            key(serial) {
+                NoticeView(shown, Modifier.padding(top = FindBar.gap).toastCard("notice", serial, cards, transition) {
+                    store.dismissNotice(serial)
+                })
+            }
         }
     }
 }
 
-/** Where the cards of the thread's corner lie, to draw their one shadow behind them all. */
+/** A toast or a notice in the thread's corner, which swipes out to the right or up; its shadow fades with it. */
+@Composable
+private fun Modifier.toastCard(key: String, item: Any, cards: CornerCards, transition: Transition<EnterExitState>, dismiss: () -> Unit): Modifier {
+    val store = LocalStore.current
+    val shown by transition.animateFloat(
+        { if (targetState == EnterExitState.Visible) toastTween() else toastExitTween() },
+        label = "shown",
+    ) { if (it == EnterExitState.Visible) 1f else 0f }
+    val swipe = rememberSwipeAway(item)
+    cards.fades[key] = { shown * swipe.alpha }
+    return swipeAway(swipe, setOf(SwipeEdge.Right, SwipeEdge.Top), { store.holdToasts(it, key) }, dismiss)
+        .onGloballyPositioned { cards.placed(key, it) }
+}
+
+/** Where the cards of the thread's corner lie and how much of each shows, to draw their one shadow behind them all. */
 private class CornerCards {
     var column: LayoutCoordinates? = null
     private val placed = mutableStateMapOf<String, LayoutCoordinates>()
     private var moves by mutableIntStateOf(0)
+    /** How much of each card shows, which its shadow fades with; a card missing here shows whole. */
+    val fades = mutableMapOf<String, () -> Float>()
 
     fun placed(key: String, coordinates: LayoutCoordinates) {
         placed[key] = coordinates
@@ -238,15 +291,28 @@ private class CornerCards {
         val column = column?.takeIf { it.isAttached } ?: return
         val size = ShadowSize.Lg
         with(scope) {
-            val paint = Paint().asFrameworkPaint().apply {
-                color = fill.toArgb()
-                setShadowLayer((size.blur / 2).dp.toPx(), 0f, size.down.dp.toPx(), shadow.toArgb())
-            }
             val radius = Radius.lg.toPx()
-            for (card in placed.values) {
-                if (!card.isAttached) continue
-                val box = column.localBoundingBoxOf(card, clipBounds = false)
-                drawIntoCanvas { it.nativeCanvas.drawRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, paint) }
+            val boxes = placed.mapNotNull { (key, card) -> if (card.isAttached) key to column.localBoundingBoxOf(card, clipBounds = false) else null }
+            // Only the shadows: under a card is only the card, so its fill fades as its text does.
+            // Only the shadows: each card's own shadow is cut out under it, so its fill fades as its text does, and a fading card
+            // shows the shadows of the others through it whole.
+            drawIntoCanvas { canvas ->
+                val native = canvas.nativeCanvas
+                for ((key, box) in boxes) {
+                    val fade = fades[key]?.invoke() ?: 1f
+                    if (fade <= 0f) continue
+                    val paint = Paint().asFrameworkPaint().apply {
+                        color = fill.copy(alpha = fill.alpha * fade).toArgb()
+                        setShadowLayer((size.blur / 2).dp.toPx(), 0f, size.down.dp.toPx(), shadow.copy(alpha = shadow.alpha * fade).toArgb())
+                    }
+                    val own = android.graphics.Path().apply {
+                        addRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, android.graphics.Path.Direction.CW)
+                    }
+                    native.save()
+                    native.clipOutPath(own)
+                    native.drawRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, paint)
+                    native.restore()
+                }
             }
         }
     }
