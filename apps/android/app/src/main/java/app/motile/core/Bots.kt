@@ -251,6 +251,17 @@ data class BotInfo(
             else -> FaceMood.Idle
         }
 
+    /** The bot put to rest at `at`, or woken with null, as its server will say it is: here at once, before its server answers. */
+    fun resting(at: Double?): BotInfo {
+        val section = when {
+            at != null -> ChatSection.Asleep
+            running && !needsYou && !outOfReach -> ChatSection.Working
+            else -> ChatSection.Active
+        }
+        val position = if (at == null) maxOf(position, Time.now()) else position
+        return copy(asleepAt = at, section = section, position = position, chat = chat.copy(section = section.thread, position = position))
+    }
+
     /** The bot among the active threads, as a working one is while working threads have no shelf. */
     val unshelved: BotInfo
         get() = if (section != ChatSection.Working) this else copy(section = ChatSection.Active, chat = chat.copy(section = ThreadSection.Active))
@@ -333,6 +344,17 @@ data class GroupInfo(
             ChatSection.Working -> workingPosition
             ChatSection.Asleep -> asleepAt ?: 0.0
         }
+
+    /** The group chat put to rest at `at`, or woken with null, here at once as a bot is. */
+    fun resting(at: Double?): GroupInfo {
+        val section = when {
+            at != null -> ChatSection.Asleep
+            chat.running && !needsYou && !outOfReach -> ChatSection.Working
+            else -> ChatSection.Active
+        }
+        val position = if (at == null) maxOf(position, Time.now()) else position
+        return copy(asleepAt = at, section = section, position = position, chat = chat.copy(section = section.thread, position = position))
+    }
 
     val unshelved: GroupInfo
         get() = if (section != ChatSection.Working) this else copy(section = ChatSection.Active, chat = chat.copy(section = ThreadSection.Active))
