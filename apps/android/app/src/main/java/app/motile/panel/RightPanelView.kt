@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.Integration
+import app.motile.core.selectedChat
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.sidebar.Reorder
@@ -103,6 +104,8 @@ fun PanelTabContent(active: PanelTab?) {
     if (active == PanelTab.Agents && store.panelTarget != null) return AgentsSurface()
     if (active == PanelTab.Media) store.panelTarget?.let { return MediaSurface(it.threadID) }
     if (active == PanelTab.Screen) store.panelTarget?.let { return ScreenSurface(it) }
+    val detail = store.rightPanel.tabs.detail
+    if (store.selectedChat && detail != null && active == store.rightPanel.detailHome) return ChatDetailSurface(detail)
     val bot = store.selectedBot
     val group = store.selectedGroup
     if (active == PanelTab.Routines && bot != null) return BotRoutinesSurface(bot)
@@ -134,6 +137,33 @@ fun PanelTabContent(active: PanelTab?) {
         is PanelTab.Terminal -> key(active.terminalID) { TerminalSurface(target, active.terminalID) }
         is PanelTab.Blank, null -> key(target.key) { PanelLauncher(target) }
     }
+}
+
+/** A file or a change a chat shows in place of its Files tab, or a group chat's Members tab. */
+@Composable
+private fun ChatDetailSurface(detail: PanelDetail) {
+    val store = LocalStore.current
+    store.panelUnavailable?.let { return PanelMessage(it) }
+    val target = store.detailTarget(detail) ?: return PanelMessage("This bot is no longer on your server.")
+    val back = PanelBack(detail.back, owner = target.name.takeIf { store.selectedGroup != null }) { store.rightPanel.goBack() }
+    when (val tab = detail.tab) {
+        is PanelTab.File -> key(target.key, tab.path) { FileSurface(target, tab.path, back) }
+        is PanelTab.Change -> key(target.key, tab) { ChangeSurface(target, tab.turn, tab.path, back) }
+        else -> PanelMessage("This can't be shown here.")
+    }
+}
+
+/** The button that leaves a chat's file or change for where it was opened from, and the member of a group chat whose home folder it is in. */
+class PanelBack(private val back: PanelDetail.Back, val owner: String?, private val action: () -> Unit) {
+    private val help: String
+        get() = when (back) {
+            PanelDetail.Back.Files -> "Back to the files"
+            is PanelDetail.Back.Tab -> "Back to the ${back.tab.title.lowercase()}"
+            PanelDetail.Back.Chat -> "Back to the chat"
+        }
+
+    @Composable
+    fun Button() = ActionButton(icon = Symbol.ArrowLeft, help = help, onClick = action)
 }
 
 @Composable

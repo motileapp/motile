@@ -82,6 +82,9 @@ struct RoutineInfo: Equatable, Identifiable {
 
 /// A bot as its server and the core describe it.
 struct BotInfo: Equatable, Identifiable {
+    /// The project its server knows its home folder by, as the protocol's `bot_project_id`.
+    static func projectID(_ botID: String) -> String { "bot:\(botID)" }
+
     enum Section: String {
         case active, working, asleep
     }

@@ -135,9 +135,9 @@ private fun FileRow(node: FileNode) {
     }
 }
 
-/** One file of the folder the thread works in. */
+/** One file of the folder the thread works in. In a chat, `back` leaves it, and says whose home folder it is in a group chat. */
 @Composable
-fun FileSurface(target: PanelTarget, path: String) {
+fun FileSurface(target: PanelTarget, path: String, back: PanelBack? = null) {
     val store = LocalStore.current
     val content = store.rightPanel.content
     val palette = LocalPalette.current
@@ -145,9 +145,11 @@ fun FileSurface(target: PanelTarget, path: String) {
     var asked by remember { mutableIntStateOf(0) }
     val find = remember(path) { CodeFind() }
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
+        PanelBar(leadsWithButton = back != null) {
+            back?.Button()
             val folder = path.substringBeforeLast('/', "")
             val title = buildAnnotatedString {
+                back?.owner?.let { withStyle(SpanStyle(color = palette.mutedForeground)) { append("$it / ") } }
                 if (folder.isNotEmpty()) withStyle(SpanStyle(color = palette.mutedForeground)) { append("$folder/") }
                 withStyle(SpanStyle(color = palette.foreground)) { append(path.substringAfterLast('/')) }
             }
@@ -243,9 +245,9 @@ private fun FileVideo(file: File) {
     )
 }
 
-/** What one turn changed in one file. */
+/** What one turn changed in one file. In a chat, `back` leaves it; a chat has no diff to show the whole turn in. */
 @Composable
-fun ChangeSurface(target: PanelTarget, turn: String, path: String) {
+fun ChangeSurface(target: PanelTarget, turn: String, path: String, back: PanelBack? = null) {
     val store = LocalStore.current
     val panel = store.rightPanel
     val content = panel.content
@@ -254,13 +256,16 @@ fun ChangeSurface(target: PanelTarget, turn: String, path: String) {
     val loaded = content.contents[PanelTab.Change(turn, path)]
     val text = (loaded?.value as? FileContent.Text)?.takeIf { it.document.files.isNotEmpty() }
     Column(Modifier.fillMaxSize()) {
-        PanelBar {
+        PanelBar(leadsWithButton = back != null) {
+            back?.Button()
             Text(panel.nameOfTurn(turn), Modifier.weight(1f), size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.foreground, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (text != null) {
                     ActionButton(icon = Symbol.Search, help = store.shortcutHelp("Search in changes", "find.open"), margin = beside(end = panelBarGap)) { find.open() }
                 }
-                ActionButton(icon = Symbol.Diff, help = "Show everything this turn changed") { panel.showDiff(DiffScope.Turn(turn), revealing = path) }
+                if (back == null) {
+                    ActionButton(icon = Symbol.Diff, help = "Show everything this turn changed") { panel.showDiff(DiffScope.Turn(turn), revealing = path) }
+                }
             }
         }
         when {

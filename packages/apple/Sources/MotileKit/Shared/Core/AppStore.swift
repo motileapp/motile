@@ -1631,8 +1631,8 @@ final class AppStore {
     var panelTarget: PanelTarget? {
         if let bot = selectedBot {
             return PanelTarget(
-                key: bot.chatID, serverID: bot.serverID, projectID: "", threadID: bot.chatID, name: bot.name, hasFolder: false, repository: false,
-                worktree: false, awaitsWorktree: false, pullRequest: nil, botScreen: bot.ownScreen ? bot.id : nil)
+                key: bot.chatID, serverID: bot.serverID, projectID: BotInfo.projectID(bot.id), threadID: bot.chatID, name: bot.name, hasFolder: true,
+                repository: false, worktree: false, awaitsWorktree: false, pullRequest: nil, botScreen: bot.ownScreen ? bot.id : nil)
         }
         if let group = selectedGroup {
             return PanelTarget(
@@ -1764,6 +1764,15 @@ final class AppStore {
         #else
         ScreenPictureInPicture.shared.start(target.screenID, store: self)
         #endif
+    }
+
+    /// The folder a chat's file or change is in: the bot's home, or a group chat member's.
+    func detailTarget(_ detail: PanelDetail) -> PanelTarget? {
+        guard let group = selectedGroup else { return panelTarget }
+        guard let botID = detail.botID, let bot = bot(botID) else { return nil }
+        return PanelTarget(
+            key: "\(group.chatID)/\(bot.id)", serverID: group.serverID, projectID: BotInfo.projectID(bot.id), threadID: nil, name: bot.name,
+            hasFolder: true, repository: false, worktree: false, awaitsWorktree: false, pullRequest: nil)
     }
 
     /// Why the right panel has nothing to show here, when it hasn't.

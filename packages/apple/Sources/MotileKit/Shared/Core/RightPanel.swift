@@ -83,7 +83,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
 
     /// A bot's tabs, always open in this order.
     static func bot(screen: Bool) -> [PanelTab] {
-        [.routines, .pages, .agents, .memory, .media] + (screen ? [.screen] : [])
+        [.routines, .pages, .agents, .memory, .files, .media] + (screen ? [.screen] : [])
     }
 
     /// A group chat's tabs, always open in this order.
@@ -224,9 +224,38 @@ struct PanelTabs: Equatable, Codable {
     var maximized: Bool?
     /// The agent opened last from the agents tab, for as long as the tab is open.
     var visitedAgent: String?
+    /// In a chat, the file or the change shown in its Files tab, or a group's Members tab.
+    var detail: PanelDetail?
 
     /// All there is is a blank tab, as before one was opened.
     var isBlank: Bool { tabs.count == 1 && tabs[0].blankNumber != nil }
+}
+
+/// A file or a change a chat shows in place of one of its tabs, since a chat's tabs are fixed.
+struct PanelDetail: Equatable, Codable {
+    /// A file or a change, or the diff of a turn.
+    var tab: PanelTab
+    /// The member of a group chat whose home folder it is in.
+    var botID: String?
+    /// Where its back button goes.
+    var back: Back
+
+    enum Back: Equatable, Codable {
+        /// The folder's files, in the tab it is shown in.
+        case files
+        /// Another of the chat's tabs, which was open when a chip opened it.
+        case tab(PanelTab)
+        /// The chat alone: the panel was closed when a chip opened it.
+        case chat
+    }
+
+    /// The tabs a chat shows this way.
+    static func shows(_ tab: PanelTab) -> Bool {
+        switch tab {
+        case .file, .change, .diff: true
+        default: false
+        }
+    }
 }
 
 /// The order of what a blank tab offers to open, as it was dragged into on this device.
@@ -367,7 +396,13 @@ final class RightPanel {
         }
         didSet {
             defaults.set(isOpen, forKey: "panel.open")
-            if !isOpen { change { $0.maximized = nil } }
+            if !isOpen {
+                change { tabs in
+                    tabs.maximized = nil
+                    // Its way back to the chat would close the panel it is opened in next.
+                    if tabs.detail?.back == .chat { tabs.detail?.back = self.detailHome == .files ? .files : .tab(self.detailHome) }
+                }
+            }
             if isOpen, !oldValue {
                 showPullRequestIfBlank()
                 if tabs.active?.blankNumber != nil { askLauncherFocus() }
@@ -495,6 +530,7 @@ final class RightPanel {
     /// Shows the tab, opening it and the panel when they aren't. It takes the place of the blank
     /// tab it is opened from.
     func open(_ tab: PanelTab) {
+        if store?.selectedChat == true, PanelDetail.shows(tab) { return openDetail(tab) }
         if tab == .screen, let key { store?.screen.closeFloat(key) }
         change { tabs in
             let blank = tabs.tabs.firstIndex { $0 == tabs.active && $0.blankNumber != nil }
@@ -508,6 +544,52 @@ final class RightPanel {
             tabs.active = tab
         }
         isOpen = true
+    }
+
+    /// The tab a chat shows its files and changes in: a bot's Files, a group chat's Members.
+    var detailHome: PanelTab { store?.selectedGroup != nil ? .members : .files }
+
+    /// Shows a file or a change in the chat's tab for them. Its back button goes where the user
+    /// was: the folder it was opened from, the tab that was open, or the chat.
+    func openDetail(_ tab: PanelTab, botID: String? = nil) {
+        let home = detailHome
+        let wasOpen = isOpen
+        change { tabs in
+            let back: PanelDetail.Back
+            if let shown = tabs.detail, wasOpen, tabs.active == home {
+                back = shown.back
+            } else if !wasOpen {
+                back = .chat
+            } else if let active = tabs.active, active != home || home != .files {
+                back = .tab(active)
+            } else {
+                back = .files
+            }
+            // A file opened from a group chat member's change is in the same member's folder.
+            let owner = botID ?? (tabs.active == home ? tabs.detail?.botID : nil)
+            tabs.detail = PanelDetail(tab: tab, botID: owner, back: back)
+            tabs.active = home
+        }
+        isOpen = true
+    }
+
+    /// Leaves the file or the change for where its back button goes.
+    func goBack() {
+        guard let detail = tabs.detail else { return }
+        change { tabs in
+            tabs.detail = nil
+            if case .tab(let tab) = detail.back { tabs.active = tab }
+        }
+        if detail.back == .chat { isOpen = false }
+        if detail.back == .files, detailHome == .files, let path = detail.tab.path { revealInFiles(path) }
+    }
+
+    /// Leaves the file or the change for the folder's files, with the file's folder open, or for
+    /// a group chat's members.
+    func showFiles() {
+        guard let detail = tabs.detail else { return }
+        change { $0.detail = nil }
+        if detailHome == .files, let path = detail.tab.path { revealInFiles(path) }
     }
 
     /// Moves the server's screen from its tab to a box floating over the thread. The panel goes
@@ -559,7 +641,9 @@ final class RightPanel {
         return launcherFocusAsked
     }
 
+    /// Shows the tab. A chat's tab that shows a file or a change goes back to what it shows itself.
     func activate(_ tab: PanelTab) {
+        if store?.selectedChat == true, tab == tabs.active, tabs.detail != nil { return showFiles() }
         change { $0.active = tab }
     }
 
@@ -761,12 +845,13 @@ final class RightPanel {
     }
 
     /// Opens the file in its tab, with the lines it points at selected and in view.
-    func showFile(_ link: FileLink) {
+    func showFile(_ link: FileLink, botID: String? = nil) {
         if let first = link.line {
             let count = (fileLines?.lines.count ?? 0) + 1
             fileLines = (link.path, CodeLines(first: first, last: link.endLine ?? first, count: count))
         }
-        open(.file(link.path))
+        guard store?.selectedChat == true else { return open(.file(link.path)) }
+        openDetail(.file(link.path), botID: botID)
     }
 
     /// Opens what the turn changed in the file in a tab of its own. A file has one such tab,
@@ -859,6 +944,18 @@ final class RightPanel {
     func loadFiles(of target: PanelTarget) {
         look(into: target)
         for folder in Set(listings.keys).union([""]) { list(folder, of: target) }
+    }
+
+    /// Opens the folders the file is in, so that the files tab shows it.
+    func revealInFiles(_ path: String) {
+        guard !path.hasPrefix("/"), !path.hasPrefix("~") else { return }
+        var folder = (path as NSString).deletingLastPathComponent
+        var folders: [String] = []
+        while !folder.isEmpty {
+            folders.insert(folder, at: 0)
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        for folder in folders where !openFolders.contains(folder) { toggleFolder(folder) }
     }
 
     func toggleFolder(_ path: String) {

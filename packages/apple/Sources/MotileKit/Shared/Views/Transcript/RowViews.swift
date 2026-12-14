@@ -62,8 +62,9 @@ protocol RowOwner: AnyObject {
     /// The pointer let go of a selection in the row's text, or the row's selection went.
     func rowSelected(_ view: RowView)
     func rowDeselected(_ view: RowView)
-    /// Opens the file a chip in a reply points at.
-    func openFileLink(_ link: FileLink)
+    /// Opens the file a chip in a reply points at, in the home folder of the group chat's member
+    /// that wrote it.
+    func openFileLink(_ link: FileLink, botID: String?)
     /// What a thread's chip says of it on hover.
     func summary(of link: ThreadLink) -> String?
     /// What the avatar beside a message the user didn't write opens.
@@ -505,7 +506,7 @@ final class UserRowView: RowView {
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
-        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
@@ -779,7 +780,7 @@ final class QueuedRowView: RowView {
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
-        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
     }
 
@@ -864,7 +865,7 @@ final class ProseRowView: RowView {
         }
         text.onThreadLink = { [weak self] link in self?.owner?.openThreadLink(link) }
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
-        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link) }
+        text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
         #if os(macOS)
         text.onSelected = { [weak self] in

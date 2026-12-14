@@ -158,11 +158,11 @@ class RowModel(
             val bubble = json.obj("bubble")?.let { ChatBubble.of(it, underLine) }
             val kind = when (json.string("kind")) {
                 "user" -> Kind.User(
-                    MessageText(json, muted = false), attached(json), json.double("at"),
+                    MessageText(json, muted = false, botID = bubble?.member?.botID), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
                     MessageSender(json.obj("sender")), json.bool("work_below"),
                 )
-                "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null))
+                "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null, botID = bubble?.member?.botID))
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
                 "ui" -> Kind.Ui(UiContent(json))
                 "tool" -> Kind.Tool(ToolContent(json))
@@ -185,7 +185,7 @@ class RowModel(
                 "note_end" -> Kind.NoteEnd
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
-                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true), attached(json), json.string("status")))
+                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true, botID = bubble?.member?.botID), attached(json), json.string("status")))
                 "moved" -> MovedThread.of(json)?.let(Kind::Moved) ?: Kind.Unknown
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
@@ -261,9 +261,11 @@ class TextLink(val start: Int, val length: Int, val url: String) {
     constructor(json: JSON) : this(json.int("start"), json.int("len"), json.string("url"))
 }
 
-/** A message's text, its links and the skills it starts, which show as chips. */
-class MessageText(val text: String, val links: List<TextLink>, val skills: List<SkillSpan>, muted: Boolean) {
-    constructor(json: JSON, muted: Boolean) : this(json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted)
+/** A message's text, its links and the skills it starts, which show as chips; in a group chat, `botID` is the member that wrote it. */
+class MessageText(val text: String, val links: List<TextLink>, val skills: List<SkillSpan>, muted: Boolean, val botID: String? = null) {
+    constructor(json: JSON, muted: Boolean, botID: String? = null) : this(
+        json.string("text"), json.objects("links").map(::TextLink), json.objects("skills").map(::SkillSpan), muted, botID,
+    )
 
     /** Finding's matches in the message, where they are in its text as it shows: past every chip before them, which is longer than its `$name`. */
     fun found(marks: FoundMarks?): List<FoundSpan> {
@@ -298,15 +300,15 @@ class MessageText(val text: String, val links: List<TextLink>, val skills: List<
     }.warm()
 }
 
-/** A reply's prose; one `bubbled` in a chat's bubble has its text in the foreground's colour. */
-class ProseContent(json: JSON, bubbled: Boolean = false) {
+/** A reply's prose; one `bubbled` in a chat's bubble has its text in the foreground's colour. In a group chat, `botID` is the member that wrote it. */
+class ProseContent(json: JSON, bubbled: Boolean = false, botID: String? = null) {
     val source = ProseSource(json)
     /** Code inside it still waits for highlighting. */
     val uncoloured: Boolean = source.paras.any { it.kind == "pre" && it.spans == null }
     /** The text as it is copied: what a table stands for instead of its cells one under another. */
     val plain: String = source.plain()
     val blocks = Typeset { palette ->
-        Typesetter.prose(source, palette, chat = bubbled)
+        Typesetter.prose(source, palette, chat = bubbled, botID = botID)
     }.warm()
 }
 

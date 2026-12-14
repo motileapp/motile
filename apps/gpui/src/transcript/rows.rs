@@ -247,6 +247,12 @@ pub fn text_runs(
 }
 
 pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
+    open_link_of(url, None, window, cx)
+}
+
+/// Opens the link of a reply that the group chat's member `bot_id` wrote, whose files are in its
+/// home folder.
+fn open_link_of(url: &str, bot_id: Option<&str>, window: &mut Window, cx: &mut App) {
     if super::thread_links::is_link(url) {
         return super::thread_links::open(url, window, cx);
     }
@@ -254,7 +260,7 @@ pub fn open_link(url: &str, window: &mut Window, cx: &mut App) {
         return super::mention_cards::toggle(url, window, cx);
     }
     if let Some(file) = super::file_links::parse(url) {
-        return super::file_links::open(&file, cx);
+        return super::file_links::open(&file, bot_id, cx);
     }
     if let Some(quote) = super::quotes::parse(url) {
         return super::quotes::open(&quote, cx);
@@ -275,12 +281,14 @@ struct ParaLook {
     fitted: bool,
     /// The room its last line keeps for its message's time.
     trailing: Option<TrailingRoom>,
+    /// The group chat's member that wrote it.
+    member: Option<SharedString>,
 }
 
 /// A paragraph of prose, selectable, its links opening in the browser.
 fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Marks>, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let ParaLook { size, weight, color, heading, key, quote, fitted, trailing } = look;
+    let ParaLook { size, weight, color, heading, key, quote, fitted, trailing, member } = look;
     if para.text.is_empty() {
         let runs = vec![run(1, font(theme::UI_FONT, weight, false), color)];
         return crate::ui::rich_text::RichText::with_runs(id, " ", runs).row(key).trailing(trailing).into_any_element();
@@ -301,7 +309,7 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
     crate::ui::rich_text::RichText::with_runs(id, text.clone(), runs)
         .row(key)
         .quote(quote)
-        .links(shown.links, open_link)
+        .links(shown.links, move |url, window, cx| open_link_of(url, member.as_deref(), window, cx))
         .skills(shown.labels)
         .faces(shown.faces)
         .tinted(code, c.inline_code)
@@ -750,10 +758,12 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     });
     let chat = ctx.in_bubble;
     let trailing = bubble_of(model).and_then(|bubble| BubbleStamp::of(bubble, cx)).map(|stamp| stamp.room(cx));
+    let member = bubble_of(model).and_then(|bubble| bubble.member.as_ref()).map(|member| member.bot_id.as_str());
     let column = prose_blocks(
         &row_id,
         prepared,
         chat,
+        member,
         trailing,
         key,
         &copy,
@@ -941,12 +951,14 @@ impl ProseSet {
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
 /// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, is in the text's colour
-/// and as wide as its widest line, and keeps the `trailing` room its message's time takes.
+/// and as wide as its widest line, and keeps the `trailing` room its message's time takes. Its
+/// file chips open in the home folder of the group chat's `member` that wrote it.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
     prepared: &prose::PreparedProse,
     chat: bool,
+    member: Option<&str>,
     trailing: Option<TrailingRoom>,
     key: u64,
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
@@ -983,7 +995,17 @@ pub fn prose_blocks(
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
                 let trailing = trailing.filter(|_| last);
-                let look = ParaLook { size, weight, color, heading, key, quote: quote.clone(), fitted: chat, trailing };
+                let look = ParaLook {
+                    size,
+                    weight,
+                    color,
+                    heading,
+                    key,
+                    quote: quote.clone(),
+                    fitted: chat,
+                    trailing,
+                    member: member.map(SharedString::new),
+                };
                 let text = paragraph(id, para, look, marks, cx);
                 let body = text_box(size, line).text_color(color).child(text);
                 let element = match &para.style {
@@ -1037,7 +1059,8 @@ pub fn prose_blocks(
                 .child(div().w_full().h(px(1.)).bg(c.border))
                 .into_any_element(),
             ProseBlock::Table { columns, rows, extra_above } => {
-                let place = TablePlace { row_id, index, key, quote: quote.clone() };
+                let place =
+                    TablePlace { row_id, index, key, quote: quote.clone(), member: member.map(SharedString::new) };
                 table(place, *columns, rows, *extra_above, last, marks, cx).into_any_element()
             }
         };
@@ -1065,6 +1088,7 @@ struct TablePlace<'a> {
     index: usize,
     key: u64,
     quote: Option<Quoting>,
+    member: Option<SharedString>,
 }
 
 /// A table as the Mac's text lays one out: each column as wide as its widest cell while they fit,
@@ -1079,8 +1103,9 @@ fn table(
     cx: &App,
 ) -> impl IntoElement {
     let c = colors(cx);
-    let TablePlace { row_id, index, key, quote } = place;
+    let TablePlace { row_id, index, key, quote, member } = place;
     let quote = &quote;
+    let member = &member;
     let cells = rows.iter().enumerate().flat_map(|(row_index, cells)| {
         (0..columns).map(move |column| {
             let cell = cells.get(column);
@@ -1099,6 +1124,7 @@ fn table(
                         quote: quote.clone(),
                         fitted: false,
                         trailing: None,
+                        member: member.clone(),
                     };
                     slot.child(
                         text_box(TextSize::Sm, 18.6)

@@ -61,7 +61,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Starts a side chat that quotes the words of a row's reply, while `startsSideChats` says it can.
     var onSideChat: ((String, String) -> Void)?
     var startsSideChats: () -> Bool = { false }
-    var onOpenFileLink: ((FileLink) -> Void)?
+    var onOpenFileLink: ((FileLink, String?) -> Void)?
     var describeThread: ((ThreadLink) -> String?)?
     /// A row asked for was brought into sight.
     var onRevealed: ((String) -> Void)?
@@ -1613,7 +1613,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var quotesInSideChats: Bool { onSideChat != nil && startsSideChats() }
     func sideChat(quoting words: String, rowID: String) { onSideChat?(words, rowID) }
 
-    func openFileLink(_ link: FileLink) { onOpenFileLink?(link) }
+    func openFileLink(_ link: FileLink, botID: String?) { onOpenFileLink?(link, botID) }
 
     func summary(of link: ThreadLink) -> String? { describeThread?(link) }
 

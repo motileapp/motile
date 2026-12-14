@@ -159,6 +159,13 @@ class PanelContent(val panel: RightPanel) {
         if (listings[path] == null) list(path, shown)
     }
 
+    /** Opens the folders the file is in, so that the files tab shows it. */
+    fun revealInFiles(path: String) {
+        if (path.startsWith("/") || path.startsWith("~")) return
+        val folders = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }.toList()
+        for (folder in folders.asReversed()) if (folder !in openFolders) toggleFolder(folder)
+    }
+
     private fun list(folder: String, target: PanelTarget) {
         val store = store ?: return
         val request = target.request + mapOf("type" to "list_files", "path" to folder)
