@@ -222,13 +222,26 @@ pub fn copy(file: PathBuf, video: bool, name: String, cx: &mut App) {
     if is_svg(&file, &name) {
         return copy_svg(file, name, cx);
     }
-    let format = image_format(&file);
-    let reading = cx.background_executor().spawn(async move { std::fs::read(&file).ok() });
+    let reading = cx.background_executor().spawn(async move { copied_image(&file) });
     cx.spawn(async move |cx| {
-        let Some(bytes) = reading.await else { return };
-        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(format, bytes))));
+        let Some(image) = reading.await else { return };
+        cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_image(&image)));
     })
     .detach();
+}
+
+/// An image as it is copied: on Linux always a PNG, the only picture Chromium's apps paste there.
+fn copied_image(file: &Path) -> Option<Image> {
+    let bytes = std::fs::read(file).ok()?;
+    if !cfg!(target_os = "linux") {
+        return Some(Image::from_bytes(image_format(file), bytes));
+    }
+    if image::guess_format(&bytes).ok() == Some(image::ImageFormat::Png) {
+        return Some(Image::from_bytes(ImageFormat::Png, bytes));
+    }
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::load_from_memory(&bytes).ok()?.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(Image::from_bytes(ImageFormat::Png, png.into_inner()))
 }
 
 fn is_svg(file: &Path, name: &str) -> bool {
