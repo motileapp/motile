@@ -104,7 +104,7 @@ class SideChats {
         if (transcript.pending.isNotEmpty()) return
         val message = store.outbox.lastOrNull { it.threadID == id } ?: return
         if (transcript.has(message.id)) return
-        transcript.setPending(message.text, message.attachments)
+        transcript.setPending(message.text, message.attachments, collapsible = collapsesOnItsWay(message.text))
         if (store.anyThread(id) == null) transcript.changeActivity(Activity.starting.copy(startedAt = message.sentAt))
     }
 
@@ -149,7 +149,7 @@ class SideChats {
     /** Shows a message of the side chat on its way, a first one with the turn it starts. */
     fun sending(id: String, text: String, attachments: List<AttachedFile>, queued: Boolean) {
         if (transcript.threadID != id) return
-        transcript.setPending(text, attachments, queued)
+        transcript.setPending(text, attachments, queued, collapsible = collapsesOnItsWay(text, queued))
         if (store.anyThread(id) == null) transcript.changeActivity(Activity.starting)
     }
 

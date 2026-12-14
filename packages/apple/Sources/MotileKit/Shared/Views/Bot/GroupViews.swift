@@ -361,7 +361,7 @@ struct GroupSettingsView: View {
                     }
                     SettingsGroup("group.delete", "Delete") {
                         SettingsRow {
-                            SettingsLabel("Delete \(group.title)", description: "Its chat is deleted. Its bots stay. This can’t be undone.")
+                            SettingsLabel("Delete \(group.title)", description: "Its chat is deleted. Its bots stay.")
                         } trailing: {
                             ActionButton("Delete Group Chat", variant: .danger, size: .large) {
                                 store.editingGroupID = nil

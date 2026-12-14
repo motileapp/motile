@@ -109,7 +109,7 @@ private fun ChatRow(
                     }
                 }
                 Row(Modifier.height(scaled(18f).dp).offset(y = -CHAT_LINE_TUCK), verticalAlignment = Alignment.CenterVertically) {
-                    Text(card.line, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+                    Text(card.line, size = TextSize.Xs, color = if (card.unread) rowText() else palette.mutedStrongerForeground, maxLines = 1)
                 }
             }
         }

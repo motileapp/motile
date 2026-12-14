@@ -83,6 +83,7 @@ val AppStore.listedSleeping: List<ThreadInfo>
 fun AppStore.applyBots(new: List<BotInfo>, serverID: String) {
     val kept = bots.filterValues { it.serverID != serverID }.toMutableMap()
     for (bot in new) kept[bot.id] = bot
+    botDeletions.filter { (id, server) -> server == serverID && new.none { it.id == id } }.keys.forEach { forgetBotDeletion(it) }
     setBots(kept)
     afterChatsChanged()
 }
@@ -96,6 +97,19 @@ fun AppStore.upsertBot(bot: BotInfo) {
 fun AppStore.setBot(bot: BotInfo) = setBots(bots + (bot.id to bot))
 
 fun AppStore.removeBot(id: String) {
+    forgetBotDeletion(id)
+    hideBot(id)
+}
+
+/** Lets a bot deleted here go once its server has deleted it. */
+private fun AppStore.forgetBotDeletion(id: String) {
+    if (id !in botDeletions) return
+    botDeletions = botDeletions - id
+    deletedBots -= id
+}
+
+/** Takes the bot out of every list and out of view. */
+fun AppStore.hideBot(id: String) {
     val bot = bots[id] ?: return
     setBots(bots - id)
     rightPanel.forget(bot.chatID)
@@ -105,7 +119,9 @@ fun AppStore.removeBot(id: String) {
 }
 
 /** Puts every bot where the sidebar lists it, and changes only the lists that changed. */
-fun AppStore.setBots(new: Map<String, BotInfo>) {
+fun AppStore.setBots(given: Map<String, BotInfo>) {
+    for (id in botDeletions.keys) given[id]?.let { deletedBots[id] = it }
+    val new = given - botDeletions.keys
     bots = new
     botIDsByChat = new.values.associate { it.chatID to it.id }
     val listed = new.values.map { if (workingShelf) it else it.unshelved }.sortedWith(compareByDescending<BotInfo> { it.listedAt }.thenByDescending { it.id })
@@ -227,13 +243,6 @@ fun AppStore.wake(bot: BotInfo) {
 }
 
 fun AppStore.setMuted(bot: BotInfo, muted: Boolean) = updateBot(bot, mapOf("muted" to muted))
-
-/** Deletes the bot once the user said so, with its chat and its home folder. */
-fun AppStore.deleteBot(bot: BotInfo) {
-    if (editingBotID == bot.id) editingBotID = null
-    leave(listOf(bot.chat))
-    request(bot.serverID, mapOf("type" to "delete_bot", "bot_id" to bot.id))
-}
 
 fun AppStore.setRoutine(routine: RoutineInfo, bot: BotInfo, enabled: Boolean) =
     request(bot.serverID, mapOf("type" to "enable_routine", "bot_id" to bot.id, "routine_id" to routine.id, "enabled" to enabled))
@@ -452,6 +461,7 @@ fun MenuBuilder.botMenu(store: AppStore, bot: BotInfo) {
 fun AppStore.applyGroups(new: List<GroupInfo>, serverID: String) {
     val kept = groups.filterValues { it.serverID != serverID }.toMutableMap()
     for (group in new) kept[group.id] = group
+    groupDeletions.filter { (id, server) -> server == serverID && new.none { it.id == id } }.keys.forEach { forgetGroupDeletion(it) }
     setGroups(kept)
     afterChatsChanged()
 }
@@ -465,6 +475,19 @@ fun AppStore.upsertGroup(group: GroupInfo) {
 fun AppStore.setGroup(group: GroupInfo) = setGroups(groups + (group.id to group))
 
 fun AppStore.removeGroup(id: String) {
+    forgetGroupDeletion(id)
+    hideGroup(id)
+}
+
+/** Lets a group chat deleted here go once its server has deleted it. */
+private fun AppStore.forgetGroupDeletion(id: String) {
+    if (id !in groupDeletions) return
+    groupDeletions = groupDeletions - id
+    deletedGroups -= id
+}
+
+/** Takes the group chat out of every list and out of view. */
+fun AppStore.hideGroup(id: String) {
     val group = groups[id] ?: return
     setGroups(groups - id)
     rightPanel.forget(group.chatID)
@@ -473,7 +496,9 @@ fun AppStore.removeGroup(id: String) {
 }
 
 /** Puts every group chat where the sidebar lists it, beside the bots. */
-fun AppStore.setGroups(new: Map<String, GroupInfo>) {
+fun AppStore.setGroups(given: Map<String, GroupInfo>) {
+    for (id in groupDeletions.keys) given[id]?.let { deletedGroups[id] = it }
+    val new = given - groupDeletions.keys
     groups = new
     groupIDsByChat = new.values.associate { it.chatID to it.id }
     val listed = new.values.map { if (workingShelf) it else it.unshelved }.sortedWith(compareByDescending<GroupInfo> { it.listedAt }.thenByDescending { it.id })
@@ -549,13 +574,6 @@ fun AppStore.wake(group: GroupInfo) {
     if (!group.isAsleep) return
     setGroup((groups[group.id] ?: group).resting(null))
     request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id))
-}
-
-/** Deletes the group chat once the user said so. Its bots stay. */
-fun AppStore.deleteGroup(group: GroupInfo) {
-    if (editingGroupID == group.id) editingGroupID = null
-    leave(listOf(group.chat))
-    request(group.serverID, mapOf("type" to "delete_group", "group_id" to group.id))
 }
 
 fun AppStore.openGroupSettings(group: GroupInfo) {

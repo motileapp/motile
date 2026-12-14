@@ -358,7 +358,9 @@ impl Store {
         match notice.kind {
             UndoKind::Archive | UndoKind::Snooze => {}
             UndoKind::Discard { draft, .. } => self.forget_draft(&draft),
-            UndoKind::Delete { .. } => self.send_deletions(),
+            UndoKind::Delete { .. } | UndoKind::DeleteBot { .. } | UndoKind::DeleteGroup { .. } => {
+                self.send_deletions()
+            }
         }
     }
 

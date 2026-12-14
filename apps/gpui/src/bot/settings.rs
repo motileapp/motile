@@ -494,7 +494,7 @@ impl BotSettingsRoute {
                 cx.notify();
             })
         });
-        let caption = "Its chat, its memory, its home folder and the agents it started on its server are deleted. This can’t be undone.";
+        let caption = "Its chat, its memory, its home folder and the agents it started on its server are deleted.";
         let label = layout::label(format!("Delete {}", self.bot.name), Some(caption.into()), None, Cut::Wraps, cx);
         let rows = vec![layout::row(vec![label], vec![button.into_any_element()]).into_any_element()];
         layout::group("bot.delete", "Delete", None, true, rows, cx)

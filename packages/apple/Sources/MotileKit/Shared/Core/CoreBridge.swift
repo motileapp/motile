@@ -356,6 +356,11 @@ private func coreEvent(_ json: UnsafePointer<CChar>?, _ context: UnsafeMutableRa
 }
 
 extension CoreBridge {
+    /// Whether a message of `text` is shown cut, answered at once on any thread.
+    static func collapses(_ text: String) -> Bool {
+        text.withCString { motile_collapses($0) }
+    }
+
     /// Asks the core's map maths (`map::map_json`) a question, answered at once on any thread:
     /// a camera, a line or nothing.
     static func uiMap(_ question: [String: Any]) -> Any? {

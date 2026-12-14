@@ -302,6 +302,10 @@ extension AppStore {
     func apply(bots new: [BotInfo], serverID: String) {
         var kept = bots.filter { $0.value.serverID != serverID }
         for bot in new { kept[bot.id] = bot }
+        for (id, server) in botDeletions where server == serverID && !new.contains(where: { $0.id == id }) {
+            botDeletions[id] = nil
+            deletedBots[id] = nil
+        }
         setBots(kept)
         if case .thread(let id) = selection, anyThread(id) == nil { openEmptyDraft() }
         markOpenThreadSeen()
@@ -321,6 +325,13 @@ extension AppStore {
     }
 
     func removeBot(_ id: String) {
+        botDeletions[id] = nil
+        deletedBots[id] = nil
+        hideBot(id)
+    }
+
+    /// Takes the bot out of every list and out of view.
+    func hideBot(_ id: String) {
         guard let bot = bots[id] else { return }
         var all = bots
         all[id] = nil
@@ -333,6 +344,11 @@ extension AppStore {
 
     /// Puts every bot where the sidebar lists it, and changes only the lists that changed.
     func setBots(_ new: [String: BotInfo]) {
+        var new = new
+        for id in botDeletions.keys {
+            guard let deleted = new.removeValue(forKey: id) else { continue }
+            deletedBots[id] = deleted
+        }
         bots = new
         botIDsByChat = Dictionary(new.values.map { ($0.chatID, $0.id) }, uniquingKeysWith: { first, _ in first })
         let listed = new.values.map { workingShelf ? $0 : $0.unshelved }.sorted { ($0.listedAt, $0.id) > ($1.listedAt, $1.id) }
@@ -468,13 +484,6 @@ extension AppStore {
 
     func setMuted(_ bot: BotInfo, _ muted: Bool) {
         updateBot(bot, ["muted": muted])
-    }
-
-    /// Deletes the bot once the user said so, with its chat and its home folder.
-    func deleteBot(_ bot: BotInfo) {
-        if editingBotID == bot.id { editingBotID = nil }
-        leave([bot.chat])
-        request(bot.serverID, ["type": "delete_bot", "bot_id": bot.id])
     }
 
     func setRoutine(_ routine: RoutineInfo, of bot: BotInfo, enabled: Bool) {

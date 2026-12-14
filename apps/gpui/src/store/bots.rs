@@ -13,7 +13,8 @@ use motile_protocol::wire::{
     ModelInfo, NewBot, NewGroup, NewRoutine, Request,
 };
 
-use super::{ComposerScope, Reply, Selection, Store, preferences};
+use super::sidebar::UNDO_FOR;
+use super::{ComposerScope, Reply, Selection, Store, UndoKind, UndoNotice, preferences};
 use crate::models::{Server, ThreadInfo, now};
 
 /// What the store keeps of the bots and the group chats, and of the forms that make and change them.
@@ -35,7 +36,16 @@ pub struct Bots {
     pub editing_group: Option<String>,
     /// The group chat that waits for the user to say it may be deleted.
     pub deleting_group: Option<String>,
+    /// The servers of the bots and the group chats deleted here, hidden as the threads are.
+    pub(super) deletions: HashMap<String, String>,
+    pub(super) group_deletions: HashMap<String, String>,
+    /// The deleted bots and group chats as their servers last had them, to bring back on undo.
+    deleted: HashMap<String, BotView>,
+    deleted_groups: HashMap<String, GroupView>,
 }
+
+pub(super) const BOT_DELETIONS: &str = "botDeletions";
+pub(super) const GROUP_DELETIONS: &str = "groupDeletions";
 
 /// The bot the New Bot page makes.
 #[derive(Clone, PartialEq, Debug)]
@@ -186,12 +196,11 @@ impl Store {
 
     /// All of a server's bots, in place of what it had.
     pub(super) fn apply_bots(&mut self, server_id: &str, views: Vec<BotView>, cx: &mut Context<Self>) {
-        let gone: Vec<String> = self
-            .bots
-            .bots
-            .values()
-            .filter(|old| old.server_id == server_id && !views.iter().any(|view| view.bot.id == old.bot.id))
-            .map(|old| old.bot.id.clone())
+        let shown = self.bots.bots.values().map(|old| (&old.bot.id, &old.server_id));
+        let gone: Vec<String> = shown
+            .chain(&self.bots.deletions)
+            .filter(|(id, server)| *server == server_id && !views.iter().any(|view| view.bot.id == **id))
+            .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
             self.remove_bot(&id, cx);
@@ -212,6 +221,10 @@ impl Store {
     }
 
     fn put_bot(&mut self, view: BotView) {
+        if self.bots.deletions.contains_key(&view.bot.id) {
+            self.bots.deleted.insert(view.bot.id.clone(), view);
+            return;
+        }
         let chat = bot_chat(&view);
         let id = chat.id.clone();
         self.bots.bots.insert(view.bot.id.clone(), view);
@@ -219,6 +232,12 @@ impl Store {
     }
 
     pub(super) fn remove_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        self.forget_bot_deletion(bot_id);
+        self.hide_bot(bot_id, cx);
+    }
+
+    /// Takes the bot out of every list and out of view.
+    fn hide_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
         let Some(view) = self.bots.bots.remove(bot_id) else { return };
         for id in [&mut self.bots.editing, &mut self.bots.new_routine, &mut self.bots.deleting] {
             if id.as_deref() == Some(bot_id) {
@@ -230,12 +249,11 @@ impl Store {
     }
 
     pub(super) fn apply_groups(&mut self, server_id: &str, views: Vec<GroupView>, cx: &mut Context<Self>) {
-        let gone: Vec<String> = self
-            .bots
-            .groups
-            .values()
-            .filter(|old| old.server_id == server_id && !views.iter().any(|view| view.group.id == old.group.id))
-            .map(|old| old.group.id.clone())
+        let shown = self.bots.groups.values().map(|old| (&old.group.id, &old.server_id));
+        let gone: Vec<String> = shown
+            .chain(&self.bots.group_deletions)
+            .filter(|(id, server)| *server == server_id && !views.iter().any(|view| view.group.id == **id))
+            .map(|(id, _)| id.clone())
             .collect();
         for id in gone {
             self.remove_group(&id, cx);
@@ -256,6 +274,10 @@ impl Store {
     }
 
     fn put_group(&mut self, view: GroupView) {
+        if self.bots.group_deletions.contains_key(&view.group.id) {
+            self.bots.deleted_groups.insert(view.group.id.clone(), view);
+            return;
+        }
         let chat = group_chat(&view);
         let id = chat.id.clone();
         self.bots.groups.insert(view.group.id.clone(), view);
@@ -263,6 +285,12 @@ impl Store {
     }
 
     pub(super) fn remove_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        self.forget_group_deletion(group_id);
+        self.hide_group(group_id, cx);
+    }
+
+    /// Takes the group chat out of every list and out of view.
+    fn hide_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
         let Some(view) = self.bots.groups.remove(group_id) else { return };
         for id in [&mut self.bots.editing_group, &mut self.bots.deleting_group] {
             if id.as_deref() == Some(group_id) {
@@ -270,6 +298,93 @@ impl Store {
             }
         }
         self.remove_thread(&view.group.chat_id, cx);
+    }
+
+    // Deleting, with an offer to undo it
+
+    /// Hides the bot at once, and deletes it with its chat and its home folder on its server once
+    /// the offer to undo it goes.
+    pub fn delete_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        let Some(bot) = self.bot(bot_id).cloned() else { return };
+        // The offer this one replaces sends its deletions, which this one's must not join.
+        self.end_undo();
+        let chat_id = bot.bot.chat_id.clone();
+        let was_open = self.selection == Selection::Thread(chat_id.clone());
+        if let Some(chat) = self.threads.get(&chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.bots.deletions.insert(bot_id.to_string(), bot.server_id.clone());
+        self.save_bot_deletions();
+        self.bots.deleted.insert(bot_id.to_string(), bot);
+        self.hide_bot(bot_id, cx);
+        let kind = UndoKind::DeleteBot { bot_id: bot_id.to_string(), was_open };
+        self.show_undo(UndoNotice { kind, thread_ids: vec![chat_id], text: "Deleted".to_string() }, UNDO_FOR, cx);
+    }
+
+    /// Hides the group chat at once, and deletes it on its server once the offer to undo it goes.
+    /// Its bots stay.
+    pub fn delete_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let Some(group) = self.group(group_id).cloned() else { return };
+        self.end_undo();
+        let chat_id = group.group.chat_id.clone();
+        let was_open = self.selection == Selection::Thread(chat_id.clone());
+        if let Some(chat) = self.threads.get(&chat_id).cloned() {
+            self.leave(&[chat], cx);
+        }
+        self.bots.group_deletions.insert(group_id.to_string(), group.server_id.clone());
+        self.save_group_deletions();
+        self.bots.deleted_groups.insert(group_id.to_string(), group);
+        self.hide_group(group_id, cx);
+        let kind = UndoKind::DeleteGroup { group_id: group_id.to_string(), was_open };
+        self.show_undo(UndoNotice { kind, thread_ids: vec![chat_id], text: "Deleted".to_string() }, UNDO_FOR, cx);
+    }
+
+    pub(super) fn restore_deleted_bot(&mut self, bot_id: &str) {
+        let view = self.bots.deleted.remove(bot_id);
+        self.forget_bot_deletion(bot_id);
+        let Some(view) = view else { return };
+        self.put_bot(view);
+    }
+
+    pub(super) fn restore_deleted_group(&mut self, group_id: &str) {
+        let view = self.bots.deleted_groups.remove(group_id);
+        self.forget_group_deletion(group_id);
+        let Some(view) = view else { return };
+        self.put_group(view);
+    }
+
+    fn forget_bot_deletion(&mut self, bot_id: &str) {
+        self.bots.deleted.remove(bot_id);
+        if self.bots.deletions.remove(bot_id).is_some() {
+            self.save_bot_deletions();
+        }
+    }
+
+    fn forget_group_deletion(&mut self, group_id: &str) {
+        self.bots.deleted_groups.remove(group_id);
+        if self.bots.group_deletions.remove(group_id).is_some() {
+            self.save_group_deletions();
+        }
+    }
+
+    fn save_bot_deletions(&mut self) {
+        let deletions = self.bots.deletions.clone();
+        self.prefs.set(BOT_DELETIONS, deletions);
+    }
+
+    fn save_group_deletions(&mut self) {
+        let deletions = self.bots.group_deletions.clone();
+        self.prefs.set(GROUP_DELETIONS, deletions);
+    }
+
+    /// Forgets the bots and the group chats deleted here, for the account signed out of.
+    pub(super) fn forget_bot_deletions(&mut self) {
+        self.bots.deletions.clear();
+        self.bots.group_deletions.clear();
+        self.bots.deleted.clear();
+        self.bots.deleted_groups.clear();
+        self.save_bot_deletions();
+        self.save_group_deletions();
     }
 
     // Lookups
@@ -480,17 +595,6 @@ impl Store {
 
     pub fn set_bot_muted(&mut self, bot_id: &str, muted: bool) {
         self.update_bot(bot_id, BotChange { muted: Some(muted), ..Default::default() });
-    }
-
-    /// Deletes the bot once the user said so, with its chat and its home folder.
-    pub fn delete_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
-        let Some(bot) = self.bot(bot_id).cloned() else { return };
-        self.bots.deleting = None;
-        self.bots.editing = None;
-        if let Some(chat) = self.threads.get(&bot.bot.chat_id).cloned() {
-            self.leave(&[chat], cx);
-        }
-        self.request(&bot.server_id, Request::DeleteBot { bot_id: bot_id.to_string() });
     }
 
     /// Opens the bot's settings, a page in place of the chat, for any other page shown.
@@ -826,17 +930,6 @@ impl Store {
 
     pub fn set_group_muted(&mut self, group_id: &str, muted: bool) {
         self.update_group(group_id, GroupChange { muted: Some(muted), ..Default::default() });
-    }
-
-    /// Deletes the group chat once the user said so. Its bots stay.
-    pub fn delete_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
-        let Some(group) = self.group(group_id).cloned() else { return };
-        self.bots.deleting_group = None;
-        self.bots.editing_group = None;
-        if let Some(chat) = self.threads.get(&group.group.chat_id).cloned() {
-            self.leave(&[chat], cx);
-        }
-        self.request(&group.server_id, Request::DeleteGroup { group_id: group_id.to_string() });
     }
 
     /// Opens the group chat's settings, a page in place of the chat, for any other page shown.

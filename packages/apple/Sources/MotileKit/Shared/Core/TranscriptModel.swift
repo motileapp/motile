@@ -77,8 +77,6 @@ final class TranscriptModel {
     private var timeAfter: Double?
     /// The text of the message on its way.
     private var pendingText: String?
-    private var pendingSkills: [SkillSpan] = []
-    private var pendingCollapsible = false
     private var hooks: Hooks?
     private var owner: ObjectIdentifier?
     private(set) var found: [String: FoundMarks] = [:]
@@ -198,15 +196,15 @@ final class TranscriptModel {
         hooks?.splice(start, remove, new)
     }
 
-    func setPending(_ text: String?, attachments: [AttachedFile] = [], queued: Bool = false, skills: [SkillSpan] = [], collapsible: Bool = false) {
+    /// Shows the message on its way, cut from the start when it will be once the server has it.
+    func setPending(_ text: String?, attachments: [AttachedFile] = [], queued: Bool = false, skills: [SkillSpan] = []) {
         pendingText = text
-        pendingSkills = skills
-        pendingCollapsible = collapsible
         pending = text.map { text in
             let now = Date().timeIntervalSince1970
             // In a chat it comes under the time as it will once the server has it, so that the time
             // doesn't push it up then. A queued message waits under the work, without one.
             let timed = !queued && timeAfter.map { now >= $0 } == true
+            let collapsible = !queued && CoreBridge.collapses(text)
             let message = RowModel.pending(
                 text: text, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible, underLine: timed
             )
@@ -219,13 +217,7 @@ final class TranscriptModel {
     /// Shows the skills of the message on its way as chips, while it is still the one shown.
     func setPendingSkills(_ skills: [SkillSpan], of text: String, attachments: [AttachedFile], queued: Bool) {
         guard !skills.isEmpty, !pending.isEmpty, pendingText == text else { return }
-        setPending(text, attachments: attachments, queued: queued, skills: skills, collapsible: pendingCollapsible)
-    }
-
-    /// Shows the message on its way cut, as it will be once the server has it.
-    func setPendingCollapsible(of text: String, attachments: [AttachedFile]) {
-        guard !pending.isEmpty, pendingText == text else { return }
-        setPending(text, attachments: attachments, skills: pendingSkills, collapsible: true)
+        setPending(text, attachments: attachments, queued: queued, skills: skills)
     }
 
     /// While the view keeps the rows of the thread open before, what this one's agent does waits
