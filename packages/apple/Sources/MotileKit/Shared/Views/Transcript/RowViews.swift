@@ -2734,17 +2734,21 @@ final class MessageMeta: FlippedView {
         let side = IconButton.side
         let lineHeight = scaled(16)
         let lineY = ((side - lineHeight) / 2).rounded()
+        // The label draws its words a little in from its sides (on the Mac), so it is as wide as
+        // it needs to be and stands out by that much, to keep the gap between words and buttons.
+        let natural = time.natural.width
         let words = ceil(time.string.size(withAttributes: [.font: Theme.smallFont]).width)
+        let room = max(0, (natural - words) / 2)
         let buttons = replyButton == nil ? side : side * 2
-        let timeWidth = min(words, max(0, bounds.width - buttons - Self.gap))
+        let timeWidth = min(natural, max(0, bounds.width - buttons - Self.gap + room))
         guard trailing else {
             button.frame = CGRect(x: 0, y: 0, width: side, height: side)
             replyButton?.frame = CGRect(x: side, y: 0, width: side, height: side)
-            time.frame = CGRect(x: buttons + Self.gap, y: lineY, width: timeWidth, height: lineHeight)
+            time.frame = CGRect(x: buttons + Self.gap - room, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
         button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
-        time.frame = CGRect(x: button.frame.minX - Self.gap - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
+        time.frame = CGRect(x: button.frame.minX - Self.gap + room - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
     }
 
     /// The check mark that says it was copied stays to be seen, also when the pointer has left.
