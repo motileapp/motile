@@ -55,6 +55,8 @@ struct PanelContent: View {
             MediaSurface(threadID: target.threadID)
         } else if active == .screen, let target = store.panelTarget {
             ScreenSurface(target: target)
+        } else if store.selectedChat, let detail = store.rightPanel.tabs.detail, active == store.rightPanel.detailHome {
+            ChatDetailSurface(detail: detail)
         } else if active == .memory, let bot = store.selectedBot {
             BotMemorySurface(bot: bot).id(bot.id)
         } else if active == .routines, let bot = store.selectedBot {
@@ -239,30 +241,60 @@ struct PanelTabStrip: View {
     }
 
     /// A chat's tabs are always the same few, so they all show: with their titles where they fit,
-    /// on a phone with each title under its icon, and otherwise as icons that name themselves.
+    /// on a phone with each title under its icon, and otherwise as icons that name themselves on
+    /// the Mac, or on a phone as a strip that scrolls, faded at an end with more behind it.
     /// They can't be closed, so they don't look like the tabs that can: the open one is
     /// underlined, not lit, and only the pointer lights one.
     private var chatStrip: some View {
         ViewThatFits(in: .horizontal) {
-            chatTabs(.full)
+            paddedChatTabs(.full)
             #if os(iOS)
-            chatTabs(.stacked)
+            paddedChatTabs(.stacked)
+            scrollingChatTabs
+            #else
+            paddedChatTabs(.icon)
             #endif
-            chatTabs(.icon)
         }
-        .padding(.leading, leading - PanelTabChip.margin)
-        .padding(.trailing, edge - PanelTabChip.margin)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 
     /// The line under a chat's tab that is open.
     static let underline: CGFloat = 2
+    /// How far a chat's scrolling tabs fade out at an end with more behind it.
+    static let fade: CGFloat = scaled(56)
+    /// How much has to be hidden at an end before its fade is at its strongest, so a sliver past it shows too.
+    static let fadeRamp: CGFloat = scaled(12)
 
-    private func chatTabs(_ shape: PanelTabChip.Shape) -> some View {
-        HStack(spacing: 0) {
+    private func paddedChatTabs(_ shape: PanelTabChip.Shape, scrolls: Bool = false) -> some View {
+        chatTabs(shape, scrolls: scrolls)
+            .padding(.leading, leading - PanelTabChip.margin)
+            .padding(.trailing, edge - PanelTabChip.margin)
+    }
+
+    private var scrollingChatTabs: some View {
+        ScrollViewReader { strip in
+            ScrollView(.horizontal, showsIndicators: false) {
+                paddedChatTabs(.stacked, scrolls: true)
+                    .frame(maxHeight: .infinity)
+            }
+            .scrollClipDisabled()
+            .fadesHiddenEdges(.horizontal, length: Self.fade, ramp: Self.fadeRamp)
+            .onChange(of: tabs.active, initial: true) {
+                guard let active = tabs.active else { return }
+                withAnimation { strip.scrollTo(active.id, anchor: .center) }
+            }
+        }
+    }
+
+    /// On the Mac, and in a strip that scrolls, each tab is as wide as it needs; on iOS they share
+    /// the strip otherwise.
+    private func chatTabs(_ shape: PanelTabChip.Shape, scrolls: Bool) -> some View {
+        let shares = Platform.scale > 1 && !scrolls
+        return (shares ? AnyLayout(SharedStrip()) : AnyLayout(HStackLayout(spacing: 0))) {
             ForEach(tabs.tabs) { tab in
                 PanelTabChip(tab: tab, active: tab == tabs.active, shape: shape)
                     .frame(maxHeight: .infinity)
+                    .id(tab.id)
                     .overlay(alignment: .bottom) {
                         if tab == tabs.active {
                             Capsule()
@@ -275,8 +307,7 @@ struct PanelTabStrip: View {
                     }
             }
         }
-        // On the Mac each tab is as wide as it needs; on iOS they share the strip.
-        .fixedSize(horizontal: Platform.scale == 1, vertical: false)
+        .fixedSize(horizontal: !shares, vertical: false)
     }
 
     private var strip: some View {
@@ -316,6 +347,34 @@ struct PanelTabStrip: View {
                 guard let active = tabs.active else { return }
                 strip.scrollTo(active.id)
             }
+        }
+    }
+}
+
+/// Tabs side by side sharing the strip: in equal shares when the widest fits its share, and
+/// otherwise each as wide as it needs with what is left shared out. It is never narrower than the
+/// tabs need, so that a `ViewThatFits` passes it over when a tab would be cut short.
+private struct SharedStrip: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified) }
+        let needed = ideals.reduce(0) { $0 + $1.width }
+        let height = proposal.height ?? ideals.map(\.height).max() ?? 0
+        guard let width = proposal.width, width.isFinite else { return CGSize(width: needed, height: height) }
+        return CGSize(width: max(width, needed), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard !subviews.isEmpty else { return }
+        let ideals = subviews.map { $0.sizeThatFits(.unspecified).width }
+        let count = CGFloat(subviews.count)
+        let share = bounds.width / count
+        let equal = (ideals.max() ?? 0) <= share
+        let extra = max(0, bounds.width - ideals.reduce(0, +)) / count
+        var x = bounds.minX
+        for (subview, ideal) in zip(subviews, ideals) {
+            let width = equal ? share : ideal + extra
+            subview.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: bounds.height))
+            x += width
         }
     }
 }
@@ -957,14 +1016,18 @@ struct FileSurface: View {
     @Environment(\.panelInView) private var inView
     let target: PanelTarget
     let path: String
+    /// In a chat, the button that leaves the file, and whose home folder it is in a group chat.
+    var back: PanelBack?
     @State private var asked = 0
     @State private var find = CodeFind()
 
     var body: some View {
         let panel = store.rightPanel
         VStack(spacing: 0) {
-            PanelBar {
-                (Text(folder).foregroundStyle(Color.themeMutedForeground) + Text((path as NSString).lastPathComponent).foregroundStyle(Color.themeForeground))
+            PanelBar(leadsWithButton: back != nil) {
+                if let back { back.button }
+                (Text(back?.owner.map { "\($0) / " } ?? "").foregroundStyle(Color.themeMutedForeground) + Text(folder).foregroundStyle(Color.themeMutedForeground)
+                    + Text((path as NSString).lastPathComponent).foregroundStyle(Color.themeForeground))
                     .font(.ui(.xs, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -1031,13 +1094,16 @@ struct ChangeSurface: View {
     let target: PanelTarget
     let turn: String
     let path: String
+    /// In a chat, the button that leaves the change. A chat has no diff to show the whole turn in.
+    var back: PanelBack?
     @State private var closed = false
     @State private var find = CodeFind()
 
     var body: some View {
         let panel = store.rightPanel
         VStack(spacing: 0) {
-            PanelBar {
+            PanelBar(leadsWithButton: back != nil) {
+                if let back { back.button }
                 Text(panel.name(ofTurn: turn))
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeForeground)
@@ -1049,8 +1115,10 @@ struct ChangeSurface: View {
                             find.open()
                         }
                     }
-                    ActionButton(icon: .diff, help: "Show everything this turn changed") {
-                        panel.showDiff(.turn(turn), revealing: path)
+                    if back == nil {
+                        ActionButton(icon: .diff, help: "Show everything this turn changed") {
+                            panel.showDiff(.turn(turn), revealing: path)
+                        }
                     }
                 }
             }
@@ -1073,6 +1141,47 @@ struct ChangeSurface: View {
         }
         .panelTask(id: target) {
             panel.loadChange(turn: turn, path: path, of: target)
+        }
+    }
+}
+
+/// A file or a change a chat shows in place of its Files tab, or a group chat's Members tab.
+private struct ChatDetailSurface: View {
+    @Environment(AppStore.self) private var store
+    let detail: PanelDetail
+
+    var body: some View {
+        if let reason = store.panelUnavailable {
+            PanelMessage(text: reason)
+        } else if let target = store.detailTarget(detail) {
+            let back = PanelBack(detail: detail, owner: store.selectedGroup != nil ? target.name : nil) { store.rightPanel.goBack() }
+            switch detail.tab {
+            case .file(let path): FileSurface(target: target, path: path, back: back).id(target.key + path)
+            case .change(let turn, let path): ChangeSurface(target: target, turn: turn, path: path, back: back).id(target.key + detail.tab.id + turn)
+            default: PanelMessage(text: "This can't be shown here.")
+            }
+        } else {
+            PanelMessage(text: "This bot is no longer on your server.")
+        }
+    }
+}
+
+/// The button that leaves a chat's file or change for where it was opened from.
+struct PanelBack {
+    let detail: PanelDetail
+    /// The member of a group chat whose home folder it is in.
+    let owner: String?
+    let action: () -> Void
+
+    var button: some View {
+        ActionButton(icon: .arrowLeft, help: help, action: action)
+    }
+
+    private var help: String {
+        switch detail.back {
+        case .files: "Back to the files"
+        case .tab(let tab): "Back to the \(tab.title.lowercased())"
+        case .chat: "Back to the chat"
         }
     }
 }

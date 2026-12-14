@@ -251,7 +251,7 @@ sealed interface PanelTab {
 
     companion object {
         /** A bot's tabs, always open in this order. */
-        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Agents, Memory, Media) + if (screen) listOf(Screen) else emptyList()
+        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Agents, Memory, Files, Media) + if (screen) listOf(Screen) else emptyList()
 
         /** A group chat's tabs, always open in this order. */
         val group: List<PanelTab> get() = listOf(Members, Media)
@@ -295,6 +295,8 @@ data class PanelTabs(
     val maximized: Boolean? = null,
     /** The agent opened last from the agents tab, for as long as the tab is open. */
     val visitedAgent: String? = null,
+    /** In a chat, the file or the change shown in its Files tab, or a group's Members tab. */
+    val detail: PanelDetail? = null,
 ) {
     /** All there is is a blank tab, as before one was opened. */
     val isBlank: Boolean get() = tabs.size == 1 && tabs[0].blankNumber != null
@@ -330,7 +332,7 @@ data class PanelTabs(
     val json: Map<String, Any?>
         get() = mapOf(
             "tabs" to tabs.map { it.json }, "active" to active?.json, "scope" to scope?.request, "maximized" to maximized,
-            "visited_agent" to visitedAgent,
+            "visited_agent" to visitedAgent, "detail" to detail?.json,
         )
 
     companion object {
@@ -340,7 +342,57 @@ data class PanelTabs(
             scope = DiffScope.of(json.obj("scope")),
             maximized = json.optionalBool("maximized"),
             visitedAgent = json.optionalString("visited_agent"),
+            detail = PanelDetail.of(json.obj("detail")),
         )
+    }
+}
+
+/** A file or a change a chat shows in place of one of its tabs, since a chat's tabs are fixed. */
+data class PanelDetail(
+    /** A file or a change, or the diff of a turn. */
+    val tab: PanelTab,
+    /** The member of a group chat whose home folder it is in. */
+    val botID: String?,
+    /** Where its back button goes. */
+    val back: Back,
+) {
+    sealed interface Back {
+        /** The folder's files, in the tab it is shown in. */
+        data object Files : Back
+        /** Another of the chat's tabs, which was open when a chip opened it. */
+        data class Tab(val tab: PanelTab) : Back
+        /** The chat alone: the panel was closed when a chip opened it. */
+        data object Chat : Back
+
+        val json: Map<String, Any?>
+            get() = when (this) {
+                Files -> mapOf("to" to "files")
+                is Tab -> mapOf("to" to "tab", "tab" to tab.json)
+                Chat -> mapOf("to" to "chat")
+            }
+
+        companion object {
+            fun of(json: JSON?): Back? = when (json?.string("to")) {
+                "files" -> Files
+                "tab" -> PanelTab.of(json.obj("tab"))?.let(::Tab)
+                "chat" -> Chat
+                else -> null
+            }
+        }
+    }
+
+    val json: Map<String, Any?> get() = mapOf("tab" to tab.json, "bot_id" to botID, "back" to back.json)
+
+    companion object {
+        /** The tabs a chat shows this way. */
+        fun shows(tab: PanelTab): Boolean = tab is PanelTab.File || tab is PanelTab.Change || tab == PanelTab.Diff
+
+        fun of(json: JSON?): PanelDetail? {
+            json ?: return null
+            val tab = PanelTab.of(json.obj("tab")) ?: return null
+            val back = Back.of(json.obj("back")) ?: return null
+            return PanelDetail(tab, json.optionalString("bot_id"), back)
+        }
     }
 }
 
@@ -456,7 +508,11 @@ class RightPanel {
             val heldKeyboard = holdsKeyboard
             openState = value
             Preferences.set("panel.open", value)
-            if (!value) change { it.copy(maximized = null) }
+            if (!value) change { tabs ->
+                // Its way back to the chat would close the panel it is opened in next.
+                val detail = tabs.detail?.takeIf { it.back == PanelDetail.Back.Chat }?.copy(back = homeBack) ?: tabs.detail
+                tabs.copy(maximized = null, detail = detail)
+            }
             if (value && !old) {
                 showPullRequestIfBlank()
                 if (tabs.active?.blankNumber != null) askLauncherFocus()
@@ -563,10 +619,14 @@ class RightPanel {
         private set
     private var linesAsked = 0
 
-    /** Opens the file's tab, which shows and selects its lines from `line` to `endLine` when there are any. */
-    fun openFile(path: String, line: Int?, endLine: Int?) {
+    /**
+     * Opens the file's tab, which shows and selects its lines from `line` to `endLine` when there are any. In a group chat it is in
+     * the home folder of the member `botID`.
+     */
+    fun openFile(path: String, line: Int?, endLine: Int?, botID: String? = null) {
         linesAsked += 1
         fileLines = line?.let { CodeLines(path, it, maxOf(it, endLine ?: it), linesAsked) }
+        if (store?.selectedChat == true) return openDetail(PanelTab.File(path), botID)
         open(PanelTab.File(path))
     }
 
@@ -577,6 +637,7 @@ class RightPanel {
 
     /** Shows the tab, opening it and the panel when they aren't. It takes the place of the blank tab it is opened from. */
     fun open(tab: PanelTab) {
+        if (store?.selectedChat == true && PanelDetail.shows(tab)) return openDetail(tab)
         change { tabs ->
             val list = tabs.tabs.toMutableList()
             val blank = list.indexOfFirst { it == tabs.active && it.blankNumber != null }.takeIf { it >= 0 }
@@ -612,7 +673,53 @@ class RightPanel {
         isOpen = true
     }
 
-    fun activate(tab: PanelTab) = change { it.copy(active = tab) }
+    /** The tab a chat shows its files and changes in: a bot's Files, a group chat's Members. */
+    val detailHome: PanelTab get() = if (store?.selectedGroup != null) PanelTab.Members else PanelTab.Files
+
+    /** Where a chat's file or change goes back to once the panel it was opened in is closed. */
+    private val homeBack: PanelDetail.Back get() = detailHome.let { if (it == PanelTab.Files) PanelDetail.Back.Files else PanelDetail.Back.Tab(it) }
+
+    /** Shows a file or a change in the chat's tab for them. Its back button goes where the user was: the folder it was opened from, the tab that was open, or the chat. */
+    fun openDetail(tab: PanelTab, botID: String? = null) {
+        val home = detailHome
+        val wasOpen = isOpen
+        change { tabs ->
+            val shown = tabs.detail
+            val active = tabs.active
+            val back = when {
+                shown != null && wasOpen && active == home -> shown.back
+                !wasOpen -> PanelDetail.Back.Chat
+                active != null && (active != home || home != PanelTab.Files) -> PanelDetail.Back.Tab(active)
+                else -> PanelDetail.Back.Files
+            }
+            // A file opened from a group member's change stays in that member's folder.
+            val owner = botID ?: shown?.botID?.takeIf { active == home }
+            tabs.copy(active = home, detail = PanelDetail(tab, owner, back))
+        }
+        isOpen = true
+    }
+
+    /** Leaves the file or the change for where its back button goes. */
+    fun goBack() {
+        val detail = tabs.detail ?: return
+        val back = detail.back
+        change { it.copy(detail = null, active = (back as? PanelDetail.Back.Tab)?.tab ?: it.active) }
+        if (back == PanelDetail.Back.Chat) isOpen = false
+        if (back == PanelDetail.Back.Files && detailHome == PanelTab.Files) detail.tab.path?.let(content::revealInFiles)
+    }
+
+    /** Leaves the file or the change for the folder's files, with the file's folder open, or for a group chat's members. */
+    fun showFiles() {
+        val detail = tabs.detail ?: return
+        change { it.copy(detail = null) }
+        if (detailHome == PanelTab.Files) detail.tab.path?.let(content::revealInFiles)
+    }
+
+    /** Shows the tab. A chat's tab that shows a file or a change goes back to what it shows itself. */
+    fun activate(tab: PanelTab) {
+        if (store?.selectedChat == true && tab == tabs.active && tabs.detail != null) return showFiles()
+        change { it.copy(active = tab) }
+    }
 
     /** Moves the tab to `index` among the others. The active tab stays the active one. */
     fun moveTab(tab: PanelTab, index: Int) = change { it.moving(tab, index) }

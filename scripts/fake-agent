@@ -33,7 +33,8 @@ reply made up on the spot instead:
   `AGENTS.md`, "fill your context" answers with its context nearly full, the prompt to save its
   memory adds a line to `MEMORY.md`, "which color" asks its question as a thread's agent does,
   "… every morning at 9" makes a routine with `create_routine`, "work for a while" takes two seconds,
-  "write it out" answers with a long reply that uses lists, a quote and code, "list the hardware"
+  "where are your instructions" answers with links to `AGENTS.md` and `MEMORY.md`, in a group chat
+  each member to its own `AGENTS.md`, "write it out" answers with a long reply that uses lists, a quote and code, "list the hardware"
   with prose around a program of a table, "compare the options" with a heading, a table, code and
   pictures, "show the ui <name>" with that program,
   "use the screen" clicks through the computer use driver the server passes on and says what it
@@ -2819,6 +2820,8 @@ def answer_in_group(turn, name, message):
         turn.text(f"{name} here: I looked. Over to you, @{other.group(1)}.")
     elif sender != "The user":
         turn.text(f"{name} here: {sender} handed over to me, and I agree.")
+    elif "where are your instructions" in text:
+        turn.text(f"{name} here: mine are in [AGENTS.md](AGENTS.md).")
     elif "write it out" in text and name == "Scout":
         turn.text(BOT_LONG_REPLY)
     elif "list the hardware" in text and name == "Scout":
@@ -2937,6 +2940,8 @@ def answer_as_bot(message):
         turn.text("They say I watch the deploys. Checking the last one:")
         turn.tool("Bash", {"command": "git log -1 --oneline"}, "9ba6cce4 Deploy")
         turn.text("The last deploy went out fine.")
+    elif "where are your instructions" in said:
+        turn.text("My instructions are in [AGENTS.md](AGENTS.md), and what I remember is in [MEMORY.md](MEMORY.md).")
     elif "look it up" in said:
         turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
         turn.text("I looked it up: my instructions say I watch the deploys and tell you how they went.")

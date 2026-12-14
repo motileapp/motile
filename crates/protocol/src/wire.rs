@@ -887,8 +887,8 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
-/// 9: the home and the ghost shapes of a bot's face.
-pub const ITEMS_FORMAT: u32 = 9;
+/// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes.
+pub const ITEMS_FORMAT: u32 = 10;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -4940,7 +4940,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (9, "af81ffec321c78e2".to_string()),
+            (10, "dd87237777df0c74".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

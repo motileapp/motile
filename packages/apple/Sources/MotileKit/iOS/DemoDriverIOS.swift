@@ -302,9 +302,13 @@ enum DemoDriver {
             case "terminal": store.terminals.open(in: store.rightPanel)
             case "max": store.rightPanel.toggleMaximized()
             case "open": store.rightPanel.isOpen = true
+            case "back": store.rightPanel.goBack()
+            case "tap files": store.rightPanel.activate(.files)
+            case "tap memory": store.rightPanel.activate(.memory)
             default: store.rightPanel.isOpen = false
             }
         case "file": store.rightPanel.open(.file(rest))
+        case "folder": store.rightPanel.toggleFolder(rest)
         case "code":
             guard let find = views(CodeView.self).last?.shownFind else { return }
             let words = rest.split(separator: " ", maxSplits: 1).map(String.init)

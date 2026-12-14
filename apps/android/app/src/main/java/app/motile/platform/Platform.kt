@@ -80,9 +80,9 @@ object Platform {
         }
     }
 
-    /** Opens a file a reply points at in the panel, at its lines. */
-    fun openFile(file: ChipFile) {
-        (context as? MotileApplication)?.store?.openLinkedFile(file)
+    /** Opens a file a reply points at in the panel, at its lines; in a group chat, in the home folder of the member `botID` that wrote it. */
+    fun openFile(file: ChipFile, botID: String? = null) {
+        (context as? MotileApplication)?.store?.openLinkedFile(file, botID)
     }
 
     /** Brings the reply a quote's or an answer's chip points at into sight. */

@@ -14,7 +14,8 @@ use motile_protocol::wire::{DiffScope, Side, ToolStatus};
 use super::actions::{ActionRunView, ActionsListView};
 use super::code_view::{CodeActions, CodeSnapshot, CodeView, counts_text};
 use super::state::{
-    CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelTab, PanelTarget, REMOVED, file_symbol,
+    CodeDocument, CodeMarks, CodeMedia, DetailBack, FileContent, FileNode, Loaded, PanelDetail, PanelTab, PanelTarget,
+    REMOVED, file_symbol,
 };
 use crate::media::zoom::ZoomableImage;
 use crate::models::{AgentViewExt, duration, elapsed};
@@ -75,6 +76,29 @@ struct Trigger {
 
 /// A tab of a thread or a draft, by what its tabs are kept under.
 type TabOf = (String, PanelTab);
+
+/// The button that leaves a chat's file or change for where it was opened from, and the group
+/// chat's member whose home folder it is in.
+struct PanelBack {
+    help: String,
+    owner: Option<String>,
+}
+
+impl PanelBack {
+    fn new(detail: &PanelDetail, owner: Option<String>) -> Self {
+        let help = match &detail.back {
+            DetailBack::Files => "Back to the files".to_string(),
+            DetailBack::Tab(tab) => format!("Back to the {}", tab.title().to_lowercase()),
+            DetailBack::Chat => "Back to the chat".to_string(),
+        };
+        Self { help, owner }
+    }
+
+    fn button(&self, store: &Entity<Store>) -> ActionButton {
+        ActionButton::icon("panel-back", "arrow-left", self.help.clone())
+            .on_click(act(store, |store, _| store.leave_detail()))
+    }
+}
 
 pub struct RightPanelView {
     store: Entity<Store>,
@@ -1319,8 +1343,8 @@ impl RightPanelView {
     #[cfg(target_os = "macos")]
     fn pause_hidden_videos(&mut self, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
-        let shown = store.right_panel.is_open.then(|| store.panel_tabs().active).flatten();
-        let tabs = store.panel_tabs().tabs;
+        let shown = store.right_panel.is_open.then(|| store.shown_panel_tab()).flatten();
+        let tabs = store.panel_tabs().kept();
         self.players.retain(|tab, _| tabs.contains(tab));
         self.zooms.retain(|tab, _| tabs.contains(tab));
         for (tab, (_, player)) in &self.players {
@@ -1332,23 +1356,24 @@ impl RightPanelView {
 
     #[cfg(not(target_os = "macos"))]
     fn pause_hidden_videos(&mut self, cx: &mut Context<Self>) {
-        let tabs = self.store.read(cx).panel_tabs().tabs;
+        let tabs = self.store.read(cx).panel_tabs().kept();
         self.played_elsewhere.retain(|tab, _| tabs.contains(tab));
         self.zooms.retain(|tab, _| tabs.contains(tab));
     }
 
     /// The code view of a tab that shows one file, kept for as long as the tab is.
     fn file_view(&mut self, tab: &PanelTab, cx: &mut Context<Self>) -> Entity<CodeView> {
-        let open: Vec<PanelTab> = self.store.read(cx).panel_tabs().tabs;
+        let open: Vec<PanelTab> = self.store.read(cx).panel_tabs().kept();
         self.files.retain(|kept, _| open.contains(kept));
         self.files.entry(tab.clone()).or_insert_with(|| cx.new(CodeView::new)).clone()
     }
 
-    /// One file of the folder the thread works in.
+    /// One file of the folder the thread works in. In a chat it has a `back` button.
     fn file_surface(
         &mut self,
         target: &PanelTarget,
         path: &str,
+        back: Option<PanelBack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1379,58 +1404,59 @@ impl RightPanelView {
             self.search_button("find-file", "Search in file", &view, cx)
         });
         let (copy_path, copied_tab, this) = (path.to_string(), tab.clone(), cx.entity().downgrade());
-        let bar = Self::bar(
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .gap(px(4.))
-                .child({
-                    let folder = folder.map(|folder| format!("{folder}/")).unwrap_or_default();
-                    let muted = HighlightStyle { color: Some(c.muted_foreground), ..Default::default() };
-                    let title = StyledText::new(format!("{folder}{name}")).with_highlights([(0..folder.len(), muted)]);
-                    div()
-                        .min_w_0()
-                        .text_size(TextSize::Xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis_start()
-                        .child(title)
-                })
-                .child(div().flex_1().min_w(px(4.)))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .children(search)
-                        .child(
-                            ActionButton::icon("copy-path", if copied { "check" } else { "copy" }, "Copy the path")
-                                .margin(beside(0., BAR_GAP))
-                                .on_click(move |_, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(copy_path.clone()));
-                                    let copied_tab = copied_tab.clone();
-                                    let _ = this.update(cx, |this, cx| {
-                                        this.copied = Some(copied_tab.clone());
-                                        cx.notify();
-                                        cx.spawn(async move |this, cx| {
-                                            cx.background_executor().timer(Duration::from_millis(1200)).await;
-                                            let _ = this.update(cx, |this, cx| {
-                                                if this.copied.as_ref() == Some(&copied_tab) {
-                                                    this.copied = None;
-                                                    cx.notify();
-                                                }
-                                            });
-                                        })
-                                        .detach();
-                                    });
-                                }),
-                        )
-                        .child(self.refresh_button("refresh-file", "Read the file again", &tab, cx)),
-                ),
-            cx,
-        );
+        let owner = back.as_ref().and_then(|back| back.owner.as_ref()).map(|owner| format!("{owner} / "));
+        let back_button = back.as_ref().map(|back| back.button(&self.store));
+        let content = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(4.))
+            .children(back_button)
+            .child({
+                let folder = owner.unwrap_or_default() + &folder.map(|folder| format!("{folder}/")).unwrap_or_default();
+                let muted = HighlightStyle { color: Some(c.muted_foreground), ..Default::default() };
+                let title = StyledText::new(format!("{folder}{name}")).with_highlights([(0..folder.len(), muted)]);
+                div()
+                    .min_w_0()
+                    .text_size(TextSize::Xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis_start()
+                    .child(title)
+            })
+            .child(div().flex_1().min_w(px(4.)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .children(search)
+                    .child(
+                        ActionButton::icon("copy-path", if copied { "check" } else { "copy" }, "Copy the path")
+                            .margin(beside(0., BAR_GAP))
+                            .on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy_path.clone()));
+                                let copied_tab = copied_tab.clone();
+                                let _ = this.update(cx, |this, cx| {
+                                    this.copied = Some(copied_tab.clone());
+                                    cx.notify();
+                                    cx.spawn(async move |this, cx| {
+                                        cx.background_executor().timer(Duration::from_millis(1200)).await;
+                                        let _ = this.update(cx, |this, cx| {
+                                            if this.copied.as_ref() == Some(&copied_tab) {
+                                                this.copied = None;
+                                                cx.notify();
+                                            }
+                                        });
+                                    })
+                                    .detach();
+                                });
+                            }),
+                    )
+                    .child(self.refresh_button("refresh-file", "Read the file again", &tab, cx)),
+            );
+        let bar = if back.is_some() { Self::bar_leading_button(content, cx) } else { Self::bar(content, cx) };
         let content = self.store.read(cx).right_panel.contents.get(&tab).cloned();
         let body: AnyElement = match content {
             None | Some(Loaded::Loading) => Self::loading(cx),
@@ -1485,12 +1511,14 @@ impl RightPanelView {
         Self::surface(bar, body)
     }
 
-    /// What one turn changed in one file.
+    /// What one turn changed in one file. In a chat it has a `back` button, and no diff to show the
+    /// whole turn in.
     fn change_surface(
         &mut self,
         target: &PanelTarget,
         turn: &str,
         path: &str,
+        back: Option<PanelBack>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1509,32 +1537,30 @@ impl RightPanelView {
         });
         let store = self.store.read(cx);
         let (turn_scope, reveal) = (DiffScope::Turn { item_id: turn.to_string() }, path.to_string());
-        let bar = Self::bar(
-            div()
-                .flex()
-                .items_center()
-                .w_full()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(TextSize::Xs)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
-                        .truncate()
-                        .child(store.turn_name(turn)),
-                )
-                .child(div().flex_1().min_w(px(4.)))
-                .child(
-                    div().flex().items_center().children(search).child(
-                        ActionButton::icon("turn-diff", "diff", "Show everything this turn changed")
-                            .on_click(act(&self.store, move |store, _| {
-                                store.show_diff(Some(turn_scope.clone()), Some(reveal.clone()))
-                            })),
-                    ),
-                ),
-            cx,
-        );
+        let whole_turn = back.is_none().then(|| {
+            ActionButton::icon("turn-diff", "diff", "Show everything this turn changed")
+                .on_click(act(&self.store, move |store, _| {
+                    store.show_diff(Some(turn_scope.clone()), Some(reveal.clone()))
+                }))
+        });
+        let content = div()
+            .flex()
+            .items_center()
+            .w_full()
+            .gap(px(4.))
+            .children(back.as_ref().map(|back| back.button(&self.store)))
+            .child(
+                div()
+                    .min_w_0()
+                    .text_size(TextSize::Xs)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.foreground)
+                    .truncate()
+                    .child(store.turn_name(turn)),
+            )
+            .child(div().flex_1().min_w(px(4.)))
+            .child(div().flex().items_center().children(search).children(whole_turn));
+        let bar = if back.is_some() { Self::bar_leading_button(content, cx) } else { Self::bar(content, cx) };
         let content = store.right_panel.contents.get(&tab).cloned();
         let body: AnyElement = match content {
             None | Some(Loaded::Loading) => Self::loading(cx),
@@ -1896,6 +1922,24 @@ impl RightPanelView {
             .into_any_element()
     }
 
+    /// A file or a change a chat shows in place of its Files tab, or a group chat's Members tab.
+    fn chat_detail_surface(&mut self, detail: &PanelDetail, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let store = self.store.read(cx);
+        if let Some(reason) = store.panel_unavailable() {
+            return Self::message(reason, false, cx);
+        }
+        let Some(target) = store.detail_target(detail) else {
+            return Self::message("This bot is no longer on your server.", false, cx);
+        };
+        let owner = store.selected_group().map(|_| target.name.clone());
+        let back = Some(PanelBack::new(detail, owner));
+        match &detail.tab {
+            PanelTab::File(path) => self.file_surface(&target, path, back, window, cx),
+            PanelTab::Change { turn, path } => self.change_surface(&target, turn, path, back, window, cx),
+            _ => Self::message("This can't be shown here.", false, cx),
+        }
+    }
+
     /// What a bot's or a group chat's own tabs show, when one of them is open.
     fn chat_surface(&mut self, active: Option<&PanelTab>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let store = self.store.read(cx);
@@ -2044,7 +2088,7 @@ impl RightPanelView {
         if self.side_chat.as_ref().is_some_and(|view| Some(view.read(cx).thread_id()) != side_chat) {
             self.side_chat = None;
         }
-        if self.change_closed.is_some() && self.change_closed != active {
+        if self.change_closed.is_some() && self.change_closed != store.shown_panel_tab() {
             self.change_closed = None;
         }
     }
@@ -2646,6 +2690,7 @@ impl Render for RightPanelView {
         // The agents, the side chats and the media are the thread's own, kept with it, so they show
         // while the server is away too.
         let side_chat = active.as_ref().and_then(PanelTab::side_chat).map(str::to_string);
+        let detail = store.shown_detail();
         let content: AnyElement = if active == Some(PanelTab::Agents) && target.is_some() {
             self.agents_surface(cx)
         } else if active == Some(PanelTab::Media) && target.is_some() {
@@ -2654,6 +2699,8 @@ impl Render for RightPanelView {
             self.screen_tab(target, window, cx)
         } else if let Some(thread_id) = side_chat.filter(|_| target.is_some()) {
             self.side_chat_tab(thread_id, window, cx)
+        } else if let Some(detail) = detail {
+            self.chat_detail_surface(&detail, window, cx)
         } else if let Some(content) = self.chat_surface(active.as_ref(), cx) {
             content
         } else if let Some(reason) = unavailable {
@@ -2662,8 +2709,8 @@ impl Render for RightPanelView {
             match active {
                 Some(PanelTab::Diff) => self.diff_surface(&target, window, cx),
                 Some(PanelTab::Files) => self.files_surface(&target, cx),
-                Some(PanelTab::File(path)) => self.file_surface(&target, &path, window, cx),
-                Some(PanelTab::Change { turn, path }) => self.change_surface(&target, &turn, &path, window, cx),
+                Some(PanelTab::File(path)) => self.file_surface(&target, &path, None, window, cx),
+                Some(PanelTab::Change { turn, path }) => self.change_surface(&target, &turn, &path, None, window, cx),
                 Some(PanelTab::Agents) => self.agents_surface(cx),
                 Some(PanelTab::Media) => self.media_tab(cx),
                 Some(PanelTab::Screen) => self.screen_tab(&target, window, cx),

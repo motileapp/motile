@@ -74,7 +74,7 @@ struct TranscriptRepresentable {
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
             view.startsSideChats = { store.startsSideChats }
         }
-        view.onOpenFileLink = { link in store.openFile(link) }
+        view.onOpenFileLink = { link, botID in store.openFile(link, botID: botID) }
         view.describeThread = { link in store.summary(of: link) }
         view.onRevealed = { rowID in store.revealed(rowID: rowID) }
         view.makeSenderCard = { avatar, sender in

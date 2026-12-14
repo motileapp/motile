@@ -129,7 +129,7 @@ object Typesetter {
         for (chip in chips) {
             if (chip.start < at) continue
             builder.append(text.substring(at, chip.start))
-            val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), palette)
+            val shown = addChip(builder, chip.copy(written = text.substring(chip.start, chip.end)), palette, message.botID)
             moves += chip.end to (shown.length - chip.length)
             at = chip.end
         }
@@ -149,17 +149,20 @@ object Typesetter {
      * Appends the chip as the composer shows it: its symbol and its name, a skill's in the skill colour and a thread's or a quote's in
      * the working colour, which opens the thread or brings the reply quoted into sight. Answers with what it shows.
      */
-    private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette): String {
+    private fun addChip(builder: AnnotatedString.Builder, chip: SkillSpan, palette: Palette, botID: String?): String {
         val kind = if (chip.kind.isLink || chip.kind == ChipKind.Model || chip.kind == ChipKind.Member) chip.kind else ChipKind.Skill
         val start = builder.length
         val shown = SkillChip.shown(chip.label, kind)
         builder.append(shown)
-        styleChip(builder, chip.copy(kind = kind), start, palette)
+        styleChip(builder, chip.copy(kind = kind), start, palette, botID)
         return shown
     }
 
-    /** Styles the chip's text from `start`, which shows it, and has a thread's open the thread, a quote's bring its reply into sight and a file's open the file in the panel. */
-    private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette) {
+    /**
+     * Styles the chip's text from `start`, which shows it, and has a thread's open the thread, a quote's bring its reply into sight and
+     * a file's open the file in the panel, in a group chat in the home folder of the member `botID` that wrote it.
+     */
+    private fun styleChip(builder: AnnotatedString.Builder, chip: SkillSpan, start: Int, palette: Palette, botID: String?) {
         val length = SkillChip.shown(chip.label, chip.kind).length
         val end = start + length
         builder.addStyle(SkillChip.style(palette, chip.kind, chip.mention), start, end)
@@ -167,7 +170,7 @@ object Typesetter {
         builder.addStringAnnotation(TextMarks.of(chip.kind), chip.mention?.mark ?: chip.name, start, end)
         chip.written?.let { builder.addStringAnnotation(TextMarks.written, it, start, end) }
         chip.url?.let { url -> builder.addLink(LinkAnnotation.Url(url) { Platform.open(url) }, start, end) }
-        chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file) }, start, end) }
+        chip.file?.let { file -> builder.addLink(LinkAnnotation.Clickable(TextMarks.file) { Platform.openFile(file, botID) }, start, end) }
         chip.quote?.let { quote -> builder.addLink(LinkAnnotation.Clickable(TextMarks.of(chip.kind)) { Platform.openQuote(quote) }, start, end) }
     }
 
@@ -290,7 +293,7 @@ object Typesetter {
     }
 
     /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's text is in the foreground's colour instead of the muted one. */
-    fun prose(source: ProseSource, palette: Palette, chat: Boolean = false): List<ProseBlock> {
+    fun prose(source: ProseSource, palette: Palette, chat: Boolean = false, botID: String? = null): List<ProseBlock> {
         val text = source.text
         val length = text.length
         fun valid(start: Int, len: Int) = start >= 0 && len > 0 && start + len <= length
@@ -355,7 +358,7 @@ object Typesetter {
         }
         for (chip in source.chips) {
             if (!valid(chip.start, chip.length)) continue
-            styleChip(builder, chip, chip.start, palette)
+            styleChip(builder, chip, chip.start, palette, botID)
         }
         return blocks(source, builder.toAnnotatedString())
     }

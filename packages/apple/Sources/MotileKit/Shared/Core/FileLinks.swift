@@ -48,8 +48,9 @@ struct FileLink: Equatable {
 }
 
 extension AppStore {
-    /// Opens the file a chip points at in the panel, showing its lines.
-    func openFile(_ link: FileLink) {
-        rightPanel.showFile(link)
+    /// Opens the file a chip points at in the panel, showing its lines. In a group chat it is in
+    /// the home folder of the member `botID`, which wrote it.
+    func openFile(_ link: FileLink, botID: String? = nil) {
+        rightPanel.showFile(link, botID: selectedGroup != nil ? botID : nil)
     }
 }

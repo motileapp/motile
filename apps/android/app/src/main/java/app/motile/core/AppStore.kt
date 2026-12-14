@@ -16,6 +16,7 @@ import app.motile.notifications.AlertNotifications
 import app.motile.notifications.KeptWork
 import app.motile.notifications.Pushes
 import app.motile.panel.CodeFind
+import app.motile.panel.PanelDetail
 import app.motile.panel.PanelTab
 import app.motile.panel.PanelTarget
 import app.motile.panel.RightPanel
@@ -1620,7 +1621,7 @@ class AppStore(private val context: Context) {
         get() {
             selectedBot?.let { bot ->
                 return PanelTarget(
-                    key = bot.chatID, serverID = bot.serverID, projectID = "", threadID = bot.chatID, name = bot.name, hasFolder = false,
+                    key = bot.chatID, serverID = bot.serverID, projectID = BotInfo.projectID(bot.id), threadID = bot.chatID, name = bot.name, hasFolder = true,
                     repository = false, worktree = false, awaitsWorktree = false, pullRequest = null, botScreen = bot.id.takeIf { bot.ownScreen },
                 )
             }
@@ -1642,6 +1643,16 @@ class AppStore(private val context: Context) {
                 pullRequest = if (awaitsWorktree) null else (selectedThread?.pullRequest ?: project.git?.pullRequest)?.number,
             )
         }
+
+    /** The folder a chat's file or change is in: the bot's home, or a group chat member's. */
+    fun detailTarget(detail: PanelDetail): PanelTarget? {
+        val group = selectedGroup ?: return panelTarget
+        val bot = bot(detail.botID) ?: return null
+        return PanelTarget(
+            key = "${group.chatID}/${bot.id}", serverID = group.serverID, projectID = BotInfo.projectID(bot.id), threadID = null, name = bot.name,
+            hasFolder = true, repository = false, worktree = false, awaitsWorktree = false, pullRequest = null,
+        )
+    }
 
     /** Why no pull request can be shown here, when none can. */
     val pullRequestsUnavailable: String?
@@ -3140,13 +3151,14 @@ class AppStore(private val context: Context) {
         usage.start(this)
     }
 
-    /** What the back gesture does when nothing else claims it: leaves a route, restores the maximized right panel, or hides a right panel that only has its blank tab. Nothing while the command panel, the viewer or the branches have it. */
+    /** What the back gesture does when nothing else claims it: leaves a route, leaves a chat's file for where it was opened from, restores the maximized right panel, or hides a right panel that only has its blank tab. Nothing while the command panel, the viewer or the branches have it. */
     val escapes: (() -> Unit)?
         get() {
             if (find.active) return { closeFind() }
             if (panel != null || viewing != null || expandedPage != null || showsBranches) return null
             if (settings != null || showsUsage || newBot != null) return { closeRoute() }
             if (shownPage != null) return { closePage() }
+            if (selectedChat && rightPanel.isOpen && rightPanel.tabs.detail != null) return { rightPanel.goBack() }
             if (rightPanel.isMaximized) return { rightPanel.toggleMaximized() }
             if (rightPanel.isOpen && rightPanel.tabs.isBlank) return { rightPanel.isOpen = false }
             return null
@@ -3353,7 +3365,7 @@ class AppStore(private val context: Context) {
     }
 
     /** Opens the file a reply's chip points at in the panel, showing its lines. */
-    fun openLinkedFile(file: ChipFile) = rightPanel.openFile(file.path, file.line, file.endLine)
+    fun openLinkedFile(file: ChipFile, botID: String? = null) = rightPanel.openFile(file.path, file.line, file.endLine, botID.takeIf { selectedGroup != null })
 
     /** Whether the client is in front with the thread on screen, where a notification of it would only repeat it. */
     fun showsThread(id: String): Boolean =

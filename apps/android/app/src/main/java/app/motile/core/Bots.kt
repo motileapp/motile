@@ -270,6 +270,9 @@ data class BotInfo(
     fun subtitle(server: String?): String = listOf(description, server ?: "").filter { it.isNotEmpty() }.joinToString(" · ")
 
     companion object {
+        /** The project its server knows its home folder by, as the protocol's `bot_project_id`. */
+        fun projectID(botID: String): String = "bot:$botID"
+
         fun of(json: JSON): BotInfo {
             val id = json.string("id")
             val chatID = json.string("chat_id")

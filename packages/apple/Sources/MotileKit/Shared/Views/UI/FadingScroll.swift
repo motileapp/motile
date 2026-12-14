@@ -41,14 +41,18 @@ private struct AtMost: Layout {
     }
 }
 
-/// How much of a scroll view's content is hidden past its top and its bottom.
+/// How much of a scroll view's content is hidden past its top and its bottom, or its leading and
+/// trailing edges.
 private struct HiddenEdges: Equatable {
     var above: CGFloat = 0
     var below: CGFloat = 0
 }
 
 private struct FadesHiddenEdges: ViewModifier {
+    let axis: Axis
     let length: CGFloat
+    /// How much has to be hidden at an edge before its fade is at its strongest.
+    let ramp: CGFloat
     @State private var hidden = HiddenEdges()
 
     func body(content: Content) -> some View {
@@ -59,9 +63,15 @@ private struct FadesHiddenEdges: ViewModifier {
     private func tracked(_ content: Content) -> some View {
         if #available(macOS 15, *) {
             content.onScrollGeometryChange(for: HiddenEdges.self) { geometry in
-                let above = geometry.contentOffset.y + geometry.contentInsets.top
-                let below = geometry.contentSize.height + geometry.contentInsets.bottom - geometry.contentOffset.y - geometry.containerSize.height
-                return HiddenEdges(above: min(length, max(0, above)), below: min(length, max(0, below)))
+                let vertical = axis == .vertical
+                let offset = vertical ? geometry.contentOffset.y : geometry.contentOffset.x
+                let content = vertical ? geometry.contentSize.height : geometry.contentSize.width
+                let container = vertical ? geometry.containerSize.height : geometry.containerSize.width
+                let before = vertical ? geometry.contentInsets.top : geometry.contentInsets.leading
+                let after = vertical ? geometry.contentInsets.bottom : geometry.contentInsets.trailing
+                let above = offset + before
+                let below = content + after - offset - container
+                return HiddenEdges(above: min(ramp, max(0, above)), below: min(ramp, max(0, below)))
             } action: { _, edges in
                 hidden = edges
             }
@@ -70,21 +80,37 @@ private struct FadesHiddenEdges: ViewModifier {
         }
     }
 
+    @ViewBuilder
     private var mask: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.black.opacity(1 - hidden.above / length), .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: length)
-            Color.black
-            LinearGradient(colors: [.black, .black.opacity(1 - hidden.below / length)], startPoint: .top, endPoint: .bottom)
-                .frame(height: length)
+        let start = Color.black.opacity(1 - hidden.above / ramp)
+        let end = Color.black.opacity(1 - hidden.below / ramp)
+        if axis == .vertical {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [start, .black], startPoint: .top, endPoint: .bottom)
+                    .frame(height: length)
+                Color.black
+                LinearGradient(colors: [.black, end], startPoint: .top, endPoint: .bottom)
+                    .frame(height: length)
+            }
+        } else {
+            // Taller than the strip, so what is drawn just past its top and bottom still shows.
+            HStack(spacing: 0) {
+                LinearGradient(colors: [start, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: length)
+                Color.black
+                LinearGradient(colors: [.black, end], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: length)
+            }
+            .padding(.vertical, -length)
         }
     }
 }
 
 extension View {
-    /// Fades a scroll view's content out at an edge with more behind it, as a recycled list does.
-    func fadesHiddenEdges(length: CGFloat = EdgeFade.length) -> some View {
-        modifier(FadesHiddenEdges(length: length))
+    /// Fades a scroll view's content out at an edge with more behind it, as a recycled list does. The
+    /// fade is at its strongest once `ramp` is hidden, the whole `length` unless given.
+    func fadesHiddenEdges(_ axis: Axis = .vertical, length: CGFloat = EdgeFade.length, ramp: CGFloat? = nil) -> some View {
+        modifier(FadesHiddenEdges(axis: axis, length: length, ramp: ramp ?? length))
     }
 
     /// Fades a scroll view's content out under the window's top bar, as the transcript does.

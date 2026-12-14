@@ -96,7 +96,8 @@ impl PanelTab {
 
     /// A bot's tabs, always open in this order.
     pub fn bot(screen: bool) -> Vec<PanelTab> {
-        let tabs = [PanelTab::Routines, PanelTab::Pages, PanelTab::Agents, PanelTab::Memory, PanelTab::Media];
+        let tabs =
+            [PanelTab::Routines, PanelTab::Pages, PanelTab::Agents, PanelTab::Memory, PanelTab::Files, PanelTab::Media];
         tabs.into_iter().chain(screen.then_some(PanelTab::Screen)).collect()
     }
 
@@ -251,6 +252,8 @@ pub struct PanelTabs {
     pub maximized: Option<bool>,
     /// The agent opened last from the agents tab, for as long as the tab is open.
     pub visited_agent: Option<String>,
+    /// In a chat, the file or the change shown in its Files tab, or a group's Members tab.
+    pub detail: Option<PanelDetail>,
 }
 
 impl PanelTabs {
@@ -259,12 +262,73 @@ impl PanelTabs {
         self.tabs.len() == 1 && self.tabs[0].blank_number().is_some()
     }
 
+    /// Shows a file or a change in the chat's `home` tab, its back button going where the user was:
+    /// the folder it was opened from, the tab that was open, or the chat when the panel wasn't open.
+    /// One opened from the detail shown, as a file from a member's change, stays in its folder.
+    pub fn show_detail(&mut self, tab: PanelTab, bot_id: Option<String>, home: PanelTab, was_open: bool) {
+        let active = self.active.clone();
+        let inherited =
+            self.detail.as_ref().filter(|_| active.as_ref() == Some(&home)).and_then(|shown| shown.bot_id.clone());
+        let bot_id = bot_id.or(inherited);
+        let back = match &self.detail {
+            Some(shown) if was_open && active.as_ref() == Some(&home) => shown.back.clone(),
+            _ if !was_open => DetailBack::Chat,
+            _ => match active {
+                Some(active) if active != home || home != PanelTab::Files => DetailBack::Tab(active),
+                _ => DetailBack::Files,
+            },
+        };
+        self.detail = Some(PanelDetail { tab, bot_id, back });
+        self.active = Some(home);
+    }
+
+    /// The panel closed: a way back to the chat would close the panel the detail opens in next.
+    pub fn detail_closed(&mut self, home: PanelTab) {
+        let Some(detail) = self.detail.as_mut().filter(|detail| detail.back == DetailBack::Chat) else { return };
+        detail.back = if home == PanelTab::Files { DetailBack::Files } else { DetailBack::Tab(home) };
+    }
+
+    /// The tabs whose views are kept: the open ones, and the file or the change a chat shows.
+    pub fn kept(&self) -> Vec<PanelTab> {
+        self.tabs.iter().cloned().chain(self.detail.as_ref().map(|detail| detail.tab.clone())).collect()
+    }
+
     /// Moves the tab to `index` among the others.
     pub fn move_tab(&mut self, tab: &PanelTab, index: usize) {
         let Some(from) = self.tabs.iter().position(|open| open == tab) else { return };
         let moved = self.tabs.remove(from);
         self.tabs.insert(index.min(self.tabs.len()), moved);
     }
+}
+
+/// A file or a change a chat shows in place of one of its tabs, since a chat's tabs are fixed.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct PanelDetail {
+    /// A file or a change, or the diff of a turn.
+    pub tab: PanelTab,
+    /// The member of a group chat whose home folder it is in.
+    pub bot_id: Option<String>,
+    /// Where its back button goes.
+    pub back: DetailBack,
+}
+
+impl PanelDetail {
+    /// The tabs a chat shows this way.
+    pub fn shows(tab: &PanelTab) -> bool {
+        matches!(tab, PanelTab::File(_) | PanelTab::Change { .. } | PanelTab::Diff)
+    }
+}
+
+/// Where the back button of a chat's file or change goes.
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "tab", rename_all = "snake_case")]
+pub enum DetailBack {
+    /// The folder's files, in the tab it is shown in.
+    Files,
+    /// Another of the chat's tabs, which was open when a chip opened it.
+    Tab(PanelTab),
+    /// The chat alone: the panel was closed when a chip opened it.
+    Chat,
 }
 
 /// What a blank tab offers to open, in the order it offers them until the user moves them.
@@ -857,7 +921,11 @@ impl Store {
         self.right_panel.is_open = open;
         self.prefs.set("panel.open", open);
         if !open {
-            self.change_tabs(|tabs| tabs.maximized = None);
+            let home = self.detail_home();
+            self.change_tabs(|tabs| {
+                tabs.maximized = None;
+                tabs.detail_closed(home);
+            });
         }
         if opens {
             self.show_pull_request_if_blank();
@@ -885,6 +953,9 @@ impl Store {
     /// Shows the tab, opening it and the panel when they aren't. It takes the place of the blank
     /// tab it is opened from.
     pub fn open_tab(&mut self, tab: PanelTab) {
+        if self.chat_open() && PanelDetail::shows(&tab) {
+            return self.open_detail(tab, None);
+        }
         if let Some(key) = self.panel_key().filter(|_| tab == PanelTab::Screen) {
             self.close_screen_float(&key);
         }
@@ -925,8 +996,85 @@ impl Store {
         self.set_panel_open(true);
     }
 
+    /// Shows the tab. A chat's tab that shows a file or a change goes back to what it shows itself.
     pub fn activate_tab(&mut self, tab: PanelTab) {
+        let tabs = self.panel_tabs();
+        if self.chat_open() && tabs.active.as_ref() == Some(&tab) && tabs.detail.is_some() {
+            return self.show_files();
+        }
         self.change_tabs(|tabs| tabs.active = Some(tab));
+    }
+
+    /// The tab a chat shows its files and changes in: a bot's Files, a group chat's Members.
+    pub fn detail_home(&self) -> PanelTab {
+        if self.selected_group().is_some() { PanelTab::Members } else { PanelTab::Files }
+    }
+
+    /// The file or the change the open chat's panel shows, while its tab for them is the one open.
+    pub fn shown_detail(&self) -> Option<PanelDetail> {
+        if !self.chat_open() {
+            return None;
+        }
+        let tabs = self.panel_tabs();
+        tabs.detail.filter(|_| tabs.active == Some(self.detail_home()))
+    }
+
+    /// The tab whose content the panel shows: the open one, or the file or the change a chat shows
+    /// in its place.
+    pub fn shown_panel_tab(&self) -> Option<PanelTab> {
+        self.shown_detail().map(|detail| detail.tab).or_else(|| self.panel_tabs().active)
+    }
+
+    /// Shows a file or a change in the chat's tab for them. Its back button goes where the user
+    /// was: the folder it was opened from, the tab that was open, or the chat.
+    pub fn open_detail(&mut self, tab: PanelTab, bot_id: Option<String>) {
+        let (home, was_open) = (self.detail_home(), self.right_panel.is_open);
+        self.change_tabs(|tabs| tabs.show_detail(tab, bot_id, home, was_open));
+        self.set_panel_open(true);
+    }
+
+    /// Leaves the file or the change for where its back button goes.
+    pub fn leave_detail(&mut self) {
+        let Some(detail) = self.panel_tabs().detail else { return };
+        self.change_tabs(|tabs| {
+            tabs.detail = None;
+            if let DetailBack::Tab(tab) = &detail.back {
+                tabs.active = Some(tab.clone());
+            }
+        });
+        match detail.back {
+            DetailBack::Chat => self.set_panel_open(false),
+            DetailBack::Files if self.detail_home() == PanelTab::Files => self.reveal_detail(&detail),
+            _ => {}
+        }
+    }
+
+    /// Leaves the file or the change for the folder's files, with the file's folder open, or for
+    /// a group chat's members.
+    pub fn show_files(&mut self) {
+        let Some(detail) = self.panel_tabs().detail else { return };
+        self.change_tabs(|tabs| tabs.detail = None);
+        if self.detail_home() == PanelTab::Files {
+            self.reveal_detail(&detail);
+        }
+    }
+
+    fn reveal_detail(&mut self, detail: &PanelDetail) {
+        if let Some(path) = detail.tab.path() {
+            self.reveal_in_files(path);
+        }
+    }
+
+    /// Opens the folders the file is in, so that the files tab shows it.
+    pub fn reveal_in_files(&mut self, path: &str) {
+        if path.starts_with('/') || path.starts_with('~') {
+            return;
+        }
+        for folder in folders_of(path) {
+            if !self.right_panel.open_folders.contains(&folder) {
+                self.toggle_folder(&folder);
+            }
+        }
     }
 
     /// Moves the tab to `index` among the others. The tab shown stays the one shown.
@@ -1252,12 +1400,16 @@ impl Store {
     }
 
     /// Opens the file in its tab, with its lines from `lines.0` to `lines.1` in view and selected.
-    pub fn show_file(&mut self, path: String, lines: Option<(u32, u32)>) {
+    /// In a group chat it is in the home folder of the member `bot_id`.
+    pub fn show_file(&mut self, path: String, lines: Option<(u32, u32)>, bot_id: Option<String>) {
         if let Some((first, last)) = lines {
             let count = self.right_panel.file_lines.as_ref().map_or(0, |lines| lines.count) + 1;
             self.right_panel.file_lines = Some(FileLines { path: path.clone(), first, last, count });
         }
-        self.open_tab(PanelTab::File(path));
+        if !self.chat_open() {
+            return self.open_tab(PanelTab::File(path));
+        }
+        self.open_detail(PanelTab::File(path), bot_id);
     }
 
     /// Opens what the turn changed in the file in a tab of its own. A file has one such tab,
@@ -1582,6 +1734,11 @@ impl Store {
     }
 }
 
+/// The folders a file is in, the outermost first.
+fn folders_of(path: &str) -> Vec<String> {
+    path.match_indices('/').map(|(end, _)| path[..end].to_string()).filter(|folder| !folder.is_empty()).collect()
+}
+
 /// The symbol a file is shown with, by what its name ends in.
 pub fn file_symbol(path: &str) -> &'static str {
     let extension =
@@ -1599,7 +1756,7 @@ pub fn file_symbol(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{LAUNCHER, PanelTab, PanelTabs, launcher_order, place_launcher_row};
+    use super::{DetailBack, LAUNCHER, PanelTab, PanelTabs, folders_of, launcher_order, place_launcher_row};
 
     fn ids(order: &[PanelTab]) -> Vec<String> {
         order.iter().map(PanelTab::id).collect()
@@ -1729,5 +1886,89 @@ mod tests {
         assert_eq!(serde_json::from_value::<PanelTabs>(kept).unwrap(), tabs);
         assert_eq!(tabs.tabs[0].side_chat(), Some("s1"));
         assert_eq!((PanelTab::NEW_SIDE_CHAT.id(), PanelTab::NEW_SIDE_CHAT.side_chat()), ("side_chat".into(), None));
+    }
+
+    #[test]
+    fn a_bot_s_files_come_after_its_memory() {
+        let ids = |screen| ids(&PanelTab::bot(screen));
+        assert_eq!(ids(false), saved(&["routines", "pages", "agents", "memory", "files", "media"]));
+        assert_eq!(ids(true).last().map(String::as_str), Some("screen"));
+    }
+
+    fn file(path: &str) -> PanelTab {
+        PanelTab::File(path.into())
+    }
+
+    fn chat(active: PanelTab) -> PanelTabs {
+        PanelTabs { tabs: PanelTab::bot(false), active: Some(active), ..Default::default() }
+    }
+
+    #[test]
+    fn a_chat_s_file_goes_back_to_where_it_was_opened_from() {
+        let mut closed = chat(PanelTab::Memory);
+        closed.show_detail(file("AGENTS.md"), None, PanelTab::Files, false);
+        assert_eq!(closed.active, Some(PanelTab::Files));
+        assert_eq!(closed.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Chat));
+
+        let mut on_memory = chat(PanelTab::Memory);
+        on_memory.show_detail(file("AGENTS.md"), None, PanelTab::Files, true);
+        assert_eq!(on_memory.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Tab(PanelTab::Memory)));
+
+        let mut in_files = chat(PanelTab::Files);
+        in_files.show_detail(file("notes/a.md"), None, PanelTab::Files, true);
+        assert_eq!(in_files.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Files));
+
+        // Another file opened over the one shown keeps the way back of the first.
+        on_memory.show_detail(file("MEMORY.md"), None, PanelTab::Files, true);
+        let detail = on_memory.detail.as_ref().unwrap();
+        assert_eq!((&detail.tab, &detail.back), (&file("MEMORY.md"), &DetailBack::Tab(PanelTab::Memory)));
+    }
+
+    #[test]
+    fn a_group_chat_s_file_goes_back_to_its_members_and_never_closes_a_panel_opened_again() {
+        let mut tabs = PanelTabs { tabs: PanelTab::group(), active: Some(PanelTab::Members), ..Default::default() };
+        tabs.show_detail(file("AGENTS.md"), None, PanelTab::Members, true);
+        assert_eq!(tabs.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Tab(PanelTab::Members)));
+
+        tabs.show_detail(file("AGENTS.md"), None, PanelTab::Members, false);
+        assert_eq!(tabs.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Chat));
+        tabs.detail_closed(PanelTab::Members);
+        assert_eq!(tabs.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Tab(PanelTab::Members)));
+
+        let mut bot = chat(PanelTab::Memory);
+        bot.show_detail(file("AGENTS.md"), None, PanelTab::Files, false);
+        bot.detail_closed(PanelTab::Files);
+        assert_eq!(bot.detail.as_ref().map(|detail| &detail.back), Some(&DetailBack::Files));
+    }
+
+    #[test]
+    fn a_file_opened_from_a_member_s_change_stays_in_its_folder() {
+        let mut tabs = PanelTabs { tabs: PanelTab::group(), active: Some(PanelTab::Members), ..Default::default() };
+        let change = PanelTab::Change { turn: "t1".into(), path: "AGENTS.md".into() };
+        tabs.show_detail(change, Some("scout".into()), PanelTab::Members, true);
+        tabs.show_detail(file("AGENTS.md"), None, PanelTab::Members, true);
+        assert_eq!(tabs.detail.as_ref().and_then(|detail| detail.bot_id.as_deref()), Some("scout"));
+
+        tabs.active = Some(PanelTab::Media);
+        tabs.show_detail(file("notes.md"), None, PanelTab::Members, true);
+        assert_eq!(tabs.detail.as_ref().and_then(|detail| detail.bot_id.as_deref()), None);
+    }
+
+    #[test]
+    fn tabs_kept_before_a_chat_showed_files_load_without_one_and_a_detail_is_kept() {
+        let old = serde_json::json!({ "tabs": [{ "kind": "memory" }], "active": { "kind": "memory" } });
+        let tabs: PanelTabs = serde_json::from_value(old).unwrap();
+        assert_eq!(tabs.detail, None);
+
+        let mut tabs = chat(PanelTab::Routines);
+        tabs.show_detail(file("AGENTS.md"), Some("scout".into()), PanelTab::Files, true);
+        let kept = serde_json::to_value(&tabs).unwrap();
+        assert_eq!(serde_json::from_value::<PanelTabs>(kept).unwrap(), tabs);
+    }
+
+    #[test]
+    fn a_file_s_folders_open_from_the_outermost() {
+        assert_eq!(folders_of("a/b/c.md"), saved(&["a", "a/b"]));
+        assert!(folders_of("AGENTS.md").is_empty());
     }
 }

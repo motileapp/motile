@@ -349,6 +349,9 @@ object DemoDriver {
                 "side chat" -> store.sideChats.start()
                 "max" -> store.rightPanel.toggleMaximized()
                 "open" -> store.rightPanel.isOpen = true
+                "back" -> store.rightPanel.goBack()
+                "tap files" -> store.rightPanel.activate(PanelTab.Files)
+                "tap memory" -> store.rightPanel.activate(PanelTab.Memory)
                 else -> store.rightPanel.isOpen = false
             }
             "dialog" -> {
@@ -372,6 +375,8 @@ object DemoDriver {
                 store.core.send("toggle_row", mapOf("thread_id" to threadID, "row_id" to row.id))
             }
             "file" -> store.rightPanel.open(PanelTab.File(rest))
+            "folder" -> store.rightPanel.content.toggleFolder(rest)
+            "chip" -> store.rightPanel.openFile(rest, null, null)
             "stats" -> store.statsServerID = store.servers.firstOrNull { it.shortName == rest }?.id
             "update" -> {
                 if (rest != "by hand") return

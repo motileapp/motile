@@ -17,14 +17,16 @@ pub fn parse(address: &str) -> Option<ChipFile> {
     serde_json::from_str(address.strip_prefix(SCHEME)?).ok()
 }
 
-/// Opens the file in the panel, with its lines in view and selected.
-pub fn open(file: &ChipFile, cx: &mut App) {
+/// Opens the file in the panel, with its lines in view and selected. In a group chat it is in the
+/// home folder of the member `bot_id`, which wrote it.
+pub fn open(file: &ChipFile, bot_id: Option<&str>, cx: &mut App) {
     super::thread_links::leave(cx);
     let Some(store) = super::thread_links::store(cx) else { return };
     let lines = file.line.map(|line| (line, file.end_line.unwrap_or(line)));
-    let path = file.path.clone();
+    let (path, bot_id) = (file.path.clone(), bot_id.map(str::to_string));
     store.update(cx, |store, cx| {
-        store.show_file(path, lines);
+        let bot_id = bot_id.filter(|_| store.selected_group().is_some());
+        store.show_file(path, lines, bot_id);
         cx.notify();
     });
 }

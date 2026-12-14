@@ -5,11 +5,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -23,24 +25,32 @@ object EdgeFade {
     val side = scaled(16f).dp
 }
 
-/** Fades what scrolls sideways out at a side with more past it. Put it before the `horizontalScroll` of the same state. */
-fun Modifier.fadesHiddenSides(state: ScrollState, length: Dp = EdgeFade.side): Modifier =
-    graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            if (size.width <= 0f || state.maxValue == 0) return@drawWithContent
-            val fade = length.toPx()
-            val edge = min(0.5f, fade / size.width)
-            val start = 1f - min(1f, state.value / fade)
-            val end = 1f - min(1f, (state.maxValue - state.value) / fade)
-            val mask = Brush.horizontalGradient(
-                0f to Color.Black.copy(alpha = start),
-                edge to Color.Black,
-                1f - edge to Color.Black,
-                1f to Color.Black.copy(alpha = end),
-            )
-            drawRect(mask, blendMode = BlendMode.DstIn)
-        }
+/**
+ * Fades what scrolls sideways out at a side with more past it. Put it before the `horizontalScroll` of the same state. What is drawn
+ * up to `overhang` past its top and bottom still shows, as the underline of a tab on the line under its strip. The fade is at its
+ * strongest once `ramp` is hidden.
+ */
+fun Modifier.fadesHiddenSides(state: ScrollState, length: Dp = EdgeFade.side, overhang: Dp = 0.dp, ramp: Dp = length): Modifier =
+    drawWithContent {
+        if (size.width <= 0f || state.maxValue == 0) return@drawWithContent drawContent()
+        val fade = length.toPx()
+        val edge = min(0.5f, fade / size.width)
+        val full = ramp.toPx()
+        val start = 1f - min(1f, state.value / full)
+        val end = 1f - min(1f, (state.maxValue - state.value) / full)
+        val mask = Brush.horizontalGradient(
+            0f to Color.Black.copy(alpha = start),
+            edge to Color.Black,
+            1f - edge to Color.Black,
+            1f to Color.Black.copy(alpha = end),
+        )
+        val over = overhang.toPx()
+        val area = Rect(0f, -over, size.width, size.height + over)
+        drawContext.canvas.saveLayer(area, Paint())
+        drawContent()
+        drawRect(mask, topLeft = area.topLeft, size = area.size, blendMode = BlendMode.DstIn)
+        drawContext.canvas.restore()
+    }
 
 /** Fades the content out at its top and bottom by how much is hidden past each, in pixels, read as it draws. */
 fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeFade.length): Modifier =
