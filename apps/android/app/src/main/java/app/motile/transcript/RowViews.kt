@@ -1107,11 +1107,15 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
     val palette = LocalPalette.current
     Row(
         modifier.fillMaxWidth().height(MessageMeta.height),
-        horizontalArrangement = if (trailing) Arrangement.End else Arrangement.Start,
+        horizontalArrangement = Arrangement.spacedBy(MessageMeta.gap, if (trailing) Alignment.End else Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!trailing) CopyButton(help, quiet = true, copy = copy)
-        if (!trailing && reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
+        if (!trailing) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CopyButton(help, quiet = true, copy = copy)
+                if (reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
+            }
+        }
         Text(stamp, Modifier.weight(1f, fill = false), style = Theme.smallFont, color = palette.mutedStrongerForeground, maxLines = 1)
         if (trailing) CopyButton(help, quiet = true, copy = copy)
     }
@@ -1119,6 +1123,8 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
 
 object MessageMeta {
     val height = ControlSize.Regular.height
+    /** Between the buttons, side by side, and the time. */
+    val gap = 4.dp
 }
 
 /** Where the thread went on with another agent or account: a line across, broken by the model it left and the one it went on with. */
