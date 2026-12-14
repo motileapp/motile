@@ -793,7 +793,7 @@ pub(super) fn first_name_top(cx: &App) -> f32 {
 }
 
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.
-fn is_chat(ctx: &RowContext, cx: &App) -> bool {
+pub(super) fn is_chat(ctx: &RowContext, cx: &App) -> bool {
     let Some(chat_id) = ctx.thread_id.as_deref() else { return false };
     ctx.store.read(cx).threads.get(chat_id).is_some_and(|thread| thread.is_chat())
 }

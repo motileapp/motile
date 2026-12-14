@@ -1021,6 +1021,7 @@ impl Render for TranscriptView {
                 Item::Working => (
                     div()
                         .pl(px(rows::chat_face_room(&ctx, cx)))
+                        .when(rows::is_chat(&ctx, cx), |line| line.pt(px(3.)))
                         .child(rows::working_line(&activity, cx))
                         .into_any_element(),
                     None,

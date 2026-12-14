@@ -715,7 +715,7 @@ fun TranscriptView(
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
                                 entry is ContextFrom -> ContextFromLine(entry.title)
-                                else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))
+                                else -> WorkingLine(model.activity, Modifier.padding(top = if (actions.chat) 3.dp else 2.dp))
                             }
                         }
                     }

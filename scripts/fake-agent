@@ -2930,6 +2930,13 @@ def answer_as_bot(message):
         turn.text("Done working.")
     elif "ask another server" in said or "ask an agent" in said:
         ask_an_agent_as_bot(turn, said)
+    elif "look into it" in said:
+        # It says what it does on its way, so that the fold holds words of its own between the calls.
+        turn.text("Reading my instructions first:")
+        turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
+        turn.text("They say I watch the deploys. Checking the last one:")
+        turn.tool("Bash", {"command": "git log -1 --oneline"}, "9ba6cce4 Deploy")
+        turn.text("The last deploy went out fine.")
     elif "look it up" in said:
         turn.tool("Read", {"file_path": os.path.join(os.getcwd(), "AGENTS.md")}, "You are a bot.")
         turn.text("I looked it up: my instructions say I watch the deploys and tell you how they went.")

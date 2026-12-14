@@ -2085,14 +2085,14 @@ fn group(run: &[Vec<Row>], live: bool, open: bool) -> RowKind {
 fn summary(tools: &[&Tool]) -> String {
     let mut kinds: Vec<&str> = Vec::new();
     for tool in tools {
-        if !kinds.contains(&tool.icon) {
-            kinds.push(tool.icon);
+        if !kinds.contains(&counted_kind(tool.icon)) {
+            kinds.push(counted_kind(tool.icon));
         }
     }
     let parts: Vec<String> = kinds
         .iter()
         .map(|&kind| {
-            let of_kind = tools.iter().filter(|tool| tool.icon == kind);
+            let of_kind = tools.iter().filter(|tool| counted_kind(tool.icon) == kind);
             let count = match kind {
                 // A file edited three times is one file changed.
                 "edit" => of_kind.map(|tool| tool.target.as_str()).collect::<HashSet<_>>().len(),
@@ -2112,6 +2112,15 @@ fn summary(tools: &[&Tool]) -> String {
     let rest: Vec<String> = others.iter().skip(1).map(lower).collect();
     let listed = std::iter::once(others[0].clone()).chain(rest).collect::<Vec<_>>().join(", ");
     format!("{listed} and {}", lower(last))
+}
+
+/// The kind a call is counted as: its icon's, or for an icon with no words of its own, a tool's,
+/// so that two such calls are "2 tools" and not "1 tool and 1 tool".
+fn counted_kind(icon: &str) -> &str {
+    match icon {
+        "terminal" | "file" | "edit" | "search" | "web" | "agent" | "question" | "watch" | "todo" => icon,
+        _ => "tool",
+    }
 }
 
 fn counted(kind: &str, count: usize) -> String {
@@ -2656,11 +2665,14 @@ fn across(kind: &RowKind) -> bool {
 /// where its turn has no bubble.
 fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]) {
     let by_id: HashMap<&str, &Item> = items.iter().map(|item| (item.id.as_str(), item)).collect();
+    let in_folds = in_open_folds(shown);
     shown.retain(|row| !matches!(row.kind, RowKind::TurnEnd { is_error: false, .. }));
     let speaker = |row: &Row| -> Option<Option<String>> {
         let item = by_id.get(row.item.as_str())?;
         let message = match &item.kind {
-            ItemKind::Assistant { .. } => true,
+            // What the bot said on its way to its answer is part of its work, shown as a thread
+            // shows it under the open fold, not as a message of the chat.
+            ItemKind::Assistant { .. } => !in_folds.contains(&row.id),
             ItemKind::Tool { call } => call.sent_to_user().is_some(),
             _ => false,
         };
@@ -2748,6 +2760,31 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     put_times(shown, &by_id);
     mark_runs(shown);
     mark_under_lines(shown);
+}
+
+/// The rows an open fold shows: those under it until its turn ends or another starts. In a chat the
+/// fold stands under its turn's answer, so what it shows comes after the answer, and the turn's end
+/// after that.
+fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashSet<String> {
+    let mut inside = HashSet::new();
+    let mut open = false;
+    for row in shown {
+        match row.kind {
+            RowKind::Fold { open: opens, .. } => open = opens,
+            RowKind::TurnEnd { .. }
+            | RowKind::User { .. }
+            | RowKind::Queued { .. }
+            | RowKind::Member { .. }
+            | RowKind::Routine { .. }
+            | RowKind::Handoff { .. }
+            | RowKind::Moved { .. } => open = false,
+            _ if open => {
+                inside.insert(row.id.clone());
+            }
+            _ => {}
+        }
+    }
+    inside
 }
 
 /// Marks the first and the last bubble of each run of one speaker's, which another speaker's
@@ -4859,6 +4896,20 @@ mod tests {
     }
 
     #[test]
+    fn calls_with_no_words_of_their_own_are_counted_together_as_tools() {
+        let mut transcript = Transcript::new("");
+        let screen = format!("{}click", computer_use::TOOL_PREFIX);
+        transcript.load(vec![
+            item("u", 0, said("Look")),
+            call("t1", 1, "Bash", serde_json::json!({"command": "ls"}), ToolStatus::Succeeded),
+            call("t2", 2, &screen, serde_json::json!({}), ToolStatus::Succeeded),
+            call("t3", 3, "mcp__linear__get_issue", serde_json::json!({}), ToolStatus::Succeeded),
+            assistant("a", 4, "Done."),
+        ]);
+        assert_eq!(outline(&transcript), ["user", "[Ran 1 command and used 2 tools]", "Done."]);
+    }
+
+    #[test]
     fn tool_calls_are_worded_for_a_person() {
         let running = tool("Bash", serde_json::json!({"command": "cargo test\ncargo clippy"}), ToolStatus::Running);
         assert_eq!((running.verb.as_str(), running.target.as_str()), ("Running", "cargo test …"));
@@ -5088,6 +5139,24 @@ mod tests {
         assert_eq!(outline(&working), ["time", "user", "Done.", "fold"]);
         working.toggle(&working.rows()[3].id.clone());
         assert_eq!(outline(&working), ["time", "user", "Done.", "fold open", "Read a.rs"]);
+
+        let mut talking = Transcript::new("");
+        talking.set_chat(Some(Vec::new()));
+        let read = call("t", 2, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded);
+        talking.load(vec![
+            item("u", 0, said("Look")),
+            assistant("a1", 1, "Looking."),
+            read,
+            assistant("a2", 3, "Done."),
+            item("e", 4, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        talking.toggle(&talking.rows()[3].id.clone());
+        assert_eq!(outline(&talking), ["time", "user", "Done.", "fold open", "Looking.", "Read a.rs"]);
+        assert_eq!(
+            bubbles(&talking),
+            [("Done.".into(), None, true, true)],
+            "what the bot said on its way to the answer is its work's, not a bubble"
+        );
 
         let saved = |id: &str, seq| {
             let input = serde_json::json!({"slug": "ci-health", "title": "CI health", "program": "root = Card([])"});
