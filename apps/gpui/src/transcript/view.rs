@@ -5,6 +5,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::base::{ScrollBounce, ScrollbarHandle, TextSelection};
@@ -13,7 +14,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::{Command, Lit};
 
-use motile_core::render::rows::RowKind;
+use motile_core::render::rows::{ChipMember, RowKind};
 
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
@@ -948,6 +949,8 @@ impl Render for TranscriptView {
             let (first, last) = model.reply_items(row_id)?;
             Some((first, last, row_id.clone(), *at))
         });
+        let faces = (rows::chat_face_room(&ctx, cx) > 0.)
+            .then(|| chat_faces(list_state.clone(), items.clone(), rows.clone(), ctx.width, self.bottom_inset));
         let needs_highlight = self.needs_highlight.clone();
         let drawn = self.drawn.clone();
         let requested = self.requested_highlight.clone();
@@ -1093,6 +1096,7 @@ impl Render for TranscriptView {
             .size_full()
             .relative()
             .child(list)
+            .children(faces)
             .child(fade_top)
             .when(bottom > 0., |transcript| transcript.child(fade_bottom))
             .child(scroller)
@@ -1114,6 +1118,77 @@ impl Render for TranscriptView {
                 )
             })
     }
+}
+
+/// The faces of a group chat's members over the rows, each beside the last bubble of its run, in
+/// the column `width` wide. As Telegram's avatars, a face rides the composer's top, as far over it as
+/// the jump to the end, held beside its run's bubbles. The composer starts `COMPOSER_GAP` into `bottom`.
+fn chat_faces(
+    list: ListState,
+    items: Rc<Vec<Item>>,
+    rows: Rc<Vec<Arc<RowModel>>>,
+    width: f32,
+    bottom: f32,
+) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, cx| {
+            let over_composer = if bottom > 0. { crate::thread::COMPOSER_GAP - JUMP_BUTTON_GAP } else { 0. };
+            let line = f32::from(bounds.bottom()) - bottom + over_composer;
+            let left = bounds.center().x - px(width / 2.);
+            let scale = window.scale_factor();
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for (member, top) in placed_faces(&list, &items, &rows, line) {
+                    let top = ((top + 0.001) * scale).floor() / scale;
+                    let face = Bounds::new(point(left, px(top)), size(px(rows::CHAT_FACE), px(rows::CHAT_FACE)));
+                    let color = crate::ui::bot_face::face_color(&member.color, cx);
+                    crate::ui::bot_face::paint_face_in(&member.drawing, color, face, window);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Each face to show beside the last bubble of a run whose rows reach above `line`, with its top
+/// in the window, held between the top of the run's first bubble and the bottom of its last. The
+/// parts of a run the list hasn't laid out are above or below the viewport.
+fn placed_faces<'a>(
+    list: &ListState,
+    items: &[Item],
+    rows: &'a [Arc<RowModel>],
+    line: f32,
+) -> Vec<(&'a ChipMember, f32)> {
+    let part = |index: usize| match items.get(index) {
+        Some(Item::Row(row)) => rows.get(*row).and_then(|model| Some((model.as_ref(), model.row.bubble.as_ref()?))),
+        _ => None,
+    };
+    let mut faces = Vec::new();
+    let mut index = list.logical_scroll_top().item_ix;
+    while let Some(bounds) = list.bounds_for_item(index)
+        && f32::from(bounds.top()) < line
+    {
+        let Some((model, bubble)) = part(index) else {
+            index += 1;
+            continue;
+        };
+        let top = match bubble.first {
+            true => f32::from(bounds.top()) + rows::bubble_above(bubble, model.row.under_line),
+            false => f32::NEG_INFINITY,
+        };
+        let mut last = index;
+        while last + 1 < items.len() && !part(last).is_some_and(|(_, bubble)| bubble.last) {
+            last += 1;
+        }
+        index = last + 1;
+        let Some(member) = part(last).and_then(|(_, bubble)| bubble.member.as_ref().filter(|_| bubble.last)) else {
+            continue;
+        };
+        let bottom = list.bounds_for_item(last).map_or(f32::INFINITY, |bounds| f32::from(bounds.bottom()));
+        faces.push((member, rows::chat_face_top(&member.drawing, top, bottom, line)));
+    }
+    faces
 }
 
 /// A round button over the rows with an arrow, which goes to their top or their end. It shows the

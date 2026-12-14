@@ -225,7 +225,7 @@ fun ScreenStage(serverID: String, place: ScreenPlace, control: ScreenControl) {
             .background(palette.background)
             .onSizeChanged { size = it },
     ) {
-        ScreenPicture(serverID, viewer, shown?.size, control, controls)
+        ScreenPicture(serverID, viewer, shown?.size, control, controls, visible)
         when {
             asks -> BoxWithConstraints(Modifier.fillMaxSize().background(palette.overlay.at(Opacity.Overlay))) {
                 // A float may be shorter than the form, which then scrolls.

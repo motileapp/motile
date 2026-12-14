@@ -182,11 +182,14 @@ export function ChatHeader({ chat }: { chat: Chat }) {
 /** Room left of a group chat's bubbles for its members' faces: the face and the gap after it. */
 const FACE = 26
 const FACE_GAP = 6
+/** How far over the composer a face riding it stays, as the jump to the end. */
+const OVER_COMPOSER = 10
 
 /**
  * A chat's messages as bubbles in a messenger's column of 680, set as the Mac sets them: 14 on 18
  * lines, a step of 5 between paragraphs, the ink 13 from the bubble's top and bottom and 14 from its
- * sides. In a group, a run of a bot's bubbles is headed by its name in its colour and ends by its face.
+ * sides. In a group, a run of a bot's bubbles is headed by its name in its colour and ends by its face,
+ * which rides the composer's top, as Telegram's avatars do, held beside the run.
  */
 export function ChatTranscript({ chat }: { chat: Chat }) {
   return (
@@ -196,39 +199,72 @@ export function ChatTranscript({ chat }: { chat: Chat }) {
         chat.group && "pl-[70px]"
       )}
     >
-      {chat.messages.map((message, index) => {
-        const before = chat.messages[index - 1]
-        const after = chat.messages[index + 1]
-        const sameRun = before !== undefined && before.from === message.from
+      {runs(chat.messages).map((run, index) => {
+        const bot = run[0].from
         return (
-          <div
-            key={index}
-            className={cn(sameRun ? "pt-[3px]" : index > 0 && "pt-2.5")}
-          >
-            {message.from ? (
-              <BotBubble
-                message={message}
-                bot={message.from}
-                chat={chat}
-                named={chat.group && !sameRun}
-                faced={chat.group && after?.from !== message.from}
-              />
-            ) : (
-              <div className="flex justify-end">
-                <Fitted
-                  className="relative max-w-[80%] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
-                  stamp={
-                    <Stamp at={message.at} className="right-3.5 bottom-[9px]" />
-                  }
-                >
-                  <Words text={message.text} chat={chat} at={message.at} />
-                </Fitted>
-              </div>
-            )}
+          <div key={index} className={cn(index > 0 && "pt-2.5")}>
+            <div className="relative flex flex-col gap-[3px]">
+              {chat.group && bot && <RunFace bot={bot} />}
+              {run.map((message, at) =>
+                message.from ? (
+                  <BotBubble
+                    key={at}
+                    message={message}
+                    bot={message.from}
+                    chat={chat}
+                    named={chat.group && at === 0}
+                  />
+                ) : (
+                  <div key={at} className="flex justify-end">
+                    <Fitted
+                      className="relative max-w-[80%] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
+                      stamp={
+                        <Stamp
+                          at={message.at}
+                          className="right-3.5 bottom-[9px]"
+                        />
+                      }
+                    >
+                      <Words text={message.text} chat={chat} at={message.at} />
+                    </Fitted>
+                  </div>
+                )
+              )}
+            </div>
           </div>
         )
       })}
     </div>
+  )
+}
+
+/** The chat's messages in runs of one speaker's. */
+function runs(messages: ChatMessage[]) {
+  const all: ChatMessage[][] = []
+  for (const message of messages) {
+    const run = all.at(-1)
+    if (run && run[0].from === message.from) run.push(message)
+    else all.push([message])
+  }
+  return all
+}
+
+/** A bot's face beside its run of bubbles, at the last one's bottom or on the composer's top. */
+function RunFace({ bot }: { bot: Bot }) {
+  return (
+    <span
+      className="absolute top-0 flex flex-col justify-end"
+      style={{ left: -(FACE + FACE_GAP), bottom: -inkBelow(bot, FACE) }}
+    >
+      <span
+        className="sticky flex"
+        style={{
+          bottom: `calc(var(--composer-top, 0px) + ${OVER_COMPOSER - inkBelow(bot, FACE)}px)`,
+        }}
+      >
+        <Face bot={bot} size={FACE} />
+      </span>
+    </span>
   )
 }
 
@@ -237,24 +273,14 @@ function BotBubble({
   bot,
   chat,
   named,
-  faced,
 }: {
   message: ChatMessage
   bot: Bot
   chat: Chat
   named: boolean
-  faced: boolean
 }) {
   return (
     <div className="relative flex">
-      {faced && (
-        <span
-          className="absolute"
-          style={{ left: -(FACE + FACE_GAP), bottom: -inkBelow(bot, FACE) }}
-        >
-          <Face bot={bot} size={FACE} />
-        </span>
-      )}
       <Fitted
         className={cn(
           "relative max-w-[80%] rounded-[18px] border px-[13px] pb-2",

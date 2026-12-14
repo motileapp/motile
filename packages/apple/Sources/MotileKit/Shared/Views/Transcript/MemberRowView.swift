@@ -25,7 +25,7 @@ struct MemberLine {
 /// The part of a chat message's bubble a row is, as the core's `bubble` says. Every row of a
 /// message (its text, code, programs, pictures and files) is a part of one bubble: the first draws
 /// its top, the last its bottom. In a group chat the `member`'s name tops the first bubble of its
-/// run and its face stands beside the last.
+/// run and the transcript stands its face beside the last.
 struct ChatBubble {
     let member: MemberLine?
     let first: Bool
@@ -203,12 +203,11 @@ struct BubbleStamp {
 }
 
 /// A row's part of a chat message's bubble: its outline, open where the bubble goes on above or
-/// below it, the member's name atop the first bubble of a run and its face beside the last.
+/// below it, and the member's name atop the first bubble of a run.
 final class BubbleChrome: FlippedView {
     private let clip = FlippedView()
     let outline = SurfaceView()
     let name = NameLineView()
-    let face = BotFaceView()
     let stamp = TextLabel(font: BubbleStamp.font, color: Theme.mutedStrongerForeground)
 
     override init(frame: CGRect) {
@@ -223,7 +222,7 @@ final class BubbleChrome: FlippedView {
         isUserInteractionEnabled = false
         #endif
         clip.addSubview(outline)
-        [clip, name, face, stamp].forEach { addSubview($0) }
+        [clip, name, stamp].forEach { addSubview($0) }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -234,13 +233,11 @@ final class BubbleChrome: FlippedView {
 
     func show(_ bubble: ChatBubble) {
         name.isHidden = !bubble.showsName
-        face.isHidden = !bubble.showsFace
         stamp.isHidden = bubble.joinsBelow || bubble.stamp == nil
         stamp.string = bubble.stamp?.words ?? ""
         guard let member = bubble.member else { return }
         name.name = member.name
         name.color = Theme.named(member.color.token) ?? Theme.foreground
-        face.show(member.drawing, color: member.color)
     }
 
     /// Lays the part out: `box` is the bubble's part in the row, which reaches past the row's top
@@ -255,9 +252,6 @@ final class BubbleChrome: FlippedView {
         let above = bubble.joinsAbove ? reach : 0
         outline.frame = CGRect(x: 0, y: -above, width: box.width, height: clip.frame.height + above + (bubble.joinsBelow ? reach : 0))
         name.frame = CGRect(x: box.minX + ChatBubble.padding, y: box.minY + ChatBubble.nameTop, width: max(0, box.width - ChatBubble.padding * 2), height: ChatBubble.nameHeight)
-        let side = ChatBubble.faceSide
-        let faceY = ChatText.onPixels(bottom - side + face.inkBelow(side: side) + 0.001, .down)
-        face.frame = CGRect(x: box.minX - ChatBubble.facesColumn, y: faceY, width: side, height: side)
         guard let words = bubble.stamp, !bubble.joinsBelow else { return }
         words.place(stamp, end: box.maxX - ChatBubble.padding, baseline: box.maxY - BubbleStamp.baselineAbove)
     }

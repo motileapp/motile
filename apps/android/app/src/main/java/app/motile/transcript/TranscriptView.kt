@@ -86,6 +86,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
@@ -104,10 +105,12 @@ import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
+import app.motile.theme.Palette
 import app.motile.theme.ShadowSize
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
 import app.motile.ui.Icon
+import app.motile.ui.drawFace
 import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.pressesAtOnce
@@ -659,6 +662,7 @@ fun TranscriptView(
         val padding = if (inPanel) Theme.panelComposerPadding + Theme.composerReach else Theme.contentPadding
         val column = Theme.contentWidth
         val side = max(padding.value, ((maxWidth - column) / 2).value).dp
+        val start = side + contentPadding.calculateStartPadding(direction)
         val faces = actions.facesColumn
         val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
         val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
@@ -668,11 +672,12 @@ fun TranscriptView(
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
                     .fades(top, topFade, bottomFade)
+                    .memberFaces(state, entries, palette, start, direction, shown = faces > 0.dp)
                     .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
                 contentPadding = PaddingValues(
-                    start = side + contentPadding.calculateStartPadding(direction),
+                    start = start,
                     end = side + contentPadding.calculateEndPadding(direction),
                     top = top + topFade + findCover,
                     bottom = bottom,
@@ -695,8 +700,7 @@ fun TranscriptView(
                     val opening = follower.hold?.let { model.version <= it } == true
                     val fades = animates && !opening && row?.isSentMessage != true && row?.id !in model.showsAtOnce
                     val placed = Modifier.fillMaxWidth().animateItem(fadeInSpec = if (fades) tween(350) else null, placementSpec = null, fadeOutSpec = null)
-                    // The rows span the faces column, so a face beside a row that fades in is drawn in the row and faded with it, not cut off.
-                    // The lines across and what is centred keep all of it, to stay in the middle.
+                    // The rows leave the faces column, but the lines across and what is centred span it, to stay in the middle.
                     val spans = row?.spansFaces ?: (entry is StartedBy || entry is ContextFrom)
                     Box(placed) {
                         Box(Modifier.fillMaxWidth().padding(start = if (spans) 0.dp else faces)) {
@@ -849,6 +853,44 @@ private suspend fun LazyListState.scrollToEnd() {
     if (last < 0) return
     scrollToItem(last)
     remaining()?.takeIf { it > 0 }?.let { scrollBy(it.toFloat()) }
+}
+
+/**
+ * Stands each member's face in the column left of `start` beside the last bubble of its run, as Telegram does its avatars: it rides
+ * the composer's top, as far over it as the jump to the end, held between the top of the run's first bubble and the bottom of its
+ * last. The parts of a run out of sight lie past the viewport's ends.
+ */
+private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palette: Palette, start: Dp, direction: LayoutDirection, shown: Boolean): Modifier {
+    if (!shown) return this
+    return drawWithContent {
+        drawContent()
+        val info = state.layoutInfo
+        val laid = info.visibleItemsInfo.associateBy { it.index }
+        val shift = -info.viewportStartOffset.toFloat()
+        val overComposer = if (info.afterContentPadding > 0) (TranscriptView.composerGap - TranscriptView.jumpButtonGap).toPx() else 0f
+        val line = info.viewportSize.height - info.afterContentPadding + overComposer
+        val side = ChatBubbleView.faceSide.toPx()
+        val x = if (direction == LayoutDirection.Ltr) start.toPx() else size.width - start.toPx() - side
+        val bubbleAt = { index: Int -> (entries.getOrNull(index) as? RowModel)?.bubble }
+        var next = 0
+        for (item in info.visibleItemsInfo) {
+            if (item.index < next || bubbleAt(item.index)?.member == null) continue
+            var first = item.index
+            while (first > 0 && bubbleAt(first)?.first != true) first -= 1
+            var last = item.index
+            while (last + 1 < entries.size && bubbleAt(last)?.last != true) last += 1
+            next = last + 1
+            val bubble = bubbleAt(last) ?: continue
+            val member = bubble.member ?: continue
+            if (!bubble.showsFace) continue
+            val top = laid[first]?.let { it.offset + shift + (entries[first] as RowModel).above.dp.toPx() } ?: Float.NEGATIVE_INFINITY
+            if (top >= line) continue
+            val bottom = laid[last]?.let { it.offset + shift + it.size } ?: Float.POSITIVE_INFINITY
+            val rise = side * (1 - member.drawing.marginBelow)
+            val y = floor(ChatBubbleView.faceTop(top, bottom, line, rise) + 0.001f)
+            drawFace(member.drawing, member.color.color(palette), Offset(x, y), side)
+        }
+    }
 }
 
 /** Fades the rows out under the top bar, `top` tall, over `topFade`, and from `bottomFade` above the bottom down to it, where the composer is. */

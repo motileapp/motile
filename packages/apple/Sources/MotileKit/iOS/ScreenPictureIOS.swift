@@ -11,7 +11,11 @@ import UIKit
 struct ScreenPicture: UIViewRepresentable {
     let screenID: String
     let screenSize: CGSize?
+    /// It can be seen. It starts fitted again each time it comes back into view.
+    var visible = true
     var focus: ScreenFocus?
+    /// The picture zoomed in on the focus, which it doesn't again when it opens next.
+    var zoomedIn: (ScreenFocus) -> Void = { _ in }
     var serverPointer: CGPoint?
     /// The server is a Mac, whose keys the key bar names so.
     var mac = true
@@ -27,6 +31,8 @@ struct ScreenPicture: UIViewRepresentable {
         view.input = input
         view.screenSize = screenSize
         view.screenID = screenID
+        view.zoomedIn = zoomedIn
+        view.visible = visible
         view.focus = focus
         view.serverPointer = serverPointer
         view.heldKeys.mac = mac
@@ -49,10 +55,19 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     var screenSize: CGSize? {
         didSet { if screenSize != oldValue { setNeedsLayout() } }
     }
+    var visible = true {
+        didSet {
+            guard visible, !oldValue else { return }
+            zoom = 1
+            middle = CGPoint(x: 0.5, y: 0.5)
+            setNeedsLayout()
+        }
+    }
     var focus: ScreenFocus? {
         didSet { if focus != oldValue { setNeedsLayout() } }
     }
     private var zoomedFocus: ScreenFocus?
+    var zoomedIn: (ScreenFocus) -> Void = { _ in }
     /// Where the server says its pointer is, which the pointer here goes to while no finger moves it.
     var serverPointer: CGPoint? {
         didSet { if serverPointer != oldValue { followServer() } }
@@ -185,10 +200,12 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     }
 
     /// Zooms in until the focus fills most of the view, with it and the pointer in the middle, once
-    /// the screen's size is known.
+    /// it is seen and the screen's size is known.
     private func zoomInOnFocus() {
-        guard let focus, focus != zoomedFocus, screenSize != nil, !bounds.isEmpty else { return }
+        guard visible, let focus, focus != zoomedFocus, screenSize != nil, !bounds.isEmpty else { return }
         zoomedFocus = focus
+        let zoomedIn = zoomedIn
+        DispatchQueue.main.async { zoomedIn(focus) }
         let area = focus.area
         guard area.width > 0, area.height > 0 else { return }
         let picture = picture

@@ -95,7 +95,7 @@ import kotlin.math.roundToInt
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: ScreenControl, controls: Boolean) {
+fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: ScreenControl, controls: Boolean, visible: Boolean) {
     val store = LocalStore.current
     val screen = store.screen
     val palette = LocalPalette.current
@@ -121,8 +121,11 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
             val bounds = with(density) { Size(maxWidth.toPx(), maxHeight.toPx()) }
             pad.bounds = bounds
             pad.edgeReach = with(density) { EDGE_REACH.toPx() }
-            val focus = screen.focus[serverID]?.takeIf { controls }
-            LaunchedEffect(focus, screenSize, bounds) { pad.zoomInOn(focus) }
+            val focus = screen.focus[serverID]?.takeIf { controls && visible }
+            LaunchedEffect(visible, focus, screenSize, bounds) {
+                pad.seen(visible)
+                if (pad.zoomInOn(focus)) screen.focus.remove(serverID, focus)
+            }
             val serverPointer = screen.shown[serverID]?.pointer
             LaunchedEffect(serverPointer) { pad.followServer(serverPointer) }
             val picture = pad.picture
@@ -255,6 +258,7 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
     private var center by mutableStateOf(Offset(0.5f, 0.5f))
     private var buttons = 0
     private var focused: ScreenFocus? = null
+    private var wasVisible = false
     /** When a finger last moved the pointer. */
     private var pointedAt = 0L
 
@@ -295,12 +299,21 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
         return Offset((at.x - zoomed.left) / zoomed.width, (at.y - zoomed.top) / zoomed.height)
     }
 
-    /** Zooms in until the focus fills most of the view, with it and the pointer in the middle, once the screen's size is known. */
-    fun zoomInOn(focus: ScreenFocus?) {
-        if (focus == null || focus === focused || screenSize == null || bounds.width <= 0 || bounds.height <= 0) return
+    /** Fits the picture to the view again each time it comes back into view. */
+    fun seen(visible: Boolean) {
+        if (visible && !wasVisible) {
+            zoom = 1f
+            center = Offset(0.5f, 0.5f)
+        }
+        wasVisible = visible
+    }
+
+    /** Zooms in until the focus fills most of the view, with it and the pointer in the middle, once the screen's size is known. Says whether it took the focus. */
+    fun zoomInOn(focus: ScreenFocus?): Boolean {
+        if (focus == null || focus === focused || screenSize == null || bounds.width <= 0 || bounds.height <= 0) return false
         focused = focus
         val area = focus.area
-        if (area.width <= 0 || area.height <= 0) return
+        if (area.width <= 0 || area.height <= 0) return true
         val picture = picture
         val fits = min(bounds.width / (area.width.toFloat() * picture.width), bounds.height / (area.height.toFloat() * picture.height)) * 0.9f
         zoom = fits.coerceIn(1f, MOST_ZOOM)
@@ -309,6 +322,7 @@ private class Trackpad(private val pointers: MutableMap<String, Offset>) {
         keepCenter()
         pointedAt = SystemClock.uptimeMillis()
         sendPointer()
+        return true
     }
 
     /** Takes the pointer to where the server says it is, unless a finger is moving it. */

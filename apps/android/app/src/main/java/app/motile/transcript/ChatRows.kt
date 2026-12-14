@@ -62,7 +62,8 @@ import app.motile.ui.Icon
 import app.motile.ui.Text
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.ceil
-import kotlin.math.roundToInt
+import kotlin.math.max
+import kotlin.math.min
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
 
@@ -76,6 +77,12 @@ object ChatBubbleView {
     val between = padding
     /** From the name's bottom to a box under it. */
     val nameToBox = scaled(6f).dp
+
+    /**
+     * Where a member's face, `rise` from its top to its ink's bottom, stands beside its run of bubbles from `top` to `bottom`: as
+     * Telegram does its avatars, on the `line` over the composer, held between the run's top and bottom.
+     */
+    fun faceTop(top: Float, bottom: Float, line: Float, rise: Float): Float = min(bottom - rise, max(top, min(bottom, line) - rise))
 }
 
 /** Whether a row is drawn in a chat's bubble, which keeps the room around it, so that it keeps none of its own and takes the bubble's width. */
@@ -84,18 +91,15 @@ val LocalInBubble = compositionLocalOf { false }
 /**
  * A part of a chat's reply bubble: a row of the reply, inside an outline that is open where the part joins the one above or below it,
  * so that a reply's text, code, programs, pictures and files are one bubble. A bubble of only text hugs it; one with more takes the
- * whole column. In a group chat the member's name tops the first bubble of its run and its face stands left of the last, in the
- * column the transcript leaves for the faces.
+ * whole column. In a group chat the member's name tops the first bubble of its run, and the transcript stands its face beside the last.
  */
 @Composable
 fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () -> Unit) {
     val palette = LocalPalette.current
-    val actions = LocalTranscript.current
     val member = bubble.member
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val showsName = bubble.showsName && member != null
-    val showsFace = bubble.showsFace && member != null && actions.facesColumn > 0.dp
     val text = row.kind as? RowModel.Kind.Prose
     val blocks = remember(text, palette) { text?.content?.blocks?.get(palette) }
     val stamp = bubble.stamp
@@ -159,14 +163,6 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 }
             }
             if (stamp != null) BubbleTime(stamp, padding)
-            if (showsFace && member != null) {
-                BotFace(
-                    member.drawing, member.color, ChatBubbleView.faceSide,
-                    Modifier.align(Alignment.BottomStart).offset {
-                        IntOffset(-ChatBubbleView.facesColumn.roundToPx(), (ChatBubbleView.faceSide.toPx() * member.drawing.marginBelow).roundToInt())
-                    },
-                )
-            }
         }
     }
 }

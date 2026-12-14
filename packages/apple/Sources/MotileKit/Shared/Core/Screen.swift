@@ -98,7 +98,7 @@ final class ScreenModel {
     }
     /// The server whose screen covers the window, or the whole screen on iOS.
     var fullScreen: String?
-    /// Where on each server's screen its picture zooms in next: a dialog to answer.
+    /// Where on each server's screen its picture zooms in next, once: a dialog to answer.
     var focus: [String: ScreenFocus] = [:]
     /// Where the floating box was left, the same for every thread on this client.
     private(set) var floatSpot: ScreenFloatSpot? {
