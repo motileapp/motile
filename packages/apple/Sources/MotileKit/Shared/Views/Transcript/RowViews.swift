@@ -453,7 +453,7 @@ final class UserRowView: RowView {
     private let text = RowTextView.make()
     private var found = FoundText()
     private var more: ExpandButton!
-    private let attachments = AttachedFilesView()
+    private let attachments = AttachedFilesView(surface: .bubble)
     private let meta = MessageMeta(trailing: true, tooltip: "Copy message")
     /// In a chat, when it was sent, at the bubble's bottom end.
     private let stamp = TextLabel(font: BubbleStamp.font, color: Theme.mutedStrongerForeground)
@@ -471,7 +471,7 @@ final class UserRowView: RowView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        bubble.fill = Theme.backgroundSecondary
+        bubble.fill = Theme.bubble
         bubble.radius = ChatBubble.radius
         addSubview(bubble)
         bubble.addSubview(clip)
@@ -710,7 +710,7 @@ final class MessageAvatarView: FlippedView {
 
     override func draw(_ dirtyRect: CGRect) {
         guard let symbol = avatar.symbol else { return }
-        (hovered || open ? Theme.backgroundSecondaryAccent : Theme.backgroundSecondary).setFill()
+        (hovered || open ? Surface.bubble.platform(.control) : Surface.bubble.platform).setFill()
         RoundedBox.fill(bounds, radius: bounds.width / 2)
         TintedSymbol.draw(symbol, size: .lg, color: avatar.platformColor, in: bounds)
     }
@@ -732,7 +732,7 @@ final class QueuedRowView: RowView {
 
     private let bubble = SurfaceView()
     private let text = RowTextView.make()
-    private let attachments = AttachedFilesView()
+    private let attachments = AttachedFilesView(surface: .secondary)
     private let clock = SymbolView(.clock, size: .sm)
     private let status = TextLabel(font: Theme.smallFont, color: Theme.mutedForeground)
     private var sendButton: RowButton!

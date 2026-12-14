@@ -21,7 +21,7 @@ use pictures::{Failure, Picture, Pictures};
 
 use crate::models::{AttachedFile, MediaSource, ShownIn, ViewedMedia};
 use crate::store::Store;
-use crate::theme::{ControlSize, Radius, TextSize, colors};
+use crate::theme::{ControlSize, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::RowButton;
 use crate::transcript::model::RowModel;
 use crate::transcript::rows::RowContext;
@@ -127,11 +127,18 @@ pub struct MediaImage {
     width: f32,
     height: f32,
     radius: f32,
+    surface: Surface,
 }
 
 impl MediaImage {
     pub fn new(store: Entity<Store>, id: String) -> Self {
-        Self { store, id, width: 64., height: 64., radius: 0. }
+        Self { store, id, width: 64., height: 64., radius: 0., surface: Surface::Secondary }
+    }
+
+    /// What shows until the picture is here: the colour of the surface it lies on.
+    pub fn surface(mut self, surface: Surface) -> Self {
+        self.surface = surface;
+        self
     }
 
     pub fn size(mut self, side: f32) -> Self {
@@ -153,7 +160,7 @@ impl RenderOnce for MediaImage {
         let picture = Pictures::load(&self.store, &format!("tile:{}", self.id), &self.id, max_pixels, cx);
         let c = colors(cx);
         let Picture::Ready(shown) = picture else {
-            return div().w(px(self.width)).h(px(self.height)).bg(c.background_secondary).into_any_element();
+            return div().w(px(self.width)).h(px(self.height)).bg(self.surface.color(c)).into_any_element();
         };
         // A picture with see-through parts lies on its checkerboard, as an agent's does.
         let checker = shown.ink.is_some().then(|| shown.checker(c));
@@ -279,13 +286,15 @@ pub fn named_copy(file: &Path, name: &str) -> PathBuf {
 
 /// The images, videos and files attached to a message `width` wide at most: tiles of one size with
 /// the whole picture fitted in each, which open in the viewer, and the others under them as cards,
-/// side by side where they fit.
+/// side by side where they fit, in the colours of the `surface` they lie on.
+#[allow(clippy::too_many_arguments)]
 pub fn attached_files(
     row_id: &str,
     shown_in: Option<ShownIn>,
     ctx: &RowContext,
     files: &[AttachedFile],
     width: f32,
+    surface: Surface,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
@@ -316,7 +325,7 @@ pub fn attached_files(
                 .gap(px(TILE_GAP))
                 .children(line.iter().map(|(index, file)| {
                     let key = format!("attached-file-{row_id}-{index}");
-                    file::attached_card(key, store, file, card_width, ctx.removed, window, cx)
+                    file::attached_card(key, store, file, card_width, ctx.removed, surface, window, cx)
                 }))
                 .into_any_element()
         })
@@ -343,12 +352,17 @@ pub fn attached_files(
                         .size(px(TILE))
                         .rounded(px(Radius::LG))
                         .overflow_hidden()
-                        .bg(c.background_secondary)
+                        .bg(surface.color(c))
                         .border_1()
-                        .border_color(c.border)
+                        .border_color(surface.border(c))
                         .cursor_pointer()
                         .when_some(file.picture().cloned(), |tile, picture| {
-                            tile.child(MediaImage::new(store.clone(), picture).size(TILE - 2.).radius(Radius::LG - 1.))
+                            tile.child(
+                                MediaImage::new(store.clone(), picture)
+                                    .size(TILE - 2.)
+                                    .radius(Radius::LG - 1.)
+                                    .surface(surface),
+                            )
                         })
                         .when(file.video, |tile| {
                             tile.child(

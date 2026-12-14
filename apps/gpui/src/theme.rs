@@ -177,6 +177,8 @@ pub enum Surface {
     Composer,
     /// A box on the composer, like an attachment's tile.
     ComposerBox,
+    /// A message's bubble.
+    Bubble,
 }
 
 /// What is drawn on a surface, each in the surface's own accent.
@@ -207,6 +209,7 @@ impl Surface {
             Surface::Popover => c.popover,
             Surface::Composer => c.composer,
             Surface::ComposerBox => c.composer_accent_weaker,
+            Surface::Bubble => c.bubble,
         }
     }
 
@@ -218,6 +221,7 @@ impl Surface {
             Surface::Popover => c.border_popover,
             Surface::Composer => c.border_composer,
             Surface::ComposerBox => c.composer_accent,
+            Surface::Bubble => c.border_bubble,
         }
     }
 
@@ -249,6 +253,10 @@ impl Surface {
             Surface::ComposerBox => match layer {
                 Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.composer_accent,
                 Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.composer_accent_stronger,
+            },
+            Surface::Bubble => match layer {
+                Layer::Control | Layer::Row | Layer::Box | Layer::Chip => c.bubble_accent,
+                Layer::ControlLit | Layer::ControlLitOnSelected | Layer::RowSelected => c.bubble_accent_stronger,
             },
         }
     }

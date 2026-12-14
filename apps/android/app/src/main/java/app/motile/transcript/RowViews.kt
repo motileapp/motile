@@ -343,7 +343,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(bubbleRadius())
         WithAvatar(user.avatar, user.sender, beside) {
-            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending).clip(shape).background(palette.backgroundSecondary, shape)) {
+            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending).clip(shape).background(palette.bubble, shape)) {
                 Column(
                     Modifier
                         .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)
@@ -359,7 +359,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                         ),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    CompositionLocalProvider(LocalSurface provides Surface.Secondary) {
+                    CompositionLocalProvider(LocalSurface provides Surface.Bubble) {
                         if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
                         if (hasText) {
                             MessageWithMore(more, stamp) {
@@ -423,8 +423,8 @@ private fun MessageAvatarView(avatar: MessageAvatar, sender: MessageSender, side
     Box {
         HighlightButton(
             { open = !open },
-            Modifier.size(side).background(palette.backgroundSecondary, CircleShape).semantics { contentDescription = help },
-            radius = side / 2, lit = open, fill = palette.backgroundSecondaryAccent, contentAlignment = Alignment.Center,
+            Modifier.size(side).background(palette.bubble, CircleShape).semantics { contentDescription = help },
+            radius = side / 2, lit = open, fill = palette.bubbleAccent, contentAlignment = Alignment.Center,
         ) {
             Icon(agent?.symbol ?: Symbol.Server, IconSize.Lg, color = agent?.color(palette) ?: palette.foreground)
         }

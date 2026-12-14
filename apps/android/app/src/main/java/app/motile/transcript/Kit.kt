@@ -97,6 +97,7 @@ import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
 import app.motile.theme.Palette
 import app.motile.theme.Radius
+import app.motile.theme.Surface
 import app.motile.theme.Theme
 import app.motile.theme.at
 import app.motile.theme.value
@@ -149,12 +150,14 @@ fun PictureBox(
     drawn: DpSize? = null,
     /** What it shows, whose picture alone hides while the viewer's lies over it. */
     viewed: ViewedMedia? = null,
+    /** What it is filled and edged like until the picture is there. */
+    surface: Surface = Surface.Secondary,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
-    val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(palette.backgroundSecondary, shape)
-    Box(modifier.clip(shape).then(behind).border(1.dp, palette.border, shape)) {
+    val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(surface.color(palette), shape)
+    Box(modifier.clip(shape).then(behind).border(1.dp, surface.border(palette), shape)) {
         val fill = drawn?.let { Modifier.align(Alignment.Center).sizeIn(maxWidth = it.width, maxHeight = it.height).fillMaxSize() } ?: Modifier.fillMaxSize()
         if (picture != null) Image(picture, null, fill.hiddenUnderViewer(viewed), contentScale = ContentScale.Fit)
         content()

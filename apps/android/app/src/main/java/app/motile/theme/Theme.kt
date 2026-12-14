@@ -320,7 +320,10 @@ fun symbolSide(size: IconSize): Dp = (size.side * Platform.scale).roundToInt().d
 
 /** What a view lies on: the page, a box on it, a card, a popover or a box on the composer, like an attachment's tile. What is drawn on a surface takes the surface's accent. */
 enum class Surface {
-    Background, Secondary, Card, Popover, ComposerBox;
+    Background, Secondary, Card, Popover, ComposerBox,
+
+    /** A message's bubble. */
+    Bubble;
 
     /** What is drawn on a surface, each in the surface's own accent. */
     enum class Layer {
@@ -346,6 +349,7 @@ enum class Surface {
         Card -> palette.card
         Popover -> palette.popover
         ComposerBox -> palette.composerAccentWeaker
+        Bubble -> palette.bubble
     }
 
     /** The surface's edge, which the lines across it share. */
@@ -354,6 +358,7 @@ enum class Surface {
         Card -> palette.borderCard
         Popover -> palette.borderPopover
         ComposerBox -> palette.composerAccent
+        Bubble -> palette.borderBubble
     }
 
     fun color(layer: Layer, palette: Palette): Color = when (this) {
@@ -377,6 +382,10 @@ enum class Surface {
         ComposerBox -> when (layer) {
             Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.composerAccent
             Layer.ControlLit, Layer.ControlLitOnSelected, Layer.RowSelected -> palette.composerAccentStronger
+        }
+        Bubble -> when (layer) {
+            Layer.Control, Layer.Row, Layer.Box, Layer.Chip -> palette.bubbleAccent
+            Layer.ControlLit, Layer.ControlLitOnSelected, Layer.RowSelected -> palette.bubbleAccentStronger
         }
     }
 
