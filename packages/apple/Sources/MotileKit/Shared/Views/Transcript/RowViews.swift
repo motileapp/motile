@@ -241,8 +241,8 @@ class RowView: FlippedView {
     private class func heightInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
         if let bubble = row.bubble { return bubbleHeight(row, bubble: bubble, width: width) }
         switch row.kind {
-        case .user(let text, let attachments, _, let collapsible, let avatar, _):
-            let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible, avatar: avatar)
+        case .user(let text, let attachments, _, let collapsible, _, _):
+            let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible)
             let textHeight = fit.hasText ? TextMeasure.height(of: text, width: fit.textWidth) : 0
             let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
             return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
@@ -330,7 +330,7 @@ class RowView: FlippedView {
         case .moved(let moved):
             return NoteLineRowView.height(label: moved.label, width: width)
         case .routine(let run):
-            return NoteLineRowView.height(label: run.label, width: width)
+            return NoteLineRowView.height(label: run.label, width: width, chevron: run.folds)
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -430,11 +430,16 @@ struct BubbleFit {
     /// The room a chat's message's time adds under it, unless the button of a cut message has room for it.
     let stampBelow: CGFloat
 
-    /// A `collapsible` message is at least as wide as the button that shows the rest of it, one
-    /// with an `avatar` leaves it room at its left, and one with a `stamp` shows it at its bottom end.
-    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, avatar: MessageAvatar = .none, stamp: BubbleStamp? = nil) {
-        let beside = avatar == .none ? 0 : UserRowView.avatarSide + UserRowView.avatarGap
-        let widest = min(max(120, width * 0.8), width - beside) - Self.padding * 2
+    /// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's
+    /// room at its left, up to most of the widest column.
+    static func widest(_ width: CGFloat) -> CGFloat {
+        max(0, min(Theme.contentWidth * 0.8, width - UserRowView.avatarSide - UserRowView.avatarGap))
+    }
+
+    /// A `collapsible` message is at least as wide as the button that shows the rest of it, and
+    /// one with a `stamp` shows it at its bottom end.
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, stamp: BubbleStamp? = nil) {
+        let widest = Self.widest(width) - Self.padding * 2
         let natural = TextMeasure.widths(of: text, wrappingAt: widest)
         hasText = text.length > 0
         files = AttachedFilesView.size(attachments, width: widest)
@@ -666,7 +671,7 @@ final class UserRowView: RowView {
         let padding = BubbleFit.padding
         let chat = owner?.chat == true
         let sent = chat ? BubbleStamp(sentAt) : nil
-        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, avatar: avatar, stamp: sent)
+        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, stamp: sent)
         let textHeight = fit.hasText ? text.height(forWidth: fit.textWidth) : 0
         let open = owner?.isExpanded(id: rowID) ?? false
         let tops = collapsible && fit.hasText ? text.lineTops(Self.linesCounted, forWidth: fit.textWidth) : []
@@ -2501,8 +2506,8 @@ class NoteLineRowView: RowView {
     private static let shortestLine = scaled(24)
     private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
 
-    static func height(label: String, width: CGFloat) -> CGFloat {
-        let text = size(of: Self.label(label, color: Theme.foreground), width: width).height
+    static func height(label: String, width: CGFloat, chevron: Bool = true) -> CGFloat {
+        let text = size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron).height
         return CompactionRowView.height + max(0, text - lineHeight)
     }
 
@@ -2513,8 +2518,10 @@ class NoteLineRowView: RowView {
         return NSMutableAttributedString(string: label, attributes: [.font: Theme.smallFont, .foregroundColor: color, .paragraphStyle: paragraph])
     }
 
-    private static func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
-        let room = max(0, width - (shortestLine + lineGap + symbolSide + symbolGap) * 2)
+    /// The label's room leaves the lines' shortest on both sides, its symbol, and its chevron
+    /// where it has one.
+    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool) -> CGSize {
+        let room = max(0, width - (shortestLine + lineGap) * 2 - (symbolSide + symbolGap) * (chevron ? 2 : 1))
         let box = text.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
     }
@@ -2563,7 +2570,7 @@ class NoteLineRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let height = Self.height(label: label, width: width)
+        let height = Self.height(label: label, width: width, chevron: chevron != nil)
         header.frame = light(width: width, height: height)
         return height
     }
@@ -2577,17 +2584,20 @@ class NoteLineRowView: RowView {
         return text
     }
 
+    /// The room its symbol takes beside the label, and its chevron where it has one.
+    private var fixed: CGFloat {
+        (Self.symbolSide + Self.symbolGap) * (chevron == nil ? 1 : 2)
+    }
+
     /// Where the label starts and how large it is, in a row of the width.
     private func labelFrame(width: CGFloat) -> (x: CGFloat, size: CGSize) {
-        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron != nil)
         return (((width - fixed - size.width) / 2).rounded(), size)
     }
 
     private func light(width: CGFloat, height: CGFloat) -> CGRect {
         let (x, size) = labelFrame(width: width)
         let lightHeight = Self.lightHeight + max(0, size.height - Self.lineHeight)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
         return CGRect(x: x - Self.bleed, y: ((height - lightHeight) / 2).rounded(), width: fixed + size.width + Self.bleed * 2, height: lightHeight)
     }
 
@@ -2596,7 +2606,6 @@ class NoteLineRowView: RowView {
         let color = color
         let text = text
         let (x, size) = labelFrame(width: bounds.width)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()

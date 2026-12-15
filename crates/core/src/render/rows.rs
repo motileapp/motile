@@ -286,7 +286,7 @@ pub enum RowKind {
         at: f64,
         #[serde(skip_serializing_if = "Option::is_none")]
         outcome: Option<RunOutcome>,
-        /// "1m 40s", "no change", "failed" or "skipped"; empty while it runs.
+        /// "1m 40s", "No change", "Failed" or "Skipped"; empty while it runs.
         detail: String,
         folds: bool,
         open: bool,
@@ -4173,13 +4173,13 @@ mod tests {
         assert_eq!(outline(&run(None))[3], "routine Check the deploys · ");
 
         let mut quiet = run(Some(RunOutcome::NothingNew));
-        assert_eq!(outline(&quiet), ["user", "Hello.", "end", "routine Check the deploys · no change"]);
+        assert_eq!(outline(&quiet), ["user", "Hello.", "end", "routine Check the deploys · No change"]);
         let routine = quiet.rows()[3].id.clone();
         quiet.toggle(&routine);
         let open = outline(&quiet);
         assert_eq!(
             open[3..],
-            ["routine Check the deploys · no change open", "Ran gh run list", "All went out.", "end"]
+            ["routine Check the deploys · No change open", "Ran gh run list", "All went out.", "end"]
         );
         assert!(
             quiet.rows()[4..].iter().all(|row| !row.nested),

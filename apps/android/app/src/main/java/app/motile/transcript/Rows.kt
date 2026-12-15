@@ -828,7 +828,7 @@ class RoutineRun(
     val at: Double,
     /** "done", "nothing_new", "failed" or "skipped"; none while it runs. */
     val outcome: String?,
-    /** "1m 40s", "no change", "failed", "skipped", or empty while it runs. */
+    /** "1m 40s", "No change", "Failed", "Skipped", or empty while it runs. */
     val detail: String,
     val folds: Boolean,
     val open: Boolean,

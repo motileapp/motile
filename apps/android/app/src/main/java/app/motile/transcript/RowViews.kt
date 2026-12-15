@@ -195,18 +195,20 @@ private object Bubble {
     val avatarGap = 8.dp
 }
 
-/**
- * A bubble is as wide as what it holds, up to the widest it may be: most of the column, and never
- * too narrow for a word. It leaves `beside` at its left for an avatar.
- */
-private fun Modifier.bubbleWidth(beside: Dp = 0.dp): Modifier = layout { measurable, constraints ->
-    val widest = bubbleWidest(constraints.maxWidth, beside)
+/** A bubble is as wide as what it holds, up to the widest it may be, which leaves `room` at its left for an avatar. */
+private fun Modifier.bubbleWidth(room: Dp): Modifier = layout { measurable, constraints ->
+    val widest = bubbleWidest(constraints.maxWidth, room)
     val placeable = measurable.measure(constraints.copy(minWidth = 0, maxWidth = widest))
     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }
 
-private fun Density.bubbleWidest(maxWidth: Int, beside: Dp = 0.dp): Int =
-    maxOf(120.dp.roundToPx(), (maxWidth * 0.8f).toInt()).coerceAtMost(maxWidth - beside.roundToPx())
+/** The widest a message's bubble may be in a column `maxWidth` wide: all of it but an avatar's `room`, up to most of the widest column. */
+private fun Density.bubbleWidest(maxWidth: Int, room: Dp): Int =
+    minOf((Theme.contentWidth * 0.8f).roundToPx(), maxWidth - room.roundToPx()).coerceAtLeast(0)
+
+/** The room an avatar takes at a bubble's left, which every bubble leaves, with an avatar or not. */
+@Composable
+private fun bubbleRoom(): Dp = avatarSide() + Bubble.avatarGap
 
 /** The room an avatar takes at a bubble's left: none without one. */
 @Composable
@@ -311,9 +313,10 @@ private fun UserRow(row: RowModel, user: RowModel.Kind.User) {
     if (!user.collapsible) return UserBubble(row, user, text, more = false, beside)
     // A long message counts its lines as its bubble's widest text sets them, before it is drawn.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val room = bubbleRoom()
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
-        val width = with(density) { bubbleWidest(constraints.maxWidth, beside) - (Bubble.PADDING.dp * 2).roundToPx() }
+        val width = with(density) { bubbleWidest(constraints.maxWidth, room) - (Bubble.PADDING.dp * 2).roundToPx() }
         val lines = remember(text, width) { measurer.measure(text, messageStyle, constraints = Constraints(maxWidth = width)).lineCount }
         UserBubble(row, user, text, more = lines > Cut.PAST, beside)
     }
@@ -361,7 +364,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(bubbleRadius())
         WithAvatar(user.avatar, user.sender, beside) {
-            Box(Modifier.bubbleWidth(beside).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
+            Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
                 Column(
                     Modifier
                         .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)
@@ -495,7 +498,7 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val hasFiles = queued.attachments.isNotEmpty()
     val waiting = row.id == RowModel.pendingID
     Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.TopEnd) {
-        Column(Modifier.bubbleWidth().dashedBorder(palette.border, Radius.xl)) {
+        Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
                     Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else ChatText.room(LocalDensity.current).top),
@@ -1284,7 +1287,7 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
     val bleed = (light - symbolSide(symbol)) / 2
     val shape = RoundedCornerShape(Radius.sm)
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = lineRowHeight), contentAlignment = Alignment.Center) {
-        val room = maxWidth - (shortestNoteLine + lineGap + symbolSide(symbol) + symbolGap) * 2
+        val room = maxWidth - (shortestNoteLine + lineGap) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
             Spacer(Modifier.width(lineGap - bleed))

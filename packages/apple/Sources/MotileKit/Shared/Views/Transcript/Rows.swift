@@ -115,7 +115,7 @@ struct RoutineRun: Equatable {
     let at: Double
     /// "done", "nothing_new", "failed" or "skipped"; nil while it runs.
     let outcome: String?
-    /// "1m 40s", "no change", "failed", "skipped", or empty while it runs.
+    /// "1m 40s", "No change", "Failed", "Skipped", or empty while it runs.
     let detail: String
     let folds: Bool
     let open: Bool

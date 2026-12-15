@@ -1355,7 +1355,6 @@ fn bubble_content(
     model: &RowModel,
     message: Message,
     collapsible: bool,
-    avatar: MessageAvatar,
     attachments: &[AttachedFile],
     color: Hsla,
     trailing: Option<TrailingRoom>,
@@ -1372,7 +1371,7 @@ fn bubble_content(
     let found: Vec<(Range<usize>, bool)> =
         found.iter().filter_map(|(range, current)| Some((shown.moved(range)?, *current))).collect();
     let has_files = !attachments.is_empty();
-    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar) - BUBBLE_PADDING * 2.;
+    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx)) - BUBBLE_PADDING * 2.;
     let cut = if collapsible { cut_height(&shown.text, widest, window) } else { None };
     let more = cut.is_some();
     let bubble = div()
@@ -1421,11 +1420,11 @@ fn bubble_content(
     (bubble, more)
 }
 
-/// The widest a bubble may be, leaving room at its left for its avatar. A group chat's are as wide
-/// as in a column without its faces' room, as the Mac's are.
-fn bubble_widest(width: f32, avatar: MessageAvatar) -> f32 {
-    let beside = if avatar == MessageAvatar::None { 0. } else { AVATAR_SIDE + AVATAR_GAP };
-    (width * 0.8).max(120.).min(width - beside)
+/// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's room
+/// at its left, up to most of the widest column. A group chat's are as wide as in a column
+/// without its faces' room, as the Mac's are.
+fn bubble_widest(width: f32) -> f32 {
+    (width - AVATAR_SIDE - AVATAR_GAP).clamp(0., theme::CONTENT_WIDTH * 0.8)
 }
 
 /// The circle beside a message the user didn't write, in the bubble's colour, with the logo of
@@ -1536,7 +1535,6 @@ fn user_row(
         model,
         message,
         collapsible,
-        avatar,
         attachments,
         c.foreground,
         trailing,
@@ -1560,7 +1558,7 @@ fn user_row(
     } else {
         CHAT_INK_PADDING
     };
-    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx), avatar);
+    let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx));
     let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
@@ -1705,7 +1703,7 @@ fn queued_row(
         .child(
             div()
                 .relative()
-                .max_w(relative(0.8))
+                .max_w(px(bubble_widest(ctx.width)))
                 .rounded(px(QUEUED_RADIUS))
                 .flex()
                 .flex_col()
@@ -1715,7 +1713,6 @@ fn queued_row(
                         model,
                         shown,
                         false,
-                        MessageAvatar::None,
                         attachments,
                         c.muted_foreground,
                         None,
