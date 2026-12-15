@@ -32,7 +32,7 @@ use motile_protocol::wire::{
     ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo,
     ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall,
     ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck,
-    WorkflowRunAction, WorktreeCleanup, WriterPurpose,
+    WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -9523,6 +9523,72 @@ async fn a_group_chats_members_answer_in_turn_hand_over_and_keep_quiet_with_noth
         panic!("the list starts with a welcome")
     };
     assert_eq!(bots.iter().map(|bot| bot.id.as_str()).collect::<Vec<_>>(), [scout.id.as_str()]);
+}
+
+#[tokio::test]
+async fn a_bot_runs_its_own_skills_and_a_group_chat_sends_a_skill_to_the_members_that_have_it() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let scout = create_bot(&connection, "Scout").await;
+    let ledger = create_bot(&connection, "Ledger").await;
+    let mut greeted = HashMap::new();
+    bots_until(&mut list, &mut greeted, |bots| {
+        rests_saying(bots, &scout.id, "Hi") && rests_saying(bots, &ledger.id, "Hi")
+    })
+    .await;
+    let add_skill = |bot: &Bot, name: &str| {
+        let folder = Path::new(&bot.home).join(".claude/skills").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), format!("---\nname: {name}\ndescription: Do {name}\n---\n")).unwrap();
+    };
+    add_skill(&scout, "deploy-check");
+    add_skill(&ledger, "close-books");
+
+    let request = Request::Skills { project_id: bot_project_id(&scout.id) };
+    let Message::Skills { accounts } = connection.request(&request).await.unwrap() else { panic!("skills answer") };
+    assert_eq!(accounts.len(), 1, "only the bot's account lists its skills");
+    let listed: Vec<(&str, SkillSource)> =
+        accounts[0].skills.iter().map(|skill| (skill.name.as_str(), skill.source)).collect();
+    assert!(listed.contains(&("deploy-check", SkillSource::Project)), "its home's: {listed:?}");
+    assert!(listed.contains(&("review", SkillSource::Personal)), "its account's: {listed:?}");
+    assert!(!listed.iter().any(|(name, _)| *name == "close-books"), "not another bot's");
+
+    send(&connection, Some(scout.chat_id.clone()), None, "$deploy-check the release").await;
+    let chat = finished_transcript(&connection, &scout.chat_id).await;
+    assert_eq!(chat.texts().last().unwrap(), &"I followed the `deploy-check` skill for: the release.");
+
+    let group = create_group(&connection, &[&scout, &ledger]).await;
+    let request = Request::Send {
+        thread_id: Some(group.chat_id.clone()),
+        new_thread: None,
+        text: "$deploy-check then $close-books".into(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+    };
+    let Message::Error { message, .. } = connection.request(&request).await.unwrap() else {
+        panic!("no bot has both skills")
+    };
+    assert_eq!(message, "No bot here has both $deploy-check and $close-books. @mention who should answer.");
+
+    send(&connection, Some(group.chat_id.clone()), None, "$close-books for March").await;
+    let closed = group_rested_after(&mut list, None).await;
+    send(&connection, Some(group.chat_id.clone()), None, "@Scout $review and $close-books").await;
+    group_rested_after(&mut list, closed.turn_ended_at).await;
+    assert_eq!(
+        group_said(&finished_transcript(&connection, &group.chat_id).await),
+        [
+            "user: $close-books for March",
+            "Ledger: I followed the `close-books` skill for: for March.",
+            "user: @Scout $review and $close-books",
+            "Scout: I followed the `review` skill for: and $close-books.",
+        ],
+        "a skill goes to the members that have it, and a mention to those it names, each running only its own"
+    );
 }
 
 #[tokio::test]

@@ -27,9 +27,9 @@ use motile_protocol::wire::{
     ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd,
     Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent,
     OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction,
-    QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate,
+    QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill,
     SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome,
-    TurnStarter, TurnSummary, Worktree, bot_of_project, keep_newer,
+    TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
 };
 use motile_protocol::{error_text, now};
 use serde_json::Value;
@@ -2265,7 +2265,10 @@ impl Hub {
         let message = Queued {
             id: message_id.unwrap_or_else(new_id),
             media: self.keep_attached(&thread_id, &attachments, captured)?,
-            skills: self.mentioned_skills(&live.stored.thread, &text),
+            skills: match &live.stored.group_id {
+                Some(group_id) => self.group_mentions(group_id, &text),
+                None => self.mentioned_skills(&live.stored.thread, &text),
+            },
             programs: ui::states(&self.store.programs_changed(&thread_id)?),
             text: text.clone(),
             attachments,
@@ -3484,10 +3487,15 @@ impl Hub {
     /// and waited for once a skill was added, removed or edited. Once a listing is older than
     /// `SKILLS_FRESH` it is asked again behind the answer, for the skills that come from elsewhere.
     async fn listed_skills(self: &Arc<Self>, project_id: &str) -> anyhow::Result<Vec<AccountSkills>> {
-        let path = PathBuf::from(self.project_path(project_id).await?);
+        let path = self.skills_path(project_id).await?;
         let folders = self.skill_folders_stamp(&path);
+        let accounts = self.skill_accounts(project_id);
+        let current = |listed: &ListedSkills| {
+            listed.folders == folders
+                && accounts.iter().all(|account| listed.accounts.iter().any(|listed| listed.account == account.id))
+        };
         let known = self.lock_skills().get(project_id).cloned();
-        let Some(mut listed) = known.filter(|listed| listed.folders == folders) else {
+        let Some(mut listed) = known.filter(current) else {
             return Ok(self.ask_skills(project_id, &path).await);
         };
         if listed.at.elapsed() >= SKILLS_FRESH {
@@ -3497,6 +3505,39 @@ impl Hub {
             tokio::spawn(async move { hub.ask_skills(&project_id, &path).await });
         }
         Ok(listed.accounts)
+    }
+
+    /// The folder the agents list a project's skills in: a bot's home for its chat's.
+    pub(super) async fn skills_path(&self, project_id: &str) -> anyhow::Result<PathBuf> {
+        let Some(bot_id) = bot_of_project(project_id) else {
+            return Ok(PathBuf::from(self.project_path(project_id).await?));
+        };
+        anyhow::ensure!(self.lock_bots().contains_key(bot_id), "That bot is no longer on your server.");
+        Ok(self.bot_home(bot_id))
+    }
+
+    /// The accounts whose agents list a project's skills: only a bot's own for its chat's.
+    fn skill_accounts(&self, project_id: &str) -> Vec<AgentAccount> {
+        let accounts = self.agent_accounts();
+        let bot =
+            bot_of_project(project_id).and_then(|bot_id| self.lock_bots().get(bot_id).map(|state| state.bot.clone()));
+        let Some(bot) = bot else { return accounts };
+        vec![account_for(&accounts, bot.agent, &bot.agent_account)]
+    }
+
+    /// Each member's skills, by its id, as its agent last listed them in its home.
+    pub(super) fn member_skills(&self, members: &[(String, String)]) -> Vec<(String, Vec<Skill>)> {
+        members
+            .iter()
+            .map(|(bot_id, _)| {
+                let project_id = bot_project_id(bot_id);
+                let account = self.skill_accounts(&project_id).into_iter().next().map(|account| account.id);
+                let listed = self.lock_skills();
+                let accounts = listed.get(&project_id).map(|listed| listed.accounts.as_slice()).unwrap_or_default();
+                let skills = accounts.iter().find(|listed| Some(&listed.account) == account.as_ref());
+                (bot_id.clone(), skills.map(|listed| listed.skills.clone()).unwrap_or_default())
+            })
+            .collect()
     }
 
     fn skill_folders_stamp(&self, project: &Path) -> u64 {
@@ -3512,7 +3553,7 @@ impl Hub {
         let folders = self.skill_folders_stamp(path);
         let known = self.lock_skills().get(project_id).cloned();
         let asks: Vec<_> = self
-            .agent_accounts()
+            .skill_accounts(project_id)
             .into_iter()
             .map(|account| {
                 let environment = self.account_environment(&account);
@@ -3556,6 +3597,20 @@ impl Hub {
     /// Has the skills of the thread's project listed as they are now, for a message that may start
     /// one.
     async fn list_skills_now(self: &Arc<Self>, thread_id: Option<&str>, new_thread: Option<&NewThread>) {
+        if let Some(group_id) = thread_id.and_then(|thread_id| self.slot(thread_id)?.group) {
+            let listing: Vec<_> = self
+                .named_members(&group_id)
+                .into_iter()
+                .map(|(bot_id, _)| {
+                    let hub = self.clone();
+                    tokio::spawn(async move { hub.listed_skills(&bot_project_id(&bot_id)).await })
+                })
+                .collect();
+            for listed in listing {
+                let _ = listed.await;
+            }
+            return;
+        }
         let project_id = match (thread_id, new_thread) {
             (Some(thread_id), _) => self.thread(thread_id).await.map(|thread| thread.project_id),
             (None, new_thread) => new_thread.map(|new_thread| new_thread.project_id.clone()),
@@ -7354,8 +7409,12 @@ impl Live {
 }
 
 fn account_in(accounts: &[AgentAccount], thread: &Thread) -> AgentAccount {
-    let found = accounts.iter().find(|account| account.id == thread.agent_account && account.agent == thread.agent);
-    found.cloned().unwrap_or_else(|| agent_accounts::default_of(accounts, thread.agent))
+    account_for(accounts, thread.agent, &thread.agent_account)
+}
+
+fn account_for(accounts: &[AgentAccount], agent: Agent, account_id: &str) -> AgentAccount {
+    let found = accounts.iter().find(|account| account.id == account_id && account.agent == agent);
+    found.cloned().unwrap_or_else(|| agent_accounts::default_of(accounts, agent))
 }
 
 /// The agent of the thread's account and the folder it keeps its sessions in, of the bot whose

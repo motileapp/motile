@@ -61,6 +61,21 @@ struct SkillRow: Equatable, Identifiable {
     }
 }
 
+/// Who answers what is typed in a group chat, when a skill it names changes that, or why not every
+/// skill it names runs, as the core says it.
+struct GroupAnswering: Equatable {
+    let text: String
+    /// The members it is about, whose faces it shows.
+    let bots: [String]
+    let warning: Bool
+
+    init(json: JSON) {
+        text = json.string("text")
+        bots = json.strings("bots")
+        warning = json.bool("warning")
+    }
+}
+
 /// A chip of a text: a skill it starts, where its `$name` is, the side chat command it starts
 /// with, a thread it links to, a reply it quotes or answers, or a model or a server it names.
 struct SkillSpan {
@@ -159,6 +174,7 @@ extension Symbol {
         case "user-round": self = .userRound
         case "blocks": self = .blocks
         case "box": self = .box
+        case "bot": self = .bot
         case "cpu": self = .cpu
         case "server": self = .server
         case "message-square": self = .messageSquare
@@ -213,11 +229,12 @@ extension AppStore {
         )
     }
 
-    /// Where the composer's menu and chips come from: its project, or the open bot's chat, which has
-    /// none and offers what its server reaches.
+    /// Where the composer's menu and chips come from: its project, or the open bot's or group's
+    /// chat, which has none and offers its bots' skills and what its server reaches.
     private var composerMenuPlace: (server: String, project: String, account: String)? {
         if let project = composerProject, let account = composerAccount { return (project.serverID, project.id, account.id) }
-        return selectedBot.map { ($0.serverID, "", "") }
+        if let bot = selectedBot { return (bot.serverID, "", "") }
+        return selectedGroup.map { ($0.serverID, "", "") }
     }
 
     /// The menu is open, or asked for and on its way.
@@ -245,7 +262,7 @@ extension AppStore {
             skillMenuDismissed = nil
             return closeSkillMenu()
         }
-        if scope == .main, let group = selectedGroup {
+        if scope == .main, let group = selectedGroup, Self.lastWord(of: beforeCursor).hasPrefix("@") {
             let menu = mentionMenu(beforeCursor: beforeCursor, in: group)
             if menu?.typed != skillMenuDismissed { skillMenuDismissed = nil }
             let shown = skillMenu?.rows.map(\.name)
@@ -289,6 +306,10 @@ extension AppStore {
         }
     }
 
+    private static func lastWord(of text: String) -> String {
+        String(text.reversed().prefix { !$0.isWhitespace }.reversed())
+    }
+
     /// How long the menu's skills may take before the menu says they are loading.
     private static let skillMenuPatience: TimeInterval = 0.15
 
@@ -304,8 +325,13 @@ extension AppStore {
     /// Asks for the menu again once the skills of its composer's project changed, while a word is
     /// typed that it offers them for.
     func skillsChanged(serverID: String, projectID: String) {
-        guard let typed = skillMenuTyped, let project = composerProject, project.serverID == serverID,
-              project.id == projectID else { return }
+        guard let typed = skillMenuTyped else { return }
+        let ours = if let project = composerProject {
+            project.serverID == serverID && project.id == projectID
+        } else {
+            selectedChat && projectID.hasPrefix("bot:")
+        }
+        guard ours else { return }
         readSkillMenu(beforeCursor: typed, in: skillMenuScope)
     }
 
@@ -350,6 +376,17 @@ extension AppStore {
         core.send("skill_chips", fields) { result in
             guard case .success(let answer) = result else { return then([]) }
             then(answer.objects("chips").map(SkillSpan.init(json:)))
+        }
+    }
+
+    /// Asks who answers the open group chat's draft, as it is written, with its chips' `$name`s.
+    func readAnswering() {
+        let text = draft(.main)
+        guard let group = selectedGroup, text.contains("$") else { return composerAnswering = nil }
+        let fields: JSON = ["server_id": group.serverID, "project_id": "", "account": "", "text": text, "thread_id": group.chatID]
+        core.send("skill_chips", fields) { [weak self] result in
+            guard let self, case .success(let answer) = result, selectedGroup?.id == group.id, draft(.main) == text else { return }
+            composerAnswering = answer.object("answering").map(GroupAnswering.init(json:))
         }
     }
 

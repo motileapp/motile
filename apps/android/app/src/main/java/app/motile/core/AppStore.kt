@@ -378,6 +378,8 @@ class AppStore(private val context: Context) {
     var skillMenuDismissed: String? = null
     /** The text before the cursor the menu was last asked for, while it may be open. */
     var skillMenuTyped: String? = null
+    /** Who answers what the open group chat's composer holds, when a skill it names changes that. */
+    var composerAnswering by mutableStateOf<GroupAnswering?>(null)
     /** Counts up when a thread or a draft is brought to the front, which puts away a sidebar that lies over it. */
     var threadsShown by mutableIntStateOf(0)
         private set

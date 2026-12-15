@@ -24,6 +24,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use lyon::tessellation::LineCap;
 use motile_core::api::Section;
+use motile_core::bots::groups::MemberView;
 use motile_core::link::State;
 use motile_protocol::wire::{Access, Interruption};
 
@@ -249,6 +250,9 @@ impl Composer {
             }
             let told = store.asking(&self.scope).is_some() || before.trim().is_empty() != value.trim().is_empty();
             store.set_draft(&self.scope, value);
+            if self.scope == ComposerScope::Main {
+                store.read_answering(cx);
+            }
             if told {
                 cx.notify();
             }
@@ -316,8 +320,12 @@ impl Composer {
         if self.loaded != key {
             let draft = store.draft(scope);
             let chipped = store.skills.chipped.clone().filter(|(text, _)| *text == draft);
-            let (focus, blur) = (key.0 != self.loaded.0 || key.2 != self.loaded.2, key.3 != self.loaded.3);
+            let left = key.0 != self.loaded.0;
+            let (focus, blur) = (left || key.2 != self.loaded.2, key.3 != self.loaded.3);
             self.loaded = key;
+            if left && main {
+                self.store.update(cx, |store, _| store.skills.answering = None);
+            }
             let loads = self.text.update(cx, |text, cx| {
                 let loads = text.value().as_ref() != draft;
                 if loads {
@@ -1397,6 +1405,11 @@ impl Render for Composer {
         let unlinked = store.open_thread_removed_server().cloned().filter(|_| main);
         let moved = thread.as_ref().filter(|thread| main && thread.read_only).and_then(|thread| thread.moved.clone());
         let offline = parent.filter(|thread| thread.out_of_reach && (thread.unfinished() || activity.busy()));
+        let answering = store.skills.answering.clone().filter(|_| main).and_then(|answering| {
+            let faces = store.selected_group()?.faces.iter().filter(|face| answering.bots.contains(&face.bot_id));
+            let faces: Vec<MemberView> = faces.cloned().collect();
+            Some((answering, faces))
+        });
         let top_strip: Option<Div> = if unlinked.is_some() || moved.is_some() {
             None
         } else if let Some(thread) = offline {
@@ -1408,6 +1421,9 @@ impl Render for Composer {
                 drawn: self.strip_scroll.clone(),
             };
             Some(waiting_strip(&self.store, approval, count, room, cx))
+        } else if let Some(strip) = answering.map(|(answering, faces)| strips::answering_strip(&answering, &faces, cx))
+        {
+            Some(strip)
         } else if let Some(strip) = parent.and_then(|thread| strips::dialog_strip(&self.store, thread, cx)) {
             Some(strip)
         } else if let Some(side_chat) = &side_chat_waits {

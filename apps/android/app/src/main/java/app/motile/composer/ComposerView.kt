@@ -51,6 +51,7 @@ import app.motile.core.asking
 import app.motile.core.closeSkillMenu
 import app.motile.core.composerSkillsKey
 import app.motile.core.prefetchSkills
+import app.motile.core.readAnswering
 import app.motile.layout.KeyboardFocus
 import app.motile.panel.PanelTab
 import app.motile.platform.Symbol
@@ -120,7 +121,11 @@ fun ComposerView(modifier: Modifier = Modifier) {
 
     LaunchedEffect(store.draftWorktreeKey) { if (main) store.readWorktreeStart(fetch = true) }
     LaunchedEffect(store.composerSkillsKey(scope)) { store.prefetchSkills(scope) }
-    OnChange(store.composerKey(scope)) { store.closeSkillMenu() }
+    OnChange(store.composerKey(scope)) {
+        store.closeSkillMenu()
+        if (main) store.composerAnswering = null
+    }
+    OnChange(if (main && store.selectedGroup != null) store.draft(ComposerScope.Main) else null) { store.readAnswering() }
     OnChange(store.composerProject?.git) { if (main) store.readWorktreeStart(fetch = false) }
     LaunchedEffect(model.focused) { if (model.focused) KeyboardFocus.composerScope = scope }
     if (main) {
@@ -151,12 +156,15 @@ fun ComposerView(modifier: Modifier = Modifier) {
                     val waitingChild = children?.waiting?.firstOrNull()
                     val waitingText = children?.waitingText
                     val sideChat = thread?.takeIf { main }?.let { store.sideChatToShow(it) }
+                    val group = store.selectedGroup
+                    val answering = store.composerAnswering
                     CompositionLocalProvider(LocalUnderSkillMenu provides (menu != null)) {
                         when {
                             main && thread != null && thread.outOfReach && (thread.unfinished || activity.busy) ->
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
+                            group != null && answering != null -> AnsweringStrip(answering, group.faces.filter { it.botID in answering.bots })
                             thread != null && thread.dialogs.isNotEmpty() -> DialogStrip(thread)
                             waitingChild != null && waitingText != null -> ChildrenStrip(waitingText, waitingChild, children.waiting.size)
                             thread != null && !thread.busy && !store.activity.busy && interruption != null -> InterruptionStrip(interruption)

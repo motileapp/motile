@@ -67,7 +67,11 @@ struct ComposerView: View {
         .frame(maxWidth: Theme.composerWidth)
         .task(id: store.draftWorktreeKey) { if scope == .main { store.readWorktreeStart(fetch: true) } }
         .task(id: store.composerSkillsKey(scope)) { store.prefetchSkills() }
-        .onChange(of: store.composerKey(scope)) { store.closeSkillMenu() }
+        .onChange(of: store.composerKey(scope)) {
+            store.closeSkillMenu()
+            if scope == .main { store.composerAnswering = nil }
+        }
+        .onChange(of: scope == .main && store.selectedGroup != nil ? store.draft(.main) : nil) { store.readAnswering() }
         .onChange(of: store.composerProject?.git) { if scope == .main { store.readWorktreeStart(fetch: false) } }
     }
 
@@ -79,6 +83,8 @@ struct ComposerView: View {
             WaitingStrip(approval: approval, count: activity.approvals.count)
         } else if scope != .main {
             EmptyView()
+        } else if let group = store.selectedGroup, let answering = store.composerAnswering {
+            AnsweringStrip(answering: answering, faces: group.faces.filter { answering.bots.contains($0.botID) })
         } else if let thread = store.selectedThread, !thread.dialogs.isEmpty {
             DialogStrip(thread: thread)
         } else if let children = store.selectedThread?.children, let first = children.waiting.first,

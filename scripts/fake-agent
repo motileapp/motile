@@ -3013,12 +3013,13 @@ def answer(prompt):
     if prompt.strip() == "/compact":
         return compact()
     said = message_of(prompt).lower()
-    if BOT_NAME and "which color" not in said:
-        return answer_as_bot(message_of(prompt))
     names = [command["name"] for command in claude_commands() if not command.get("builtin")]
     started = re.search(r"(?:\A|\n\n)/([\w:-]+)[ \t]*(.*)\Z", message_of(prompt), re.S)
     if started and started.group(1) in names:
-        return follow_skill(started.group(1), started.group(2).strip())
+        # A group chat's member is told what to do after the message, which isn't the skill's.
+        return follow_skill(started.group(1), started.group(2).split("\n\nAnswer the group")[0].strip())
+    if BOT_NAME and "which color" not in said:
+        return answer_as_bot(message_of(prompt))
     scripted = next((turn for words, turn in SCRIPTED.items() if words in said), replay_fixture)
     if "side chat beside the main thread" in prompt:
         scripted = answer_on_the_side

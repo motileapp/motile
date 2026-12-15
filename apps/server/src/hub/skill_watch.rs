@@ -1,5 +1,5 @@
-//! Watches the folders the agents find their skills in, for every project they were listed in,
-//! and lists a project's skills again as soon as one is added, removed or edited there, for the
+//! Watches the folders the agents find their skills in, for every project they were listed in
+//! and every bot's home, and lists a project's skills again as soon as one is added, removed or edited there, for the
 //! clients that follow them. Nothing runs while nothing in them changes.
 
 use std::collections::HashSet;
@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use motile_protocol::wire::bot_of_project;
 use notify::{RecursiveMode, Watcher};
 use tokio::sync::mpsc;
 
@@ -76,8 +77,7 @@ impl Hub {
             .collect();
         listed.sort_by_key(|(_, _, at)| std::cmp::Reverse(*at));
         for (project_id, folders, _) in listed {
-            let Ok(path) = self.project_path(&project_id).await else { continue };
-            let path = PathBuf::from(path);
+            let Ok(path) = self.skills_path(&project_id).await else { continue };
             if self.skill_folders_stamp(&path) != folders {
                 self.ask_skills(&project_id, &path).await;
             }
@@ -88,11 +88,18 @@ impl Hub {
     /// or one above it while it isn't there yet, so that it is noticed once made.
     pub(super) async fn follow_skill_folders(&self) {
         let projects: Vec<String> = self.lock_skills().keys().cloned().collect();
-        let paths: Vec<PathBuf> = {
+        let mut paths: Vec<PathBuf> = {
             let stored = self.projects.lock().await;
             let listed = stored.iter().filter(|project| projects.contains(&project.id));
             listed.map(|project| PathBuf::from(&project.path)).collect()
         };
+        let bots = self.lock_bots();
+        let homes = projects
+            .iter()
+            .filter_map(|project_id| bot_of_project(project_id))
+            .filter(|bot_id| bots.contains_key(*bot_id));
+        paths.extend(homes.map(|bot_id| self.bot_home(bot_id)).collect::<Vec<_>>());
+        drop(bots);
         let home = PathBuf::from(self.environment.variables.get("HOME").cloned().unwrap_or_default());
         let agents: Vec<_> =
             self.agent_accounts().iter().map(|account| (account.agent, self.account_environment(account))).collect();

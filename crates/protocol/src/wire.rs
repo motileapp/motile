@@ -4138,6 +4138,9 @@ pub enum SkillSource {
     Plugin,
     /// The agent's own, or set by an administrator.
     System,
+    /// One a newer server names.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

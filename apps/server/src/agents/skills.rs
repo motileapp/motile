@@ -130,7 +130,11 @@ fn codex_skill(skill: CodexSkill) -> Skill {
 /// folders, what is in them and each one's `SKILL.md`, by path and time.
 pub fn folders_stamp(agents: &[(Agent, Environment)], project: &Path) -> u64 {
     let mut hasher = DefaultHasher::new();
-    for folder in agents.iter().flat_map(|(agent, environment)| skill_folders(*agent, environment, project)) {
+    let mut folders: Vec<PathBuf> =
+        agents.iter().flat_map(|(agent, environment)| skill_folders(*agent, environment, project)).collect();
+    folders.sort();
+    folders.dedup();
+    for folder in folders {
         stamp(&folder, &mut hasher);
         let Ok(entries) = std::fs::read_dir(&folder) else { continue };
         let mut entries: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();

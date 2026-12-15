@@ -28,7 +28,7 @@ use motile_protocol::wire::{
     ComputerUseState, ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message,
     NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill,
     Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
-    bot_of_project, group_of_project,
+    bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -80,7 +80,7 @@ use crate::search;
 use crate::server_links;
 use crate::server_mentions::KnownServer;
 use crate::server_stats;
-use crate::skills::{self, Named};
+use crate::skills::{self, Named, Offered};
 use crate::sync::{self as relay, Origin, SYNC_PROTOCOL};
 use crate::terminal::{self, TerminalStatus, TerminalView};
 use crate::voice;
@@ -1062,6 +1062,16 @@ async fn refresh_access(servers: Vec<Arc<Link>>, changed: &str) {
     }
 }
 
+/// Whose skills a composer offers.
+enum SkillsOf {
+    /// A project's: those of the composer's agent's account there.
+    Project { project_id: String, account: String },
+    /// A bot's chat's: those of its account in its home, `project_id` its chat's.
+    Bot { project_id: String },
+    /// A group chat's: each member's.
+    Group { members: Vec<MemberView> },
+}
+
 /// Asks the server for the skills of the project of `key` and keeps what it lists.
 async fn list_skills(link: Arc<Link>, key: (String, String), listed: Skills, sink: EventSink) {
     let Ok(Message::Skills { accounts }) = link.request(&Request::Skills { project_id: key.1.clone() }).await else {
@@ -1188,50 +1198,127 @@ impl Core {
         })
     }
 
-    /// Answers with what `answer` makes of the skills of `account` in the project, as the server
-    /// last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
+    /// Answers with what `answer` makes of the skills the server listed for each of `projects`, as
+    /// it last listed them. Once that is older than `SKILLS_FRESH` it is asked again behind the
     /// answer; a project it never listed, or one to ask `now`, waits for it. A server too old to
-    /// list them has none.
-    fn answer_with_skills(
+    /// list them has none, as has a bot's chat on a server too old to list a bot's.
+    fn answer_with_listings(
         &self,
         id: u64,
         server_id: String,
-        project_id: String,
-        account: String,
+        projects: Vec<String>,
         now: bool,
-        answer: impl FnOnce(&[Skill]) -> Value + Send + 'static,
+        answer: impl FnOnce(&[Vec<AccountSkills>]) -> Value + Send + 'static,
     ) {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let protocol = server.and_then(|server| server.info.as_ref()).map_or(0, |info| info.protocol);
         let link = match self.link(&server_id) {
             Ok(link) if protocol >= SKILLS_PROTOCOL => link,
-            Ok(_) => return self.reply(id, Ok(answer(&[]))),
+            Ok(_) => return self.reply(id, Ok(answer(&vec![Vec::new(); projects.len()]))),
             Err(error) => return self.reply(id, Err(error)),
         };
         let (sink, listed) = (self.sink.clone(), self.skills.clone());
         tokio::spawn(async move {
             let kept = listed.clone();
             let mut listed = listed.lock().await;
-            let key = (server_id, project_id.clone());
-            match listed.get_mut(&key).filter(|_| !now) {
-                Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
-                    *at = Instant::now();
-                    tokio::spawn(list_skills(link, key.clone(), kept, sink.clone()));
-                }
-                Some(_) => {}
-                None => match link.request(&Request::Skills { project_id }).await {
-                    Ok(Message::Skills { accounts }) => {
-                        listed.insert(key.clone(), (Instant::now(), accounts));
+            let mut asking = Vec::new();
+            for project_id in &projects {
+                let key = (server_id.clone(), project_id.clone());
+                match listed.get_mut(&key).filter(|_| !now) {
+                    Some((at, _)) if at.elapsed() >= SKILLS_FRESH => {
+                        *at = Instant::now();
+                        tokio::spawn(list_skills(link.clone(), key, kept.clone(), sink.clone()));
                     }
-                    Ok(_) => {}
-                    Err(error) => return reply(&sink, id, Err(error_text(error))),
-                },
+                    Some(_) => {}
+                    None => {
+                        let (link, project_id) = (link.clone(), project_id.clone());
+                        let asked = tokio::spawn(async move { link.request(&Request::Skills { project_id }).await });
+                        asking.push((key, asked));
+                    }
+                }
             }
-            let accounts = listed.get(&key).map(|(_, accounts)| accounts.as_slice()).unwrap_or_default();
-            let skills =
-                accounts.iter().find(|listed| listed.account == account).map(|listed| listed.skills.as_slice());
-            reply(&sink, id, Ok(answer(skills.unwrap_or_default())));
+            for (key, asked) in asking {
+                match asked.await {
+                    Ok(Ok(Message::Skills { accounts })) => _ = listed.insert(key, (Instant::now(), accounts)),
+                    Ok(Err(error)) if bot_of_project(&key.1).is_none() => {
+                        return reply(&sink, id, Err(error_text(error)));
+                    }
+                    // A server too old to list a bot's has none for it, until it is asked again.
+                    Ok(Err(_)) => _ = listed.insert(key, (Instant::now(), Vec::new())),
+                    _ => {}
+                }
+            }
+            let found: Vec<Vec<AccountSkills>> = projects
+                .into_iter()
+                .map(|project_id| listed.get(&(server_id.clone(), project_id)).map(|(_, accounts)| accounts.clone()))
+                .map(Option::unwrap_or_default)
+                .collect();
+            reply(&sink, id, Ok(answer(&found)));
         });
+    }
+
+    /// Answers with what `answer` makes of the skills the composer offers, and of each member's
+    /// in a group chat.
+    fn answer_with_offers(
+        &self,
+        id: u64,
+        server_id: String,
+        of: SkillsOf,
+        answer: impl FnOnce(&[Offered], &[(String, String, Vec<Skill>)]) -> Value + Send + 'static,
+    ) {
+        let projects = match &of {
+            SkillsOf::Project { project_id, .. } | SkillsOf::Bot { project_id } => vec![project_id.clone()],
+            SkillsOf::Group { members } => members.iter().map(|member| bot_project_id(&member.bot_id)).collect(),
+        };
+        self.answer_with_listings(id, server_id, projects, false, move |listings| {
+            let first = |accounts: &Vec<AccountSkills>| accounts.first().map(|listed| listed.skills.clone());
+            match of {
+                SkillsOf::Project { account, .. } => {
+                    let accounts = listings.first().map(Vec::as_slice).unwrap_or_default();
+                    let listed = accounts.iter().find(|listed| listed.account == account);
+                    answer(
+                        &skills::offered(listed.map(|listed| listed.skills.as_slice()).unwrap_or_default(), false),
+                        &[],
+                    )
+                }
+                SkillsOf::Bot { .. } => {
+                    let skills = listings.first().and_then(first).unwrap_or_default();
+                    answer(&skills::offered(&skills, true), &[])
+                }
+                SkillsOf::Group { members } => {
+                    let members: Vec<(String, String, Vec<Skill>)> = members
+                        .into_iter()
+                        .zip(listings)
+                        .map(|(member, accounts)| (member.bot_id, member.name, first(accounts).unwrap_or_default()))
+                        .collect();
+                    let named: Vec<(String, Vec<Skill>)> =
+                        members.iter().map(|(_, name, skills)| (name.clone(), skills.clone())).collect();
+                    answer(&skills::group_offered(&named), &members)
+                }
+            }
+        })
+    }
+
+    /// Whose skills a composer offers: its project's agent's, the bot's whose chat it writes in, or
+    /// a group chat's members'. `None` for one with neither.
+    fn skills_of(
+        &self,
+        server_id: &str,
+        project_id: String,
+        account: String,
+        thread_id: Option<&str>,
+    ) -> Option<SkillsOf> {
+        if let Some(thread_id) = thread_id {
+            if let Some(group) = self.shown_groups.values().find(|view| view.group.chat_id == thread_id) {
+                return Some(SkillsOf::Group { members: group.faces.clone() });
+            }
+            let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+            let bot = server.and_then(|server| server.bots.values().find(|bot| bot.chat_id == thread_id));
+            if let Some(bot) = bot {
+                return Some(SkillsOf::Bot { project_id: bot_project_id(&bot.id) });
+            }
+        }
+        (!project_id.is_empty()).then_some(SkillsOf::Project { project_id, account })
     }
 
     /// Shows what is known from last time, then goes to find out what is true now.
@@ -5931,29 +6018,32 @@ impl Core {
                 if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models(), &servers()) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
-                // A chat without a project, as a bot's, has no skills to offer.
-                if skills::typed(&before_cursor).is_none() || project_id.is_empty() {
+                let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());
+                let Some(of) = of.filter(|_| skills::typed(&before_cursor).is_some()) else {
                     return self.reply(id, Ok(serde_json::to_value(skills::Menu::default()).unwrap_or_default()));
-                }
+                };
                 let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
-                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
-                    let menu = skills::menu(&before_cursor, skills, side_chats);
+                self.answer_with_offers(id, server_id, of, move |offered, _| {
+                    let menu = skills::menu(&before_cursor, offered, side_chats);
                     serde_json::to_value(menu.unwrap_or_default()).unwrap_or_default()
                 });
             }
             Command::PrefetchSkills { server_id, project_id } => {
-                self.answer_with_skills(id, server_id, project_id, String::new(), true, |_| Value::Null);
+                self.answer_with_listings(id, server_id, vec![project_id], true, |_| Value::Null);
             }
             Command::SkillChips { server_id, project_id, account, text, thread_id } => {
                 let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
-                let side_chats = thread_id.is_some_and(|thread| self.can_have_side_chats(&server_id, &thread));
+                let side_chats = thread_id.as_ref().is_some_and(|thread| self.can_have_side_chats(&server_id, thread));
                 let named = self.named();
-                if motile_protocol::skills::mentions(&text).is_empty() || project_id.is_empty() {
+                let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());
+                let Some(of) = of.filter(|_| !motile_protocol::skills::mentions(&text).is_empty()) else {
                     let chips = with_mentions(skills::chips(&text, &[], &named, side_chats), &text, &members);
                     return self.reply(id, Ok(json!({ "chips": chips })));
-                }
-                self.answer_with_skills(id, server_id, project_id, account, false, move |skills| {
-                    json!({ "chips": with_mentions(skills::chips(&text, skills, &named, side_chats), &text, &members) })
+                };
+                self.answer_with_offers(id, server_id, of, move |offered, listed| {
+                    let skills: Vec<Skill> = offered.iter().map(|offer| offer.skill.clone()).collect();
+                    let chips = with_mentions(skills::chips(&text, &skills, &named, side_chats), &text, &members);
+                    json!({ "chips": chips, "answering": skills::answering_view(&text, listed) })
                 });
             }
             Command::Send { server_id, thread_id, new_thread, text, attachments, now, shown, side_chat_of } => {

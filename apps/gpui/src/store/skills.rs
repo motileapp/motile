@@ -77,6 +77,20 @@ pub struct SkillSpan {
 #[derive(Deserialize, Default)]
 struct Chips {
     chips: Vec<SkillSpan>,
+    #[serde(default)]
+    answering: Option<GroupAnswering>,
+}
+
+/// Who answers what is typed in a group chat, when a skill it names changes that, or why not every
+/// skill it names runs, as the core says it.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct GroupAnswering {
+    pub text: String,
+    /// The members it is about, whose faces it shows.
+    #[serde(default)]
+    pub bots: Vec<String>,
+    #[serde(default)]
+    pub warning: bool,
 }
 
 /// What the composer puts in place of the word typed before its cursor, once: a skill's chip,
@@ -161,6 +175,8 @@ pub struct Skills {
     /// The main composer's text and the chips of the skills and the command it shows, which the
     /// message sent from it shows at once.
     pub shown: Option<(String, Vec<SkillChip>)>,
+    /// Who answers what the open group chat's composer holds, when a skill it names changes that.
+    pub answering: Option<GroupAnswering>,
 }
 
 impl Store {
@@ -183,13 +199,20 @@ impl Store {
     }
 
     /// Where the composer's menu and chips come from, as its server, project and account: its
-    /// project, or the open bot's chat, which has none and offers what its server reaches.
+    /// project, or the open bot's or group's chat, which has none and offers its bots' skills and
+    /// what its server reaches.
     fn composer_menu_place(&self, scope: &ComposerScope) -> Option<(String, String, String)> {
         if let (Some(project), Some(account)) = (self.composer_project(scope), self.composer_account(scope)) {
             return Some((project.server_id, project.id, account.id));
         }
-        let bot = self.selected_bot().filter(|_| *scope == ComposerScope::Main)?;
-        Some((bot.server_id.clone(), String::new(), String::new()))
+        if *scope != ComposerScope::Main {
+            return None;
+        }
+        let server_id = match self.selected_bot() {
+            Some(bot) => bot.server_id.clone(),
+            None => self.selected_group()?.server_id.clone(),
+        };
+        Some((server_id, String::new(), String::new()))
     }
 
     /// Asks the core which skills fit the word that ends `before_cursor`, the composer's text up
@@ -207,7 +230,8 @@ impl Store {
             self.skills.dismissed = None;
             return self.close_skill_menu(cx);
         }
-        if *scope == ComposerScope::Main && self.selected_group().is_some() {
+        let mentions = last_word(before_cursor).starts_with('@');
+        if *scope == ComposerScope::Main && self.selected_group().is_some() && mentions {
             return self.show_mention_menu(before_cursor, cx);
         }
         let Some((server_id, project_id, account)) = self.composer_menu_place(scope) else {
@@ -309,8 +333,11 @@ impl Store {
     pub fn skills_changed(&mut self, server_id: &str, project_id: &str, cx: &mut Context<Self>) {
         let Some(typed) = self.skills.typed.clone() else { return };
         let scope = self.skills.scope.clone();
-        let Some(project) = self.composer_project(&scope) else { return };
-        if project.server_id != server_id || project.id != project_id {
+        let ours = match self.composer_project(&scope) {
+            Some(project) => project.server_id == server_id && project.id == project_id,
+            None => self.chat_open() && project_id.starts_with("bot:"),
+        };
+        if !ours {
             return;
         }
         self.read_skill_menu(&scope, &typed, cx);
@@ -386,19 +413,13 @@ impl Store {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Store, Vec<Spanned>, &mut Context<Store>) + 'static,
     ) {
-        if !may_have_chips(&text) {
-            return then(self, Vec::new(), cx);
-        }
-        let Some((server_id, project_id, account)) = self.composer_menu_place(scope) else {
+        let Some((server_id, project_id, account)) = self.composer_menu_place(scope).filter(|_| may_have_chips(&text))
+        else {
             return then(self, Vec::new(), cx);
         };
-        let command = Command::SkillChips {
-            server_id,
-            project_id,
-            account,
-            text: text.clone(),
-            thread_id: self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone()),
-        };
+        let thread_id =
+            self.selected_thread().filter(|_| *scope == ComposerScope::Main).map(|thread| thread.id.clone());
+        let command = Command::SkillChips { server_id, project_id, account, text: text.clone(), thread_id };
         self.ask(command, move |store, result, cx| {
             let Ok(answer) = result else { return then(store, Vec::new(), cx) };
             let chips: Chips = serde_json::from_value(answer).unwrap_or_default();
@@ -408,6 +429,39 @@ impl Store {
                 .filter_map(|span| Some((utf16_range(&text, span.start, span.len)?, span)))
                 .collect();
             then(store, spans, cx);
+        });
+    }
+}
+
+impl Store {
+    /// Asks who answers the open group chat's draft, as it is written, with its chips' `$name`s.
+    pub fn read_answering(&mut self, cx: &mut Context<Self>) {
+        let text = self.draft(&ComposerScope::Main);
+        let group = self.selected_group().filter(|_| text.contains('$')).map(|group| group.group.clone());
+        let Some(group) = group else {
+            if self.skills.answering.take().is_some() {
+                cx.notify();
+            }
+            return;
+        };
+        let command = Command::SkillChips {
+            server_id: self.selected_group().map(|view| view.server_id.clone()).unwrap_or_default(),
+            project_id: String::new(),
+            account: String::new(),
+            text: text.clone(),
+            thread_id: Some(group.chat_id.clone()),
+        };
+        self.ask(command, move |store, result, cx| {
+            let Ok(answer) = result else { return };
+            let still = store.selected_group().is_some_and(|view| view.group.id == group.id);
+            if !still || store.draft(&ComposerScope::Main) != text {
+                return;
+            }
+            let chips: Chips = serde_json::from_value(answer).unwrap_or_default();
+            if store.skills.answering != chips.answering {
+                store.skills.answering = chips.answering;
+                cx.notify();
+            }
         });
     }
 }
@@ -446,8 +500,11 @@ pub fn utf16_range(text: &str, start: usize, len: usize) -> Option<Range<usize>>
     None
 }
 
-/// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which what is picked from the
-/// menu replaces: what is typed now, which the menu may not have caught up with.
+/// The word that ends `text`, after its last space or line.
+fn last_word(text: &str) -> &str {
+    text.rsplit(char::is_whitespace).next().unwrap_or_default()
+}
+
 /// The members, by name and what each is for, whose names start with the word typed after an `@`
 /// that starts a word and ends `before_cursor`.
 fn mention_menu(before_cursor: &str, members: Vec<(String, String, String)>) -> Option<SkillMenu> {
@@ -477,6 +534,8 @@ fn mention_menu(before_cursor: &str, members: Vec<(String, String, String)>) -> 
     (!rows.is_empty()).then(|| SkillMenu { typed: typed.to_string(), rows })
 }
 
+/// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which what is picked from the
+/// menu replaces: what is typed now, which the menu may not have caught up with.
 pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
     let before = text.get(..cursor)?;
     let start = before
@@ -490,7 +549,14 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 mod tests {
     use motile_core::render::rows::SkillChip;
 
-    use super::{chips_in, may_have_chips, mention_menu, skill_word, utf16_range};
+    use super::{chips_in, last_word, may_have_chips, mention_menu, skill_word, utf16_range};
+
+    #[test]
+    fn only_a_last_word_that_starts_with_an_at_lists_a_group_chats_members() {
+        assert!(last_word("ask @sc").starts_with('@'));
+        assert!(last_word("@scout run\n$re").starts_with('$'));
+        assert!(!last_word("@scout ").starts_with('@'));
+    }
 
     #[test]
     fn an_at_starting_a_word_lists_the_members_whose_names_start_with_it() {
