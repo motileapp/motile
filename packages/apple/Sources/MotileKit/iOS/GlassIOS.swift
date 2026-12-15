@@ -156,6 +156,11 @@ extension UIView {
         if let found = view as? Found { return found }
         return view.subviews.lazy.compactMap { first(kind, in: $0) }.first
     }
+
+    static func all<Found: UIView>(_ kind: Found.Type, in view: UIView?) -> [Found] {
+        guard let view else { return [] }
+        return (view as? Found).map { [$0] } ?? view.subviews.flatMap { all(kind, in: $0) }
+    }
 }
 
 /// A sheet's title with the icon of what it shows before it, where the system's inline title stands.

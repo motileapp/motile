@@ -503,7 +503,11 @@ enum DemoDriver {
             let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
             var top = window?.rootViewController
             while let presented = top?.presentedViewController { top = presented }
-            let field = UIView.first(UITextField.self, in: top?.view ?? window)
+            let field = UIView.all(UITextField.self, in: top?.view ?? window).first { field in
+                guard let window, field.window == window else { return false }
+                let center = field.convert(CGPoint(x: field.bounds.midX, y: field.bounds.midY), to: window)
+                return window.hitTest(center, with: nil)?.isDescendant(of: field.superview ?? field) == true
+            }
             field?.becomeFirstResponder()
             if !rest.isEmpty { field?.insertText(rest) }
         case "keys":
