@@ -127,8 +127,9 @@ fn main() {
             }
         })
         .detach();
-        windows::open(store.clone(), None, cx);
+        windows::reopen(store.clone(), cx);
         cx.on_app_quit(move |cx| {
+            windows::quit(cx);
             store.update(cx, |store, _| {
                 store.save_deletion_offer();
                 store.prefs.write_now();

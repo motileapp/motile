@@ -37,6 +37,8 @@ const NEAR_END: f32 = 80.;
 /// How long the rows still glide after the user's scroll last moved them: its events come every
 /// frame while they do.
 const GLIDE_FRAMES: Duration = Duration::from_millis(100);
+/// How long the viewport rests before where it settled is kept for the next launch.
+const PLACE_SETTLES: Duration = Duration::from_millis(500);
 
 pub struct TranscriptView {
     store: Entity<Store>,
@@ -84,6 +86,8 @@ pub struct TranscriptView {
     resets: u64,
     /// Where the user's last scroll left the viewport's top, and when it last moved it.
     scrolled: (f32, Option<Instant>),
+    /// Waits for the viewport to rest before keeping where it is.
+    place_settling: bool,
     /// The match of finding in the thread being scrolled to.
     revealing: Option<Reveal>,
     /// The first row of the reply a reply's chip outlined, and since when, until it has faded.
@@ -155,6 +159,7 @@ impl TranscriptView {
             glide: None,
             resets: 0,
             scrolled: (0., None),
+            place_settling: false,
             revealing: None,
             outlined: None,
             selection_bar: None,
@@ -187,9 +192,44 @@ impl TranscriptView {
                     }
                     view.load_earlier_if_near(cx);
                     view.trim_earlier_if_far(cx);
+                    view.place_moved(cx);
                 });
             });
         });
+    }
+
+    /// Has the core keep where the open thread's viewport settled, a moment after it moved, so that
+    /// the thread opens there again, after a launch too. Nothing while it follows the end.
+    fn place_moved(&mut self, cx: &mut Context<Self>) {
+        if self.agent || self.side_chat || self.place_settling {
+            return;
+        }
+        self.place_settling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(PLACE_SETTLES).await;
+                let Ok(settled) = this.update(cx, |this, cx| {
+                    if this.scrolled.1.is_some_and(|at| at.elapsed() < PLACE_SETTLES) {
+                        return false;
+                    }
+                    this.place_settling = false;
+                    this.keep_settled_place(cx);
+                    true
+                }) else {
+                    break;
+                };
+                if settled {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn keep_settled_place(&mut self, cx: &mut Context<Self>) {
+        let at_end = self.distance_to_end(cx) < 1.;
+        let Some((thread_id, at)) = self.model.update(cx, |model, _| model.settled(at_end)) else { return };
+        self.store.update(cx, |store, _| store.send(Command::KeepPlace { thread_id, agent_id: None, at }));
     }
 
     /// Room above the first row, which the transcript fades out in: less in the panel, as its
@@ -280,7 +320,8 @@ impl TranscriptView {
         if inset == self.bottom_inset || self.model.read(cx).keeps_rows {
             return;
         }
-        let near_end = self.distance_to_end(cx) < NEAR_END;
+        // Before the rows are laid out the end can't be told apart from a place they opened at.
+        let near_end = self.viewport_height(cx) > 0. && self.distance_to_end(cx) < NEAR_END;
         if inset > self.bottom_inset && near_end && !self.pinned(cx) {
             self.list(cx).set_follow_mode(FollowMode::Tail);
         }
@@ -352,6 +393,7 @@ impl TranscriptView {
             self.set_glide(None, cx);
             cx.notify();
             self.trim_earlier_if_far(cx);
+            self.place_moved(cx);
             return false;
         }
         list.scroll_by(px((remaining * 0.22).max(2.).min(remaining)));
@@ -516,6 +558,7 @@ impl TranscriptView {
     fn hold_still(&mut self, cx: &mut Context<Self>) {
         self.set_glide(None, cx);
         self.list(cx).pause_following_tail();
+        self.place_moved(cx);
     }
 
     /// Opens or closes a group or a fold, whose rows the core adds and removes.
@@ -541,6 +584,7 @@ impl TranscriptView {
         list.set_follow_mode(FollowMode::Tail);
         list.scroll_to_end();
         self.trim_earlier_if_far(cx);
+        self.place_moved(cx);
         cx.notify();
     }
 

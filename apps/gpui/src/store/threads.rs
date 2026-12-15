@@ -103,7 +103,7 @@ impl Store {
             cx.defer(move |cx| crate::windows::bring_forward_port(port, cx));
             return;
         }
-        self.last_selection = None;
+        self.set_last_selection(None);
         self.shows_usage = false;
         self.bots.new_bot = None;
         // A chat's settings page goes for the chat picked, as New Bot does.
@@ -283,7 +283,7 @@ impl Store {
     }
 
     /// Where the app goes when what was open is gone.
-    pub(super) fn open_empty_draft(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn open_empty_draft(&mut self, cx: &mut Context<Self>) {
         let draft = self.empty_draft();
         self.select(Selection::Draft(draft.id), cx);
     }

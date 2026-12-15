@@ -60,7 +60,7 @@ impl Store {
     pub fn open_alerted_thread(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         self.close_route();
         let Some(thread) = self.threads.get(thread_id) else {
-            self.last_selection = Some(thread_id.to_string());
+            self.set_last_selection(Some(thread_id.to_string()));
             return;
         };
         let held = !thread.dialogs.is_empty();

@@ -597,12 +597,19 @@ impl Store {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let prefs_file =
             std::env::var("MOTILE_PREFS").map(PathBuf::from).unwrap_or_else(|_| data_dir().join("preferences.json"));
-        Self::with_prefs(Prefs::load(prefs_file), true, cx)
+        Self::with_prefs(Prefs::load(prefs_file), true, None, cx)
     }
 
-    /// The store of another window, on the first window's core.
-    pub fn beside(bridge: Bridge, events: UnboundedReceiver<Incoming>, prefs: Prefs, cx: &mut Context<Self>) -> Self {
-        let mut store = Self::with_prefs(prefs, false, cx);
+    /// The store of another window, on the first window's core. With `restoring`, it opens again
+    /// what a window of the last launch showed.
+    pub fn beside(
+        bridge: Bridge,
+        events: UnboundedReceiver<Incoming>,
+        prefs: Prefs,
+        restoring: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut store = Self::with_prefs(prefs, false, restoring, cx);
         store.bridge = Some(bridge);
         store.listen(events, cx);
         store
@@ -630,7 +637,7 @@ impl Store {
         bridge.owner_of(thread_id).filter(|port| *port != bridge.port())
     }
 
-    fn with_prefs(prefs: Prefs, primary: bool, cx: &mut Context<Self>) -> Self {
+    fn with_prefs(prefs: Prefs, primary: bool, restoring: Option<String>, cx: &mut Context<Self>) -> Self {
         let data_dir = data_dir();
         let preferences = Self::opening_preferences(&prefs);
         let right_panel = RightPanel::new(
@@ -793,7 +800,7 @@ impl Store {
             _focus_watch: cx.observe_self(|store, cx| store.follow_focus(cx)),
             _side_chat_watch: cx.observe_self(|store, cx| store.follow_side_chat(cx)),
         };
-        store.load_preferences();
+        store.load_preferences(restoring);
         store.resume_deletion_offer(cx);
         store.show_sending_message(cx);
         store
@@ -910,11 +917,25 @@ impl Store {
     }
 
     /// Lets go of what the window showed once it closes, for other windows to open its threads.
+    /// What it shows stays, for its window opening again and for the next launch.
     pub fn leave_window(&mut self, cx: &mut Context<Self>) {
         self.leave_side_chat(cx);
+        let Some(open) = self.open_thread_id.take() else { return };
+        self.keep_place(open.clone(), None, cx);
+        self.send(Command::CloseThread { thread_id: open });
+    }
+
+    /// The window opened again: it shows its thread again, or a new draft where another window
+    /// has that thread open now.
+    pub fn window_reopened(&mut self, cx: &mut Context<Self>) {
+        let Selection::Thread(id) = self.selection.clone() else { return };
         if self.open_thread_id.is_some() {
-            self.open_empty_draft(cx);
+            return;
         }
+        if self.opened_elsewhere(&id).is_some() {
+            return self.open_empty_draft(cx);
+        }
+        self.select(Selection::Thread(id), cx);
     }
 
     pub fn stop(&self) {
@@ -1683,10 +1704,10 @@ impl Store {
         }
     }
 
-    fn load_preferences(&mut self) {
+    fn load_preferences(&mut self, restoring: Option<String>) {
         self.drafts = self.prefs.get("drafts").unwrap_or_default();
         self.take_back_legacy_sending_drafts();
-        self.last_selection = self.prefs.string("selection").filter(|_| self.primary);
+        self.last_selection = if self.primary { self.prefs.string("selection") } else { restoring };
         let saved: Vec<ThreadDraft> =
             if self.primary { self.prefs.get("threadDrafts").unwrap_or_default() } else { Vec::new() };
         let last = self.last_selection.clone();
@@ -1707,8 +1728,12 @@ impl Store {
         if opened.model.is_none() && opened.agent_account.is_none() && opened.effort.is_none() {
             self.draft_awaiting_server = Some(opened.id.clone());
         }
+        let reopens_draft = restored.is_some();
         self.set_selection(Selection::Draft(opened.id.clone()));
         self.set_opened_draft_preview(restored.and(restored_preview));
+        if reopens_draft {
+            self.set_last_selection(None);
+        }
         self.deletions = self.prefs.get("deletions").unwrap_or_default();
         self.bots.deletions = self.prefs.get(bots::BOT_DELETIONS).unwrap_or_default();
         self.bots.group_deletions = self.prefs.get(bots::GROUP_DELETIONS).unwrap_or_default();
@@ -1717,11 +1742,26 @@ impl Store {
     /// Opens the draft or the thread, kept for the next launch.
     fn set_selection(&mut self, selection: Selection) {
         self.selection = selection;
+        self.keep_selection();
+    }
+
+    /// The thread that was open when the app was last closed, until it has been opened again.
+    pub(super) fn set_last_selection(&mut self, thread_id: Option<String>) {
+        self.last_selection = thread_id;
+        self.keep_selection();
+    }
+
+    /// What the window opens again at the next launch: the thread it waits to open, or what it shows.
+    pub fn kept_selection(&self) -> String {
+        self.last_selection.clone().unwrap_or_else(|| self.draft_key())
+    }
+
+    fn keep_selection(&mut self) {
         if !self.primary {
             return;
         }
-        let key = self.draft_key();
-        self.prefs.set("selection", key);
+        let kept = self.kept_selection();
+        self.prefs.set("selection", kept);
     }
 
     /// What the open draft said when it was opened, kept for the next launch too.
@@ -1961,7 +2001,7 @@ impl Store {
         if !self.threads.contains_key(&wanted) {
             return;
         }
-        self.last_selection = None;
+        self.set_last_selection(None);
         let Some(draft) = self.selected_draft() else { return };
         if self.preview(draft).is_some() || self.is_sending(&draft.id) {
             return;

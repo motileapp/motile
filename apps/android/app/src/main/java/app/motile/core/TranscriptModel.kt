@@ -67,6 +67,9 @@ class TranscriptModel {
     var place: TranscriptPlace? = null
     /** Where the view that shows the rows has them, null at the end. */
     var placeOfView: (() -> TranscriptPlace?)? = null
+    /** Where the core last kept the thread's place, so that a view settling there isn't kept again. */
+    private var keptPlace: TranscriptPlace? = null
+    private var placeKept = false
     /** Where finding starts in what the view that shows the rows shows below its bars, a find bar that covers `cover` too. */
     var findFromOfView: ((cover: Dp) -> FindFrom?)? = null
     /** What finding in the thread found, by row. */
@@ -128,6 +131,7 @@ class TranscriptModel {
     fun begin(threadID: String?, live: Boolean = false, keepingRows: Boolean = false) {
         this.threadID = threadID
         place = null
+        placeKept = false
         pending = emptyList()
         pendingText = null
         timeAfter = null
@@ -171,6 +175,18 @@ class TranscriptModel {
         keep(if (view != null) view() else place)
     }
 
+    /** Tells `keep` where the view settled in the thread's rows, null at the end, when that changed. */
+    fun settled(keep: (threadID: String, TranscriptPlace?) -> Unit) {
+        val threadID = threadID ?: return
+        val view = placeOfView ?: return
+        if (keepsRows || rows.isEmpty()) return
+        val place = view()
+        if (placeKept && keptPlace == place) return
+        keptPlace = place
+        placeKept = true
+        keep(threadID, place)
+    }
+
     /** The message on screen now belongs to a thread; its rows are about to arrive. */
     fun adopt(threadID: String) {
         this.threadID = threadID
@@ -200,6 +216,8 @@ class TranscriptModel {
             showsAtOnce.clear()
             time?.let(showsAtOnce::add)
             place = at
+            keptPlace = at
+            placeKept = true
             endOfRunningTurn = null
             resets += 1
             version += 1

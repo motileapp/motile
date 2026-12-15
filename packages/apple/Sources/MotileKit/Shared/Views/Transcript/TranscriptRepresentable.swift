@@ -73,6 +73,7 @@ struct TranscriptRepresentable {
             view.onReply = { rowID in store.reply(to: rowID) }
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
             view.startsSideChats = { store.startsSideChats }
+            view.onPlaceSettled = { model.settled { store.keepPlace($1, threadID: $0) } }
         }
         view.onOpenFileLink = { link, botID in store.openFile(link, botID: botID) }
         view.describeThread = { link in store.summary(of: link) }
