@@ -15,7 +15,7 @@ use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use motile_protocol::wire::{
-    Actor, Agent, Day, HandoffEnd, Item, ItemKind, MissedRuns, NewRoutine, RoutineChange, RunOutcome, Trigger,
+    Actor, Agent, Day, HandoffEnd, Item, ItemKind, MissedRuns, NewRoutine, Routine, RoutineChange, RunOutcome, Trigger,
     WatchCheck,
 };
 use rmcp::handler::server::common::Extension;
@@ -656,7 +656,8 @@ impl Tools {
                 time_zone: request.time_zone,
                 missed: request.missed.map(Into::into).unwrap_or_default(),
             };
-            hub.create_routine(&bot_id, new)
+            let (routine, check_returns_now) = hub.create_routine(&bot_id, new).await?;
+            Ok(RoutineMade { routine, check_returns_now })
         };
         answered(created.await)
     }
@@ -679,9 +680,11 @@ impl Tools {
                 missed: request.missed.map(Into::into),
                 enabled: request.enabled,
             };
-            hub.update_routine(&bot_id, &request.id, change)?;
+            let check_returns_now = hub.update_routine(&bot_id, &request.id, change).await?;
             let routines = hub.routines(&bot_id)?;
-            routines.into_iter().find(|routine| routine.id == request.id).context("The routine is gone.")
+            let routine =
+                routines.into_iter().find(|routine| routine.id == request.id).context("The routine is gone.")?;
+            Ok(RoutineMade { routine, check_returns_now })
         };
         answered(updated.await)
     }
@@ -832,6 +835,15 @@ pub struct CreateRoutine {
     pub missed: Option<MissedInput>,
 }
 
+/// A routine made or changed, with what a watch's check returns now when it just ran.
+#[derive(Serialize)]
+struct RoutineMade {
+    #[serde(flatten)]
+    routine: Routine,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check_returns_now: Option<String>,
+}
+
 #[derive(Deserialize, JsonSchema)]
 pub struct UpdateRoutine {
     /// The routine's id, from list_routines.
@@ -863,7 +875,9 @@ pub enum TriggerInput {
     Every { minutes: u32 },
     /// Every so many minutes the server runs a shell command in your home folder, or fetches a
     /// page, and runs the routine only when what it returns changed, telling you what it returned.
-    /// Give `command` or `url`.
+    /// The check also runs once as you make or change it, and you are told what it returns now: the
+    /// routine runs only when that changes, so what is already there now is yours to act on. A
+    /// check that can't run is refused. Give `command` or `url`.
     Watch { command: Option<String>, url: Option<String>, every_minutes: u32 },
 }
 

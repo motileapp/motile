@@ -434,14 +434,14 @@ impl Server {
             }
             Request::ListRoutines { bot_id } => hub.routines(&bot_id).map(|routines| Message::Routines { routines }),
             Request::CreateRoutine { bot_id, routine } => {
-                hub.create_routine(&bot_id, routine).map(|routine| Message::RoutineCreated { routine })
+                hub.create_routine(&bot_id, routine).await.map(|(routine, _)| Message::RoutineCreated { routine })
             }
             Request::UpdateRoutine { bot_id, routine_id, change } => {
-                hub.update_routine(&bot_id, &routine_id, change).map(|_| Message::Ok)
+                hub.update_routine(&bot_id, &routine_id, change).await.map(|_| Message::Ok)
             }
             Request::EnableRoutine { bot_id, routine_id, enabled } => {
                 let change = RoutineChange { enabled: Some(enabled), ..RoutineChange::default() };
-                hub.update_routine(&bot_id, &routine_id, change).map(|_| Message::Ok)
+                hub.update_routine(&bot_id, &routine_id, change).await.map(|_| Message::Ok)
             }
             Request::DeleteRoutine { bot_id, routine_id } => {
                 hub.delete_routine(&bot_id, &routine_id).map(|_| Message::Ok)

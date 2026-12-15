@@ -7,8 +7,8 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use motile_protocol::now;
 use motile_protocol::wire::{
-    Item, ItemKind, Message, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, RunOutcome, Trigger,
-    TurnOutcome, TurnStarter,
+    Bot, Item, ItemKind, Message, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, RunOutcome, Trigger,
+    TurnOutcome, TurnStarter, WatchCheck,
 };
 
 use super::{Hub, Live, bots::BotState, new_id};
@@ -80,28 +80,39 @@ impl Hub {
         let now = self.clock.now();
         let mut checks = Vec::new();
         let mut waiting = Vec::new();
+        let mut retimed = Vec::new();
         {
             let mut bots = self.lock_bots();
             for (bot_id, state) in bots.iter_mut() {
+                let mut fell_due = false;
                 for record in state.routines.iter_mut().filter(|record| record.routine.enabled) {
                     let Some(due) = self.fall_due(record, now) else { continue };
                     match &record.routine.trigger {
                         Trigger::Watch { check, .. } => {
                             checks.push((bot_id.clone(), record.routine.id.clone(), check.clone()));
                         }
-                        _ if due.missed && record.routine.missed == MissedRuns::Skip => {}
-                        _ if state.pending.iter().any(|pending| pending.routine_id == record.routine.id) => {}
+                        _ if due.missed && record.routine.missed == MissedRuns::Skip => fell_due = true,
+                        _ if state.pending.iter().any(|pending| pending.routine_id == record.routine.id) => {
+                            fell_due = true
+                        }
                         _ => {
+                            fell_due = true;
                             record.due_at = Some(now);
                             state.pending.push(Pending::of(&record.routine.id));
                         }
                     }
                     self.keep_routine(record);
                 }
+                if fell_due {
+                    retimed.push(bot_for_clients(state));
+                }
                 if !state.pending.is_empty() || state.running.is_some() {
                     waiting.push(state.record.chat_id.clone());
                 }
             }
+        }
+        for bot in retimed {
+            self.send_list(Message::BotUpsert { bot });
         }
         for (bot_id, routine_id, check) in checks {
             tokio::spawn(self.clone().watch(bot_id, routine_id, check));
@@ -136,29 +147,45 @@ impl Hub {
         }
     }
 
+    async fn check(&self, bot_id: &str, check: &WatchCheck) -> routines::Check {
+        let returned = routines::run_check(check, &self.bot_home(bot_id), &self.environment).await;
+        routines::Check { at: self.clock.now(), returned }
+    }
+
+    /// Runs a watch's check as it is made or changed, for its changes to count from what it returns
+    /// now. A check that can't run is refused.
+    async fn first_check(&self, bot_id: &str, check: &WatchCheck) -> anyhow::Result<routines::Check> {
+        let check = self.check(bot_id, check).await;
+        if let Err(error) = &check.returned {
+            bail!("The check didn't run, so nothing was changed: {error:#}");
+        }
+        Ok(check)
+    }
+
     /// Runs the watch's check, and the bot once what it returns changed.
-    async fn watch(self: Arc<Self>, bot_id: String, routine_id: String, check: motile_protocol::wire::WatchCheck) {
-        let home = self.bot_home(&bot_id);
-        let returned = match routines::run_check(&check, &home, &self.environment).await {
-            Ok(returned) => returned,
-            Err(error) => return tracing::info!(routine_id, "a watch's check didn't run: {error:#}"),
-        };
-        let digest = routines::digest(&returned);
-        let chat_id = {
-            let mut bots = self.lock_bots();
-            let Some(state) = bots.get_mut(&bot_id) else { return };
-            let Some(record) = state.routines.iter_mut().find(|record| record.routine.id == routine_id) else {
-                return;
-            };
-            let before = record.watched.replace(digest.clone());
-            if before.is_some() && before != Some(digest) {
-                record.due_at = Some(self.clock.now());
-                state.pending.retain(|pending| pending.routine_id != routine_id);
-                state.pending.push(Pending { routine_id: routine_id.clone(), returned: Some(returned), asked: false });
+    async fn watch(self: Arc<Self>, bot_id: String, routine_id: String, check: WatchCheck) {
+        let ran = self.check(&bot_id, &check).await;
+        if let Err(error) = &ran.returned {
+            tracing::info!(routine_id, "a watch's check didn't run: {error:#}");
+        }
+        let noted = self.change_routines(&bot_id, |hub, state| {
+            let record = state.routines.iter_mut().find(|record| record.routine.id == routine_id);
+            let record = record.context("That routine is no longer there.")?;
+            let current = record.routine.enabled.then(|| routines::watched(&record.routine.trigger)).flatten();
+            if current != Some(&check) {
+                bail!("The routine changed while its check ran.");
             }
-            self.keep_routine(record);
-            state.record.chat_id.clone()
-        };
+            let changed = ran.note(record);
+            if changed {
+                record.due_at = Some(hub.clock.now());
+                let returned = ran.returned.as_ref().ok().cloned();
+                state.pending.retain(|pending| pending.routine_id != routine_id);
+                state.pending.push(Pending { routine_id: routine_id.clone(), returned, asked: false });
+            }
+            hub.keep_routine(record);
+            Ok(changed.then(|| state.record.chat_id.clone()))
+        });
+        let Ok(Some(chat_id)) = noted else { return };
         let Some(mut live) = self.live(&chat_id).await else { return };
         self.start_due_routine(&mut live);
     }
@@ -323,33 +350,79 @@ impl Hub {
         Ok(state.routines.iter().map(|record| record.routine.clone()).collect())
     }
 
-    pub fn create_routine(&self, bot_id: &str, new: NewRoutine) -> anyhow::Result<Routine> {
-        let routine = self.change_routines(bot_id, |hub, state| {
+    /// Makes the routine. A watch's check runs at once, so that its changes count from what it
+    /// returns now, which is returned too.
+    pub async fn create_routine(&self, bot_id: &str, new: NewRoutine) -> anyhow::Result<(Routine, Option<String>)> {
+        let mut record = {
+            let bots = self.lock_bots();
+            let state = bots.get(bot_id).context("That bot is no longer on your server.")?;
             if let Some(kept) = new.id.as_ref().and_then(|id| state.routines.iter().find(|kept| &kept.routine.id == id))
             {
+                return Ok((kept.routine.clone(), None));
+            }
+            routines::new_routine(bot_id, &state.record.time_zone, new, self.clock.now())?
+        };
+        let check = match routines::watched(&record.routine.trigger) {
+            Some(check) => Some(self.first_check(bot_id, check).await?),
+            None => None,
+        };
+        if let Some(check) = &check {
+            check.note(&mut record);
+        }
+        let routine = self.change_routines(bot_id, |hub, state| {
+            if let Some(kept) = state.routines.iter().find(|kept| kept.routine.id == record.routine.id) {
                 return Ok(kept.routine.clone());
             }
-            let record = routines::new_routine(bot_id, &state.record.time_zone, new, hub.clock.now())?;
             hub.store.save_routine(&record)?;
             state.routines.push(record.clone());
             Ok(record.routine)
         })?;
-        Ok(routine)
+        Ok((routine, check.and_then(|check| check.told())))
     }
 
-    pub fn update_routine(&self, bot_id: &str, routine_id: &str, change: RoutineChange) -> anyhow::Result<()> {
+    /// Changes the routine. A watch whose check changed runs it at once, as a new one does, and
+    /// returns what it returns now.
+    pub async fn update_routine(
+        &self,
+        bot_id: &str,
+        routine_id: &str,
+        change: RoutineChange,
+    ) -> anyhow::Result<Option<String>> {
+        let new_check = {
+            let bots = self.lock_bots();
+            let state = bots.get(bot_id).context("That bot is no longer on your server.")?;
+            let record = state.routines.iter().find(|kept| kept.routine.id == routine_id);
+            let record = record.context("That routine is no longer there.")?;
+            let mut changed = record.clone();
+            routines::change_routine(&mut changed, change.clone(), self.clock.now())?;
+            let check = routines::watched(&changed.routine.trigger);
+            check.filter(|check| routines::watched(&record.routine.trigger) != Some(*check)).cloned()
+        };
+        let check = match &new_check {
+            Some(check) => Some(self.first_check(bot_id, check).await?),
+            None => None,
+        };
         self.change_routines(bot_id, |hub, state| {
             let record = state.routines.iter_mut().find(|kept| kept.routine.id == routine_id);
             let record = record.context("That routine is no longer there.")?;
             let mut changed = record.clone();
             routines::change_routine(&mut changed, change, hub.clock.now())?;
+            if let Some(check) = &check {
+                changed.watched = None;
+                changed.due_at = None;
+                check.note(&mut changed);
+            }
             hub.store.save_routine(&changed)?;
             *record = changed;
+            if check.is_some() {
+                state.pending.retain(|pending| pending.routine_id != routine_id || pending.asked);
+            }
             if !record.routine.enabled {
                 state.pending.retain(|pending| pending.routine_id != routine_id);
             }
             Ok(())
-        })
+        })?;
+        Ok(check.and_then(|check| check.told()))
     }
 
     pub fn delete_routine(&self, bot_id: &str, routine_id: &str) -> anyhow::Result<()> {
@@ -396,14 +469,18 @@ impl Hub {
         let mut bots = self.lock_bots();
         let state = bots.get_mut(bot_id).context("That bot is no longer on your server.")?;
         let changed = change(self, state)?;
-        let routines = state.routines.iter().map(|record| record.routine.clone()).collect();
-        state.bot.routines = routines;
-        state.bot.running_routine = state.running.clone();
-        let bot = state.bot.clone();
+        let bot = bot_for_clients(state);
         drop(bots);
         self.send_list(Message::BotUpsert { bot });
         Ok(changed)
     }
+}
+
+/// The bot the clients are told of, with its routines as they are now.
+fn bot_for_clients(state: &mut BotState) -> Bot {
+    state.bot.routines = state.routines.iter().map(|record| record.routine.clone()).collect();
+    state.bot.running_routine = state.running.clone();
+    state.bot.clone()
 }
 
 struct Due {

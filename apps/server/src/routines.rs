@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use motile_protocol::wire::{Day, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, Trigger, WatchCheck};
+use motile_protocol::wire::{
+    Day, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, Trigger, WatchCheck, WatchChecked,
+};
 use rusqlite::params;
 use sha2::{Digest, Sha256};
 
@@ -84,6 +86,7 @@ pub fn tidy_memory(bot_id: &str, time_zone: &str, now: f64) -> RoutineRecord {
         missed: MissedRuns::Skip,
         failures: 0,
         last_run: None,
+        checked: None,
         built_in: true,
         created_at: now,
     };
@@ -109,6 +112,7 @@ pub fn new_routine(bot_id: &str, bot_zone: &str, new: NewRoutine, now: f64) -> a
         failures: 0,
         next_run_at: None,
         last_run: None,
+        checked: None,
         built_in: false,
         created_at: now,
     };
@@ -160,6 +164,7 @@ pub fn change_routine(record: &mut RoutineRecord, change: RoutineChange, now: f6
     }
     if !matches!(routine.trigger, Trigger::Watch { .. }) {
         record.watched = None;
+        routine.checked = None;
     }
     record.routine = routine;
     Ok(())
@@ -239,13 +244,46 @@ pub fn next_run(trigger: &Trigger, time_zone: &str, after: f64) -> Option<f64> {
 pub fn run_prompt(routine: &Routine, returned: Option<&str>) -> String {
     let mut prompt = format!("The routine \"{}\" runs now. {}", routine.name, routine.prompt);
     if let (Trigger::Watch { check, .. }, Some(returned)) = (&routine.trigger, returned) {
-        let returned = match returned.char_indices().nth(CHECK_CHARS) {
-            Some((at, _)) => format!("{}\n[cut short]", &returned[..at]),
-            None => returned.to_string(),
-        };
+        let returned = cut_short(returned);
         prompt += &format!("\n\nIts check, `{}`, returns something new:\n\n```\n{returned}\n```", check.text());
     }
     prompt
+}
+
+fn cut_short(returned: &str) -> String {
+    match returned.char_indices().nth(CHECK_CHARS) {
+        Some((at, _)) => format!("{}\n[cut short]", &returned[..at]),
+        None => returned.to_string(),
+    }
+}
+
+/// A watch's check that ran: what it returned, or why it couldn't run.
+pub struct Check {
+    pub at: f64,
+    pub returned: anyhow::Result<String>,
+}
+
+impl Check {
+    /// Notes the check on the watch, and whether what it returned changed since the one before.
+    pub fn note(&self, record: &mut RoutineRecord) -> bool {
+        record.routine.checked = Some(WatchChecked { at: self.at, failed: self.returned.is_err() });
+        let Ok(returned) = &self.returned else { return false };
+        let before = record.watched.replace(digest(returned));
+        before.is_some() && before != record.watched
+    }
+
+    /// What the bot that made or changed the watch is told its check returns now.
+    pub fn told(&self) -> Option<String> {
+        self.returned.as_deref().ok().map(cut_short)
+    }
+}
+
+/// The check of a watch.
+pub fn watched(trigger: &Trigger) -> Option<&WatchCheck> {
+    match trigger {
+        Trigger::Watch { check, .. } => Some(check),
+        _ => None,
+    }
 }
 
 /// What the bot says in its chat once the routine pauses.
@@ -301,7 +339,7 @@ impl Store {
         let connection = self.connection();
         let mut statement = connection.prepare(
             "SELECT id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures, next_run_at, last_run,
-                    built_in, created_at, watched, due_at
+                    built_in, created_at, watched, due_at, checked
              FROM routines ORDER BY created_at",
         )?;
         let routines = statement.query_map([], |row| {
@@ -320,6 +358,9 @@ impl Store {
                 last_run: row
                     .get::<_, Option<String>>(10)?
                     .and_then(|run| serde_json::from_str::<RoutineRun>(&run).ok()),
+                checked: row
+                    .get::<_, Option<String>>(15)?
+                    .and_then(|checked| serde_json::from_str::<WatchChecked>(&checked).ok()),
                 built_in,
                 created_at: row.get(12)?,
             };
@@ -332,8 +373,8 @@ impl Store {
         let routine = &record.routine;
         self.connection().execute(
             "INSERT OR REPLACE INTO routines (id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures,
-                                              next_run_at, last_run, built_in, created_at, watched, due_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                                              next_run_at, last_run, built_in, created_at, watched, due_at, checked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 routine.id,
                 record.bot_id,
@@ -351,6 +392,7 @@ impl Store {
                 routine.created_at,
                 record.watched,
                 record.due_at,
+                routine.checked.as_ref().and_then(|checked| serde_json::to_string(checked).ok()),
             ],
         )?;
         Ok(())

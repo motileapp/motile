@@ -340,6 +340,9 @@ pub struct Routine {
     pub next_run_at: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_run: Option<RoutineRun>,
+    /// A watch's last check, which runs the bot only when what it returns changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked: Option<WatchChecked>,
     /// Made with the bot, as "Tidy memory" is: it can be switched off, not deleted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub built_in: bool,
@@ -423,6 +426,14 @@ pub struct RoutineRun {
     /// In seconds.
     pub took: f64,
     pub outcome: RunOutcome,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub struct WatchChecked {
+    pub at: f64,
+    /// The command couldn't run, or the page couldn't be fetched.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

@@ -64,6 +64,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0047_worktree_last_branch.sql"),
     include_str!("../migrations/0048_bot_memory.sql"),
     include_str!("../migrations/0049_user_messages.sql"),
+    include_str!("../migrations/0050_routine_checked.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
