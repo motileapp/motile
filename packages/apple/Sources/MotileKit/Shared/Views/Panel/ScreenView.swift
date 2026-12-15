@@ -55,8 +55,7 @@ struct ScreenSurface: View {
     }
 }
 
-/// The buttons that take the screen elsewhere, the one that pastes what was copied on this device,
-/// and on iOS the one that shows the keyboard. On iOS it floats only in the system's picture in
+/// The buttons that take the screen elsewhere, and on iOS the one that shows the keyboard. On iOS it floats only in the system's picture in
 /// picture, as a video does.
 struct ScreenButtons: View {
     @Environment(AppStore.self) private var store
@@ -72,10 +71,6 @@ struct ScreenButtons: View {
             #endif
             switch place {
             case .tab:
-                button(.clipboardPaste, help: "Paste what you copied") {
-                    guard let screenID = store.panelTarget?.screenID else { return }
-                    store.screen.paste(screenID)
-                }
                 popOut(last: false)
                 #if os(macOS)
                 button(.pictureInPicture2, help: "Float") { store.rightPanel.floatScreen() }
@@ -256,8 +251,14 @@ struct ScreenStage: View {
     var body: some View {
         let shown = store.screen.shown[screenID]
         let watchedOnly = place == .float
-        picture(shown: shown, watchedOnly: watchedOnly)
-        .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(screenID))
+        Color.clear
+        .overlay {
+            picture(shown: shown, watchedOnly: watchedOnly)
+                .allowsHitTesting(!watchedOnly && shown?.status == .showing && !store.screen.asksToUnlock(screenID))
+                #if os(iOS)
+                .ignoresSafeArea(.keyboard, edges: watchedOnly ? [] : .all)
+                #endif
+        }
         .overlay { over(shown) }
         .overlay {
             if place != .float, shown?.status == .showing, shown?.empty == true, !store.screen.asksToUnlock(screenID) {

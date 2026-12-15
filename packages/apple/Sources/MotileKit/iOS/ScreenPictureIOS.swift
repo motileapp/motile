@@ -44,7 +44,8 @@ struct ScreenPicture: UIViewRepresentable {
 }
 
 final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
-    private let display = AVSampleBufferDisplayLayer()
+    private let displayView = ScreenDisplayView()
+    private var display: AVSampleBufferDisplayLayer { displayView.display }
     private let cursor = UIImageView(image: PlatformImage.symbol(.mousePointer2, size: .md).withRenderingMode(.alwaysTemplate))
     private let keyboard = ScreenKeyboard()
     /// The modifiers the keyboard's key bar holds for the next key.
@@ -96,6 +97,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private var twoFingers = TwoFingers.undecided
     /// The zoom and the pinch's scale when it started zooming, and the point of the screen under the fingers.
     private var pinchStart: (zoom: CGFloat, scale: CGFloat, anchor: CGPoint)?
+    /// Where the keyboard is, on its screen.
+    private var keyboardFrame: (frame: CGRect, screen: UIScreen?)?
 
     /// Two fingers scroll, unless they pinch first, which zooms in or out about them and moves the
     /// picture with them.
@@ -118,7 +121,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         super.init(frame: .zero)
         clipsToBounds = true
         display.videoGravity = .resizeAspect
-        layer.addSublayer(display)
+        displayView.isUserInteractionEnabled = false
+        addSubview(displayView)
         cursor.tintColor = Theme.foreground
         cursor.layer.shadowColor = UIColor.black.cgColor
         cursor.layer.shadowOpacity = 0.6
@@ -129,6 +133,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         keyboard.bar = keyBar()
         addSubview(keyboard)
         addGestures()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -147,19 +153,30 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
 
     // MARK: Drawing
 
+    /// The part of the view the keyboard leaves uncovered, which the picture keeps to. The view
+    /// keeps its size under the keyboard, as SwiftUI's own avoidance counts the key bar a step late.
+    private var uncovered: CGRect {
+        guard let keyboardFrame else { return bounds }
+        let keys = keyboardFrame.screen.map { convert(keyboardFrame.frame, from: $0.coordinateSpace) } ?? keyboardFrame.frame
+        guard bounds.intersects(keys) else { return bounds }
+        return CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(keys.minY - bounds.minY, 0))
+    }
+
     /// Where the picture is in the view at its own size: the screen fitted to it.
     private var picture: CGRect {
-        guard let screenSize else { return bounds }
-        return AVMakeRect(aspectRatio: screenSize, insideRect: bounds)
+        let uncovered = uncovered
+        guard let screenSize else { return uncovered }
+        return AVMakeRect(aspectRatio: screenSize, insideRect: uncovered)
     }
 
     /// Where the picture is zoomed in, with `middle` in the view's middle as far as it can be
     /// without leaving room around it.
     private var zoomed: CGRect {
         let picture = picture
+        let room = uncovered
         let size = CGSize(width: picture.width * zoom, height: picture.height * zoom)
-        let x = Self.placed(bounds.midX - middle.x * size.width, size.width, within: bounds.minX, bounds.maxX)
-        let y = Self.placed(bounds.midY - middle.y * size.height, size.height, within: bounds.minY, bounds.maxY)
+        let x = Self.placed(room.midX - middle.x * size.width, size.width, within: room.minX, room.maxX)
+        let y = Self.placed(room.midY - middle.y * size.height, size.height, within: room.minY, room.maxY)
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
@@ -173,13 +190,14 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     /// Takes `middle` back to where the picture can be.
     private func keepCenter() {
         let zoomed = zoomed
+        let room = uncovered
         guard zoomed.width > 0, zoomed.height > 0 else { return }
-        middle = CGPoint(x: (bounds.midX - zoomed.minX) / zoomed.width, y: (bounds.midY - zoomed.minY) / zoomed.height)
+        middle = CGPoint(x: (room.midX - zoomed.minX) / zoomed.width, y: (room.midY - zoomed.minY) / zoomed.height)
     }
 
     /// The part of the screen the view shows, as parts of it.
     private func seen(in zoomed: CGRect) -> CGRect {
-        let shown = bounds.intersection(zoomed)
+        let shown = uncovered.intersection(zoomed)
         return CGRect(
             x: (shown.minX - zoomed.minX) / zoomed.width, y: (shown.minY - zoomed.minY) / zoomed.height, width: shown.width / zoomed.width,
             height: shown.height / zoomed.height)
@@ -189,27 +207,37 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         super.layoutSubviews()
         zoomInOnFocus()
         let zoomed = zoomed
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        display.frame = zoomed
-        CATransaction.commit()
+        displayView.frame = zoomed
         let side = cursor.image?.size ?? .zero
         let shown = CGPoint(x: zoomed.minX + pointer.x * zoomed.width, y: zoomed.minY + pointer.y * zoomed.height)
         // The arrow's tip is at its square's top left corner, a little inside it.
         cursor.frame = CGRect(origin: CGPoint(x: shown.x - side.width * 0.2, y: shown.y - side.height * 0.2), size: side)
     }
 
+    /// Moves the picture out of the keyboard's way along with it.
+    @objc private func keyboardMoves(_ note: Notification) {
+        guard let info = note.userInfo, let end = info[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        keyboardFrame = (end, note.object as? UIScreen)
+        let duration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0
+        let curve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? UInt ?? 0
+        setNeedsLayout()
+        UIView.animate(withDuration: duration, delay: 0, options: [UIView.AnimationOptions(rawValue: curve << 16), .beginFromCurrentState]) {
+            self.layoutIfNeeded()
+        }
+    }
+
     /// Zooms in until the focus fills most of the view, with it and the pointer in the middle, once
     /// it is seen and the screen's size is known.
     private func zoomInOnFocus() {
-        guard visible, let focus, focus != zoomedFocus, screenSize != nil, !bounds.isEmpty else { return }
+        let room = uncovered
+        guard visible, let focus, focus != zoomedFocus, screenSize != nil, !room.isEmpty else { return }
         zoomedFocus = focus
         let zoomedIn = zoomedIn
         DispatchQueue.main.async { zoomedIn(focus) }
         let area = focus.area
         guard area.width > 0, area.height > 0 else { return }
         let picture = picture
-        let fits = min(bounds.width / (area.width * picture.width), bounds.height / (area.height * picture.height)) * 0.9
+        let fits = min(room.width / (area.width * picture.width), room.height / (area.height * picture.height)) * 0.9
         zoom = min(max(fits, Self.zooms.lowerBound), Self.zooms.upperBound)
         middle = CGPoint(x: area.midX, y: area.midY)
         keepCenter()
@@ -287,9 +315,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
     private func followPointer(in zoomed: CGRect) {
         guard zoom > 1 else { return }
         let at = CGPoint(x: zoomed.minX + pointer.x * zoomed.width, y: zoomed.minY + pointer.y * zoomed.height)
-        let reach = min(Self.edgeReach, bounds.width / 4, bounds.height / 4)
-        let dx = min(at.x - (bounds.minX + reach), 0) + max(at.x - (bounds.maxX - reach), 0)
-        let dy = min(at.y - (bounds.minY + reach), 0) + max(at.y - (bounds.maxY - reach), 0)
+        let room = uncovered
+        let reach = min(Self.edgeReach, room.width / 4, room.height / 4)
+        let dx = min(at.x - (room.minX + reach), 0) + max(at.x - (room.maxX - reach), 0)
+        let dy = min(at.y - (room.minY + reach), 0) + max(at.y - (room.maxY - reach), 0)
         guard dx != 0 || dy != 0 else { return }
         middle.x += dx / zoomed.width
         middle.y += dy / zoomed.height
@@ -376,7 +405,8 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         let picture = picture
         let size = CGSize(width: picture.width * zoom, height: picture.height * zoom)
         // The point of the screen the fingers started on stays under them.
-        middle = CGPoint(x: (bounds.midX - at.x) / size.width + start.anchor.x, y: (bounds.midY - at.y) / size.height + start.anchor.y)
+        let room = uncovered
+        middle = CGPoint(x: (room.midX - at.x) / size.width + start.anchor.x, y: (room.midY - at.y) / size.height + start.anchor.y)
         keepCenter()
         setNeedsLayout()
     }
@@ -436,10 +466,10 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
 
     private func keyBar() -> UIView {
         let bar = ScreenKeyBar(
-            held: heldKeys, key: { [weak self] code in self?.tap(code) }, paste: { [weak self] in self?.paste() },
-            hide: { [weak self] in _ = self?.keyboard.resignFirstResponder() })
+            held: heldKeys, key: { [weak self] code in self?.tap(code) }, paste: { [weak self] in self?.paste() })
         let host = UIHostingController(rootView: bar)
         host.sizingOptions = .intrinsicContentSize
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.autoresizingMask = .flexibleWidth
         host.view.frame.size = host.view.intrinsicContentSize
@@ -452,6 +482,12 @@ final class ScreenPictureView: UIView, UIGestureRecognizerDelegate {
         input(ScreenModel.copied(text))
         ScreenModel.pasted(text).forEach(input)
     }
+}
+
+/// The stream's layer as a view's, which moves along with the keyboard.
+private final class ScreenDisplayView: UIView {
+    override class var layerClass: AnyClass { AVSampleBufferDisplayLayer.self }
+    var display: AVSampleBufferDisplayLayer { layer as! AVSampleBufferDisplayLayer }
 }
 
 /// The keyboard on the screen, whose text and keys go to the server.

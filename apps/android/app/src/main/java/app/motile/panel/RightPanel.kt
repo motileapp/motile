@@ -250,9 +250,6 @@ sealed interface PanelTab {
         }
 
     companion object {
-        /** A bot's tabs, always open in this order. */
-        fun bot(screen: Boolean): List<PanelTab> = listOf(Routines, Pages, Agents, Memory, Files, Media) + if (screen) listOf(Screen) else emptyList()
-
         /** A group chat's tabs, always open in this order. */
         val group: List<PanelTab> get() = listOf(Members, Media)
 
@@ -396,15 +393,9 @@ data class PanelDetail(
     }
 }
 
-/** The order of a blank tab's rows, alike on every device. */
-object LauncherOrder {
-    val default: List<PanelTab> = listOf(
-        PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest, PanelTab.PullRequests,
-        PanelTab.Actions,
-        PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
-    )
-
-    /** The saved order without the ids it doesn't know, and with the rows it lacks after the ones they follow by default. */
+/** An order of tabs the user drags them into, alike on every device: a blank tab's rows, or a bot's tabs. */
+class PanelOrder(val default: List<PanelTab>) {
+    /** The saved order without the ids it doesn't know, and with the tabs it lacks after the ones they follow by default. */
     fun of(ids: List<String>): List<PanelTab> {
         val order = ids.distinct().mapNotNull { id -> default.firstOrNull { it.id == id } }.toMutableList()
         default.forEachIndexed { index, tab ->
@@ -415,14 +406,27 @@ object LauncherOrder {
         return order
     }
 
-    /** `order` with `tab` moved to `index` among the `shown` rows without it: before the shown row it lands before, or after the last one. */
-    fun moving(order: List<PanelTab>, tab: PanelTab, index: Int, shown: List<PanelTab>): List<PanelTab> {
-        val others = shown - tab
-        val rest = order - tab
-        if (rest.size == order.size || others.isEmpty()) return order
-        val at = others.getOrNull(index.coerceAtLeast(0))?.let(rest::indexOf) ?: (rest.indexOf(others.last()) + 1)
-        if (at < 0) return order
-        return rest.toMutableList().apply { add(at, tab) }
+    companion object {
+        val launcher = PanelOrder(
+            listOf(
+                PanelTab.Agents, PanelTab.SideChat.launcher, PanelTab.Files, PanelTab.Terminal.launcher, PanelTab.Diff, PanelTab.PullRequest,
+                PanelTab.PullRequests, PanelTab.Actions, PanelTab.Linear, PanelTab.Ricrac, PanelTab.Media, PanelTab.Screen,
+            ),
+        )
+
+        val bot = PanelOrder(
+            listOf(PanelTab.Routines, PanelTab.Media, PanelTab.Pages, PanelTab.Agents, PanelTab.Screen, PanelTab.Memory, PanelTab.Files),
+        )
+
+        /** `order` with `tab` moved to `index` among the `shown` tabs without it: before the shown tab it lands before, or after the last one. */
+        fun moving(order: List<PanelTab>, tab: PanelTab, index: Int, shown: List<PanelTab>): List<PanelTab> {
+            val others = shown - tab
+            val rest = order - tab
+            if (rest.size == order.size || others.isEmpty()) return order
+            val at = others.getOrNull(index.coerceAtLeast(0))?.let(rest::indexOf) ?: (rest.indexOf(others.last()) + 1)
+            if (at < 0) return order
+            return rest.toMutableList().apply { add(at, tab) }
+        }
     }
 }
 
@@ -543,7 +547,15 @@ class RightPanel {
 
     /** The order of a blank tab's rows on every device, the hidden ones too. */
     val launcherOrder: List<PanelTab>
-        get() = LauncherOrder.of(store?.preferences?.strings(AccountPreferences.LAUNCHER) ?: emptyList())
+        get() = PanelOrder.launcher.of(store?.preferences?.strings(AccountPreferences.LAUNCHER) ?: emptyList())
+
+    /** A bot's tabs in the order they were dragged into, alike for every bot and on every device, its screen too. */
+    val botOrder: List<PanelTab>
+        get() = PanelOrder.bot.of(store?.preferences?.strings(AccountPreferences.BOT_TABS) ?: emptyList())
+
+    /** The tabs a bot shows: its screen only where it has one. */
+    val botTabs: List<PanelTab>
+        get() = botOrder.filter { it != PanelTab.Screen || store?.showsScreen == true }
 
     /** Counts up when a blank tab should take the keyboard. */
     var launcherFocus by mutableIntStateOf(0)
@@ -564,8 +576,14 @@ class RightPanel {
 
     /** Moves the row to `index` among the `shown` rows without it, and the hidden ones keep their places. */
     fun moveLauncherRow(tab: PanelTab, index: Int, shown: List<PanelTab>) {
-        val order = LauncherOrder.moving(launcherOrder, tab, index, shown)
+        val order = PanelOrder.moving(launcherOrder, tab, index, shown)
         store?.preferences?.set(AccountPreferences.LAUNCHER, order.map { it.id })
+    }
+
+    /** Moves a bot's tab to `index` among the ones it shows, for every bot, and its screen keeps its place where it has none. */
+    fun moveBotTab(tab: PanelTab, index: Int) {
+        val order = PanelOrder.moving(botOrder, tab, index, botTabs)
+        store?.preferences?.set(AccountPreferences.BOT_TABS, order.map { it.id })
     }
 
     private fun loadTabs(): Map<String, PanelTabs> {
@@ -582,7 +600,7 @@ class RightPanel {
         get() {
             var tabs = key?.let { tabsByKey[it] } ?: PanelTabs()
             store?.takeIf { it.selectedChat }?.let { store ->
-                val fixed = if (store.selectedGroup != null) PanelTab.group else PanelTab.bot(store.showsScreen)
+                val fixed = if (store.selectedGroup != null) PanelTab.group else botTabs
                 val active = tabs.active?.takeIf { it in fixed } ?: fixed.first()
                 return tabs.copy(tabs = fixed, active = active)
             }

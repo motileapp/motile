@@ -46,6 +46,7 @@ final class TerminalView: UIView, UIScrollViewDelegate, UIKeyInput, UIEditMenuIn
     private lazy var keyBar: UIView = {
         let host = UIHostingController(rootView: TerminalKeyBar(keys: keys))
         host.sizingOptions = .intrinsicContentSize
+        host.safeAreaRegions = []
         host.view.backgroundColor = .clear
         host.view.autoresizingMask = .flexibleWidth
         host.view.frame.size = host.view.intrinsicContentSize

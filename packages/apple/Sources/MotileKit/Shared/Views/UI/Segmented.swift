@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A short row of choices of which one is on, in a track on the background with the border
+/// A short row of choices of which one is on, or several, in a track on the background with the border
 /// around it. The choices touch each other and the track's edge, so no click falls between them;
 /// their light is drawn `inset` from their edges, as the sidebar's rows are.
 struct Segmented<Value: Hashable>: View {
@@ -13,7 +13,8 @@ struct Segmented<Value: Hashable>: View {
     static var compactRadius: CGFloat { Radius.md }
 
     private let options: [(title: String, symbol: Symbol?, value: Value)]
-    @Binding private var selection: Value
+    private let isSelected: (Value) -> Bool
+    private let choose: (Value) -> Void
     private let size: ControlSize
     private let fills: Bool
     private var compact = false
@@ -24,7 +25,20 @@ struct Segmented<Value: Hashable>: View {
     /// With `fills`, the choices share the whole width they are given.
     init(_ options: [(title: String, value: Value)], selection: Binding<Value>, size: ControlSize = .regular, fills: Bool = false) {
         self.options = options.map { ($0.title, nil, $0.value) }
-        _selection = selection
+        isSelected = { $0 == selection.wrappedValue }
+        choose = { selection.wrappedValue = $0 }
+        self.size = size
+        self.fills = fills
+    }
+
+    /// Choices of which several can be on, `selected`; `toggle` turns the one clicked on or off.
+    init(
+        _ options: [(title: String, value: Value)], selected: Set<Value>, size: ControlSize = .regular, fills: Bool = false,
+        toggle: @escaping (Value) -> Void
+    ) {
+        self.options = options.map { ($0.title, nil, $0.value) }
+        isSelected = { selected.contains($0) }
+        choose = toggle
         self.size = size
         self.fills = fills
     }
@@ -36,7 +50,8 @@ struct Segmented<Value: Hashable>: View {
         fills: Bool = false, compact: Bool = false, lit: Value? = nil, hovered: Binding<Value?>? = nil
     ) {
         self.options = options.map { ($0.title, $0.symbol, $0.value) }
-        _selection = selection
+        isSelected = { $0 == selection.wrappedValue }
+        choose = { selection.wrappedValue = $0 }
         self.size = size
         self.fills = fills
         self.compact = compact
@@ -50,10 +65,10 @@ struct Segmented<Value: Hashable>: View {
             ForEach(options.indices, id: \.self) { index in
                 let option = options[index]
                 Segment(
-                    title: option.title, symbol: option.symbol, selected: option.value == selection, lit: option.value == lit, size: size,
+                    title: option.title, symbol: option.symbol, selected: isSelected(option.value), lit: option.value == lit, size: size,
                     radius: compact ? Self.compactRadius - Self.inset - Self.border : size.radius, fills: fills, margin: margin(at: index)
                 ) {
-                    selection = option.value
+                    choose(option.value)
                 }
                 .onHover { inside in
                     guard let hovered else { return }

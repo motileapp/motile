@@ -309,23 +309,6 @@ impl Store {
         self.screens.shared_clipboard.insert(server_id.to_string(), text);
     }
 
-    /// Types the text copied on this device on the screen, each line break as Return, and copies
-    /// it there too.
-    pub fn paste_to_screen(&mut self, server_id: &str, cx: &App) {
-        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else { return };
-        self.copy_to_screen(server_id, text.clone());
-        for (index, line) in text.replace("\r\n", "\n").split('\n').enumerate() {
-            if index > 0 {
-                for down in [true, false] {
-                    self.screen_input(server_id, ScreenInput::Key { code: "Enter".into(), down });
-                }
-            }
-            if !line.is_empty() {
-                self.screen_input(server_id, ScreenInput::Text { text: line.into() });
-            }
-        }
-    }
-
     /// Unlocks the Mac's lock screen, and keeps the user and password for the next time.
     pub fn unlock_screen(&mut self, server_id: &str, user: String, password: String) {
         self.screens

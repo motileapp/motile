@@ -34,7 +34,7 @@ import app.motile.theme.opacity
 import app.motile.theme.shadow
 
 /**
- * A short row of choices of which one is on, in a track with the border around it. The choices
+ * A short row of choices of which one is on, or several, in a track with the border around it. The choices
  * touch each other and the track's edge, so no press falls between them; their light is drawn
  * `inset` from their edges, as the sidebar's rows are.
  */
@@ -54,6 +54,28 @@ fun <T> Segmented(
     size: ControlSize = ControlSize.Regular,
     fills: Boolean = false,
     symbols: (T) -> Symbol? = { null },
+) = Segments(options, { it == selection }, onSelect, modifier, size, fills, symbols)
+
+/** Choices of which several can be on, `selected`; `onToggle` turns the one pressed on or off. */
+@Composable
+fun <T> Segmented(
+    options: List<Pair<String, T>>,
+    selected: Set<T>,
+    onToggle: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    size: ControlSize = ControlSize.Regular,
+    fills: Boolean = false,
+) = Segments(options, { it in selected }, onToggle, modifier, size, fills) { null }
+
+@Composable
+private fun <T> Segments(
+    options: List<Pair<String, T>>,
+    isSelected: (T) -> Boolean,
+    onPress: (T) -> Unit,
+    modifier: Modifier,
+    size: ControlSize,
+    fills: Boolean,
+    symbols: (T) -> Symbol?,
 ) {
     val palette = LocalPalette.current
     val enabled = LocalEnabled.current
@@ -75,7 +97,7 @@ fun <T> Segmented(
                     end = if (index == options.lastIndex) edge else half,
                     bottom = edge,
                 )
-                Segment(title, symbols(value), value == selection, size, margin, fills, if (fills) Modifier.weight(1f) else Modifier) { onSelect(value) }
+                Segment(title, symbols(value), isSelected(value), size, margin, fills, if (fills) Modifier.weight(1f) else Modifier) { onPress(value) }
             }
         }
     }

@@ -1847,7 +1847,7 @@ impl RenderOnce for Switch {
 
 type OnHover = Rc<dyn Fn(usize, bool, &mut Window, &mut App)>;
 
-/// A short row of choices of which one is on, in a track with the border around it. The choices
+/// A short row of choices of which one is on, or several, in a track with the border around it. The choices
 /// touch each other and the track's edge, so no click falls between them; their light is drawn
 /// inset from their edges. The chosen one stands on the track in its own colour with a small
 /// shadow; another lies on the track's accent while the pointer is over it, a press holds it or
@@ -1857,7 +1857,7 @@ pub struct Segmented {
     id: ElementId,
     /// Each choice's title, and the symbol it shows in place of it when it has one.
     options: Vec<(SharedString, Option<SharedString>)>,
-    selected: usize,
+    selected: Vec<usize>,
     size: ControlSize,
     fills: bool,
     /// It lies in a dropdown, as round as the dropdown's corners.
@@ -1883,7 +1883,7 @@ impl Segmented {
         Self {
             id: id.into(),
             options: options.into_iter().map(|title| (title, None)).collect(),
-            selected,
+            selected: vec![selected],
             size: ControlSize::Regular,
             fills: false,
             compact: false,
@@ -1892,6 +1892,12 @@ impl Segmented {
             on_select: None,
             on_hover: None,
         }
+    }
+
+    /// Choices of which several can be on, `selected`; a click on one is for the caller to turn
+    /// on or off.
+    pub fn many(id: impl Into<ElementId>, options: Vec<SharedString>, selected: Vec<usize>) -> Self {
+        Self { selected, ..Self::new(id, options, 0) }
     }
 
     /// Choices that are only their symbols, each named when the pointer rests on it.
@@ -1949,7 +1955,7 @@ impl RenderOnce for Segmented {
         let lights: Vec<f32> = (0..self.options.len())
             .map(|index| {
                 let id = ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), format!("light-{index}").into());
-                motion::eased(id, if index == self.selected { 1. } else { 0. }, motion::QUICK, window, cx)
+                motion::eased(id, if self.selected.contains(&index) { 1. } else { 0. }, motion::QUICK, window, cx)
             })
             .collect();
         let c = colors(cx);
@@ -1976,7 +1982,7 @@ impl RenderOnce for Segmented {
             .cursor_default()
             .when(disabled, |track| track.opacity(c.opacity(Opacity::Disabled)))
             .children(self.options.into_iter().enumerate().map(|(index, (title, symbol))| {
-                let selected = index == self.selected;
+                let selected = self.selected.contains(&index);
                 let on_select = on_select.clone();
                 let margin = crate::ui::edges(
                     Self::INSET,

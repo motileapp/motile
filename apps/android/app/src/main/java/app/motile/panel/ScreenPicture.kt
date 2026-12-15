@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.Alignment
 import app.motile.core.ScreenID
 import app.motile.core.TerminalModel
+import app.motile.ui.fadesHiddenSides
 import app.motile.ui.pressable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -184,7 +185,7 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
             )
         }
         if (controls && typing && WindowInsets.isImeVisible) {
-            ScreenKeyBar(held, key = { keyboard.value?.tap(it) }, paste = { screen.paste(serverID) }, hide = { keyboard.value?.hide() })
+            ScreenKeyBar(held, key = { keyboard.value?.tap(it) }, paste = { screen.paste(serverID) })
         }
     }
 }
@@ -211,30 +212,33 @@ class ScreenHeldKeys {
 
 /**
  * The keys a phone's keyboard lacks, over it: escape, tab, the modifiers, which hold for the next key,
- * the arrows, which repeat while held, and paste, in a row that scrolls, and one at the end that puts
- * the keyboard away.
+ * the arrows, which repeat while held, and paste, in a row that scrolls and fades out at an end with
+ * more behind it.
  */
 @Composable
-private fun ScreenKeyBar(held: ScreenHeldKeys, key: (String) -> Unit, paste: () -> Unit, hide: () -> Unit) {
+private fun ScreenKeyBar(held: ScreenHeldKeys, key: (String) -> Unit, paste: () -> Unit) {
+    val scroll = rememberScrollState()
     Column(Modifier.fillMaxWidth().background(LocalPalette.current.backgroundSecondary)) {
         PanelLine()
-        Row(Modifier.fillMaxWidth().height(pressable(40f)), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BarKey("Esc") { key("Escape") }
-                BarKey("Tab") { key("Tab") }
-                BarKey("Ctrl", selected = held.control) { held.control = !held.control }
-                BarKey(if (held.mac) "Opt" else "Alt", selected = held.alt) { held.alt = !held.alt }
-                BarKey(if (held.mac) "Cmd" else "Super", selected = held.meta) { held.meta = !held.meta }
-                BarKey(icon = Symbol.ArrowLeft, help = "Left", repeats = true) { key("ArrowLeft") }
-                BarKey(icon = Symbol.ArrowUp, help = "Up", repeats = true) { key("ArrowUp") }
-                BarKey(icon = Symbol.ArrowDown, help = "Down", repeats = true) { key("ArrowDown") }
-                BarKey(icon = Symbol.ArrowRight, help = "Right", repeats = true) { key("ArrowRight") }
-                BarKey("Paste", press = paste)
-            }
-            Box(Modifier.padding(horizontal = 4.dp)) { BarKey(icon = Symbol.KeyboardOff, help = "Hide the keyboard", press = hide) }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(pressable(40f))
+                .fadesHiddenSides(scroll, ChatTab.fade, ramp = ChatTab.fadeRamp)
+                .horizontalScroll(scroll)
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BarKey("Esc") { key("Escape") }
+            BarKey("Tab") { key("Tab") }
+            BarKey("Ctrl", selected = held.control) { held.control = !held.control }
+            BarKey(if (held.mac) "Opt" else "Alt", selected = held.alt) { held.alt = !held.alt }
+            BarKey(if (held.mac) "Cmd" else "Super", selected = held.meta) { held.meta = !held.meta }
+            BarKey(icon = Symbol.ArrowLeft, help = "Left", repeats = true) { key("ArrowLeft") }
+            BarKey(icon = Symbol.ArrowUp, help = "Up", repeats = true) { key("ArrowUp") }
+            BarKey(icon = Symbol.ArrowDown, help = "Down", repeats = true) { key("ArrowDown") }
+            BarKey(icon = Symbol.ArrowRight, help = "Right", repeats = true) { key("ArrowRight") }
+            BarKey("Paste", press = paste)
         }
     }
 }

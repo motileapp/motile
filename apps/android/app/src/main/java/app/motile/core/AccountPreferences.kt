@@ -76,6 +76,7 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         const val TURN_CHANGES = "transcript.turnChanges"
         const val AUTO_ARCHIVE_DAYS = "threads.autoArchiveDays"
         const val LAUNCHER = "panel.launcher"
+        const val BOT_TABS = "panel.botTabs"
         const val MERGE_METHODS = "pullRequest.methods"
         const val NEW_ACCESS = "new.access"
         const val NEW_WORKTREE = "new.worktree"

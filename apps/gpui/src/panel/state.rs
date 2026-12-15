@@ -94,13 +94,6 @@ impl PanelTab {
     /// What the launcher offers to open a terminal with.
     pub const NEW_TERMINAL: PanelTab = PanelTab::Terminal(String::new());
 
-    /// A bot's tabs, always open in this order.
-    pub fn bot(screen: bool) -> Vec<PanelTab> {
-        let tabs =
-            [PanelTab::Routines, PanelTab::Pages, PanelTab::Agents, PanelTab::Memory, PanelTab::Files, PanelTab::Media];
-        tabs.into_iter().chain(screen.then_some(PanelTab::Screen)).collect()
-    }
-
     /// A group chat's tabs, always open in this order.
     pub fn group() -> Vec<PanelTab> {
         vec![PanelTab::Members, PanelTab::Media]
@@ -347,29 +340,40 @@ pub static LAUNCHER: [PanelTab; 12] = [
     PanelTab::Screen,
 ];
 
-/// The launcher's rows in the order saved by their ids. What is no longer a row is dropped, and
-/// a row the order lacks goes after the one before it in `LAUNCHER`, or first.
-pub fn launcher_order(saved: &[String]) -> Vec<PanelTab> {
+/// A bot's tabs, in the order they open in until the user moves them, alike for every bot.
+pub static BOT_TABS: [PanelTab; 7] = [
+    PanelTab::Routines,
+    PanelTab::Media,
+    PanelTab::Pages,
+    PanelTab::Agents,
+    PanelTab::Screen,
+    PanelTab::Memory,
+    PanelTab::Files,
+];
+
+/// `defaults` in the order saved by their ids, as the launcher's rows or a bot's tabs. What is not
+/// among them is dropped, and one the order lacks goes after the one before it in `defaults`, or first.
+pub fn saved_order(defaults: &[PanelTab], saved: &[String]) -> Vec<PanelTab> {
     let mut order: Vec<PanelTab> = Vec::new();
     for id in saved {
-        let Some(tab) = LAUNCHER.iter().find(|tab| tab.id() == *id) else { continue };
+        let Some(tab) = defaults.iter().find(|tab| tab.id() == *id) else { continue };
         if !order.contains(tab) {
             order.push(tab.clone());
         }
     }
-    for (place, tab) in LAUNCHER.iter().enumerate() {
+    for (place, tab) in defaults.iter().enumerate() {
         if order.contains(tab) {
             continue;
         }
-        let before = place.checked_sub(1).and_then(|before| order.iter().position(|kept| *kept == LAUNCHER[before]));
+        let before = place.checked_sub(1).and_then(|before| order.iter().position(|kept| *kept == defaults[before]));
         order.insert(before.map_or(0, |before| before + 1), tab.clone());
     }
     order
 }
 
-/// Moves the launcher's `row` to `index` among the `shown` rows without it: right before the
-/// shown row it lands before, or right after the last. The hidden rows keep their places.
-pub fn place_launcher_row(order: &mut Vec<PanelTab>, shown: &[PanelTab], row: &PanelTab, index: usize) {
+/// Moves `row` to `index` among the `shown` rows without it: right before the shown row it lands
+/// before, or right after the last. The hidden rows keep their places.
+pub fn place_in_order(order: &mut Vec<PanelTab>, shown: &[PanelTab], row: &PanelTab, index: usize) {
     let others: Vec<&PanelTab> = shown.iter().filter(|tab| *tab != row).collect();
     let (anchor, after) = match others.get(index) {
         Some(anchor) => (*anchor, false),
@@ -1098,16 +1102,20 @@ impl Store {
 
     /// The order of a blank tab's rows, hidden ones too.
     fn launcher(&self) -> Vec<PanelTab> {
-        let saved: Vec<Value> = self.preferences.get(preferences::PANEL_LAUNCHER).unwrap_or_default();
-        let ids: Vec<String> = saved.iter().filter_map(Value::as_str).map(String::from).collect();
-        launcher_order(&ids)
+        saved_order(&LAUNCHER, &self.saved_ids(preferences::PANEL_LAUNCHER))
+    }
+
+    /// The ids of an order of tabs saved in the preference `name`.
+    pub(crate) fn saved_ids(&self, name: &str) -> Vec<String> {
+        let saved: Vec<Value> = self.preferences.get(name).unwrap_or_default();
+        saved.iter().filter_map(Value::as_str).map(String::from).collect()
     }
 
     /// Moves the launcher's row to `index` among the rows it shows without it.
     pub fn move_launcher_row(&mut self, row: &PanelTab, index: usize) {
         let shown = self.launcher_rows();
         let mut order = self.launcher();
-        place_launcher_row(&mut order, &shown, row, index);
+        place_in_order(&mut order, &shown, row, index);
         let saved: Vec<String> = order.iter().map(PanelTab::id).collect();
         self.set_preference(preferences::PANEL_LAUNCHER, saved);
     }
@@ -1756,7 +1764,7 @@ pub fn file_symbol(path: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{DetailBack, LAUNCHER, PanelTab, PanelTabs, folders_of, launcher_order, place_launcher_row};
+    use super::{BOT_TABS, DetailBack, LAUNCHER, PanelTab, PanelTabs, folders_of, place_in_order, saved_order};
 
     fn ids(order: &[PanelTab]) -> Vec<String> {
         order.iter().map(PanelTab::id).collect()
@@ -1784,7 +1792,8 @@ mod tests {
 
     #[test]
     fn a_saved_launcher_order_drops_unknown_rows_and_puts_missing_ones_after_their_neighbour() {
-        let order = launcher_order(&saved(&["ricrac", "gone", "diff", "files", "diff", "linear", "pull_request"]));
+        let order =
+            saved_order(&LAUNCHER, &saved(&["ricrac", "gone", "diff", "files", "diff", "linear", "pull_request"]));
         assert_eq!(
             ids(&order),
             saved(&[
@@ -1810,7 +1819,7 @@ mod tests {
             LAUNCHER.iter().filter(|tab| !matches!(tab, PanelTab::PullRequests | PanelTab::Linear)).cloned().collect();
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Ricrac, 0);
+        place_in_order(&mut order, &shown, &PanelTab::Ricrac, 0);
         assert_eq!(
             ids(&order),
             saved(&[
@@ -1830,7 +1839,7 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 7);
+        place_in_order(&mut order, &shown, &PanelTab::Agents, 7);
         assert_eq!(
             ids(&order),
             saved(&[
@@ -1850,7 +1859,7 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Agents, 6);
+        place_in_order(&mut order, &shown, &PanelTab::Agents, 6);
         assert_eq!(
             ids(&order),
             saved(&[
@@ -1870,7 +1879,7 @@ mod tests {
         );
 
         let mut order = LAUNCHER.to_vec();
-        place_launcher_row(&mut order, &shown, &PanelTab::Files, 2);
+        place_in_order(&mut order, &shown, &PanelTab::Files, 2);
         assert_eq!(order, LAUNCHER.to_vec());
     }
 
@@ -1889,10 +1898,18 @@ mod tests {
     }
 
     #[test]
-    fn a_bot_s_files_come_after_its_memory() {
-        let ids = |screen| ids(&PanelTab::bot(screen));
-        assert_eq!(ids(false), saved(&["routines", "pages", "agents", "memory", "files", "media"]));
-        assert_eq!(ids(true).last().map(String::as_str), Some("screen"));
+    fn a_bot_s_tabs_start_in_their_order_and_its_screen_keeps_its_place_where_it_is_hidden() {
+        let order = saved_order(&BOT_TABS, &[]);
+        assert_eq!(ids(&order), saved(&["routines", "media", "pages", "agents", "screen", "memory", "files"]));
+        let shown: Vec<PanelTab> = order.iter().filter(|tab| **tab != PanelTab::Screen).cloned().collect();
+
+        let mut moved = order.clone();
+        place_in_order(&mut moved, &shown, &PanelTab::Files, 0);
+        assert_eq!(ids(&moved), saved(&["files", "routines", "media", "pages", "agents", "screen", "memory"]));
+
+        let mut moved = order.clone();
+        place_in_order(&mut moved, &shown, &PanelTab::Routines, 5);
+        assert_eq!(ids(&moved), saved(&["media", "pages", "agents", "screen", "memory", "files", "routines"]));
     }
 
     fn file(path: &str) -> PanelTab {
@@ -1900,7 +1917,7 @@ mod tests {
     }
 
     fn chat(active: PanelTab) -> PanelTabs {
-        PanelTabs { tabs: PanelTab::bot(false), active: Some(active), ..Default::default() }
+        PanelTabs { tabs: BOT_TABS.to_vec(), active: Some(active), ..Default::default() }
     }
 
     #[test]

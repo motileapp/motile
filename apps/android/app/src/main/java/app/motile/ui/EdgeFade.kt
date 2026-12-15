@@ -31,13 +31,34 @@ object EdgeFade {
  * strongest once `ramp` is hidden.
  */
 fun Modifier.fadesHiddenSides(state: ScrollState, length: Dp = EdgeFade.side, overhang: Dp = 0.dp, ramp: Dp = length): Modifier =
+    sideFade({ state.value.toFloat() }, { (state.maxValue - state.value).toFloat() }, length, overhang, ramp)
+
+/** Fades a lazy row out at a side with more past it, as `fadesHiddenSides` does what scrolls with a `ScrollState`. */
+fun Modifier.fadesHiddenSides(state: LazyListState, length: Dp = EdgeFade.side, overhang: Dp = 0.dp, ramp: Dp = length): Modifier =
+    sideFade({ state.hiddenBefore() }, { state.hiddenAfter() }, length, overhang, ramp)
+
+/** How much of the list is hidden before its start, in pixels: a lot when its first row is. */
+private fun LazyListState.hiddenBefore(): Float =
+    if (firstVisibleItemIndex > 0) Float.MAX_VALUE else firstVisibleItemScrollOffset.toFloat()
+
+/** How much of the list is hidden past its end, in pixels: a lot when its last row is. */
+private fun LazyListState.hiddenAfter(): Float {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull() ?: return 0f
+    if (last.index < info.totalItemsCount - 1) return Float.MAX_VALUE
+    return (last.offset + last.size - info.viewportEndOffset + info.afterContentPadding).coerceAtLeast(0).toFloat()
+}
+
+private fun Modifier.sideFade(before: () -> Float, after: () -> Float, length: Dp, overhang: Dp, ramp: Dp): Modifier =
     drawWithContent {
-        if (size.width <= 0f || state.maxValue == 0) return@drawWithContent drawContent()
+        val hiddenBefore = before()
+        val hiddenAfter = after()
+        if (size.width <= 0f || (hiddenBefore <= 0f && hiddenAfter <= 0f)) return@drawWithContent drawContent()
         val fade = length.toPx()
         val edge = min(0.5f, fade / size.width)
         val full = ramp.toPx()
-        val start = 1f - min(1f, state.value / full)
-        val end = 1f - min(1f, (state.maxValue - state.value) / full)
+        val start = 1f - min(1f, hiddenBefore / full)
+        val end = 1f - min(1f, hiddenAfter / full)
         val mask = Brush.horizontalGradient(
             0f to Color.Black.copy(alpha = start),
             edge to Color.Black,
@@ -77,18 +98,8 @@ fun Modifier.fadesHiddenEdges(state: ScrollState, length: Dp = EdgeFade.length):
 
 /** Fades a lazy list out at an edge with more behind it. */
 fun Modifier.fadesHiddenEdges(state: LazyListState): Modifier = edgeFade(
-    above = {
-        if (state.firstVisibleItemIndex > 0) Float.MAX_VALUE else state.firstVisibleItemScrollOffset.toFloat()
-    },
-    below = {
-        val info = state.layoutInfo
-        val last = info.visibleItemsInfo.lastOrNull()
-        when {
-            last == null -> 0f
-            last.index < info.totalItemsCount - 1 -> Float.MAX_VALUE
-            else -> (last.offset + last.size - info.viewportEndOffset + info.afterContentPadding).coerceAtLeast(0).toFloat()
-        }
-    },
+    above = { state.hiddenBefore() },
+    below = { state.hiddenAfter() },
 )
 
 /** Fades content out under a top bar `top` tall, as the transcript does, but for a strip `keep` wide at the end, where a scroll indicator stands. */

@@ -573,7 +573,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             items += bot.pages.map { page ->
                 PanelItem("page-${page.slug}", "Open ${page.title}", page.updatedText, PanelIcon.Glyph(Symbol.LayoutDashboard)) { store.openPage(page.slug, bot) }
             }
-            items += PanelTab.bot(store.showsScreen).map { tab ->
+            items += store.rightPanel.botTabs.map { tab ->
                 PanelItem("tab-${tab.id}", tab.title, bot.name, PanelIcon.Glyph(tab.symbol)) { store.rightPanel.open(tab) }
             }
             items += PanelItem("delete-bot", "Delete", "${bot.name}, its chat, memory, home folder and agents", PanelIcon.Glyph(Symbol.Trash2)) { store.deletingBot = bot }
