@@ -234,7 +234,8 @@ final class ProgramIconView: ProgramNodeView {
     }
 }
 
-/// A Table: a card of its header and rows, which moves sideways when its columns are wider.
+/// A Table: a card of its header and rows, which moves sideways when its columns are wider. The
+/// header's band stays across the card, so that only the cells fade at a side with more past it.
 final class ProgramTableView: ProgramNodeView {
     private let face = SurfaceView()
     private let scroll = SidewaysScrollView()
@@ -249,8 +250,8 @@ final class ProgramTableView: ProgramNodeView {
         header.fill = Theme.cardAccent
         scroll.fadesSides = true
         addSubview(face)
+        addSubview(header)
         addSubview(scroll)
-        content.addSubview(header)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -263,7 +264,7 @@ final class ProgramTableView: ProgramNodeView {
         face.radius = ProgramStyle.radius(node.radius, side: min(box.size.width, box.size.height))
         clip(radius: face.radius)
         let rows = layout.rows
-        header.frame = CGRect(x: 0, y: 0, width: layout.contentWidth, height: rows.first?.height ?? 0)
+        header.frame = CGRect(x: 0, y: 0, width: box.size.width, height: rows.first?.height ?? 0)
         let edges = rows.dropLast().map { $0.y + $0.height }
         while lines.count < edges.count {
             let line = SurfaceView()
@@ -282,7 +283,13 @@ final class ProgramTableView: ProgramNodeView {
 
     override func layoutNow() {
         face.frame = bounds
+        header.frame.size.width = bounds.width
         scroll.frame = bounds
+    }
+
+    override func rewind() {
+        super.rewind()
+        scroll.rewind()
     }
 }
 

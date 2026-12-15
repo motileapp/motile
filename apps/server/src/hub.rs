@@ -1920,8 +1920,9 @@ impl Hub {
         });
     }
 
-    /// Brings a snoozed thread back when the user writes to it.
+    /// Brings a snoozed thread, a resting bot or a resting group chat back when it is written to.
     pub async fn wake(&self, thread_id: &str) {
+        self.wake_chat(thread_id).await;
         let Some(mut live) = self.live(thread_id).await else { return };
         if wake(&mut live.stored.thread, false) {
             self.save_and_announce(&live);

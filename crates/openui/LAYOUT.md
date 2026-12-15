@@ -451,13 +451,16 @@ control, the pair a column.
   that is a component is laid out at the cell's width.
 - Numeric columns (core's flag): header and cells trailing, digits, one line.
 - Column widths (the automatic table layout): each column's least width is its widest unbreakable
-  part (a word, a one-line cell or the header, which is one line) plus padding; its most, its widest
+  part (a word, a run between spaces with its punctuation; a one-line cell or the header, which is one line) plus padding; its most, its widest
   cell on one line plus padding. A cell that is a component counts its width on one line for its most
   (a link with its arrow, a text with its inline parts, a badge, an icon), or 120 and 240 when it has none
   (a picture). For its least, a link counts its widest word with its arrow and a text without inline parts
   its widest word, as they wrap between their words; any other component counts its width on one line. With W the table's width: Σmost ≤ W → each gets most + (W − Σmost) × most / Σmost. Σleast
-  ≤ W → least + (W − Σleast) × (most − least) / Σ(most − least). Otherwise each gets its least and
-  the table scrolls horizontally inside its frame.
+  ≤ W → least + (W − Σleast) × (most − least) / Σ(most − least). Otherwise the table scrolls
+  horizontally inside its frame and each column gets max(least, min(most, 240 + its padding)), as a
+  reply's table caps its columns, so that no column is squeezed to its widest word.
+- The header's `card-accent` band lies across the card and doesn't scroll; at a side with more past
+  it, only the cells and their lines fade.
 - No row hover (Motile's tables have none).
 
 **Chart** (a canvas scene; the chrome around it)

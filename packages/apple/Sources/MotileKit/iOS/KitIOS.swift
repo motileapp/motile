@@ -909,12 +909,18 @@ final class SidewaysScrollView: UIScrollView {
         fadeSides()
     }
 
+    func rewind() {
+        setContentOffset(.zero, animated: false)
+    }
+
     /// The mask lies in the bounds, which move as it scrolls, so it is put where they are.
     private func fadeSides() {
-        guard fadesSides else { return }
-        let mask = SideFade.mask(layer.mask, size: bounds.size, offset: contentOffset.x, overflow: contentSize.width - bounds.width)
-        mask?.frame.origin = bounds.origin
-        layer.mask = mask
+        guard fadesSides else {
+            layer.mask = nil
+            return
+        }
+        let overflow = contentSize.width - bounds.width
+        layer.mask = SideFade.mask(layer.mask, origin: bounds.origin, size: bounds.size, offset: contentOffset.x, overflow: overflow)
     }
 }
 

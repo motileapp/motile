@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -94,6 +95,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A photo of the web, fetched once and kept with the transcript's pictures. */
@@ -244,16 +246,18 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
     if (columns == 0) return
     val horizontal = if (narrow) 10.dp else 12.dp
     val vertical = if (narrow) 8.dp else 10.dp
-    val policy = remember(columns) { TablePolicy(columns) }
+    val cap = with(LocalDensity.current) { (SCROLLING_COLUMN + horizontal * 2).toPx() }
+    val policy = remember(columns, cap) { TablePolicy(columns, cap) }
     val scroll = rememberScrollState()
     Box(
-        Modifier.uiNode(node).fillMaxWidth().clip(shape).background(palette.card, shape).border(1.dp, palette.borderCard, shape),
+        Modifier.uiNode(node).fillMaxWidth().clip(shape).background(palette.card, shape).border(1.dp, palette.borderCard, shape)
+            .drawBehind { drawRect(palette.cardAccent, size = Size(size.width, policy.header.toFloat())) },
     ) {
         CompositionLocalProvider(LocalSurface provides Surface.Card) {
             Layout(
                 content = {
                     kind.columns.forEach { column ->
-                        Cell(column.numeric, palette.cardAccent, line = true, horizontal, 8.dp, oneLine = true) {
+                        Cell(column.numeric, null, line = true, horizontal, 8.dp, oneLine = true) {
                             Text(
                                 column.title, style = UiStyle.text(UiTextStyle.Label), color = palette.foreground, maxLines = 1,
                                 align = if (column.numeric) TextAlign.End else null, overflow = TextOverflow.Clip,
@@ -339,8 +343,15 @@ private class TableWidth(val policy: TablePolicy) : LayoutModifier {
     override fun hashCode(): Int = System.identityHashCode(policy)
 }
 
-private class TablePolicy(val columns: Int) : MeasurePolicy {
+/** How wide a column of a table that scrolls may be, past which its cells wrap, as a reply's table's. */
+private val SCROLLING_COLUMN = 240.dp
+
+/** Lays a table out; when even its columns' least don't fit, it scrolls and each gets its widest cell up to `cap`. */
+private class TablePolicy(val columns: Int, val cap: Float) : MeasurePolicy {
     var available = 0
+
+    /** How tall the header row is, for the band the card draws under it, which doesn't scroll. */
+    var header by mutableIntStateOf(0)
 
     /** Each column's least and most width: its widest unbreakable part, and its widest cell on one line. */
     private fun bounds(measurables: List<IntrinsicMeasurable>): Pair<FloatArray, FloatArray> {
@@ -368,7 +379,7 @@ private class TablePolicy(val columns: Int) : MeasurePolicy {
                     val spread = (0 until columns).sumOf { (most[it] - least[it]).toDouble() }.toFloat()
                     least[column] + if (spread > 0) (width - totalLeast) * (most[column] - least[column]) / spread else 0f
                 }
-                else -> least[column]
+                else -> max(least[column], min(most[column], cap))
             }
         }
         val widths = IntArray(columns) { shares[it].roundToInt() }
@@ -381,6 +392,7 @@ private class TablePolicy(val columns: Int) : MeasurePolicy {
         val rows = measurables.indices.chunked(columns)
         val heights = rows.map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
         val placeables = measurables.mapIndexed { index, cell -> cell.measure(Constraints.fixed(widths[index % columns], heights[index / columns])) }
+        header = heights.firstOrNull() ?: 0
         return layout(widths.sum(), heights.sum()) {
             var y = 0
             rows.forEachIndexed { row, cells ->

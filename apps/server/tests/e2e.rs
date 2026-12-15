@@ -8802,7 +8802,7 @@ async fn create_bot_with_id(connection: &Connection, id: &str) -> Bot {
 }
 
 #[tokio::test]
-async fn a_sleeping_bot_wakes_by_itself_with_news_and_a_muted_one_never_alerts() {
+async fn a_sleeping_bot_wakes_when_written_to_and_a_muted_one_never_alerts() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
@@ -8822,8 +8822,10 @@ async fn a_sleeping_bot_wakes_by_itself_with_news_and_a_muted_one_never_alerts()
     assert_eq!(asleep.position, greeted.position);
 
     send(&connection, Some(bot.chat_id.clone()), None, "How are the deploys?").await;
+    let working = bot_where(&mut list, |bot| bot.running).await;
+    assert_eq!(working.asleep_at, None, "written to, it wakes before it works");
     let woke = bot_rested_after(&mut list, greeted.turn_ended_at).await;
-    assert_eq!(woke.asleep_at, None, "a turn with something for the user wakes it");
+    assert_eq!(woke.asleep_at, None);
     assert!(woke.position > asleep.position);
     let alerted = tokio::time::timeout(Duration::from_secs(6), alerts.next()).await;
     assert!(alerted.is_err(), "a muted bot never alerts");

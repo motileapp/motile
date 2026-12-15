@@ -1147,6 +1147,7 @@ final class CodeRowView: RowView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ row: RowModel) {
+        if row.id != rowID { scroll.rewind() }
         super.configure(row)
         let content: CodeContent
         guard case .code(let code) = row.kind else { return }

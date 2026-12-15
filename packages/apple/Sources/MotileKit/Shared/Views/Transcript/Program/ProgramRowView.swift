@@ -36,9 +36,11 @@ final class ProgramRowView: RowView, ProgramHost {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ row: RowModel) {
+        let another = row.id != rowID
         super.configure(row)
         guard case .ui(let content) = row.kind else { return }
         self.content = content
+        if another { root?.rewind() }
     }
 
     /// How tall the row is in a column `width` wide; it lays the tree out, off the main thread.

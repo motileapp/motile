@@ -46,6 +46,10 @@ final class CarouselTrack: NSView {
         if ended { move(to: (offset / step).rounded() * step, animated: true) }
     }
 
+    func rewind() {
+        move(to: 0, animated: false)
+    }
+
     /// Moves by 85% of what shows, to the nearest item edge that way.
     func page(_ direction: Int) {
         let target = offset + CGFloat(direction) * bounds.width * 0.85

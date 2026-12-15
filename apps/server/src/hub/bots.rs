@@ -307,6 +307,30 @@ impl Hub {
         Ok(())
     }
 
+    /// Wakes the bot or the group chat whose chat is written to, so that it never rests while it
+    /// works on a message. A routine's run leaves it resting.
+    pub(super) async fn wake_chat(&self, chat_id: &str) {
+        let Some(slot) = self.slot(chat_id) else { return };
+        let woken = if let Some(bot_id) = slot.bot.filter(|id| self.bot_asleep(id)) {
+            self.wake_bot(&bot_id).await
+        } else if let Some(group_id) = slot.group.filter(|id| self.group_asleep(id)) {
+            self.wake_group(&group_id).await
+        } else {
+            return;
+        };
+        if let Err(error) = woken {
+            tracing::error!(chat_id, "couldn't wake a chat written to: {error:#}");
+        }
+    }
+
+    fn bot_asleep(&self, bot_id: &str) -> bool {
+        self.lock_bots().get(bot_id).is_some_and(|state| state.record.asleep_at.is_some())
+    }
+
+    fn group_asleep(&self, group_id: &str) -> bool {
+        self.lock_groups().get(group_id).is_some_and(|state| state.record.asleep_at.is_some())
+    }
+
     pub async fn delete_bot(&self, bot_id: &str) -> anyhow::Result<()> {
         let chat_id = self.lock_bots().get(bot_id).map(|state| state.record.chat_id.clone());
         let Some(chat_id) = chat_id else { return Ok(()) };

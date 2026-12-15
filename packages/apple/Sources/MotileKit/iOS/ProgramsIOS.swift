@@ -30,6 +30,10 @@ final class CarouselTrack: UIScrollView, UIScrollViewDelegate {
         contentSize = CGSize(width: width, height: height + 2 * inset)
     }
 
+    func rewind() {
+        setContentOffset(.zero, animated: false)
+    }
+
     func page(_ direction: Int) {
         let target = (contentOffset.x + CGFloat(direction) * bounds.width * 0.85) / step
         let x = min(max(0, (direction > 0 ? target.rounded(.down) : target.rounded(.up)) * step), most)
