@@ -2870,6 +2870,7 @@ final class WorkingView: FlippedView {
         super.init(frame: frame)
         addSubview(text)
         addSubview(shine)
+        placeText()
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -2882,6 +2883,9 @@ final class WorkingView: FlippedView {
     override var frame: CGRect {
         didSet { placeText() }
     }
+
+    /// Where its words' capitals start, from its top.
+    var capTop: CGFloat { text.frame.minY + text.baselineFromTop - Self.font.capHeight }
 
     private func placeText() {
         let wordsIn = (text.natural.width - text.attributed.size().width) / 2

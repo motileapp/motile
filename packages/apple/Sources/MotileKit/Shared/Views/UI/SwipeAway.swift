@@ -69,6 +69,7 @@ private struct SwipeAway<Key: Equatable>: ViewModifier {
                 }
             }
             #endif
+            .blur(radius: blurUnder)
             .offset(offset)
             .opacity(thrown ? 0 : 1)
             .gesture(
@@ -142,6 +143,22 @@ private struct SwipeAway<Key: Equatable>: ViewModifier {
         case .top: CGSize(width: 0, height: -frame.height - 60)
         case .bottom: CGSize(width: 0, height: frame.height + 60)
         }
+    }
+
+    /// How much it blurs as it goes up under a bar that blurs what is under it, as iOS 26's does:
+    /// fully once it has gone as far up as it rested from the top of the screen.
+    private var blurUnder: CGFloat {
+        guard Self.barsBlur, under.contains(.top), offset.height < 0 else { return 0 }
+        let rest = frame.minY - offset.height
+        guard rest > 0 else { return 0 }
+        return 12 * min(1, -offset.height / rest)
+    }
+
+    private static var barsBlur: Bool {
+        #if os(iOS)
+        if #available(iOS 26, *) { return true }
+        #endif
+        return false
     }
 
     /// How far the toast follows: all the way toward an edge it leaves by, a little the other way.

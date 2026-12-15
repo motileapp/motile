@@ -1025,7 +1025,7 @@ impl Render for TranscriptView {
                     div()
                         .pl(px(rows::chat_face_room(&ctx, cx)
                             + if rows::is_chat(&ctx, cx) { rows::BUBBLE_PADDING } else { 0. }))
-                        .when(rows::is_chat(&ctx, cx), |line| line.pt(px(3.)))
+                        .when(rows::is_chat(&ctx, cx), |line| line.pt(px(rows::chat_working_top(cx))))
                         .child(rows::working_line(&activity, cx))
                         .into_any_element(),
                     None,

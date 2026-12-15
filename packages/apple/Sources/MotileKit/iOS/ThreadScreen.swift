@@ -62,7 +62,6 @@ struct ThreadScreen: View {
         .toolbar { bar }
         .overlay(alignment: .top) { FindingInChat() }
         .overlay(alignment: .topTrailing) { ThreadCorner() }
-        .underTopBar()
         .threadPrompts(renaming: $renaming, deleting: $deleting)
     }
 
@@ -361,35 +360,5 @@ struct ThreadScreen: View {
         }
         .font(.ui(.xl))
     }
-}
-
-/// Blurs what goes under the top bar, the transcript's rows and the cards in the thread's corner
-/// alike, as the system blurs what a scroll view has under a bar: with an empty one over them all,
-/// which no touch lands on. Before iOS 26 the rows fade out under the bar, and so do the cards.
-private struct UnderTopBar: ViewModifier {
-    @State private var bar: CGFloat = 0
-
-    func body(content: Content) -> some View {
-        if #available(iOS 26, *) {
-            content.overlay(alignment: .top) {
-                ScrollView {}
-                    .scrollDisabled(true)
-                    .scrollEdgeEffectStyle(.soft, for: .top)
-                    .frame(height: bar + Self.blurReach)
-                    .ignoresSafeArea(.container, edges: .top)
-                    .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { bar = $0 }
-                    .allowsHitTesting(false)
-            }
-        } else {
-            content
-        }
-    }
-
-    /// How far below the bar the system's blur reaches, which the scroll view has to cover.
-    private static let blurReach: CGFloat = 80
-}
-
-extension View {
-    fileprivate func underTopBar() -> some View { modifier(UnderTopBar()) }
 }
 #endif

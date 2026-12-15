@@ -108,6 +108,7 @@ import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.SurfaceBox
 import app.motile.theme.TextSize
+import app.motile.theme.fontSize
 import app.motile.theme.Theme
 import app.motile.theme.at
 import app.motile.theme.iconSize
@@ -132,6 +133,8 @@ import app.motile.ui.color
 import app.motile.ui.edgeFade
 import app.motile.ui.proxied
 import app.motile.ui.symbol
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
@@ -1366,7 +1369,7 @@ fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxWidth().height(WorkingLine.height)) {
         ShimmerText(
             AnnotatedString(words), Theme.uiDigits(TextSize.Sm), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null,
-            Modifier.padding(top = 5.dp),
+            Modifier.padding(top = WorkingLine.pad),
         )
     }
 }
@@ -1374,4 +1377,13 @@ fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
 object WorkingLine {
     /** As tall as the row that ends a turn, which takes its place. */
     val height = MessageMeta.height + 10.dp
+    val pad = 5.dp
+
+    /** How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble would be. */
+    fun chatTop(density: Density): Dp = with(density) {
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
+        val cap = android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }
+        val capTop = pad.toPx() - paint.fontMetricsInt.ascent + cap.top
+        ceil(ChatBubble.speakerGap.dp.toPx() - capTop).roundToInt().toDp()
+    }
 }

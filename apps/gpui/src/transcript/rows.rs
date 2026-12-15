@@ -2757,6 +2757,22 @@ pub fn started_by(end: bool, parent: &str, ctx: &RowContext, cx: &App) -> AnyEle
         .into_any_element()
 }
 
+const WORKING_PAD: f32 = 5.;
+const WORKING_LINE: f32 = 18.;
+
+/// How far below a chat's last bubble the working line stands, which puts its words as far below
+/// it as the next speaker's bubble would be.
+pub(super) fn chat_working_top(cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&digits_font(FontWeight::NORMAL));
+    let size = px(TextSize::Sm.points());
+    let ascent = f32::from(system.ascent(id, size));
+    let descent = f32::from(system.descent(id, size)).abs();
+    let cap = f32::from(system.cap_height(id, size));
+    let cap_top = WORKING_PAD + (WORKING_LINE - ascent - descent) / 2. + ascent - cap;
+    (CHAT_SPEAKER_GAP - cap_top).ceil()
+}
+
 /// Shown under the transcript while the agent is at work or waits for an approval.
 pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement {
     let c = colors(cx);
@@ -2785,8 +2801,9 @@ pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement 
     let digits = digits_font(FontWeight::NORMAL);
     div()
         .h(px(TURN_END_HEIGHT))
-        .pt(px(5.))
+        .pt(px(WORKING_PAD))
         .text_size(TextSize::Sm)
+        .line_height(px(WORKING_LINE))
         .text_color(c.muted_stronger_foreground)
         .font(digits.clone())
         .child(if waiting {
