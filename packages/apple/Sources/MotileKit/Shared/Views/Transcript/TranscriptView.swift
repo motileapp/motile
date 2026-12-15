@@ -34,8 +34,8 @@ final class TranscriptView: FlippedView, RowOwner {
     var onCancelQueued: ((String) -> Void)?
     /// Asks for the turns before the first row, and is called back once they are among the rows.
     var onNeedEarlier: ((@escaping () -> Void) -> Void)?
-    /// Asks for every turn back to the thread's first; they come as a splice before `done`.
-    var onNeedAll: ((@escaping () -> Void) -> Void)?
+    /// Asks for the thread's first turns; they come as a splice before `done`.
+    var onNeedStart: ((@escaping () -> Void) -> Void)?
     /// Lets go of the turns before the last rows, that many, and is called back once they are gone.
     var onTrimEarlier: ((Int, @escaping () -> Void) -> Void)?
     /// Fetches the turns of the gap row with the id.
@@ -839,17 +839,17 @@ final class TranscriptView: FlippedView, RowOwner {
         trimEarlierIfFar()
     }
 
-    /// Goes to the thread's first row, with the turns before what is here loaded first.
+    /// Goes to the thread's first row, with the thread's first turns fetched first.
     func scrollToStart() {
         guard !loadingStart else { return }
         stopGlide()
         pinned = false
         userScrolling = false
         placed = nil
-        guard hasEarlier, let onNeedAll else { return showStart() }
+        guard hasEarlier, let onNeedStart else { return showStart() }
         loadingEarlier = true
         loadingStart = true
-        onNeedAll { [weak self] in
+        onNeedStart { [weak self] in
             guard let self, self.loadingStart else { return }
             self.loadingEarlier = false
             self.loadingStart = false

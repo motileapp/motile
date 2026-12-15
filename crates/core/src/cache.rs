@@ -364,6 +364,22 @@ impl Cache {
         page
     }
 
+    /// The thread's own items before `before` in the ranges the copy holds, the first first.
+    pub fn held_before(&self, thread_id: &str, before: u64) -> Vec<Item> {
+        let held = self.held(thread_id);
+        let connection = self.connection();
+        let query = "SELECT payload FROM items
+                     WHERE thread_id = ?1 AND seq < ?2 AND json_extract(payload, '$.parent') IS NULL
+                     ORDER BY seq";
+        let Ok(mut statement) = connection.prepare(query) else { return Vec::new() };
+        let rows = statement.query_map(params![thread_id, to_sql(before)], |row| row.get::<_, String>(0));
+        let Ok(rows) = rows else { return Vec::new() };
+        rows.flatten()
+            .filter_map(|text| serde_json::from_str::<Item>(&text).ok())
+            .filter(|item| held.contains(item.seq))
+            .collect()
+    }
+
     /// The turns before the item at `before` that the copy has, whether or not it has all of them:
     /// what can be read while the server can't be asked.
     pub fn any_page(&self, thread_id: &str, before: u64) -> Page {

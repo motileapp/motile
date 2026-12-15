@@ -493,7 +493,7 @@ fun TranscriptView(
         store.core.send("trim_earlier", mapOf("thread_id" to threadID, "keep_rows" to keep)) { follower.trimming = false }
     }
 
-    /** Goes to the thread's first row, with the turns before what is here loaded first. */
+    /** Goes to the thread's first row, with the thread's first turns fetched first. */
     fun scrollToStart() {
         if (follower.loadingStart) return
         follower.pinned = false
@@ -506,7 +506,7 @@ fun TranscriptView(
         }
         follower.loadingEarlier = true
         follower.loadingStart = true
-        store.core.send("load_earlier", mapOf("thread_id" to threadID, "all" to true)) {
+        store.core.send("load_start", mapOf("thread_id" to threadID)) {
             follower.loadingEarlier = false
             follower.loadingStart = false
             if (model.threadID != threadID) return@send

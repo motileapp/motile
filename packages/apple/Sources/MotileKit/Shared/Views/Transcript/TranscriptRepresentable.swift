@@ -115,9 +115,9 @@ struct TranscriptRepresentable {
                 guard let threadID = model.threadID else { return done() }
                 store.core.send("load_earlier", ["thread_id": threadID]) { _ in done() }
             }
-            view.onNeedAll = { done in
+            view.onNeedStart = { done in
                 guard let threadID = model.threadID else { return done() }
-                store.core.send("load_earlier", ["thread_id": threadID, "all": true]) { _ in done() }
+                store.core.send("load_start", ["thread_id": threadID]) { _ in done() }
             }
             view.onTrimEarlier = { keepRows, done in
                 guard let threadID = model.threadID else { return done() }

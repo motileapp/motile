@@ -1083,7 +1083,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         .await;
 
     // The turns before come from the server as they are scrolled to.
-    second.ask(Command::LoadEarlier { thread_id: thread_id.clone(), all: false }).await.unwrap();
+    second.ask(Command::LoadEarlier { thread_id: thread_id.clone() }).await.unwrap();
     assert!(messages(&second).len() > shown.len());
 
     // A message far back opens with the turns around it, and a gap to the ones loaded.
@@ -1111,16 +1111,38 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     second.until("the server is connected", Client::connected).await;
     second.until("the thread has caught up", |client| client.live).await;
 
+    let first = "Add a rate limiter to the API".to_string();
+    second.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
+    assert!(!second.earlier);
+
     while let Some(row_id) = gap(&second) {
         second.ask(Command::LoadGap { thread_id: thread_id.clone(), row_id: row_id.clone() }).await.unwrap();
         second.until("the gap shrinks", |client| gap(client) != Some(row_id.clone())).await;
     }
-    second.ask(Command::LoadEarlier { thread_id: thread_id.clone(), all: true }).await.unwrap();
-    assert!(!second.earlier);
-    let wanted: Vec<String> = std::iter::once("Add a rate limiter to the API".to_string())
-        .chain((0..turns).map(|turn| format!("Turn {turn}")))
-        .collect();
+    let wanted: Vec<String> = std::iter::once(first).chain((0..turns).map(|turn| format!("Turn {turn}"))).collect();
     assert_eq!(messages(&second), wanted);
+
+    // Once the copy has every turn, the way to the top reads them from it.
+    second.ask(Command::TrimEarlier { thread_id: thread_id.clone(), keep_rows: 10 }).await.unwrap();
+    assert!(second.earlier && messages(&second).len() < wanted.len());
+    second.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
+    assert!(!second.earlier);
+    assert_eq!(messages(&second), wanted);
+
+    // A device with only the last turns goes to the top with the first page alone, and a gap to them.
+    let mut third = Client::start(&folder.path().join("third"), &auth.base, port);
+    third.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    third.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    third.until("the server is connected", Client::connected).await;
+    third.until("the thread is listed", |client| client.threads.contains_key(&thread_id)).await;
+    third.ask(Command::OpenThread { server_id: server_id.clone(), thread_id: thread_id.clone() }).await.unwrap();
+    third.until("the last turns are shown", |client| client.live && client.earlier).await;
+    third.ask(Command::LoadStart { thread_id: thread_id.clone() }).await.unwrap();
+    assert!(!third.earlier && gap(&third).is_some());
+    let shown = messages(&third);
+    assert_eq!(shown.first().map(String::as_str), Some("Add a rate limiter to the API"));
+    assert_eq!(shown.last().map(String::as_str), Some("Turn 119"));
+    assert!(!shown.contains(&"Turn 60".to_string()));
 }
 
 #[sqlx::test]

@@ -970,12 +970,14 @@ pub enum Command {
         thread_id: String,
         written: String,
     },
-    /// Asks for the turns before the first row, when the rows said there are some. With `all`,
-    /// every turn back to the thread's first.
+    /// Asks for the turns before the first row, when the rows said there are some.
     LoadEarlier {
         thread_id: String,
-        #[serde(default)]
-        all: bool,
+    },
+    /// Puts the thread's first turns in front of the loaded ones, with a gap row between them while
+    /// turns are missing. Answers once they are here.
+    LoadStart {
+        thread_id: String,
     },
     /// Fetches the turns of a gap row that shows, a page from each side. Its rows come with a new
     /// gap row while turns are still missing.
