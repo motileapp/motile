@@ -168,10 +168,6 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Its column takes the whole width, as a bot's page does, not a reading column's.
     var wide = false
 
-    /// It is the thread's, whose screen blurs what goes under the top bar, the rows with the cards
-    /// over them, so that it doesn't itself.
-    var screenBlursTopBar = false
-
     /// A bot's or a group's chat, whose messages sit as close as a messenger's, in a narrower column.
     var chat = false {
         didSet {
@@ -454,14 +450,18 @@ final class TranscriptView: FlippedView, RowOwner {
         return index == end ? rows.count : index
     }
 
+    /// How far below the rows the working line stands: in a chat, its words as far below the last
+    /// bubble as the next bubble would be.
+    private var workingTop: CGFloat { chat ? (ProseRowView.speakerGap - working.capTop).rounded(.up) : 2 }
+    private var workingRoom: CGFloat { showsWorking ? Self.workingHeight + workingTop - 2 : 0 }
+
     private var contentHeight: CGFloat {
-        let workingHeight = showsWorking ? Self.workingHeight : 0
-        return topPadding + (offsets.last ?? 0) + workingHeight + endLineage + shownBottomInset
+        topPadding + (offsets.last ?? 0) + workingRoom + endLineage + shownBottomInset
     }
 
     private func layoutFade() {
         guard bounds.height > 0 else { return }
-        scroller.setTopBar(height: topInset, blurs: !screenBlursTopBar)
+        scroller.setTopBar(height: topInset)
         let fadeTop = TranscriptScroller.blursUnderTopBar ? [0, 0] : [topInset, fadePadding]
         let fadeStart = max(fadePadding + topLineage, bounds.height - bottomFade)
         let stops = fadeTop + [fadeStart, bounds.height]
@@ -1010,7 +1010,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let x = columnX
         // The rows under the working line stand lower by its height.
         let firstLowered = workingIndex
-        let workingRoom = showsWorking ? Self.workingHeight : 0
+        let workingRoom = self.workingRoom
 
         var laidOut = Set<String>()
         // Measuring changes heights, which moves the viewport, which changes what is visible.
@@ -1057,7 +1057,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
         working.chat = chat
-        working.frame = CGRect(x: x, y: topPadding + workingY + (chat ? 5 : 2), width: width, height: Self.workingHeight)
+        working.frame = CGRect(x: x, y: topPadding + workingY + workingTop, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         // The lines across reach over the faces' room, as the rows that span it do.
         lineageTop.frame = CGRect(x: x - facesColumn, y: topPadding - topLineage, width: width + facesColumn, height: LineageView.height)
@@ -1110,7 +1110,7 @@ final class TranscriptView: FlippedView, RowOwner {
         guard facesColumn > 0, !rows.isEmpty else { return }
         let line = viewportRect.maxY + (shownBottomInset > 0 ? Self.composerGap - Self.jumpButtonGap : 0)
         let lowered = workingIndex
-        let workingRoom = showsWorking ? Self.workingHeight : 0
+        let workingRoom = self.workingRoom
         let rowTop = { (index: Int) in self.topPadding + self.offsets[index] + (index >= lowered ? workingRoom : 0) }
         var index = self.index(at: viewportRect.minY - topPadding)
         while index < rows.count, rowTop(index) < line {
@@ -1433,7 +1433,7 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         var end = start
         while end + 1 < rows.count, rows[end + 1].itemID == item { end += 1 }
-        let lowered = start >= workingIndex && showsWorking ? Self.workingHeight : 0
+        let lowered = start >= workingIndex ? workingRoom : 0
         let first = views[rows[start].id].map { $0.convert($0.shownFrame, to: document) }
         let last = views[rows[end].id].map { $0.convert($0.shownFrame, to: document) }
         let top = (first?.minY ?? topPadding + offsets[start] + lowered) - Self.outlineReach

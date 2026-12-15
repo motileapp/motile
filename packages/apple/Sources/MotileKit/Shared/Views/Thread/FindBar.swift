@@ -163,43 +163,40 @@ struct ThreadCorner: View {
 
     private static let inset: CGFloat = 14
 
-    /// The top bar a card thrown up goes under, which blurs or fades it there as it does the rows.
+    /// The top bar a card thrown up goes under, which fades it there.
     private static let underTopBar = Edge.Set.top
 
     /// How much lower the cards rest than right under the top bar, clear of what it does to the
     /// rows under it, so that it does nothing to them until they go under it.
     static var clearOfTopBar: CGFloat {
-        #if os(iOS)
-        if #available(iOS 26, *) { return 12 }
-        #endif
-        return TranscriptView.topFade - FindBar.gap
+        FadingUnderTopBar.overBar ? 12 : TranscriptView.topFade - FindBar.gap
     }
 }
 
-/// Fades a card in the thread's corner out as it goes under the top bar, as the rows fade out
-/// there, except on iOS 26 and later, where the bar blurs both alike.
+/// Fades a card in the thread's corner out as it goes under the top bar: below the bar, as the
+/// rows fade there, or on iOS 26 and later across the bar, under which the system blurs the rows.
 private struct FadingUnderTopBar: ViewModifier {
-    func body(content: Content) -> some View {
+    /// How far the top of the screen is above the cards.
+    @State private var bar: CGFloat = 0
+
+    static var overBar: Bool {
         #if os(iOS)
-        if #available(iOS 26, *) {
-            content
-        } else {
-            faded(content)
-        }
-        #else
-        faded(content)
+        if #available(iOS 26, *) { return true }
         #endif
+        return false
     }
 
-    private func faded(_ content: Content) -> some View {
+    func body(content: Content) -> some View {
+        let fade = Self.overBar ? bar : TranscriptView.topFade
         // Reaches past the cards' sides and bottom, for one swiped out of them.
         content.mask {
             VStack(spacing: 0) {
-                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: TranscriptView.topFade)
+                LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: fade)
                 Color.black
             }
-            .padding(EdgeInsets(top: 0, leading: -1000, bottom: -1000, trailing: -1000))
+            .padding(EdgeInsets(top: Self.overBar ? -bar : 0, leading: -1000, bottom: -1000, trailing: -1000))
         }
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { bar = max(0, $0) }
     }
 }
 
