@@ -1125,6 +1125,8 @@ data class ThreadInfo(
     val readOnly: Boolean = false,
     /** Its server is out of reach: this is how it was when the client last reached it. */
     val outOfReach: Boolean = false,
+    /** It holds so many of the user's messages that deleting it asks for words to be typed. */
+    val long: Boolean = false,
     /** The system dialogs open on its server's screen that may hold up its agent's commands. */
     val dialogs: List<ScreenDialog> = emptyList(),
 ) {
@@ -1213,6 +1215,7 @@ data class ThreadInfo(
                 moved = MovedThread.of(json.obj("moved")),
                 readOnly = json.bool("read_only"),
                 outOfReach = json.bool("out_of_reach"),
+                long = json.bool("long"),
                 dialogs = json.objects("dialogs").map(::ScreenDialog),
             )
         }

@@ -77,6 +77,9 @@ pub struct Thread {
     /// How many agents the thread's agent has started that still work.
     #[serde(default)]
     pub agents: u32,
+    /// How many messages the user sent in it.
+    #[serde(default)]
+    pub user_messages: u32,
     /// When the last turn ended, for telling the user about replies they haven't seen.
     pub turn_ended_at: Option<f64>,
     /// The pull request that was opened for the thread or linked to it, whatever became of it.
@@ -184,6 +187,14 @@ pub struct ThreadAt {
 }
 
 impl Thread {
+    /// Deleting it asks for words to be typed: past this many of the user's messages, it holds too
+    /// much to lose by a slip.
+    pub const LONG: u32 = 20;
+
+    pub fn is_long(&self) -> bool {
+        self.user_messages > Self::LONG
+    }
+
     /// The thread whose side chat this is.
     pub fn side_chat_of(&self) -> Option<&str> {
         self.parent.as_ref().filter(|parent| parent.side).map(|parent| parent.thread_id.as_str())
@@ -293,6 +304,7 @@ impl Bot {
             needs_approval: self.needs_approval,
             asking: self.asking,
             agents: self.agents,
+            user_messages: 0,
             turn_ended_at: self.turn_ended_at,
             pull_request: None,
             watching: false,
@@ -769,6 +781,7 @@ impl GroupChat {
             needs_approval: self.needs_approval,
             asking: self.asking,
             agents: 0,
+            user_messages: 0,
             turn_ended_at: self.turn_ended_at,
             pull_request: None,
             watching: false,

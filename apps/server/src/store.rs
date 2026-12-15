@@ -63,6 +63,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0046_items_showing_media.sql"),
     include_str!("../migrations/0047_worktree_last_branch.sql"),
     include_str!("../migrations/0048_bot_memory.sql"),
+    include_str!("../migrations/0049_user_messages.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -1094,7 +1095,10 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 t.parent_thread, t.parent_tool, t.reports, t.snoozed_until, t.woke_at,
                 t.started_by, COALESCE(NULLIF(t.working_position, 0), t.created_at), t.parent_side,
                 t.worktree_setup_due, t.parent_server, t.started_on, t.moved_to, t.moved_from, t.bot_id,
-                t.group_id, t.worktree_last_branch
+                t.group_id, t.worktree_last_branch,
+                (SELECT COUNT(*) FROM items
+                 WHERE thread_id = t.id AND json_extract(payload, '$.type') = 'user'
+                     AND json_extract(payload, '$.parent') IS NULL)
          FROM threads t
          {filter}
          {tail}"
@@ -1134,6 +1138,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 needs_approval: row.get(13)?,
                 asking: None,
                 agents: 0,
+                user_messages: row.get(43)?,
                 turn_ended_at: row.get(14)?,
                 pull_request: pull_request.and_then(|json| serde_json::from_str(&json).ok()),
                 watching: row.get(21)?,
@@ -1331,6 +1336,36 @@ mod tests {
         store.save_item("t", &tool("click", 4)).unwrap();
 
         assert_eq!(store.media_counts("t").unwrap(), [("d".to_string(), 2, 1)]);
+    }
+
+    #[test]
+    fn a_thread_counts_the_users_messages_leaving_out_replies_and_its_agents_prompts() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at, updated_at)
+                 VALUES ('t', 'Title', 'user', 'p', '/tmp', 'claude', 'full', 0, 0)",
+                [],
+            )
+            .unwrap();
+        let item = |id: &str, seq: u64, kind: &str, parent: Option<&str>| -> Item {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "seq": seq, "rev": seq, "created_at": 0.0, "type": kind, "text": "", "attachments": [], "parent": parent,
+            }))
+            .unwrap()
+        };
+        for item in [
+            item("a", 0, "user", None),
+            item("b", 1, "assistant", None),
+            item("c", 2, "user", Some("agent")),
+            item("d", 3, "user", None),
+        ] {
+            store.save_item("t", &item).unwrap();
+        }
+
+        assert_eq!(store.load_threads().unwrap()[0].thread.user_messages, 2);
     }
 
     #[test]

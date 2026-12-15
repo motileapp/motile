@@ -55,6 +55,7 @@ fun ThreadPrompts(renaming: ThreadInfo?, deleting: ThreadInfo?, endRenaming: () 
         Confirmation(
             "Delete “${thread.title}”?", store.deletionNote(thread),
             answers = listOf(Answer("Delete", ButtonVariant.Danger) { store.delete(thread) }),
+            typed = if (thread.long) "I want to delete this thread" else null,
         )
     }
 }

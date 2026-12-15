@@ -33,12 +33,7 @@ private struct ThreadPrompts: ViewModifier {
             .modal(item: $renaming) { thread in
                 RenameThread(thread: thread)
             }
-            .asking($deleting) { thread in
-                Confirmation(
-                    title: "Delete “\(thread.title)”?", message: store.deletionNote(thread),
-                    answers: [Answer(title: "Delete", variant: .danger) { store.delete(thread) }]
-                )
-            }
+            .asking($deleting) { store.deletion($0) }
     }
     #else
     func body(content: Content) -> some View {
@@ -54,18 +49,7 @@ private struct ThreadPrompts: ViewModifier {
                     .disabled(!canRename)
                 Button("Cancel", role: .cancel) { renaming = nil }
             }
-            .alert(
-                "Delete “\(deleting?.title ?? "")”?",
-                isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })
-            ) {
-                Button("Cancel", role: .cancel) { deleting = nil }
-                Button("Delete", role: .destructive) {
-                    if let thread = deleting { store.delete(thread) }
-                    deleting = nil
-                }
-            } message: {
-                Text(store.deletionNote(deleting))
-            }
+            .asking($deleting) { store.deletion($0) }
     }
 
     private var canRename: Bool { !newTitle.trimmingCharacters(in: .whitespaces).isEmpty }

@@ -2521,6 +2521,7 @@ impl Hub {
             needs_approval: false,
             asking: None,
             agents: 0,
+            user_messages: 0,
             turn_ended_at: None,
             pull_request: None,
             watching: false,
@@ -6956,6 +6957,7 @@ impl Live {
             Some(notice) => self.new_item(id, ItemKind::Notice { notice, text }),
             None => {
                 self.note_skills(&skills);
+                self.stored.thread.user_messages += 1;
                 let kind = ItemKind::User { text, attachments, skills, context, programs, by, side_chats };
                 Item { media, ..self.new_item(id, kind) }
             }
@@ -6997,6 +6999,9 @@ impl Live {
             self.stored.next_seq += 1;
             let item = Item { seq, rev: self.next_rev(), ..item };
             store.save_item(&self.stored.thread.id, &item)?;
+            if item.parent.is_none() && matches!(item.kind, ItemKind::User { .. }) {
+                self.stored.thread.user_messages += 1;
+            }
             taken.push(item);
         }
         self.publish(Message::Items { items: taken });

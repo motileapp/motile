@@ -15,7 +15,7 @@ use crate::ui::{ActionButton, InputField, beside};
 #[derive(Clone)]
 enum Asking {
     Rename { thread_id: String, title: Entity<InputState> },
-    Delete { thread_id: String, title: String, in_worktree: bool },
+    Delete { thread_id: String, title: String, in_worktree: bool, long: bool },
 }
 
 pub struct ThreadPrompts {
@@ -66,7 +66,8 @@ impl ThreadPrompts {
         let Some(thread) = store.threads.get(&thread_id) else { return };
         let in_worktree =
             store.project(Some(&thread.project_id)).is_some_and(|project| project.seen(thread).worktree.is_some());
-        self.asking = Some(Asking::Delete { thread_id, title: thread.title.clone(), in_worktree });
+        let long = thread.is_long();
+        self.asking = Some(Asking::Delete { thread_id, title: thread.title.clone(), in_worktree, long });
         cx.notify();
     }
 
@@ -122,14 +123,16 @@ impl ThreadPrompts {
                     })
                     .into_any_element()
             }
-            Asking::Delete { thread_id, title, in_worktree } => {
+            Asking::Delete { thread_id, title, in_worktree, long } => {
                 let store = self.store.clone();
                 let message = if in_worktree {
                     "Its worktree and the uncommitted changes there are deleted too. Its branch stays."
                 } else {
                     "The files the agent changed stay as they are."
                 };
-                let asked = Confirmation::new(format!("Delete “{title}”?")).message(message).answer(
+                let asked = Confirmation::new(format!("Delete “{title}”?")).message(message);
+                let asked = if long { asked.typed("I want to delete this thread") } else { asked };
+                let asked = asked.answer(
                     Answer::new("Delete", move |_, cx| {
                         store.update(cx, |store, cx| {
                             store.delete(&thread_id, cx);
