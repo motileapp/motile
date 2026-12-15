@@ -1161,7 +1161,7 @@ private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply) { actions.copyReply(row.id) }
 }
 
-/** Under a message or a reply: a button that copies it, one that answers it where it can be answered, and when it was sent, in that order at the side the message is on. */
+/** Under a message or a reply: a button that copies it, one that answers it where it can be answered, and when it was sent, in that order from the side the message is on. */
 @Composable
 fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier, reply: (() -> Unit)? = null, copy: () -> Unit) {
     val palette = LocalPalette.current
@@ -1170,11 +1170,14 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
         horizontalArrangement = Arrangement.spacedBy(MessageMeta.gap, if (trailing) Alignment.End else Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        val time = @Composable { Text(stamp, Modifier.weight(1f, fill = false), style = Theme.smallFont, color = palette.mutedStrongerForeground, maxLines = 1) }
+        if (trailing) time()
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CopyButton(help, quiet = true, copy = copy)
+            if (!trailing) CopyButton(help, quiet = true, copy = copy)
             if (reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
+            if (trailing) CopyButton(help, quiet = true, copy = copy)
         }
-        Text(stamp, Modifier.weight(1f, fill = false), style = Theme.smallFont, color = palette.mutedStrongerForeground, maxLines = 1)
+        if (!trailing) time()
     }
 }
 

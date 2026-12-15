@@ -1167,10 +1167,14 @@ fn message_meta(
     let copied = ctx.copied(row_id);
     let shown = ctx.meta_shown(row_id) || copied;
     let time = div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).whitespace_nowrap().child(stamp);
-    let buttons = div().flex().items_center().children(buttons.into_iter().map(ActionButton::quiet));
+    let buttons = buttons.into_iter().map(ActionButton::quiet);
     let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center().gap(px(META_GAP));
-    let meta = if trailing { meta.justify_end() } else { meta };
-    let meta = meta.child(buttons).child(time);
+    // A message's is a reply's mirrored, its copy button at the side the message is on.
+    let meta = if trailing {
+        meta.justify_end().child(time).child(div().flex().items_center().children(buttons.rev()))
+    } else {
+        meta.child(div().flex().items_center().children(buttons)).child(time)
+    };
     fade_meta(row_id, shown, copied, meta, ctx)
 }
 

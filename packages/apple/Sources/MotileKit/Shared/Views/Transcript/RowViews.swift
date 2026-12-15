@@ -2754,7 +2754,7 @@ final class RoutineRowView: NoteLineRowView {
 }
 
 /// Under a message or a reply: a button that copies it, one that answers it where it can be
-/// answered, and when it was sent, in that order at the side the message is on. Where there is a
+/// answered, and when it was sent, in that order from the side the message is on. Where there is a
 /// pointer it is only seen while the pointer is over its message.
 final class MessageMeta: FlippedView {
     static let height = IconButton.side
@@ -2831,11 +2831,10 @@ final class MessageMeta: FlippedView {
             time.frame = CGRect(x: buttons + Self.gap - room, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
-        // A message's is a reply's, ending at the side its message is on.
-        time.frame = CGRect(x: bounds.width - timeWidth + room, y: lineY, width: timeWidth, height: lineHeight)
-        let buttonsX = time.frame.minX + room - Self.gap - buttons
-        button.frame = CGRect(x: buttonsX, y: 0, width: side, height: side)
-        replyButton?.frame = CGRect(x: buttonsX + side, y: 0, width: side, height: side)
+        // A message's is a reply's mirrored: copy at the side its message is on, then reply, then the time.
+        button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
+        replyButton?.frame = CGRect(x: bounds.width - buttons, y: 0, width: side, height: side)
+        time.frame = CGRect(x: bounds.width - buttons - Self.gap + room - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
     }
 
     /// The check mark that says it was copied stays to be seen, also when the pointer has left.

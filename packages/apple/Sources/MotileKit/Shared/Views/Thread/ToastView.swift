@@ -41,6 +41,8 @@ struct ToastView: View {
             ActionButton(icon: .x, help: "Close", symbolSize: ControlSize.regular.smallSymbol) { store.dismissToast() }
                 .padding(Self.closeMargin)
         }
+        // What it says changes as it grows or shrinks, and never shows past its edge meanwhile.
+        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .environment(\.surface, .popover)
     }
 
@@ -202,6 +204,7 @@ struct NoticeView: View {
         .overlay {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous).strokeBorder(Color.themeBorderPopover, lineWidth: 1)
         }
+        .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .environment(\.surface, .popover)
     }
 
