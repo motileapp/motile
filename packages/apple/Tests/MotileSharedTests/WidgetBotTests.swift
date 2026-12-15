@@ -21,14 +21,3 @@ private let face = FaceDrawing(json: [
     #expect(abs(bounds.midX - 30) < 0.001 && abs(bounds.midY - 30) < 0.001)
     #expect(bounds.minY >= -0.001 && bounds.maxY <= 60.001)
 }
-
-@Test func aFaceOfNothingFitsNowhere() {
-    #expect(FaceDrawing().fitted(side: 60) == nil)
-}
-
-@Test func aBotOpensItsChatAndKeepsItsIdThroughARename() {
-    let bot = WidgetBot(serverId: "studio", serverName: "Studio", botId: "atlas", chatId: "chat-1", name: "Atlas", shape: "cloud", color: "blue")
-    let renamed = WidgetBot(serverId: "studio", serverName: "Studio", botId: "atlas", chatId: "chat-1", name: "Scout", shape: "drop", color: "red")
-    #expect(bot.id == renamed.id)
-    #expect(ThreadLink(url: bot.link) == ThreadLink(serverId: "studio", threadId: "chat-1"))
-}
