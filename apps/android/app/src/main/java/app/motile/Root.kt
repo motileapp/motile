@@ -94,8 +94,8 @@ import app.motile.core.BotInfo
 import app.motile.core.GroupInfo
 import app.motile.core.bot
 import app.motile.core.group
+import app.motile.core.closePage
 import app.motile.core.shownPage
-import app.motile.core.goBackFromPage
 import app.motile.bot.NewBotSheet
 import app.motile.bot.BotSettingsSheet
 import app.motile.bot.NewRoutineSheet
@@ -260,7 +260,7 @@ fun Root(store: AppStore) {
         }
         store.shownPage?.let { page ->
             Dialog(
-                onDismissRequest = { store.goBackFromPage() },
+                onDismissRequest = { store.closePage() },
                 properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
             ) {
                 EngagedWindow { BotPageScreen(page) }

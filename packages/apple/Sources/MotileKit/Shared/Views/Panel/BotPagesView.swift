@@ -24,8 +24,8 @@ struct BotPagesSurface: View {
                             }
                         }
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 6)
+                    .padding(6)
+                    .padding(.bottom, panelEndRoom - 6)
                 }
             }
         }
@@ -40,30 +40,11 @@ private struct PageRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(.layoutDashboard, size: .md)
-                    .foregroundStyle(Color.themeForeground)
-                    .frame(height: scaled(20))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(page.title)
-                        .font(.ui(.sm, weight: .medium))
-                        .foregroundStyle(Color.themeForeground)
-                        .frame(minHeight: scaled(20))
-                    if !page.description.isEmpty {
-                        Text(page.description)
-                            .font(.ui(.xs))
-                            .foregroundStyle(Color.themeMutedForeground)
-                    }
-                    Text(page.updatedText)
-                        .font(.ui(.xs))
-                        .foregroundStyle(Color.themeMutedStrongerForeground)
-                }
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .padding(panelRowMargin)
+            PanelItemRow(
+                icon: .layoutDashboard, title: page.title,
+                lines: (page.description.isEmpty ? [] : [PanelItemLine(text: page.description)])
+                    + [PanelItemLine(text: page.updatedText, color: .themeMutedStrongerForeground)]
+            )
         }
         .buttonStyle(.highlight(selected: open, inset: panelRowMargin))
         .accessibilityLabel("\(page.title), \(page.updatedText)")

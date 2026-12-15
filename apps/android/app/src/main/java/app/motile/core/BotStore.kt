@@ -3,7 +3,6 @@ package app.motile.core
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import app.motile.panel.PanelTab
 import app.motile.platform.Platform
 import app.motile.transcript.RowModel
 import app.motile.ui.MenuBuilder
@@ -15,7 +14,7 @@ import java.util.TimeZone
 import java.util.UUID
 
 /** The bot's page that is open. Its program is a transcript of one row, the core's `page` row of the bot's chat, so that it runs, changes and is drawn as a program in the chat is. */
-class OpenPage(val botID: String, val serverID: String, val slug: String, val fromPanel: Boolean) {
+class OpenPage(val botID: String, val serverID: String, val slug: String) {
     var page by mutableStateOf<PageInfo?>(null)
         private set
     val transcript = TranscriptModel()
@@ -622,9 +621,7 @@ fun AppStore.openPage(slug: String, bot: BotInfo) {
     openPage?.let { if (it.botID == bot.id && it.slug == slug) return }
     if (selectedBot?.id != bot.id) select(Selection.Thread(bot.chatID))
     openPage?.let { if (it.botID != bot.id) core.send("close_page", mapOf("bot_id" to it.botID)) }
-    val fromPanel = rightPanel.isOpen && Platform.panelCoversThread
-    if (fromPanel) rightPanel.isOpen = false
-    openPage = OpenPage(bot.id, bot.serverID, slug, fromPanel)
+    openPage = OpenPage(bot.id, bot.serverID, slug)
     core.send("open_page", mapOf("server_id" to bot.serverID, "bot_id" to bot.id, "slug" to slug))
 }
 
@@ -638,13 +635,6 @@ fun AppStore.closePage() {
     val open = openPage ?: return
     openPage = null
     core.send("close_page", mapOf("bot_id" to open.botID))
-}
-
-/** Closes the page back to where it was opened from: the panel's Pages, or the chat. */
-fun AppStore.goBackFromPage() {
-    val fromPanel = openPage?.fromPanel == true
-    closePage()
-    if (fromPanel) rightPanel.open(PanelTab.Pages)
 }
 
 /** The open page, while its bot's chat is the open thread. */

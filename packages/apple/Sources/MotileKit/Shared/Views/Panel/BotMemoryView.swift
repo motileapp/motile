@@ -239,47 +239,13 @@ private struct MemoryFileRow: View {
         return file.kind == .index ? lines : Array(lines.prefix(1))
     }
 
-    private static var iconSide: CGFloat { scaled(IconSize.md.rawValue) }
-    private static let iconGap: CGFloat = 10
-    /// Between the lines of `MEMORY.md`'s row, which lists entries rather than describing a file.
-    private static var entryGap: CGFloat { scaled(6) }
-
     var body: some View {
-        let gap = file.kind == .index ? Self.entryGap : 2
         Button(action: action) {
-            VStack(alignment: .leading, spacing: gap) {
-                HStack(spacing: Self.iconGap) {
-                    Image(icon, size: .md)
-                        .foregroundStyle(Color.themeForeground)
-                        .frame(width: Self.iconSide)
-                    Text(file.name)
-                        .font(.ui(.sm, weight: .medium))
-                        .foregroundStyle(Color.themeForeground)
-                        .lineLimit(1)
-                }
-                VStack(alignment: .leading, spacing: gap) {
-                    if file.preview.isEmpty, let empty {
-                        Text(empty)
-                            .font(.ui(.xs))
-                            .foregroundStyle(Color.themeMutedForeground)
-                    }
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.ui(.xs))
-                            .foregroundStyle(Color.themeMutedForeground)
-                            .lineLimit(1)
-                    }
-                    Text(file.detail)
-                        .font(.ui(.xs))
-                        .foregroundStyle(Color.themeMutedStrongerForeground)
-                        .lineLimit(1)
-                }
-                .padding(.leading, Self.iconSide + Self.iconGap)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .padding(panelRowMargin)
+            PanelItemRow(
+                icon: icon, title: file.name,
+                lines: (file.preview.isEmpty ? [empty].compactMap { $0 } : lines).map { PanelItemLine(text: $0) }
+                    + [PanelItemLine(text: file.detail, color: .themeMutedStrongerForeground)]
+            )
         }
         .buttonStyle(.highlight(inset: panelRowMargin))
         .accessibilityLabel("\(file.name), \(file.detail)")

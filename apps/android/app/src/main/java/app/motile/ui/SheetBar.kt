@@ -40,7 +40,7 @@ private val iconGap = 8.dp
 /**
  * A sheet's bar, as Android's: the way back when there is one, the title at the start, after the
  * `icon` of what the sheet shows when it has one, and the actions at the end, on no glass. A sheet closes by its handle, the back gesture or a press
- * outside it, so the bar has no button for that.
+ * outside it, so the bar has no button for that; what covers the whole screen `closes` by an X where the way back would be.
  */
 @Composable
 fun SheetBar(
@@ -48,6 +48,7 @@ fun SheetBar(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     back: (() -> Unit)? = null,
+    closes: Boolean = false,
     icon: (@Composable (IconSize) -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -55,7 +56,7 @@ fun SheetBar(
         modifier.fillMaxWidth().height(barHeight).padding(start = if (back == null) titleStart else buttonEdge, end = buttonEdge),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        back?.let { GlassButton(Symbol.ArrowLeft, "Back", onClick = it, bare = true) }
+        back?.let { GlassButton(if (closes) Symbol.X else Symbol.ArrowLeft, if (closes) "Close" else "Back", onClick = it, bare = true) }
         Row(
             Modifier.weight(1f).padding(start = if (back == null) 0.dp else 8.dp),
             horizontalArrangement = Arrangement.spacedBy(iconGap),

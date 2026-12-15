@@ -14,13 +14,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.DialogWindowProvider
 import app.motile.LocalStore
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -127,6 +130,8 @@ private const val VIEWPORT = "function(z,w){var m=document.querySelectorAll('met
 @Composable
 fun ExpandedPageCover(page: ExpandedPage) {
     val store = LocalStore.current
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    SideEffect { window?.setWindowAnimations(0) }
     Column(
         Modifier.fillMaxSize().background(LocalPalette.current.background).safeDrawingPadding(),
         verticalArrangement = Arrangement.spacedBy(EXIT_GAP, Alignment.Bottom),
