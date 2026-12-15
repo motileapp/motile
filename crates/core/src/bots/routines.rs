@@ -16,7 +16,8 @@ pub struct RoutineView {
     pub routine: Routine,
     /// "Every day at 2:00", "Mondays at 9:00", "Every 15 min", "When curl … changes · every 15 min".
     pub trigger_text: String,
-    /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change".
+    /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
+    /// "Checked 2m ago", "Check failed just now".
     pub status_text: String,
     /// "Next: today at 9:00", while it is on and not running.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,12 +31,17 @@ pub struct RoutineView {
 pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &Tz, hour12: bool) -> RoutineView {
     let zone = &Zone::of(routine, now, device, hour12);
     let paused = !routine.enabled && routine.failures >= PAUSES_AFTER;
-    let status_text = match &routine.last_run {
+    let checked = routine.checked.filter(|checked| {
+        routine.enabled && routine.last_run.as_ref().is_none_or(|run| checked_since(run, checked.at))
+    });
+    let status_text = match (&routine.last_run, checked) {
         _ if running => "Running now".to_string(),
         _ if paused => format!("Paused after {} failures", routine.failures),
-        Some(run) => format!("Last: {} · {}", when_past(run.at, now, zone), how(run)),
-        None if !routine.enabled => "Off".to_string(),
-        None => "Never run".to_string(),
+        (_, Some(checked)) if checked.failed => format!("Check failed {}", when_past(checked.at, now, zone)),
+        (_, Some(checked)) => format!("Checked {}", when_past(checked.at, now, zone)),
+        (Some(run), _) => format!("Last: {} · {}", when_past(run.at, now, zone), how(run)),
+        (None, _) if !routine.enabled => "Off".to_string(),
+        (None, _) => "Never run".to_string(),
     };
     let next_text = match routine.next_run_at {
         Some(at) if routine.enabled && !running => Some(format!("Next: {}", when_next(at, now, zone))),
@@ -46,6 +52,11 @@ pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &T
         _ => trigger_text(&routine.trigger, hour12),
     };
     RoutineView { routine: routine.clone(), trigger_text, status_text, next_text, running, paused }
+}
+
+/// A watch checked since its last run ended, which still shows when it failed.
+fn checked_since(run: &RoutineRun, at: f64) -> bool {
+    run.outcome != RunOutcome::Failed && at > run.at + run.took
 }
 
 pub fn trigger_text(trigger: &Trigger, hour12: bool) -> String {
@@ -256,7 +267,7 @@ fn weekday(at: &DateTime<FixedOffset>) -> &'static str {
 mod tests {
     use super::*;
     use chrono::Utc;
-    use motile_protocol::wire::MissedRuns;
+    use motile_protocol::wire::{MissedRuns, WatchChecked};
 
     /// Monday 7 December 2026, 10:00 UTC.
     const MONDAY_TEN: f64 = 1_796_637_600.0;
@@ -273,6 +284,7 @@ mod tests {
             failures: 0,
             next_run_at: None,
             last_run: None,
+            checked: None,
             built_in: false,
             created_at: 0.0,
         }
@@ -342,6 +354,19 @@ mod tests {
             ("Paused after 3 failures", true, None)
         );
         assert_eq!(view(&at(daily.clone()), false, MONDAY_TEN, &Utc, false).status_text, "Never run");
+
+        let watch = at(Trigger::Watch { check: WatchCheck::Command("git log -1".into()), every_minutes: 2 });
+        let checked = |failed| Some(WatchChecked { at: MONDAY_TEN - 120.0, failed });
+        let status = |routine: &Routine| view(routine, false, MONDAY_TEN, &Utc, false).status_text;
+        assert_eq!(status(&Routine { checked: checked(false), ..watch.clone() }), "Checked 2m ago");
+        let woke = Routine { checked: checked(false), last_run: done.last_run, ..watch.clone() };
+        assert_eq!(status(&woke), "Checked 2m ago", "a check since its last run ended shows");
+        let ran_on = Routine { last_run: last(MONDAY_TEN - 300.0, 240.0, RunOutcome::Done), ..woke.clone() };
+        assert_eq!(status(&ran_on), "Last: 5m ago · 4m", "a check while it ran doesn't hide how it went");
+        let failed = Routine { last_run: last(MONDAY_TEN - 3600.0, 4.0, RunOutcome::Failed), ..woke.clone() };
+        assert_eq!(status(&failed), "Last: 1h ago · Failed");
+        assert_eq!(status(&Routine { checked: checked(true), ..woke }), "Check failed 2m ago");
+        assert_eq!(status(&Routine { checked: checked(true), ..ran_on }), "Last: 5m ago · 4m");
 
         let next = |at: f64| {
             let routine = Routine { next_run_at: Some(at), ..routine(Trigger::Daily { at: "09:00".into() }) };

@@ -257,6 +257,7 @@ mod tests {
             failures: 0,
             next_run_at: None,
             last_run: None,
+            checked: None,
             built_in: false,
             created_at: 0.0,
         };
@@ -288,6 +289,7 @@ mod tests {
             failures: 0,
             next_run_at: Some(now + 12.0 * 60.0),
             last_run: None,
+            checked: None,
             built_in: false,
             created_at: 0.0,
         };

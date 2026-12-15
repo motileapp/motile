@@ -9088,7 +9088,7 @@ async fn three_failed_runs_in_a_row_pause_a_routine_and_the_bot_says_so() {
 }
 
 #[tokio::test]
-async fn a_watch_runs_the_bot_only_once_what_its_check_returns_changes() {
+async fn a_watch_runs_the_bot_once_what_its_check_returned_as_it_was_made_changes() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
@@ -9110,19 +9110,23 @@ async fn a_watch_runs_the_bot_only_once_what_its_check_returns_changes() {
     else {
         panic!("expected the routine")
     };
-    let mut at = routine.next_run_at.unwrap();
-    for _ in 0..2 {
-        harness.hub.clock().set(at + 1.0);
-        tokio::time::sleep(Duration::from_millis(500)).await;
-        at += 300.0;
-    }
+    assert!(routine.checked.is_some_and(|checked| !checked.failed), "its check runs as it is made");
     std::fs::write(&state, "red\n").unwrap();
-    harness.hub.clock().set(at + 1.0);
+    harness.hub.clock().set(routine.next_run_at.unwrap() + 1.0);
     let ran = routine_ran(&mut list, &routine.id).await;
-    assert_eq!(ran.latest.unwrap().text, "Watch the state: all 3 deploys went out fine.");
+    assert_eq!(ran.latest.as_ref().unwrap().text, "Watch the state: all 3 deploys went out fine.");
+
+    let at = routine_named(&ran, "Watch the state").unwrap().next_run_at.unwrap();
+    harness.hub.clock().set(at + 1.0);
+    let checked = bot_where(&mut list, |bot| {
+        routine_named(bot, "Watch the state").is_some_and(|routine| routine.checked.is_some_and(|c| c.at > at))
+    })
+    .await;
+    let watch = routine_named(&checked, "Watch the state").unwrap();
+    assert_eq!(watch.next_run_at, Some(at + 301.0), "the clients hear when it checks next");
 
     let transcript = finished_transcript(&connection, &bot.chat_id).await;
-    assert_eq!(runs_of(&transcript, &routine.id).len(), 1, "the first check only notes what it returns");
+    assert_eq!(runs_of(&transcript, &routine.id).len(), 1, "a check that returns the same stays quiet");
 }
 
 fn page_named<'a>(bot: &'a Bot, slug: &str) -> Option<&'a motile_protocol::wire::Page> {
