@@ -976,7 +976,8 @@ pub struct StartAgent {
     /// A model the account offers. Yours when it runs your agent, and the account's default
     /// otherwise.
     pub model: Option<String>,
-    /// A reasoning effort the model offers.
+    /// A reasoning effort the model offers. Without it, yours or the user's last chosen, or the
+    /// strongest below it that the model offers.
     pub effort: Option<String>,
     /// "supervised", "accept_edits", "auto" or "full", never more than yours, which it has when
     /// this isn't given. Leave it unless the user asks: a supervised agent waits for the user at
@@ -1114,7 +1115,8 @@ pub struct CreateThread {
     /// A model the account offers. Yours when it runs your agent, and the account's default
     /// otherwise.
     pub model: Option<String>,
-    /// A reasoning effort the model offers.
+    /// A reasoning effort the model offers. Without it, yours or the user's last chosen, or the
+    /// strongest below it that the model offers.
     pub effort: Option<String>,
     /// "supervised", "accept_edits", "auto" or "full", never more than yours, which it has when
     /// this isn't given. Leave it unless the user asks.

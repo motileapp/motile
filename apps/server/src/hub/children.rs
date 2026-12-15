@@ -564,7 +564,8 @@ impl Hub {
     }
 
     /// The model and effort the agent runs: the ones asked for, which the account must list, or
-    /// the caller's own when it runs the same agent, or the account's defaults.
+    /// the caller's own model when it runs the same agent, or the account's default. Without an
+    /// effort, the first of the caller's and the user's last chosen that the model offers.
     pub(super) fn pick_model(
         &self,
         own: &Thread,
@@ -596,10 +597,23 @@ impl Hub {
                 }
                 Some(wanted)
             }
-            None if account.agent == own.agent && model == own.model => own.effort.clone(),
-            None => None,
+            None => match known {
+                Some(known) => {
+                    let chosen = [own.effort.clone(), self.chosen_effort()];
+                    fallback_effort(&known.efforts, chosen.iter().flatten().map(String::as_str))
+                }
+                None if account.agent == own.agent && model == own.model => own.effort.clone(),
+                None => None,
+            },
         };
         Ok((model, effort))
+    }
+
+    /// The effort the user last chose for a new thread on this server.
+    fn chosen_effort(&self) -> Option<String> {
+        let links = self.links()?;
+        let chosen = self.preferences().remove(&format!("new.effort-{}", links.me()))?;
+        chosen.value.as_str().map(str::to_string)
     }
 
     /// How the threads are doing: the agents the caller started, or any of your server's. With
@@ -1446,6 +1460,29 @@ pub(super) fn pick_access(own: Access, wanted: Option<&str>) -> anyhow::Result<A
     Ok(access)
 }
 
+/// The efforts the agents offer, weakest first. Claude Code runs ultracode at xhigh.
+const EFFORTS: [&str; 8] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"];
+
+fn effort_rank(effort: &str) -> Option<usize> {
+    let effort = if effort == crate::agents::claude::ULTRACODE { "xhigh" } else { effort };
+    EFFORTS.iter().position(|known| *known == effort)
+}
+
+/// The first chosen effort the model offers, or else its strongest at or below the first chosen
+/// it can be compared with; `None` for the model's default.
+fn fallback_effort<'a>(offered: &[String], mut chosen: impl Iterator<Item = &'a str> + Clone) -> Option<String> {
+    if let Some(found) = chosen.clone().find(|chosen| offered.iter().any(|offered| offered == chosen)) {
+        return Some(found.to_string());
+    }
+    let ceiling = chosen.find_map(effort_rank)?;
+    offered
+        .iter()
+        .filter(|offered| offered.as_str() != crate::agents::claude::ULTRACODE)
+        .filter(|offered| effort_rank(offered).is_some_and(|rank| rank <= ceiling))
+        .max_by_key(|offered| effort_rank(offered))
+        .cloned()
+}
+
 fn window_json(window: &motile_protocol::wire::LimitWindow) -> Value {
     let resets_at = window.resets_at.and_then(|at| chrono::DateTime::from_timestamp(at as i64, 0));
     json!({"window": window.label, "used_percent": window.used_percent.round(),
@@ -1509,6 +1546,22 @@ mod tests {
         assert_eq!(pick_access(Access::Auto, Some("supervised")).unwrap(), Access::Supervised);
         assert!(pick_access(Access::Auto, Some("full")).is_err());
         assert!(pick_access(Access::Full, Some("everything")).is_err());
+    }
+
+    #[test]
+    fn an_agent_runs_at_the_chosen_effort_or_the_strongest_below_it() {
+        let offered = |efforts: &[&str]| efforts.iter().map(|effort| effort.to_string()).collect::<Vec<_>>();
+        let codex = offered(&["low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
+        let antigravity = offered(&["low", "medium", "high"]);
+        let pick = |offered: &[String], chosen: &[&str]| fallback_effort(offered, chosen.iter().copied());
+        assert_eq!(pick(&codex, &["high", "low"]).as_deref(), Some("high"), "the caller's own");
+        assert_eq!(pick(&codex, &["ultracode", "high"]).as_deref(), Some("high"), "the user's when not the caller's");
+        assert_eq!(pick(&codex, &["ultracode"]).as_deref(), Some("xhigh"), "ultracode runs at xhigh");
+        assert_eq!(pick(&antigravity, &["max", "max"]).as_deref(), Some("high"), "the strongest below");
+        assert_eq!(pick(&antigravity, &["turbo", "xhigh"]).as_deref(), Some("high"), "below one it can compare");
+        assert_eq!(pick(&antigravity, &["turbo"]), None, "the model's default");
+        assert_eq!(pick(&antigravity, &[]), None);
+        assert_eq!(pick(&offered(&["xhigh", "ultracode"]), &["max"]).as_deref(), Some("xhigh"), "never ultracode");
     }
 
     #[test]
