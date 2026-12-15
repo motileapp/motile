@@ -10,6 +10,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::api::Children;
+use motile_core::bots::groups::MemberView;
 use motile_core::render::rows::{AskCard, Waiting};
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 use motile_protocol::link::BOTH_WAYS;
@@ -21,9 +22,11 @@ use crate::models::{
     Project, Server, ThreadInfo, elapsed, interruption_detail, interruption_label, interruption_title, now,
 };
 use crate::panel::state::PanelTab;
+use crate::store::skills::GroupAnswering;
 use crate::store::usage::Resets;
 use crate::store::{ComposerScope, Store};
 use crate::theme::{self, ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::ui::bot_face::{face_color, group_faces};
 use crate::ui::control::{ControlIcon, ControlLabel};
 use crate::ui::dropdown::{backdrop, drop_from, light, over_content};
 use crate::ui::dropdown_list as list;
@@ -399,6 +402,35 @@ pub fn dialog_strip(store: &Entity<Store>, thread: &ThreadInfo, cx: &App) -> Opt
         .child(dismiss)
         .child(show);
     Some(strip)
+}
+
+/// Above a group chat's composer, who answers what it holds when a skill it names changes that: the
+/// `faces` of the members that have the skill, or why not every skill it names runs.
+pub fn answering_strip(answering: &GroupAnswering, faces: &[MemberView], cx: &App) -> Div {
+    let c = colors(cx);
+    let color = if answering.warning { c.warning } else { c.muted_foreground };
+    let lead = if answering.warning || faces.is_empty() {
+        icons::symbol("triangle-alert", IconSize::Sm).text_color(color).into_any_element()
+    } else {
+        let faces: Vec<_> = faces.iter().map(|face| (face.drawing.clone(), face_color(face.color, cx))).collect();
+        group_faces(&faces, IconSize::Sm.side(), c.composer).into_any_element()
+    };
+    strip(true, Some(HEIGHT), cx)
+        .child(div().ml(px(WORDS_START)).mr(px(7.)).flex_shrink_0().child(lead))
+        .child(
+            div()
+                .id("answering")
+                .min_w_0()
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_size(TextSize::Xs)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(color)
+                .tooltip(crate::ui::tooltip(answering.text.clone()))
+                .child(answering.text.clone()),
+        )
+        .child(div().flex_1().min_w(px(8.)))
 }
 
 /// Above the composer of a thread whose agent was at work when its server went out of reach: what

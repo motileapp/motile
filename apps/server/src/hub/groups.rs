@@ -5,13 +5,15 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use motile_protocol::now;
+use motile_protocol::skills::{Answering, answering, unmet_text};
 use motile_protocol::wire::{
-    Actor, Bot, GroupChange, GroupChat, GroupMessage, Item, ItemKind, Message, NewGroup, Queued, Thread, TurnOutcome,
-    TurnStarter, bot_project_id, group_project_id, members_title, mentioned,
+    Actor, Bot, GroupChange, GroupChat, GroupMessage, Item, ItemKind, Message, NewGroup, Queued, SkillMention,
+    SkillSource, Thread, TurnOutcome, TurnStarter, bot_project_id, group_project_id, members_title, mentioned,
 };
 
 use super::{Hub, Live, Slot, new_id};
 use crate::activity::Tally;
+use crate::agents::skills;
 use crate::bots::{self, BotBrief};
 use crate::groups::{self, GroupRecord, Seat};
 use crate::store::{Store, StoredThread, TitleSource};
@@ -34,11 +36,13 @@ pub(super) struct Speaking {
     turn: Option<MemberTurn>,
 }
 
-/// A member to answer, and what it answers: who wrote it, and what.
+/// A member to answer, and what it answers: who wrote it, and what, and the skills of the user's
+/// message that the member runs.
 struct Answer {
     bot_id: String,
     from: String,
     text: String,
+    skills: Vec<SkillMention>,
 }
 
 /// The turn of a member that runs.
@@ -346,6 +350,9 @@ impl Hub {
         if self.lock_groups().get(&group_id).is_none_or(|state| state.group.closed) {
             bail!("This group chat has fewer than two bots left, so it takes no more messages.");
         }
+        if let Err(unmet) = self.answerers(&group_id, &message.text, false) {
+            bail!("{}. @mention who should answer.", unmet_text(&unmet));
+        }
         if live.members.is_some() || live.busy() || live.stored.thread.running {
             live.queued.push(message);
             live.save_queued(&self.store)?;
@@ -359,16 +366,11 @@ impl Hub {
         let text = message.text.clone();
         live.stored.thread.interruption = None;
         live.append_queued(&self.store, message)?;
-        let members = self.named_members(group_id);
-        let named = mentioned(&text, &members);
-        let answering: Vec<&str> = match named.is_empty() {
-            true => members.iter().map(|(bot_id, _)| bot_id.as_str()).collect(),
-            false => named,
-        };
+        let answering = self.answerers(group_id, &text, true).unwrap_or_default();
         let from = "The user".to_string();
         let next = answering
             .into_iter()
-            .map(|bot_id| Answer { bot_id: bot_id.to_string(), from: from.clone(), text: text.clone() })
+            .map(|(bot_id, skills)| Answer { bot_id, from: from.clone(), text: text.clone(), skills })
             .collect();
         live.members = Some(Speaking { next, hand_overs: 0, turn: None });
         self.set_going(group_id, true, None);
@@ -376,8 +378,46 @@ impl Hub {
         Ok(())
     }
 
+    /// The members that answer the user's `text`, each with the skills of it that member runs, or
+    /// the skills it names that no member has all of. `lenient`, a message already taken goes to
+    /// the members that have any of those instead.
+    fn answerers(
+        &self,
+        group_id: &str,
+        text: &str,
+        lenient: bool,
+    ) -> Result<Vec<(String, Vec<SkillMention>)>, Vec<String>> {
+        let members = self.named_members(group_id);
+        let listed = self.member_skills(&members);
+        let of = |bot_id: &str| {
+            listed.iter().find(|(id, _)| id == bot_id).map(|(_, skills)| skills.as_slice()).unwrap_or_default()
+        };
+        // What every agent has, as compacting, chooses no one.
+        let has = |bot_id: &str, name: &str| {
+            of(bot_id).iter().any(|skill| skill.name == name && skill.source != SkillSource::System)
+        };
+        let answering: Vec<&str> = match answering(text, &members, has) {
+            Answering::Everyone => members.iter().map(|(bot_id, _)| bot_id.as_str()).collect(),
+            Answering::Mentioned(bot_ids) | Answering::Skilled(bot_ids) => bot_ids,
+            Answering::Unmet(unmet) if !lenient => return Err(unmet),
+            Answering::Unmet(unmet) => members
+                .iter()
+                .map(|(bot_id, _)| bot_id.as_str())
+                .filter(|bot_id| unmet.iter().any(|skill| has(bot_id, skill)))
+                .collect(),
+        };
+        Ok(answering.into_iter().map(|bot_id| (bot_id.to_string(), skills::mentioned(text, of(bot_id)))).collect())
+    }
+
+    /// The skills the user's `text` names that a member of the group chat has, for its chips.
+    pub(super) fn group_mentions(&self, group_id: &str, text: &str) -> Vec<SkillMention> {
+        let listed = self.member_skills(&self.named_members(group_id));
+        let all: Vec<_> = listed.into_iter().flat_map(|(_, skills)| skills).collect();
+        skills::mentioned(text, &all)
+    }
+
     /// The group chat's members that are still bots of the server, by id and name, in order.
-    fn named_members(&self, group_id: &str) -> Vec<(String, String)> {
+    pub(super) fn named_members(&self, group_id: &str) -> Vec<(String, String)> {
         let members = self.lock_groups().get(group_id).map(|state| state.record.members.clone()).unwrap_or_default();
         let bots = self.lock_bots();
         members
@@ -436,6 +476,7 @@ impl Hub {
         live.stored.session_id = None;
         live.session_model = None;
         live.mcp_token = None;
+        live.skills = answer.skills.clone();
         let speaking = live.members.as_mut().context("No member answers now.")?;
         speaking.turn = Some(MemberTurn {
             bot_id: bot.id.clone(),
@@ -526,7 +567,9 @@ impl Hub {
             }
             speaking.hand_overs += 1;
             speaking.next.retain(|waiting| waiting.bot_id != bot_id);
-            handed.push(Answer { bot_id: bot_id.to_string(), from: turn.name.clone(), text: reply.clone() });
+            // A member's reply starts no skill, whatever it names.
+            let skills = Vec::new();
+            handed.push(Answer { bot_id: bot_id.to_string(), from: turn.name.clone(), text: reply.clone(), skills });
         }
         speaking.next.splice(0..0, handed);
         Ok(())

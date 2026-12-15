@@ -109,6 +109,9 @@ impl Store {
         if let Some(asking) = self.asking(scope).cloned() {
             return self.write_answer(&asking, text);
         }
+        if *scope == ComposerScope::Main && !text.contains('$') {
+            self.skills.answering = None;
+        }
         let key = self.composer_key(scope);
         self.set_text(text, &key);
     }

@@ -398,6 +398,8 @@ final class AppStore {
     @ObservationIgnored var skillMenuDismissed: String?
     /// The text before the cursor the menu was last asked for, while it may be open.
     @ObservationIgnored var skillMenuTyped: String?
+    /// Who answers what the open group chat's composer holds, when a skill it names changes that.
+    var composerAnswering: GroupAnswering?
     /// Counts up when a thread or a draft is brought to the front, which puts away a sidebar
     /// that lies over it.
     private(set) var threadsShown = 0

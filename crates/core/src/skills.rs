@@ -2,12 +2,14 @@
 //! agent's account in its project, best match first, and the chips a message's `$name`s become.
 //! While a word starts with `@`, the account's other servers, the models of its server and the
 //! threads its agent can read, whose mentions and links become chips too.
+//! In a bot's chat a skill of its home folder is the bot's, and a group chat offers its members'.
 //! Every client shows the same.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
-use motile_protocol::skills::is_name_character;
-use motile_protocol::wire::{Skill, SkillMention, SkillSource};
+use motile_protocol::skills::{Answering, answering, is_name_character, member_skills, unmet_text};
+use motile_protocol::wire::{Skill, SkillMention, SkillSource, members_title};
 use serde::Serialize;
 
 use crate::model_mentions::{self, KnownModel, MenuModel};
@@ -30,8 +32,8 @@ pub struct MenuRow {
     pub label: String,
     pub description: String,
     /// Where it comes from, and the symbol that says so on its chip: Lucide's name, or `motile`
-    /// for Motile's mark.
-    pub source: &'static str,
+    /// for Motile's mark. In a group chat, the members that have it when not every one does.
+    pub source: Cow<'static, str>,
     pub source_symbol: &'static str,
     /// The row's own symbol.
     pub symbol: &'static str,
@@ -65,11 +67,97 @@ pub struct ThreadChoice {
     pub updated_at: f64,
 }
 
+/// A skill the composer offers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offered {
+    pub skill: Skill,
+    /// It is a bot's, so one of its home folder is the bot's own, not a project's.
+    pub bot: bool,
+    /// In a group chat, the members that have it, by name, when not every one does.
+    pub holders: Vec<String>,
+}
+
+/// The skills of a project's agent, or with `bot` of a bot's.
+pub fn offered(skills: &[Skill], bot: bool) -> Vec<Offered> {
+    skills.iter().map(|skill| Offered { skill: skill.clone(), bot, holders: Vec::new() }).collect()
+}
+
+/// The skills a group chat's members have, by name, each once, with who has it when not all do.
+pub fn group_offered(members: &[(String, Vec<Skill>)]) -> Vec<Offered> {
+    let mut offered: Vec<Offered> = Vec::new();
+    for (name, skills) in members {
+        for skill in skills {
+            match offered.iter_mut().find(|offered| offered.skill.name == skill.name) {
+                Some(known) => known.holders.push(name.clone()),
+                None => offered.push(Offered { skill: skill.clone(), bot: true, holders: vec![name.clone()] }),
+            }
+        }
+    }
+    for offer in &mut offered {
+        if offer.holders.len() == members.len() {
+            offer.holders.clear();
+        }
+    }
+    offered
+}
+
+/// Who answers what is typed in a group chat, when a skill changes it: the members that have it,
+/// or why no member or not every member it @mentions can run it.
+#[derive(Serialize, Debug, PartialEq)]
+pub struct AnsweringView {
+    pub text: String,
+    /// The members it is about, whose faces it shows.
+    pub bots: Vec<String>,
+    /// Not every skill it names runs.
+    pub warning: bool,
+}
+
+/// Who answers `text` among the members of a group chat, by id and name, with their skills.
+/// `None` when it goes as a message naming no skill would.
+pub fn answering_view(text: &str, members: &[(String, String, Vec<Skill>)]) -> Option<AnsweringView> {
+    let named: Vec<(String, String)> = members.iter().map(|(id, name, _)| (id.clone(), name.clone())).collect();
+    let has = |bot_id: &str, skill: &str| {
+        let skills = members.iter().find(|(id, _, _)| id == bot_id).map(|(_, _, skills)| skills.as_slice());
+        skills.unwrap_or_default().iter().any(|known| known.name == skill && known.source != SkillSource::System)
+    };
+    let name_of = |bot_id: &str| named.iter().find(|(id, _)| id == bot_id).map(|(_, name)| name.clone());
+    let names = |bot_ids: &[&str]| members_title(&bot_ids.iter().filter_map(|id| name_of(id)).collect::<Vec<_>>());
+    match answering(text, &named, has) {
+        Answering::Everyone => None,
+        Answering::Skilled(bot_ids) => {
+            let verb = if bot_ids.len() == 1 { "answers" } else { "answer" };
+            let text = format!("{} {verb}", names(&bot_ids));
+            Some(AnsweringView { text, bots: bot_ids.iter().map(|id| id.to_string()).collect(), warning: false })
+        }
+        Answering::Mentioned(bot_ids) => {
+            let skills = member_skills(text, &named, has);
+            let lacking: Vec<&str> =
+                bot_ids.into_iter().filter(|id| skills.iter().any(|skill| !has(id, skill))).collect();
+            let missing: Vec<String> = skills
+                .iter()
+                .filter(|skill| lacking.iter().any(|id| !has(id, skill)))
+                .map(|skill| format!("${skill}"))
+                .collect();
+            if lacking.is_empty() {
+                return None;
+            }
+            let verb = if lacking.len() == 1 { "doesn't" } else { "don't" };
+            let text = format!("{} {verb} have {}", names(&lacking), members_title(&missing).replace(" & ", " and "));
+            Some(AnsweringView { text, bots: lacking.iter().map(|id| id.to_string()).collect(), warning: true })
+        }
+        Answering::Unmet(skills) => {
+            let text = format!("{}. @mention who should answer.", unmet_text(&skills));
+            Some(AnsweringView { text, bots: Vec::new(), warning: true })
+        }
+    }
+}
+
 /// The most threads the `@` menu lists.
 const THREADS_LISTED: usize = 8;
 const THREAD_SYMBOL: &str = "message-square";
 const MODEL_SYMBOL: &str = "cpu";
 const SERVER_SYMBOL: &str = "server";
+const BOT_SYMBOL: &str = "bot";
 
 /// Motile's own commands, which start a side chat of the thread.
 const SIDE_CHAT_COMMANDS: [(&str, &str); 2] =
@@ -103,7 +191,7 @@ pub fn typed(before_cursor: &str) -> Option<&str> {
 
 /// The menu for `before_cursor`, or `None` when no skill fits what is typed. With `side_chats`,
 /// `/side` and `/btw` come first where they fit.
-pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<Menu> {
+pub fn menu(before_cursor: &str, offered: &[Offered], side_chats: bool) -> Option<Menu> {
     let typed = typed(before_cursor)?;
     let query = typed[1..].to_lowercase();
     // A side chat starts from a message that starts with its command.
@@ -114,29 +202,42 @@ pub fn menu(before_cursor: &str, skills: &[Skill], side_chats: bool) -> Option<M
             name: name.to_string(),
             label: name.to_string(),
             description: about.to_string(),
-            source: "Motile",
+            source: "Motile".into(),
             source_symbol: "motile",
             symbol: SIDE_CHAT_SYMBOL,
             link: None,
             model: None,
             server: None,
         });
-    let mut ranked: Vec<(u32, &Skill)> =
-        skills.iter().filter_map(|skill| Some((score(skill, &query)?, skill))).collect();
-    ranked.sort_by_key(|(score, skill)| (*score, skill.label.to_lowercase()));
-    let rows = ranked.into_iter().map(|(_, skill)| MenuRow {
-        name: skill.name.clone(),
-        label: skill.label.clone(),
-        description: skill.description.clone(),
-        source: source_label(skill.source),
-        source_symbol: source_symbol(skill.source),
-        symbol: source_symbol(skill.source),
-        link: None,
-        model: None,
-        server: None,
+    let mut ranked: Vec<(u32, &Offered)> =
+        offered.iter().filter_map(|offer| Some((score(&offer.skill, &query)?, offer))).collect();
+    ranked.sort_by_key(|(score, offer)| (*score, offer.skill.label.to_lowercase()));
+    let rows = ranked.into_iter().map(|(_, offer)| {
+        let (source, symbol) = offer_source(offer);
+        MenuRow {
+            name: offer.skill.name.clone(),
+            label: offer.skill.label.clone(),
+            description: offer.skill.description.clone(),
+            source,
+            source_symbol: symbol,
+            symbol,
+            link: None,
+            model: None,
+            server: None,
+        }
     });
     let rows: Vec<MenuRow> = commands.chain(rows).collect();
     (!rows.is_empty()).then(|| Menu { typed: typed.to_string(), rows })
+}
+
+/// Where an offered skill comes from, and its symbol: in a group chat the members that have it
+/// when only some do, and in a bot's chat the bot's own for what its home folder has.
+fn offer_source(offer: &Offered) -> (Cow<'static, str>, &'static str) {
+    match (offer.holders.is_empty(), offer.bot && offer.skill.source == SkillSource::Project) {
+        (false, _) => (members_title(&offer.holders).into(), BOT_SYMBOL),
+        (true, true) => ("Bot".into(), BOT_SYMBOL),
+        (true, false) => (source_label(offer.skill.source).into(), source_symbol(offer.skill.source)),
+    }
 }
 
 /// The menu while the word that ends `before_cursor` starts with `@`: the servers and the models
@@ -164,9 +265,9 @@ pub fn mention_menu(
             .then(other.updated_at.total_cmp(&one.updated_at))
     });
     let rows = ranked.into_iter().take(THREADS_LISTED).map(|(_, thread)| {
-        let (source, symbol) = match thread.side_chat {
-            true => ("Side chat", SIDE_CHAT_SYMBOL),
-            false => ("Thread", THREAD_SYMBOL),
+        let (source, symbol): (Cow<'static, str>, _) = match thread.side_chat {
+            true => ("Side chat".into(), SIDE_CHAT_SYMBOL),
+            false => ("Thread".into(), THREAD_SYMBOL),
         };
         MenuRow {
             name: thread.id.clone(),
@@ -186,7 +287,7 @@ pub fn mention_menu(
             name: written.clone(),
             label: model.name.clone(),
             description: agent_name(model.agent).to_string(),
-            source: "Model",
+            source: "Model".into(),
             source_symbol: MODEL_SYMBOL,
             symbol: MODEL_SYMBOL,
             link: None,
@@ -200,7 +301,7 @@ pub fn mention_menu(
             name: server.id.clone(),
             label: server.name.clone(),
             description: server.os.clone(),
-            source: "Server",
+            source: "Server".into(),
             source_symbol: SERVER_SYMBOL,
             symbol: SERVER_SYMBOL,
             link: None,
@@ -246,6 +347,7 @@ fn source_order(source: SkillSource) -> u32 {
         SkillSource::Personal => 1,
         SkillSource::Plugin => 2,
         SkillSource::System => 3,
+        SkillSource::Unknown => 4,
     }
 }
 
@@ -255,6 +357,7 @@ fn source_label(source: SkillSource) -> &'static str {
         SkillSource::Personal => "Personal",
         SkillSource::Plugin => "Plugin",
         SkillSource::System => "Built in",
+        SkillSource::Unknown => "Skill",
     }
 }
 
@@ -264,7 +367,7 @@ fn source_symbol(source: SkillSource) -> &'static str {
         SkillSource::Project => "folder",
         SkillSource::Personal => "user-round",
         SkillSource::Plugin => "blocks",
-        SkillSource::System => "box",
+        SkillSource::System | SkillSource::Unknown => "box",
     }
 }
 
@@ -318,9 +421,48 @@ mod tests {
     }
 
     fn names(before_cursor: &str) -> Vec<String> {
-        menu(before_cursor, &skills(), false)
+        menu(before_cursor, &offered(&skills(), false), false)
             .map(|menu| menu.rows.into_iter().map(|row| row.name).collect())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn a_bot_s_own_skill_is_the_bot_s_and_a_group_says_who_has_one_not_all_do() {
+        let bot = menu("$", &offered(&skills(), true), false).unwrap();
+        let ship = bot.rows.iter().find(|row| row.name == "ship-it").unwrap();
+        assert_eq!((ship.source.as_ref(), ship.symbol), ("Bot", "bot"));
+        let review = bot.rows.iter().find(|row| row.name == "review").unwrap();
+        assert_eq!(review.source, "Personal");
+
+        let members = [
+            ("Scout".to_string(), skills()),
+            ("Ledger".to_string(), vec![skill("review", "review", "", SkillSource::Personal)]),
+        ];
+        let group = menu("$", &group_offered(&members), false).unwrap();
+        let sources: Vec<(&str, &str)> =
+            group.rows.iter().map(|row| (row.name.as_str(), row.source.as_ref())).collect();
+        assert!(sources.contains(&("review", "Personal")), "every member has it");
+        assert!(sources.contains(&("ship-it", "Scout")));
+        assert_eq!(group.rows.iter().filter(|row| row.name == "review").count(), 1);
+    }
+
+    #[test]
+    fn a_group_s_composer_says_who_a_skill_goes_to_and_what_can_t_run() {
+        let members = [
+            ("s".to_string(), "Scout".to_string(), vec![skill("review", "review", "", SkillSource::Personal)]),
+            ("l".to_string(), "Ledger".to_string(), vec![skill("deploy", "deploy", "", SkillSource::Project)]),
+        ];
+        assert_eq!(answering_view("hello", &members), None);
+        let view = answering_view("$review it", &members).unwrap();
+        assert_eq!(
+            (view.text.as_str(), view.bots.as_slice(), view.warning),
+            ("Scout answers", &["s".to_string()][..], false)
+        );
+        let view = answering_view("@Ledger $review it", &members).unwrap();
+        assert_eq!((view.text.as_str(), view.warning), ("Ledger doesn't have $review", true));
+        assert_eq!(answering_view("@Scout $review it", &members), None);
+        let view = answering_view("$review then $deploy", &members).unwrap();
+        assert_eq!(view.text, "No bot here has both $review and $deploy. @mention who should answer.");
     }
 
     #[test]
@@ -343,7 +485,7 @@ mod tests {
         assert_eq!(names("$gen"), ["imagegen"], "a word of its label starts with it");
         assert_eq!(names("$pull"), ["ship-it"], "its description has it");
         assert_eq!(names("$zz"), Vec::<String>::new());
-        assert!(menu("$zz", &skills(), false).is_none(), "no menu when nothing fits");
+        assert!(menu("$zz", &offered(&skills(), false), false).is_none(), "no menu when nothing fits");
     }
 
     #[test]
@@ -359,7 +501,7 @@ mod tests {
     #[test]
     fn side_and_btw_lead_the_menu_at_the_start_of_a_message_of_a_thread_that_can_have_side_chats() {
         let names = |before_cursor: &str, side_chats: bool| -> Vec<String> {
-            let menu = menu(before_cursor, &skills(), side_chats);
+            let menu = menu(before_cursor, &offered(&skills(), false), side_chats);
             menu.map(|menu| menu.rows.into_iter().map(|row| row.name).collect()).unwrap_or_default()
         };
         assert_eq!(names("/", true)[..3], ["side", "btw", "ship-it"]);
@@ -367,8 +509,8 @@ mod tests {
         assert_eq!(names("/", false)[0], "ship-it");
         assert_eq!(names("ask /si", true), ["ship-it"], "only a message that starts with it");
         assert_eq!(names("$si", true), ["side", "ship-it"], "under a dollar too");
-        let side = &menu("/", &skills(), true).unwrap().rows[0];
-        assert_eq!((side.source, side.source_symbol, side.symbol), ("Motile", "motile", "messages-square"));
+        let side = &menu("/", &offered(&skills(), false), true).unwrap().rows[0];
+        assert_eq!((side.source.as_ref(), side.source_symbol, side.symbol), ("Motile", "motile", "messages-square"));
     }
 
     #[test]
@@ -408,7 +550,7 @@ mod tests {
         let menu = mention_menu("see @cl", &threads, &[], &[]).unwrap();
         assert_eq!(menu.typed, "@cl");
         assert_eq!(menu.rows[0].link.as_deref(), Some("[Why clamp](motile://thread/s/s1)"));
-        assert_eq!((menu.rows[1].source, menu.rows[1].symbol), ("Thread", "message-square"));
+        assert_eq!((menu.rows[1].source.as_ref(), menu.rows[1].symbol), ("Thread", "message-square"));
         assert!(mention_menu("go on", &threads, &[], &[]).is_none());
     }
 

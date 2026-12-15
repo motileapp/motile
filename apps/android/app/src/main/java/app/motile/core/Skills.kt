@@ -38,6 +38,16 @@ data class SkillRow(
     }
 }
 
+/** Who answers what is typed in a group chat, when a skill it names changes that, or why not every skill it names runs, as the core says it. */
+data class GroupAnswering(
+    val text: String,
+    /** The members it is about, whose faces it shows. */
+    val bots: List<String>,
+    val warning: Boolean,
+) {
+    constructor(json: JSON) : this(json.string("text"), json.strings("bots"), json.bool("warning"))
+}
+
 /**
  * What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file
  * of the thread's folder a reply points at, a model or a server a message names, or a group chat's member an @mention names.
@@ -120,13 +130,14 @@ fun AppStore.prefetchSkills(scope: ComposerScope) {
 /** Where the composer's menu and chips come from. */
 private class MenuPlace(val server: String, val project: String, val account: String)
 
-/** The composer's project, or the open bot's chat, which has none and offers what its server reaches. */
+/** The composer's project, or the open bot's or group's chat, which has none and offers its bots' skills and what its server reaches. */
 private fun AppStore.composerMenuPlace(scope: ComposerScope): MenuPlace? {
     val project = composerProject(scope)
     val account = composerAccount(scope)
     if (project != null && account != null) return MenuPlace(project.serverID, project.id, account.id)
-    val bot = selectedBot?.takeIf { scope == ComposerScope.Main } ?: return null
-    return MenuPlace(bot.serverID, "", "")
+    if (scope != ComposerScope.Main) return null
+    val server = selectedBot?.serverID ?: selectedGroup?.serverID ?: return null
+    return MenuPlace(server, "", "")
 }
 
 /** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts, for the composer last typed in. */
@@ -139,7 +150,7 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         return closeSkillMenu()
     }
     val group = selectedGroup?.takeIf { scope == ComposerScope.Main }
-    if (group != null) return showMentionMenu(beforeCursor, group)
+    if (group != null && beforeCursor.takeLastWhile { !it.isWhitespace() }.startsWith('@')) return showMentionMenu(beforeCursor, group)
     val place = composerMenuPlace(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
@@ -181,8 +192,9 @@ private fun AppStore.showMentionMenu(beforeCursor: String, group: GroupInfo) {
 /** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */
 fun AppStore.skillsChanged(serverID: String, projectID: String) {
     val typed = skillMenuTyped ?: return
-    val project = composerProject(skillMenuScope) ?: return
-    if (project.serverID != serverID || project.id != projectID) return
+    val project = composerProject(skillMenuScope)
+    val ours = if (project != null) project.serverID == serverID && project.id == projectID else selectedChat && projectID.startsWith("bot:")
+    if (!ours) return
     readSkillMenu(typed, skillMenuScope)
 }
 
@@ -259,6 +271,18 @@ fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.M
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send then(emptyList())
         then(answer.objects("chips").map(::SkillSpan))
+    }
+}
+
+/** Asks who answers the open group chat's draft, as it is written, with its chips' `$name`s. */
+fun AppStore.readAnswering() {
+    val text = draft(ComposerScope.Main)
+    val group = selectedGroup?.takeIf { '$' in text } ?: run { composerAnswering = null; return }
+    val fields = mapOf("server_id" to group.serverID, "project_id" to "", "account" to "", "text" to text, "thread_id" to group.chatID)
+    core.send("skill_chips", fields) { result ->
+        val answer = result.getOrNull() ?: return@send
+        if (selectedGroup?.id != group.id || draft(ComposerScope.Main) != text) return@send
+        composerAnswering = answer.obj("answering")?.let(::GroupAnswering)
     }
 }
 

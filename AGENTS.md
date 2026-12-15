@@ -142,7 +142,7 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/skill_watch.rs` lists a project's
-  skills again as soon as one is added or changed, for the clients that follow them.
+  or a bot's skills again as soon as one is added or changed, for the clients that follow them.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
   which may command which; a link goes one way.
@@ -511,7 +511,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the dashboard" | Shows a program that reads `git_log` and `usage` with `Query` |
 | "ask with a form" | Shows a form that sends its values with `@ToAssistant`; told them, says what they are |
 | "show a broken ui" | Shows a program with an unknown component and a missing prop; told its errors, replies with a patch that fixes them (Claude Code) |
-| "$ship-it", "$review" | Says it followed the skill: the project's in `.claude/skills` (`.agents/skills` for Codex), or one it makes up |
+| "$ship-it", "$review" | Says it followed the skill: the project's in `.claude/skills` (`.agents/skills` for Codex), a bot's in its home's, or one it makes up |
 | A bot's hidden first turn | Greets the user as the bot and asks what it should do |
 | "remember …" (a bot) | Adds the line to the bot's `MEMORY.md` |
 | "you are for …" (a bot) | Sets the bot's description with `update_bot` and rewrites its `AGENTS.md` |
