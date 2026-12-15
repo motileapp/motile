@@ -203,8 +203,8 @@ struct MotileApp: App {
             }
         }
 
-        WindowGroup("Motile", id: ExtraWindow.id, for: UUID.self) { _ in
-            ExtraWindow(primary: primary)
+        WindowGroup("Motile", id: ExtraWindow.id, for: UUID.self) { $id in
+            ExtraWindow(primary: primary, id: id)
         }
         .defaultSize(width: 1180, height: 780)
         .windowToolbarStyle(.unified)
@@ -227,6 +227,7 @@ struct MainWindow: View {
 struct ExtraWindow: View {
     static let id = "window"
     let primary: AppStore
+    let id: UUID?
     @State private var store: AppStore?
     @State private var modals = Modals()
 
@@ -237,8 +238,8 @@ struct ExtraWindow: View {
             Color.themeBackground
                 .frame(minWidth: 780, minHeight: 500)
                 .onAppear {
-                    let store = AppStore(beside: primary)
-                    MacWindows.shared.opened(store)
+                    let store = AppStore(beside: primary, restoring: MacWindows.shared.restoring(id))
+                    MacWindows.shared.opened(store, as: id)
                     self.store = store
                 }
         }
@@ -257,7 +258,6 @@ private struct WindowContent: View {
             .foregroundStyle(Color.themeForeground)
             .frame(minWidth: 780, minHeight: 500)
             .background(WindowTracker(store: store))
-            .onDisappear { MacWindows.shared.closed(store) }
     }
 }
 
@@ -277,6 +277,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         true
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MacWindows.shared.quit()
+        return .terminateNow
     }
 }
 

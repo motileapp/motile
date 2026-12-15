@@ -280,6 +280,8 @@ pub struct Transcript {
     /// The rows shown are another thread's, kept until this one's arrive so the view isn't
     /// empty in between. What is around them stays too, so that they all change in one pass.
     pub keeps_rows: bool,
+    /// Where the core last kept the thread's place, so that a viewport settling there isn't kept again.
+    kept_place: Option<Option<ScrollAt>>,
     /// What the agent of the thread opened does, shown once its rows replace the ones kept.
     opened_activity: Activity,
     pub list: ListState,
@@ -324,6 +326,7 @@ impl Transcript {
             started_by: None,
             live: false,
             keeps_rows: false,
+            kept_place: None,
             opened_activity: Activity::default(),
             list,
             gliding: false,
@@ -493,6 +496,7 @@ impl Transcript {
         self.earlier = false;
         self.live = live;
         self.opened_activity = Activity::default();
+        self.kept_place = None;
         self.keeps_rows = keeping_rows && !self.rows.is_empty();
         if self.keeps_rows {
             return;
@@ -546,6 +550,21 @@ impl Transcript {
             .sum();
         let delta = f32::from(top.offset_in_item) - above;
         Some(ScrollAt { row_id: self.rows[row].row.id.clone(), delta: f64::from(delta) })
+    }
+
+    /// The thread and where the viewport settled in its rows, None at the end, when that changed
+    /// since the core last kept it. Not before the thread's own rows are in.
+    pub fn settled(&mut self, at_end: bool) -> Option<(String, Option<ScrollAt>)> {
+        let thread_id = self.thread_id.clone()?;
+        if self.keeps_rows || self.rows.is_empty() {
+            return None;
+        }
+        let place = if at_end { None } else { self.place() };
+        if self.kept_place.as_ref() == Some(&place) {
+            return None;
+        }
+        self.kept_place = Some(place.clone());
+        Some((thread_id, place))
     }
 
     /// Where finding starts: the first row that shows below a find bar that covers `cover` of
@@ -674,6 +693,7 @@ impl Transcript {
             self.keys.clear();
             self.list.reset(0);
             self.sync(&changed);
+            self.kept_place = Some(at.clone());
             self.show(at);
             return;
         }
@@ -901,5 +921,26 @@ mod tests {
         transcript.set_activity(Activity { running: true, started_at: Some(1.), ..Activity::default() });
         transcript.set_pending(message(false));
         assert_eq!(transcript.items[1..4], [Item::Pending(0), Item::Pending(1), Item::Working]);
+    }
+
+    #[test]
+    fn a_place_is_kept_only_once_the_threads_own_rows_are_in_and_only_when_it_changed() {
+        let mut transcript = Transcript::new();
+        transcript.begin(Some("t".into()), false, false);
+        assert_eq!(transcript.settled(true), None, "no rows yet");
+
+        let row = Arc::new(RowModel::pending("Hi".into(), Vec::new(), false, Vec::new()));
+        transcript.apply(true, 0, 0, vec![row], false, None, None);
+        assert_eq!(transcript.settled(true), None, "it opened at the end, which the core knows");
+
+        transcript.begin(Some("u".into()), false, true);
+        assert_eq!(transcript.settled(true), None, "the rows shown are still t's");
+
+        transcript.drop_kept_rows();
+        transcript.begin(Some("u".into()), false, false);
+        let row = Arc::new(RowModel::pending("Yo".into(), Vec::new(), false, Vec::new()));
+        transcript.apply(true, 0, 0, vec![row], false, Some(ScrollAt { row_id: "gone".into(), delta: 0. }), None);
+        assert_eq!(transcript.settled(true), Some(("u".into(), None)), "back at the end, after opening above it");
+        assert_eq!(transcript.settled(true), None);
     }
 }

@@ -3,17 +3,33 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 
 use crate::root::Root;
 use crate::store::Store;
 
 /// How far a new window sits from the one in front of it.
 const CASCADE: f32 = 28.;
+const SAVED_KEY: &str = "windows";
+
+/// A window as the app last left it: what it showed and where. The first store takes the `main`
+/// one at the next launch, and the others open beside it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+struct Saved {
+    selection: String,
+    frame: [f32; 4],
+    main: bool,
+}
 
 #[derive(Default)]
 struct Windows {
     primary: Option<WeakEntity<Store>>,
     shown: Vec<(AnyWindowHandle, WeakEntity<Store>)>,
+    /// The windows back to front, with where each is.
+    stacked: Vec<(AnyWindowHandle, Bounds<Pixels>)>,
+    saved: Vec<Saved>,
+    /// Nothing is kept while the last launch's windows open again, or once the app quits.
+    held: bool,
 }
 
 impl Global for Windows {}
@@ -88,17 +104,18 @@ pub fn front_store(cx: &mut App) -> Option<Entity<Store>> {
     active_store(cx)
 }
 
-/// Opens a window, the first store's again when it has none, else one with a store of its own,
-/// and gives its store.
+/// Opens a window, the first store's again on a new draft when it has none, else one with a store
+/// of its own, and gives its store.
 pub fn open_new(cx: &mut App) -> Option<Entity<Store>> {
     let primary = primary(cx)?;
     let bounds = beside_active(cx);
     if !has_window(&primary, cx) {
+        primary.update(cx, |store, cx| store.open_empty_draft(cx));
         open(primary.clone(), bounds, cx);
         return Some(primary);
     }
     let (bridge, events, prefs) = primary.read(cx).open_port()?;
-    let store = cx.new(|cx| Store::beside(bridge, events, prefs, cx));
+    let store = cx.new(|cx| Store::beside(bridge, events, prefs, None, cx));
     crate::app_menu::follow_store(&store, cx);
     open(store.clone(), bounds, cx);
     Some(store)
@@ -157,14 +174,21 @@ pub fn open(store: Entity<Store>, bounds: Option<WindowBounds>, cx: &mut App) {
         window_decorations: Some(WindowDecorations::Server),
         ..Default::default()
     };
+    let frame = bounds.get_bounds();
+    if primary(cx).is_some_and(|primary| primary == store) {
+        store.update(cx, |store, cx| store.window_reopened(cx));
+    }
     let rooted = store.clone();
     let opened = gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| Root::new(rooted, window, cx)));
     match opened {
         Ok((window, _)) => {
             let open = cx.windows();
-            let shown = &mut cx.default_global::<Windows>().shown;
-            shown.retain(|(kept, _)| open.contains(kept));
-            shown.push((window, store.downgrade()));
+            let windows = cx.default_global::<Windows>();
+            windows.shown.retain(|(kept, _)| open.contains(kept));
+            windows.shown.push((window, store.downgrade()));
+            windows.stacked.retain(|(kept, _)| open.contains(kept) && *kept != window);
+            windows.stacked.push((window, frame));
+            save(cx);
         }
         Err(error) => {
             tracing::error!("the window couldn't open: {error:#}");
@@ -173,4 +197,101 @@ pub fn open(store: Entity<Store>, bounds: Option<WindowBounds>, cx: &mut App) {
             }
         }
     }
+}
+
+/// Opens the first store's window, and the windows the app last had beside it, in their order,
+/// the one that was in front last.
+pub fn reopen(primary: Entity<Store>, cx: &mut App) {
+    let demo = std::env::var("MOTILE_DEMO").is_ok_and(|demo| demo == "1");
+    let saved: Vec<Saved> = if demo { Vec::new() } else { primary.read(cx).prefs.get(SAVED_KEY).unwrap_or_default() };
+    if saved.len() < 2 {
+        return open(primary, None, cx);
+    }
+    cx.default_global::<Windows>().held = true;
+    let main = saved.iter().position(|window| window.main).unwrap_or(0);
+    for (index, window) in saved.into_iter().enumerate() {
+        let [x, y, width, height] = window.frame;
+        let frame = Bounds { origin: point(px(x), px(y)), size: size(px(width), px(height)) };
+        let bounds = Some(crate::app_window::on_display(Some(frame), cx));
+        if index == main {
+            open(primary.clone(), bounds, cx);
+            continue;
+        }
+        let Some((bridge, events, prefs)) = primary.read(cx).open_port() else { continue };
+        let store = cx.new(|cx| Store::beside(bridge, events, prefs, Some(window.selection), cx));
+        crate::app_menu::follow_store(&store, cx);
+        open(store, bounds, cx);
+    }
+    cx.default_global::<Windows>().held = false;
+    save(cx);
+}
+
+/// The window moved or changed its size.
+pub fn moved(window: AnyWindowHandle, frame: Bounds<Pixels>, cx: &mut App) {
+    let windows = cx.default_global::<Windows>();
+    let Some(kept) = windows.stacked.iter_mut().find(|(kept, _)| *kept == window) else { return };
+    kept.1 = frame;
+    save(cx);
+}
+
+/// The window came to the front.
+pub fn activated(window: AnyWindowHandle, cx: &mut App) {
+    let stacked = &mut cx.default_global::<Windows>().stacked;
+    let Some(index) = stacked.iter().position(|(kept, _)| *kept == window) else { return };
+    let kept = stacked.remove(index);
+    stacked.push(kept);
+    save(cx);
+}
+
+/// The window closed. The app quits with its last window, which is kept as it was.
+pub fn closed(window: AnyWindowHandle, cx: &mut App) {
+    let stacked = &mut cx.default_global::<Windows>().stacked;
+    stacked.retain(|(kept, _)| *kept != window);
+    if !stacked.is_empty() {
+        save(cx);
+    }
+}
+
+/// The app quits: what the windows show is kept as it is now, before they close.
+pub fn quit(cx: &mut App) {
+    save(cx);
+    cx.default_global::<Windows>().held = true;
+}
+
+/// Keeps the open windows, back to front, for the next launch: what each shows and where. The
+/// first store takes the `main` one, which is another's while its window is closed.
+pub fn save(cx: &mut App) {
+    let Some(primary) = primary(cx) else { return };
+    let Some(windows) = cx.try_global::<Windows>() else { return };
+    if windows.held {
+        return;
+    }
+    let shown = shown(cx);
+    let mut saved: Vec<Saved> = windows
+        .stacked
+        .iter()
+        .filter_map(|(window, frame)| {
+            let store = &shown.iter().find(|(shown, _)| shown == window)?.1;
+            let frame = [frame.origin.x, frame.origin.y, frame.size.width, frame.size.height].map(f32::from);
+            Some(Saved { selection: store.read(cx).kept_selection(), frame, main: *store == primary })
+        })
+        .collect();
+    if saved.is_empty() {
+        return;
+    }
+    if !saved.iter().any(|window| window.main) {
+        saved[0].main = true;
+    }
+    if windows.saved == saved {
+        return;
+    }
+    let store = primary.read(cx);
+    let mut prefs = store.prefs.clone();
+    if let Some(main) = saved.iter().find(|window| window.main)
+        && main.selection != store.kept_selection()
+    {
+        prefs.set("selection", main.selection.clone());
+    }
+    prefs.set(SAVED_KEY, &saved);
+    cx.default_global::<Windows>().saved = saved;
 }

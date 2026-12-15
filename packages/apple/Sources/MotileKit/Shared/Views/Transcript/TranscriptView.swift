@@ -291,7 +291,12 @@ final class TranscriptView: FlippedView, RowOwner {
 
     /// Whether the view follows the end of the transcript as it grows. It then rests on the end
     /// whenever the user isn't scrolling.
-    private var pinned = true
+    private var pinned = true {
+        didSet { if pinned != oldValue { placeMoved() } }
+    }
+    /// Asked where the viewport rests a moment after it moved, to keep it for the next launch.
+    var onPlaceSettled: (() -> Void)?
+    private var placeSettling = false
     /// Whether the user's fingers, or the momentum they gave it, are moving the viewport.
     private var userScrolling = false
     /// Where the end was when the user pulled the viewport past it; the scroll view bounces
@@ -972,6 +977,19 @@ final class TranscriptView: FlippedView, RowOwner {
         land()
         loadEarlierIfNear()
         trimEarlierIfFar()
+        placeMoved()
+    }
+
+    /// Has `onPlaceSettled` asked once the viewport has rested for a moment.
+    private func placeMoved() {
+        guard onPlaceSettled != nil, !placeSettling else { return }
+        placeSettling = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self else { return }
+            self.placeSettling = false
+            guard !self.userScrolling else { return self.placeMoved() }
+            self.onPlaceSettled?()
+        }
     }
 
     private func userScrollBegan() {

@@ -535,7 +535,7 @@ class AppStore(private val context: Context) {
         private set(value) {
             if (value != selectionState) dictation.left(ComposerScope.Main)
             selectionState = value
-            Preferences.set("selection", value.id)
+            keepSelection()
             showSelectedThread()
             pageChanged()
         }
@@ -723,6 +723,12 @@ class AppStore(private val context: Context) {
     private var openThreadID: String? = null
     /** The thread that was open when the client was last closed, until it has been opened again. */
     private var lastSelection: String? = null
+        set(value) {
+            field = value
+            keepSelection()
+        }
+    /** What the app opens again at the next launch: the thread it waits to open, or what it shows. */
+    val keptSelection: String get() = lastSelection ?: draftKey
     /** `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft. */
     private var selectionAsked = false
     /** The draft whose server wasn't known yet when it was given its server's last choices. */
@@ -1984,6 +1990,10 @@ class AppStore(private val context: Context) {
 
     // Preferences
 
+    private fun keepSelection() {
+        Preferences.set("selection", keptSelection)
+    }
+
     private fun loadPreferences() {
         drafts = Preferences.strings("drafts")
         lastSelection = Preferences.string("selection")
@@ -1998,6 +2008,7 @@ class AppStore(private val context: Context) {
         val opened = restored ?: emptyDraft()
         if (opened.model == null && opened.agentAccount == null && opened.effort == null) draftAwaitingServer = opened.id
         selection = Selection.Draft(opened.id)
+        if (restored != null) lastSelection = null
         openedDraftPreview = if (restored == null) null else restoredPreview
         showSendingMessage()
         deletions = Preferences.strings("deletions")

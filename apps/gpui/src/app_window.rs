@@ -14,7 +14,12 @@ pub fn bounds(prefs: &Prefs, cx: &App) -> WindowBounds {
     let saved = prefs
         .get::<[f32; 4]>(FRAME_KEY)
         .map(|[x, y, width, height]| Bounds { origin: point(px(x), px(y)), size: size(px(width), px(height)) });
-    let on_display = saved.filter(|frame| cx.displays().iter().any(|display| display.bounds().intersects(frame)));
+    on_display(saved, cx)
+}
+
+/// The frame while it is still on a display; otherwise centred at the window's first size.
+pub fn on_display(frame: Option<Bounds<Pixels>>, cx: &App) -> WindowBounds {
+    let on_display = frame.filter(|frame| cx.displays().iter().any(|display| display.bounds().intersects(frame)));
     WindowBounds::Windowed(
         on_display.unwrap_or_else(|| Bounds::centered(None, size(px(DEFAULT_SIZE.0), px(DEFAULT_SIZE.1)), cx)),
     )

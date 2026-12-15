@@ -38,9 +38,11 @@ pub struct Root {
 impl Root {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::transcript::warm_up(window);
+        let handle = window.window_handle();
         let subscriptions = vec![
             cx.observe_in(&store, window, |this, _, window, cx| {
                 this.follow_store(window, cx);
+                crate::windows::save(cx);
                 cx.notify();
             }),
             cx.observe_window_appearance(window, |this, window, cx| this.apply_appearance(window, cx)),
@@ -49,6 +51,7 @@ impl Root {
                 this.store.update(cx, |store, cx| store.set_app_active(active, cx));
                 if active {
                     crate::app_menu::follow_active(cx);
+                    crate::windows::activated(window.window_handle(), cx);
                 }
             }),
             cx.observe_window_bounds(window, |this, window, cx| {
@@ -60,6 +63,7 @@ impl Root {
                         cx.notify();
                     }
                 });
+                crate::windows::moved(window.window_handle(), window.window_bounds().get_bounds(), cx);
             }),
         ];
         let mut root = Self {
@@ -78,7 +82,11 @@ impl Root {
             moving: Default::default(),
             _subscriptions: subscriptions,
         };
-        cx.on_release(|root, cx| root.store.update(cx, |store, cx| store.leave_window(cx))).detach();
+        cx.on_release(move |root, cx| {
+            root.store.update(cx, |store, cx| store.leave_window(cx));
+            crate::windows::closed(handle, cx);
+        })
+        .detach();
         root.apply_appearance(window, cx);
         crate::app_window::hide(window, colors(cx).background);
         window.activate_window();

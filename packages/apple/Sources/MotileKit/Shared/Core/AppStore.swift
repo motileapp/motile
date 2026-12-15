@@ -563,7 +563,7 @@ final class AppStore {
     private(set) var selection: Selection = .draft("") {
         didSet {
             if selection != oldValue { dictation.left(.main) }
-            if isPrimary { defaults.set(draftKey, forKey: "selection") }
+            keepSelection()
             showSelectedThread()
             pageChanged()
         }
@@ -692,6 +692,8 @@ final class AppStore {
     @ObservationIgnored var isFront: () -> Bool = { true }
     /// Opens another window, where the platform has windows and the user allows several.
     @ObservationIgnored var opensWindow: (() -> Void)?
+    /// What the window shows to open again at the next launch changed.
+    @ObservationIgnored var selectionKept: (() -> Void)?
     /// The drafts this store has had, whose absence from `threadDrafts` means it dropped them.
     @ObservationIgnored private var ownDraftIDs: Set<String> = []
     @ObservationIgnored private var becameActive: NSObjectProtocol?
@@ -734,7 +736,11 @@ final class AppStore {
     @ObservationIgnored private var openThreadID: String?
     @ObservationIgnored private let defaults = UserDefaults.standard
     /// The thread that was open when the client was last closed, until it has been opened again.
-    @ObservationIgnored private var lastSelection: String?
+    @ObservationIgnored private var lastSelection: String? {
+        didSet { keepSelection() }
+    }
+    /// What the window opens again at the next launch: the thread it waits to open, or what it shows.
+    var keptSelection: String { lastSelection ?? draftKey }
     /// `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft.
     @ObservationIgnored private var selectionAsked = false
     /// The draft whose server wasn't known yet when it was given its server's last choices.
@@ -752,17 +758,18 @@ final class AppStore {
     }
 
     /// The store of another window, on the core of the first one's.
-    init(beside primary: AppStore) {
+    /// With `restoring`, it opens again what a window of the last launch showed.
+    init(beside primary: AppStore, restoring: String? = nil) {
         core = CoreBridge(beside: primary.core)
         isPrimary = false
         updater = primary.updater
         logFile = primary.logFile
-        setUp()
+        setUp(restoring: restoring)
     }
 
-    private func setUp() {
+    private func setUp(restoring: String? = nil) {
         preferences.store = self
-        loadPreferences()
+        loadPreferences(restoring: restoring)
         rightPanel.store = self
         SkillChip.threadIcon = { [weak self] in self?.chipIcon(ofThread: $0) }
         SkillChip.memberFace = { [weak self] in self?.bots[$0].map { ($0.drawing, $0.color) } }
@@ -835,13 +842,21 @@ final class AppStore {
     }
 
     /// The window is closed: the threads it had open are left for the other windows to open. The
-    /// first window's store opens on a new draft if its window opens again; another's is done.
+    /// first window's store keeps what it shows, for its window opening again; another's is done.
     func windowClosed() {
         leaveSideChat()
-        guard !isPrimary else { return openEmptyDraft() }
         leaveOpenThread()
+        guard !isPrimary else { return }
         if let becameActive { NotificationCenter.default.removeObserver(becameActive) }
         core.detach()
+    }
+
+    /// The first window opened again: it shows its thread again, or a new draft where another
+    /// window has that thread open now.
+    func windowReopened() {
+        guard case .thread(let id) = selection else { return }
+        guard !core.elsewhere(id) else { return openEmptyDraft() }
+        select(selection)
     }
 
     /// Whether this store's window shows the thread.
@@ -2010,9 +2025,14 @@ final class AppStore {
 
     // MARK: Preferences
 
-    private func loadPreferences() {
+    private func keepSelection() {
+        if isPrimary { defaults.set(keptSelection, forKey: "selection") }
+        selectionKept?()
+    }
+
+    private func loadPreferences(restoring: String?) {
         drafts = defaults.dictionary(forKey: "drafts") as? [String: String] ?? [:]
-        lastSelection = isPrimary ? defaults.string(forKey: "selection") : nil
+        lastSelection = isPrimary ? defaults.string(forKey: "selection") : restoring
         // Drafts whose first message the core still sends are kept until it says which.
         threadDrafts = savedThreadDrafts()
         ownDraftIDs = Set(threadDrafts.map(\.id))
@@ -2022,6 +2042,7 @@ final class AppStore {
         let opened = restored ?? emptyDraft()
         if opened.model == nil, opened.agentAccount == nil, opened.effort == nil { draftAwaitingServer = opened.id }
         selection = .draft(opened.id)
+        if restored != nil { lastSelection = nil }
         openedDraftPreview = restored == nil ? nil : restoredPreview
         showSendingMessage()
         deletions = defaults.dictionary(forKey: "deletions") as? [String: String] ?? [:]

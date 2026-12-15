@@ -625,6 +625,17 @@ fun TranscriptView(
         onDispose { if (DemoHooks.scrollTranscriptToTop === hook) DemoHooks.scrollTranscriptToTop = null }
     }
 
+    // Where the viewport rests a moment after it moved is kept for the next launch, null while it follows the end.
+    LaunchedEffect(follower, state, ofThread) {
+        if (!ofThread) return@LaunchedEffect
+        snapshotFlow { Triple(follower.pinned, state.firstVisibleItemIndex, state.firstVisibleItemScrollOffset) to state.isScrollInProgress }
+            .collectLatest { (_, scrolling) ->
+                if (scrolling) return@collectLatest
+                delay(500)
+                model.settled { threadID, at -> store.keepPlace(at, threadID) }
+            }
+    }
+
     val moves = remember(follower, state) { { follower.userScrolling && state.isScrollInProgress } }
 
     val userScroll = remember(follower, state) {

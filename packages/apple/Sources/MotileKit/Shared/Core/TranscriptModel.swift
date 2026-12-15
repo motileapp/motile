@@ -67,6 +67,8 @@ final class TranscriptModel {
     private(set) var rows: [RowModel] = []
     /// Where the rows are shown when a view next shows them.
     private var place: TranscriptPlace?
+    /// Where the core last kept the thread's place, so that a viewport settling there isn't kept again.
+    private var keptPlace: TranscriptPlace??
     private(set) var activity = Activity()
     private var hasEarlier = false
     private(set) var live = false
@@ -127,6 +129,7 @@ final class TranscriptModel {
         self.threadID = threadID
         rows = []
         place = nil
+        keptPlace = nil
         pending = []
         timeAfter = nil
         found = [:]
@@ -156,6 +159,15 @@ final class TranscriptModel {
         keep(hooks.map { $0.place() } ?? place)
     }
 
+    /// Tells `keep` where the view settled in the thread's rows, nil at the end, when that changed.
+    func settled(_ keep: (_ threadID: String, TranscriptPlace?) -> Void) {
+        guard let threadID, !keepsRows, !rows.isEmpty, let hooks else { return }
+        let place = hooks.place()
+        guard keptPlace != .some(place) else { return }
+        keptPlace = .some(place)
+        keep(threadID, place)
+    }
+
     private func showState() {
         hooks?.reset(rows, nil)
         hooks?.activity(activity)
@@ -183,6 +195,7 @@ final class TranscriptModel {
             if sent { pending = [] }
             rows = new
             place = at
+            keptPlace = .some(at)
             hooks?.reset(new, at)
             if !pending.isEmpty { hooks?.pending(pending) }
             guard keepsRows else { return }
