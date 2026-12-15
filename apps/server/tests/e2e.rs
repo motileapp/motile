@@ -7512,7 +7512,9 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     let tunnel = gateway::Tunnel::new(endpoint, key);
     let tokens = Arc::new(mcp::Tokens::default());
     let token = tokens.mint("thread-1");
-    let port = gateway::serve(tunnel.clone(), tokens, "own".to_string(), std::sync::Weak::new()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let port =
+        gateway::serve(tunnel.clone(), tokens, "own".to_string(), folder.path(), std::sync::Weak::new()).await.unwrap();
 
     motile_protocol::tls::install();
     let client = reqwest::Client::new();
@@ -7649,7 +7651,8 @@ async fn a_request_to_a_gateway_that_stopped_answering_fails_soon_and_the_next_d
     let tunnel = gateway::Tunnel::new(endpoint, key);
     let tokens = Arc::new(mcp::Tokens::default());
     let token = tokens.mint("thread-1");
-    let port = gateway::serve(tunnel, tokens, "own".to_string(), std::sync::Weak::new()).await.unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let port = gateway::serve(tunnel, tokens, "own".to_string(), folder.path(), std::sync::Weak::new()).await.unwrap();
 
     motile_protocol::tls::install();
     let client = reqwest::Client::new();
