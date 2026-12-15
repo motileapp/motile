@@ -1,7 +1,7 @@
 package app.motile.panel
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,26 +41,17 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.IntrinsicMeasureScope
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasurePolicy
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
-import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
-import app.motile.composer.FirstThatFits
 import app.motile.core.AppStore
 import app.motile.core.BotInfo
 import app.motile.core.GroupFace
@@ -85,6 +79,12 @@ import app.motile.core.writeMemory
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
+import app.motile.sidebar.Lift
+import app.motile.sidebar.Reorder
+import app.motile.sidebar.ReorderScrolling
+import app.motile.sidebar.placed
+import app.motile.sidebar.rememberReorder
+import app.motile.sidebar.reorders
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
@@ -102,91 +102,116 @@ import app.motile.ui.Text
 import app.motile.ui.TextArea
 import app.motile.ui.beside
 import app.motile.ui.fadesHiddenSides
-import kotlin.math.roundToInt
 
 /**
  * A chat's tabs, always the same few: sharing the strip, each at least as wide as it needs, with their titles beside their icons
  * where they fit, else under them, and where even those don't fit, in a strip that scrolls, faded at an end with more behind it. They can't be closed, so they don't look
  * like the tabs that can: the open one is in the foreground and underlined on the line under the strip, not lit, and only a press or
- * the pointer lights one.
+ * the pointer lights one. A hold lifts a bot's tab to move it, and every bot takes the order.
  */
 @Composable
 fun ChatTabStrip(tabs: PanelTabs, modifier: Modifier = Modifier) {
-    FirstThatFits(
-        modifier.fillMaxHeight(),
-        { SharedChatTabs(tabs, stacked = false) },
-        { SharedChatTabs(tabs, stacked = true) },
-        { ScrollingChatTabs(tabs) },
-    )
+    val strip = rememberLazyListState()
+    val reorder = rememberReorder(strip)
+    ReorderScrolling(reorder, strip)
+    SubcomposeLayout(modifier.fillMaxHeight()) { constraints ->
+        val room = constraints.maxWidth - ChatTab.inset.roundToPx() * 2
+        fun ideals(stacked: Boolean) = subcompose(stacked) {
+            for (tab in tabs.tabs) ChatTab(tab, tab == tabs.active, stacked, Modifier)
+        }.map { it.maxIntrinsicWidth(constraints.maxHeight) }
+        val beside = ideals(stacked = false)
+        val stacked = ideals(stacked = true)
+        val fit = when {
+            beside.sum() <= room -> ChatTabFit(stacked = false, widths = sharing(tabs.tabs, beside, room))
+            stacked.sum() <= room -> ChatTabFit(stacked = true, widths = sharing(tabs.tabs, stacked, room))
+            else -> ChatTabFit(stacked = true, widths = null)
+        }
+        val placeable = subcompose(STRIP) { ChatTabRow(tabs, fit, strip, reorder) }.first().measure(constraints.copy(minWidth = 0))
+        layout(constraints.constrainWidth(placeable.width), placeable.height) { placeable.place(0, 0) }
+    }
 }
 
-/** The tabs sharing the strip, which fit as long as their natural widths together do. */
-@Composable
-private fun SharedChatTabs(tabs: PanelTabs, stacked: Boolean) {
-    Layout(
-        content = { for (tab in tabs.tabs) ChatTab(tab, tab == tabs.active, stacked, Modifier) },
-        modifier = Modifier.fillMaxSize().padding(horizontal = ChatTab.inset),
-        measurePolicy = SharedStrip,
-    )
-}
+private const val STRIP = "strip"
+
+/** How the tabs lie: with their titles under their icons or beside them, and how wide each is where they share the strip, or scrolling. */
+private data class ChatTabFit(val stacked: Boolean, val widths: Map<PanelTab, Int>?)
 
 /**
- * Lays the tabs out as wide as each other where the widest fits its share, and otherwise each as wide as it needs with an equal
- * part of what is left. It needs as much as the tabs need together.
+ * The tabs' widths sharing `width`: as wide as each other where the widest fits its share, and otherwise each as wide as it needs with
+ * an equal part of what is left.
  */
-private object SharedStrip : MeasurePolicy {
-    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
-        val ideals = measurables.map { it.maxIntrinsicWidth(constraints.maxHeight) }
-        val needed = ideals.sum()
-        val width = if (constraints.hasBoundedWidth) maxOf(constraints.maxWidth, needed) else needed
-        val height = constraints.maxHeight
-        if (measurables.isEmpty()) return layout(width, height) {}
-        val count = measurables.size
-        val equal = (ideals.maxOrNull() ?: 0) * count <= width
-        val left = maxOf(0, width - needed)
-        // Parts of a whole, in pixels, that add up to it.
-        fun part(whole: Int, index: Int) = whole * (index + 1) / count - whole * index / count
-        val placeables = measurables.mapIndexed { index, measurable ->
-            measurable.measure(Constraints.fixed(if (equal) part(width, index) else ideals[index] + part(left, index), height))
-        }
-        return layout(width, height) {
-            var x = 0
-            for (placeable in placeables) {
-                placeable.place(x, 0)
-                x += placeable.width
-            }
-        }
-    }
-
-    override fun IntrinsicMeasureScope.maxIntrinsicWidth(measurables: List<IntrinsicMeasurable>, height: Int): Int =
-        measurables.sumOf { it.maxIntrinsicWidth(height) }
+private fun sharing(tabs: List<PanelTab>, ideals: List<Int>, width: Int): Map<PanelTab, Int> {
+    val count = tabs.size
+    if (count == 0) return emptyMap()
+    val equal = (ideals.maxOrNull() ?: 0) * count <= width
+    val left = maxOf(0, width - ideals.sum())
+    // Parts of a whole, in pixels, that add up to it.
+    fun part(whole: Int, index: Int) = whole * (index + 1) / count - whole * index / count
+    return tabs.mapIndexed { index, tab -> tab to if (equal) part(width, index) else ideals[index] + part(left, index) }.toMap()
 }
 
-/** The tabs as wide as each needs, stacked, scrolled so that the open one is in the middle. */
+/** The tabs in a row, which scrolls so that the open one is in the middle where they don't share the strip. */
 @Composable
-private fun ScrollingChatTabs(tabs: PanelTabs) {
-    val scroll = rememberScrollState()
-    val density = LocalDensity.current
-    val places = remember { mutableMapOf<PanelTab, Pair<Float, Int>>() }
-    LaunchedEffect(tabs.active, scroll.viewportSize) {
+private fun ChatTabRow(tabs: PanelTabs, fit: ChatTabFit, strip: LazyListState, reorder: Reorder) {
+    val store = LocalStore.current
+    val moves = store.selectedGroup == null && tabs.tabs.size > 1
+    val scrolls = fit.widths == null
+    LaunchedEffect(tabs.active, fit) {
+        if (!scrolls) return@LaunchedEffect
+        val index = tabs.tabs.indexOf(tabs.active)
+        if (index < 0) return@LaunchedEffect
         withFrameNanos {}
-        val (x, width) = places[tabs.active] ?: return@LaunchedEffect
-        val inset = with(density) { ChatTab.inset.toPx() }
-        scroll.animateScrollTo((inset + x + width / 2f - scroll.viewportSize / 2f).roundToInt())
+        val key = tabs.active?.id
+        if (strip.layoutInfo.visibleItemsInfo.none { it.key == key }) strip.scrollToItem(index)
+        val info = strip.layoutInfo
+        val item = info.visibleItemsInfo.firstOrNull { it.key == key } ?: return@LaunchedEffect
+        strip.animateScrollBy(item.offset + item.size / 2f - (info.viewportStartOffset + info.viewportEndOffset) / 2f)
     }
-    Row(
-        Modifier.fillMaxSize().fadesHiddenSides(scroll, ChatTab.fade, overhang = PanelLine.thickness, ramp = ChatTab.fadeRamp).horizontalScroll(scroll)
-            .padding(horizontal = ChatTab.inset),
+    val shown = reorder.arranged(tabs.tabs) { it.id }
+    LazyRow(
+        Modifier.fillMaxSize().then(
+            if (scrolls) Modifier.fadesHiddenSides(strip, ChatTab.fade, overhang = PanelLine.thickness, ramp = ChatTab.fadeRamp) else Modifier,
+        ),
+        state = strip,
+        contentPadding = PaddingValues(horizontal = ChatTab.inset),
         verticalAlignment = Alignment.CenterVertically,
+        userScrollEnabled = scrolls,
     ) {
-        for (tab in tabs.tabs) {
-            ChatTab(tab, tab == tabs.active, stacked = true, Modifier.onPlaced { places[tab] = it.positionInParent().x to it.size.width })
+        items(shown, key = { it.id }) { tab ->
+            val width = fit.widths?.get(tab)
+            ChatTab(
+                tab, tab == tabs.active, fit.stacked,
+                Modifier.placed(this, reorder, tab.id, fades = false).then(if (width != null) Modifier.exactWidth(width) else Modifier),
+                lift = reorder.lift(tab.id),
+                moves = moves,
+                moving = Modifier.reorders(
+                    moves, tab.id, reorder,
+                    keys = { shown.map { it.id } },
+                    movable = { tabs.tabs.map { it.id }.toSet() },
+                    openMenu = {}, closeMenu = {},
+                    put = { index -> store.rightPanel.moveBotTab(tab, index) },
+                ),
+            )
         }
     }
 }
 
+/** Exactly `width` pixels wide, as the tabs sharing the strip are measured to add up to it. */
+private fun Modifier.exactWidth(width: Int): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(width, placeable.height) { placeable.place(0, 0) }
+}
+
 @Composable
-private fun ChatTab(tab: PanelTab, active: Boolean, stacked: Boolean, modifier: Modifier) {
+private fun ChatTab(
+    tab: PanelTab,
+    active: Boolean,
+    stacked: Boolean,
+    modifier: Modifier,
+    lift: Lift? = null,
+    moves: Boolean = false,
+    moving: Modifier = Modifier,
+) {
     val panel = LocalStore.current.rightPanel
     val underline = LocalPalette.current.foreground
     Box(
@@ -206,11 +231,14 @@ private fun ChatTab(tab: PanelTab, active: Boolean, stacked: Boolean, modifier: 
         HighlightButton(
             onClick = { panel.activate(tab) }, modifier = Modifier.fillMaxWidth().semantics { contentDescription = tab.title },
             faded = !active, small = true, inset = PaddingValues(horizontal = PanelTabChip.margin),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.Center, lift = lift,
+            // A hold lifts a tab that moves, rather than tapping it as it lets go.
+            onLongClick = if (moves) ({}) else null,
         ) {
+            // Inside the press, which takes every move after a hold for itself.
             if (stacked) {
                 Column(
-                    Modifier.padding(horizontal = PanelTabChip.margin + ChatTab.stackedSide).height(ChatTab.stackedHeight),
+                    Modifier.fillMaxWidth().then(moving).padding(horizontal = PanelTabChip.margin + ChatTab.stackedSide).height(ChatTab.stackedHeight),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {
                     Icon(tab.symbol, IconSize.Sm)
@@ -218,7 +246,7 @@ private fun ChatTab(tab: PanelTab, active: Boolean, stacked: Boolean, modifier: 
                 }
             } else {
                 Row(
-                    Modifier.padding(horizontal = 9.dp).heightIn(min = ControlSize.Regular.height),
+                    Modifier.fillMaxWidth().then(moving).padding(horizontal = 9.dp).heightIn(min = ControlSize.Regular.height),
                     horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(tab.symbol, IconSize.Sm)
@@ -229,7 +257,7 @@ private fun ChatTab(tab: PanelTab, active: Boolean, stacked: Boolean, modifier: 
     }
 }
 
-private object ChatTab {
+internal object ChatTab {
     /** How far the tabs keep from the strip's ends. */
     val inset get() = PanelTabStrip.edge - PanelTabChip.margin
     /** The line under the tab that is open. */

@@ -23,22 +23,17 @@ final class ScreenHeldKeys {
 }
 
 /// The keys a phone's keyboard lacks, over it: escape, tab, the modifiers, which hold for the next
-/// key, the arrows, which repeat while held, and paste, in a row that scrolls, and one at the end
-/// that puts the keyboard away.
+/// key, the arrows, which repeat while held, and paste, in a row that scrolls and fades out at an
+/// end with more behind it.
 struct ScreenKeyBar: View {
     let held: ScreenHeldKeys
     let key: (String) -> Void
     let paste: () -> Void
-    let hide: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             PanelLine()
-            HStack(spacing: 0) {
-                keyRow
-                ActionButton(icon: .keyboardOff, help: "Hide the keyboard", variant: .secondary, size: .regular, action: hide)
-                    .padding(.horizontal, 6)
-            }
+            keyRow
         }
         .background(Color.themeBackgroundSecondary)
         .environment(\.surface, .secondary)
@@ -60,6 +55,7 @@ struct ScreenKeyBar: View {
             }
             .padding(6)
         }
+        .fadesHiddenEdges(.horizontal, length: PanelTabStrip.fade, ramp: PanelTabStrip.fadeRamp)
     }
 
     private func arrow(_ symbol: Symbol, _ help: String, _ code: String) -> some View {

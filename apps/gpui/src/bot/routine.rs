@@ -167,36 +167,35 @@ impl NewRoutineSheet {
             }))
     }
 
-    fn days(&self, cx: &Context<Self>) -> Div {
-        let buttons = Day::ALL.into_iter().map(|day| {
-            let title = match day {
-                Day::Mon => "Mon",
-                Day::Tue => "Tue",
-                Day::Wed => "Wed",
-                Day::Thu => "Thu",
-                Day::Fri => "Fri",
-                Day::Sat => "Sat",
-                Day::Sun => "Sun",
-            };
-            let sheet = cx.weak_entity();
-            ActionButton::new(SharedString::from(format!("routine-day-{title}")), title)
-                .ghost()
-                .small()
-                .selected(self.days.contains(&day))
-                .on_click(move |_, _, cx| {
-                    let _ = sheet.update(cx, |sheet, cx| {
-                        match sheet.days.iter().position(|picked| *picked == day) {
-                            Some(index) if sheet.days.len() > 1 => {
-                                sheet.days.remove(index);
-                            }
-                            Some(_) => {}
-                            None => sheet.days.push(day),
-                        }
-                        cx.notify();
-                    });
-                })
-        });
-        div().flex().items_center().gap(px(4.)).children(buttons)
+    fn days(&self, cx: &Context<Self>) -> Segmented {
+        let titles = Day::ALL.into_iter().map(|day| SharedString::from(day_title(day))).collect();
+        let picked =
+            Day::ALL.into_iter().enumerate().filter(|(_, day)| self.days.contains(day)).map(|(index, _)| index);
+        Segmented::many("routine-days", titles, picked.collect()).fills(true).on_select(Self::change(
+            cx,
+            |sheet, index| {
+                let Some(day) = Day::ALL.get(index).copied() else { return };
+                match sheet.days.iter().position(|picked| *picked == day) {
+                    Some(index) if sheet.days.len() > 1 => {
+                        sheet.days.remove(index);
+                    }
+                    Some(_) => {}
+                    None => sheet.days.push(day),
+                }
+            },
+        ))
+    }
+}
+
+fn day_title(day: Day) -> &'static str {
+    match day {
+        Day::Mon => "Mon",
+        Day::Tue => "Tue",
+        Day::Wed => "Wed",
+        Day::Thu => "Thu",
+        Day::Fri => "Fri",
+        Day::Sat => "Sat",
+        Day::Sun => "Sun",
     }
 }
 

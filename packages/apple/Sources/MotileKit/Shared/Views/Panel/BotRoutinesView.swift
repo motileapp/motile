@@ -140,16 +140,7 @@ struct NewRoutineForm: View {
                 } footer: {
                     Text("What it is told each time the routine runs.")
                 }
-                Section {
-                    Picker("When", selection: $when) {
-                        ForEach(RoutineWhen.allCases, id: \.self) { Text($0.title).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .listRowInsets(EdgeInsets())
-                    .listRowBackground(Color.clear)
-                } header: {
-                    Text("When")
-                }
+                segmentsSection("When") { whenSegments }
                 schedule
             }
             .scrollDismissesKeyboard(.interactively)
@@ -175,11 +166,7 @@ struct NewRoutineForm: View {
         case .daily:
             Section { TimeField("At", time: $time) }
         case .weekly:
-            Section {
-                HStack(spacing: 4) { dayButtons }
-            } header: {
-                Text("On")
-            }
+            segmentsSection("On") { daySegments }
             Section { TimeField("At", time: $time) }
         case .every:
             Section { intervalPicker }
@@ -198,6 +185,22 @@ struct NewRoutineForm: View {
         }
     }
 
+    /// Segments as wide as the rows, under their title. They lie in the section's header, as a
+    /// list's row would cut their track's ends to its own corners.
+    private func segmentsSection(_ title: String, @ViewBuilder segments: () -> some View) -> some View {
+        Section {
+        } header: {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title)
+                    .padding(.leading, 20)
+                segments()
+                    .textCase(nil)
+            }
+            .padding(.top, 8)
+            .listRowInsets(EdgeInsets())
+        }
+    }
+
     private var intervalPicker: some View {
         Picker("How often", selection: $minutes) {
             ForEach(Self.intervals, id: \.0) { Text($0.1).tag($0.0) }
@@ -209,11 +212,13 @@ struct NewRoutineForm: View {
         trigger != nil && !name.trimmingCharacters(in: .whitespaces).isEmpty && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    @ViewBuilder private var dayButtons: some View {
-        ForEach(Self.days, id: \.0) { day, title in
-            ActionButton(title, variant: .ghost, size: .small, selected: days.contains(day)) {
-                if days.contains(day), days.count > 1 { days.remove(day) } else { days.insert(day) }
-            }
+    private var whenSegments: some View {
+        Segmented(RoutineWhen.allCases.map { ($0.title, $0) }, selection: $when, fills: true)
+    }
+
+    private var daySegments: some View {
+        Segmented(Self.days.map { ($0.1, $0.0) }, selected: days, fills: true) { day in
+            if days.contains(day), days.count > 1 { days.remove(day) } else { days.insert(day) }
         }
     }
 
@@ -228,16 +233,12 @@ struct NewRoutineForm: View {
         FormField("What \(bot.name) does", caption: "What it is told each time the routine runs.") {
             TextArea("Check last night's deploys and tell me how they went.", text: $prompt, lines: 3, maxLines: 8)
         }
-        FormField("When") {
-            Segmented(RoutineWhen.allCases.map { ($0.title, $0) }, selection: $when, fills: true)
-        }
+        FormField("When") { whenSegments }
         switch when {
         case .daily:
             atField
         case .weekly:
-            FormField("On") {
-                HStack(spacing: 4) { dayButtons }
-            }
+            FormField("On") { daySegments }
             atField
         case .every:
             FormField("How often") { intervalSelect }

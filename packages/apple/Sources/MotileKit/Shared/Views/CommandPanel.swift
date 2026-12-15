@@ -778,7 +778,7 @@ struct CommandPanel: View {
                 store.closePage()
             })
         }
-        items += PanelTab.bot(screen: store.showsScreen).map { tab in
+        items += store.rightPanel.botTabs.map { tab in
             PanelItem(id: "tab-\(tab.id)", title: tab.title, detail: "", icon: .symbol(tab.symbol)) { store.rightPanel.open(tab) }
         }
         items.append(PanelItem(id: "delete-bot", title: "Delete", detail: "\(bot.name), its chat, memory, home folder and agents", icon: .symbol(.trash2)) {

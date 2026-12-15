@@ -231,15 +231,6 @@ final class ScreenModel {
         return refused || !unlocking.contains(screenID)
     }
 
-    /// Types the text copied on this device on the screen, and copies it there too.
-    func paste(_ screenID: String) {
-        guard let text = Platform.copiedText else { return }
-        sharedChange[screenID] = Platform.clipboardChange
-        sharedText[screenID] = text
-        input(screenID, Self.copied(text))
-        for pasted in Self.pasted(text) { input(screenID, pasted) }
-    }
-
     /// Copies on this device what was copied on a screen's server.
     func copied(_ text: String, on screenID: String) {
         guard watched[screenID] != nil else { return }

@@ -107,14 +107,13 @@ fun ScreenSurface(target: PanelTarget) {
     }
 }
 
-/** The buttons that take the screen elsewhere, the one that shows the keyboard and the one that pastes what was copied: in the tab's bar. */
+/** The buttons that take the screen elsewhere and the one that shows the keyboard: in the tab's bar. */
 @Composable
 fun ScreenButtons(place: ScreenPlace, serverID: String, control: ScreenControl) {
     val store = LocalStore.current
     val popOut = rememberPictureInPicture(serverID)
     val buttons = buildList<Triple<Symbol, String, () -> Unit>> {
         add(Triple(Symbol.Keyboard, "Keyboard") { control.toggleKeyboard() })
-        add(Triple(Symbol.ClipboardPaste, "Paste what you copied") { store.screen.paste(serverID) })
         if (popOut != null) add(Triple(Symbol.PictureInPicture2, "Picture in picture", popOut))
         add(Triple(Symbol.Expand, "Full screen") { store.screen.fullScreen = serverID })
     }
@@ -351,10 +350,6 @@ fun ScreenFullScreen(serverID: String) {
                     icon = Symbol.Keyboard, help = "Keyboard", variant = ButtonVariant.Outline, size = FULL_SCREEN_BUTTON,
                     symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, margin = margin,
                 ) { control.toggleKeyboard() }
-                ActionButton(
-                    icon = Symbol.ClipboardPaste, help = "Paste what you copied", variant = ButtonVariant.Outline, size = FULL_SCREEN_BUTTON,
-                    symbolSize = FULL_SCREEN_BUTTON.smallSymbol, round = true, margin = margin,
-                ) { store.screen.paste(serverID) }
             }
             ActionButton(
                 title = if (aside) null else "Exit Full Screen", icon = Symbol.Shrink, help = "Exit full screen", variant = ButtonVariant.Outline,

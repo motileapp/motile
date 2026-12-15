@@ -81,11 +81,6 @@ enum PanelTab: Hashable, Codable, Identifiable {
     /// What the launcher offers to start a terminal with.
     static let newTerminal = PanelTab.terminal("")
 
-    /// A bot's tabs, always open in this order.
-    static func bot(screen: Bool) -> [PanelTab] {
-        [.routines, .pages, .agents, .memory, .files, .media] + (screen ? [.screen] : [])
-    }
-
     /// A group chat's tabs, always open in this order.
     static let group: [PanelTab] = [.members, .media]
 
@@ -258,12 +253,18 @@ struct PanelDetail: Equatable, Codable {
     }
 }
 
-/// The order of what a blank tab offers to open, as it was dragged into on this device.
-enum PanelLauncherOrder {
-    static let defaults: [PanelTab] = [.agents, .newSideChat, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen]
+/// An order of tabs the user drags them into, alike on every device: what a blank tab offers to
+/// open, or a bot's tabs.
+struct PanelOrder {
+    let defaults: [PanelTab]
+
+    static let launcher = PanelOrder(defaults: [
+        .agents, .newSideChat, .files, .newTerminal, .diff, .pullRequest, .pullRequests, .actions, .linear, .ricrac, .media, .screen,
+    ])
+    static let bot = PanelOrder(defaults: [.routines, .media, .pages, .agents, .screen, .memory, .files])
 
     /// The saved order without what isn't offered, and with what is new in its place.
-    static func loaded(_ ids: [String]) -> [PanelTab] {
+    func loaded(_ ids: [String]) -> [PanelTab] {
         var order = ids.compactMap { id in defaults.first { $0.id == id } }.reduce(into: [PanelTab]()) { order, tab in
             if !order.contains(tab) { order.append(tab) }
         }
@@ -427,7 +428,11 @@ final class RightPanel {
     @ObservationIgnored var coversThread = false
     private(set) var tabsByKey: [String: PanelTabs]
     /// The order of what a blank tab offers to open.
-    var launcher: [PanelTab] { PanelLauncherOrder.loaded(store?.preferences.strings("panel.launcher") ?? []) }
+    var launcher: [PanelTab] { PanelOrder.launcher.loaded(store?.preferences.strings("panel.launcher") ?? []) }
+    /// A bot's tabs, in the order they were dragged into, alike for every bot.
+    var botOrder: [PanelTab] { PanelOrder.bot.loaded(store?.preferences.strings("panel.botTabs") ?? []) }
+    /// The bot's tabs it shows: its screen only where it has one.
+    var botTabs: [PanelTab] { botOrder.filter { $0 != .screen || store?.showsScreen == true } }
     /// Counts up when a blank tab should take the keyboard.
     private(set) var launcherFocus = 0
     @ObservationIgnored private var launcherFocusAsked = false
@@ -495,7 +500,7 @@ final class RightPanel {
     var tabs: PanelTabs {
         var tabs = key.flatMap { tabsByKey[$0] } ?? PanelTabs()
         if let store, store.selectedChat {
-            tabs.tabs = store.selectedGroup != nil ? PanelTab.group : PanelTab.bot(screen: store.showsScreen)
+            tabs.tabs = store.selectedGroup != nil ? PanelTab.group : botTabs
             if let active = tabs.active, !tabs.tabs.contains(active) { tabs.active = nil }
             if tabs.active == nil { tabs.active = tabs.tabs.first }
             return tabs
@@ -698,7 +703,12 @@ final class RightPanel {
 
     /// Moves a row of what a blank tab offers to `index` among the `shown` ones.
     func moveLauncherRow(_ tab: PanelTab, to index: Int, among shown: [PanelTab]) {
-        store?.preferences.set("panel.launcher", PanelLauncherOrder.moved(launcher, tab, to: index, among: shown).map(\.id))
+        store?.preferences.set("panel.launcher", PanelOrder.moved(launcher, tab, to: index, among: shown).map(\.id))
+    }
+
+    /// Moves a bot's tab to `index` among the ones it shows, for every bot.
+    func moveBotTab(_ tab: PanelTab, to index: Int) {
+        store?.preferences.set("panel.botTabs", PanelOrder.moved(botOrder, tab, to: index, among: botTabs).map(\.id))
     }
 
     func closeOthers(_ tab: PanelTab) {

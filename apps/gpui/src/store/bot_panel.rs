@@ -3,8 +3,8 @@
 use motile_core::screen::screen_id;
 use motile_protocol::wire::bot_project_id;
 
-use super::Store;
-use crate::panel::state::{PanelDetail, PanelTab, PanelTarget};
+use super::{Store, preferences};
+use crate::panel::state::{BOT_TABS, PanelDetail, PanelTab, PanelTarget, place_in_order, saved_order};
 
 impl Store {
     /// The right panel's target while a bot or a group chat is open.
@@ -60,9 +60,29 @@ impl Store {
         if self.selected_group().is_some() {
             return Some(PanelTab::group());
         }
-        let bot = self.selected_bot()?;
-        let server_screen = self.server(Some(&bot.server_id)).is_some_and(|server| server.screen.is_some());
-        Some(PanelTab::bot(server_screen || bot.bot.own_screen))
+        self.selected_bot().map(|_| self.bot_tabs())
+    }
+
+    /// The open bot's tabs, in the order the user put them: its Screen only where it has one.
+    pub(crate) fn bot_tabs(&self) -> Vec<PanelTab> {
+        let screen = self.selected_bot().is_some_and(|bot| {
+            bot.bot.own_screen || self.server(Some(&bot.server_id)).is_some_and(|server| server.screen.is_some())
+        });
+        self.bot_order().into_iter().filter(|tab| *tab != PanelTab::Screen || screen).collect()
+    }
+
+    /// A bot's tabs, hidden ones too, in the order the user put them, alike for every bot.
+    fn bot_order(&self) -> Vec<PanelTab> {
+        saved_order(&BOT_TABS, &self.saved_ids(preferences::PANEL_BOT_TABS))
+    }
+
+    /// Moves a bot's tab to `index` among the tabs it shows without it, for every bot.
+    pub fn move_bot_tab(&mut self, tab: &PanelTab, index: usize) {
+        let shown = self.bot_tabs();
+        let mut order = self.bot_order();
+        place_in_order(&mut order, &shown, tab, index);
+        let saved: Vec<String> = order.iter().map(PanelTab::id).collect();
+        self.set_preference(preferences::PANEL_BOT_TABS, saved);
     }
 
     /// The screen the open thread's Screen tab shows: the open bot's own, or its server's.

@@ -190,12 +190,17 @@ struct MarksMadeOf {
     pending: Vec<u64>,
 }
 
-/// The tabs move to where they are held or pulled; one let go where it was pressed is shown.
+/// The tabs move to where they are held or pulled, a bot's for every bot; one let go where it was
+/// pressed is shown.
 const TAB_ORDER: Handlers<RightPanelView, PanelTab> = Handlers {
     reorder: |this| &mut this.tab_order,
     moved: |this, tab, index, cx| {
         this.store.update(cx, |store, cx| {
-            store.move_tab(&tab, index);
+            if store.chat_open() {
+                store.move_bot_tab(&tab, index);
+            } else {
+                store.move_tab(&tab, index);
+            }
             cx.notify();
         })
     },
@@ -499,14 +504,16 @@ impl RightPanelView {
             })
             .collect();
         let lifted = self.tab_order.lifted().and_then(|index| tabs.tabs.get(index)).map(|tab| {
-            let close =
-                div().size_full().flex().items_center().justify_center().child(
+            let close = div().size_full().flex().items_center().justify_center().when(closes, |close| {
+                close.child(
                     icons::symbol("x", ControlSize::Inset.small_symbol()).text_color(colors(cx).muted_foreground),
-                );
+                )
+            });
             div()
                 .size_full()
                 .pl(px(9. + TAB_MARGIN))
-                .pr(px(ControlSize::INSET_MARGIN + TAB_MARGIN))
+                .pr(px(if closes { ControlSize::INSET_MARGIN } else { 9. } + TAB_MARGIN))
+                .when(self.symbols_only, |copy| copy.px(px(TAB_MARGIN)).justify_center())
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -620,6 +627,8 @@ impl RightPanelView {
         let menu_store = self.store.clone();
         let close_help = self.store.read(cx).shortcuts.help("Close", "rightPanel.close");
         let closes = !self.store.read(cx).chat_open();
+        // A group chat's tabs stay in their order.
+        let landings = if self.store.read(cx).selected_group().is_some() { 0..0 } else { 0..count };
         // A chat's tabs can't be closed, so they don't look like the tabs that can: the open one
         // is underlined, not lit, and only the pointer lights one.
         let underlined = active && !closes;
@@ -689,7 +698,7 @@ impl RightPanelView {
                 MouseButton::Left,
                 cx.listener(move |this, event: &MouseDownEvent, _, cx| {
                     this.tab_order.measure_scrolled(&this.strip);
-                    this.tab_order.press(pressed_tab.clone(), index, 0..count, event.position, TAB_ORDER, cx);
+                    this.tab_order.press(pressed_tab.clone(), index, landings.clone(), event.position, TAB_ORDER, cx);
                     cx.notify();
                 }),
             )
@@ -1885,13 +1894,6 @@ impl RightPanelView {
             .child(div().flex_1())
             .when(available, |content| {
                 content
-                    .child(ActionButton::icon("screen-paste", "clipboard-paste", "Paste what you copied").on_click(
-                        act(|store, cx| {
-                            if let Some(screen_id) = store.panel_screen_id() {
-                                store.paste_to_screen(&screen_id, cx);
-                            }
-                        }),
-                    ))
                     .when(crate::screen::window::can_pop_out(window), |content| {
                         content.child(
                             ActionButton::icon("screen-pop-out", "square-arrow-out-up-right", "Pop out")

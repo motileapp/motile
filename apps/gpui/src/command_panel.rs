@@ -1176,7 +1176,7 @@ impl CommandPanel {
                 this.store.update(cx, |store, _| store.close_page())
             }));
         }
-        items.extend(Self::tab_items(PanelTab::bot(store.shows_screen())));
+        items.extend(Self::tab_items(store.bot_tabs()));
         items.push(Item::new(
             "delete-bot",
             "Delete",

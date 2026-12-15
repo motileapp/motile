@@ -278,6 +278,7 @@ struct PanelTabStrip: View {
                     .frame(maxHeight: .infinity)
             }
             .scrollClipDisabled()
+            .scrollDisabled(reorder.dragged != nil)
             .fadesHiddenEdges(.horizontal, length: Self.fade, ramp: Self.fadeRamp)
             .onChange(of: tabs.active, initial: true) {
                 guard let active = tabs.active else { return }
@@ -287,27 +288,46 @@ struct PanelTabStrip: View {
     }
 
     /// On the Mac, and in a strip that scrolls, each tab is as wide as it needs; on iOS they share
-    /// the strip otherwise.
+    /// the strip otherwise. A bot's can be dragged into another order, which every bot takes.
     private func chatTabs(_ shape: PanelTabChip.Shape, scrolls: Bool) -> some View {
         let shares = Platform.scale > 1 && !scrolls
+        let moves = store.selectedGroup == nil
         return (shares ? AnyLayout(SharedStrip()) : AnyLayout(HStackLayout(spacing: 0))) {
-            ForEach(tabs.tabs) { tab in
-                PanelTabChip(tab: tab, active: tab == tabs.active, shape: shape)
-                    .frame(maxHeight: .infinity)
-                    .id(tab.id)
-                    .overlay(alignment: .bottom) {
-                        if tab == tabs.active {
-                            Capsule()
-                                .fill(Color.themeForeground)
-                                .frame(height: Self.underline)
-                                .padding(.horizontal, PanelTabChip.margin)
-                                // On the line under the strip, as underlined tabs have it.
-                                .offset(y: 1)
-                        }
-                    }
+            ForEach(reorder.arranged(tabs.tabs, by: \.id)) { tab in
+                if moves {
+                    chatTab(tab, shape, moves: true)
+                        .reorderable(tab.id, in: reorder)
+                } else {
+                    chatTab(tab, shape, moves: false)
+                }
             }
         }
         .fixedSize(horizontal: !shares, vertical: false)
+        .reorderSpace(reorder, ids: tabs.tabs.map(\.id), light: PanelTabChip.light) { id, index in
+            guard let tab = tabs.tabs.first(where: { $0.id == id }) else { return }
+            store.rightPanel.moveBotTab(tab, to: index)
+        } copy: { id in
+            if let tab = tabs.tabs.first(where: { $0.id == id }) {
+                PanelTabChip(tab: tab, active: tab == tabs.active, shape: shape)
+                    .frame(height: PanelTabChip.height)
+            }
+        }
+    }
+
+    private func chatTab(_ tab: PanelTab, _ shape: PanelTabChip.Shape, moves: Bool) -> some View {
+        PanelTabChip(tab: tab, active: tab == tabs.active, reorder: moves ? reorder : nil, shape: shape)
+            .frame(maxHeight: .infinity)
+            .id(tab.id)
+            .overlay(alignment: .bottom) {
+                if tab == tabs.active {
+                    Capsule()
+                        .fill(Color.themeForeground)
+                        .frame(height: Self.underline)
+                        .padding(.horizontal, PanelTabChip.margin)
+                        // On the line under the strip, as underlined tabs have it.
+                        .offset(y: 1)
+                }
+            }
     }
 
     private var strip: some View {

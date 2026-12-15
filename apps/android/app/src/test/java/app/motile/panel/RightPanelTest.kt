@@ -34,40 +34,40 @@ class RightPanelTest {
 
     @Test
     fun theLauncherOrderDropsUnknownIdsAndPutsMissingOnesAfterTheOnesTheyFollow() {
-        assertEquals(LauncherOrder.default, LauncherOrder.of(emptyList()))
+        assertEquals(PanelOrder.launcher.default, PanelOrder.launcher.of(emptyList()))
         assertEquals(
             listOf(Ricrac, Media, Screen, Diff, Agents, side, Files, terminal, PullRequest, PullRequests, Actions, Linear),
-            LauncherOrder.of(listOf("ricrac", "gone", "diff", "agents", "pull_request", "diff")),
+            PanelOrder.launcher.of(listOf("ricrac", "gone", "diff", "agents", "pull_request", "diff")),
         )
         assertEquals(
             listOf(Agents, side, Ricrac, Media, Screen, Linear, Files, terminal, Diff, PullRequest, PullRequests, Actions),
-            LauncherOrder.of(listOf("ricrac", "linear", "files", "diff", "pull_request", "pull_requests")),
+            PanelOrder.launcher.of(listOf("ricrac", "linear", "files", "diff", "pull_request", "pull_requests")),
         )
     }
 
     @Test
     fun aLauncherRowMovesAmongTheShownOnesAndTheHiddenOnesKeepTheirPlaces() {
-        val order = LauncherOrder.default
+        val order = PanelOrder.launcher.default
         val shown = listOf(Agents, Files, Diff, PullRequest, Ricrac)
         // Before the shown row it lands before.
         assertEquals(
             listOf(side, Files, terminal, Diff, Agents, PullRequest, PullRequests, Actions, Linear, Ricrac, Media, Screen),
-            LauncherOrder.moving(order, Agents, 2, shown),
+            PanelOrder.moving(order, Agents, 2, shown),
         )
         assertEquals(
             listOf(Agents, side, Files, terminal, Diff, Ricrac, PullRequest, PullRequests, Actions, Linear, Media, Screen),
-            LauncherOrder.moving(order, Ricrac, 3, shown),
+            PanelOrder.moving(order, Ricrac, 3, shown),
         )
         // After the last shown row: past the hidden rows before it, ahead of the ones after it.
         assertEquals(
             listOf(Agents, side, Files, terminal, PullRequest, PullRequests, Actions, Linear, Ricrac, Diff, Media, Screen),
-            LauncherOrder.moving(order, Diff, 4, shown),
+            PanelOrder.moving(order, Diff, 4, shown),
         )
         assertEquals(
             listOf(side, Files, terminal, Diff, PullRequest, Agents, PullRequests, Actions, Linear, Ricrac, Media, Screen),
-            LauncherOrder.moving(order, Agents, 3, listOf(Agents, Files, Diff, PullRequest)),
+            PanelOrder.moving(order, Agents, 3, listOf(Agents, Files, Diff, PullRequest)),
         )
-        assertEquals(order, LauncherOrder.moving(order, Files, 1, listOf(Agents, Files, terminal, Diff)))
+        assertEquals(order, PanelOrder.moving(order, Files, 1, listOf(Agents, Files, terminal, Diff)))
     }
 
     @Test
@@ -89,7 +89,7 @@ class RightPanelTest {
 
     @Test
     fun aChatsFileAndWhereItGoesBackToAreKeptWithItsTabs() {
-        val bot = PanelTab.bot(screen = false)
+        val bot = PanelOrder.bot.default - Screen
         for (back in listOf(PanelDetail.Back.Files, PanelDetail.Back.Tab(PanelTab.Memory), PanelDetail.Back.Chat)) {
             val tabs = PanelTabs(tabs = bot, active = Files, detail = PanelDetail(PanelTab.Change("t1", "AGENTS.md"), "b1", back))
             assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
@@ -99,8 +99,12 @@ class RightPanelTest {
     }
 
     @Test
-    fun aBotsFilesTabComesAfterItsMemory() {
-        assertEquals(listOf(PanelTab.Routines, PanelTab.Pages, Agents, PanelTab.Memory, Files, Media, Screen), PanelTab.bot(screen = true))
+    fun aBotsTabsStartInTheirOrderAndTheScreenKeepsItsPlaceWhereItIsHidden() {
+        val order = PanelOrder.bot.of(emptyList())
+        assertEquals(listOf(PanelTab.Routines, Media, PanelTab.Pages, Agents, Screen, PanelTab.Memory, Files), order)
+        val shown = order - Screen
+        assertEquals(listOf(Files, PanelTab.Routines, Media, PanelTab.Pages, Agents, Screen, PanelTab.Memory), PanelOrder.moving(order, Files, 0, shown))
+        assertEquals(listOf(Media, PanelTab.Pages, Agents, Screen, PanelTab.Memory, Files, PanelTab.Routines), PanelOrder.moving(order, PanelTab.Routines, 5, shown))
     }
 
     @Test

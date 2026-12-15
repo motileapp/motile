@@ -516,13 +516,14 @@ fun NewRoutineSheet(bot: BotInfo) {
                     if (routineWhen == RoutineWhen.Weekly) {
                         group(header = "On", bare = true) {
                             row {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    for ((day, title) in weekDays) {
-                                        ActionButton(title, modifier = Modifier.weight(1f), variant = ButtonVariant.Ghost, size = ControlSize.Small, selected = day in days, fills = true) {
-                                            days = if (day in days && days.size > 1) days - day else days + day
-                                        }
-                                    }
-                                }
+                                Segmented(
+                                    weekDays.map { (day, title) -> title to day },
+                                    selected = days,
+                                    onToggle = { day: String ->
+                                        days = if (day in days && days.size > 1) days - day else days + day
+                                    },
+                                    fills = true,
+                                )
                             }
                         }
                     }

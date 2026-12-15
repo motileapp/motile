@@ -16,6 +16,7 @@ pub const WORKING_SHELF: &str = "sidebar.workingShelf";
 pub const TURN_CHANGES: &str = "transcript.turnChanges";
 pub const AUTO_ARCHIVE_DAYS: &str = "threads.autoArchiveDays";
 pub const PANEL_LAUNCHER: &str = "panel.launcher";
+pub const PANEL_BOT_TABS: &str = "panel.botTabs";
 pub const LINEAR_FILTER: &str = "linear.filter";
 pub const LINEAR_CHOICES: &str = "linear.choices";
 pub const LINEAR_LAST: &str = "linear.last";
