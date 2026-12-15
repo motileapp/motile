@@ -1702,9 +1702,21 @@ fn present_turn<'a>(
 
     let mut index = work_start;
     let mut folded_at = None;
+    // What the user answered and what the agent sent them stay in view, and so do the agents it
+    // started, which the user goes on to. A chat's fold goes under its answer, so these stay above
+    // it whether the fold is open or not.
+    let keep_in_view = |shown: &mut Vec<Cow<'a, Row>>, shown_from: usize| {
+        let kept = (work_start..shown_from).filter(|&at| stays_in_view(&items[at]));
+        shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
+        let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
+        present_agents(&started, rendered, opened, shown);
+    };
     if let Some((duration_ms, stopped, shown_from)) = fold {
         let id = format!("{}/fold", items[work_start].id);
         let open = opened.contains(&id);
+        if part.chat {
+            keep_in_view(shown, shown_from);
+        }
         folded_at = Some((shown.len(), open, shown_from));
         let kind = RowKind::Fold { duration_ms, stopped, open, at: items[0].created_at };
         shown.push(Cow::Owned(Row {
@@ -1717,20 +1729,24 @@ fn present_turn<'a>(
             under_line: false,
             in_fold: false,
         }));
-        // What the user answered and what the agent sent them stay in view, and so do the agents
-        // it started, which the user goes on to.
         if !open {
-            let kept = (work_start..shown_from).filter(|&at| {
-                asks_user(&items[at]) || sends_to_user(&items[at]) || shows_page(&items[at]) || is_bot_event(&items[at])
-            });
-            shown.extend(kept.flat_map(|at| &rendered[at]).map(Cow::Borrowed));
-            let started: Vec<usize> = (work_start..shown_from).filter(|&at| starts_agent(&items[at])).collect();
-            present_agents(&started, rendered, opened, shown);
+            if !part.chat {
+                keep_in_view(shown, shown_from);
+            }
             index = shown_from;
         }
     }
+    let kept_above_fold = |at: usize| {
+        part.chat
+            && folded_at.is_some_and(|(.., from)| at < from)
+            && (stays_in_view(&items[at]) || starts_agent(&items[at]))
+    };
 
     while index < items.len() {
+        if kept_above_fold(index) {
+            index += 1;
+            continue;
+        }
         if starts_agent(&items[index]) {
             let end = (index..items.len()).find(|&next| !starts_agent(&items[next])).unwrap_or(items.len());
             present_agents(&(index..end).collect::<Vec<_>>(), rendered, opened, shown);
@@ -1941,6 +1957,10 @@ fn bot_event(call: &ToolCall) -> Option<String> {
         _ => return None,
     };
     Some(what.map_or(done.to_string(), |what| format!("{done} · {what}")))
+}
+
+fn stays_in_view(item: &Item) -> bool {
+    asks_user(item) || sends_to_user(item) || shows_page(item) || is_bot_event(item)
 }
 
 fn starts_agent(item: &Item) -> bool {
@@ -5254,6 +5274,24 @@ mod tests {
         );
         let in_fold: Vec<bool> = talking.rows().iter().map(|row| row.in_fold).collect();
         assert_eq!(in_fold, [false, false, false, false, true, true], "the fold's work starts where its words do");
+
+        let mut scheduling = Transcript::new("");
+        scheduling.set_chat(Some(Vec::new()));
+        let routine = serde_json::json!({"name": "Check the deploys"});
+        scheduling.load(vec![
+            item("u", 0, said("Check the deploys every morning")),
+            call("t1", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded),
+            call("t2", 2, "mcp__motile__create_routine", routine, ToolStatus::Succeeded),
+            assistant("a", 3, "Done."),
+            item("e", 4, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        assert_eq!(outline(&scheduling), ["time", "user", "Created routine · Check the deploys", "Done.", "fold"]);
+        scheduling.toggle(&scheduling.rows()[4].id.clone());
+        assert_eq!(
+            outline(&scheduling),
+            ["time", "user", "Created routine · Check the deploys", "Done.", "fold open", "Read a.rs"],
+            "opening the fold leaves what stays in view above the answer"
+        );
 
         let saved = |id: &str, seq| {
             let input = serde_json::json!({"slug": "ci-health", "title": "CI health", "program": "root = Card([])"});
