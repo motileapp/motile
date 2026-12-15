@@ -1762,6 +1762,9 @@ pub struct ThreadView {
     /// Its server is out of reach: this is how the thread was when the client last reached it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub out_of_reach: bool,
+    /// It holds so many of the user's messages that deleting it asks for words to be typed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub long: bool,
 }
 
 /// The part of the sidebar a thread is listed in.
@@ -1881,6 +1884,7 @@ mod tests {
                 moved: None,
                 read_only: false,
                 out_of_reach: false,
+                long: false,
             }),
         };
         let json = serde_json::to_value(event).unwrap();

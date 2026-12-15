@@ -594,12 +594,18 @@ final class AppStore {
     var errorMessage: String?
     /// The stop that waits for the user to say it may end the agents a thread started.
     var stopping: StopQuestion?
-    /// What deleting a thread takes with it.
-    func deletionNote(_ thread: ThreadInfo?) -> String {
-        let inWorktree = thread.map { project($0.projectID)?.seen(from: $0).worktree != nil } ?? false
-        return inWorktree
-            ? "Its worktree and the uncommitted changes there are deleted too. Its branch stays."
-            : "The files the agent changed stay as they are."
+    /// What the user is asked before the thread is deleted, with what it takes with it. A long one
+    /// asks for words to be typed.
+    func deletion(_ thread: ThreadInfo) -> Confirmation {
+        let inWorktree = project(thread.projectID)?.seen(from: thread).worktree != nil
+        return Confirmation(
+            title: "Delete “\(thread.title)”?",
+            message: inWorktree
+                ? "Its worktree and the uncommitted changes there are deleted too. Its branch stays."
+                : "The files the agent changed stay as they are.",
+            answers: [Answer(title: "Delete", variant: .danger) { self.delete(thread) }],
+            typed: thread.long ? "I want to delete this thread" : nil
+        )
     }
     func alert(_ error: CoreBridge.CoreError) {
         errorMessage = error.message

@@ -1231,6 +1231,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let readOnly: Bool
     /// Its server is out of reach: this is how it was when the client last reached it.
     let outOfReach: Bool
+    /// It holds so many of the user's messages that deleting it asks for words to be typed.
+    let long: Bool
     /// The system dialogs open on its server's screen that may hold up its agent's commands.
     var dialogs: [ScreenDialog]
 
@@ -1276,6 +1278,7 @@ struct ThreadInfo: Equatable, Identifiable {
         moved = json.object("moved").map(MovedThread.init(json:))
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
+        long = json.bool("long")
         dialogs = json.objects("dialogs").map(ScreenDialog.init(json:))
     }
 

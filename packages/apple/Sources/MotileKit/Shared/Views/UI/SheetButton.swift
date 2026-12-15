@@ -39,8 +39,8 @@ struct SheetButton: View {
 }
 
 /// What a sheet that edits something is for, at its bar's end, as the system's own sheets confirm:
-/// a check on the accent's glass, or on the destructive colour's for what deletes, or a spinner
-/// while it waits. Goes in a `.confirmationAction`.
+/// a check on the accent's glass, or a bin on the destructive colour's for what deletes, or a
+/// spinner while it waits. Goes in a `.confirmationAction`.
 struct SheetConfirmButton: View {
     let help: String
     var pending = false
@@ -51,7 +51,7 @@ struct SheetConfirmButton: View {
         if pending {
             Spinner(size: .xl)
         } else {
-            let button = Button(action: action) { Image(.check, size: .lg) }
+            let button = Button(action: action) { Image(destructive ? .trash2 : .check, size: .lg) }
                 .accessibilityLabel(help)
                 .tint(destructive ? Color.themeDestructive : Color.themePrimary)
             if #available(iOS 26, *) {
