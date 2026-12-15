@@ -63,8 +63,9 @@ impl Store {
         Some(Command::QuoteLink { server_id, thread_id, item_id: item_id.to_string(), text: words })
     }
 
-    /// Answers the reply of the turn the row `row_id` ends in the open thread's draft.
-    pub fn reply_to_turn(&mut self, row_id: &str, cx: &mut Context<Self>) {
+    /// Answers the message the row `row_id` shows, or the reply of the turn it ends, in the open
+    /// thread's draft.
+    pub fn reply_to(&mut self, row_id: &str, cx: &mut Context<Self>) {
         let Some(thread_id) = self.transcript.read(cx).thread_id.clone() else { return };
         let command = Command::ReplyLink { thread_id, row_id: row_id.to_string() };
         self.ask(command, |store, answer, cx| store.append_to_draft(answer, cx));

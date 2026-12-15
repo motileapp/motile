@@ -4859,16 +4859,22 @@ impl Core {
         }
     }
 
-    /// The link that answers the reply of the turn the row `row_id` ends: its last message.
+    /// The link that answers the message the row `row_id` shows, or the reply of the turn it ends:
+    /// the turn's last message.
     fn reply_link(&self, thread_id: &str, row_id: &str) -> Result<String, String> {
         let open = self.open.get(thread_id).ok_or("That thread isn't open.")?;
         let rows = open.transcript.rows();
-        let end = rows.iter().position(|row| row.id == row_id).ok_or("That reply isn't shown anymore.")?;
-        let turn = rows[..end].iter().rev().take_while(|row| !matches!(row.kind, RowKind::User { .. }));
-        let item = turn
-            .filter_map(|row| open.transcript.item(&row.item))
-            .find(|item| matches!(item.kind, ItemKind::Assistant { .. }))
-            .ok_or("That turn has no reply to answer.")?;
+        let end = rows.iter().position(|row| row.id == row_id).ok_or("That message isn't shown anymore.")?;
+        let item = match rows[end].kind {
+            RowKind::User { .. } => open.transcript.item(&rows[end].item),
+            _ => rows[..end]
+                .iter()
+                .rev()
+                .take_while(|row| !matches!(row.kind, RowKind::User { .. }))
+                .filter_map(|row| open.transcript.item(&row.item))
+                .find(|item| matches!(item.kind, ItemKind::Assistant { .. })),
+        };
+        let item = item.ok_or("That turn has no reply to answer.")?;
         let rows = crate::render::rows::rendered(item, open.transcript.cwd());
         let opening = rows.iter().find_map(crate::render::rows::searched_text).unwrap_or_default();
         quotes::link(quotes::Kind::Reply, &open.server_id, thread_id, &item.id, &opening)
@@ -8231,6 +8237,7 @@ impl Core {
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -9195,6 +9202,7 @@ mod tests {
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();

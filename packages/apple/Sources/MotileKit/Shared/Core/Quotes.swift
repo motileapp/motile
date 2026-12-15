@@ -79,12 +79,12 @@ extension AppStore {
         core.send("reveal_quote", ["thread_id": thread.id, "written": quote.written])
     }
 
-    /// Quotes `text` of the reply the row shows in the open thread's draft, for its agent to read.
+    /// Quotes `text` of the message or the reply the row shows in the open thread's draft, for its agent to read.
     func quote(_ text: String, ofRow rowID: String) {
         quoteLink(text, ofRow: rowID) { [weak self] result in self?.appendToDraft(result) }
     }
 
-    /// Opens a new side chat of the open thread with `text` of the reply the row shows quoted in
+    /// Opens a new side chat of the open thread with `text` of the message the row shows quoted in
     /// its composer, for the user to ask about.
     func sideChat(quoting text: String, ofRow rowID: String) {
         guard startsSideChats else { return }
@@ -106,8 +106,8 @@ extension AppStore {
         core.send("quote_link", fields, reply: then)
     }
 
-    /// Answers the reply of the turn the row ends in the open thread's draft.
-    func reply(toTurnEnding rowID: String) {
+    /// Answers the message the row shows, or the reply of the turn it ends, in the open thread's draft.
+    func reply(to rowID: String) {
         guard let threadID = transcript.threadID else { return }
         core.send("reply_link", ["thread_id": threadID, "row_id": rowID]) { [weak self] result in self?.appendToDraft(result) }
     }

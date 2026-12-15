@@ -351,6 +351,7 @@ fn plain(
     color: Hsla,
     breaks: Breaks,
     key: u64,
+    quote: Option<Quoting>,
     cx: &App,
 ) -> Div {
     let column = div().flex().flex_col();
@@ -391,6 +392,7 @@ fn plain(
         let runs = with_skill_names(text_runs(&words, &[], &links, plain, cx), &skills, &faces, cx);
         let text = crate::ui::rich_text::RichText::with_runs(SharedString::from(format!("{id}-{index}")), words, runs)
             .row(key)
+            .quote(quote.clone())
             .links(links, open_link)
             .skills(skills)
             .faces(faces)
@@ -737,14 +739,10 @@ pub fn code_box(
         })
 }
 
-/// A reply's prose: its paragraphs as the Mac sets them.
-fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
-    let Some(prepared) = &model.prose else { return div().into_any_element() };
-    let above = model.above();
-    let row_id = model.row.id.clone();
-    let key = row_key(&row_id);
-    let copy = |id: &str, code: &SharedString| copy_code(id, code, ctx);
-    let quote = ctx.quotes_replies().then(|| {
+/// Quoting the words selected of the message or the reply the row shows, and starting a side chat
+/// with them, where the transcript quotes.
+fn quoting(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<Quoting> {
+    ctx.quotes_replies().then(|| {
         let (store, item_id) = (ctx.store.clone(), model.row.item.clone());
         let side_chat = ctx.store.read(cx).starts_side_chats().then(|| {
             let (store, item_id) = (store.clone(), item_id.clone());
@@ -755,7 +753,17 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         let quote =
             Rc::new(move |words: String, cx: &mut App| store.update(cx, |store, cx| store.quote(words, &item_id, cx)));
         Quoting { quote, side_chat }
-    });
+    })
+}
+
+/// A reply's prose: its paragraphs as the Mac sets them.
+fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+    let Some(prepared) = &model.prose else { return div().into_any_element() };
+    let above = model.above();
+    let row_id = model.row.id.clone();
+    let key = row_key(&row_id);
+    let copy = |id: &str, code: &SharedString| copy_code(id, code, ctx);
+    let quote = quoting(model, ctx, cx);
     let chat = ctx.in_bubble;
     let trailing = bubble_of(model).and_then(|bubble| BubbleStamp::of(bubble, cx)).map(|stamp| stamp.room());
     let member = bubble_of(model).and_then(|bubble| bubble.member.as_ref()).map(|member| member.bot_id.as_str());
@@ -1143,8 +1151,8 @@ fn table(
         .child(div().grid().grid_cols_max_content(columns.max(1) as u16).children(cells))
 }
 
-/// Under a message or a reply: when it was sent and a button that copies it, at the side the
-/// message is on, and under a reply one that answers it. It is only seen while the pointer is over
+/// Under a message or a reply: a button that copies it, one that answers it where it can be
+/// answered, and when it was sent, in that order at the side the message is on. It is only seen while the pointer is over
 /// its message, fading in and out, and the check mark that says it was copied stays to be seen when
 /// the pointer has left.
 fn message_meta(
@@ -1161,7 +1169,8 @@ fn message_meta(
     let time = div().text_size(TextSize::Xs).text_color(c.muted_stronger_foreground).whitespace_nowrap().child(stamp);
     let buttons = div().flex().items_center().children(buttons.into_iter().map(ActionButton::quiet));
     let meta = div().h(px(META_HEIGHT)).w_full().flex().items_center().gap(px(META_GAP));
-    let meta = if trailing { meta.justify_end().child(time).child(buttons) } else { meta.child(buttons).child(time) };
+    let meta = if trailing { meta.justify_end() } else { meta };
+    let meta = meta.child(buttons).child(time);
     fade_meta(row_id, shown, copied, meta, ctx)
 }
 
@@ -1351,6 +1360,7 @@ fn bubble_content(
     color: Hsla,
     trailing: Option<TrailingRoom>,
     surface: Surface,
+    quote: Option<Quoting>,
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
@@ -1398,6 +1408,7 @@ fn bubble_content(
                 color,
                 Breaks::Bubble(trailing.filter(|_| !more)),
                 row_key(&model.row.id),
+                quote,
                 cx,
             ));
             let fade = || cut_fade(surface.color(colors(cx)));
@@ -1530,6 +1541,7 @@ fn user_row(
         c.foreground,
         trailing,
         Surface::Bubble,
+        quoting(model, ctx, cx).filter(|_| !model.is_pending()),
         ctx,
         window,
         cx,
@@ -1590,16 +1602,12 @@ fn user_row(
                 ),
         )
         .when(!chat, |row| {
-            row.child(div().w_full().mt(px(4.)).child(message_meta(
-                &model.row.id,
-                stamp(at),
-                true,
-                vec![meta_copy_button(&model.row.id, "Copy message", ctx, move |cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone()))
-                })],
-                ctx,
-                cx,
-            )))
+            let copy = meta_copy_button(&model.row.id, "Copy message", ctx, move |cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied_text.clone()))
+            });
+            let reply = reply_button(model, ctx).filter(|_| !model.is_pending());
+            let buttons = std::iter::once(copy).chain(reply).collect();
+            row.child(div().w_full().mt(px(4.)).child(message_meta(&model.row.id, stamp(at), true, buttons, ctx, cx)))
         })
         .into_any_element()
 }
@@ -1712,6 +1720,7 @@ fn queued_row(
                         c.muted_foreground,
                         None,
                         Surface::Secondary,
+                        None,
                         ctx,
                         window,
                         cx,
@@ -1942,6 +1951,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                     c.muted_foreground,
                     Breaks::Lines(PLAIN_PARAGRAPH_GAP),
                     row_key(&row_id),
+                    None,
                     cx,
                 );
                 detail = Some(detail_box(
@@ -2438,6 +2448,7 @@ pub fn error_box(
                     c.destructive,
                     Breaks::Lines(PLAIN_PARAGRAPH_GAP),
                     key,
+                    None,
                     cx,
                 )))
                 .children(under.map(|under| div().mt(px(10.)).child(under))),
@@ -2665,14 +2676,19 @@ fn turn_end_row(
     let copy = meta_copy_button(&model.row.id, "Copy reply", ctx, move |cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(reply_text(&rows, &row_id)));
     });
-    let reply = ctx.quotes_replies().then(|| {
+    let buttons = std::iter::once(copy).chain(reply_button(model, ctx)).collect();
+    div().h(px(TURN_END_HEIGHT)).child(message_meta(&model.row.id, stamp, false, buttons, ctx, cx)).into_any_element()
+}
+
+/// The button that answers the message the row shows, or the reply of the turn it ends, in the
+/// thread's own transcript.
+fn reply_button(model: &RowModel, ctx: &RowContext) -> Option<ActionButton> {
+    ctx.quotes_replies().then(|| {
         let (store, row_id) = (ctx.store.clone(), model.row.id.clone());
         ActionButton::icon(SharedString::from(format!("reply-{row_id}")), "reply", "Reply")
             .surface(Surface::Background)
-            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to_turn(&row_id, cx)))
-    });
-    let buttons = std::iter::once(copy).chain(reply).collect();
-    div().h(px(TURN_END_HEIGHT)).child(message_meta(&model.row.id, stamp, false, buttons, ctx, cx)).into_any_element()
+            .on_click(move |_, _, cx| store.update(cx, |store, cx| store.reply_to(&row_id, cx)))
+    })
 }
 
 /// The reply that ends at the row: every stretch of prose and code back to the user's message.
@@ -3062,8 +3078,10 @@ pub fn render_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &
         let content = row_of_kind(model, &inside, window, cx);
         return chat_bubble(model, bubble, content, ctx, cx);
     }
-    let room = chat_face_room(ctx, cx);
-    if room == 0. || !beside_bubbles(model) {
+    let faces = if beside_bubbles(model) { chat_face_room(ctx, cx) } else { 0. };
+    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
+    let room = faces + if model.row.in_fold { BUBBLE_PADDING } else { 0. };
+    if room == 0. {
         return row_of_kind(model, ctx, window, cx);
     }
     let ctx = RowContext { width: ctx.width - room, ..ctx.clone() };

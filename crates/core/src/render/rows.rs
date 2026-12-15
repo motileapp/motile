@@ -57,6 +57,10 @@ pub struct Row {
     /// for the gap above it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub under_line: bool,
+    /// In a chat it is the work of the open fold under an answer, and starts where the fold's
+    /// words do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub in_fold: bool,
 }
 
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
@@ -1308,6 +1312,7 @@ impl Transcript {
                 after: None,
                 bubble: None,
                 under_line: false,
+                in_fold: false,
             }));
         }
         name_servers(&mut shown, &self.places);
@@ -1465,6 +1470,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         after: None,
         bubble: None,
         under_line: false,
+        in_fold: false,
     };
     queued.map(row).collect()
 }
@@ -1493,6 +1499,7 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         }),
     );
 }
@@ -1551,6 +1558,7 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
                 after: None,
                 bubble: None,
                 under_line: false,
+                in_fold: false,
             }),
         );
     }
@@ -1707,6 +1715,7 @@ fn present_turn<'a>(
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         }));
         // What the user answered and what the agent sent them stay in view, and so do the agents
         // it started, which the user goes on to.
@@ -1773,6 +1782,7 @@ fn present_turn<'a>(
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -1796,7 +1806,7 @@ fn present_routine<'a>(
     }
     shown.push(Cow::Owned(row));
     if open {
-        shown.extend(rest.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
+        shown.extend(rest.iter().flatten().map(Cow::Borrowed));
     }
     true
 }
@@ -1816,7 +1826,16 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         at: item.created_at,
         entries,
     };
-    Some(Row { id, item: item.id.clone(), nested: false, kind, after: None, bubble: None, under_line: false })
+    Some(Row {
+        id,
+        item: item.id.clone(),
+        nested: false,
+        kind,
+        after: None,
+        bubble: None,
+        under_line: false,
+        in_fold: false,
+    })
 }
 
 /// How the changed files of a turn are listed under their folders.
@@ -1959,6 +1978,7 @@ fn present_agents<'a>(
         after: None,
         bubble: None,
         under_line: false,
+        in_fold: false,
     }));
     if !open {
         return;
@@ -2157,6 +2177,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         after: None,
         bubble: None,
         under_line: false,
+        in_fold: false,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2336,6 +2357,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         }));
     }
     if !open {
@@ -2350,6 +2372,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         after: None,
         bubble: None,
         under_line: false,
+        in_fold: false,
     }));
 }
 
@@ -2682,7 +2705,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
         let message = match &item.kind {
             // What the bot said on its way to its answer is part of its work, shown as a thread
             // shows it under the open fold, not as a message of the chat.
-            ItemKind::Assistant { .. } => !in_folds.contains(&row.id),
+            ItemKind::Assistant { .. } => !in_folds.contains_key(&row.id),
             ItemKind::Tool { call } => call.sent_to_user().is_some(),
             _ => false,
         };
@@ -2767,32 +2790,37 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
         .collect();
     shown.retain(|row| !matches!(row.kind, RowKind::Member { .. }) || !answered.contains(row.item.as_str()));
     supersede_pages(shown);
-    let time_after = put_times(shown, &by_id);
+    for row in shown.iter_mut().filter(|row| row.bubble.is_none() && in_folds.get(&row.id) == Some(&true)) {
+        row.to_mut().in_fold = true;
+    }
+    let time_after = put_times(shown, &by_id, &in_folds);
     mark_runs(shown);
     mark_under_lines(shown);
     time_after
 }
 
-/// The rows an open fold shows: those under it until its turn ends or another starts. In a chat the
-/// fold stands under its turn's answer, so what it shows comes after the answer, and the turn's end
-/// after that.
-fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashSet<String> {
-    let mut inside = HashSet::new();
-    let mut open = false;
+/// The rows an open fold or a quiet routine's open line shows, each with whether a fold shows it:
+/// those under it until its turn ends or another starts. In a chat the fold stands under its turn's
+/// answer, so what it shows comes after the answer, and the turn's end after that.
+fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashMap<String, bool> {
+    let mut inside = HashMap::new();
+    let mut open = None;
     for row in shown {
         match row.kind {
-            RowKind::Fold { open: opens, .. } => open = opens,
+            RowKind::Fold { open: opens, .. } => open = opens.then_some(true),
+            RowKind::Routine { folds: true, open: opens, .. } => open = opens.then_some(false),
             RowKind::TurnEnd { .. }
             | RowKind::User { .. }
             | RowKind::Queued { .. }
             | RowKind::Member { .. }
             | RowKind::Routine { .. }
             | RowKind::Handoff { .. }
-            | RowKind::Moved { .. } => open = false,
-            _ if open => {
-                inside.insert(row.id.clone());
+            | RowKind::Moved { .. } => open = None,
+            _ => {
+                if let Some(fold) = open {
+                    inside.insert(row.id.clone(), fold);
+                }
             }
-            _ => {}
         }
     }
     inside
@@ -2876,7 +2904,7 @@ fn member_turns(items: &[Item]) -> HashMap<&str, &str> {
 
 /// The time above a chat's first message, and above one that comes an hour or more after the one
 /// before it or on another day. Returns when a message sent from then on gets one too.
-fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) -> f64 {
+fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>, in_folds: &HashMap<String, bool>) -> f64 {
     const PAUSE: f64 = 60.0 * 60.0;
     let day = |at: f64| {
         chrono::DateTime::from_timestamp(at as i64, 0).map(|time| time.with_timezone(&chrono::Local).date_naive())
@@ -2890,6 +2918,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) -> f64
     while index < shown.len() {
         let row = &shown[index];
         let starts = !row.nested
+            && !in_folds.contains_key(&row.id)
             && match &row.kind {
                 _ if row.bubble.is_some() => row.bubble.as_ref().is_some_and(|bubble| !bubble.joins_above),
                 kind => matches!(
@@ -2911,8 +2940,16 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>) -> f64
             let id = format!("{}/time", row.item);
             let label = super::clock::chat_time(at, motile_protocol::now(), &chrono::Local);
             let kind = RowKind::Time { at, label };
-            let time =
-                Row { id, item: row.item.clone(), nested: false, kind, after: None, bubble: None, under_line: false };
+            let time = Row {
+                id,
+                item: row.item.clone(),
+                nested: false,
+                kind,
+                after: None,
+                bubble: None,
+                under_line: false,
+                in_fold: false,
+            };
             shown.insert(index, Cow::Owned(time));
             index += 1;
         }
@@ -2984,7 +3021,16 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
                 }
             }
         };
-        rows.push(Row { id, item: item.id.clone(), nested: false, kind, after: None, bubble: None, under_line: false });
+        rows.push(Row {
+            id,
+            item: item.id.clone(),
+            nested: false,
+            kind,
+            after: None,
+            bubble: None,
+            under_line: false,
+            in_fold: false,
+        });
     }
     rows
 }
@@ -4133,9 +4179,17 @@ mod tests {
         let open = outline(&quiet);
         assert_eq!(
             open[3..],
-            ["routine Check the deploys · no change open", "  Ran gh run list", "All went out.", "end"]
+            ["routine Check the deploys · no change open", "Ran gh run list", "All went out.", "end"]
         );
-        assert!(quiet.rows()[4..].iter().all(|row| row.nested), "what it did shows under it");
+        assert!(
+            quiet.rows()[4..].iter().all(|row| !row.nested),
+            "what it did starts where the line does, as an open fold's work does"
+        );
+        quiet.set_chat(Some(Vec::new()));
+        assert!(
+            quiet.rows()[4..].iter().all(|row| row.bubble.is_none() && !row.in_fold),
+            "its answer is part of the fold, not a message, and it starts where the line does"
+        );
     }
 
     #[test]
@@ -5198,6 +5252,8 @@ mod tests {
             [("Done.".into(), None, true, true)],
             "what the bot said on its way to the answer is its work's, not a bubble"
         );
+        let in_fold: Vec<bool> = talking.rows().iter().map(|row| row.in_fold).collect();
+        assert_eq!(in_fold, [false, false, false, false, true, true], "the fold's work starts where its words do");
 
         let saved = |id: &str, seq| {
             let input = serde_json::json!({"slug": "ci-health", "title": "CI health", "program": "root = Card([])"});

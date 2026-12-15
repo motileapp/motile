@@ -894,6 +894,19 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(copy.exists)
     }
 
+    func testAHoldOnTheUsersMessageOffersCopyThenQuoteAndSideChat() {
+        openSidebar()
+        guard let thread = row("Use an F-String in Greet") else { return XCTFail("no row") }
+        thread.tap()
+        let message = app.textViews.containing(NSPredicate(format: "value BEGINSWITH 'Change greet.py'")).firstMatch
+        XCTAssertTrue(message.waitForExistence(timeout: 10))
+        sleep(2)
+        message.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 10)).press(forDuration: 0.8)
+        XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3))
+        let shown = app.menuItems.allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(shown.prefix(3).map(\.label), ["Copy", "Quote", "Side Chat"])
+    }
+
     /// With a word of a program selected, a drag on the program's text still scrolls the
     /// transcript, as on a reply's.
     func testADragOnAProgramsTextScrollsWithAWordOfItSelected() {

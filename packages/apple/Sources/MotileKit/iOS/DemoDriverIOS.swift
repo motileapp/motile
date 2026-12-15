@@ -249,6 +249,18 @@ enum DemoDriver {
                   let row = store.transcript.rows.last(where: { if case .serverNote = $0.kind { true } else { false } })
             else { return }
             store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
+        case "toggle":
+            // Opens or closes the last routine line or fold: "toggle routine", "toggle fold".
+            guard let threadID = store.transcript.threadID,
+                  let row = store.transcript.rows.last(where: {
+                      switch $0.kind {
+                      case .routine: rest == "routine"
+                      case .fold: rest == "fold"
+                      default: false
+                      }
+                  })
+            else { return }
+            store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
         case "group":
             guard let threadID = store.transcript.threadID,
                   let row = store.transcript.rows.first(where: { if case .agents = $0.kind { true } else { false } })
@@ -261,7 +273,7 @@ enum DemoDriver {
             store.quote(rest, ofRow: row.id)
         case "reply":
             guard let row = store.transcript.rows.last(where: { if case .turnEnd = $0.kind { true } else { false } }) else { return }
-            store.reply(toTurnEnding: row.id)
+            store.reply(to: row.id)
         case "follow":
             let links = store.transcript.rows.reversed().lazy.compactMap { row -> QuoteLink? in
                 guard case .user(let text, _, _, _, _, _) = row.kind else { return nil }

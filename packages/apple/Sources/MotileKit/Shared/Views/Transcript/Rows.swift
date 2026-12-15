@@ -199,6 +199,8 @@ final class RowModel {
     let bubble: ChatBubble?
     /// In a chat, a message right under the time or a line, which keeps the room above it.
     let underLine: Bool
+    /// In a chat, the work of the open fold under an answer, which starts where the fold's words do.
+    let inFold: Bool
     /// How tall the row is in a column of that width. It is set while the row is decoded, and
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
@@ -212,6 +214,7 @@ final class RowModel {
         below = 0
         bubble = nil
         self.underLine = underLine
+        inFold = false
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -223,6 +226,7 @@ final class RowModel {
         below = row.below
         bubble = row.bubble
         underLine = row.underLine
+        inFold = row.inFold
         self.kind = kind
         self.measured = measured
     }
@@ -232,6 +236,7 @@ final class RowModel {
         itemID = json.string("item")
         nested = json.bool("nested")
         underLine = json.bool("under_line")
+        inFold = json.bool("in_fold")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
         above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)

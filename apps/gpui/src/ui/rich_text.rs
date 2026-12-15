@@ -818,31 +818,27 @@ fn thread_under(
     Some((url.clone(), Bounds::from_corners(point(from, top), point(to, top + line_height))))
 }
 
-/// What a right click on selected text offers, in the order the Mac's text views offer it, after
+/// What a right click on selected text offers, as the Mac's text views offer it: Copy first, then
 /// Quote and Side Chat where the words can be quoted.
 fn text_menu(selected: String, on_quote: Option<Quoting>) -> crate::ui::menu::Menu {
     let query = search_url(&selected);
+    let copied = selected.clone();
+    let menu = crate::ui::menu::Menu::new()
+        .symbol_item("Copy", "copy", move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())));
     let menu = match on_quote {
         Some(Quoting { quote, side_chat }) => {
             let words = selected.clone();
-            let menu =
-                crate::ui::menu::Menu::new().symbol_item("Quote", "quote", move |_, cx| quote(words.clone(), cx));
-            let menu = match side_chat {
+            let menu = menu.symbol_item("Quote", "quote", move |_, cx| quote(words.clone(), cx));
+            match side_chat {
                 Some(side_chat) => {
-                    let words = selected.clone();
-                    menu.symbol_item("Side Chat", "messages-square", move |_, cx| side_chat(words.clone(), cx))
+                    menu.symbol_item("Side Chat", "messages-square", move |_, cx| side_chat(selected.clone(), cx))
                 }
                 None => menu,
-            };
-            menu.separator()
+            }
         }
-        None => crate::ui::menu::Menu::new(),
+        None => menu,
     };
-    menu.symbol_item("Search with Google", "search", move |_, cx| cx.open_url(&query)).separator().symbol_item(
-        "Copy",
-        "copy",
-        move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(selected.clone())),
-    )
+    menu.separator().symbol_item("Search with Google", "search", move |_, cx| cx.open_url(&query))
 }
 
 /// Google's results for the words.

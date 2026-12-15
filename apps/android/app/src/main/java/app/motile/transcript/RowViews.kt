@@ -141,6 +141,8 @@ import androidx.compose.ui.layout.positionInParent
 fun TranscriptRow(row: RowModel) {
     val bubble = row.bubble
     if (bubble != null) return ChatBubbleView(row, bubble) { RowOfKind(row) }
+    // The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
+    if (row.inFold) return Box(Modifier.padding(start = ChatBubbleView.padding)) { RowOfKind(row) }
     RowOfKind(row)
 }
 
@@ -382,7 +384,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
                                 val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
                                 val found = user.text.found(actions.model.marks(row.id))
                                 val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
-                                MessageSelection(shown) {
+                                MessageSelection(shown, quotes = row.id.takeUnless { pending }) {
                                     MessageParagraphs(text, found, onCurrent = { local, window ->
                                         actions.currentMatch(row.id, window)
                                         if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
@@ -403,7 +405,8 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
             }
         }
         if (!chat) {
-            MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp)) {
+            val reply = if (actions.ofThread && !pending) ({ actions.reply(row.id) }) else null
+            MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp), reply = reply) {
                 Platform.copy(user.text.text)
             }
         }
@@ -533,7 +536,7 @@ fun margins(chat: Boolean, above: Dp, below: Dp): Pair<Dp, Dp> = if (chat) ChatB
 @Composable
 fun boxRoom(room: Pair<Dp, Dp>): Pair<Dp, Dp> = if (LocalInBubble.current) 0.dp to 0.dp else room
 
-/** A stretch of a reply, whose selection's toolbar starts with Quote in the open thread, then Side Chat where it can have side chats. */
+/** A stretch of a reply, whose selection's toolbar starts with Copy, then Quote in the open thread and Side Chat where it can have side chats. */
 @Composable
 private fun ProseRow(row: RowModel, prose: ProseContent) {
     val palette = LocalPalette.current
@@ -541,23 +544,7 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     val blocks = remember(prose, palette) { prose.blocks.get(palette) }
     val marks = prose.source.shown(actions.model.marks(row.id))
     val selection = rememberSelectionState()
-    val copies = Modifier.copiesWritten(selection, "\n")
-    val quotes = if (!actions.ofThread) copies else copies.appendTextContextMenuComponents {
-        item(QuoteFirstMenu.key, "Quote") {
-            val words = TextMarks.copied(selection.selectedTexts, "\n")
-            selection.clear()
-            close()
-            if (words.isNotBlank()) actions.quote(words, row.id)
-        }
-        if (actions.startsSideChats) {
-            item(QuoteFirstMenu.sideChatKey, "Side Chat") {
-                val words = TextMarks.copied(selection.selectedTexts, "\n")
-                selection.clear()
-                close()
-                if (words.isNotBlank()) actions.sideChat(words, row.id)
-            }
-        }
-    }
+    val quotes = Modifier.copiesWritten(selection, "\n").quotes(selection, row.id, "\n", actions)
     QuoteFirst {
         SelectionContainer(selection, quotes) {
             val content: @Composable () -> Unit = {
@@ -569,11 +556,34 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
     }
 }
 
-/** A message's text, selectable, which copies its paragraphs a blank line apart. */
+/** A message's text, selectable, which copies its paragraphs a blank line apart, and quotes them where the message of the row `quotes` can be quoted. */
 @Composable
-private fun MessageSelection(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+private fun MessageSelection(modifier: Modifier = Modifier, quotes: String? = null, content: @Composable () -> Unit) {
+    val actions = LocalTranscript.current
     val selection = rememberSelectionState()
-    QuoteFirst { SelectionContainer(selection, modifier.copiesWritten(selection, "\n\n"), content) }
+    val copies = modifier.copiesWritten(selection, "\n\n")
+    QuoteFirst { SelectionContainer(selection, if (quotes == null) copies else copies.quotes(selection, quotes, "\n\n", actions), content) }
+}
+
+/** Adds Quote in the open thread, and Side Chat where it can have side chats, for the words selected of the message or the reply the row shows. */
+private fun Modifier.quotes(selection: SelectionState, rowID: String, separator: String, actions: TranscriptActions): Modifier {
+    if (!actions.ofThread) return this
+    return appendTextContextMenuComponents {
+        item(QuoteFirstMenu.key, "Quote") {
+            val words = TextMarks.copied(selection.selectedTexts, separator)
+            selection.clear()
+            close()
+            if (words.isNotBlank()) actions.quote(words, rowID)
+        }
+        if (actions.startsSideChats) {
+            item(QuoteFirstMenu.sideChatKey, "Side Chat") {
+                val words = TextMarks.copied(selection.selectedTexts, separator)
+                selection.clear()
+                close()
+                if (words.isNotBlank()) actions.sideChat(words, rowID)
+            }
+        }
+    }
 }
 
 /** Has a selection's Copy, and Ctrl+C, give each chip as it is written and the selected pieces joined by `separator`. */
@@ -598,7 +608,7 @@ private fun Modifier.copiesWritten(selection: SelectionState, separator: String)
         }
 }
 
-/** Has a selection's toolbar and its menu start with Quote, Side Chat and Copy, which the text's own items would otherwise come before. */
+/** Has a selection's toolbar and its menu start with Copy, Quote and Side Chat, which the text's own items would otherwise come before. */
 @Composable
 private fun QuoteFirst(content: @Composable () -> Unit) {
     val toolbar = LocalTextContextMenuToolbarProvider.current
@@ -627,7 +637,7 @@ private class QuoteFirstMenu(private val platform: TextContextMenuProvider) : Te
         val key = Any()
         val sideChatKey = Any()
         val copyKey = Any()
-        private val firstKeys = listOf(key, sideChatKey, copyKey)
+        private val firstKeys = listOf(copyKey, key, sideChatKey)
     }
 }
 
@@ -1148,7 +1158,7 @@ private fun TurnEndRow(row: RowModel, end: TurnEndContent) {
     MessageMeta(end.stamp, trailing = false, help = "Copy reply", Modifier.padding(bottom = 10.dp), reply = reply) { actions.copyReply(row.id) }
 }
 
-/** Under a message or a reply: when it was sent and a button that copies it, at the side the message is on, and under a reply one that answers it. */
+/** Under a message or a reply: a button that copies it, one that answers it where it can be answered, and when it was sent, in that order at the side the message is on. */
 @Composable
 fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifier = Modifier, reply: (() -> Unit)? = null, copy: () -> Unit) {
     val palette = LocalPalette.current
@@ -1157,14 +1167,11 @@ fun MessageMeta(stamp: String, trailing: Boolean, help: String, modifier: Modifi
         horizontalArrangement = Arrangement.spacedBy(MessageMeta.gap, if (trailing) Alignment.End else Alignment.Start),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (!trailing) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CopyButton(help, quiet = true, copy = copy)
-                if (reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CopyButton(help, quiet = true, copy = copy)
+            if (reply != null) ActionButton(icon = Symbol.Reply, help = "Reply", quiet = true, onClick = reply)
         }
         Text(stamp, Modifier.weight(1f, fill = false), style = Theme.smallFont, color = palette.mutedStrongerForeground, maxLines = 1)
-        if (trailing) CopyButton(help, quiet = true, copy = copy)
     }
 }
 
