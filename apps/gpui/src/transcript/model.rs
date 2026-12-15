@@ -82,6 +82,7 @@ impl RowModel {
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         })
     }
 
@@ -96,6 +97,7 @@ impl RowModel {
             after: None,
             bubble: None,
             under_line: false,
+            in_fold: false,
         })
     }
 

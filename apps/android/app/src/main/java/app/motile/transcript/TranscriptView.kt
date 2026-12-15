@@ -242,12 +242,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     /** Whether a selection of the open thread's replies can start a side chat. */
     val startsSideChats: Boolean get() = ofThread && store.selectedThread?.let(store::canHaveSideChats) == true
 
-    /** Opens a new side chat of the open thread that quotes `words` of the reply the row shows. */
+    /** Opens a new side chat of the open thread that quotes `words` of the message or the reply the row shows. */
     fun sideChat(words: String, rowID: String) {
         if (ofThread) store.sideChat(quoting = words, rowID = rowID)
     }
 
-    /** Answers the reply of the turn the row ends in the thread's draft. */
+    /** Answers the message the row shows, or the reply of the turn it ends, in the thread's draft. */
     fun reply(rowID: String) {
         if (ofThread) store.reply(rowID)
     }

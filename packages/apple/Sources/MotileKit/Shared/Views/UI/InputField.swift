@@ -83,6 +83,17 @@ extension InputField {
     private var clearsInEnd: Bool { variant == .capsule && clearable && !text.isEmpty }
 
     @ViewBuilder fileprivate var clearButton: some View {
+        #if os(iOS)
+        if variant == .capsule {
+            Color.clear
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { SystemClearButton(icon: size == .large ? .lg : .md) { text = "" } }
+        } else {
+            SystemClearButton(icon: size == .large ? .lg : .md) { text = "" }
+                .frame(width: clearSize.height, height: clearSize.height)
+                .padding(.trailing, clearInset - size.padding + 2)
+        }
+        #else
         if variant == .capsule {
             Color.clear
                 .aspectRatio(1, contentMode: .fit)
@@ -93,6 +104,7 @@ extension InputField {
                 .environment(\.row, bare ? nil : .control)
                 .padding(.trailing, clearInset - size.padding + 2)
         }
+        #endif
     }
 
     @ViewBuilder fileprivate var field: some View {
@@ -108,6 +120,34 @@ extension InputField {
         #endif
     }
 }
+
+#if os(iOS)
+/// The system's own clear button, as Safari's field shows it: a circle in the text's colour with
+/// the X cut out of it.
+private struct SystemClearButton: View {
+    let icon: IconSize
+    let action: () -> Void
+
+    var body: some View {
+        Image(systemName: "xmark.circle.fill")
+            .font(.system(size: scaled(icon.rawValue)))
+            .foregroundStyle(Color.themeForeground)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .button(DimsWhilePressed(), action: action)
+            .accessibilityLabel("Clear")
+    }
+}
+
+/// Fades what it presses while the finger is on it, as the system's buttons do.
+private struct DimsWhilePressed: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(.disabled, when: configuration.isPressed)
+            .lightsAtOnce(configuration)
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder fileprivate func numberKeypad(_ shown: Bool) -> some View {

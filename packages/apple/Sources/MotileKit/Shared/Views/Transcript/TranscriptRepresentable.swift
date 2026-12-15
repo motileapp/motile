@@ -71,7 +71,7 @@ struct TranscriptRepresentable {
         view.onOpenQuoteLink = { quote in store.openQuote(quote) }
         if ofThread {
             view.onQuote = { words, rowID in store.quote(words, ofRow: rowID) }
-            view.onReply = { rowID in store.reply(toTurnEnding: rowID) }
+            view.onReply = { rowID in store.reply(to: rowID) }
             view.onSideChat = { words, rowID in store.sideChat(quoting: words, ofRow: rowID) }
             view.startsSideChats = { store.startsSideChats }
         }

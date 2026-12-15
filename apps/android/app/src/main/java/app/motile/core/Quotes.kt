@@ -50,10 +50,10 @@ fun AppStore.openQuote(quote: ChipQuote) {
     core.send("reveal_quote", mapOf("thread_id" to thread.id, "written" to quote.written))
 }
 
-/** Quotes `words` of the reply the row shows in the open thread's draft, for its agent to read. */
+/** Quotes `words` of the message or the reply the row shows in the open thread's draft, for its agent to read. */
 fun AppStore.quote(words: String, rowID: String) = quoteLink(words, rowID, ::appendToDraft)
 
-/** Opens a new side chat of the open thread with `words` of the reply the row shows quoted in its composer, for the user to ask about. */
+/** Opens a new side chat of the open thread with `words` of the message the row shows quoted in its composer, for the user to ask about. */
 fun AppStore.sideChat(quoting: String, rowID: String) {
     if (selectedThread?.let(::canHaveSideChats) != true) return
     quoteLink(quoting, rowID) { result ->
@@ -76,10 +76,10 @@ private fun AppStore.quoteLink(words: String, rowID: String, then: (Result<JSON>
     core.send("quote_link", fields, then)
 }
 
-/** Answers the reply of the turn the row ends in the open thread's draft. */
-fun AppStore.reply(toTurnEnding: String) {
+/** Answers the message the row shows, or the reply of the turn it ends, in the open thread's draft. */
+fun AppStore.reply(toRow: String) {
     val threadID = transcript.threadID ?: return
-    core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toTurnEnding), ::appendToDraft)
+    core.send("reply_link", mapOf("thread_id" to threadID, "row_id" to toRow), ::appendToDraft)
 }
 
 private fun AppStore.appendToDraft(result: Result<JSON>) {

@@ -33,7 +33,7 @@ final class AttachedFilesView: FlippedView {
     /// What the files add to the height of a row that is `width` wide, to place rows nobody has
     /// scrolled to yet.
     static func height(_ files: [AttachedFile], width: CGFloat) -> CGFloat {
-        let height = size(files, width: max(120, width * 0.8) - 28).height
+        let height = size(files, width: BubbleFit.widest(width) - BubbleFit.padding * 2).height
         return height > 0 ? height + 8 : 0
     }
 

@@ -16,7 +16,7 @@ pub struct RoutineView {
     pub routine: Routine,
     /// "Every day at 2:00", "Mondays at 9:00", "Every 15 min", "When curl … changes · every 15 min".
     pub trigger_text: String,
-    /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · no change".
+    /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change".
     pub status_text: String,
     /// "Next: today at 9:00", while it is on and not running.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -71,13 +71,13 @@ pub fn took(seconds: f64) -> String {
     }
 }
 
-/// How a run went, after its time: "1m 40s", "no change".
+/// How a run went, after its time: "1m 40s", "No change".
 pub fn outcome_text(outcome: RunOutcome, took_secs: f64) -> String {
     match outcome {
         RunOutcome::Done => took(took_secs),
-        RunOutcome::NothingNew => "no change".to_string(),
-        RunOutcome::Failed => "failed".to_string(),
-        RunOutcome::Skipped => "skipped".to_string(),
+        RunOutcome::NothingNew => "No change".to_string(),
+        RunOutcome::Failed => "Failed".to_string(),
+        RunOutcome::Skipped => "Skipped".to_string(),
     }
 }
 
@@ -328,10 +328,10 @@ mod tests {
         assert_eq!(view(&done, false, MONDAY_TEN, &Utc, false).status_text, "Last: Friday · 1m 40s");
         let quiet =
             Routine { last_run: last(MONDAY_TEN - 2.0 * 3600.0, 4.0, RunOutcome::NothingNew), ..at(daily.clone()) };
-        assert_eq!(view(&quiet, false, MONDAY_TEN, &Utc, false).status_text, "Last: 2h ago · no change");
+        assert_eq!(view(&quiet, false, MONDAY_TEN, &Utc, false).status_text, "Last: 2h ago · No change");
         let old =
             Routine { last_run: last(MONDAY_TEN - 30.0 * 86_400.0, 4.0, RunOutcome::Failed), ..at(daily.clone()) };
-        assert_eq!(view(&old, false, MONDAY_TEN, &Utc, false).status_text, "Last: Nov 7 · failed");
+        assert_eq!(view(&old, false, MONDAY_TEN, &Utc, false).status_text, "Last: Nov 7 · Failed");
 
         let running = view(&quiet, true, MONDAY_TEN, &Utc, false);
         assert_eq!((running.status_text.as_str(), running.next_text), ("Running now", None));

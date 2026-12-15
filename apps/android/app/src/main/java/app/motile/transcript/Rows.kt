@@ -60,6 +60,8 @@ class RowModel(
     val bubble: ChatBubble? = null,
     /** In a chat it is right under the time or a line across the chat, whose own room stands in for the gap above it. */
     val underLine: Boolean = false,
+    /** In a chat it is the work of the open fold under an answer, and starts where the fold's words do. */
+    val inFold: Boolean = false,
 ) {
     sealed interface Kind {
         /** `collapsible` when it is long enough to be shown cut, with a button that shows the rest. */
@@ -191,7 +193,7 @@ class RowModel(
                 else -> Kind.Unknown
             }
             val above = bubble?.above ?: Typesetter.spaceAbove(json)
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine)
+            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"))
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
@@ -826,7 +828,7 @@ class RoutineRun(
     val at: Double,
     /** "done", "nothing_new", "failed" or "skipped"; none while it runs. */
     val outcome: String?,
-    /** "1m 40s", "no change", "failed", "skipped", or empty while it runs. */
+    /** "1m 40s", "No change", "Failed", "Skipped", or empty while it runs. */
     val detail: String,
     val folds: Boolean,
     val open: Boolean,

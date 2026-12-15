@@ -648,14 +648,23 @@ final class RowTextView: UITextView, UITextViewDelegate {
         selectedTextRange = nil
     }
 
-    /// A selection's menu starts with Quote where the reply can be quoted, and Side Chat where a
-    /// side chat can start, before the system's Copy and the rest.
+    /// A selection's menu starts with Copy, then Quote where the message can be quoted and Side
+    /// Chat where a side chat can start, then the rest of the system's.
     func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
         guard let onQuote, range.length > 0, NSMaxRange(range) <= system.storage.length else { return nil }
-        let words = TextSystem.withLineBreaks(system.storage.attributedSubstring(from: range).string)
-        var actions = [quoteAction("Quote", symbol: .quote) { onQuote(words) }]
+        let words = TextSystem.withLineBreaks(Typesetter.words(of: system.storage.attributedSubstring(from: range).skillsWritten))
+        let copy = UIAction(title: "Copy", image: .symbol(.copy, size: .lg)) { [weak self] _ in self?.copy(nil) }
+        var actions = [copy, quoteAction("Quote", symbol: .quote) { onQuote(words) }]
         if let onSideChat { actions.append(quoteAction("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
-        return UIMenu(children: actions + suggestedActions)
+        return UIMenu(children: actions + Self.withoutCopy(suggestedActions))
+    }
+
+    private static func withoutCopy(_ elements: [UIMenuElement]) -> [UIMenuElement] {
+        elements.compactMap { element in
+            if let command = element as? UICommand, command.action == #selector(UIResponderStandardEditActions.copy(_:)) { return nil }
+            guard let menu = element as? UIMenu else { return element }
+            return menu.replacingChildren(withoutCopy(menu.children))
+        }
     }
 
     private func quoteAction(_ title: String, symbol: Symbol, action: @escaping () -> Void) -> UIAction {

@@ -1621,7 +1621,7 @@ final class TranscriptView: FlippedView, RowOwner {
     func openQuoteLink(_ quote: QuoteLink) { onOpenQuoteLink?(quote) }
     var quotesReplies: Bool { onQuote != nil }
     func quote(_ words: String, rowID: String) { onQuote?(words, rowID) }
-    func reply(toTurnEnding rowID: String) { onReply?(rowID) }
+    func reply(to rowID: String) { onReply?(rowID) }
     var quotesInSideChats: Bool { onSideChat != nil && startsSideChats() }
     func sideChat(quoting words: String, rowID: String) { onSideChat?(words, rowID) }
 

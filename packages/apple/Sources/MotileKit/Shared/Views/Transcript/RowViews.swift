@@ -48,15 +48,16 @@ protocol RowOwner: AnyObject {
     func openThreadLink(_ link: ThreadLink)
     /// Brings the reply a quote's or an answer's chip in a message points at into sight.
     func openQuoteLink(_ quote: QuoteLink)
-    /// Whether the replies can be quoted and answered in the draft: not in a side chat's or an agent's.
+    /// Whether the messages and the replies can be quoted and answered in the draft: not in a side
+    /// chat's or an agent's.
     var quotesReplies: Bool { get }
     /// A bot's or a group's chat, whose messages sit as close as a messenger's.
     var chat: Bool { get }
-    /// Quotes the words of the reply the row shows in the draft.
+    /// Quotes the words of the message or the reply the row shows in the draft.
     func quote(_ words: String, rowID: String)
-    /// Answers the reply of the turn the row ends in the draft.
-    func reply(toTurnEnding rowID: String)
-    /// Whether a side chat can start that quotes words of the replies, and starts it.
+    /// Answers the message the row shows, or the reply of the turn it ends, in the draft.
+    func reply(to rowID: String)
+    /// Whether a side chat can start that quotes words of the messages, and starts it.
     var quotesInSideChats: Bool { get }
     func sideChat(quoting words: String, rowID: String)
     /// The pointer let go of a selection in the row's text, or the row's selection went.
@@ -114,6 +115,7 @@ class RowView: FlippedView {
     private var chrome: BubbleChrome?
     /// In a chat it is right under the time or a line, which keeps the room above it.
     private(set) var underLine = false
+    private var inFold = false
 
     func configure(_ row: RowModel) {
         rowID = row.id
@@ -121,6 +123,7 @@ class RowView: FlippedView {
         nested = row.nested
         chatBubble = row.bubble
         underLine = row.underLine
+        inFold = row.inFold
         chrome?.isHidden = chatBubble == nil
         guard let bubble = chatBubble else { return }
         let chrome = chrome ?? {
@@ -141,8 +144,9 @@ class RowView: FlippedView {
     /// is drawn around.
     final func place(width: CGFloat) -> CGFloat {
         guard let bubble = chatBubble else {
-            shift(to: .zero)
-            return layout(width: width)
+            let inset = Self.foldInset(inFold)
+            shift(to: CGPoint(x: -inset, y: 0))
+            return layout(width: width - inset)
         }
         let inner = bubbleWidth(ChatBubble.widest(width), bubble: bubble)
         let padding = ChatBubble.padding
@@ -220,13 +224,25 @@ class RowView: FlippedView {
     /// What the row says about its message, like when it was sent, is shown or faded out.
     var showsMeta = false
 
+    /// The work of a chat's open fold starts where the fold's words do, as far in as a bubble's text.
+    static func foldInset(_ inFold: Bool) -> CGFloat { inFold ? ChatBubble.padding : 0 }
+
     /// How tall the row is in a column `width` wide, as its view lays it out closed. It runs off
     /// the main thread. A queued message is only estimated: it is always among the last rows.
     class func height(_ row: RowModel, width: CGFloat) -> CGFloat {
+        heightInColumn(row, width: width - foldInset(row.inFold))
+    }
+
+    /// What the row would be without measuring its text, until it has been measured.
+    class func estimatedHeight(_ row: RowModel, width: CGFloat) -> CGFloat {
+        estimateInColumn(row, width: width - foldInset(row.inFold))
+    }
+
+    private class func heightInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
         if let bubble = row.bubble { return bubbleHeight(row, bubble: bubble, width: width) }
         switch row.kind {
-        case .user(let text, let attachments, _, let collapsible, let avatar, _):
-            let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible, avatar: avatar)
+        case .user(let text, let attachments, _, let collapsible, _, _):
+            let fit = BubbleFit(text: text, attachments: attachments, width: width, collapsible: collapsible)
             let textHeight = fit.hasText ? TextMeasure.height(of: text, width: fit.textWidth) : 0
             let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
             return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
@@ -238,7 +254,7 @@ class RowView: FlippedView {
             return ProgramRowView.height(content, width: width)
         case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .noteEnd, .moved, .queued, .gap,
             .unknown:
-            return estimatedHeight(row, width: width)
+            return estimateInColumn(row, width: width)
         }
     }
 
@@ -261,13 +277,12 @@ class RowView: FlippedView {
         case .file:
             FileRowView.boxHeight
         default:
-            estimatedHeight(row, width: widest)
+            estimateInColumn(row, width: widest)
         }
         return bubble.above + bubble.top + shown + bubble.bottom + stampBelow
     }
 
-    /// What the row would be without measuring its text, until it has been measured.
-    class func estimatedHeight(_ row: RowModel, width: CGFloat) -> CGFloat {
+    private class func estimateInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
         switch row.kind {
         case .user(let text, let attachments, _, let collapsible, _, _):
             let full = estimatedTextHeight(text.length, width: width * 0.75)
@@ -315,7 +330,7 @@ class RowView: FlippedView {
         case .moved(let moved):
             return NoteLineRowView.height(label: moved.label, width: width)
         case .routine(let run):
-            return NoteLineRowView.height(label: run.label, width: width)
+            return NoteLineRowView.height(label: run.label, width: width, chevron: run.folds)
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -415,11 +430,16 @@ struct BubbleFit {
     /// The room a chat's message's time adds under it, unless the button of a cut message has room for it.
     let stampBelow: CGFloat
 
-    /// A `collapsible` message is at least as wide as the button that shows the rest of it, one
-    /// with an `avatar` leaves it room at its left, and one with a `stamp` shows it at its bottom end.
-    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, avatar: MessageAvatar = .none, stamp: BubbleStamp? = nil) {
-        let beside = avatar == .none ? 0 : UserRowView.avatarSide + UserRowView.avatarGap
-        let widest = min(max(120, width * 0.8), width - beside) - Self.padding * 2
+    /// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's
+    /// room at its left, up to most of the widest column.
+    static func widest(_ width: CGFloat) -> CGFloat {
+        max(0, min(Theme.contentWidth * 0.8, width - UserRowView.avatarSide - UserRowView.avatarGap))
+    }
+
+    /// A `collapsible` message is at least as wide as the button that shows the rest of it, and
+    /// one with a `stamp` shows it at its bottom end.
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, stamp: BubbleStamp? = nil) {
+        let widest = Self.widest(width) - Self.padding * 2
         let natural = TextMeasure.widths(of: text, wrappingAt: widest)
         hasText = text.length > 0
         files = AttachedFilesView.size(attachments, width: widest)
@@ -508,9 +528,29 @@ final class UserRowView: RowView {
         text.onQuoteLink = { [weak self] quote in self?.owner?.openQuoteLink(quote) }
         text.onFileLink = { [weak self] link in self?.owner?.openFileLink(link, botID: self?.chatBubble?.member?.botID) }
         text.onMentionLink = { [weak self] mention, place, closed in self?.openMentionCard(mention, from: self?.text, part: place, closed: closed) }
+        #if os(macOS)
+        text.onSelected = { [weak self] in
+            guard let self, !self.pending else { return }
+            self.owner?.rowSelected(self)
+        }
+        text.onDeselected = { [weak self] in
+            guard let self else { return }
+            self.owner?.rowDeselected(self)
+        }
+        #endif
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    #if os(macOS)
+    override var selectedWords: TextSelection? {
+        let range = text.selectedRange()
+        let lines = text.lineRects(of: range).map { convert($0, from: text) }
+        guard let first = lines.first, let last = lines.last, let storage = text.textStorage else { return nil }
+        let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: range).withSkillNames)
+        return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
+    }
+    #endif
 
     override func viewportMoved() {
         HungDropdown.shared.follow(avatarView)
@@ -534,6 +574,19 @@ final class UserRowView: RowView {
         more.dim()
         text.isHidden = content.length == 0
         pending = row.id == RowModel.pendingID
+        let quotes = owner?.quotesReplies == true && !pending
+        text.onQuote = quotes ? { [weak self] words in
+            guard let self else { return }
+            self.owner?.quote(words, rowID: self.rowID)
+        } : nil
+        text.onSideChat = quotes && owner?.quotesInSideChats == true ? { [weak self] words in
+            guard let self else { return }
+            self.owner?.sideChat(quoting: words, rowID: self.rowID)
+        } : nil
+        meta.onReply = quotes ? { [weak self] in
+            guard let self else { return }
+            self.owner?.reply(to: self.rowID)
+        } : nil
         attachments.show(files, owner: owner, shownIn: pending ? nil : ShownIn(item: row.itemID, row: row.id))
         dimIfSlow(sentAt: at)
     }
@@ -618,7 +671,7 @@ final class UserRowView: RowView {
         let padding = BubbleFit.padding
         let chat = owner?.chat == true
         let sent = chat ? BubbleStamp(sentAt) : nil
-        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, avatar: avatar, stamp: sent)
+        let fit = BubbleFit(text: text.content, attachments: files, width: width, collapsible: collapsible, stamp: sent)
         let textHeight = fit.hasText ? text.height(forWidth: fit.textWidth) : 0
         let open = owner?.isExpanded(id: rowID) ?? false
         let tops = collapsible && fit.hasText ? text.lineTops(Self.linesCounted, forWidth: fit.textWidth) : []
@@ -921,8 +974,8 @@ final class ProseRowView: RowView {
     override var selectedWords: TextSelection? {
         let range = text.selectedRange()
         let lines = text.lineRects(of: range).map { convert($0, from: text) }
-        guard let first = lines.first, let last = lines.last else { return nil }
-        let words = TextSystem.withLineBreaks((text.string as NSString).substring(with: range))
+        guard let first = lines.first, let last = lines.last, let storage = text.textStorage else { return nil }
+        let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: range).withSkillNames)
         return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
     }
     #endif
@@ -1780,7 +1833,7 @@ final class TurnEndRowView: RowView {
         guard case .turnEnd(let end) = row.kind else { return }
         meta.onReply = owner?.quotesReplies == true ? { [weak self] in
             guard let self else { return }
-            self.owner?.reply(toTurnEnding: self.rowID)
+            self.owner?.reply(to: self.rowID)
         } : nil
         meta.show(end.stamp)
     }
@@ -2453,8 +2506,8 @@ class NoteLineRowView: RowView {
     private static let shortestLine = scaled(24)
     private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
 
-    static func height(label: String, width: CGFloat) -> CGFloat {
-        let text = size(of: Self.label(label, color: Theme.foreground), width: width).height
+    static func height(label: String, width: CGFloat, chevron: Bool = true) -> CGFloat {
+        let text = size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron).height
         return CompactionRowView.height + max(0, text - lineHeight)
     }
 
@@ -2465,8 +2518,10 @@ class NoteLineRowView: RowView {
         return NSMutableAttributedString(string: label, attributes: [.font: Theme.smallFont, .foregroundColor: color, .paragraphStyle: paragraph])
     }
 
-    private static func size(of text: NSAttributedString, width: CGFloat) -> CGSize {
-        let room = max(0, width - (shortestLine + lineGap + symbolSide + symbolGap) * 2)
+    /// The label's room leaves the lines' shortest on both sides, its symbol, and its chevron
+    /// where it has one.
+    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool) -> CGSize {
+        let room = max(0, width - (shortestLine + lineGap) * 2 - (symbolSide + symbolGap) * (chevron ? 2 : 1))
         let box = text.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
         return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
     }
@@ -2515,7 +2570,7 @@ class NoteLineRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let height = Self.height(label: label, width: width)
+        let height = Self.height(label: label, width: width, chevron: chevron != nil)
         header.frame = light(width: width, height: height)
         return height
     }
@@ -2529,17 +2584,20 @@ class NoteLineRowView: RowView {
         return text
     }
 
+    /// The room its symbol takes beside the label, and its chevron where it has one.
+    private var fixed: CGFloat {
+        (Self.symbolSide + Self.symbolGap) * (chevron == nil ? 1 : 2)
+    }
+
     /// Where the label starts and how large it is, in a row of the width.
     private func labelFrame(width: CGFloat) -> (x: CGFloat, size: CGSize) {
-        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron != nil)
         return (((width - fixed - size.width) / 2).rounded(), size)
     }
 
     private func light(width: CGFloat, height: CGFloat) -> CGRect {
         let (x, size) = labelFrame(width: width)
         let lightHeight = Self.lightHeight + max(0, size.height - Self.lineHeight)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
         return CGRect(x: x - Self.bleed, y: ((height - lightHeight) / 2).rounded(), width: fixed + size.width + Self.bleed * 2, height: lightHeight)
     }
 
@@ -2548,7 +2606,6 @@ class NoteLineRowView: RowView {
         let color = color
         let text = text
         let (x, size) = labelFrame(width: bounds.width)
-        let fixed = (Self.symbolSide + Self.symbolGap) * 2
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()
@@ -2696,16 +2753,16 @@ final class RoutineRowView: NoteLineRowView {
     }
 }
 
-/// Under a message or a reply: when it was sent and a button that copies it, at the side the
-/// message is on, and under a reply one that answers it. Where there is a pointer it is only seen
-/// while the pointer is over its message.
+/// Under a message or a reply: a button that copies it, one that answers it where it can be
+/// answered, and when it was sent, in that order at the side the message is on. Where there is a
+/// pointer it is only seen while the pointer is over its message.
 final class MessageMeta: FlippedView {
     static let height = IconButton.side
     /// Between the buttons, side by side, and the time.
     static let gap = scaled(4)
 
     var onCopy: (() -> Void)?
-    /// Answers the reply, with a button of its own after the copy button.
+    /// Answers the message or the reply, with a button of its own beside the copy button.
     var onReply: (() -> Void)? {
         didSet {
             guard (onReply == nil) != (replyButton == nil) else { return }
@@ -2774,8 +2831,11 @@ final class MessageMeta: FlippedView {
             time.frame = CGRect(x: buttons + Self.gap - room, y: lineY, width: timeWidth, height: lineHeight)
             return
         }
-        button.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
-        time.frame = CGRect(x: button.frame.minX - Self.gap + room - timeWidth, y: lineY, width: timeWidth, height: lineHeight)
+        // A message's is a reply's, ending at the side its message is on.
+        time.frame = CGRect(x: bounds.width - timeWidth + room, y: lineY, width: timeWidth, height: lineHeight)
+        let buttonsX = time.frame.minX + room - Self.gap - buttons
+        button.frame = CGRect(x: buttonsX, y: 0, width: side, height: side)
+        replyButton?.frame = CGRect(x: buttonsX + side, y: 0, width: side, height: side)
     }
 
     /// The check mark that says it was copied stays to be seen, also when the pointer has left.

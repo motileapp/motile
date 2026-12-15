@@ -217,7 +217,7 @@ export function ChatTranscript({ chat }: { chat: Chat }) {
                 ) : (
                   <div key={at} className="flex justify-end">
                     <Fitted
-                      className="relative max-w-[80%] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
+                      className="relative max-w-[min(614px,calc(100%-40px))] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
                       stamp={
                         <Stamp
                           at={message.at}

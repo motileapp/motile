@@ -812,16 +812,25 @@ final class RowTextView: PointerTextView {
         }
     }
 
-    /// A selection's menu starts with Quote where the reply can be quoted, and Side Chat where a
-    /// side chat can start.
+    /// A selection's menu starts with Copy, then Quote where the message can be quoted and Side
+    /// Chat where a side chat can start.
     override func menu(for event: NSEvent) -> NSMenu? {
         guard !inProgram else { return nil }
         let menu = super.menu(for: event)
         let selected = selectedRange()
-        guard let menu, let onQuote, selected.length > 0 else { return menu }
-        let words = TextSystem.withLineBreaks((string as NSString).substring(with: selected))
-        var items = [quoteItem("Quote", symbol: .quote) { onQuote(words) }]
-        if let onSideChat { items.append(quoteItem("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        guard let menu, selected.length > 0 else { return menu }
+        var items: [NSMenuItem] = []
+        if let copy = menu.items.first(where: { $0.action == #selector(NSText.copy(_:)) }) {
+            menu.removeItem(copy)
+            copy.image = .symbol(.copy, size: .md)
+            items.append(copy)
+        }
+        if let onQuote, let storage = textStorage {
+            let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: selected).withSkillNames)
+            items.append(quoteItem("Quote", symbol: .quote) { onQuote(words) })
+            if let onSideChat { items.append(quoteItem("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
+        }
+        guard !items.isEmpty else { return menu }
         for (index, item) in (items + [.separator()]).enumerated() { menu.insertItem(item, at: index) }
         return menu
     }

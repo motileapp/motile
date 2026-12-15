@@ -699,14 +699,14 @@ impl TranscriptView {
         !self.agent && !self.side_chat
     }
 
-    /// The pointer let go of a selection in the row `key`: the selection bar shows over a reply's
-    /// words, until a press elsewhere, Esc, or the selection or the thread goes.
+    /// The pointer let go of a selection in the row `key`: the selection bar shows over the words of
+    /// a reply or a message, until a press elsewhere, Esc, or the selection or the thread goes.
     fn selection_released(&mut self, key: u64, at: Point<Pixels>, cx: &mut Context<Self>) {
         let model = self.model.read(cx);
-        let reply = model
-            .rows
-            .iter()
-            .find(|model| rows::row_key(&model.row.id) == key && matches!(model.row.kind, RowKind::Prose { .. }));
+        let reply = model.rows.iter().find(|model| {
+            rows::row_key(&model.row.id) == key
+                && (matches!(model.row.kind, RowKind::Prose { .. }) || model.is_user() && !model.is_pending())
+        });
         let Some(reply) = reply.filter(|_| self.quotes_replies()) else { return };
         let (row_id, item_id, thread_id) = (reply.row.id.clone(), reply.row.item.clone(), model.thread_id.clone());
         let view = cx.entity().downgrade();
