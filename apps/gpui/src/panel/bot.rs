@@ -22,12 +22,10 @@ use crate::ui::menu::Menu;
 use crate::ui::rich_text::OnLink;
 use crate::ui::{ActionButton, Spinner, Switch, TextArea, beside, edges, highlight, icons};
 
-/// How tall the first line of a row is, which its symbol and its switch centre on.
-const LINE: f32 = 20.;
-/// Between a memory file's icon and its name, and so where its preview starts.
+/// Between a row's icon and its title, and so where its lines start.
 const ICON_GAP: f32 = 10.;
-/// Between the lines of `MEMORY.md`'s row, which lists entries rather than describing a file.
-const ENTRY_GAP: f32 = 6.;
+/// Between a row's title and each of its lines.
+const LINE_GAP: f32 = 6.;
 /// How many of a journal's latest entries a month shows at first, and each press shows more.
 const JOURNAL_PAGE: u32 = 100;
 /// What a memory file's link starts with, before its path.
@@ -41,13 +39,85 @@ fn bar_title(text: String, cx: &App) -> Div {
     div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).text_color(colors(cx).muted_foreground).child(text)
 }
 
-fn list(id: &'static str, rows: impl IntoIterator<Item = impl IntoElement>, inset: f32) -> AnyElement {
+fn list(id: &'static str, rows: impl IntoIterator<Item = impl IntoElement>) -> AnyElement {
     div()
         .id(id)
         .size_full()
         .overflow_y_scroll()
-        .child(div().px(px(inset)).py(px(6.)).pb(px(super::END_ROOM)).flex().flex_col().children(rows))
+        .child(div().p(px(6.)).pb(px(super::END_ROOM)).flex().flex_col().children(rows))
         .into_any_element()
+}
+
+/// A row of the bot's memory, pages and routines: its icon beside its title, and its lines under
+/// the title, all placed alike in each.
+struct ItemRow {
+    id: SharedString,
+    icon: AnyElement,
+    title: String,
+    title_color: Hsla,
+    lines: Vec<(String, Hsla)>,
+    /// How many lines each of its lines may take.
+    line_clamp: usize,
+    trailing: Option<AnyElement>,
+    pressable: bool,
+}
+
+impl ItemRow {
+    fn new(id: impl Into<SharedString>, icon: impl IntoElement, title: String, cx: &App) -> Self {
+        ItemRow {
+            id: id.into(),
+            icon: icon.into_any_element(),
+            title,
+            title_color: colors(cx).foreground,
+            lines: Vec::new(),
+            line_clamp: 1,
+            trailing: None,
+            pressable: false,
+        }
+    }
+
+    fn render(self, cx: &App) -> Stateful<Div> {
+        let side = IconSize::Md.side();
+        let clamp = self.line_clamp;
+        div()
+            .id(self.id.clone())
+            .group(self.id.clone())
+            .relative()
+            .px(px(10.))
+            .py(px(8. + ROW_MARGIN))
+            .flex()
+            .flex_col()
+            .gap(px(LINE_GAP))
+            .when(self.pressable, |row| {
+                row.child(highlight(self.id.clone(), Radius::MD, edges(ROW_MARGIN, 0., ROW_MARGIN, 0.), false, cx))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .items_center()
+                    .gap(px(ICON_GAP))
+                    .child(div().w(px(side)).flex().justify_center().child(self.icon))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(TextSize::Sm)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(self.title_color)
+                            .truncate()
+                            .child(self.title),
+                    )
+                    .children(self.trailing.map(|trailing| div().h(px(0.)).flex().items_center().child(trailing))),
+            )
+            .child(div().relative().pl(px(side + ICON_GAP)).flex().flex_col().gap(px(LINE_GAP)).children(
+                self.lines.into_iter().map(move |(text, color)| {
+                    let line = div().text_size(TextSize::Xs).text_color(color);
+                    let line = if clamp == 1 { line.truncate() } else { line.line_clamp(clamp) };
+                    line.child(text)
+                }),
+            ))
+    }
 }
 
 /// Runs something on the store.
@@ -74,69 +144,32 @@ pub fn pages_surface(bot: &BotView, store: &Entity<Store>, cx: &App) -> AnyEleme
         return RightPanelView::surface(bar, RightPanelView::message(text, false, cx));
     }
     let rows = bot.pages.iter().map(|page| page_row(&bot.bot.id, page, store, cx));
-    RightPanelView::surface(bar, list("bot-pages", rows, 6.))
+    RightPanelView::surface(bar, list("bot-pages", rows))
 }
 
 fn page_row(bot_id: &str, page: &PageView, store: &Entity<Store>, cx: &App) -> Stateful<Div> {
     let c = colors(cx);
-    let group: SharedString = format!("page-{}", page.page.slug).into();
     let open = act(store, {
         let (bot_id, slug) = (bot_id.to_string(), page.page.slug.clone());
         move |store, cx| store.open_page(&bot_id, &slug, cx)
     });
-    div()
-        .id(group.clone())
-        .group(group.clone())
-        .relative()
-        .px(px(10.))
-        .py(px(8. + ROW_MARGIN))
-        .flex()
-        .items_start()
-        .gap(px(10.))
-        .child(highlight(group, Radius::MD, edges(ROW_MARGIN, 0., ROW_MARGIN, 0.), false, cx))
-        .child(
-            div()
-                .relative()
-                .h(px(LINE))
-                .flex()
-                .items_center()
-                .child(icons::symbol("layout-dashboard", IconSize::Md).text_color(c.foreground)),
+    let mut lines = Vec::new();
+    if !page.page.description.is_empty() {
+        lines.push((page.page.description.clone(), c.muted_foreground));
+    }
+    lines.push((page.updated_text.clone(), c.muted_stronger_foreground));
+    ItemRow {
+        lines,
+        pressable: true,
+        ..ItemRow::new(
+            format!("page-{}", page.page.slug),
+            icons::symbol("layout-dashboard", IconSize::Md).text_color(c.foreground),
+            page.page.title.clone(),
+            cx,
         )
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .min_h(px(LINE))
-                        .text_size(TextSize::Sm)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
-                        .truncate()
-                        .child(page.page.title.clone()),
-                )
-                .when(!page.page.description.is_empty(), |text| {
-                    text.child(
-                        div()
-                            .text_size(TextSize::Xs)
-                            .text_color(c.muted_foreground)
-                            .truncate()
-                            .child(page.page.description.clone()),
-                    )
-                })
-                .child(
-                    div()
-                        .text_size(TextSize::Xs)
-                        .text_color(c.muted_stronger_foreground)
-                        .truncate()
-                        .child(page.updated_text.clone()),
-                ),
-        )
-        .on_click(move |_, window, cx| open(window, cx))
+    }
+    .render(cx)
+    .on_click(move |_, window, cx| open(window, cx))
 }
 
 // Routines
@@ -175,7 +208,7 @@ pub fn routines_surface(bot: &BotView, store: &Entity<Store>, cx: &App) -> AnyEl
         return RightPanelView::surface(bar, RightPanelView::message(text, false, cx));
     }
     let rows = bot.routines.iter().map(|routine| routine_row(&bot.bot.id, routine, store, cx));
-    RightPanelView::surface(bar, list("bot-routines", rows, 0.))
+    RightPanelView::surface(bar, list("bot-routines", rows))
 }
 
 fn routine_symbol(trigger: &Trigger) -> &'static str {
@@ -216,51 +249,29 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
             .text_color(if enabled { c.foreground } else { c.muted_stronger_foreground })
             .into_any_element()
     };
-    div()
-        .id(SharedString::from(format!("routine-{}", routine.id)))
-        .px(px(14.))
-        .py(px(8.))
-        .flex()
-        .items_start()
-        .gap(px(10.))
-        .child(div().h(px(LINE)).flex().items_center().text_color(c.process).child(symbol))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .min_h(px(LINE))
-                        .text_size(TextSize::Sm)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if enabled { c.foreground } else { c.muted_foreground })
-                        .truncate()
-                        .child(routine.name.clone()),
-                )
-                .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(view.trigger_text.clone()))
-                .child(div().text_size(TextSize::Xs).text_color(status_color).child(status.join(" · "))),
+    ItemRow {
+        title_color: if enabled { c.foreground } else { c.muted_foreground },
+        lines: vec![(view.trigger_text.clone(), c.muted_foreground), (status.join(" · "), status_color)],
+        line_clamp: 2,
+        trailing: Some(switch.into_any_element()),
+        ..ItemRow::new(
+            format!("routine-{}", routine.id),
+            div().flex().text_color(c.process).child(symbol),
+            routine.name.clone(),
+            cx,
         )
-        .child(div().h(px(LINE)).flex().items_center().child(switch))
-        .on_mouse_down(MouseButton::Right, move |event, window, cx| {
-            let (bot_id, routine_id) = ids.clone();
-            let (run_bot, run_routine) = (bot_id.clone(), routine_id.clone());
-            Menu::new()
-                .item_if(
-                    !running,
-                    "Run Now",
-                    act(&menu_store, move |store, _| store.run_routine(&run_bot, &run_routine)),
-                )
-                .when(!built_in, |menu| {
-                    menu.danger_item(
-                        "Delete",
-                        act(&menu_store, move |store, _| store.delete_routine(&bot_id, &routine_id)),
-                    )
-                })
-                .show(event.position, window, cx);
-        })
+    }
+    .render(cx)
+    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+        let (bot_id, routine_id) = ids.clone();
+        let (run_bot, run_routine) = (bot_id.clone(), routine_id.clone());
+        Menu::new()
+            .item_if(!running, "Run Now", act(&menu_store, move |store, _| store.run_routine(&run_bot, &run_routine)))
+            .when(!built_in, |menu| {
+                menu.danger_item("Delete", act(&menu_store, move |store, _| store.delete_routine(&bot_id, &routine_id)))
+            })
+            .show(event.position, window, cx);
+    })
 }
 
 // Memory
@@ -1011,13 +1022,12 @@ impl MemoryView {
             rows.push(section_header(title, count, cx).into_any_element());
             rows.extend(of(kind).map(|file| self.file_row(file, None, cx).into_any_element()));
         }
-        list("bot-memory-files", rows, 6.)
+        list("bot-memory-files", rows)
     }
 
     /// One of the memory's files: its name, its first lines, and how long it is and who changed it.
     fn file_row(&self, file: &MemoryFile, empty: Option<&str>, cx: &mut Context<Self>) -> Stateful<Div> {
         let c = colors(cx);
-        let group: SharedString = format!("memory-file-{}", file.path).into();
         let symbol = match file.kind {
             MemoryFileKind::Index => "brain",
             MemoryFileKind::Topic => "file-text",
@@ -1028,58 +1038,24 @@ impl MemoryView {
             ("", empty) => empty.map(str::to_string).into_iter().collect(),
             (preview, _) => preview.lines().take(if index { usize::MAX } else { 1 }).map(str::to_string).collect(),
         };
-        let gap = if index { ENTRY_GAP } else { 2. };
         let this = cx.entity().downgrade();
         let opened = file.clone();
-        div()
-            .id(group.clone())
-            .group(group.clone())
-            .relative()
-            .px(px(10.))
-            .py(px(8. + ROW_MARGIN))
-            .flex()
-            .flex_col()
-            .gap(px(gap))
-            .child(highlight(group, Radius::MD, edges(ROW_MARGIN, 0., ROW_MARGIN, 0.), false, cx))
-            .child(
-                div()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .gap(px(ICON_GAP))
-                    .child(icons::symbol(symbol, IconSize::Md).text_color(c.foreground))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(TextSize::Sm)
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c.foreground)
-                            .truncate()
-                            .child(memory_name(file)),
-                    ),
+        let mut lines: Vec<(String, Hsla)> = lines.into_iter().map(|line| (line, c.muted_foreground)).collect();
+        lines.push((memory_detail(file), c.muted_stronger_foreground));
+        ItemRow {
+            lines,
+            pressable: true,
+            ..ItemRow::new(
+                format!("memory-file-{}", file.path),
+                icons::symbol(symbol, IconSize::Md).text_color(c.foreground),
+                memory_name(file),
+                cx,
             )
-            .child(
-                div()
-                    .relative()
-                    .pl(px(IconSize::Md.side() + ICON_GAP))
-                    .flex()
-                    .flex_col()
-                    .gap(px(gap))
-                    .children(lines.into_iter().map(|line| {
-                        div().text_size(TextSize::Xs).text_color(c.muted_foreground).truncate().child(line)
-                    }))
-                    .child(
-                        div()
-                            .text_size(TextSize::Xs)
-                            .text_color(c.muted_stronger_foreground)
-                            .truncate()
-                            .child(memory_detail(file)),
-                    ),
-            )
-            .on_click(move |_, _, cx| {
-                let _ = this.update(cx, |view, cx| view.open_file(opened.clone(), cx));
-            })
+        }
+        .render(cx)
+        .on_click(move |_, _, cx| {
+            let _ = this.update(cx, |view, cx| view.open_file(opened.clone(), cx));
+        })
     }
 
     fn file_body(&self, file: &OpenedFile, name: &str, cx: &mut Context<Self>) -> AnyElement {
@@ -1311,7 +1287,7 @@ pub fn members_surface(group: &GroupView, store: &Entity<Store>, cx: &App) -> An
         let speaking = group.speaking_name.as_deref() == Some(face.name.as_str());
         member_row(face, speaking, store, cx)
     });
-    RightPanelView::surface(bar, list("group-members", rows, 6.))
+    RightPanelView::surface(bar, list("group-members", rows))
 }
 
 fn member_row(face: &MemberView, speaking: bool, store: &Entity<Store>, cx: &App) -> Stateful<Div> {

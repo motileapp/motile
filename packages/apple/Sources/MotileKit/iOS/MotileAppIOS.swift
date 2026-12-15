@@ -349,12 +349,7 @@ struct RootView: View {
             .sheetSurface()
         }
         .background(MediaViewerPresenter(store: store, open: store.viewing != nil))
-        .fullScreenCover(isPresented: Binding(get: { store.expandedPage != nil }, set: { if !$0 { store.closeExpandedPage() } })) {
-            if let page = store.expandedPage {
-                ExpandedPageCover(page: page)
-                    .environment(store)
-            }
-        }
+        .expandedPageCover(over: store.shownPage == nil)
         .fullScreenCover(isPresented: Binding(get: { store.shownPage != nil }, set: { if !$0 { store.closePage() } })) {
             if let page = store.shownPage {
                 BotPageScreen(page: page)

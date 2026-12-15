@@ -24,7 +24,8 @@ struct BotRoutinesSurface: View {
                             RoutineRow(bot: bot, routine: routine)
                         }
                     }
-                    .padding(.vertical, 6)
+                    .padding(6)
+                    .padding(.bottom, panelEndRoom - 6)
                 }
             }
         }
@@ -38,32 +39,21 @@ private struct RoutineRow: View {
     let routine: RoutineInfo
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(routine.symbol, size: .md)
-                .foregroundStyle(routine.enabled ? Color.themeForeground : Color.themeMutedStrongerForeground)
-                .frame(height: scaled(20))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(routine.name)
-                    .font(.ui(.sm, weight: .medium))
-                    .foregroundStyle(routine.enabled ? Color.themeForeground : Color.themeMutedForeground)
-                    .frame(minHeight: scaled(20))
-                    .lineLimit(1)
-                Text(routine.triggerText)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-                Text([routine.statusText, routine.nextText].compactMap { $0 }.joined(separator: " · "))
-                    .font(.ui(.xs))
-                    .foregroundStyle(routine.paused ? Color.themeWarning : routine.running ? Color.themeProcess : Color.themeMutedStrongerForeground)
-            }
-            .lineLimit(2)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        PanelItemRow(
+            icon: routine.symbol, iconColor: routine.enabled ? .themeForeground : .themeMutedStrongerForeground,
+            title: routine.name, titleColor: routine.enabled ? .themeForeground : .themeMutedForeground,
+            lines: [
+                PanelItemLine(text: routine.triggerText),
+                PanelItemLine(
+                    text: [routine.statusText, routine.nextText].compactMap { $0 }.joined(separator: " · "),
+                    color: routine.paused ? .themeWarning : routine.running ? .themeProcess : .themeMutedStrongerForeground
+                ),
+            ],
+            lineLimit: 2
+        ) {
             Switch(isOn: Binding(get: { routine.enabled }, set: { store.setRoutine(routine, of: bot, enabled: $0) }))
-                .frame(height: scaled(20))
                 .accessibilityLabel(routine.enabled ? "Switch \(routine.name) off" : "Switch \(routine.name) on")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
         .contentShape(Rectangle())
         .contextMenu {
             Button("Run Now") { store.runRoutine(routine, of: bot) }

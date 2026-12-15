@@ -31,7 +31,6 @@ import app.motile.core.groupMenu
 import app.motile.core.GroupInfo
 import app.motile.core.OpenPage
 import app.motile.core.closePage
-import app.motile.core.goBackFromPage
 import app.motile.core.openGroupSettings
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -148,7 +147,7 @@ fun ClosedGroupBar(group: GroupInfo, modifier: Modifier = Modifier) {
     }
 }
 
-/** A bot's page over the whole screen, with the way back to where it was opened from and the way to the bot's chat. */
+/** A bot's page over the whole screen, which closes back to where it was opened from: the panel's Pages or the chat stay as they were under it. */
 @Composable
 fun BotPageScreen(page: OpenPage) {
     val store = LocalStore.current
@@ -165,8 +164,8 @@ fun BotPageScreen(page: OpenPage) {
         SheetBar(
             info?.title ?: "",
             subtitle = info?.updatedText?.takeIf { it.isNotEmpty() },
-            back = { store.goBackFromPage() },
-            trailing = { ActionButton(icon = Symbol.MessageSquare, help = "Chat", size = ControlSize.Large) { store.closePage() } },
+            back = { store.closePage() },
+            closes = true,
         )
         Box(Modifier.fillMaxWidth().weight(1f)) {
             if (info == null) {

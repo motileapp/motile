@@ -70,8 +70,8 @@ struct BotPageRoute: View {
     }
 }
 #else
-/// The page over the whole screen, with the way back to where it was opened from and the way to
-/// the bot's chat.
+/// The page over the whole screen, which closes back to where it was opened from: the panel's Pages
+/// or the chat stay as they were under it.
 struct BotPageScreen: View {
     @Environment(AppStore.self) private var store
     let page: OpenPage
@@ -87,23 +87,15 @@ struct BotPageScreen: View {
                     }
                     GlassToolbarItem(placement: .topBarLeading) {
                         Button {
-                            store.goBackFromPage()
-                        } label: {
-                            Image(.chevronLeft, size: .lg)
-                        }
-                        .accessibilityLabel("Back")
-                    }
-                    GlassToolbarItem(placement: .topBarTrailing) {
-                        Button {
                             store.closePage()
                         } label: {
-                            Image(.messageSquare, size: .lg)
-                                .foregroundStyle(Color.themeForeground)
+                            Image(.x, size: .lg)
                         }
-                        .accessibilityLabel("Chat")
+                        .accessibilityLabel("Close")
                     }
                 }
         }
+        .expandedPageCover(over: true)
     }
 }
 #endif

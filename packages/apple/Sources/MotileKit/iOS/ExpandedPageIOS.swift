@@ -27,4 +27,34 @@ struct ExpandedPageCover: View {
         .defersSystemGestures(on: .all)
     }
 }
+
+extension View {
+    /// The expanded page's cover, shown from the cover on top, as one view can show only one: the
+    /// bot's page while it is open, which then stays under it.
+    func expandedPageCover(over shown: Bool) -> some View {
+        modifier(ExpandedPagePresenter(shown: shown))
+    }
+}
+
+/// Shows and hides the cover at once, not sliding.
+private struct ExpandedPagePresenter: ViewModifier {
+    @Environment(AppStore.self) private var store
+    let shown: Bool
+    @State private var presented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: shown && store.expandedPage != nil, initial: true) { _, wanted in
+                var instant = Transaction()
+                instant.disablesAnimations = true
+                withTransaction(instant) { presented = wanted }
+            }
+            .fullScreenCover(isPresented: Binding(get: { presented }, set: { if !$0 { store.closeExpandedPage() } })) {
+                if let page = store.expandedPage {
+                    ExpandedPageCover(page: page)
+                        .environment(store)
+                }
+            }
+    }
+}
 #endif

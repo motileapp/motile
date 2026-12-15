@@ -37,8 +37,6 @@ final class OpenPage {
     let botID: String
     let serverID: String
     let slug: String
-    /// It was opened from the panel's Pages, which its way back opens again.
-    var fromPanel = false
     /// Until the core sends it.
     private(set) var page: PageInfo?
     @ObservationIgnored let transcript = TranscriptModel()
@@ -64,13 +62,7 @@ extension AppStore {
         if let open = openPage, open.botID == bot.id, open.slug == slug { return }
         if selectedBot?.id != bot.id { select(.thread(bot.chatID)) }
         if let open = openPage, open.botID != bot.id { core.send("close_page", ["bot_id": open.botID]) }
-        let page = OpenPage(botID: bot.id, serverID: bot.serverID, slug: slug)
-        #if os(iOS)
-        // The page covers the screen, over the chat; its way back opens the panel it came from again.
-        page.fromPanel = rightPanel.isOpen
-        rightPanel.isOpen = false
-        #endif
-        openPage = page
+        openPage = OpenPage(botID: bot.id, serverID: bot.serverID, slug: slug)
         core.send("open_page", ["server_id": bot.serverID, "bot_id": bot.id, "slug": slug])
     }
 
@@ -84,13 +76,6 @@ extension AppStore {
         guard let open = openPage else { return }
         openPage = nil
         core.send("close_page", ["bot_id": open.botID])
-    }
-
-    /// Closes the page back to where it was opened from: the panel's Pages, or the chat.
-    func goBackFromPage() {
-        let fromPanel = openPage?.fromPanel == true
-        closePage()
-        if fromPanel { rightPanel.open(.pages) }
     }
 
     /// The open page, while its bot's chat is the open thread.

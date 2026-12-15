@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -76,7 +75,6 @@ import app.motile.core.restoreMemoryVersion
 import app.motile.core.runRoutine
 import app.motile.core.setRoutine
 import app.motile.core.writeMemory
-import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.sidebar.Lift
@@ -89,7 +87,6 @@ import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
-import app.motile.theme.symbolSide
 import app.motile.thread.LineCounts
 import app.motile.ui.ActionButton
 import app.motile.ui.BotFace
@@ -286,7 +283,7 @@ fun BotRoutinesSurface(bot: BotInfo) {
             }
         }
         if (bot.routines.isEmpty()) return PanelMessage("No routines yet. Ask ${bot.name} to do something on a schedule, or make one here.")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 6.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = panelEndRoom)) {
             items(bot.routines, key = { it.id }) { RoutineRow(bot, it) }
         }
     }
@@ -297,7 +294,6 @@ fun BotRoutinesSurface(bot: BotInfo) {
 private fun RoutineRow(bot: BotInfo, routine: RoutineInfo) {
     val store = LocalStore.current
     val palette = LocalPalette.current
-    val line = (Platform.scale * 20).dp
     ContextMenuArea(
         items = {
             item("Run Now", disabled = routine.running) { store.runRoutine(routine, bot) }
@@ -305,28 +301,19 @@ private fun RoutineRow(bot: BotInfo, routine: RoutineInfo) {
         },
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
-                Icon(routine.symbol, IconSize.Md, color = if (routine.enabled) palette.foreground else palette.mutedStrongerForeground)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        routine.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
-                        color = if (routine.enabled) palette.foreground else palette.mutedForeground,
-                    )
-                }
-                Text(routine.triggerText, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 2)
-                val status = when {
-                    routine.paused -> palette.warning
-                    routine.running -> palette.process
-                    else -> palette.mutedStrongerForeground
-                }
-                Text(routine.statusLine, size = TextSize.Xs, color = status, maxLines = 2)
-            }
-            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
-                Switch(routine.enabled, { store.setRoutine(routine, bot, it) })
-            }
+        val status = when {
+            routine.paused -> palette.warning
+            routine.running -> palette.process
+            else -> palette.mutedStrongerForeground
+        }
+        PanelItemRow(
+            routine.symbol, routine.name,
+            listOf(PanelItemLine(routine.triggerText), PanelItemLine(routine.statusLine, status)),
+            iconColor = if (routine.enabled) palette.foreground else palette.mutedStrongerForeground,
+            titleColor = if (routine.enabled) palette.foreground else palette.mutedForeground,
+            maxLines = 2,
+        ) {
+            Switch(routine.enabled, { store.setRoutine(routine, bot, it) })
         }
     }
 }
@@ -341,7 +328,7 @@ fun BotPagesSurface(bot: BotInfo) {
             Spacer(Modifier.weight(1f))
         }
         if (bot.pages.isEmpty()) return PanelMessage("No pages yet. Ask ${bot.name} to make one, like a dashboard it keeps current.")
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 6.dp, end = 6.dp, top = 6.dp, bottom = panelEndRoom)) {
             items(bot.pages, key = { it.id }) { page ->
                 val open = store.openPage?.let { it.botID == bot.id && it.slug == page.slug } == true
                 PageRow(page, open) { store.openPage(page.slug, bot) }
@@ -353,18 +340,9 @@ fun BotPagesSurface(bot: BotInfo) {
 @Composable
 private fun PageRow(page: PageInfo, open: Boolean, onClick: () -> Unit) {
     val palette = LocalPalette.current
-    val line = (Platform.scale * 20).dp
     HighlightButton(onClick, Modifier.fillMaxWidth().semantics { contentDescription = "${page.title}, ${page.updatedText}" }, selected = open, inset = panelRowMargin) {
-        Row(Modifier.padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) { Icon(Symbol.LayoutDashboard, IconSize.Md) }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(Modifier.heightIn(min = line), verticalAlignment = Alignment.CenterVertically) {
-                    Text(page.title, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
-                }
-                if (page.description.isNotEmpty()) Text(page.description, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
-                Text(page.updatedText, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
-            }
-        }
+        val description = if (page.description.isEmpty()) emptyList() else listOf(PanelItemLine(page.description))
+        PanelItemRow(Symbol.LayoutDashboard, page.title, description + PanelItemLine(page.updatedText, palette.mutedStrongerForeground))
     }
 }
 
@@ -793,24 +771,10 @@ private fun MemoryFileRow(file: MemoryFile, empty: String? = null, onClick: () -
         MemoryFile.Kind.Topic -> Symbol.FileText
         MemoryFile.Kind.Journal -> Symbol.Calendar
     }
-    val iconSide = symbolSide(IconSize.Md)
-    val iconGap = 10.dp
-    val index = file.kind == MemoryFile.Kind.Index
-    // Between the lines of MEMORY.md's row, which lists entries rather than describing a file.
-    val gap = if (index) (Platform.scale * 6).dp else 2.dp
-    val lines = file.preview.lines().filter { it.isNotEmpty() }.let { if (index) it else it.take(1) }
+    val lines = file.preview.lines().filter { it.isNotEmpty() }.let { if (file.kind == MemoryFile.Kind.Index) it else it.take(1) }
+    val shown = if (file.preview.isEmpty()) listOfNotNull(empty) else lines
     HighlightButton(onClick, Modifier.fillMaxWidth().semantics { contentDescription = "${file.name}, $detail" }, inset = panelRowMargin) {
-        Column(Modifier.padding(panelRowMargin).padding(horizontal = 10.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(iconGap), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(iconSide), contentAlignment = Alignment.Center) { Icon(icon, IconSize.Md) }
-                Text(file.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
-            }
-            Column(Modifier.padding(start = iconSide + iconGap), verticalArrangement = Arrangement.spacedBy(gap)) {
-                if (file.preview.isEmpty() && empty != null) Text(empty, size = TextSize.Xs, color = palette.mutedForeground)
-                lines.forEach { Text(it, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1) }
-                Text(detail, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
-            }
-        }
+        PanelItemRow(icon, file.name, shown.map { PanelItemLine(it) } + PanelItemLine(detail, palette.mutedStrongerForeground))
     }
 }
 
