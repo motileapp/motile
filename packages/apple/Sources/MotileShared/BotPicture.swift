@@ -72,6 +72,21 @@ public struct FaceDrawing: Equatable, Sendable {
         return path
     }
 
+    /// The outline and the eyes as large as they fit in a square `side` points wide with their
+    /// stroke, in its middle, and that stroke's width. Nil for a drawing of nothing.
+    public func fitted(side: CGFloat) -> (path: CGPath, lineWidth: CGFloat)? {
+        let unit = outlinePath(side: 1).boundingBoxOfPath
+        guard size > 0, !unit.isNull, !unit.isEmpty else { return nil }
+        let faceSide = side / (max(unit.width, unit.height) + CGFloat(stroke / size))
+        let outline = outlinePath(side: faceSide)
+        let bounds = outline.boundingBoxOfPath
+        let middle = CGAffineTransform(translationX: side / 2 - bounds.midX, y: side / 2 - bounds.midY)
+        let path = CGMutablePath()
+        path.addPath(outline, transform: middle)
+        path.addPath(eyesCGPath(side: faceSide), transform: middle)
+        return (path, CGFloat(stroke) * faceSide / CGFloat(size))
+    }
+
     public func eyesCGPath(side: CGFloat) -> CGPath {
         let scale = side / CGFloat(size)
         let path = CGMutablePath()
@@ -136,23 +151,28 @@ public enum BotPicture {
     }
 
     /// The colour a bot's face is drawn in on a dark background, by its name: "blue".
-    static func tone(of color: String) -> UInt32 {
-        switch color {
-        case "brown": SharedTokens.botBrown.dark
-        case "red": SharedTokens.botRed.dark
-        case "orange": SharedTokens.botOrange.dark
-        case "amber": SharedTokens.botAmber.dark
-        case "green": SharedTokens.botGreen.dark
-        case "teal": SharedTokens.botTeal.dark
-        case "purple": SharedTokens.botPurple.dark
-        case "pink": SharedTokens.botPink.dark
-        case "gray": SharedTokens.botGray.dark
-        default: SharedTokens.botBlue.dark
-        }
-    }
+    static func tone(of color: String) -> UInt32 { SharedTokens.bot(color).dark }
 
     private static func cgColor(_ hex: UInt32) -> CGColor {
         CGColor(
             srgbRed: CGFloat((hex >> 16) & 0xff) / 255, green: CGFloat((hex >> 8) & 0xff) / 255, blue: CGFloat(hex & 0xff) / 255, alpha: 1)
+    }
+}
+
+extension SharedTokens {
+    /// A bot's colour by its name, "blue", on a light and on a dark background.
+    public static func bot(_ color: String) -> (light: UInt32, dark: UInt32) {
+        switch color {
+        case "brown": botBrown
+        case "red": botRed
+        case "orange": botOrange
+        case "amber": botAmber
+        case "green": botGreen
+        case "teal": botTeal
+        case "purple": botPurple
+        case "pink": botPink
+        case "gray": botGray
+        default: botBlue
+        }
     }
 }

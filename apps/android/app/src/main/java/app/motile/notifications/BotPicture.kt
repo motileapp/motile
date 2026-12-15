@@ -30,22 +30,36 @@ object BotPicture {
 
     /** The picture `side` pixels square, or null when the face can't be drawn. */
     fun bitmap(face: PushedFace, side: Int = 256, faceShare: Float = FACE_SHARE): Bitmap? {
-        val drawing = parseJSON(Native.botFace(face.shape))?.let(FaceDrawing::of) ?: return null
-        if (drawing.size <= 0f) return null
+        val drawing = drawing(face.shape) ?: return null
         val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val full = side.toFloat()
         val background = Paint().apply { shader = LinearGradient(0f, 0f, 0f, full, TOP, Palette.dark.background.toArgb(), Shader.TileMode.CLAMP) }
         canvas.drawRect(0f, 0f, full, full, background)
+        val color = (BotColor.of(face.color) ?: BotColor.Blue).color(Palette.dark).toArgb()
+        return if (draw(canvas, drawing, full, color, faceShare)) bitmap else null
+    }
+
+    /** The face of `shape` alone, in white on nothing, as large as it fits `side` pixels square with its stroke: for a tint to colour. */
+    fun mask(shape: String, side: Int): Bitmap? {
+        val drawing = drawing(shape) ?: return null
+        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        return if (draw(Canvas(bitmap), drawing, side.toFloat(), android.graphics.Color.WHITE)) bitmap else null
+    }
+
+    private fun drawing(shape: String): FaceDrawing? =
+        parseJSON(Native.botFace(shape))?.let(FaceDrawing::of)?.takeIf { it.size > 0f }
+
+    /** The face in the middle of the canvas, its outline's longer side `faceShare` of `full`, or without one as large as it fits with its stroke. */
+    private fun draw(canvas: Canvas, drawing: FaceDrawing, full: Float, color: Int, faceShare: Float? = null): Boolean {
         // Every shape as large, wherever on its grid it lies.
         val unit = RectF().also { drawing.outline(1f).asAndroidPath().computeBounds(it, true) }
-        if (unit.isEmpty) return null
-        val faceSide = full * faceShare / maxOf(unit.width(), unit.height())
+        if (unit.isEmpty) return false
+        val longer = maxOf(unit.width(), unit.height())
+        val faceSide = full * (faceShare ?: (longer / (longer + drawing.stroke / drawing.size))) / longer
         val outline = drawing.outline(faceSide).asAndroidPath()
-        // The outline in the circle's middle.
         val bounds = RectF().also { outline.computeBounds(it, true) }
         canvas.translate(full / 2 - bounds.centerX(), full / 2 - bounds.centerY())
-        val color = (BotColor.of(face.color) ?: BotColor.Blue).color(Palette.dark).toArgb()
         val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             this.color = color
@@ -56,6 +70,6 @@ object BotPicture {
         canvas.drawPath(outline, stroke)
         val scale = faceSide / drawing.size
         for (eye in drawing.eyes) canvas.drawLine(eye.x * scale, eye.top * scale, eye.x * scale, eye.bottom * scale, stroke)
-        return bitmap
+        return true
     }
 }

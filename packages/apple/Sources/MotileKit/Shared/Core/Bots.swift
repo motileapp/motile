@@ -1,5 +1,8 @@
 import MotileShared
 import SwiftUI
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// The shapes a bot's face can have, in the New Bot page's order.
 enum BotShape: String, CaseIterable, Identifiable {
@@ -361,6 +364,20 @@ extension AppStore {
         showSelectedThread()
     }
 
+    #if os(iOS)
+    /// Every bot as the Bot widget offers it, by name. None while signed out.
+    var widgetBots: [WidgetBot] {
+        guard account.signedIn else { return [] }
+        return bots.values
+            .map { bot in
+                WidgetBot(
+                    serverId: bot.serverID, serverName: server(bot.serverID)?.shortName ?? "", botId: bot.id, chatId: bot.chatID,
+                    name: bot.name, shape: bot.shape.rawValue, color: bot.color.rawValue)
+            }
+            .sorted { ($0.name.localizedLowercase, $0.id) < ($1.name.localizedLowercase, $1.id) }
+    }
+    #endif
+
     /// The faces the New Bot page offers, asked of the core once. A phone keeps them for its
     /// notification extension, which draws bots' pictures without the core.
     func loadBotFaces() {
@@ -368,7 +385,7 @@ extension AppStore {
         core.send("bot_faces") { [weak self] result in
             guard case .success(let answer) = result else { return }
             #if os(iOS)
-            SharedState.setBotFaces(answer.objects("faces"))
+            if SharedState.setBotFaces(answer.objects("faces")) { WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.bot) }
             #endif
             let faces = answer.objects("faces").compactMap { face in
                 BotShape(rawValue: face.string("shape")).map { ($0, FaceDrawing(json: face.object("drawing") ?? [:])) }

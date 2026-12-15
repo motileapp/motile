@@ -1,12 +1,13 @@
 import Foundation
 
-/// What the app leaves in the App Group for its extensions: what the agents do, for the widget,
-/// and the badge, which the notification extension counts on from.
+/// What the app leaves in the App Group for its extensions: what the agents do and the bots, for
+/// the widgets, and the badge, which the notification extension counts on from.
 public enum SharedState {
     private static let workKey = "work"
     private static let badgeKey = "badge"
     private static let badgeThreadsKey = "badgeThreads"
     private static let botFacesKey = "botFaces"
+    private static let botsKey = "bots"
 
     static var defaults: UserDefaults = UserDefaults(suiteName: SharedKeys.appGroup) ?? .standard
 
@@ -20,6 +21,20 @@ public enum SharedState {
     public static func setWork(_ work: [ServerWork]) -> Bool {
         guard work != self.work, let data = try? Pushed.encoder.encode(work) else { return false }
         defaults.set(data, forKey: workKey)
+        return true
+    }
+
+    /// Every server's bots, for the Bot widget to pick one of and draw it.
+    public static var bots: [WidgetBot] {
+        guard let data = defaults.data(forKey: botsKey) else { return [] }
+        return (try? Pushed.decoder.decode([WidgetBot].self, from: data)) ?? []
+    }
+
+    /// Keeps the bots; whether they changed, so the widget's timelines are reloaded only then.
+    @discardableResult
+    public static func setBots(_ bots: [WidgetBot]) -> Bool {
+        guard bots != self.bots, let data = try? Pushed.encoder.encode(bots) else { return false }
+        defaults.set(data, forKey: botsKey)
         return true
     }
 
@@ -52,11 +67,13 @@ public enum SharedState {
     }
 
     /// Keeps the core's faces, `[{"shape": "cloud", "drawing": {…}}]`, which the notification
-    /// extension draws a bot's picture with.
-    public static func setBotFaces(_ faces: [[String: Any]]) {
+    /// extension and the Bot widget draw a bot's face with; whether they changed.
+    @discardableResult
+    public static func setBotFaces(_ faces: [[String: Any]]) -> Bool {
         let drawings = Dictionary(faces.compactMap { face in (face["shape"] as? String).map { ($0, face["drawing"] ?? [:]) } }, uniquingKeysWith: { first, _ in first })
-        guard let data = try? JSONSerialization.data(withJSONObject: drawings), data != defaults.data(forKey: botFacesKey) else { return }
+        guard let data = try? JSONSerialization.data(withJSONObject: drawings), data != defaults.data(forKey: botFacesKey) else { return false }
         defaults.set(data, forKey: botFacesKey)
+        return true
     }
 
     /// The face of `shape` as the app last heard it from the core.

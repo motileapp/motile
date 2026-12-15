@@ -721,6 +721,8 @@ class AppStore(private val context: Context) {
     private var openThreadID: String? = null
     /** The thread that was open when the client was last closed, until it has been opened again. */
     private var lastSelection: String? = null
+    /** `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft. */
+    private var selectionAsked = false
     /** The draft whose server wasn't known yet when it was given its server's last choices. */
     private var draftAwaitingServer: String? = null
     private var addServerCount = 0
@@ -844,6 +846,7 @@ class AppStore(private val context: Context) {
             "restored" -> return {
                 ready = true
                 ensureDraftProject()
+                keepWidgetBots()
             }
             "servers" -> {
                 val servers = event.objects("servers").map { Server(it) }
@@ -1194,6 +1197,7 @@ class AppStore(private val context: Context) {
             usage = UsageModel()
             Pushes.later { KeptWork.clear(context) }
         }
+        if (!account.signedIn) keepWidgetBots()
     }
 
     private fun apply(all: List<Server>) {
@@ -1204,6 +1208,7 @@ class AppStore(private val context: Context) {
         if (this.servers != servers) this.servers = servers
         val removed = all.filter { it.removed }
         if (removedServers != removed) removedServers = removed
+        keepWidgetBots()
         for (server in servers) {
             if (server.state != Server.State.Connected || server.id in wereConnected) continue
             linear.read(server.id)
@@ -2164,8 +2169,9 @@ class AppStore(private val context: Context) {
     /** Opens the thread that was open when the client was last closed, once it is known. */
     internal fun restoreSelection() {
         val wanted = lastSelection ?: return
-        if (anyThread(wanted) == null) return
+        val thread = anyThread(wanted) ?: return
         lastSelection = null
+        if (selectionAsked) return openThread(ThreadLink(thread.serverID, wanted))
         val draft = selectedDraft ?: return
         if (preview(draft) != null || isSending(draft)) return
         select(Selection.Thread(wanted))
@@ -3238,6 +3244,7 @@ class AppStore(private val context: Context) {
 
     fun select(new: Selection) {
         lastSelection = null
+        selectionAsked = false
         showsUsage = false
         val reopens = selectedThread != null && openThreadID == null
         newBot = null
@@ -3355,13 +3362,18 @@ class AppStore(private val context: Context) {
         revealedThreadID = threadID
     }
 
-    /** Opens the thread a notification or the widget is about, over the settings or the usage, or once it is known. */
+    /** Opens the thread a notification or a widget is about, over the settings, the usage, a bot's page or a panel that covers it, or once it is known. */
     fun openThread(link: ThreadLink) {
         closeRoute()
         if (anyThread(link.threadID) == null) {
             lastSelection = link.threadID
+            selectionAsked = true
             return
         }
+        selectionAsked = false
+        if (openPage != null) closePage()
+        editingBotID = null
+        if (Platform.panelCoversThread || rightPanel.isMaximized) rightPanel.isOpen = false
         reveal(link.threadID)
         anyThread(link.threadID)?.let { thread -> thread.dialogs.firstOrNull()?.let { openScreen(it, thread) } }
     }

@@ -3,6 +3,9 @@ package app.motile.core
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import app.motile.notifications.KeptBot
+import app.motile.notifications.KeptBots
+import app.motile.notifications.Pushes
 import app.motile.platform.Platform
 import app.motile.transcript.RowModel
 import app.motile.ui.MenuBuilder
@@ -131,6 +134,16 @@ fun AppStore.setBots(given: Map<String, BotInfo>) {
     if (working != workingBots) workingBots = working
     if (sleeping != sleepingBots) sleepingBots = sleeping
     showSelectedThread()
+    keepWidgetBots()
+}
+
+/** Keeps every bot for the Bot widgets to offer, by name, off the main thread, once the cached ones are in. None while signed out. */
+fun AppStore.keepWidgetBots() {
+    if (!ready) return
+    val kept = if (!account.signedIn) emptyList() else bots.values
+        .map { KeptBot(it.serverID, server(it.serverID)?.shortName ?: "", it.id, it.chatID, it.name, it.shape.raw, it.color.raw) }
+        .sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
+    Pushes.later { KeptBots.set(Platform.context, kept) }
 }
 
 /** After a server's bots or group chats came: what was open and is gone gives way, and what was open before the client last closed opens. */

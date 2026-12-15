@@ -78,6 +78,30 @@
                 android:resource="@xml/agents_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".notifications.BotWidgetReceiver"
+            android:exported="true"
+            android:label="Bot">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/bot_widget_info" />
+        </receiver>
+
+        <!-- Where a Bot widget is given its bot, as it is placed or held. -->
+        <activity
+            android:name=".notifications.BotWidgetPicker"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <!-- Hears what Android's installer did with an update. -->
         <receiver
             android:name=".core.UpdateReceiver"

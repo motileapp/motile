@@ -5,6 +5,7 @@ import WidgetKit
 struct MotileWidgets: WidgetBundle {
     var body: some Widget {
         AgentsWidget()
+        BotWidget()
         AgentsLiveActivity()
     }
 }

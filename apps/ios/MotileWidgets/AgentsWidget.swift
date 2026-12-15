@@ -32,7 +32,7 @@ struct AgentsProvider: TimelineProvider {
 
 struct AgentsWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Agents", provider: AgentsProvider()) { entry in
+        StaticConfiguration(kind: WidgetKind.agents, provider: AgentsProvider()) { entry in
             AgentsWidgetView(entry: entry)
                 .containerBackground(WidgetTheme.background, for: .widget)
         }
