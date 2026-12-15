@@ -356,7 +356,7 @@ impl Store {
     pub(super) fn end_undo(&mut self) {
         let Some(notice) = self.clear_undo() else { return };
         match notice.kind {
-            UndoKind::Archive | UndoKind::Snooze => {}
+            UndoKind::Archive | UndoKind::Snooze | UndoKind::Rest => {}
             UndoKind::Discard { draft, .. } => self.forget_draft(&draft),
             UndoKind::Delete { .. } | UndoKind::DeleteBot { .. } | UndoKind::DeleteGroup { .. } => {
                 self.send_deletions()

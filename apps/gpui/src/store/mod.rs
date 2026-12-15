@@ -295,6 +295,8 @@ pub struct MediaStorage {
 pub enum UndoKind {
     Archive,
     Snooze,
+    /// Bots or group chats put to rest, by their chats.
+    Rest,
     /// The draft, where it was among the drafts, and whether it was open.
     Discard {
         draft: Box<ThreadDraft>,

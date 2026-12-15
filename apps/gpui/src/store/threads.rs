@@ -1146,6 +1146,15 @@ impl Store {
         match notice.kind {
             UndoKind::Archive => self.set_archived(&notice.thread_ids, false, false, cx),
             UndoKind::Snooze => self.wake(&notice.thread_ids),
+            UndoKind::Rest => {
+                for chat_id in &notice.thread_ids {
+                    if let Some(bot_id) = self.bot_of_chat(chat_id).map(|bot| bot.bot.id.clone()) {
+                        self.wake_bot(&bot_id, true);
+                    } else if let Some(group_id) = self.group_of_chat(chat_id).map(|group| group.group.id.clone()) {
+                        self.wake_group(&group_id, true);
+                    }
+                }
+            }
             UndoKind::Discard { draft, at, was_open } => {
                 let id = draft.id.clone();
                 self.thread_drafts.insert(at.min(self.thread_drafts.len()), *draft);

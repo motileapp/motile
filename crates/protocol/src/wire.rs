@@ -1730,8 +1730,11 @@ pub enum Request {
     SleepBot {
         bot_id: String,
     },
+    /// Wakes the bot to the top of the list, or where it was before it rested with `keep_place`.
     WakeBot {
         bot_id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_place: bool,
     },
     /// Removes the bot, its chat and its home folder.
     DeleteBot {
@@ -1751,6 +1754,8 @@ pub enum Request {
     },
     WakeGroup {
         group_id: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        keep_place: bool,
     },
     /// Removes the group chat and its chat. Its bots stay.
     DeleteGroup {

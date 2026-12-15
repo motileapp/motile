@@ -159,6 +159,8 @@ data class UndoNotice(val kind: Kind, val threadIDs: List<String>, val text: Str
     sealed interface Kind {
         data object Archive : Kind
         data object Snooze : Kind
+        /** Bots or group chats put to rest, by their chats. */
+        data object Rest : Kind
         /** The draft, where it was among the drafts, and whether it was open. */
         data class Discard(val draft: ThreadDraft, val index: Int, val wasOpen: Boolean) : Kind
         /** Its threads are only deleted on their servers once the offer goes. */
@@ -4188,7 +4190,7 @@ class AppStore(private val context: Context) {
         update(thread, mapOf("position" to position)) { it.copy(position = position) }
     }
 
-    private fun showUndo(notice: UndoNotice, time: Long = UNDO_FOR) {
+    internal fun showUndo(notice: UndoNotice, time: Long = UNDO_FOR) {
         endUndo()
         undo = notice
         typedSinceUndo = false
@@ -4215,12 +4217,12 @@ class AppStore(private val context: Context) {
     }
 
     /** Takes the offer away and carries out what it held back. */
-    private fun endUndo() {
+    internal fun endUndo() {
         val notice = undo ?: return
         undo = null
         saveDeletionOffer()
         when (val kind = notice.kind) {
-            UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze -> Unit
+            UndoNotice.Kind.Archive, UndoNotice.Kind.Snooze, UndoNotice.Kind.Rest -> Unit
             is UndoNotice.Kind.Discard -> forget(kind.draft)
             is UndoNotice.Kind.Delete, is UndoNotice.Kind.DeleteBot, is UndoNotice.Kind.DeleteGroup -> sendDeletions()
         }
@@ -4233,6 +4235,9 @@ class AppStore(private val context: Context) {
         when (val kind = notice.kind) {
             UndoNotice.Kind.Archive -> setArchived(notice.threadIDs, false)
             UndoNotice.Kind.Snooze -> wake(notice.threadIDs)
+            UndoNotice.Kind.Rest -> notice.threadIDs.forEach { id ->
+                botOfChat(id)?.let { wake(it, keepPlace = true) } ?: groupOfChat(id)?.let { wake(it, keepPlace = true) }
+            }
             is UndoNotice.Kind.Discard -> {
                 threadDrafts = threadDrafts.toMutableList().also { it.add(minOf(kind.index, it.size), kind.draft) }
                 saveThreadDrafts()

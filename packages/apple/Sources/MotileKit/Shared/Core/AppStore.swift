@@ -181,6 +181,8 @@ struct UndoNotice: Equatable {
     enum Kind: Equatable {
         case archive
         case snooze
+        /// Bots or group chats put to rest, by their chats.
+        case rest
         /// The draft, where it was among the drafts, and whether it was open.
         case discard(ThreadDraft, at: Int, wasOpen: Bool)
         /// Its threads are only deleted on their servers once the offer goes.
@@ -4218,7 +4220,7 @@ final class AppStore {
 
     private static let undoFor: TimeInterval = 10
 
-    private func showUndo(_ notice: UndoNotice, for time: TimeInterval = AppStore.undoFor) {
+    func showUndo(_ notice: UndoNotice, for time: TimeInterval = AppStore.undoFor) {
         endUndo()
         undo = notice
         typedSinceUndo = false
@@ -4244,12 +4246,12 @@ final class AppStore {
     }
 
     /// Takes the offer away and carries out what it held back.
-    private func endUndo() {
+    func endUndo() {
         guard let notice = undo else { return }
         undo = nil
         saveDeletionOffer()
         switch notice.kind {
-        case .archive, .snooze: break
+        case .archive, .snooze, .rest: break
         case .discard(let draft, _, _): forget(draft)
         case .delete, .deleteBot, .deleteGroup: sendDeletions()
         }
@@ -4262,6 +4264,10 @@ final class AppStore {
         switch notice.kind {
         case .archive: setArchived(notice.threadIDs, archived: false)
         case .snooze: wake(notice.threadIDs)
+        case .rest:
+            for id in notice.threadIDs {
+                if let bot = bot(ofChat: id) { wake(bot, keepPlace: true) } else if let group = group(ofChat: id) { wake(group, keepPlace: true) }
+            }
         case .discard(let draft, let index, let wasOpen):
             threadDrafts.insert(draft, at: min(index, threadDrafts.count))
             saveThreadDrafts()
