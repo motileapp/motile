@@ -179,11 +179,13 @@ impl Hub {
         Ok(())
     }
 
-    /// Wakes the group chat to the top of the list.
-    pub async fn wake_group(&self, group_id: &str) -> anyhow::Result<()> {
+    /// Wakes the group chat to the top of the list, or where it was with `keep_place`.
+    pub async fn wake_group(&self, group_id: &str, keep_place: bool) -> anyhow::Result<()> {
         let chat_id = self.change_group(group_id, |record| {
             record.asleep_at = None;
-            record.woke_at = Some(now());
+            if !keep_place {
+                record.woke_at = Some(now());
+            }
         })?;
         self.announce_group_chat(&chat_id).await;
         Ok(())

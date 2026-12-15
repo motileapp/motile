@@ -146,28 +146,28 @@ pub fn bot_chat(view: &BotView) -> ThreadInfo {
 
 /// The bot put to rest at `at`, or woken with `None`, as its server will say it is once it has
 /// done it: here at once, as an archived thread leaves at once.
-fn resting_bot(mut view: BotView, at: Option<f64>) -> BotView {
+fn resting_bot(mut view: BotView, at: Option<f64>, keep_place: bool) -> BotView {
     view.bot.asleep_at = at;
     view.section = match at {
         Some(_) => BotSection::Asleep,
         None if view.bot.running && !view.needs_you && !view.out_of_reach => BotSection::Working,
         None => BotSection::Active,
     };
-    if at.is_none() {
+    if at.is_none() && !keep_place {
         view.bot.position = view.bot.position.max(now());
     }
     view
 }
 
 /// The group chat put to rest at `at`, or woken with `None`, here at once as a bot is.
-fn resting_group(mut view: GroupView, at: Option<f64>) -> GroupView {
+fn resting_group(mut view: GroupView, at: Option<f64>, keep_place: bool) -> GroupView {
     view.group.asleep_at = at;
     view.section = match at {
         Some(_) => BotSection::Asleep,
         None if view.group.running && !view.needs_you && !view.out_of_reach => BotSection::Working,
         None => BotSection::Active,
     };
-    if at.is_none() {
+    if at.is_none() && !keep_place {
         view.group.position = view.group.position.max(now());
     }
     view
@@ -581,16 +581,19 @@ impl Store {
         if from_sidebar && let Some(chat) = self.threads.get(&bot.bot.chat_id).cloned() {
             self.leave(&[chat], cx);
         }
-        let server_id = bot.server_id.clone();
-        self.put_bot(resting_bot(bot, Some(now())));
+        let (server_id, chat_id) = (bot.server_id.clone(), bot.bot.chat_id.clone());
+        self.put_bot(resting_bot(bot, Some(now()), false));
         self.request(&server_id, Request::SleepBot { bot_id: bot_id.to_string() });
+        self.show_rested(chat_id, cx);
     }
 
-    pub fn wake_bot(&mut self, bot_id: &str) {
+    /// Wakes the bot to the top of the list, or where it was before it rested with `keep_place`.
+    pub fn wake_bot(&mut self, bot_id: &str, keep_place: bool) {
         let Some(bot) = self.bot(bot_id).filter(|bot| bot.bot.asleep_at.is_some()).cloned() else { return };
+        self.end_undo();
         let server_id = bot.server_id.clone();
-        self.put_bot(resting_bot(bot, None));
-        self.request(&server_id, Request::WakeBot { bot_id: bot_id.to_string() });
+        self.put_bot(resting_bot(bot, None, keep_place));
+        self.request(&server_id, Request::WakeBot { bot_id: bot_id.to_string(), keep_place });
     }
 
     pub fn set_bot_muted(&mut self, bot_id: &str, muted: bool) {
@@ -608,7 +611,7 @@ impl Store {
     pub fn toggle_chat_asleep(&mut self, cx: &mut Context<Self>) -> bool {
         if let Some(bot) = self.selected_bot().map(|bot| (bot.bot.id.clone(), bot.bot.asleep_at.is_some())) {
             match bot.1 {
-                true => self.wake_bot(&bot.0),
+                true => self.wake_bot(&bot.0, false),
                 false => self.sleep_bot(&bot.0, true, cx),
             }
             return true;
@@ -617,7 +620,7 @@ impl Store {
             self.selected_group().map(|group| (group.group.id.clone(), group.group.asleep_at.is_some()))
         {
             match group.1 {
-                true => self.wake_group(&group.0),
+                true => self.wake_group(&group.0, false),
                 false => self.sleep_group(&group.0, true, cx),
             }
             return true;
@@ -914,18 +917,25 @@ impl Store {
         if from_sidebar && let Some(chat) = self.threads.get(&group.group.chat_id).cloned() {
             self.leave(&[chat], cx);
         }
-        let server_id = group.server_id.clone();
-        self.put_group(resting_group(group, Some(now())));
+        let (server_id, chat_id) = (group.server_id.clone(), group.group.chat_id.clone());
+        self.put_group(resting_group(group, Some(now()), false));
         self.request(&server_id, Request::SleepGroup { group_id: group_id.to_string() });
+        self.show_rested(chat_id, cx);
     }
 
-    pub fn wake_group(&mut self, group_id: &str) {
+    fn show_rested(&mut self, chat_id: String, cx: &mut Context<Self>) {
+        let notice = UndoNotice { kind: UndoKind::Rest, thread_ids: vec![chat_id], text: "Rested".to_string() };
+        self.show_undo(notice, UNDO_FOR, cx);
+    }
+
+    pub fn wake_group(&mut self, group_id: &str, keep_place: bool) {
         let Some(group) = self.group(group_id).filter(|group| group.group.asleep_at.is_some()).cloned() else {
             return;
         };
+        self.end_undo();
         let server_id = group.server_id.clone();
-        self.put_group(resting_group(group, None));
-        self.request(&server_id, Request::WakeGroup { group_id: group_id.to_string() });
+        self.put_group(resting_group(group, None, keep_place));
+        self.request(&server_id, Request::WakeGroup { group_id: group_id.to_string(), keep_place });
     }
 
     pub fn set_group_muted(&mut self, group_id: &str, muted: bool) {

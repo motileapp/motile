@@ -397,14 +397,16 @@ impl Server {
             Request::CreateBot { bot } => hub.create_bot(bot).await.map(|bot| Message::BotCreated { bot }),
             Request::UpdateBot { bot_id, change } => hub.update_bot(&bot_id, change).await.map(|_| Message::Ok),
             Request::SleepBot { bot_id } => hub.sleep_bot(&bot_id).await.map(|_| Message::Ok),
-            Request::WakeBot { bot_id } => hub.wake_bot(&bot_id).await.map(|_| Message::Ok),
+            Request::WakeBot { bot_id, keep_place } => hub.wake_bot(&bot_id, keep_place).await.map(|_| Message::Ok),
             Request::DeleteBot { bot_id } => hub.delete_bot(&bot_id).await.map(|_| Message::Ok),
             Request::CreateGroup { group } => {
                 hub.create_group(group).await.map(|group| Message::GroupCreated { group })
             }
             Request::UpdateGroup { group_id, change } => hub.update_group(&group_id, change).await.map(|_| Message::Ok),
             Request::SleepGroup { group_id } => hub.sleep_group(&group_id).await.map(|_| Message::Ok),
-            Request::WakeGroup { group_id } => hub.wake_group(&group_id).await.map(|_| Message::Ok),
+            Request::WakeGroup { group_id, keep_place } => {
+                hub.wake_group(&group_id, keep_place).await.map(|_| Message::Ok)
+            }
             Request::DeleteGroup { group_id } => hub.delete_group(&group_id).await.map(|_| Message::Ok),
             Request::ReadBotFile { bot_id, file } => {
                 hub.read_bot_file(&bot_id, file).map(|text| Message::BotFile { text })

@@ -90,11 +90,11 @@ struct GroupInfo: Equatable, Identifiable {
 
     /// The group chat put to rest at `at`, or woken with nil, as its server will say it is: here
     /// at once, before its server answers.
-    func resting(at: Double?) -> GroupInfo {
+    func resting(at: Double?, keepPlace: Bool = false) -> GroupInfo {
         var group = self
         group.asleepAt = at
         group.section = at != nil ? .asleep : chat.running && !needsYou && !outOfReach ? .working : .active
-        if at == nil {
+        if at == nil, !keepPlace {
             group.position = max(position, Date().timeIntervalSince1970)
             group.chat.position = group.position
         }
@@ -278,12 +278,14 @@ extension AppStore {
         if fromSidebar { leave([group.chat]) }
         setGroup((groups[group.id] ?? group).resting(at: Date().timeIntervalSince1970))
         request(group.serverID, ["type": "sleep_group", "group_id": group.id])
+        showUndo(UndoNotice(kind: .rest, threadIDs: [group.chatID], text: "Rested"))
     }
 
-    func wake(_ group: GroupInfo) {
+    func wake(_ group: GroupInfo, keepPlace: Bool = false) {
         guard group.isAsleep else { return }
-        setGroup((groups[group.id] ?? group).resting(at: nil))
-        request(group.serverID, ["type": "wake_group", "group_id": group.id])
+        endUndo()
+        setGroup((groups[group.id] ?? group).resting(at: nil, keepPlace: keepPlace))
+        request(group.serverID, ["type": "wake_group", "group_id": group.id, "keep_place": keepPlace])
     }
 
     func openGroupSettings(_ group: GroupInfo) {

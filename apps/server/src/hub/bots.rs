@@ -296,11 +296,14 @@ impl Hub {
         Ok(())
     }
 
-    /// Wakes the bot to the top of the list, as a thread brought back is.
-    pub async fn wake_bot(&self, bot_id: &str) -> anyhow::Result<()> {
+    /// Wakes the bot to the top of the list, as a thread brought back is, or where it was before
+    /// it rested with `keep_place`.
+    pub async fn wake_bot(&self, bot_id: &str, keep_place: bool) -> anyhow::Result<()> {
         let chat_id = self.change_record(bot_id, |record| {
             record.asleep_at = None;
-            record.woke_at = Some(now());
+            if !keep_place {
+                record.woke_at = Some(now());
+            }
             Ok(())
         })?;
         self.announce_chat(&chat_id).await;
@@ -312,9 +315,9 @@ impl Hub {
     pub(super) async fn wake_chat(&self, chat_id: &str) {
         let Some(slot) = self.slot(chat_id) else { return };
         let woken = if let Some(bot_id) = slot.bot.filter(|id| self.bot_asleep(id)) {
-            self.wake_bot(&bot_id).await
+            self.wake_bot(&bot_id, false).await
         } else if let Some(group_id) = slot.group.filter(|id| self.group_asleep(id)) {
-            self.wake_group(&group_id).await
+            self.wake_group(&group_id, false).await
         } else {
             return;
         };

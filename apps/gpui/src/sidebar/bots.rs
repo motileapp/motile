@@ -113,9 +113,9 @@ impl ChatLook {
 
     fn wake(&self, store: &mut Store) {
         if let Some(id) = &self.bot_id {
-            store.wake_bot(id);
+            store.wake_bot(id, false);
         } else if let Some(id) = &self.group_id {
-            store.wake_group(id);
+            store.wake_group(id, false);
         }
     }
 }
@@ -199,7 +199,7 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
             .item(
                 sleep,
                 act(store, id, move |store, id, cx| match asleep {
-                    true => store.wake_bot(id),
+                    true => store.wake_bot(id, false),
                     false => store.sleep_bot(id, true, cx),
                 }),
             )
@@ -222,7 +222,7 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
         .item(
             sleep,
             act(store, id, move |store, id, cx| match asleep {
-                true => store.wake_group(id),
+                true => store.wake_group(id, false),
                 false => store.sleep_group(id, true, cx),
             }),
         )

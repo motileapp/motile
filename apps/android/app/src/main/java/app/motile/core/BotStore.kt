@@ -246,12 +246,15 @@ fun AppStore.sleep(bot: BotInfo, fromSidebar: Boolean = false) {
     if (fromSidebar) leave(listOf(bot.chat))
     setBot((bots[bot.id] ?: bot).resting(Time.now()))
     request(bot.serverID, mapOf("type" to "sleep_bot", "bot_id" to bot.id))
+    showUndo(UndoNotice(UndoNotice.Kind.Rest, listOf(bot.chatID), "Rested"))
 }
 
-fun AppStore.wake(bot: BotInfo) {
+/** Wakes the bot to the top of the list, or where it was before it rested with [keepPlace]. */
+fun AppStore.wake(bot: BotInfo, keepPlace: Boolean = false) {
     if (!bot.isAsleep) return
-    setBot((bots[bot.id] ?: bot).resting(null))
-    request(bot.serverID, mapOf("type" to "wake_bot", "bot_id" to bot.id))
+    endUndo()
+    setBot((bots[bot.id] ?: bot).resting(null, keepPlace))
+    request(bot.serverID, mapOf("type" to "wake_bot", "bot_id" to bot.id, "keep_place" to keepPlace))
 }
 
 fun AppStore.setMuted(bot: BotInfo, muted: Boolean) = updateBot(bot, mapOf("muted" to muted))
@@ -580,12 +583,14 @@ fun AppStore.sleep(group: GroupInfo, fromSidebar: Boolean = false) {
     if (fromSidebar) leave(listOf(group.chat))
     setGroup((groups[group.id] ?: group).resting(Time.now()))
     request(group.serverID, mapOf("type" to "sleep_group", "group_id" to group.id))
+    showUndo(UndoNotice(UndoNotice.Kind.Rest, listOf(group.chatID), "Rested"))
 }
 
-fun AppStore.wake(group: GroupInfo) {
+fun AppStore.wake(group: GroupInfo, keepPlace: Boolean = false) {
     if (!group.isAsleep) return
-    setGroup((groups[group.id] ?: group).resting(null))
-    request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id))
+    endUndo()
+    setGroup((groups[group.id] ?: group).resting(null, keepPlace))
+    request(group.serverID, mapOf("type" to "wake_group", "group_id" to group.id, "keep_place" to keepPlace))
 }
 
 fun AppStore.openGroupSettings(group: GroupInfo) {

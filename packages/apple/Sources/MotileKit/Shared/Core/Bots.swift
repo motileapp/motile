@@ -203,11 +203,11 @@ struct BotInfo: Equatable, Identifiable {
 
     /// The bot put to rest at `at`, or woken with nil, as its server will say it is: here at once,
     /// before its server answers.
-    func resting(at: Double?) -> BotInfo {
+    func resting(at: Double?, keepPlace: Bool = false) -> BotInfo {
         var bot = self
         bot.asleepAt = at
         bot.section = at != nil ? .asleep : running && !needsYou && !outOfReach ? .working : .active
-        if at == nil {
+        if at == nil, !keepPlace {
             bot.position = max(position, Date().timeIntervalSince1970)
             bot.chat.position = bot.position
         }
@@ -491,12 +491,15 @@ extension AppStore {
         if fromSidebar { leave([bot.chat]) }
         setBot((bots[bot.id] ?? bot).resting(at: Date().timeIntervalSince1970))
         request(bot.serverID, ["type": "sleep_bot", "bot_id": bot.id])
+        showUndo(UndoNotice(kind: .rest, threadIDs: [bot.chatID], text: "Rested"))
     }
 
-    func wake(_ bot: BotInfo) {
+    /// Wakes the bot to the top of the list, or where it was before it rested with `keepPlace`.
+    func wake(_ bot: BotInfo, keepPlace: Bool = false) {
         guard bot.isAsleep else { return }
-        setBot((bots[bot.id] ?? bot).resting(at: nil))
-        request(bot.serverID, ["type": "wake_bot", "bot_id": bot.id])
+        endUndo()
+        setBot((bots[bot.id] ?? bot).resting(at: nil, keepPlace: keepPlace))
+        request(bot.serverID, ["type": "wake_bot", "bot_id": bot.id, "keep_place": keepPlace])
     }
 
     func setMuted(_ bot: BotInfo, _ muted: Bool) {

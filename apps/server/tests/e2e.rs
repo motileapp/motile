@@ -8843,9 +8843,17 @@ async fn a_sleeping_bot_wakes_when_written_to_and_a_muted_one_never_alerts() {
     let woken = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
     assert_eq!(woken, Message::Ok);
     bot_where(&mut list, |bot| bot.asleep_at.is_some()).await;
-    assert_eq!(connection.request(&Request::WakeBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);
+    let wake = |keep_place| Request::WakeBot { bot_id: bot.id.clone(), keep_place };
+    assert_eq!(connection.request(&wake(false)).await.unwrap(), Message::Ok);
     let awake = bot_where(&mut list, |bot| bot.asleep_at.is_none()).await;
     assert!(awake.position > woke.position, "woken by the user, it goes to the top");
+
+    let slept = connection.request(&Request::SleepBot { bot_id: bot.id.clone() }).await.unwrap();
+    assert_eq!(slept, Message::Ok);
+    bot_where(&mut list, |bot| bot.asleep_at.is_some()).await;
+    assert_eq!(connection.request(&wake(true)).await.unwrap(), Message::Ok);
+    let undone = bot_where(&mut list, |bot| bot.asleep_at.is_none()).await;
+    assert_eq!(undone.position, awake.position, "its rest undone, it goes back where it was");
 
     let home = PathBuf::from(&bot.home);
     assert_eq!(connection.request(&Request::DeleteBot { bot_id: bot.id.clone() }).await.unwrap(), Message::Ok);

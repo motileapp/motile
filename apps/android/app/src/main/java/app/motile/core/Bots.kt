@@ -254,13 +254,13 @@ data class BotInfo(
         }
 
     /** The bot put to rest at `at`, or woken with null, as its server will say it is: here at once, before its server answers. */
-    fun resting(at: Double?): BotInfo {
+    fun resting(at: Double?, keepPlace: Boolean = false): BotInfo {
         val section = when {
             at != null -> ChatSection.Asleep
             running && !needsYou && !outOfReach -> ChatSection.Working
             else -> ChatSection.Active
         }
-        val position = if (at == null) maxOf(position, Time.now()) else position
+        val position = if (at == null && !keepPlace) maxOf(position, Time.now()) else position
         return copy(asleepAt = at, section = section, position = position, chat = chat.copy(section = section.thread, position = position))
     }
 
@@ -351,13 +351,13 @@ data class GroupInfo(
         }
 
     /** The group chat put to rest at `at`, or woken with null, here at once as a bot is. */
-    fun resting(at: Double?): GroupInfo {
+    fun resting(at: Double?, keepPlace: Boolean = false): GroupInfo {
         val section = when {
             at != null -> ChatSection.Asleep
             chat.running && !needsYou && !outOfReach -> ChatSection.Working
             else -> ChatSection.Active
         }
-        val position = if (at == null) maxOf(position, Time.now()) else position
+        val position = if (at == null && !keepPlace) maxOf(position, Time.now()) else position
         return copy(asleepAt = at, section = section, position = position, chat = chat.copy(section = section.thread, position = position))
     }
 
