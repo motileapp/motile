@@ -234,8 +234,9 @@ impl Padding {
 }
 
 /// The table's column widths, as the automatic table layout shares `width` out: each column at
-/// least its widest word and at most its widest cell on one line, with their padding.
-fn column_widths(least: &[f32], most: &[f32], width: f32) -> Vec<f32> {
+/// least its widest word and at most its widest cell on one line, with their padding. When even the
+/// least don't fit, the table scrolls and each column gets its widest cell up to `cap`.
+fn column_widths(least: &[f32], most: &[f32], width: f32, cap: f32) -> Vec<f32> {
     let (sum_least, sum_most) = (least.iter().sum::<f32>(), most.iter().sum::<f32>());
     if sum_most <= width && sum_most > 0. {
         return most.iter().map(|most| most + (width - sum_most) * most / sum_most).collect();
@@ -252,7 +253,7 @@ fn column_widths(least: &[f32], most: &[f32], width: f32) -> Vec<f32> {
             })
             .collect();
     }
-    least.to_vec()
+    least.iter().zip(most).map(|(least, most)| most.min(cap).max(*least)).collect()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -297,7 +298,7 @@ fn table(
         least.push(low.ceil());
         most.push(high.max(low).ceil());
     }
-    let widths = column_widths(&least, &most, inner);
+    let widths = column_widths(&least, &most, inner, SCROLLING_COLUMN + 2. * padding.cell.1);
     let total: f32 = widths.iter().sum();
     let card_cx = cx.on(Surface::Card);
     // The lines lie inside the rows and the card, as they do on the Mac, taking no room.
@@ -360,14 +361,9 @@ fn table(
         .collect();
     let grid = div().w(px(total)).flex().flex_col().child(header).children(body);
     let radius = style::radius(radius);
-    let header_fill = div()
-        .absolute()
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(header_type.line + 2. * padding.header.0))
-        .rounded_t(px(radius))
-        .bg(c.card_accent);
+    let header_height = header_type.line + 2. * padding.header.0;
+    let header_fill =
+        div().absolute().top_0().left_0().right_0().h(px(header_height)).rounded_t(px(radius)).bg(c.card_accent);
     element
         .w_full()
         .relative()
@@ -375,7 +371,7 @@ fn table(
         .bg(c.card)
         .overflow_hidden()
         .child(header_fill)
-        .child(Sideways::new(cx.id(id, "scroll"), grid).fades(c.card))
+        .child(Sideways::new(cx.id(id, "scroll"), grid).fades(c.card).over_band(header_height, c.card_accent))
         .child(div().absolute().inset_0().rounded(px(radius)).border_1().border_color(c.border_card))
 }
 
@@ -385,6 +381,8 @@ fn widest_word(text: &str, ty: Type, window: &Window) -> f32 {
 
 /// A cell's component that has no width of its own counts this wide at least and at most.
 const UNKNOWN_CELL: (f32, f32) = (120., 240.);
+/// How wide a column of a table that scrolls may be, past which its cells wrap, as a reply's table's.
+const SCROLLING_COLUMN: f32 = 240.;
 
 /// How wide a component in a cell is on one line: a text with its inline parts, a badge, an icon.
 fn node_width(node: &UiNode, window: &Window) -> Option<f32> {
@@ -424,8 +422,9 @@ mod tests {
 
     #[test]
     fn columns_share_the_room_as_an_automatic_table_does() {
-        assert_eq!(column_widths(&[20., 20.], &[100., 50.], 300.), vec![200., 100.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 120.), vec![80., 40.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 50.), vec![40., 20.]);
+        assert_eq!(column_widths(&[20., 20.], &[100., 50.], 300., 264.), vec![200., 100.]);
+        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 120., 264.), vec![80., 40.]);
+        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 50., 264.), vec![100., 50.]);
+        assert_eq!(column_widths(&[40., 300.], &[600., 400.], 200., 264.), vec![264., 300.]);
     }
 }

@@ -292,6 +292,8 @@ pub struct Sideways {
     id: ElementId,
     child: AnyElement,
     fade: Option<Hsla>,
+    /// A band along the top that stays as it scrolls, as tall as it is, which it fades into instead.
+    band: Option<(f32, Hsla)>,
 }
 
 /// How far what scrolls sideways fades into its ground at a side with more past it.
@@ -299,12 +301,18 @@ const SIDEWAYS_FADE: f32 = 16.;
 
 impl Sideways {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
-        Self { id: id.into(), child: child.into_any_element(), fade: None }
+        Self { id: id.into(), child: child.into_any_element(), fade: None, band: None }
     }
 
     /// Fades it into `ground` at a side with more past it, so that it shows there is more.
     pub fn fades(mut self, ground: Hsla) -> Self {
         self.fade = Some(ground);
+        self
+    }
+
+    /// Fades its top `height` into `ground` instead, where a band lies under it that doesn't scroll.
+    pub fn over_band(mut self, height: f32, ground: Hsla) -> Self {
+        self.band = Some((height, ground));
         self
     }
 }
@@ -320,8 +328,12 @@ impl RenderOnce for Sideways {
         let (inner, outer, wheel) = (scroll.clone(), scroll.clone(), scroll.clone());
         let (laid_out, scrolled) = (state.clone(), state);
         let fades = self.fade.is_some();
-        let side = |left: bool, ground: Hsla| {
+        let band = self.band;
+        let gradient = |left: bool, ground: Hsla| {
             let (from, to) = if left { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
+            linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
+        };
+        let side = move |left: bool, ground: Hsla| {
             div()
                 .absolute()
                 .top_0()
@@ -329,7 +341,12 @@ impl RenderOnce for Sideways {
                 .w(px(SIDEWAYS_FADE))
                 .when(left, |fade| fade.left_0())
                 .when(!left, |fade| fade.right_0())
-                .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+                .flex()
+                .flex_col()
+                .when_some(band, |fade, (height, band)| {
+                    fade.child(div().flex_none().h(px(height)).bg(gradient(left, band)))
+                })
+                .child(div().flex_1().bg(gradient(left, ground)))
         };
         div()
             .relative()
@@ -357,8 +374,8 @@ impl RenderOnce for Sideways {
                 let mut state = outer.0.borrow_mut();
                 state.viewport = *row;
                 let now = state.overflow();
-                // A fade drawn for what overflowed before is drawn again once it is known what overflows.
-                let faded = fades && (now > 0.5) != (overflow > 0.5);
+                // The fade past the right is drawn again once it is known whether more lies there.
+                let faded = fades && (now - offset > 0.5) != (overflow - offset > 0.5);
                 if state.offset <= now && !faded {
                     return;
                 }

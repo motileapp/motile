@@ -336,7 +336,8 @@ enum ProgramFields {
 }
 
 /// A table: a card of a header row and rows of cells, its columns as wide as the automatic table
-/// layout makes them.
+/// layout makes them. One that scrolls sideways gives each column its widest cell up to
+/// `scrollingColumn`, as a reply's table does, so that a column is never squeezed to its widest word.
 enum ProgramTable {
     struct Layout {
         /// Where each column starts and how wide it is.
@@ -350,6 +351,8 @@ enum ProgramTable {
     static let headerEnds: CGFloat = 8
     static let unknownLeast: CGFloat = 120
     static let unknownMost: CGFloat = 240
+    static let scrollingColumn: CGFloat = 240
+    private static let words = try! NSRegularExpression(pattern: "\\S+")
 
     static func layout(_ node: UiNode, _ table: UiKind.Table, width: CGFloat, env: ProgramEnv) -> ProgramBox {
         let pad = padding(narrow: env.narrow)
@@ -399,7 +402,7 @@ enum ProgramTable {
             let spread = zip(most, least).map { $0 - $1 }.reduce(0, +)
             widths = (0..<count).map { least[$0] + (width - sumLeast) * (spread > 0 ? (most[$0] - least[$0]) / spread : 1 / CGFloat(count)) }
         } else {
-            widths = least
+            widths = (0..<count).map { max(least[$0], min(most[$0], scrollingColumn + 2 * pad.sides)) }
         }
         var columns: [(x: CGFloat, width: CGFloat)] = []
         var x: CGFloat = 0
@@ -472,13 +475,10 @@ enum ProgramTable {
         }
     }
 
+    /// The widest run between spaces, with the punctuation it ends with, which never wraps apart from it.
     private static func widestWord(_ text: NSAttributedString) -> CGFloat {
-        var widest: CGFloat = 0
-        let string = text.string as NSString
-        string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: .byWords) { _, range, _, _ in
-            widest = max(widest, ProgramText.width(text.attributedSubstring(from: range)))
-        }
-        return widest
+        let all = NSRange(location: 0, length: (text.string as NSString).length)
+        return words.matches(in: text.string, range: all).map { ProgramText.width(text.attributedSubstring(from: $0.range)) }.max() ?? 0
     }
 }
 

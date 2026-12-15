@@ -912,8 +912,17 @@ final class SidewaysScrollView: NSScrollView {
         fadeSides()
     }
 
+    func rewind() {
+        guard contentView.bounds.minX != 0 else { return }
+        contentView.scroll(to: .zero)
+        reflectScrolledClipView(contentView)
+    }
+
     private func fadeSides() {
-        guard fadesSides else { return }
+        guard fadesSides else {
+            if layer?.mask is CAGradientLayer { layer?.mask = nil }
+            return
+        }
         let overflow = (documentView?.frame.width ?? 0) - contentView.bounds.width
         layer?.mask = SideFade.mask(layer?.mask, size: bounds.size, offset: contentView.bounds.minX, overflow: overflow)
     }

@@ -111,6 +111,11 @@ class ProgramNodeView: FlippedView {
         for view in childViews.values { view.leave() }
     }
 
+    /// Goes back to the start of what scrolls sideways, as a view that now shows another row's program.
+    func rewind() {
+        for view in childViews.values { view.rewind() }
+    }
+
     func open(_ url: URL) {
         Platform.open(url)
     }
@@ -994,6 +999,11 @@ final class ProgramCarouselView: ProgramNodeView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override var holder: PlatformView { track.content }
+
+    override func rewind() {
+        super.rewind()
+        track.rewind()
+    }
 
     override func configure(_ box: ProgramBox) {
         guard let carousel = box.extra as? ProgramCarousel else { return }

@@ -204,6 +204,11 @@ final class ProgramSegmentedView: ProgramFieldHolder {
         scroll.setContent(segments, size: CGSize(width: node.block ? box.size.width : own, height: box.size.height))
     }
 
+    override func rewind() {
+        super.rewind()
+        scroll.rewind()
+    }
+
     private func choose(_ index: Int) {
         guard case .segmentedControl(let node) = box?.node.kind, node.options.indices.contains(index) else { return }
         host?.value(nodeID, node.options[index].value)
