@@ -188,7 +188,9 @@ impl Hub {
             };
             let moves = account.id != thread.agent_account;
             let given = (update.model.is_some(), update.effort.is_some());
+            let defaults = update.effort.as_deref().is_some_and(|effort| effort.trim().is_empty());
             let (model, effort) = self.pick_model(&thread, &account, update.model, update.effort)?;
+            let effort = effort.filter(|_| !defaults);
             if moves || given.0 {
                 change.model = Some(model.unwrap_or_default());
             }
