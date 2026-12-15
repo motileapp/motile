@@ -858,8 +858,12 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     private func showStart() {
+        // The first turns' splice is laid out here, or its wait would put back where the viewport was.
+        let waiting = spliced
+        spliced = nil
         scroll(to: 0)
         updateVisible(anchor: viewportAnchor(), follows: false)
+        if let waiting { showSpliced(anchor: nil, start: waiting.start) }
         updateJumpButton()
     }
 
