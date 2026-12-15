@@ -46,7 +46,7 @@ const META_HEIGHT: f32 = 28.;
 /// Between the buttons under a message, side by side, and its time.
 const META_GAP: f32 = 4.;
 pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
-const BUBBLE_PADDING: f32 = 14.;
+pub(crate) const BUBBLE_PADDING: f32 = 14.;
 /// Half as tall as a bubble of one line, which is then a pill.
 const BUBBLE_RADIUS: f32 = AVATAR_SIDE / 2.;
 /// The avatar beside a message the user didn't write is a circle as tall as a message of one line.
