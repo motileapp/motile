@@ -2873,11 +2873,20 @@ final class WorkingView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// In a chat its words start where a bubble's text does, as the fold of a finished turn's do.
+    var chat = false {
+        didSet { placeText() }
+    }
+
     override var frame: CGRect {
-        didSet {
-            text.frame = CGRect(x: 0, y: 3, width: bounds.width, height: scaled(18))
-            shine.frame = text.frame
-        }
+        didSet { placeText() }
+    }
+
+    private func placeText() {
+        let wordsIn = (text.natural.width - text.attributed.size().width) / 2
+        let inset = chat ? ChatBubble.padding - wordsIn : 0
+        text.frame = CGRect(x: inset, y: 3, width: bounds.width - inset, height: scaled(18))
+        shine.frame = text.frame
     }
 
     func update(_ activity: Activity) {
@@ -2907,5 +2916,6 @@ final class WorkingView: FlippedView {
     private func show(_ words: String) {
         text.string = words
         shine.string = words
+        placeText()
     }
 }

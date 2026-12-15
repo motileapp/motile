@@ -1052,6 +1052,7 @@ final class TranscriptView: FlippedView, RowOwner {
         retireLeaving()
 
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
+        working.chat = chat
         working.frame = CGRect(x: x, y: topPadding + workingY + (chat ? 5 : 2), width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         // The lines across reach over the faces' room, as the rows that span it do.

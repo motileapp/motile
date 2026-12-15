@@ -730,7 +730,9 @@ fun TranscriptView(
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
                                 entry is ContextFrom -> ContextFromLine(entry.title)
-                                else -> WorkingLine(model.activity, Modifier.padding(top = if (actions.chat) 3.dp else 2.dp))
+                                // In a chat it starts where a bubble's text does, as a finished turn's fold.
+                                actions.chat -> WorkingLine(model.activity, Modifier.padding(start = ChatBubbleView.padding, top = 3.dp))
+                                else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))
                             }
                         }
                     }

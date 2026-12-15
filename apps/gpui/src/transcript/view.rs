@@ -1020,10 +1020,11 @@ impl Render for TranscriptView {
                     }
                     None => (div().into_any_element(), None),
                 },
-                // In a group chat it starts where the text does, under the member's name.
+                // In a chat it starts where a bubble's text does, as a finished turn's fold.
                 Item::Working => (
                     div()
-                        .pl(px(rows::chat_face_room(&ctx, cx)))
+                        .pl(px(rows::chat_face_room(&ctx, cx)
+                            + if rows::is_chat(&ctx, cx) { rows::BUBBLE_PADDING } else { 0. }))
                         .when(rows::is_chat(&ctx, cx), |line| line.pt(px(3.)))
                         .child(rows::working_line(&activity, cx))
                         .into_any_element(),
