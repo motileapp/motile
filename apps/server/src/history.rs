@@ -117,6 +117,7 @@ pub fn page(store: &Store, thread_id: &str, at: &PageAt) -> rusqlite::Result<Pag
             Ok(Page { items, from, to: seq })
         }
         PageAt::After { seq, stop } => forward(store, thread_id, seq + 1, stop),
+        PageAt::Start { stop } => forward(store, thread_id, 0, stop),
         PageAt::Around { ref item_id } => {
             let Some(item) = store.item(thread_id, item_id)? else {
                 return Err(rusqlite::Error::QueryReturnedNoRows);

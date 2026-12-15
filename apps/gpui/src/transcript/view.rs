@@ -374,7 +374,7 @@ impl TranscriptView {
         self.loading_earlier = true;
         let view = cx.entity().downgrade();
         self.store.update(cx, |store, _| {
-            store.ask(Command::LoadEarlier { thread_id, all: false }, move |_, _, cx| {
+            store.ask(Command::LoadEarlier { thread_id }, move |_, _, cx| {
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |view, cx| {
                         view.loading_earlier = false;
@@ -544,7 +544,7 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Goes to the thread's first row, with the turns before what is here loaded first.
+    /// Goes to the thread's first row, with the thread's first turns fetched first.
     fn scroll_to_start(&mut self, cx: &mut Context<Self>) {
         if self.loading_start {
             return;
@@ -559,7 +559,7 @@ impl TranscriptView {
         cx.notify();
         let (view, asked) = (cx.entity().downgrade(), thread_id.clone());
         self.store.update(cx, |store, _| {
-            store.ask(Command::LoadEarlier { thread_id, all: true }, move |_, _, cx| {
+            store.ask(Command::LoadStart { thread_id }, move |_, _, cx| {
                 cx.defer(move |cx| {
                     let _ = view.update(cx, |view, cx| {
                         view.loading_earlier = false;

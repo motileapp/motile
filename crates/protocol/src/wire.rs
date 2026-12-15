@@ -2472,6 +2472,11 @@ pub enum PageAt {
     },
     /// The turn the item is in, and those after it.
     Around { item_id: String },
+    /// The thread's first turns, as far as `stop`.
+    Start {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<u64>,
+    },
 }
 
 /// Which of a thread's images and videos `ThreadMedia` asks around.

@@ -18,7 +18,7 @@ use motile_protocol::screen::{Packet, ScreenInput, read_packet};
 use motile_protocol::terminal::{TerminalInput, TerminalUpdate};
 use motile_protocol::voice::{VoiceInput, VoiceModels, VoiceProvider, pcm_bytes};
 use motile_protocol::wire::{
-    AccountSkills, ClientInfo, FileKind, GitStage, Item, MachineStats, Message, Request, RestartWhen,
+    AccountSkills, ClientInfo, FileKind, GitStage, Item, MachineStats, Message, PageAt, Request, RestartWhen,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
@@ -73,6 +73,8 @@ const SKILLS_WATCH_PROTOCOL: u32 = 56;
 const PING_PROTOCOL: u32 = 37;
 /// The first protocol whose servers answer `BotMemoryFiles`, `ReadBotMemory` and `WriteBotMemory`.
 const MEMORY_FILES_PROTOCOL: u32 = 58;
+/// The first protocol whose servers send a thread's first page, `PageAt::Start`.
+const START_PAGE_PROTOCOL: u32 = 59;
 
 #[derive(Clone, Debug)]
 pub enum LinkEvent {
@@ -1064,8 +1066,12 @@ fn refused(request: &Request, protocol: u32) -> Option<&'static str> {
         request,
         Request::BotMemoryFiles { .. } | Request::ReadBotMemory { .. } | Request::WriteBotMemory { .. }
     );
-    (memory && protocol > 0 && protocol < MEMORY_FILES_PROTOCOL)
-        .then_some("This server is older than this app. Update the server to see the bot's memory files.")
+    if memory && protocol > 0 && protocol < MEMORY_FILES_PROTOCOL {
+        return Some("This server is older than this app. Update the server to see the bot's memory files.");
+    }
+    let start = matches!(request, Request::History { page: PageAt::Start { .. }, .. });
+    (start && protocol > 0 && protocol < START_PAGE_PROTOCOL)
+        .then_some("This server is older than this app. Update the server to go to the start of a thread at once.")
 }
 
 /// Which of the two has to be updated, when the client couldn't read the server's welcome `body`
@@ -1579,6 +1585,15 @@ mod tests {
         assert_eq!(refused(&files, MEMORY_FILES_PROTOCOL), None);
         assert_eq!(refused(&files, 0), None, "a server yet to say");
         assert_eq!(refused(&Request::Ping, 1), None);
+    }
+
+    #[test]
+    fn an_older_server_is_never_asked_for_the_first_page() {
+        let start = Request::History { thread_id: "t".into(), page: PageAt::Start { stop: None } };
+        assert!(refused(&start, START_PAGE_PROTOCOL - 1).is_some());
+        assert_eq!(refused(&start, START_PAGE_PROTOCOL), None);
+        let before = Request::History { thread_id: "t".into(), page: PageAt::Before { seq: 9, stop: None } };
+        assert_eq!(refused(&before, 1), None);
     }
 
     #[test]

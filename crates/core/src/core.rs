@@ -616,6 +616,12 @@ fn opening(mut rows: Vec<Row>, anchor: Option<usize>) -> Vec<Splice> {
     splices
 }
 
+/// Puts the turns the cache holds before the first loaded one in front of it.
+fn put_held_before(cache: &Cache, thread_id: &str, open: &mut OpenThread) -> Option<Splice> {
+    let first = open.transcript.first_seq()?;
+    open.transcript.insert(cache.held_before(thread_id, first))
+}
+
 /// Shows the gaps between the transcript's items, as the cache has them.
 fn regap(open: &mut OpenThread) -> Option<Splice> {
     let gaps = match (open.transcript.first_seq(), open.transcript.last_seq()) {
@@ -7269,7 +7275,8 @@ impl Core {
                 }
                 self.reply(id, Ok(json!({})));
             }
-            Command::LoadEarlier { thread_id, all } => self.load_earlier(&thread_id, Waiting { ids: vec![id], all }),
+            Command::LoadEarlier { thread_id } => self.load_earlier(&thread_id, Waiting { ids: vec![id], all: false }),
+            Command::LoadStart { thread_id } => self.load_start(&thread_id, id),
             Command::LoadGap { thread_id, row_id } => {
                 self.load_gap(&thread_id, &row_id);
                 self.reply(id, Ok(json!({})));
@@ -7456,6 +7463,32 @@ impl Core {
         }
     }
 
+    /// Puts the thread's first turns in front of the loaded ones, from the cache or else from the
+    /// server, and then answers. An older server sends every turn back to the first instead.
+    fn load_start(&mut self, thread_id: &str, id: u64) {
+        let Some(open) = self.open.get(thread_id).filter(|open| open.earlier) else {
+            return self.reply(id, Ok(json!({})));
+        };
+        let start = Request::History { thread_id: thread_id.to_string(), page: PageAt::Start { stop: None } };
+        let refused = self.link(&open.server_id).ok().and_then(|link| link.refuses(&start)).is_some();
+        if refused || open.held == Held::default() {
+            return self.load_earlier(thread_id, Waiting { ids: vec![id], all: true });
+        }
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let mut splices: Vec<Splice> = put_held_before(&self.cache, thread_id, open).into_iter().collect();
+        let started = open.held.contains(0);
+        open.earlier = !started;
+        splices.extend(regap(open));
+        let stop = open.transcript.first_seq();
+        for splice in splices {
+            self.emit_rows(thread_id, false, splice);
+        }
+        if started {
+            return self.reply(id, Ok(json!({})));
+        }
+        self.fetch_page(thread_id, PageAt::Start { stop }, Waiting { ids: vec![id], all: false });
+    }
+
     /// Puts the cache's turns before the first row in front of it, and says whether it had any.
     fn load_cached_earlier(&mut self, thread_id: &str) -> bool {
         let Some(open) = self.open.get_mut(thread_id).filter(|open| open.earlier) else { return false };
@@ -7537,6 +7570,11 @@ impl Core {
                         }
                         open.earlier |= from > 0 && first.is_none_or(|first| from < first);
                         splices.extend(open.transcript.insert(own));
+                    }
+                    // With a gap row between the first turns and the loaded ones, as far as the cache has them.
+                    PageAt::Start { .. } => {
+                        open.earlier = false;
+                        splices.extend(put_held_before(&self.cache, thread_id, open));
                     }
                     // A page that isn't next to the loaded turns stays in the cache until they reach it.
                     _ if first.is_some_and(|first| first > to) => {}
