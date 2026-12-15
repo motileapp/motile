@@ -1013,10 +1013,12 @@ final class TranscriptScroller: NSView {
         document.frame = NSRect(x: 0, y: 0, width: width, height: height)
     }
 
-    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp, and never
+    /// to a pixel past the end.
     func scroll(to y: CGFloat) {
         let scale = scrollView.window?.backingScaleFactor ?? 2
-        scrollView.contentView.scroll(to: NSPoint(x: 0, y: (y * scale).rounded() / scale))
+        let end = max(0, ((documentSize.height - viewportHeight) * scale).rounded(.down) / scale)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: min((y * scale).rounded() / scale, end)))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
