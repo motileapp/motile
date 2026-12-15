@@ -953,8 +953,10 @@ final class TranscriptView: FlippedView, RowOwner {
         let end = endY
         let rising = y < lastScrollY - 0.5
         let falling = y > lastScrollY + 0.5
-        // A window made taller also leaves the viewport past the end, without moving it.
-        if falling, y > end + 0.5 { bounceEnd = end }
+        // A window made taller also leaves the viewport past the end, without moving it. The bounce
+        // comes back to the very end, not the whole point `endY` rests on.
+        let last = max(0, scroller.documentSize.height - viewportHeight)
+        if falling, y > last + 0.5 { bounceEnd = last }
         let bouncing = y < 0 || (bounceEnd.map { y > $0 - 0.5 } ?? false)
         if rising, !bouncing, y < end - 1 {
             pinned = false

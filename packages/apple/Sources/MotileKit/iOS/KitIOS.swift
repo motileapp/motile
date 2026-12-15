@@ -1028,10 +1028,15 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
 
     static let indicatorWidth: CGFloat = 10
 
-    /// How tall the bar over the transcript's top is. The scroll indicator already keeps clear
-    /// of it, since the bar is in the scroll view's safe area.
+    /// How tall the bar over the transcript's top is, which the scroll indicator keeps clear of. Its
+    /// room is set as the transcript lays out; left to follow the safe area, it can shrink for a frame.
     func setTopBar(height: CGFloat) {
         topBar.frame = CGRect(x: 0, y: 0, width: bounds.width, height: height)
+        let safe = scrollView.safeAreaInsets
+        let insets = UIEdgeInsets(top: height, left: 0, bottom: safe.bottom, right: safe.right)
+        scrollView.automaticallyAdjustsScrollIndicatorInsets = false
+        guard scrollView.verticalScrollIndicatorInsets != insets else { return }
+        scrollView.verticalScrollIndicatorInsets = insets
     }
 
     func setDocument(width: CGFloat, height: CGFloat) {
@@ -1040,10 +1045,16 @@ final class TranscriptScroller: UIView, UIScrollViewDelegate, UIGestureRecognize
         document.frame = CGRect(x: 0, y: 0, width: width, height: height)
     }
 
-    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp.
+    /// Scrolls to `y` on a whole pixel, which keeps every row's lines and borders crisp, and never
+    /// to a pixel past the end.
     func scroll(to y: CGFloat) {
         let scale = scrollView.traitCollection.displayScale
-        scrollView.contentOffset = CGPoint(x: 0, y: scale > 0 ? (y * scale).rounded() / scale : y)
+        guard scale > 0 else {
+            scrollView.contentOffset = CGPoint(x: 0, y: y)
+            return
+        }
+        let end = max(0, ((scrollView.contentSize.height - scrollView.bounds.height) * scale).rounded(.down) / scale)
+        scrollView.contentOffset = CGPoint(x: 0, y: min((y * scale).rounded() / scale, end))
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) { onScroll?() }
