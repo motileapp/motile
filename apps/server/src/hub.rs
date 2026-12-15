@@ -845,7 +845,9 @@ impl Hub {
     ) -> anyhow::Result<()> {
         let tunnel = gateway::Tunnel::new(endpoint, key.clone());
         let token = hex::encode(rand::random::<[u8; 32]>());
-        let port = gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), token.clone(), Arc::downgrade(self)).await?;
+        let port =
+            gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), token.clone(), &folder, Arc::downgrade(self))
+                .await?;
         std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))?;
         gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port)?;
         for agent in agent_accounts::GATEWAY_AGENTS {

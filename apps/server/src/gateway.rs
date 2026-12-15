@@ -36,6 +36,12 @@ use crate::mcp::Tokens;
 
 /// What the server's own calls, a title or a commit message, are sent to the gateway as.
 pub const SERVER_THREAD: &str = "server";
+/// What a local app's calls are sent to the gateway as, followed by the app's own thread.
+pub const APP_THREAD: &str = "app";
+/// Where a local app names its own thread, so that each of its threads keeps its account and cache.
+pub const APP_THREAD_HEADER: &str = "x-motile-app-thread";
+/// The file a local app reads the way to the gateway from: its port and the apps' token.
+pub const WAY_FILE: &str = "way.json";
 /// What Codex reads the thread's token from, as `config.toml` says.
 pub const CODEX_TOKEN_VARIABLE: &str = "MOTILE_GATEWAY_TOKEN";
 pub const CODEX_ACTOR_HEADER: &str = "x-openai-actor-authorization";
@@ -57,8 +63,9 @@ const MAX_HTTP_REQUEST: usize = 64 * 1024 * 1024;
 /// Fast enough to be lost in the request's time, and still shrinks an agent's JSON several times.
 const ZSTD_LEVEL: i32 = 3;
 /// What isn't the request's own, or would give the token away.
-const NOT_PASSED: [&str; 16] = [
+const NOT_PASSED: [&str; 17] = [
     "host",
+    APP_THREAD_HEADER,
     MCP_APPROVED,
     "authorization",
     CODEX_ACTOR_HEADER,
@@ -344,28 +351,87 @@ struct Way {
     tokens: Arc<Tokens>,
     /// The token of the server's own calls.
     own: Arc<str>,
+    /// The token of local apps' calls, which reach the agents' providers but not the MCP servers.
+    app: Arc<str>,
     /// What asks the user to approve a call of an MCP server's tool.
     hub: Weak<Hub>,
 }
 
-/// The thread the request's token is for: one `tokens` keeps, or the server's own calls for `own`.
-fn thread_of(tokens: &Tokens, own: &str, headers: &HeaderMap) -> Option<String> {
+/// Whose a request is.
+#[derive(Debug, PartialEq)]
+enum Caller {
+    Thread(String),
+    /// A local app, with the thread it is sent to the gateway as.
+    App(String),
+}
+
+/// The caller the request's token is for: a thread `tokens` keeps, the server's own calls for `own`,
+/// or a local app for `app`.
+fn caller_of(tokens: &Tokens, own: &str, app: &str, headers: &HeaderMap) -> Option<Caller> {
     let header = |name: HeaderName| headers.get(name).and_then(|value| value.to_str().ok());
     let bearer = header(header::AUTHORIZATION).and_then(|value| value.strip_prefix("Bearer "));
     let token = bearer.or_else(|| header(HeaderName::from_static("x-api-key")))?;
-    match token == own {
-        true => Some(SERVER_THREAD.to_string()),
-        false => tokens.thread_of(token),
+    if token == own {
+        return Some(Caller::Thread(SERVER_THREAD.to_string()));
+    }
+    if token == app {
+        return Some(Caller::App(app_thread(header(HeaderName::from_static(APP_THREAD_HEADER)))));
+    }
+    tokens.thread_of(token).map(Caller::Thread)
+}
+
+/// The thread a local app's call is sent as: `app`, or `app:<its own thread>` when it names one.
+fn app_thread(named: Option<&str>) -> String {
+    let named: String = named
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    match named.is_empty() {
+        true => APP_THREAD.to_string(),
+        false => format!("{APP_THREAD}:{named}"),
     }
 }
 
+/// The apps' token kept in `folder`'s way file, or a new one, written there with `port` for local
+/// apps to read. Only the server's user can read the file.
+pub fn write_way(folder: &Path, port: u16) -> anyhow::Result<String> {
+    let path = folder.join(WAY_FILE);
+    let kept = std::fs::read(&path).ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    let token = match kept.as_ref().and_then(|way| way["token"].as_str()) {
+        Some(token) if token.len() >= 32 => token.to_string(),
+        _ => hex::encode(rand::random::<[u8; 32]>()),
+    };
+    std::fs::create_dir_all(folder)?;
+    let way = serde_json::json!({"port": port, "token": token, "claude": format!("http://127.0.0.1:{port}/claude")});
+    let staged = folder.join(format!("{WAY_FILE}.new"));
+    std::fs::write(&staged, serde_json::to_vec_pretty(&way)?)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&staged, &path)?;
+    Ok(token)
+}
+
 /// Listens on a port of the loopback interface that the system picks, for the threads whose tokens
-/// `tokens` keeps and for the server's own calls, made with `own`.
-pub async fn serve(tunnel: Arc<Tunnel>, tokens: Arc<Tokens>, own: String, hub: Weak<Hub>) -> anyhow::Result<u16> {
+/// `tokens` keeps, for the server's own calls, made with `own`, and for local apps', whose token is
+/// kept in `folder`'s way file with the port.
+pub async fn serve(
+    tunnel: Arc<Tunnel>,
+    tokens: Arc<Tokens>,
+    own: String,
+    folder: &Path,
+    hub: Weak<Hub>,
+) -> anyhow::Result<u16> {
     let listener =
         tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.context("The way to the gateway can't listen.")?;
     let port = listener.local_addr()?.port();
-    let app = axum::Router::new().fallback(handle).with_state(Way { tunnel, tokens, own: own.into(), hub });
+    let apps = write_way(folder, port).context("The way file for local apps can't be written.")?;
+    let way = Way { tunnel, tokens, own: own.into(), app: apps.into(), hub };
+    let app = axum::Router::new().fallback(handle).with_state(way);
     tokio::spawn(async move {
         if let Err(error) = axum::serve(listener, app).await {
             tracing::error!("the way to the gateway stopped: {error:#}");
@@ -376,14 +442,21 @@ pub async fn serve(tunnel: Arc<Tunnel>, tokens: Arc<Tokens>, own: String, hub: W
 
 async fn handle(State(way): State<Way>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
-    let Some(thread) = thread_of(&way.tokens, &way.own, &parts.headers) else {
+    let Some(caller) = caller_of(&way.tokens, &way.own, &way.app, &parts.headers) else {
         return refused(StatusCode::UNAUTHORIZED, "This token isn't one of your server's threads.");
     };
     if !way.tunnel.has_gateway() {
         return refused(StatusCode::SERVICE_UNAVAILABLE, NO_GATEWAY);
     }
     let headers = passed(&parts.headers);
-    if let Some(mcp_server) = mcp_server_of(&parts) {
+    let mcp_server = mcp_server_of(&parts);
+    let thread = match caller {
+        Caller::App(_) if mcp_server.is_some() => {
+            return refused(StatusCode::FORBIDDEN, "A local app can't call your MCP servers.");
+        }
+        Caller::App(thread) | Caller::Thread(thread) => thread,
+    };
+    if let Some(mcp_server) = mcp_server {
         let answered = mcp(&way, thread, mcp_server, parts.method.to_string(), headers, body).await;
         return answered.unwrap_or_else(|error| refused(StatusCode::BAD_GATEWAY, &motile_protocol::error_text(&error)));
     }
@@ -665,16 +738,50 @@ mod tests {
     fn a_token_is_its_threads_and_the_servers_own_is_the_servers() {
         let tokens = Tokens::default();
         let token = tokens.mint("thread-1");
-        let thread_of =
-            |headers: &[(&str, &str)]| thread_of(&tokens, "own-token", &parts("/claude/v1/messages", headers).headers);
+        let caller_of = |headers: &[(&str, &str)]| {
+            caller_of(&tokens, "own-token", "app-token", &parts("/claude/v1/messages", headers).headers)
+        };
+        let thread = |name: &str| Some(Caller::Thread(name.to_string()));
         let bearer = format!("Bearer {token}");
-        assert_eq!(thread_of(&[("authorization", &bearer)]).as_deref(), Some("thread-1"));
-        assert_eq!(thread_of(&[("x-api-key", &token)]).as_deref(), Some("thread-1"));
-        assert_eq!(thread_of(&[("authorization", "Bearer own-token")]).as_deref(), Some(SERVER_THREAD));
-        assert_eq!(thread_of(&[("authorization", "Bearer someone-elses")]), None);
-        assert_eq!(thread_of(&[]), None);
+        assert_eq!(caller_of(&[("authorization", &bearer)]), thread("thread-1"));
+        assert_eq!(caller_of(&[("x-api-key", &token)]), thread("thread-1"));
+        assert_eq!(caller_of(&[("authorization", "Bearer own-token")]), thread(SERVER_THREAD));
+        assert_eq!(caller_of(&[("authorization", "Bearer someone-elses")]), None);
+        assert_eq!(caller_of(&[]), None);
         tokens.forget("thread-1");
-        assert_eq!(thread_of(&[("authorization", &bearer)]), None);
+        assert_eq!(caller_of(&[("authorization", &bearer)]), None);
+    }
+
+    #[test]
+    fn a_local_apps_calls_go_as_the_thread_it_names() {
+        let tokens = Tokens::default();
+        let caller_of = |headers: &[(&str, &str)]| {
+            caller_of(&tokens, "own-token", "app-token", &parts("/claude/v1/messages", headers).headers)
+        };
+        let app = |thread: &str| Some(Caller::App(thread.to_string()));
+        assert_eq!(caller_of(&[("authorization", "Bearer app-token")]), app("app"));
+        assert_eq!(caller_of(&[("x-api-key", "app-token"), (APP_THREAD_HEADER, "t-42")]), app("app:t-42"));
+        assert_eq!(caller_of(&[("x-api-key", "app-token"), (APP_THREAD_HEADER, "../a b/c")]), app("app:abc"));
+        assert_eq!(caller_of(&[("x-api-key", "app-token"), (APP_THREAD_HEADER, "///")]), app("app"));
+    }
+
+    #[test]
+    fn the_way_file_keeps_the_apps_token_and_says_the_new_port() {
+        let folder = tempfile::tempdir().unwrap();
+        let token = write_way(folder.path(), 4100).unwrap();
+        let again = write_way(folder.path(), 4200).unwrap();
+        assert_eq!(token, again);
+        let way: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(folder.path().join(WAY_FILE)).unwrap()).unwrap();
+        assert_eq!(way["port"], 4200);
+        assert_eq!(way["token"], token.as_str());
+        assert_eq!(way["claude"], "http://127.0.0.1:4200/claude");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(folder.path().join(WAY_FILE)).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]

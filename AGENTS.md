@@ -173,7 +173,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `files.rs`, `media.rs`, `icons.rs`: files, media and project icons. `reply_files.rs` finds the
   files a reply names: where it says as it is written, by name in the projects once its turn ends.
 - `title.rs`, `drafts.rs`, `generate.rs`: titles, commit messages, pull request texts, branch names.
-- `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway.
+- `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway. `gateway.rs`
+  also writes `way.json` in the Gateway accounts' folder, with its port and the token local apps call
+  `/claude` and `/codex` with; that token never reaches the MCP servers.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the
   server's screen: its pinned release, the screen it uses on Linux, the macOS permissions it needs.
   `computer_use/bots.rs` is the bots': a screen of each one's own on Linux, the Mac's lent to one at
