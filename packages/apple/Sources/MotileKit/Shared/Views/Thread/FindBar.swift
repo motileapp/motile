@@ -41,6 +41,8 @@ struct FindCard: View {
     private static let radius = Radius.lg
     private static let margin = radius - ControlSize.regular.radius
     static let height = ControlSize.regular.height + 2 * margin
+    /// The widest it is, wider than the toast and a notice.
+    static let maxWidth: CGFloat = Platform.scale > 1 ? .infinity : 380
 
     var body: some View {
         HStack(spacing: 0) {
@@ -75,7 +77,7 @@ struct FindCard: View {
         }
         .frame(height: ControlSize.regular.height)
         .padding(Self.margin)
-        .frame(maxWidth: Platform.scale > 1 ? .infinity : 380)
+        .frame(maxWidth: Self.maxWidth)
         .background {
             RoundedRectangle(cornerRadius: Self.radius, style: .continuous).fill(Color.themePopover)
         }
@@ -146,13 +148,20 @@ struct ThreadCorner: View {
         .compositingGroup()
         .shadow(.lg, .shadowStronger)
         .padding(.top, FindBar.gap + Self.clearOfTopBar)
-        .padding(.horizontal, 14)
+        .padding(.horizontal, Self.inset)
         .fadingUnderTopBar()
         // The cards under one that comes or goes move with it.
         .animation(store.openToast == nil ? .toastOut : .toast, value: store.openToast)
         .animation(store.notice == nil ? .toastOut : .toast, value: store.notice)
         .animation(.easeOut(duration: 0.15), value: store.find.shown)
+        // A card that leaves stays where it was in the corner, not in the pane, so it goes out at
+        // the pane's corner however wide the pane becomes meanwhile. The corner keeps its width as
+        // the card leaves, so that it doesn't move from under it.
+        .frame(maxWidth: FindCard.maxWidth + 2 * Self.inset, alignment: .topTrailing)
+        .geometryGroup()
     }
+
+    private static let inset: CGFloat = 14
 
     /// The top bar a card thrown up goes under, which blurs or fades it there as it does the rows.
     private static let underTopBar = Edge.Set.top
