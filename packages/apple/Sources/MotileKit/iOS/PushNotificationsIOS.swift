@@ -10,8 +10,8 @@ import WidgetKit
 private typealias LiveActivity = ActivityKit.Activity<AgentsAttributes>
 
 /// The phone's side of the alerts: the system's permission, the push token and the Live Activity's
-/// tokens the auth server pushes to, the badge, the widget's work, and opening a thread from a
-/// notification or a widget.
+/// tokens the auth server pushes to, the badge, the widgets' work and bots, and opening a thread
+/// from a notification or a widget.
 @MainActor @Observable
 final class PushNotifications: NSObject {
     private static let askedKey = "notifications.asked"
@@ -83,7 +83,12 @@ final class PushNotifications: NSObject {
 
     func workChanged(_ work: [ServerWork]) {
         guard SharedState.setWork(work) else { return }
-        WidgetCenter.shared.reloadAllTimelines()
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.agents)
+    }
+
+    func botsChanged(_ bots: [WidgetBot]) {
+        guard SharedState.setBots(bots) else { return }
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.bot)
     }
 
     /// The alerts that came while the app was away are in the core's count once it is back.
@@ -265,11 +270,16 @@ struct PushNotificationsSync: ViewModifier {
                 guard store.ready else { return }
                 push.attach(store)
                 push.update()
+                push.botsChanged(store.widgetBots)
             }
             .onChange(of: store.account.signedIn) { push.update() }
             .onChange(of: store.notificationSettings) { push.update() }
             .onChange(of: store.badgeCount, initial: true) { push.badgeChanged(store.badgeCount) }
             .onChange(of: store.work, initial: true) { push.workChanged(store.work) }
+            .onChange(of: store.widgetBots, initial: true) {
+                guard store.ready else { return }
+                push.botsChanged(store.widgetBots)
+            }
             .onChange(of: phase, initial: true) {
                 switch phase {
                 case .background: push.wentToBackground()

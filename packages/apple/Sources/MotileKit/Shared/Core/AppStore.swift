@@ -733,6 +733,8 @@ final class AppStore {
     @ObservationIgnored private let defaults = UserDefaults.standard
     /// The thread that was open when the client was last closed, until it has been opened again.
     @ObservationIgnored private var lastSelection: String?
+    /// `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft.
+    @ObservationIgnored private var selectionAsked = false
     /// The draft whose server wasn't known yet when it was given its server's last choices.
     @ObservationIgnored private var draftAwaitingServer: String?
 
@@ -2215,8 +2217,9 @@ final class AppStore {
 
     /// Opens the thread that was open when the client was last closed, once it is known.
     func restoreSelection() {
-        guard let wanted = lastSelection, anyThread(wanted) != nil else { return }
+        guard let wanted = lastSelection, let thread = anyThread(wanted) else { return }
         lastSelection = nil
+        guard !selectionAsked else { return openThread(serverId: thread.serverID, threadId: wanted) }
         guard let draft = selectedDraft, preview(of: draft) == nil, !isSending(draft) else { return }
         select(.thread(wanted))
     }
@@ -3304,6 +3307,7 @@ final class AppStore {
     func select(_ new: Selection) {
         if case .thread(let id) = new, core.elsewhere(id), showsElsewhere?(id) == true { return }
         lastSelection = nil
+        selectionAsked = false
         showsUsage = false
         let reopens = selectedThread != nil && openThreadID == nil
         newBot = nil
@@ -3441,13 +3445,19 @@ final class AppStore {
         revealedThreadID = threadID
     }
 
-    /// Opens the thread an alert is about, over the settings or the usage, or once it is known.
+    /// Opens the thread an alert or a widget is about, over the settings, a bot's page or a panel
+    /// that covers it, or once it is known.
     func openThread(serverId: String, threadId: String) {
         closeSettings()
         guard let thread = anyThread(threadId), thread.serverID == serverId else {
             lastSelection = threadId
+            selectionAsked = true
             return
         }
+        selectionAsked = false
+        if openPage != nil { closePage() }
+        editingBotID = nil
+        if rightPanel.coversThread || rightPanel.isMaximized { rightPanel.isOpen = false }
         reveal(threadId)
         if let dialog = thread.dialogs.first { openScreen(on: dialog, of: thread) }
     }

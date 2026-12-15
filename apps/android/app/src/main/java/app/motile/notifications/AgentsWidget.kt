@@ -68,7 +68,8 @@ class AgentsWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = AgentsWidget()
 }
 
-private fun color(pick: (Palette) -> Color, faded: Boolean = false): ColorProvider {
+/** A colour of the palette, in the light and the dark appearance, `faded` by the disabled opacity. */
+internal fun widgetColor(pick: (Palette) -> Color, faded: Boolean = false): ColorProvider {
     val alpha = Opacity.Disabled
     return ColorProvider(
         day = pick(Palette.light).let { if (faded) it.copy(alpha = alpha.light) else it },
@@ -76,7 +77,7 @@ private fun color(pick: (Palette) -> Color, faded: Boolean = false): ColorProvid
     )
 }
 
-private fun size(size: TextSize) = (size.points * Platform.scale).sp
+internal fun widgetSize(size: TextSize) = (size.points * Platform.scale).sp
 
 /** Wider than this, each thread shows its project and opens itself. */
 private val MEDIUM_WIDTH = 250.dp
@@ -111,7 +112,7 @@ private fun Agents(work: AgentsWork) {
     val size = LocalSize.current
     val medium = size.width >= MEDIUM_WIDTH
     Column(
-        GlanceModifier.fillMaxSize().cornerRadius(Radius.xl).background(color({ it.background })).padding(PADDING)
+        GlanceModifier.fillMaxSize().cornerRadius(Radius.xl).background(widgetColor({ it.background })).padding(PADDING)
             .clickable(actionStartActivity(opening(context, items.firstOrNull()))),
     ) {
         Summary(work)
@@ -128,9 +129,9 @@ private fun Agents(work: AgentsWork) {
 private fun Summary(work: AgentsWork) {
     Row {
         work.summaryParts.forEachIndexed { index, part ->
-            val words = if (index == 0 && work.active > 0) color({ it.foreground }) else color({ it.mutedForeground })
-            if (index > 0) Text(" · ", style = TextStyle(color = color({ it.mutedStrongerForeground }), fontSize = size(TextSize.Md), fontWeight = FontWeight.Bold))
-            Text(part, style = TextStyle(color = words, fontSize = size(TextSize.Md), fontWeight = FontWeight.Bold), maxLines = 1)
+            val words = if (index == 0 && work.active > 0) widgetColor({ it.foreground }) else widgetColor({ it.mutedForeground })
+            if (index > 0) Text(" · ", style = TextStyle(color = widgetColor({ it.mutedStrongerForeground }), fontSize = widgetSize(TextSize.Md), fontWeight = FontWeight.Bold))
+            Text(part, style = TextStyle(color = words, fontSize = widgetSize(TextSize.Md), fontWeight = FontWeight.Bold), maxLines = 1)
         }
     }
 }
@@ -138,14 +139,14 @@ private fun Summary(work: AgentsWork) {
 /** A thread on one line: a dot of its state, its title, then its project, faded once it may no longer be so. */
 @Composable
 private fun Item(item: AgentsWork.Item, stale: Boolean, showsProject: Boolean, modifier: GlanceModifier) {
-    val style = TextStyle(color = color({ it.foreground }, stale), fontSize = size(TextSize.Sm), fontWeight = FontWeight.Medium)
+    val style = TextStyle(color = widgetColor({ it.foreground }, stale), fontSize = widgetSize(TextSize.Sm), fontWeight = FontWeight.Medium)
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        Box(GlanceModifier.size(DOT).cornerRadius(DOT / 2).background(color(stateColor(item.state), stale))) {}
+        Box(GlanceModifier.size(DOT).cornerRadius(DOT / 2).background(widgetColor(stateColor(item.state), stale))) {}
         Spacer(GlanceModifier.width(6.dp))
         Text(item.title, style = style, maxLines = 1, modifier = GlanceModifier.defaultWeight())
         if (showsProject && item.project.isNotEmpty()) {
-            Text(" · ", style = style.copy(color = color({ it.mutedStrongerForeground }, stale)), maxLines = 1)
-            Text(item.project, style = style.copy(color = color({ it.mutedForeground }, stale)), maxLines = 1)
+            Text(" · ", style = style.copy(color = widgetColor({ it.mutedStrongerForeground }, stale)), maxLines = 1)
+            Text(item.project, style = style.copy(color = widgetColor({ it.mutedForeground }, stale)), maxLines = 1)
         }
     }
 }

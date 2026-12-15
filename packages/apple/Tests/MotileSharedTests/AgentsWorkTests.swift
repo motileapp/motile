@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -76,5 +77,20 @@ private func item(_ thread: String, _ state: WorkState, since: Double) -> WorkIt
         #expect(SharedState.setWork(work))
         #expect(SharedState.work == work)
         #expect(!SharedState.setWork(work))
+    }
+
+    @Test func botsAndTheirFacesAreKeptForTheWidget() {
+        let defaults = UserDefaults(suiteName: "MotileSharedTests.bots")!
+        defaults.removePersistentDomain(forName: "MotileSharedTests.bots")
+        SharedState.defaults = defaults
+        let bots = [WidgetBot(serverId: "s", serverName: "studio", botId: "atlas", chatId: "c", name: "Atlas", shape: "cloud", color: "blue")]
+        #expect(SharedState.setBots(bots))
+        #expect(SharedState.bots == bots)
+        #expect(!SharedState.setBots(bots))
+        let faces: [[String: Any]] = [["shape": "cloud", "drawing": ["size": 24, "stroke": 2, "body": [["type": "move", "x": 2, "y": 2]], "eyes": []]]]
+        #expect(SharedState.setBotFaces(faces))
+        #expect(!SharedState.setBotFaces(faces))
+        #expect(SharedState.botFace("cloud")?.body == [.move(CGPoint(x: 2, y: 2))])
+        #expect(SharedState.botFace("drop") == nil)
     }
 }

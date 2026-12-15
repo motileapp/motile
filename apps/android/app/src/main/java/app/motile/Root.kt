@@ -181,30 +181,38 @@ private fun AppStore.closeSheet() {
 /** Closes the sheet the content lies in. */
 val LocalCloseSheet = staticCompositionLocalOf<() -> Unit> { {} }
 
+/** Whether the appearance the user chose is dark, set on the theme and on the system's bars, whose icons are drawn for it. */
 @Composable
-fun Root(store: AppStore) {
+fun chosenAppearance(): Boolean {
     val dark = when (Appearance.chosen) {
         Appearance.System -> isSystemInDarkTheme()
         Appearance.Light -> false
         Appearance.Dark -> true
     }
-    val palette = if (dark) Palette.dark else Palette.light
-    Theme.palette = palette
+    Theme.palette = if (dark) Palette.dark else Palette.light
     Theme.dark = dark
-    val drawer = remember { Drawer() }
-    val hardKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
-    LaunchedEffect(hardKeyboard) { store.keyboardConnected(hardKeyboard) }
-    val focus = LocalFocusManager.current
-    val keyboard = LocalSoftwareKeyboardController.current
     val view = LocalView.current
     SideEffect {
-        // The system's bars draw their icons for the appearance the app is in, which may not be the system's.
         (view.context as? Activity)?.window?.let { window ->
             WindowCompat.getInsetsController(window, view).apply {
                 isAppearanceLightStatusBars = !dark
                 isAppearanceLightNavigationBars = !dark
             }
         }
+    }
+    return dark
+}
+
+@Composable
+fun Root(store: AppStore) {
+    val dark = chosenAppearance()
+    val palette = if (dark) Palette.dark else Palette.light
+    val drawer = remember { Drawer() }
+    val hardKeyboard = LocalConfiguration.current.keyboard == Configuration.KEYBOARD_QWERTY
+    LaunchedEffect(hardKeyboard) { store.keyboardConnected(hardKeyboard) }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    SideEffect {
         Platform.endEditing = {
             focus.clearFocus()
             keyboard?.hide()

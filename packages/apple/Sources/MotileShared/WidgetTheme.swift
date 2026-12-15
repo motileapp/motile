@@ -19,6 +19,9 @@ public enum WidgetTheme {
 
     public typealias TextSize = SharedTextSize
 
+    /// A bot's colour by its name, "blue".
+    public static func bot(_ color: String) -> Color { tone(SharedTokens.bot(color)) }
+
     public static func color(of state: WorkState) -> Color {
         switch state {
         case .waiting: warning
