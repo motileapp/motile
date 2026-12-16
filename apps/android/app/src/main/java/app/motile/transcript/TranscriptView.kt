@@ -745,11 +745,20 @@ fun TranscriptView(
                                     outlined?.rowIDs?.indexOf(row.id)?.takeIf { it >= 0 }?.let { at ->
                                         ReplyOutline(at == 0, at == outlined.rowIDs.lastIndex, row.room(actions.chat)) { outline.value }
                                     }
-                                    CompositionLocalProvider(LocalRowTexts provides texts) { TranscriptRow(row) }
+                                    val atWork = (row.kind as? RowModel.Kind.Member)?.takeIf { it.working && entries.getOrNull(index + 1) is Working }
+                                    CompositionLocalProvider(LocalRowTexts provides texts) {
+                                        if (atWork != null) MemberRow(atWork.member, row.underLine, true, model.activity) else TranscriptRow(row)
+                                    }
                                 }
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
                                 entry is ContextFrom -> ContextFromLine(entry.title)
+                                // In a group chat it waits for the line of the member who answers, to stand beside its name.
+                                actions.chat && faces > 0.dp && (entries.getOrNull(index - 1) as? RowModel)?.kind is RowModel.Kind.User -> {}
+                                // Beside the name of the member at work, its line draws it.
+                                actions.chat && ((entries.getOrNull(index - 1) as? RowModel)?.kind as? RowModel.Kind.Member)?.working == true -> {
+                                    (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }?.let { WorkingBesideNameRoom(it.underLine) }
+                                }
                                 // In a chat it starts where a bubble's text does, as a finished turn's fold.
                                 actions.chat -> {
                                     val under = (entries.getOrNull(index - 1) as? RowModel)?.keepsRoomBelow == true

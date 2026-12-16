@@ -13,9 +13,12 @@ struct MemberLine {
     let name: String
     let drawing: FaceDrawing
     let color: BotColor
+    /// It works now and nothing of its turn shows yet.
+    let working: Bool
 
     init(json: JSON) {
         botID = json.string("bot_id")
+        working = json.bool("working")
         name = json.string("name")
         drawing = FaceDrawing(json: json.object("drawing") ?? [:])
         color = BotColor(rawValue: json.string("color").replacingOccurrences(of: "bot-", with: "")) ?? .blue
@@ -260,26 +263,44 @@ final class BubbleChrome: FlippedView {
 
 /// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
-/// place at once.
+/// place at once. While the member works before anything of its turn shows, its face stands in its
+/// circle, as tall as a bubble of one line, with its name and the working line centred on it.
 final class MemberRowView: RowView {
     /// Under a row that keeps the speaker's gap, the name keeps none of its own, as its bubble won't.
-    private static func nameY(underLine: Bool) -> CGFloat { (underLine ? 0 : ProseRowView.speakerGap) + ChatBubble.nameTop }
-    /// The middle of the name's letters, which the face is centred on, as `levelWithFirstLine`
-    /// centres an icon.
-    private static func middle(underLine: Bool) -> CGFloat {
-        nameY(underLine: underLine) + (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
+    private static func gap(underLine: Bool) -> CGFloat { underLine ? 0 : ProseRowView.speakerGap }
+    private static func nameY(_ member: MemberLine, underLine: Bool) -> CGFloat {
+        guard member.working else { return gap(underLine: underLine) + ChatBubble.nameTop }
+        return (gap(underLine: underLine) + ChatBubble.faceSide / 2 - lineMiddle).rounded()
     }
+    /// The middle of the name's line, which the face is centred on, as `levelWithFirstLine` centres an icon.
+    private static let lineMiddle = (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
 
-    static func height(underLine: Bool) -> CGFloat { (middle(underLine: underLine) + scaled(11) + 2).rounded() }
+    static func height(_ member: MemberLine, underLine: Bool) -> CGFloat {
+        guard member.working else { return (nameY(member, underLine: underLine) + lineMiddle + scaled(11) + 2).rounded() }
+        return gap(underLine: underLine) + ChatBubble.faceSide
+    }
+    /// Where the name's baseline is, from the row's top, which the working line beside it shares.
+    static func nameBaseline(_ member: MemberLine, underLine: Bool) -> CGFloat {
+        nameY(member, underLine: underLine) + ChatBubble.nameBaseline
+    }
+    /// At work, its name stands a little further from its face's circle, which is bigger than the bare face.
+    private static func nameX(_ member: MemberLine) -> CGFloat { member.working ? scaled(2) : 0 }
+    /// Where the working line beside the name starts: after the name and the dot.
+    static func besideName(_ member: MemberLine) -> CGFloat {
+        nameX(member) + NameLineView.line(member.name, color: Theme.foreground, dotted: true).size().width.rounded()
+    }
     /// Smaller than a bubble's, to suit the name alone.
     private static let faceSide = scaled(20)
 
     private let face = BotFaceView()
+    private let circled = RunFaceView()
     private let name = NameLineView()
+    private var member: MemberLine?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(face)
+        addSubview(circled)
         addSubview(name)
     }
 
@@ -288,25 +309,45 @@ final class MemberRowView: RowView {
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .member(let member) = row.kind else { return }
+        self.member = member
         face.show(member.drawing, color: member.color)
+        circled.show(member.drawing, color: member.color)
+        face.isHidden = member.working
+        circled.isHidden = !member.working
         name.name = member.name
+        name.dotted = member.working
         name.color = Theme.named(member.color.token) ?? Theme.foreground
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let side = Self.faceSide
-        let x = -ChatBubble.facesColumn + ((ChatBubble.faceSide - side) / 2).rounded()
-        face.frame = CGRect(x: x, y: (Self.middle(underLine: underLine) - side / 2).rounded(), width: side, height: side)
-        name.frame = CGRect(x: 0, y: Self.nameY(underLine: underLine), width: width, height: ChatBubble.nameHeight)
-        return Self.height(underLine: underLine)
+        guard let member else { return 0 }
+        let nameY = Self.nameY(member, underLine: underLine)
+        let middle = nameY + Self.lineMiddle
+        let small = Self.faceSide
+        let x = -ChatBubble.facesColumn + ((ChatBubble.faceSide - small) / 2).rounded()
+        face.frame = CGRect(x: x, y: (middle - small / 2).rounded(), width: small, height: small)
+        let side = ChatBubble.faceSide
+        circled.frame = CGRect(x: -ChatBubble.facesColumn, y: Self.gap(underLine: underLine), width: side, height: side)
+        let nameX = Self.nameX(member)
+        name.frame = CGRect(x: nameX, y: nameY, width: max(0, width - nameX), height: ChatBubble.nameHeight)
+        return Self.height(member, underLine: underLine)
     }
 }
 
 /// A member's name atop its bubble: one line in its colour, cut short to fit, with its baseline
-/// where `ChatBubble` measures from.
+/// where `ChatBubble` measures from. While the member works the working line follows it, after a dot.
 final class NameLineView: FlippedView {
     var name = "" { didSet { redraw() } }
     var color = Theme.foreground { didSet { redraw() } }
+    var dotted = false { didSet { redraw() } }
+
+    static func line(_ name: String, color: PlatformColor, dotted: Bool) -> NSAttributedString {
+        let line = NSMutableAttributedString(string: name, attributes: [.font: ChatBubble.nameFont, .foregroundColor: color])
+        guard dotted else { return line }
+        let dot: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedStrongestForeground.drawn]
+        line.append(NSAttributedString(string: " · ", attributes: dot))
+        return line
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -325,8 +366,8 @@ final class NameLineView: FlippedView {
 
     override func draw(_ rect: CGRect) {
         guard let context = Platform.drawing, !name.isEmpty else { return }
+        let line = CTLineCreateWithAttributedString(Self.line(name, color: color.drawn, dotted: dotted))
         let attributes: [NSAttributedString.Key: Any] = [.font: ChatBubble.nameFont, .foregroundColor: color.drawn]
-        let line = CTLineCreateWithAttributedString(NSAttributedString(string: name, attributes: attributes))
         let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
         context.saveGState()
         context.textMatrix = CGAffineTransform(scaleX: 1, y: -1)

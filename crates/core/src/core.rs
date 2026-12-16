@@ -7947,6 +7947,7 @@ impl Core {
         transcript.set_places(places);
         transcript.set_agents(&agents, &threads);
         transcript.set_chat(self.chat_of(thread_id));
+        transcript.set_speaking(self.speaking_in(thread_id));
         transcript.load(items);
         transcript.freeze(out_of_reach);
         let held = self.cache.held(thread_id);
@@ -8235,15 +8236,24 @@ impl Core {
         self.is_bot_chat(thread_id).then(Vec::new)
     }
 
-    /// Shows the open chats as bubbles, and the @mentions in group chats of their members as they are now.
+    /// In a group chat's thread, the member whose turn runs now, by its bot's id.
+    fn speaking_in(&self, thread_id: &str) -> Option<String> {
+        let group = &self.shown_groups.values().find(|view| view.group.chat_id == thread_id)?.group;
+        group.speaking.clone().filter(|_| group.running)
+    }
+
+    /// Shows the open chats as bubbles, the @mentions in group chats of their members as they are
+    /// now, and the line of the member whose turn runs.
     fn refresh_members(&mut self) {
         let open: Vec<String> = self.open.keys().cloned().collect();
         for thread_id in open {
             let chat = self.chat_of(&thread_id);
-            let Some(splice) = self.open.get_mut(&thread_id).and_then(|open| open.transcript.set_chat(chat)) else {
-                continue;
-            };
-            self.emit_rows(&thread_id, false, splice);
+            let speaking = self.speaking_in(&thread_id);
+            let Some(open) = self.open.get_mut(&thread_id) else { continue };
+            let splices = [open.transcript.set_chat(chat), open.transcript.set_speaking(speaking)];
+            for splice in splices.into_iter().flatten() {
+                self.emit_rows(&thread_id, false, splice);
+            }
         }
     }
 

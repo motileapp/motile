@@ -1056,7 +1056,13 @@ impl Render for TranscriptView {
                                 reply_outline(top, bottom, id, *at, cx)
                             },
                         );
-                        let row = rows::render_row(model, &ctx, window, cx);
+                        let beside_name = matches!(model.row.kind, RowKind::Member { working: true, .. })
+                            && matches!(items.get(index + 1), Some(Item::Working));
+                        let row = if beside_name {
+                            super::bot_rows::member_row(model, Some(&activity), cx)
+                        } else {
+                            rows::render_row(model, &ctx, window, cx)
+                        };
                         let row = match &selection_bar {
                             Some((row_id, bar, release)) if *row_id == model.row.id => WithSelectionBar::new(
                                 row,
@@ -1072,33 +1078,42 @@ impl Render for TranscriptView {
                     }
                     None => (div().into_any_element(), None),
                 },
-                // In a chat it starts where a bubble's text does, as a finished turn's fold.
-                Item::Working => (
-                    div()
-                        .pl(px(rows::chat_face_room(&ctx, cx)
-                            + if rows::is_chat(&ctx, cx) { rows::BUBBLE_PADDING } else { 0. }))
-                        .when(rows::is_chat(&ctx, cx), |line| {
-                            let under = match index.checked_sub(1).and_then(|above| items.get(above)) {
-                                Some(Item::Row(row)) => rows.get(*row),
-                                Some(Item::Pending(row)) => pending.get(*row),
-                                _ => None,
-                            };
-                            let next = match items.get(index + 1) {
-                                Some(Item::Row(row)) => rows.get(*row),
-                                Some(Item::Pending(row)) => pending.get(*row),
-                                _ => None,
-                            };
-                            let under = under.map(|model| &model.row);
-                            let line = line.pt(px(rows::chat_working_top(under, cx)));
-                            match next.filter(|model| model.is_queued()) {
-                                Some(queued) => line.h(px(rows::chat_working_over_queued(under, &queued.row, cx))),
-                                None => line,
-                            }
-                        })
-                        .child(rows::working_line(&activity, cx))
-                        .into_any_element(),
-                    None,
-                ),
+                // In a chat it starts where a bubble's text does, as a finished turn's fold, or
+                // beside the name of the member at work, which its line then draws.
+                Item::Working => {
+                    let chat = rows::is_chat(&ctx, cx);
+                    let model_at = |at: usize| match items.get(at) {
+                        Some(Item::Row(row)) => rows.get(*row),
+                        Some(Item::Pending(row)) => pending.get(*row),
+                        _ => None,
+                    };
+                    let under = index.checked_sub(1).and_then(model_at).map(|model| &model.row);
+                    let queued = model_at(index + 1).filter(|model| model.is_queued()).map(|model| &model.row);
+                    let beside_name =
+                        chat && under.is_some_and(|row| matches!(row.kind, RowKind::Member { working: true, .. }));
+                    // In a group chat it waits for the line of the member who answers, to stand beside its name.
+                    let waits = rows::chat_face_room(&ctx, cx) > 0.
+                        && under.is_some_and(|row| matches!(row.kind, RowKind::User { .. }));
+                    let line = if waits {
+                        div().into_any_element()
+                    } else if beside_name {
+                        let room = queued.map(|queued| rows::chat_working_beside_name_over_queued(under, queued, cx));
+                        div().h(px(room.unwrap_or(0.))).into_any_element()
+                    } else {
+                        div()
+                            .pl(px(rows::chat_face_room(&ctx, cx) + if chat { rows::BUBBLE_PADDING } else { 0. }))
+                            .when(chat, |line| {
+                                let line = line.pt(px(rows::chat_working_top(under, cx)));
+                                match queued {
+                                    Some(queued) => line.h(px(rows::chat_working_over_queued(under, queued, cx))),
+                                    None => line,
+                                }
+                            })
+                            .child(rows::working_line(&activity, cx))
+                            .into_any_element()
+                    };
+                    (line, None)
+                }
                 Item::StartedBy(true) if top_in_sight => {
                     (div().h(px(ControlSize::Large.height())).into_any_element(), None)
                 }
