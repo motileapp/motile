@@ -24,6 +24,8 @@ struct CanvasScene {
     let motion: CanvasMotion?
     /// Dots under every item.
     var grid: CanvasGrid?
+    /// Wider than its column, it starts scrolled to its end.
+    var scrollsFromEnd = false
 
     var size: CGSize { CGSize(width: width, height: height) }
 
@@ -312,11 +314,13 @@ private struct RawScene: Decodable {
     let legend: RawLegend?
     let motion: RawMotion?
     let grid: RawGrid?
+    let scrolls_from_end: Bool?
 
     var scene: CanvasScene {
         CanvasScene(
             width: width, height: height, baseline: baseline, label: label, items: items.compactMap(\.item),
-            hits: (hits ?? []).map(\.hit), legend: legend?.legend, motion: motion?.motion, grid: grid?.grid)
+            hits: (hits ?? []).map(\.hit), legend: legend?.legend, motion: motion?.motion, grid: grid?.grid,
+            scrollsFromEnd: scrolls_from_end ?? false)
     }
 }
 

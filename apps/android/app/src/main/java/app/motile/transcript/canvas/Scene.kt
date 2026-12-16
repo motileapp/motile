@@ -32,6 +32,8 @@ class Scene(
     val motion: SceneMotion?,
     /** Dots under all the items. */
     val grid: SceneGrid? = null,
+    /** Wider than its column, it starts scrolled to its end. */
+    val scrollsFromEnd: Boolean = false,
 ) {
     constructor(json: JSON) : this(
         width = json.float("width"),
@@ -43,6 +45,7 @@ class Scene(
         legend = json.obj("legend")?.let(::SceneLegend),
         motion = json.obj("motion")?.let(SceneMotion::of),
         grid = json.obj("grid")?.let(::SceneGrid),
+        scrollsFromEnd = json.bool("scrolls_from_end"),
     )
 
     /** The hit whose region holds the point, the last of them when several do. */

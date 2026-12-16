@@ -230,6 +230,8 @@ struct SidewaysState {
     viewport: Bounds<Pixels>,
     content: f32,
     sideways: Option<bool>,
+    /// How wide the content and the box were when it was last moved to its end.
+    ended: Option<(f32, f32)>,
 }
 
 impl SidewaysState {
@@ -292,6 +294,7 @@ pub struct Sideways {
     id: ElementId,
     child: AnyElement,
     fade: Option<Hsla>,
+    from_end: bool,
 }
 
 /// How far what scrolls sideways fades into its ground at a side with more past it.
@@ -299,7 +302,13 @@ const SIDEWAYS_FADE: f32 = 16.;
 
 impl Sideways {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
-        Self { id: id.into(), child: child.into_any_element(), fade: None }
+        Self { id: id.into(), child: child.into_any_element(), fade: None, from_end: false }
+    }
+
+    /// Starts at its end, and goes there again whenever its content's or its own width changes.
+    pub fn starts_at_end(mut self, from_end: bool) -> Self {
+        self.from_end = from_end;
+        self
     }
 
     /// Fades it into `ground` at a side with more past it, so that it shows there is more.
@@ -319,7 +328,7 @@ impl RenderOnce for Sideways {
         };
         let (inner, outer, wheel) = (scroll.clone(), scroll.clone(), scroll.clone());
         let (laid_out, scrolled) = (state.clone(), state);
-        let fades = self.fade.is_some();
+        let (fades, from_end) = (self.fade.is_some(), self.from_end);
         let gradient = |left: bool, ground: Hsla| {
             let (from, to) = if left { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
             linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
@@ -360,6 +369,14 @@ impl RenderOnce for Sideways {
                 let mut state = outer.0.borrow_mut();
                 state.viewport = *row;
                 let now = state.overflow();
+                let widths = (state.content, f32::from(state.viewport.size.width));
+                if from_end && now > 0. && state.ended != Some(widths) {
+                    state.ended = Some(widths);
+                    state.offset = now;
+                    drop(state);
+                    laid_out.update(cx, |_, cx| cx.notify());
+                    return;
+                }
                 // The fade past the right is drawn again once it is known whether more lies there.
                 let faded = fades && (now - offset > 0.5) != (overflow - offset > 0.5);
                 if state.offset <= now && !faded {

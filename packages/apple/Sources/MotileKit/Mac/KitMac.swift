@@ -876,6 +876,9 @@ final class SidewaysScrollView: NSScrollView {
     private var gestureIsSideways: Bool?
     /// Whether it fades out at a side with more past it, which shows there is more.
     var fadesSides = false { didSet { fadeSides() } }
+    /// The content moved sideways.
+    var onScroll: (() -> Void)?
+    private var scrolledTo: CGFloat = 0
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -893,7 +896,7 @@ final class SidewaysScrollView: NSScrollView {
     required init?(coder: NSCoder) { fatalError("not used") }
 
     func setContent(_ view: NSView, size: NSSize) {
-        if documentView !== view { documentView = view }
+        if documentView !== view || view.superview !== contentView { documentView = view }
         view.frame = NSRect(origin: .zero, size: size)
         let x = min(contentView.bounds.minX, max(0, size.width - contentView.bounds.width))
         defer { fadeSides() }
@@ -905,6 +908,9 @@ final class SidewaysScrollView: NSScrollView {
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
         fadeSides()
+        guard contentView.bounds.minX != scrolledTo else { return }
+        scrolledTo = contentView.bounds.minX
+        onScroll?()
     }
 
     override func layout() {
@@ -915,6 +921,14 @@ final class SidewaysScrollView: NSScrollView {
     func rewind() {
         guard contentView.bounds.minX != 0 else { return }
         contentView.scroll(to: .zero)
+        reflectScrolledClipView(contentView)
+    }
+
+    func scrollToEnd() {
+        tile()
+        let x = max(0, (documentView?.frame.width ?? 0) - contentView.bounds.width)
+        guard x != contentView.bounds.minX else { return }
+        contentView.scroll(to: NSPoint(x: x, y: 0))
         reflectScrolledClipView(contentView)
     }
 

@@ -281,24 +281,58 @@ final class ProgramTableView: ProgramNodeView {
     }
 }
 
-/// A Chart: the core's scene with its legend and tooltips.
+/// A Chart: the core's scene with its legend and tooltips. A scene wider than the column moves
+/// sideways, from its end where the core says so.
 final class ProgramChartView: ProgramNodeView {
+    private let scroll = SidewaysScrollView()
     private let canvas = CanvasView()
+    /// The scene's and the view's widths when it last went to the end, so that it goes there
+    /// again only when either changes.
+    private var ended: CGSize?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        scroll.fadesSides = true
+        scroll.isHidden = true
+        scroll.onScroll = { [weak self] in self?.canvas.light(nil) }
+        addSubview(scroll)
         addSubview(canvas)
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     override func configure(_ box: ProgramBox) {
+        let content = box.extra as? CanvasContent
         canvas.surface = box.surface
-        canvas.content = box.extra as? CanvasContent
+        canvas.content = content
+        let width = content?.size.width ?? 0
+        let scrolls = width > box.size.width + 0.5
+        canvas.scrubs = !scrolls
+        scroll.isHidden = !scrolls
+        guard scrolls, let content else {
+            if canvas.superview !== self { addSubview(canvas) }
+            canvas.frame = CGRect(origin: .zero, size: box.size)
+            ended = nil
+            scroll.rewind()
+            return
+        }
+        scroll.frame = CGRect(origin: .zero, size: box.size)
+        scroll.setContent(canvas, size: CGSize(width: width, height: box.size.height))
+        let widths = CGSize(width: width, height: box.size.width)
+        guard content.scene.scrollsFromEnd, ended != widths else { return }
+        ended = widths
+        scroll.scrollToEnd()
     }
 
     override func layoutNow() {
-        canvas.frame = bounds
+        scroll.frame = bounds
+        if canvas.superview === self { canvas.frame = bounds }
+    }
+
+    override func rewind() {
+        super.rewind()
+        ended = nil
+        scroll.rewind()
     }
 }
 

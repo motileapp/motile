@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::render::openui::canvas::Tip;
+use motile_core::render::openui::canvas::{Region, Tip};
 
 use super::hit::hit;
 use super::legend::{Arrangement, arrange, paint_legend};
@@ -58,6 +58,8 @@ impl SceneView {
 struct Pointer {
     lit: Option<usize>,
     origin: Point<Pixels>,
+    /// The part of the view a scroll around it showed when it was painted last, sideways.
+    shown: Option<(f32, f32)>,
 }
 
 /// The legend laid out for one scene at one width, kept until either changes.
@@ -76,14 +78,33 @@ impl RenderOnce for SceneView {
         let c = colors(cx);
         let palette = Palette::new(c, self.surface).current(self.current.unwrap_or(c.foreground));
         let scene_at = point(px(arrangement.scene_x), px(arrangement.scene_y));
-        let tip = lit.map(|index| self.prepared.scene.hits[index].tip.clone());
+        let tip = lit.map(|index| {
+            let hit = &self.prepared.scene.hits[index];
+            let middle = match hit.region {
+                Region::Rect { x, width, .. } => Some(x + width / 2.),
+                _ => None,
+            };
+            (hit.tip.clone(), middle)
+        });
+        let shown = pointer.read(cx).shown;
         let painted = {
             let (prepared, arrangement, pointer) = (self.prepared.clone(), arrangement.clone(), pointer.clone());
             canvas(
                 |_, _, _| {},
                 move |bounds, _, window, cx| {
                     let origin = bounds.origin + scene_at;
-                    pointer.update(cx, |pointer, _| pointer.origin = origin);
+                    let mask = window.content_mask().bounds;
+                    let left = f32::from(mask.left() - bounds.left()).max(0.);
+                    let right = f32::from(mask.right() - bounds.left()).min(f32::from(bounds.size.width));
+                    pointer.update(cx, |pointer, cx| {
+                        pointer.origin = origin;
+                        let shown = (right > left).then_some((left, right));
+                        if pointer.lit.is_some() && pointer.shown.is_some_and(|was| Some(was) != shown) {
+                            pointer.lit = None;
+                            cx.notify();
+                        }
+                        pointer.shown = shown;
+                    });
                     paint_legend(&arrangement, bounds.origin, &palette, window, cx);
                     paint_scene(&prepared, origin, &palette, lit, window, cx);
                 },
@@ -114,9 +135,10 @@ impl RenderOnce for SceneView {
             .child(painted)
             .on_mouse_move(moved)
             .on_hover(left)
-            .when_some(tip, |view, tip| {
+            .when_some(tip, |view, (tip, middle)| {
                 let bounds = size(arrangement.width, arrangement.height);
-                view.child(deferred(tooltip(&tip, scene_at, bounds, &palette, cx)).with_priority(1))
+                let place = Place { scene_at, bounds, shown: shown.unwrap_or((0., arrangement.width)), middle };
+                view.child(deferred(tooltip(&tip, place, &palette, cx)).with_priority(1))
             })
     }
 }
@@ -146,10 +168,21 @@ fn arranged(
     state.read(cx).arrangement.clone()
 }
 
+/// Where a tooltip goes: where the scene lies in the view, the view's size, the part of it shown
+/// sideways, and the middle of a rectangle's hit, which it turns about to the other side.
+struct Place {
+    scene_at: Point<Pixels>,
+    bounds: Size<f32>,
+    shown: (f32, f32),
+    middle: Option<f32>,
+}
+
 /// The tooltip beside what it tells of, its near edge at the tip's x and its top at its y, in the
-/// scene's points from where the scene lies in the view, kept inside the view's `bounds`. It takes
-/// no input, so the pointer still moves over the scene under it.
-fn tooltip(tip: &Tip, scene_at: Point<Pixels>, bounds: Size<f32>, palette: &Palette, cx: &App) -> Div {
+/// scene's points from where the scene lies in the view, kept inside the view's `bounds` and the
+/// part shown, on the hit's other side where only that has room. It takes no input, so the
+/// pointer still moves over the scene under it.
+fn tooltip(tip: &Tip, place: Place, palette: &Palette, cx: &App) -> Div {
+    let Place { scene_at, bounds, shown, middle } = place;
     let c = palette.colors;
     let title = div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child(tip.title.clone());
     let rows = tip.rows.iter().map(|row| {
@@ -186,8 +219,14 @@ fn tooltip(tip: &Tip, scene_at: Point<Pixels>, bounds: Size<f32>, palette: &Pale
         .children(rows);
     let tip_size = tip_size(tip, cx);
     let left = f32::from(scene_at.x) + if tip.left { tip.x - tip_size.width } else { tip.x };
+    let fits = |left: f32| left >= shown.0 && left + tip_size.width <= shown.1;
+    let flipped = middle.map(|middle| 2. * (f32::from(scene_at.x) + middle) - left - tip_size.width);
+    let left = match flipped {
+        Some(flipped) if !fits(left) && fits(flipped) => flipped,
+        _ => left,
+    };
     let top = f32::from(scene_at.y) + tip.y;
-    let left = left.min(bounds.width - tip_size.width).max(0.);
+    let left = left.min(shown.1 - tip_size.width).max(shown.0);
     let top = top.min(bounds.height - tip_size.height).max(0.);
     card.absolute().left(px(left)).top(px(top))
 }

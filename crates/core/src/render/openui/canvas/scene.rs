@@ -30,6 +30,10 @@ pub struct Scene {
     /// Dots painted under the items, before them all.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grid: Option<Grid>,
+    /// Wider than its column, it scrolls sideways there; this says it starts scrolled to its end,
+    /// where its latest part is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub scrolls_from_end: bool,
 }
 
 /// A dot of radius `r` at every (`x` + i·`spacing`, `y` + j·`spacing`) inside the scene.

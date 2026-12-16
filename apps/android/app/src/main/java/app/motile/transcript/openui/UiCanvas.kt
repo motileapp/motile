@@ -1,11 +1,13 @@
 package app.motile.transcript.openui
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -17,10 +19,13 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiCanvas
 import app.motile.core.UiNode
 import app.motile.transcript.canvas.SceneView
+import app.motile.ui.fadesHiddenSides
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -36,14 +41,29 @@ fun UiCanvasView(node: UiNode, canvas: UiCanvas) {
     }
 }
 
-/** A chart or a drawing, laid out at the width the view is given: a chart fills it, a drawing is centred in it. */
+/**
+ * A chart or a drawing, laid out at the width the view is given: a chart fills it, a drawing is centred in it.
+ * A scene wider than it scrolls sideways, from its end where core says so.
+ */
 @Composable
 private fun UiScene(node: UiNode, canvas: UiCanvas) {
     val density = LocalDensity.current
     var width by remember { mutableFloatStateOf(0f) }
     val scene = if (width > 0) rememberScene(canvas, width, LocalUiTextSize.current) else null
     Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width / density.density }, contentAlignment = Alignment.TopCenter) {
-        scene?.let { SceneView(it, Modifier.uiNode(node)) }
+        val laid = scene ?: return@Box
+        if (laid.scene.width <= width + 0.5f) {
+            SceneView(laid, Modifier.uiNode(node))
+            return@Box
+        }
+        val fromEnd = laid.scene.scrollsFromEnd
+        val scroll = remember(laid.scene.width, width, fromEnd) { ScrollState(if (fromEnd) Int.MAX_VALUE else 0) }
+        // The scene is laid out left to right in every locale, so its scroll is too.
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Box(Modifier.uiNode(node).fillMaxWidth().fadesHiddenSides(scroll).horizontalScroll(scroll)) {
+                SceneView(laid, scrubs = false, shown = { scroll.value..scroll.value + scroll.viewportSize })
+            }
+        }
     }
 }
 

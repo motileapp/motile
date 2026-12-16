@@ -471,7 +471,7 @@ control, the pair a column.
   solid 1 gridlines in `muted-foreground` at 12% (the zero line 30%), about five ticks, tick
   labels, category labels (at most 8), bars (at most 44 wide, grouped at most 24 and 3 apart (less when the bands are narrow), the
   two corners away from the baseline 4, the others square; in a stack only the topmost segment,
-  segments 2 apart (less, so that one at least 1 tall stays so), and a stack with a negative value drawn grouped instead; under 16 a band, a histogram's bars 1 apart), value labels over the bars of one
+  segments 1 apart (less, so that one at least 1 tall stays so), and a stack with a negative value drawn grouped instead; under 16 a band, a histogram's bars 1 apart), value labels over the bars of one
   unstacked series of at most 8 (16 more below the plot when one is negative), monotone lines (2 wide, round; a stack's layers straight, so they never cross), dots only for 7 points or fewer
   (3, 4.5 hovered, ringed 2 in the surface's colour), area gradients (28% to 0), arcs (pie and
   donut, 2 apart in the surface's colour; a donut's hole 0.68 of it with the total and "Total"),
@@ -534,19 +534,48 @@ control, the pair a column.
 **Heatmap** (a canvas scene, drawn as Chart's is)
 
 - Days (`{date, value}[]`) make a calendar: a column a week from Monday, Mon, Wed and Fri in `tick`
-  in a 30 lane on the left, the month names 18 above the week they begin in (3 weeks apart at least).
-  Cells 9–14 square, 3 apart, radius a fifth of their side; a column too narrow for a year at 9
-  shows its latest weeks. A day's step is ⌈4 × value / most⌉ of four (30, 50, 75 and 100% of
-  `color`, default `success`); no value is the surface's `control`.
-- Rows of numbers make a matrix: the `rows` names in a lane on the left (as wide as the longest,
-  at most 120), the `columns` names centred above in an 18 lane; cells 6–56 wide sharing the
-  column, 14–32 tall, 2 apart; each value 12–100% of `color` between the least and the most, a
-  missing one the surface's `control`. At most 60 rows and columns.
-- The grid, its lanes and its legend are centred in the column.
-- Legend, 10 under the grid at its right edge: "Less" and "More" (the least and the most for a
-  matrix) in `tick`, five swatches of the steps between them.
-- Hover and tap: a cell is lit with a 1.5 outline in `foreground`; its tooltip the day ("Tue, Mar 3,
-  2026") or "row · column", and the value with `unit` ("3 commits", "No commits").
+  in a 30 lane on the left. It ends with the last day's week and shows all the days' weeks, and as
+  many before them as fill the column with cells of at most 40. More weeks than a row holds (53, or
+  as many as fit at cells of 10) are shared out evenly between rows, 12 apart, the latest at the
+  bottom, at most 5, the weeks before them left out. Cells
+  square to 32 tall, then only wider, as wide as the weeks share the column, at least 10, 3 apart,
+  radius a fifth of their shorter side, at most 4. Days before the first are the surface's
+  `control` at 50%, "No data"; days after it without a value are empty. Each row's month names 18
+  above the week their first day falls in, or against the right edge; the first week is named by
+  its month too unless one starts in the first three weeks. January is named by its year ("2027").
+  Where two would come closer than 6, a January outranks a month and a month's real start the first
+  week's. Then the first name and each January, and without them the first month with room, carry
+  month and year ("Oct 2026", "Jan 2027") where that fits before the next; where none has room, the
+  first does and the names it covers are left out. A day's step is ⌈4 × value / most⌉ of four (30,
+  50, 75 and 100% of `color`, default `success`); no value is the surface's `control`.
+- Rows of numbers make a matrix: the `rows` names in a lane on the left (as wide as the longest and
+  8, at most 120 and 35% of the column, cut short with "…" beyond; none when all are blank), the
+  `columns` names above in an 18 lane. Cells share the column, at least 12 wide, 2 apart; square
+  from 14 to 32 tall, then 32 until 2.5 times as wide as tall, then 1/2.5 of their width up to 56.
+  Column names are centred over their columns, against the scene's edge where they would cross it:
+  in columns at least 48 wide every one, cut short with "…"; in narrower ones names that are
+  numbers or dates every second, third… (as a typical one needs), and others wherever each fits,
+  none closer than 6. Blank names take no room, and with any blank the others are placed wherever
+  each fits. Each value 12–100% of `color` between the least and the most, a missing one the
+  surface's `control`. At most 60 rows and columns.
+- The grid and its lanes start at the column's left edge, as the title above them does. A scene
+  wider than the column (a grid of the narrowest cells, or a column narrower than the legend)
+  scrolls sideways in it and fades at a side with more past it, as a Table does; a calendar whose
+  grid is wider starts scrolled to its end (the scene's `scrolls_from_end`) and again when its or
+  the column's width changes, a matrix at its start, with its legend at the column's right edge. A sideways drag
+  scrolls it rather than moving the lit cell along. A tooltip stays in the part shown, on the other
+  side of its cell where only that side has room, and scrolling hides it.
+- A cell's edges, and its lit outline's, land on the nearest half point, so that a fraction of a
+  point never blurs them at 2×.
+- Legend, 10 under the grid at its right edge, or from the left edge under a grid narrower than it:
+  "Less" and "More" (the least and the most for a matrix) in `tick`, five swatches of the steps
+  between them.
+- Names are given room by a generous estimate of their width (1 em for M, W, m, w, @, % and
+  anything outside ASCII, 0.74 for other capitals, 0.4 for narrow letters and punctuation, 0.62
+  otherwise), and row names 4 more, so no client's font cuts them.
+- Hover and tap: a cell, reaching halfway across the gaps around it, is lit with a 1.5 outline in
+  `foreground`; its tooltip the day ("Tue, Mar 3, 2026") or "row · column", and the value with
+  `unit` ("3 commits", "No commits").
 
 **Map** (MapLibre, PLAN decision 18)
 

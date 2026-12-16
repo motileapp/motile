@@ -15,6 +15,7 @@ use super::layout::slot;
 use super::style;
 use crate::theme::{Layer, TextSize, colors};
 use crate::transcript::canvas::{ConfettiOverlay, Prepared, SceneView, laid_out, squashed, turned};
+use crate::transcript::kit::Sideways;
 
 const MATH_MARGIN: f32 = 4.;
 const CHART_HEIGHT: f32 = 240.;
@@ -30,6 +31,15 @@ pub fn drawing(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> 
         UiKind::Chart { canvas } | UiKind::Diagram { canvas } | UiKind::Heatmap { canvas } => {
             let c = colors(app);
             match scene(id, canvas, cx.width, cx.text_size, cx, window, app) {
+                Some(prepared) if prepared.scene.width > cx.width + 0.5 => {
+                    let (width, from_end) = (prepared.scene.width, prepared.scene.scrolls_from_end);
+                    let view =
+                        SceneView::new(cx.id(id, "chart"), prepared, width).surface(cx.surface).current(c.foreground);
+                    let ground = cx.ground.unwrap_or_else(|| cx.surface.color(c));
+                    element
+                        .w_full()
+                        .child(Sideways::new(cx.id(id, "scroll"), view).fades(ground).starts_at_end(from_end))
+                }
                 Some(prepared) => element.w_full().child(
                     SceneView::new(cx.id(id, "chart"), prepared, cx.width).surface(cx.surface).current(c.foreground),
                 ),
