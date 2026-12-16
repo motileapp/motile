@@ -1106,7 +1106,6 @@ impl RenderOnce for GlassButton {
             .items_center()
             .justify_center()
             .text_color(c.foreground)
-            .cursor_pointer()
             .hover(move |button| button.bg(base))
             .role(Role::Button)
             .aria_label(self.help.clone())

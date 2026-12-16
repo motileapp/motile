@@ -2713,7 +2713,11 @@ impl Render for RightPanelView {
         // while the server is away too.
         let side_chat = active.as_ref().and_then(PanelTab::side_chat).map(str::to_string);
         let detail = store.shown_detail();
-        let content: AnyElement = if active == Some(PanelTab::Agents) && target.is_some() {
+        // The bot's chat itself shows through, laid out where the panel is.
+        let chat = active == Some(PanelTab::Chat);
+        let content: AnyElement = if chat {
+            div().into_any_element()
+        } else if active == Some(PanelTab::Agents) && target.is_some() {
             self.agents_surface(cx)
         } else if active == Some(PanelTab::Media) && target.is_some() {
             self.media_tab(cx)
@@ -2736,7 +2740,7 @@ impl Render for RightPanelView {
                 Some(PanelTab::Agents) => self.agents_surface(cx),
                 Some(PanelTab::Media) => self.media_tab(cx),
                 Some(PanelTab::Screen) => self.screen_tab(&target, window, cx),
-                Some(PanelTab::Memory | PanelTab::Routines | PanelTab::Pages) => {
+                Some(PanelTab::Memory | PanelTab::Routines | PanelTab::Pages | PanelTab::Chat) => {
                     Self::message("Only a bot has these.", false, cx)
                 }
                 Some(PanelTab::Members) => Self::message("Only a group chat has members.", false, cx),
@@ -2769,7 +2773,7 @@ impl Render for RightPanelView {
             .key_context(KEY_CONTEXT)
             .size_full()
             .relative()
-            .bg(c.background)
+            .when(!chat, |panel| panel.bg(c.background))
             .children(line_comment)
             .child(
                 div()

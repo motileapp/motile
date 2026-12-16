@@ -47,8 +47,6 @@ const THREAD_BESIDE_PANEL: f32 = 400.;
 const PAST_SIDEBAR_BUTTON: f32 = 46.;
 /// How far the right panel's buttons keep from the window's end, past its own controls.
 pub const PANEL_BUTTONS_INSET: f32 = 10.;
-/// How wide the bot's chat may be dragged beside its page.
-const CHAT_BESIDE_PAGE: (f32, f32) = (340., 560.);
 
 /// A drag of the line beside the sidebar or the right panel: where it started, the width then,
 /// and how narrow and how wide the window lets it be.
@@ -56,7 +54,6 @@ const CHAT_BESIDE_PAGE: (f32, f32) = (340., 560.);
 enum Resizing {
     Sidebar { start_x: f32, start_width: f32, widths: (f32, f32) },
     Panel { start_x: f32, start_width: f32, widths: (f32, f32) },
-    Chat { start_x: f32, start_width: f32 },
 }
 
 pub struct MainView {
@@ -220,9 +217,6 @@ impl MainView {
         let (key, width, bounds) = match resizing {
             Resizing::Sidebar { start_x, start_width, widths } => ("sidebar.width", start_width + x - start_x, widths),
             Resizing::Panel { start_x, start_width, widths } => ("panel.width", start_width - (x - start_x), widths),
-            Resizing::Chat { start_x, start_width } => {
-                ("page.chatWidth", start_width - (x - start_x), CHAT_BESIDE_PAGE)
-            }
         };
         let width = width.clamp(bounds.0, bounds.1);
         self.store.update(cx, |store, cx| {
@@ -269,16 +263,22 @@ impl Render for MainView {
         let window_width = f32::from(crate::window_frame::content_size(window).width);
         let store = self.store.read(cx);
         let panel_width = store.prefs.f32_or("panel.width", 460.);
+        // A bot's open page takes the main area, with the bot's chat in the panel beside it, which
+        // never lies over the page unless it is maximized.
         let page_shown = store.shown_page().is_some() && !store.route_shown();
         let page_stale = store.pages.open.is_some() && store.shown_page().is_none();
-        let chat_width = store.prefs.f32_or("page.chatWidth", 400.).clamp(CHAT_BESIDE_PAGE.0, CHAT_BESIDE_PAGE.1);
-        let panel_open = store.right_panel.is_open && !page_shown;
-        let maximized = store.panel_maximized() && !page_shown;
+        let panel_open = store.right_panel.is_open;
+        let maximized = store.panel_maximized();
+        let chat_in_panel = page_shown && panel_open && store.panel_tabs().active == Some(PanelTab::Chat);
         let panel_fits = |rest: f32| rest - 1. - THREAD_BESIDE_PANEL >= PANEL_WIDTHS.0;
         let beside_sidebar = window_width - shown_sidebar_width(store, window_width) - 1.;
         let wanted_hidden = store.prefs.bool("sidebar.hidden");
-        self.sidebar_collapsed =
-            !wanted_hidden && panel_open && !maximized && !panel_fits(beside_sidebar) && panel_fits(window_width);
+        self.sidebar_collapsed = !wanted_hidden
+            && !page_shown
+            && panel_open
+            && !maximized
+            && !panel_fits(beside_sidebar)
+            && panel_fits(window_width);
         let hidden = wanted_hidden || self.sidebar_collapsed;
         let trailing_room = crate::window_frame::trailing_room(window, cx);
         let leading_room = crate::window_frame::leading_room(window, cx);
@@ -287,14 +287,16 @@ impl Render for MainView {
         let sidebar_widths = sidebar_widths(window_width);
         let shown_width = shown_sidebar_width(store, window_width);
         let rest = window_width - if hidden { 0. } else { shown_width + 1. };
-        let fits = panel_open && panel_fits(rest);
+        let fits = panel_open && panel_fits(rest) && !page_shown;
         let beside = fits && !maximized;
-        let panel_widths =
-            (PANEL_WIDTHS.0, PANEL_WIDTHS.0.max(if fits { rest - 1. - THREAD_BESIDE_PANEL } else { rest - 1. }));
+        let panel_widths = (
+            PANEL_WIDTHS.0,
+            PANEL_WIDTHS.0.max(if fits || page_shown { rest - 1. - THREAD_BESIDE_PANEL } else { rest - 1. }),
+        );
         let shown_panel = panel_width.clamp(panel_widths.0, panel_widths.1);
 
         let thread_width = if page_shown {
-            chat_width
+            if maximized { rest } else { shown_panel }
         } else if beside || (maximized && fits) {
             rest - 1. - shown_panel
         } else {
@@ -305,9 +307,9 @@ impl Render for MainView {
         let shows_chat_settings =
             self.store.read(cx).chat_settings_shown() && !shows_new_bot && !self.store.read(cx).shows_usage;
         let shows_usage = self.store.read(cx).shows_usage || shows_new_bot || shows_chat_settings;
-        let covered = if maximized || shows_usage {
+        let covered = if (maximized && !chat_in_panel) || shows_usage || (page_shown && !chat_in_panel) {
             f32::INFINITY
-        } else if panel_open && !beside {
+        } else if panel_open && !beside && !page_shown {
             shown_panel + 1.
         } else {
             0.
@@ -316,6 +318,7 @@ impl Render for MainView {
             thread.title_inset =
                 if hidden && !page_shown { past_window_buttons } else { crate::thread::BESIDE_SIDEBAR_INSET };
             thread.beside_panel = beside || page_shown;
+            thread.set_in_panel(page_shown, cx);
             thread.trailing_room = trailing_room;
             thread.covered = covered;
             thread.set_width(thread_width, cx);
@@ -347,7 +350,7 @@ impl Render for MainView {
         if let Some(page) = &self.page {
             page.update(cx, |page, _| {
                 page.title_inset = if hidden { past_window_buttons } else { crate::thread::BESIDE_SIDEBAR_INSET };
-                page.width = rest - 1. - chat_width;
+                page.width = if panel_open { rest - 1. - shown_panel } else { rest };
             });
         }
         if !shows_new_bot {
@@ -392,9 +395,10 @@ impl Render for MainView {
         // Behind the maximized panel the thread keeps the width it has beside it, so the
         // transcript isn't laid out again for a width nobody sees.
         let thread_width = if maximized && fits { Some(rest - 1. - shown_panel) } else { None };
+        let pane_width = if maximized { rest } else { shown_panel };
         let thread = div()
             .relative()
-            .when(page_shown, |area| area.w(px(chat_width)).flex_none())
+            .when(page_shown, |area| area.w(px(if panel_open { pane_width } else { 0. })).flex_none())
             .when(!page_shown, |area| area.flex_1())
             .min_w_0()
             .h_full()
@@ -403,11 +407,13 @@ impl Render for MainView {
                     .h_full()
                     .when_some(thread_width, |pane, width| pane.w(px(width)))
                     .when(thread_width.is_none(), |pane| pane.w_full())
-                    .when(maximized, |pane| pane.invisible())
+                    .when(if page_shown { !chat_in_panel } else { maximized }, |pane| pane.invisible())
                     .child(self.thread.clone()),
             )
-            .when(maximized && !shows_usage, |area| area.child(div().absolute().inset_0().child(panel.clone())))
-            .when(panel_open && !beside && !maximized && !shows_usage, |area| {
+            .when((maximized || (page_shown && panel_open)) && !shows_usage, |area| {
+                area.child(div().absolute().inset_0().child(panel.clone()))
+            })
+            .when(panel_open && !beside && !maximized && !page_shown && !shows_usage, |area| {
                 area.child(
                     div()
                         .absolute()
@@ -475,12 +481,17 @@ impl Render for MainView {
                 ))
             })
             .when_some(self.page.clone(), |main, page| {
-                main.child(div().flex_1().min_w_0().h_full().child(page)).child(self.pane_divider(
-                    "chat-divider",
-                    true,
-                    move |x| Resizing::Chat { start_x: x, start_width: chat_width },
-                    cx,
-                ))
+                main.child(div().flex_1().min_w_0().h_full().when(maximized, |page| page.invisible()).child(page)).when(
+                    panel_open && !maximized,
+                    |main| {
+                        main.child(self.pane_divider(
+                            "panel-divider",
+                            true,
+                            move |x| Resizing::Panel { start_x: x, start_width: shown_panel, widths: panel_widths },
+                            cx,
+                        ))
+                    },
+                )
             })
             .child(thread)
             .when(beside && !shows_usage, |main| {
@@ -525,7 +536,7 @@ impl Render for MainView {
                     .h(px(theme::TOP_BAR))
                     .flex()
                     .items_center()
-                    .when(!shows_usage && !page_shown, |bar| bar.child(self.panel_buttons(cx))),
+                    .when(!shows_usage, |bar| bar.child(self.panel_buttons(cx))),
             )
             .child(self.prompts.clone())
             .child(self.bot_sheets.clone())

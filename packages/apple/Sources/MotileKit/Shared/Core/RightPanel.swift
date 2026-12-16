@@ -45,6 +45,8 @@ enum PanelTab: Hashable, Codable, Identifiable {
     case routines
     /// The programs a bot keeps apart from its chat.
     case pages
+    /// The bot's chat, beside its page that is open.
+    case chat
     /// The bots of a group chat.
     case members
     /// The screen of the thread's server, live, to watch and control.
@@ -94,6 +96,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .memory: "memory"
         case .routines: "routines"
         case .pages: "pages"
+        case .chat: "chat"
         case .members: "members"
         case .screen: "screen"
         case .pullRequest: "pull_request"
@@ -135,7 +138,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
     var path: String? {
         switch self {
         case .file(let path), .change(_, let path): path
-        case .diff, .files, .agents, .media, .memory, .routines, .pages, .members, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
+        case .diff, .files, .agents, .media, .memory, .routines, .pages, .chat, .members, .screen, .pullRequest, .pullRequestNumber, .pullRequests, .actions, .actionRun, .linear, .linearIssue, .ricrac,
             .ricracIssue, .sideChat, .terminal, .blank:
             nil
         }
@@ -150,6 +153,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .memory: "Memory"
         case .routines: "Routines"
         case .pages: "Pages"
+        case .chat: "Chat"
         case .members: "Members"
         case .screen: "Screen"
         case .pullRequest: "Pull Request"
@@ -195,6 +199,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .memory: .brain
         case .routines: .repeat
         case .pages: .layoutDashboard
+        case .chat: .messageSquare
         case .members: .users
         case .screen: .monitor
         case .pullRequest, .pullRequestNumber, .pullRequests: .gitPullRequest
@@ -501,6 +506,9 @@ final class RightPanel {
         var tabs = key.flatMap { tabsByKey[$0] } ?? PanelTabs()
         if let store, store.selectedChat {
             tabs.tabs = store.selectedGroup != nil ? PanelTab.group : botTabs
+            #if os(macOS)
+            if store.shownPage != nil { tabs.tabs.insert(.chat, at: 0) }
+            #endif
             if let active = tabs.active, !tabs.tabs.contains(active) { tabs.active = nil }
             if tabs.active == nil { tabs.active = tabs.tabs.first }
             return tabs
@@ -548,6 +556,12 @@ final class RightPanel {
             }
             tabs.active = tab
         }
+        isOpen = true
+    }
+
+    /// Shows the bot's chat beside its open page.
+    func showChat() {
+        change { $0.active = .chat }
         isOpen = true
     }
 
@@ -708,6 +722,8 @@ final class RightPanel {
 
     /// Moves a bot's tab to `index` among the ones it shows, for every bot.
     func moveBotTab(_ tab: PanelTab, to index: Int) {
+        guard tab != .chat else { return }
+        let index = tabs.tabs.first == .chat ? max(0, index - 1) : index
         store?.preferences.set("panel.botTabs", PanelOrder.moved(botOrder, tab, to: index, among: botTabs).map(\.id))
     }
 

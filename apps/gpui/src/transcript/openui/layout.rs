@@ -484,7 +484,6 @@ fn popover(
         .flex_row()
         .items_center()
         .gap(px(4.))
-        .cursor_pointer()
         .text_color(ink)
         .aria_expanded(open)
         .children(parts)

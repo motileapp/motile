@@ -60,7 +60,8 @@ impl Store {
         if self.selected_group().is_some() {
             return Some(PanelTab::group());
         }
-        self.selected_bot().map(|_| self.bot_tabs())
+        let page = self.shown_page().is_some();
+        self.selected_bot().map(|_| page.then_some(PanelTab::Chat).into_iter().chain(self.bot_tabs()).collect())
     }
 
     /// The open bot's tabs, in the order the user put them: its Screen only where it has one.
@@ -78,6 +79,10 @@ impl Store {
 
     /// Moves a bot's tab to `index` among the tabs it shows without it, for every bot.
     pub fn move_bot_tab(&mut self, tab: &PanelTab, index: usize) {
+        if *tab == PanelTab::Chat {
+            return;
+        }
+        let index = if self.shown_page().is_some() { index.saturating_sub(1) } else { index };
         let shown = self.bot_tabs();
         let mut order = self.bot_order();
         place_in_order(&mut order, &shown, tab, index);

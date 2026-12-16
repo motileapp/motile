@@ -9,6 +9,7 @@ use motile_core::bots::PageView;
 use motile_core::render::openui::{UiOp, UiRow};
 
 use super::{Selection, Store, Toast};
+use crate::panel::state::PanelTab;
 
 #[derive(Default)]
 pub struct Pages {
@@ -118,14 +119,26 @@ impl Store {
         cx.notify();
     }
 
-    /// Opens a page of the chat's bot, or of the group chat's member that saved it.
+    /// Opens a page of the chat's bot, or of the group chat's member that saved it, from the chat,
+    /// which goes on beside it in the panel.
     pub fn open_page_of_chat(&mut self, chat_id: &str, bot_id: Option<&str>, slug: &str, cx: &mut Context<Self>) {
         let owner = bot_id.filter(|id| self.bot(id).is_some()).map(str::to_string);
         let Some(owner) = owner.or_else(|| self.bot_of_chat(chat_id).map(|bot| bot.bot.id.clone())) else { return };
         self.open_page(&owner, slug, cx);
+        self.show_chat();
     }
 
+    /// Closes the page. The chat the panel showed beside it takes the window back, without the panel.
     pub fn close_page(&mut self) {
+        let chat_beside =
+            self.shown_page().is_some() && self.right_panel.is_open && self.panel_tabs().active == Some(PanelTab::Chat);
+        self.end_page();
+        if chat_beside {
+            self.set_panel_open(false);
+        }
+    }
+
+    fn end_page(&mut self) {
         let Some(open) = self.pages.open.take() else { return };
         self.send(Command::ClosePage { bot_id: open.bot_id });
     }
@@ -134,7 +147,7 @@ impl Store {
     pub fn leave_page(&mut self) {
         let Some(open) = self.pages.open.as_ref() else { return };
         self.pages.left.insert(open.bot_id.clone(), open.slug.clone());
-        self.close_page();
+        self.end_page();
     }
 
     /// Leaves the open page when another chat is picked, and opens again the one the picked bot's

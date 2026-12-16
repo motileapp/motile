@@ -324,7 +324,6 @@ private final class CodeCanvas: NSView, NSMenuItemValidation, CursorOwner {
     }
 
     func cursor(at point: CGPoint) -> NSCursor {
-        if sheet.hovered != nil { return .pointingHand }
         return sheet.selectsText(at: point, x: point.x - visibleRect.minX) ? .iBeam : .arrow
     }
 

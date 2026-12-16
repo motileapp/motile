@@ -1121,7 +1121,6 @@ impl CodeView {
             .relative()
             .overflow_hidden()
             .bg(c.background)
-            .when(pointing, |view| view.cursor_pointer())
             .when(over_text, |view| view.cursor_text())
             .on_scroll_wheel(cx.listener(move |this, event: &ScrollWheelEvent, window, cx| {
                 let delta = event.delta.pixel_delta(px(LINE_HEIGHT));

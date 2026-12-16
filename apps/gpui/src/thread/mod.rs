@@ -55,6 +55,9 @@ pub struct ThreadPane {
     pub title_inset: f32,
     /// The right panel is beside the pane, so the window's last button isn't over it.
     pub beside_panel: bool,
+    /// It is the right panel's Chat tab, beside the bot's page: the panel's tabs are over it, and
+    /// it keeps as close to the sides as the panel's side chats.
+    in_panel: bool,
     /// What the window's buttons take of the top bar's end, where the app draws them.
     pub trailing_room: f32,
     /// How much of the pane's right side something lies over, which takes no files dropped.
@@ -116,6 +119,7 @@ impl ThreadPane {
             title_inset: BESIDE_SIDEBAR_INSET,
             trailing_room: 0.,
             beside_panel: false,
+            in_panel: false,
             covered: 0.,
             drop_over: false,
             toast_height: Rc::new(Cell::new(60.)),
@@ -141,10 +145,24 @@ impl ThreadPane {
         }
     }
 
+    pub fn set_in_panel(&mut self, in_panel: bool, cx: &mut Context<Self>) {
+        if self.in_panel == in_panel {
+            return;
+        }
+        self.in_panel = in_panel;
+        for transcript in [&self.transcript, &self.agent_transcript] {
+            transcript.update(cx, |transcript, cx| transcript.set_in_panel(in_panel, cx));
+        }
+    }
+
+    fn composer_padding(&self) -> f32 {
+        if self.in_panel { theme::PANEL_COMPOSER_PADDING } else { theme::COMPOSER_PADDING }
+    }
+
     /// How wide the pane is, which decides how much the composer's controls say.
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
         let widest = theme::COMPOSER_WIDTH;
-        let composer = (width - 2. * theme::COMPOSER_PADDING).min(widest);
+        let composer = (width - 2. * self.composer_padding()).min(widest);
         self.composer.update(cx, |view, cx| {
             if (view.width - composer).abs() > 0.5 {
                 view.width = composer;
@@ -614,7 +632,7 @@ impl Render for ThreadPane {
             })),
             false => pane.child(self.thread(shown_agent.as_ref(), welcome, float, cx)),
         };
-        pane.child(self.top_bar(cx))
+        pane.when(!self.in_panel, |pane| pane.child(self.top_bar(cx)))
             .when(finding_shown > 0., |pane| pane.child(finding_in_chat::finding_in_chat(finding_shown, cx)))
             .when(finding || toast.is_some() || notice.is_some(), |pane| {
                 pane.child(self.corner(finding, toast, notice, cx))
@@ -667,9 +685,9 @@ impl ThreadPane {
             .left_0()
             .right_0()
             .bottom_0()
-            .px(px(theme::COMPOSER_PADDING))
+            .px(px(self.composer_padding()))
             .pt(px(COMPOSER_GAP))
-            .pb(px(COMPOSER_BOTTOM_GAP))
+            .pb(px(if self.in_panel { theme::PANEL_COMPOSER_PADDING } else { COMPOSER_BOTTOM_GAP }))
             .flex()
             .justify_center()
             .child(below);

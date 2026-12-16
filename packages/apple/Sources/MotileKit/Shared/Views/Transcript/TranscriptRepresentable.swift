@@ -6,6 +6,8 @@ struct TranscriptRepresentable {
     let store: AppStore
     var ofAgent = false
     var sideChat: SideChat?
+    /// It shows in the right panel: a side chat, or a bot's chat beside its page.
+    var inPanel = false
     /// The bot's page, whose program is a transcript of one row.
     var page: OpenPage?
     /// The height of what covers the top of the transcript.
@@ -26,8 +28,7 @@ struct TranscriptRepresentable {
         let (store, model, besideThread) = (store, model, besideThread)
         view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
-        view.inPanel = sideChat != nil
-        view.wide = page != nil
+        view.inPanel = sideChat != nil || inPanel
         view.startsAtTop = page != nil
         view.chat = ofThread && store.selectedChat
         view.facesColumn = facesColumn
@@ -160,7 +161,7 @@ struct TranscriptRepresentable {
     private func update(_ view: TranscriptView) {
         view.startedBy = ofThread ? store.parentThread?.id : nil
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
-        view.inPanel = sideChat != nil
+        view.inPanel = sideChat != nil || inPanel
         view.chat = ofThread && store.selectedChat
         view.facesColumn = facesColumn
         view.topInset = topInset
@@ -188,7 +189,7 @@ extension View {
     /// from the middle of its box down to its own bottom, wherever the two are.
     /// With `ofAgent` it is the transcript of the agent shown in the thread's place, with
     /// `sideChat` the side chat's.
-    func transcriptBehind(of store: AppStore, ofAgent: Bool = false, sideChat: SideChat? = nil, shown: Bool, under edges: Edge.Set) -> some View {
+    func transcriptBehind(of store: AppStore, ofAgent: Bool = false, sideChat: SideChat? = nil, inPanel: Bool = false, shown: Bool, under edges: Edge.Set) -> some View {
         backgroundPreferenceValue(ComposerPlace.self) { place in
             if shown {
                 GeometryReader { safe in
@@ -198,6 +199,7 @@ extension View {
                                 store: store,
                                 ofAgent: ofAgent,
                                 sideChat: sideChat,
+                                inPanel: inPanel,
                                 topInset: edges.contains(.top) ? safe.safeAreaInsets.top : 0,
                                 bottomInset: place.room.map {
                                     proxy.size.height - proxy[$0].minY + TranscriptView.composerGap - TranscriptView.overlayGap

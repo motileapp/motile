@@ -170,7 +170,7 @@ pub fn youtube(
     )
     .absolute()
     .inset_0();
-    catches_glide(frame, cx).cursor_pointer().children(thumbnail).child(symbol).on_click({
+    catches_glide(frame, cx).children(thumbnail).child(symbol).on_click({
         let transcript = cx.transcript.clone();
         move |_, window, app| live.open(page.clone(), gpui_kit::black(), transcript.clone(), window, app)
     })

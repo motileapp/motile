@@ -47,7 +47,10 @@ struct PanelContent: View {
     private var surface: some View {
         // The agents and the media are the thread's own, kept with it, so they show while the
         // server is away too.
-        if let threadID = active?.sideChat, store.panelTarget != nil {
+        if active == .chat {
+            // The bot's chat itself shows through, laid out where the panel is.
+            Color.clear.allowsHitTesting(false)
+        } else if let threadID = active?.sideChat, store.panelTarget != nil {
             SideChatSurface(threadID: threadID).id(threadID)
         } else if active == .agents, store.panelTarget != nil {
             AgentsSurface()
@@ -76,7 +79,7 @@ struct PanelContent: View {
             case .agents: AgentsSurface()
             case .media: MediaSurface(threadID: target.threadID)
             case .screen: ScreenSurface(target: target)
-            case .memory, .routines, .pages: PanelMessage(text: "Only a bot has these.")
+            case .memory, .routines, .pages, .chat: PanelMessage(text: "Only a bot has these.")
             case .members: PanelMessage(text: "Only a group chat has members.")
             case .pullRequest: PullRequestSurface(target: target)
             case .pullRequestNumber(let number): PullRequestSurface(target: target, number: number).id(number)
@@ -294,7 +297,7 @@ struct PanelTabStrip: View {
         let moves = store.selectedGroup == nil
         return (shares ? AnyLayout(SharedStrip()) : AnyLayout(HStackLayout(spacing: 0))) {
             ForEach(reorder.arranged(tabs.tabs, by: \.id)) { tab in
-                if moves {
+                if moves, tab != .chat {
                     chatTab(tab, shape, moves: true)
                         .reorderable(tab.id, in: reorder)
                 } else {

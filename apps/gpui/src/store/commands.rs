@@ -487,10 +487,10 @@ impl Store {
             self.close_route();
         } else if self.find.active {
             self.close_find(cx);
-        } else if self.shown_page().is_some() {
-            self.close_page();
         } else if self.panel_maximized() {
             self.toggle_panel_maximized();
+        } else if self.shown_page().is_some() {
+            self.close_page();
         } else if self.right_panel.is_open && self.panel_tabs().is_blank() {
             self.set_panel_open(false);
         } else {

@@ -192,7 +192,6 @@ fn flashcard(
         .flex()
         .flex_row()
         .items_stretch()
-        .cursor_pointer()
         .child(ghost_front)
         .child(ghost_back)
         .child(div().absolute().inset_0().child(squashed(shown, turn.scale)))
