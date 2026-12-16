@@ -1,5 +1,5 @@
 //! The avatar beside a message the user didn't write: a button that drops a card of who sent it
-//! and what it did, in the look of the sidebar's thread card, as the Mac's `MessageAvatarView`
+//! and what it did, in the look and the order of the sidebar's thread card, as the Mac's `MessageAvatarView`
 //! and `SenderCard.swift` have it. A bot that asked with ask_bot shows its face, which drops its
 //! card.
 
@@ -11,6 +11,7 @@ use gpui_kit::*;
 use motile_core::render::rows::{ChipMember, MessageAvatar, MessageSender};
 use motile_protocol::wire::Agent;
 
+use crate::composer::{effort_label, effort_symbol};
 use crate::models::{agent_name, last_component};
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
@@ -196,11 +197,19 @@ fn agent_lines(
     let store_handle = store;
     let store = store.read(cx);
     let sending = store.threads.get(&sender.thread_id);
-    let server_id =
-        thread_id.and_then(|id| store.threads.get(id)).map(|thread| thread.server_id.as_str()).unwrap_or_default();
+    let server_id = match sender.server_id.as_str() {
+        "" => {
+            thread_id.and_then(|id| store.threads.get(id)).map(|thread| thread.server_id.as_str()).unwrap_or_default()
+        }
+        other => other,
+    };
     let model = Some(sender.model.as_str()).filter(|model| !model.is_empty());
     let label = store.label_of_model(model, &sender.account, agent, server_id);
     let mark = store.gateway_mark_of(&sender.account, agent, server_id);
+    let effort = sender
+        .effort
+        .as_deref()
+        .and_then(|effort| store.effort_of(Some(effort), model, &sender.account, agent, server_id));
     // Another server's thread may only be out of reach.
     let where_line = match sending {
         Some(sending) => {
@@ -214,6 +223,13 @@ fn agent_lines(
         }
         None => None,
     };
+    let server_line = match store.server(Some(server_id)) {
+        Some(server) => Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON).into_any_element(), cx)),
+        None if !sender.server.is_empty() => {
+            Some(line(sender.server.clone(), icons::symbol("server", ICON).into_any_element(), cx))
+        }
+        None => None,
+    };
     let title = sending.map(|thread| thread.title.clone()).unwrap_or_else(|| agent_name(agent).to_string());
     card.child(title_text(title, cx)).child(
         div()
@@ -221,11 +237,16 @@ fn agent_lines(
             .flex()
             .flex_col()
             .gap(px(10.))
-            .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx), cx))
-            .when(!sender.server.is_empty(), |lines| {
-                lines.child(line(sender.server.clone(), icons::symbol("server", ICON).into_any_element(), cx))
-            })
             .children(where_line)
+            .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx), cx))
+            .when_some(effort, |lines, effort| {
+                lines.child(line(
+                    effort_label(&effort),
+                    icons::symbol(effort_symbol(&effort), ICON).into_any_element(),
+                    cx,
+                ))
+            })
+            .children(server_line)
             .when(!sender.note.is_empty(), |lines| {
                 lines.child(line(
                     sender.note.clone(),

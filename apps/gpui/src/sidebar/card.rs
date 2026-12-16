@@ -13,7 +13,7 @@ use motile_core::bots::groups::GroupView;
 
 use super::{ROW_INSET, Sidebar, row_margin};
 use crate::composer::{access_symbol, effort_label, effort_symbol};
-use crate::models::{ModelInfoExt, Server, ThreadInfo, access_label, last_component, shortened};
+use crate::models::{ThreadInfo, access_label, last_component, shortened};
 use crate::theme::{Colors, IconSize, Surface, TextSize, colors};
 use crate::ui::bot_face::{Mood, bot_face, face_color, moving_face};
 use crate::ui::control::dotted;
@@ -232,7 +232,7 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let (agent, account) = (bot.bot.agent, &bot.bot.agent_account);
     let model = store.label_of_model(bot.bot.model.as_deref(), account, agent, &bot.server_id);
     let mark = store.gateway_mark_of(account, agent, &bot.server_id);
-    let effort = bot_effort(bot, store);
+    let effort = store.effort_of(bot.bot.effort.as_deref(), bot.bot.model.as_deref(), account, agent, &bot.server_id);
     let access = bot.bot.access;
     let routine = match (&bot.working, bot.bot.running) {
         (Some(working), true) => Some(format!("Running {working}")),
@@ -302,26 +302,6 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
                 c,
             ))
         })
-}
-
-/// The effort a bot runs at, the model's own when it has none, where the model its label names
-/// takes one; the one it was given while its server's models are not known.
-fn bot_effort(bot: &BotView, store: &crate::store::Store) -> Option<String> {
-    let given = bot.bot.effort.clone().filter(|effort| !effort.is_empty());
-    let offered: Vec<_> = store
-        .server(Some(&bot.server_id))
-        .map(|server| server.models.iter().filter(|model| model.agent == bot.bot.agent).cloned().collect())
-        .unwrap_or_default();
-    let Some(model) = Server::model(bot.bot.model.as_deref(), Some(&bot.bot.agent_account), &offered) else {
-        return given;
-    };
-    if model.efforts.is_empty() {
-        return None;
-    }
-    match given {
-        Some(effort) if model.effort_choices().contains(&effort) => Some(effort),
-        _ => Some(model.default_effort.clone().unwrap_or_default()),
-    }
 }
 
 /// What a group chat is: its bots in the order they answer, whether it is closed, and its server.

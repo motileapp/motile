@@ -6282,6 +6282,7 @@ async fn an_agent_stopped_at_its_usage_limit_stays_stopped_once_the_limit_resets
         agent: Agent::Codex,
         account: thread.agent_account,
         model: thread.model.unwrap_or_default(),
+        effort: Some(thread.effort.unwrap_or_default()),
         server: None,
     };
     assert_eq!(stoppers, [&lead], "the agent that stopped it is kept");
@@ -6318,6 +6319,7 @@ async fn an_agent_answers_the_question_an_agent_it_started_asks() {
         agent: Agent::Claude,
         account: thread.agent_account,
         model: thread.model.unwrap_or_default(),
+        effort: Some(thread.effort.unwrap_or_default()),
         server: None,
     };
     let child = started_agents(&told).into_keys().next().unwrap();
@@ -8015,6 +8017,7 @@ fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
         agent: Agent::Claude,
         account: "claude".into(),
         model: String::new(),
+        effort: Some("high".into()),
         access,
         origin,
         routine: false,
@@ -8062,6 +8065,7 @@ async fn a_server_calls_another_only_along_a_link_and_with_no_more_access_than_i
         agent: Agent::Claude,
         account: "claude".into(),
         model: String::new(),
+        effort: Some("high".into()),
         server: Some(studio.key()),
     };
     assert_eq!(senders.senders(), [&lead], "its first message is the agent's of the other server");

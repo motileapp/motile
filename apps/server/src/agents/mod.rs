@@ -201,7 +201,7 @@ pub enum AgentEvent {
     },
     /// A tool call reported whole, as Codex does.
     Tool {
-        call: ToolCall,
+        call: Box<ToolCall>,
     },
     /// The images a tool call's result showed the agent, after the result.
     ToolImages {

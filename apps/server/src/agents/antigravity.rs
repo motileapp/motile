@@ -637,7 +637,7 @@ impl Parser {
             decided_by: Actor::Unknown,
             cut: false,
         };
-        AgentEvent::Tool { call }
+        AgentEvent::Tool { call: Box::new(call) }
     }
 
     /// Its ask_question form, as the questions the user answers. Any other form is declined.
@@ -829,7 +829,7 @@ fn tool_events(state: &Value, servers: &[String]) -> Vec<AgentEvent> {
         decided_by: Actor::Unknown,
         cut: false,
     };
-    let mut events = vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call }];
+    let mut events = vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }];
     if status != ToolStatus::Running && !images.is_empty() {
         events.push(AgentEvent::ToolImages { id: id.to_string(), images });
     }
@@ -1058,7 +1058,7 @@ mod tests {
         };
         let call = |events: Vec<AgentEvent>| {
             events.into_iter().find_map(|event| match event {
-                AgentEvent::Tool { call } => Some(call),
+                AgentEvent::Tool { call } => Some(*call),
                 _ => None,
             })
         };

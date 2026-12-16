@@ -1081,12 +1081,19 @@ impl Hub {
                 agent: remote.agent,
                 account: remote.account.clone(),
                 model: remote.model.clone(),
+                effort: remote.effort.clone(),
                 server: Some(server.clone()),
             };
         }
         let Some(thread) = self.thread(&caller.thread_id).await else { return Actor::Unknown };
-        let model = thread.model.unwrap_or_default();
-        Actor::Agent { thread_id: thread.id, agent: thread.agent, account: thread.agent_account, model, server: None }
+        Actor::Agent {
+            thread_id: thread.id,
+            agent: thread.agent,
+            account: thread.agent_account,
+            model: thread.model.unwrap_or_default(),
+            effort: Some(thread.effort.unwrap_or_default()),
+            server: None,
+        }
     }
 
     /// The projects' names, by id.
@@ -5893,7 +5900,7 @@ impl Hub {
                 if let Some(agent) = call.agent.as_mut().filter(|agent| agent.runs_on.is_none()) {
                     agent.runs_on = Some(Box::new(self.runs_on(live, &call.input)));
                 }
-                live.upsert(store, call.id.clone(), ItemKind::Tool { call })?;
+                live.upsert(store, call.id.clone(), ItemKind::Tool { call: *call })?;
             }
             AgentEvent::Sub { parent, event } => {
                 live.parent = Some(parent);
@@ -6823,7 +6830,7 @@ impl Live {
             AgentEvent::ToolInput { id, name, input } => self.tool_input(store, id, name, input),
             AgentEvent::ToolResult { id, output, is_error } => self.tool_result(store, id, output, is_error),
             AgentEvent::ToolImages { id, images } => self.tool_images(store, id, images),
-            AgentEvent::Tool { call } => self.upsert(store, call.id.clone(), ItemKind::Tool { call }),
+            AgentEvent::Tool { call } => self.upsert(store, call.id.clone(), ItemKind::Tool { call: *call }),
             _ => Ok(()),
         }
     }

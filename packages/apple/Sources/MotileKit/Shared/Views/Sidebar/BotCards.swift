@@ -36,7 +36,7 @@ struct BotCard: View {
                 let pinned = server?.runsPinned(bot.agentAccount, of: bot.agent) ?? false
                 let model = store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID)
                 CardLine(text: model, proxied: proxied, pinned: pinned) { AgentIcon(agent: bot.agent, size: ThreadCard.iconSize) }
-                if let effort = effort(of: bot, on: server) {
+                if let effort = store.effort(bot.effort, of: bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID) {
                     CardLine(text: ComposerView.effortLabel(effort)) {
                         Image(ComposerView.effortSymbol(effort), size: ThreadCard.iconSize)
                     }
@@ -55,16 +55,6 @@ struct BotCard: View {
         }
         .padding(12)
         .dropdownCard()
-    }
-
-    /// The effort it runs at, the model's own when it has none, where the model its label names
-    /// takes one; the one it was given while its server's models are not known.
-    private func effort(of bot: BotInfo, on server: Server?) -> String? {
-        let offered = server?.models.filter { $0.agent == bot.agent } ?? []
-        guard let model = Server.model(bot.model, account: bot.agentAccount, among: offered) else {
-            return bot.effort.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        return model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? "", of: model)
     }
 
     /// "Running Daily digest" while a routine runs, else the one that runs next.

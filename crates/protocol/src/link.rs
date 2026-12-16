@@ -52,6 +52,9 @@ pub struct RemoteCaller {
     pub account: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// "" for the model's default; `None` from a server from before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// The caller's own access: nothing it does on the other server goes beyond it.
     pub access: Access,
     /// Its project's repository, as `Project.origin` names it: the project there with the same
