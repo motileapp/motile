@@ -143,6 +143,22 @@ pub extern "C" fn motile_collapses(text_utf8: *const c_char) -> bool {
     crate::render::rows::collapses(&text(text_utf8).unwrap_or_default(), &[])
 }
 
+/// The last part of a server's path, `x` of `/a/x` and of `C:\\a\\x`, on any thread. The answer
+/// is the caller's to free with `motile_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_path_name(path_utf8: *const c_char) -> *mut c_char {
+    let path = text(path_utf8).unwrap_or_default();
+    CString::new(motile_protocol::paths::file_name(&path)).unwrap_or_default().into_raw()
+}
+
+/// The folder a server's path is in, empty at a root, on any thread. The answer is the caller's to
+/// free with `motile_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn motile_path_parent(path_utf8: *const c_char) -> *mut c_char {
+    let path = text(path_utf8).unwrap_or_default();
+    CString::new(motile_protocol::paths::parent(&path).unwrap_or_default()).unwrap_or_default().into_raw()
+}
+
 /// The times a snooze menu offers, when one it offered ends if picked now, or when a snooze the user wrote ends (`snooze::snooze_json`):
 /// JSON in, JSON out, on any thread. The answer is the caller's to free with `motile_free_string`.
 #[unsafe(no_mangle)]

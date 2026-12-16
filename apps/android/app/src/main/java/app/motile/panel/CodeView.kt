@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.round
 import app.motile.DemoHooks
 import app.motile.LocalStore
 import app.motile.core.FoundSpan
+import app.motile.core.ServerPath
 import app.motile.layout.keyboard
 import app.motile.platform.Platform
 import app.motile.thread.FindBar
@@ -615,9 +616,9 @@ private fun CodeHeading(file: CodeFile, closed: Boolean, marks: CodeMarks, onTog
 }
 
 private fun headingTitle(file: CodeFile, palette: Palette): AnnotatedString = buildAnnotatedString {
-    val folder = file.path.substringBeforeLast('/', "")
-    if (folder.isNotEmpty()) withStyle(SpanStyle(color = palette.mutedForeground)) { append("$folder/") }
-    withStyle(SpanStyle(color = palette.foreground, fontWeight = FontWeight.Medium)) { append(file.path.substringAfterLast('/')) }
+    val folder = ServerPath.folder(file.path)
+    if (folder.isNotEmpty()) withStyle(SpanStyle(color = palette.mutedForeground)) { append(folder) }
+    withStyle(SpanStyle(color = palette.foreground, fontWeight = FontWeight.Medium)) { append(ServerPath.name(file.path)) }
     val small = Theme.ui(TextSize.Xs).fontSize
     when (file.change) {
         "added", "deleted" -> withStyle(SpanStyle(fontSize = small, fontWeight = FontWeight.Medium)) {
@@ -684,7 +685,7 @@ private fun CodeMediaBlock(file: CodeFile, media: CodeMedia, onMedia: () -> Unit
                 .clickable(onClick = onOpen),
             contentAlignment = Alignment.Center,
         ) {
-            Image(picture, contentDescription = file.path.substringAfterLast('/'), contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
+            Image(picture, contentDescription = ServerPath.name(file.path), contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
             if (media.video) Icon(Symbol.CirclePlay, IconSize.Hero, color = OverPicture.foreground)
         }
     }

@@ -642,7 +642,7 @@ struct ThreadRow: View, Equatable {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 ProjectIcon(project: project, size: .sm)
-                Text(project?.name ?? (thread.cwd as NSString).lastPathComponent)
+                Text(project?.name ?? CoreBridge.pathName(thread.cwd))
                     .font(.ui(.xs, weight: .medium))
                     .lineLimit(1)
                     .layoutPriority(1)
@@ -745,7 +745,7 @@ struct ThreadFolderLabel: View {
     static func shortened(_ path: String, home: String) -> String {
         guard !home.isEmpty, path.hasPrefix(home) else { return path }
         let rest = path.dropFirst(home.count)
-        guard rest.isEmpty || rest.hasPrefix("/") else { return path }
+        guard rest.isEmpty || rest.hasPrefix("/") || (rest.hasPrefix("\\") && home.dropFirst().hasPrefix(":")) else { return path }
         return "~" + rest
     }
 }

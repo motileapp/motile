@@ -207,6 +207,7 @@ val ServerStats.Row.Mark.symbol: Symbol
         ServerStats.Row.Mark.OpenSUSE -> Symbol.OpenSUSE
         ServerStats.Row.Mark.AlpineLinux -> Symbol.AlpineLinux
         ServerStats.Row.Mark.NixOS -> Symbol.NixOS
+        ServerStats.Row.Mark.Windows -> Symbol.Windows
         ServerStats.Row.Mark.Linux -> Symbol.Linux
     }
 

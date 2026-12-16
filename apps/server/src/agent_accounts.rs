@@ -195,7 +195,7 @@ pub fn checked(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyhow::
     if others.iter().any(|other| other.name.eq_ignore_ascii_case(&account.name)) {
         bail!("Another {} account is called {}.", agent_name(account.agent), account.name);
     }
-    if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
+    if !account.folder.is_empty() && !motile_protocol::paths::is_absolute(&account.folder) {
         bail!("The folder has to be a full path, like {}.", example_folder(account.agent));
     }
     if others.iter().any(|other| other.folder == account.folder) {
@@ -246,7 +246,7 @@ pub fn signing_in(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyho
         bail!("Your gateway signs its own accounts in.");
     }
     keep_sensitive_values(&mut account, existing)?;
-    if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
+    if !account.folder.is_empty() && !motile_protocol::paths::is_absolute(&account.folder) {
         bail!("Give the account a full folder first, like {}.", example_folder(account.agent));
     }
     Ok(account)
@@ -321,7 +321,7 @@ fn usual_folder(agent: Agent, base: &Environment) -> PathBuf {
 }
 
 fn expanded(folder: &str, base: &Environment) -> PathBuf {
-    match folder.strip_prefix("~/") {
+    match folder.strip_prefix("~/").or_else(|| folder.strip_prefix("~\\").filter(|_| cfg!(windows))) {
         Some(rest) => Path::new(base.variables.get("HOME").map(String::as_str).unwrap_or_default()).join(rest),
         None => PathBuf::from(folder),
     }
@@ -361,10 +361,10 @@ fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(target)?;
     match link.symlink_metadata() {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            if std::fs::read_link(link)? == target {
+            if leads_to(link, target)? {
                 return Ok(());
             }
-            std::fs::remove_file(link)?;
+            crate::platform::remove_link(link)?;
         }
         Ok(metadata) if metadata.is_dir() => {
             move_own_skills(link, target)?;
@@ -373,8 +373,13 @@ fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
         Ok(_) => bail!("{} isn't a folder, so it isn't linked to {}.", link.display(), target.display()),
         Err(_) => {}
     }
-    std::os::unix::fs::symlink(target, link)?;
+    crate::platform::link_folder(target, link)?;
     Ok(())
+}
+
+/// Whether the link leads to `target`. Windows writes a junction's target as `\\?\C:\…`.
+fn leads_to(link: &Path, target: &Path) -> std::io::Result<bool> {
+    Ok(dunce::simplified(&std::fs::read_link(link)?) == dunce::simplified(target))
 }
 
 /// Moves what `folder` has but what the CLI puts there itself into `target`, none of it while
@@ -420,17 +425,22 @@ fn link_shared(shared: &Path, own: &Path) -> anyhow::Result<()> {
         let (target, link) = (shared.join(&name), own.join(&name));
         match link.symlink_metadata() {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                if std::fs::read_link(&link)? == target {
+                if leads_to(&link, &target)? {
                     continue;
                 }
-                std::fs::remove_file(&link)?;
+                crate::platform::remove_link(&link)?;
             }
             Ok(_) => {
                 bail!("{} is the account's own, so it can't be shared. Move it away and try again.", link.display())
             }
             Err(_) => {}
         }
-        std::os::unix::fs::symlink(&target, &link)?;
+        if target.is_dir() {
+            crate::platform::link_folder(&target, &link)?;
+        } else if !crate::platform::link_file(&target, &link)? {
+            // Windows links a file only in Developer Mode; the account keeps its own then.
+            tracing::info!("{} isn't shared: this machine can't link files", link.display());
+        }
     }
     Ok(())
 }

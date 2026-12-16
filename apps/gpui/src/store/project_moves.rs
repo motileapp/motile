@@ -1,8 +1,6 @@
 //! Moving a thread between its server's projects and No project, and making the folder of a thread
 //! without a project a project of its own.
 
-use std::path::Path;
-
 use motile_protocol::wire::Request;
 
 use super::Store;
@@ -37,7 +35,7 @@ impl Store {
         let Some(project) = self.project(Some(&thread.project_id)).filter(|project| project.no_project) else {
             return false;
         };
-        Path::new(&thread.cwd).parent() == Some(Path::new(&project.path))
+        motile_protocol::paths::parent(&thread.cwd) == Some(project.path.as_str())
     }
 
     /// Moves the idle thread into the project's folder, where its next message runs. Its files stay.

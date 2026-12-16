@@ -396,6 +396,19 @@ def lift_limit(agent):
         os.remove(kept)
 
 
+def called_with():
+    """The arguments, with those the server passed in files written out as they would be inline."""
+    arguments = sys.argv[1:]
+    inline = []
+    for index, value in enumerate(arguments):
+        flag = arguments[index - 1] if index else None
+        if flag in ("--append-system-prompt-file", "--mcp-config") and os.path.isfile(value):
+            with open(value, encoding="utf-8") as file:
+                value = file.read()
+        inline.append("--append-system-prompt" if value == "--append-system-prompt-file" else value)
+    return inline
+
+
 def record(what, file=arguments_file):
     if file:
         with open(file, "a") as f:
@@ -533,7 +546,7 @@ def read_stdin():
             answer_control(message)
     if os.environ.get("FAKE_AGENT_ENDS_FILE"):
         with open(os.environ["FAKE_AGENT_ENDS_FILE"], "a") as ends:
-            ends.write(json.dumps(sys.argv[1:]) + "\n")
+            ends.write(json.dumps(called_with()) + "\n")
     prompts.put(None)
     answers.put(None)
 
@@ -595,6 +608,10 @@ def answer_control(message):
         answer = {"models": claude_models()}
     elif subtype == "mcp_status":
         answer = {"mcpServers": [{"name": "claude.ai Linear", "status": "connected"}]}
+    elif subtype == "interrupt":
+        # Ends at once, as it did when it was sent SIGINT, which Windows can't send it.
+        emit({"type": "control_response", "response": {"subtype": "success", "request_id": message["request_id"], "response": {}}})
+        os._exit(130)
     elif subtype == "stop_task":
         stopped_tasks.setdefault(message["request"]["task_id"], threading.Event()).set()
         answer = {}
@@ -694,7 +711,15 @@ def crashes(said):
 
 
 def argument(name):
-    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+    """An argument's value, read from its file when the server passed it in one."""
+    if name == "--append-system-prompt" and "--append-system-prompt-file" in sys.argv:
+        with open(sys.argv[sys.argv.index("--append-system-prompt-file") + 1], encoding="utf-8") as file:
+            return file.read()
+    value = sys.argv[sys.argv.index(name) + 1] if name in sys.argv else None
+    if name == "--mcp-config" and value is not None and not value.lstrip().startswith("{"):
+        with open(value, encoding="utf-8") as file:
+            return file.read()
+    return value
 
 
 # `codex app-server` and `agy acp` take JSON-RPC rather than a prompt.
@@ -702,7 +727,7 @@ APP_SERVER = sys.argv[1:2] in (["app-server"], ["acp"])
 # The session this process works in: the one it resumes, or a new one when sessions are kept.
 SESSION = None
 if not APP_SERVER:
-    record(sys.argv[1:])
+    record(called_with())
     SESSION = argument("--resume")
     if SESSION and not session_exists(SESSION):
         error = f"No conversation found with session ID: {SESSION}"
@@ -2066,7 +2091,12 @@ def open_and_merge_the_pull_request():
     turn = Turn("00000000-0000-4000-8000-0000000c0de8")
 
     def shell(command):
-        done = subprocess.run(command, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
+        if os.name == "nt":
+            # Claude Code runs its Bash tool in Git Bash on Windows.
+            bash = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or "bash"
+            done = subprocess.run([bash, "-c", command], cwd=os.getcwd(), capture_output=True, text=True)
+        else:
+            done = subprocess.run(command, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
         turn.tool("Bash", {"command": command}, done.stdout + done.stderr, is_error=done.returncode != 0)
         # The time an agent takes to think of its next command.
         time.sleep(1)
@@ -2139,7 +2169,7 @@ class Codex:
                 emit({"id": message["id"], "result": {"config": {"model_reasoning_effort": None}, "origins": {}}})
             if method in ("thread/start", "thread/resume", "thread/fork"):
                 if not self.thread:
-                    record(sys.argv[1:])
+                    record(called_with())
                 record({method: params})
                 if method != "thread/start" and not session_exists(params["threadId"]):
                     emit({"id": message["id"], "error": {"code": -32600, "message": "no rollout found for thread id"}})

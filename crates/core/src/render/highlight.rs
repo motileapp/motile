@@ -146,14 +146,20 @@ pub fn highlight(language: &str, code: &str) -> Spans {
     spans
 }
 
-/// Colours a one-line shell command word by word: its programs and the variables set for them,
-/// operators, flags, addresses and the arguments left, which are what is particular to it.
+/// Colours a one-line shell or PowerShell command word by word: its programs and the variables set
+/// for them, operators, flags, addresses and the arguments left, which are what is particular to it.
 pub fn command(line: &str) -> Vec<u32> {
     let mut spans = Vec::new();
     let mut start = 0;
     let mut expects_program = true;
     for word in line.split(' ') {
         let len = word.encode_utf16().count() as u32;
+        if let Some((name, value)) = word.strip_prefix('$').and_then(|_| word.split_once('=')) {
+            colour_assignment(&mut spans, start, name, value);
+            expects_program = true;
+            start += len + 1;
+            continue;
+        }
         let is_operator = matches!(word, "|" | "&&" | "||" | ";");
         let colour = match word {
             _ if is_operator => Colour::Keyword,
@@ -170,6 +176,22 @@ pub fn command(line: &str) -> Vec<u32> {
         start += len + 1;
     }
     spans
+}
+
+/// A PowerShell variable set before the program, `$env:NAME='value';`: the name, the value as an
+/// argument or an address, and the `;` that ends it.
+fn colour_assignment(spans: &mut Vec<u32>, start: u32, name: &str, value: &str) {
+    let units = |text: &str| text.encode_utf16().count() as u32;
+    let (value, end) = match value.strip_suffix(';') {
+        Some(value) => (value, ";"),
+        None => (value, ""),
+    };
+    let value_colour = if value.contains("://") { Colour::String } else { Colour::Type };
+    push_span(spans, start, units(name) + 1, Colour::Variable as u32);
+    push_span(spans, start + units(name) + 1, units(value), value_colour as u32);
+    if !end.is_empty() {
+        push_span(spans, start + units(name) + 1 + units(value), 1, Colour::Keyword as u32);
+    }
 }
 
 /// Highlights code that grows as it streams, without starting over each time.
@@ -324,6 +346,19 @@ mod tests {
         assert_eq!(colour_of(code, &spans, "MOTILE_AUTH_URL="), Some(Colour::Variable as u32));
         assert_eq!(colour_of(code, &spans, "sh"), Some(Colour::Function as u32));
         assert_eq!(colour_of(code, &spans, "ABCD1234"), Some(Colour::Type as u32));
+    }
+
+    #[test]
+    fn a_powershell_command_colours_its_variables_and_programs() {
+        let code = "$env:MOTILE_AUTH_URL='https://auth.example.com'; $env:MOTILE_CODE='ABCD1234'; irm https://motile.app/i.ps1 | iex";
+        let spans = command(code);
+
+        assert_eq!(colour_of(code, &spans, "$env:MOTILE_CODE="), Some(Colour::Variable as u32));
+        assert_eq!(colour_of(code, &spans, "'ABCD1234'"), Some(Colour::Type as u32));
+        assert_eq!(colour_of(code, &spans, "'https://auth.example.com'"), Some(Colour::String as u32));
+        assert_eq!(colour_of(code, &spans, "irm"), Some(Colour::Function as u32));
+        assert_eq!(colour_of(code, &spans, "|"), Some(Colour::Keyword as u32));
+        assert_eq!(colour_of(code, &spans, "iex"), Some(Colour::Function as u32));
     }
 
     #[test]

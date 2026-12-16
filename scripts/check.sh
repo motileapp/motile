@@ -74,6 +74,10 @@ if touches rust; then
     database
     step cargo fmt --all --check
     step cargo clippy --workspace --all-targets -- -D warnings
+    # The server's Windows code, which only CI's Windows job compiles otherwise.
+    if command -v cargo-xwin >/dev/null && command -v clang-cl >/dev/null; then
+        step cargo xwin clippy --target x86_64-pc-windows-msvc -p motile-server -p motile-protocol --all-targets -- -D warnings
+    fi
     if command -v cargo-nextest >/dev/null; then
         step cargo nextest run --workspace --no-fail-fast
     else

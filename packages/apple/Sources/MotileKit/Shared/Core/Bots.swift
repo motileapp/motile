@@ -802,7 +802,7 @@ struct MemoryFile: Identifiable, Equatable {
 
     /// `MEMORY.md`, a topic's file name, or a journal's month: "December 2026".
     var name: String {
-        let file = String(path.split(separator: "/").last ?? "")
+        let file = CoreBridge.pathName(path)
         guard kind == .journal else { return file }
         let parts = file.replacingOccurrences(of: ".md", with: "").split(separator: "-").compactMap { Int($0) }
         guard parts.count == 2, (1...12).contains(parts[1]) else { return file }

@@ -88,7 +88,7 @@ impl Hub {
 
     /// Tells the clients of each bot whose memory the paths changed, once it did.
     fn memory_changed(&self, paths: &[PathBuf]) {
-        let canonical = self.bots_folder.canonicalize().unwrap_or_default();
+        let canonical = crate::platform::canonicalize(&self.bots_folder).unwrap_or_default();
         let paths: Vec<PathBuf> = paths
             .iter()
             .map(|path| match path.strip_prefix(&canonical) {

@@ -1765,10 +1765,7 @@ fn paint_heading(
         paint_viewed(marks.viewed.contains(&file.path), left, bounds, c, window, cx);
     }
 
-    let folder = std::path::Path::new(&file.path)
-        .parent()
-        .map(|parent| parent.to_string_lossy().to_string())
-        .unwrap_or_default();
+    let folder = crate::models::path_folder(&file.path);
     let name = crate::models::last_component(&file.path);
     let note = match file.change {
         Some(change @ (Change::Added | Change::Deleted)) => {
@@ -1784,9 +1781,8 @@ fn paint_heading(
     let mut runs = Vec::new();
     let ui = |weight| font(theme::UI_FONT, weight, false);
     if !folder.is_empty() {
-        let part = format!("{folder}/");
-        runs.push(run(part.len(), ui(FontWeight::NORMAL), c.muted_foreground));
-        text.push_str(&part);
+        runs.push(run(folder.len(), ui(FontWeight::NORMAL), c.muted_foreground));
+        text.push_str(&folder);
     }
     runs.push(run(name.len(), ui(FontWeight::MEDIUM), c.foreground));
     text.push_str(&name);

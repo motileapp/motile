@@ -104,6 +104,49 @@ jobs:
       # Every test binary at once, where cargo test runs them one after another.
       - run: cargo nextest run --workspace --no-fail-fast --partition count:${{ matrix.shard }}/3
 
+  # The server on Windows, x64 and ARM64: its lints, and the tests of the server, the protocol and
+  # the core, the e2e tests included, with the stand-ins run by Python and Git Bash.
+  windows:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: 1
+      GIT_CONFIG_NOSYSTEM: 1
+    steps:
+      - run: git config --global core.autocrlf false
+        shell: pwsh
+      # Defender scans every file the build writes, which doubles its time.
+      - run: Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE", "$env:USERPROFILE\.cargo", "$env:USERPROFILE\.rustup"
+        shell: pwsh
+      - uses: actions/checkout@v4
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl -sSf -o rustup-init.exe "https://static.rust-lang.org/rustup/dist/$(uname -m | sed 's/x86_64/x86_64/;s/aarch64\|arm64/aarch64/')-pc-windows-msvc/rustup-init.exe"
+            ./rustup-init.exe -y --default-toolchain stable --profile minimal
+            echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+      - run: rustup update stable --no-self-update && rustup default stable && rustup component add clippy
+      - run: python --version && git --version && bash --version | head -1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-${{ matrix.runner }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: cargo clippy -p motile-server -p motile-protocol -p motile-core --all-targets -- -D warnings
+      - run: cargo nextest run -p motile-server -p motile-protocol -p motile-core --no-fail-fast --slow-timeout 120s
+
   # The GPUI app is a Cargo workspace of its own, built against crates/core, for Linux and Windows.
   # Its tests run on Linux, its pictures on Mesa's software Vulkan; Windows is only linted, which
   # checks the code only it compiles. On Linux the corpus's frames are compared with the Mac's

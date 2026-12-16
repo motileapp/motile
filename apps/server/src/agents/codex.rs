@@ -187,8 +187,12 @@ fn without_images(result: &Value) -> Option<String> {
     (!empty).then(|| result.to_string())
 }
 
-/// Codex runs commands as `/bin/bash -lc '<command>'`; this is the command inside.
+/// Codex runs commands as `/bin/bash -lc '<command>'`, and on Windows as
+/// `powershell.exe -NoProfile -Command '<command>'`; this is the command inside.
 fn shell_command(command: &str) -> String {
+    if let Some(inner) = powershell_command(command) {
+        return inner;
+    }
     let Some(quoted) = ["/bin/bash -lc ", "bash -lc ", "/bin/zsh -lc ", "/bin/sh -c "]
         .iter()
         .find_map(|prefix| command.strip_prefix(prefix))
@@ -213,6 +217,37 @@ fn shell_command(command: &str) -> String {
         }
     }
     unescaped
+}
+
+/// The command inside `[path\]powershell.exe|pwsh.exe [-NoLogo] [-NoProfile] -Command <command>`.
+fn powershell_command(command: &str) -> Option<String> {
+    let (program, rest) = match command.strip_prefix('"') {
+        Some(quoted) => quoted.split_once('"')?,
+        None => command.split_once(' ')?,
+    };
+    let name = program.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+    if !matches!(name.as_str(), "powershell" | "powershell.exe" | "pwsh" | "pwsh.exe") {
+        return None;
+    }
+    let mut rest = rest.trim_start();
+    loop {
+        let (word, after) = rest.split_once(' ')?;
+        match word.to_ascii_lowercase().as_str() {
+            "-nologo" | "-noprofile" | "-noninteractive" => rest = after.trim_start(),
+            "-command" | "-c" => {
+                rest = after.trim();
+                break;
+            }
+            _ => return None,
+        }
+    }
+    if let Some(inner) = rest.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')) {
+        return Some(inner.replace("''", "'"));
+    }
+    if let Some(inner) = rest.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')) {
+        return Some(inner.replace("\\\"", "\"").replace("`\"", "\""));
+    }
+    Some(rest.to_string())
 }
 
 pub struct Parser {
@@ -1480,5 +1515,14 @@ mod tests {
         assert_eq!(implement["params"]["threadId"], "t1");
         assert_eq!(implement["params"]["collaborationMode"]["mode"], "default");
         assert_eq!(implement["params"]["collaborationMode"]["settings"]["model"], "gpt-6");
+    }
+
+    #[test]
+    fn reads_the_command_inside_powershell() {
+        let full = r#""C:\WINDOWS\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -Command 'Get-ChildItem -Name ''a b'''"#;
+        assert_eq!(super::shell_command(full), "Get-ChildItem -Name 'a b'");
+        assert_eq!(super::shell_command("pwsh.exe -Command git status"), "git status");
+        assert_eq!(super::shell_command("powershell.exe -File x.ps1"), "powershell.exe -File x.ps1");
+        assert_eq!(super::shell_command("cargo test"), "cargo test");
     }
 }

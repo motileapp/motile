@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, RwLock};
 
-use motile_protocol::screen::{Frame, Packet, ScreenUpdate};
+use motile_protocol::screen::{Frame, Packet, ScreenInput, ScreenUpdate};
 use serde::Serialize;
 
 /// Hands each frame to the client, with the id of the screen it shows (`ScreenView::screen_id`).
@@ -137,11 +137,36 @@ impl ScreenView {
     }
 }
 
+/// The input as the server takes it: on a Mac, Command is what Control is on any other system, so
+/// a Mac's Command reaches a server that isn't a Mac as Control, and ⌘C copies there.
+pub fn for_server(input: ScreenInput, client_platform: &str, server_platform: &str) -> ScreenInput {
+    if client_platform != "macos" || server_platform == "macos" {
+        return input;
+    }
+    match input {
+        ScreenInput::Key { code, down } if code == "MetaLeft" => ScreenInput::Key { code: "ControlLeft".into(), down },
+        ScreenInput::Key { code, down } if code == "MetaRight" => {
+            ScreenInput::Key { code: "ControlRight".into(), down }
+        }
+        input => input,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
 
     use super::*;
+
+    #[test]
+    fn a_macs_command_is_control_on_other_servers() {
+        let command = || ScreenInput::Key { code: "MetaLeft".into(), down: true };
+        let control = ScreenInput::Key { code: "ControlLeft".into(), down: true };
+        assert_eq!(for_server(command(), "macos", "windows"), control);
+        assert_eq!(for_server(command(), "macos", "linux"), control);
+        assert_eq!(for_server(command(), "macos", "macos"), command());
+        assert_eq!(for_server(command(), "ios", "windows"), command());
+    }
 
     #[test]
     fn updates_change_the_view_and_frames_go_to_the_sink() {

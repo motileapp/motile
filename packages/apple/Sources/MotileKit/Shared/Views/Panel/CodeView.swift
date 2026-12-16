@@ -587,12 +587,12 @@ final class CodeSheet {
         let style = NSMutableParagraphStyle()
         style.lineBreakMode = .byTruncatingMiddle
         let font = PlatformFont.ui(.xs, weight: .medium)
-        let folder = (file.path as NSString).deletingLastPathComponent
+        let folder = CoreBridge.pathFolder(file.path)
         let title = NSMutableAttributedString()
         if !folder.isEmpty {
-            title.append(NSAttributedString(string: folder + "/", attributes: [.font: PlatformFont.ui(.xs), .foregroundColor: Theme.mutedForeground]))
+            title.append(NSAttributedString(string: folder, attributes: [.font: PlatformFont.ui(.xs), .foregroundColor: Theme.mutedForeground]))
         }
-        title.append(NSAttributedString(string: (file.path as NSString).lastPathComponent, attributes: [.font: font, .foregroundColor: Theme.foreground]))
+        title.append(NSAttributedString(string: CoreBridge.pathName(file.path), attributes: [.font: font, .foregroundColor: Theme.foreground]))
         if file.change == "added" || file.change == "deleted" {
             title.append(NSAttributedString(string: "   ", attributes: [.font: PlatformFont.ui(.xs)]))
             title.append(LineCountText.change(file.change))

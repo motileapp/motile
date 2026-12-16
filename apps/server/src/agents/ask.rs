@@ -10,7 +10,7 @@ use std::time::Duration;
 use motile_protocol::wire::Agent;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::process::{Child, ChildStdin, ChildStdout};
 
 use super::environment::Environment;
 
@@ -89,7 +89,7 @@ impl Acp {
     pub async fn signed_in(environment: &Environment) -> anyhow::Result<(Self, Value)> {
         let executable =
             environment.executable(Agent::Antigravity).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
-        let mut command = Command::new(executable);
+        let mut command = crate::platform::command(executable);
         command.arg("acp");
         super::antigravity::prepare(&mut command, environment);
         crate::service::lower_child_priority(&mut command);
@@ -143,7 +143,7 @@ async fn converse(
     answer: impl Fn(&Value) -> Option<(String, Result<Value, String>)>,
 ) -> anyhow::Result<Answers> {
     let executable = environment.executable(agent).ok_or_else(|| anyhow::anyhow!("It isn't installed."))?;
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command
         .args(arguments)
         .current_dir(folder)

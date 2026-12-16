@@ -281,6 +281,7 @@ pub fn mark_symbol(mark: OsMark) -> &'static str {
         OsMark::Opensuse => "opensuse",
         OsMark::Alpine => "alpine",
         OsMark::Nixos => "nixos",
+        OsMark::Windows => "windows",
         OsMark::Linux => "linux",
     }
 }

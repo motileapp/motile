@@ -2,7 +2,6 @@
 //! `PATH`, so the user's login shell is asked for its environment.
 
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, RwLock};
@@ -29,10 +28,11 @@ struct Installed {
     stamp: Stamp,
 }
 
-/// What changes when a CLI is installed again: where its link leads, and that file's inode, times
-/// and size. A file put in its place has another inode, even when its time and size are the same,
-/// and its change time is set by the kernel on every create, rename and write, so an installer that
-/// pins the modified time (npm does) can't keep it.
+/// What changes when a CLI is installed again: where its link leads, and that file's identity,
+/// times and size. A file put in its place has another inode, even when its time and size are the
+/// same, and its change time is set by the kernel on every create, rename and write, so an
+/// installer that pins the modified time (npm does) can't keep it. Windows has neither, so its
+/// creation time stands in.
 #[derive(Clone, PartialEq)]
 struct Stamp {
     target: PathBuf,
@@ -44,22 +44,31 @@ struct Stamp {
 
 impl Stamp {
     fn of(path: &Path) -> Option<Self> {
-        let target = path.canonicalize().ok()?;
+        let target = crate::platform::canonicalize(path).ok()?;
         let metadata = target.metadata().ok()?;
-        Some(Self {
-            inode: metadata.ino(),
-            changed: (metadata.ctime(), metadata.ctime_nsec()),
-            modified: metadata.modified().ok(),
-            size: metadata.len(),
-            target,
-        })
+        let (inode, changed) = identity(&metadata);
+        Some(Self { inode, changed, modified: metadata.modified().ok(), size: metadata.len(), target })
     }
+}
+
+#[cfg(unix)]
+fn identity(metadata: &std::fs::Metadata) -> (u64, (i64, i64)) {
+    use std::os::unix::fs::MetadataExt;
+    (metadata.ino(), (metadata.ctime(), metadata.ctime_nsec()))
+}
+
+#[cfg(windows)]
+fn identity(metadata: &std::fs::Metadata) -> (u64, (i64, i64)) {
+    use std::os::windows::fs::MetadataExt;
+    (0, (metadata.creation_time() as i64, 0))
 }
 
 impl Environment {
     pub async fn resolve() -> Self {
         let gh = std::env::var_os("MOTILE_GH_PATH").map(PathBuf::from);
-        let environment = Self { variables: shell_environment().await, installed: Arc::default(), gh };
+        let mut variables = shell_environment().await;
+        with_local_bin(&mut variables);
+        let environment = Self { variables, installed: Arc::default(), gh };
         environment.refresh().await;
         environment
     }
@@ -108,6 +117,20 @@ impl Environment {
         self.refresh().await;
     }
 
+    /// The same, with `PATH` as a new login would have it on Windows, where an installer that ran
+    /// since the server started only changed the registry's.
+    pub fn fresh(&self) -> Self {
+        #[cfg(windows)]
+        {
+            let mut environment = self.clone();
+            let path = environment.variables.get("PATH").cloned().unwrap_or_default();
+            environment.variables.insert("PATH".to_string(), with_registry_path(&path));
+            environment
+        }
+        #[cfg(unix)]
+        self.clone()
+    }
+
     /// The folders a CLI would be installed in.
     pub fn search_folders(&self) -> HashSet<PathBuf> {
         crate::agent_accounts::AGENTS.into_iter().flat_map(|agent| search_folders(agent, &self.variables)).collect()
@@ -136,19 +159,8 @@ impl Environment {
         self.read_installed().get(&agent).map(|installed| installed.path.clone())
     }
 
-    /// The machine's hostname, without the `.local` a Mac adds when no hostname is set.
     pub fn hostname() -> String {
-        let mut buffer = [0u8; 256];
-        let result = unsafe { libc::gethostname(buffer.as_mut_ptr().cast(), buffer.len()) };
-        if result != 0 {
-            return "server".to_string();
-        }
-        let length = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
-        let hostname = String::from_utf8_lossy(&buffer[..length]).into_owned();
-        if let Some(name) = hostname.strip_suffix(".local") {
-            return name.to_string();
-        }
-        hostname
+        crate::platform::hostname()
     }
 
     pub fn version(&self, agent: Agent) -> Option<String> {
@@ -182,31 +194,79 @@ fn locate(agent: Agent, variables: &HashMap<String, String>) -> Option<PathBuf> 
     if let Ok(path) = std::env::var(override_variable(agent)) {
         return is_executable(Path::new(&path)).then(|| PathBuf::from(path));
     }
-    let name = executable_name(agent);
-    search_folders(agent, variables).into_iter().map(|folder| folder.join(name)).find(|path| is_executable(path))
+    crate::platform::find_executable(executable_name(agent), search_folders(agent, variables))
 }
 
 fn search_folders(agent: Agent, variables: &HashMap<String, String>) -> Vec<PathBuf> {
     if let Ok(path) = std::env::var(override_variable(agent)) {
         return Path::new(&path).parent().map(Path::to_path_buf).into_iter().collect();
     }
+    let on_path = std::env::split_paths(variables.get("PATH").map(String::as_str).unwrap_or_default());
+    #[cfg(windows)]
+    let on_path = on_path.chain(crate::platform::registry_path());
+    on_path.filter(|folder| folder.is_absolute()).chain(usual_folders(agent, variables)).collect()
+}
+
+/// `PATH` with `~/.local/bin` at its end, where Claude Code and GitHub's CLI are installed, which
+/// a login shell often lacks.
+fn with_local_bin(variables: &mut HashMap<String, String>) {
+    let Some(home) = variables.get("HOME") else { return };
+    let folder = Path::new(home).join(".local").join("bin");
+    let path = variables.get("PATH").cloned().unwrap_or_default();
+    let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if folders.contains(&folder) {
+        return;
+    }
+    folders.push(folder);
+    if let Ok(joined) = std::env::join_paths(folders) {
+        variables.insert("PATH".to_string(), joined.to_string_lossy().into_owned());
+    }
+}
+
+static PATH_CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+/// Says that `PATH` changed, as Windows tells every window when an installer changes it, so the
+/// agents are looked for again.
+pub fn refresh_path() {
+    PATH_CHANGED.notify_one();
+}
+
+pub async fn path_changed() {
+    PATH_CHANGED.notified().await;
+}
+
+/// Where the official installers put the CLIs when `PATH` doesn't say.
+#[cfg(unix)]
+fn usual_folders(_agent: Agent, variables: &HashMap<String, String>) -> Vec<PathBuf> {
     let home = variables.get("HOME").cloned().unwrap_or_default();
-    let on_path = variables.get("PATH").map(String::as_str).unwrap_or_default().split(':');
-    let usual = [format!("{home}/.local/bin"), "/usr/local/bin".to_string(), format!("{home}/.bun/bin")];
-    on_path
-        .filter(|folder| folder.starts_with('/'))
-        .map(PathBuf::from)
-        .chain(usual.into_iter().map(PathBuf::from))
-        .collect()
+    [format!("{home}/.local/bin"), "/usr/local/bin".to_string(), format!("{home}/.bun/bin")].map(PathBuf::from).into()
+}
+
+#[cfg(windows)]
+fn usual_folders(agent: Agent, variables: &HashMap<String, String>) -> Vec<PathBuf> {
+    let folder = |name: &str| variables.get(name).map(PathBuf::from);
+    let (home, local, roaming) = (folder("USERPROFILE"), folder("LOCALAPPDATA"), folder("APPDATA"));
+    let own = match agent {
+        Agent::Claude => home.as_ref().map(|home| home.join(r".local\bin")),
+        Agent::Codex => local.as_ref().map(|local| local.join(r"Programs\OpenAI\Codex\bin")),
+        Agent::Antigravity => local.as_ref().map(|local| local.join(r"agy\bin")),
+    };
+    let shared = [
+        roaming.as_ref().map(|roaming| roaming.join("npm")),
+        local.as_ref().map(|local| local.join("pnpm")),
+        local.as_ref().map(|local| local.join(r"Volta\bin")),
+        home.as_ref().map(|home| home.join(r".bun\bin")),
+        home.as_ref().map(|home| home.join(r"scoop\shims")),
+    ];
+    own.into_iter().chain(shared.into_iter().flatten()).collect()
 }
 
 fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    path.metadata().is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
+    crate::platform::is_executable(path)
 }
 
 async fn version(executable: &Path, variables: &HashMap<String, String>) -> Option<String> {
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command.arg("--version").env_clear().envs(variables);
     let output = run(command, Duration::from_secs(10)).await?;
     output.lines().next().map(version_number)
@@ -219,6 +279,7 @@ fn version_number(line: &str) -> String {
     number.unwrap_or(line.trim()).to_string()
 }
 
+#[cfg(unix)]
 async fn shell_environment() -> HashMap<String, String> {
     const START: &str = "__MOTILE_ENV_START__";
     const END: &str = "__MOTILE_ENV_END__";
@@ -239,39 +300,41 @@ async fn shell_environment() -> HashMap<String, String> {
     variables
 }
 
-pub fn login_shell() -> String {
-    passwd_field(|entry| entry.pw_shell).filter(|shell| !shell.is_empty()).unwrap_or_else(|| "/bin/sh".to_string())
-}
-
-pub fn is_root() -> bool {
-    unsafe { libc::getuid() == 0 }
-}
-
-/// The name of the user running this, from the user database rather than the environment, which
-/// isn't always set.
-pub fn user_name() -> String {
-    passwd_field(|entry| entry.pw_name).unwrap_or_else(|| std::env::var("USER").unwrap_or_else(|_| "root".to_string()))
-}
-
-pub fn home_dir() -> anyhow::Result<PathBuf> {
-    if let Some(home) = std::env::var_os("HOME").filter(|home| !home.is_empty()) {
-        return Ok(PathBuf::from(home));
+/// Windows has no login shell: the server's own variables, with the names in upper case as
+/// Windows reads them alike, `HOME` for the programs that look for it, and `PATH` followed by
+/// the folders a new login would have that it lacks, since an installer only changes the
+/// registry's.
+#[cfg(windows)]
+async fn shell_environment() -> HashMap<String, String> {
+    let mut variables: HashMap<String, String> =
+        std::env::vars().map(|(name, value)| (name.to_ascii_uppercase(), value)).collect();
+    if let Some(home) = variables.get("USERPROFILE").cloned() {
+        variables.entry("HOME".to_string()).or_insert(home);
     }
-    passwd_field(|entry| entry.pw_dir).map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("HOME isn't set."))
+    let path = with_registry_path(variables.get("PATH").map(String::as_str).unwrap_or_default());
+    variables.insert("PATH".to_string(), path);
+    variables
 }
 
-/// A field of this user's entry in the user database, which on a Mac isn't `/etc/passwd`.
-fn passwd_field(field: impl FnOnce(&libc::passwd) -> *const libc::c_char) -> Option<String> {
-    let entry = unsafe { libc::getpwuid(libc::getuid()) };
-    if entry.is_null() {
-        return None;
+/// `path` followed by the registry's folders it doesn't have yet.
+#[cfg(windows)]
+fn with_registry_path(path: &str) -> String {
+    let mut folders: Vec<PathBuf> = std::env::split_paths(path).collect();
+    let known: HashSet<String> =
+        folders.iter().map(|folder| folder.to_string_lossy().trim_end_matches('\\').to_lowercase()).collect();
+    for folder in crate::platform::registry_path() {
+        if !known.contains(&folder.to_string_lossy().trim_end_matches('\\').to_lowercase()) {
+            folders.push(folder);
+        }
     }
-    let value = field(unsafe { &*entry });
-    if value.is_null() {
-        return None;
-    }
-    Some(unsafe { std::ffi::CStr::from_ptr(value) }.to_string_lossy().into_owned())
+    std::env::join_paths(folders)
+        .map(|joined| joined.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| path.to_string())
 }
+
+#[cfg(unix)]
+use crate::platform::login_shell;
+pub use crate::platform::{home_dir, is_root, user_name};
 
 /// Stdout of a short-lived process, or `None` if it failed or took too long.
 async fn run(mut command: Command, timeout: Duration) -> Option<String> {

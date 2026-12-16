@@ -6,6 +6,7 @@ struct ConnectServerView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.closeModal) private var close
     let isFirst: Bool
+    @State private var system = ServerSystem.unix
 
     private var centred: Bool {
         #if os(iOS)
@@ -37,9 +38,16 @@ struct ConnectServerView: View {
                 .padding(.horizontal, 24)
                 .padding(.top, 8)
 
-            CommandBox(command: store.enrollToken?.command, spans: store.enrollToken?.spans ?? [])
+            let offersWindows = store.enrollToken.map { $0.windows != nil } ?? true
+            if offersWindows {
+                Segmented(ServerSystem.allCases.map { ($0.label, $0) }, selection: $system)
+                    .padding(.top, 22)
+            }
+
+            let install = store.enrollToken?.install(on: system)
+            CommandBox(command: install?.command, spans: install?.spans ?? [])
                 .frame(maxWidth: 560)
-                .padding(.top, 26)
+                .padding(.top, offersWindows ? 14 : 26)
 
             TimelineView(.periodic(from: Time.nextSecond, by: 1)) { context in
                 status(at: context.date)

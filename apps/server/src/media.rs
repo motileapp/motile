@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, bail};
+use motile_protocol::file_links;
 use motile_protocol::media::{MAX_SIZE, Namer, bracket_spaced_images, extension, is_id, kind};
 use motile_protocol::wire::Media;
 use pulldown_cmark::{Event, Options, Parser, Tag};
@@ -171,16 +172,26 @@ impl MediaStore {
 
     /// The file a reply's image points at, if it is one on this machine.
     fn file_shown(&self, src: &str, cwd: &str) -> Option<PathBuf> {
+        if motile_protocol::paths::is_remote(src) {
+            return None;
+        }
         let src = src.strip_prefix("file://").unwrap_or(src);
+        // `file:///C:/x` is `C:/x`.
+        let src = match src.strip_prefix('/') {
+            Some(drive) if motile_protocol::paths::is_drive_path(drive) => drive,
+            _ => src,
+        };
         if src.contains("://") || src.starts_with("data:") {
             return None;
         }
         let located = |text: &str| {
-            let path = match text.strip_prefix("~/") {
+            let home = text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\").filter(|_| cfg!(windows)));
+            let path = match home {
                 Some(rest) => Path::new(&self.home).join(rest),
                 None => Path::new(cwd).join(text),
             };
-            path.canonicalize().ok()
+            crate::platform::local_path(&path).ok()?;
+            crate::platform::canonicalize(path).ok()
         };
         located(src).or_else(|| located(&percent_decode(src)))
     }
@@ -205,7 +216,7 @@ impl MediaStore {
                 size += read as u64;
             }
             let id = namer.id(extension);
-            std::fs::rename(&unfinished, self.folder.join(&id))?;
+            keep_as(&unfinished, &self.folder.join(&id))?;
             Ok((id, size))
         })();
         if copied.is_err() {
@@ -245,7 +256,7 @@ impl MediaStore {
         std::fs::create_dir_all(&self.folder)?;
         let unfinished = self.folder.join(format!("{}.part", uuid::Uuid::new_v4().simple()));
         std::fs::write(&unfinished, bytes)?;
-        std::fs::rename(&unfinished, self.folder.join(&id))?;
+        keep_as(&unfinished, &self.folder.join(&id))?;
         Ok(Some(Media {
             id,
             src: src.to_string(),
@@ -318,7 +329,8 @@ impl MediaStore {
 fn images(text: &str) -> Vec<(String, String)> {
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
     let text = bracket_spaced_images(text);
-    let images = Parser::new_ext(&text, options).filter_map(|event| match event {
+    let events = Parser::new_ext(&text, options).into_offset_iter();
+    let images = events.filter_map(|(event, range)| match file_links::as_written(event, &text[range]) {
         Event::Start(Tag::Image { dest_url, title, .. }) => Some((dest_url.to_string(), title.to_string())),
         _ => None,
     });
@@ -343,6 +355,15 @@ pub(crate) fn percent_decode(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// Names a finished copy by its contents. One already there has the same contents, and Windows
+/// refuses to replace it while a client reads it.
+fn keep_as(unfinished: &Path, named: &Path) -> std::io::Result<()> {
+    if named.exists() {
+        return std::fs::remove_file(unfinished);
+    }
+    std::fs::rename(unfinished, named)
 }
 
 #[cfg(test)]

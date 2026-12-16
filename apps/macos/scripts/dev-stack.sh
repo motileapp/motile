@@ -181,13 +181,13 @@ start_stack() {
     if [ ! -d "$DEV/server" ]; then
         echo "▸ Setting up the server…"
         token="$(post /api/enroll-tokens -X POST -H "authorization: Bearer $(dev_session)" | field token)"
-        MOTILE_DATA_DIR="$DEV/server.new" "$BIN/motile" setup "$token" --name studio --no-service --yes
+        MOTILE_DATA_DIR="$DEV/server.new" "$BIN/motile" setup "$token" --name studio --no-service --yes --no-install
         mv "$DEV/server.new" "$DEV/server"
     fi
     if [ ! -d "$DEV/workshop" ]; then
         echo "▸ Setting up workshop…"
         token="$(post /api/enroll-tokens -X POST -H "authorization: Bearer $(dev_session)" | field token)"
-        MOTILE_DATA_DIR="$DEV/workshop.new" "$BIN/motile" setup "$token" --name workshop --no-service --yes
+        MOTILE_DATA_DIR="$DEV/workshop.new" "$BIN/motile" setup "$token" --name workshop --no-service --yes --no-install
         mv "$DEV/workshop.new" "$DEV/workshop"
     fi
 

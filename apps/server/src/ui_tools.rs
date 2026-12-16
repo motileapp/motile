@@ -384,8 +384,7 @@ pub async fn git_diff(folder: &Folder<'_>, path: &str) -> anyhow::Result<Value> 
 
 /// Whether `path`, a file or a folder, is or holds `file`.
 fn covers(path: &str, file: &str) -> bool {
-    let path = path.trim_end_matches('/');
-    file == path || file.strip_prefix(path).is_some_and(|rest| rest.starts_with('/'))
+    motile_protocol::paths::is_within(file, path)
 }
 
 fn state_of(pull_request: &PullRequest) -> &'static str {
@@ -508,18 +507,16 @@ pub async fn run(folder: &Folder<'_>, command: &str, confirmed: bool) -> anyhow:
     if folder.access != Access::Full && !confirmed {
         bail!("This thread runs a command only once you have confirmed it.");
     }
-    let mut shell = tokio::process::Command::new("/bin/sh");
+    let mut shell = crate::platform::shell_script(command)?;
     shell
-        .args(["-c", command])
         .current_dir(folder.cwd)
         .env_clear()
         .envs(&folder.environment.variables)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
-    let mut child = shell.spawn().context("The command couldn't be started.")?;
+        .kill_on_drop(true);
+    let (mut child, group) = crate::platform::spawn_group(&mut shell).context("The command couldn't be started.")?;
     let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
     let ran = tokio::time::timeout(RUN_TIMEOUT, async {
         let (stdout, stderr, status) = tokio::join!(capped(stdout), capped(stderr), child.wait());
@@ -527,9 +524,7 @@ pub async fn run(folder: &Folder<'_>, command: &str, confirmed: bool) -> anyhow:
     })
     .await;
     let Ok(((stdout, stdout_cut), (mut stderr, stderr_cut), status)) = ran else {
-        if let Some(id) = child.id() {
-            unsafe { libc::kill(-(id as i32), libc::SIGKILL) };
-        }
+        crate::platform::stop_group(group.process_id(), crate::platform::Stop::Kill);
         let _ = child.wait().await;
         bail!("The command took longer than {} seconds and was stopped.", RUN_TIMEOUT.as_secs());
     };

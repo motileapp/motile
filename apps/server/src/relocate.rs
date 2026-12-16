@@ -69,6 +69,9 @@ fn linked_among(formers: Vec<PathBuf>, target: &Path) -> Option<PathBuf> {
 }
 
 fn former_folders() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let xdg = std::env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
         .map(|data| PathBuf::from(data).join("motile"));
@@ -77,6 +80,9 @@ fn former_folders() -> Vec<PathBuf> {
 }
 
 pub fn home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return crate::platform::home_dir().ok();
+    }
     std::env::var_os("HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
@@ -495,9 +501,9 @@ fn is_path_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b'~')
 }
 
-/// Whether two spellings name the same folder: on a Mac, whatever their case.
+/// Whether two spellings name the same folder: on a Mac and on Windows, whatever their case.
 fn same(a: &[u8], b: &[u8]) -> bool {
-    match cfg!(target_os = "macos") {
+    match cfg!(any(target_os = "macos", windows)) {
         true => a.eq_ignore_ascii_case(b),
         false => a == b,
     }
@@ -712,6 +718,7 @@ mod tests {
         assert_eq!(linked_among(vec![former], &target), None, "the link a move leaves isn't kept");
     }
 
+    #[cfg(unix)]
     #[test]
     fn removes_only_a_link_to_the_servers_folder() {
         let root = tempfile::tempdir().unwrap();

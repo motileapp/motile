@@ -298,10 +298,8 @@ pub fn paused_message(name: &str) -> String {
 pub async fn run_check(check: &WatchCheck, home: &Path, environment: &Environment) -> anyhow::Result<String> {
     match check {
         WatchCheck::Command(command) => {
-            let mut process = tokio::process::Command::new("/bin/sh");
+            let mut process = crate::platform::shell_script(command)?;
             process
-                .arg("-c")
-                .arg(command)
                 .current_dir(home)
                 .env_clear()
                 .envs(&environment.variables)

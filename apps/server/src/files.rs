@@ -31,8 +31,9 @@ const SNIFFED: usize = 8000;
 /// and so is git's own folder.
 pub(crate) fn inside(root: &str, path: &str) -> anyhow::Result<PathBuf> {
     plain(path)?;
-    let root = Path::new(root).canonicalize().with_context(|| format!("{root} can't be opened."))?;
-    let found = root.join(path).canonicalize().with_context(|| format!("{path} can't be opened."))?;
+    let root = crate::platform::canonicalize(Path::new(root)).with_context(|| format!("{root} can't be opened."))?;
+    crate::platform::local_path(&root.join(path)).with_context(|| format!("{path} can't be opened."))?;
+    let found = crate::platform::canonicalize(root.join(path)).with_context(|| format!("{path} can't be opened."))?;
     if !found.starts_with(&root) {
         bail!("{path} leads out of the folder.");
     }
@@ -41,11 +42,25 @@ pub(crate) fn inside(root: &str, path: &str) -> anyhow::Result<PathBuf> {
 
 /// Refuses a path that could lead out of the folder it is taken in, or into git's own folder.
 pub(crate) fn plain(path: &str) -> anyhow::Result<()> {
-    let plain = Path::new(path).components().all(|part| matches!(part, Component::Normal(name) if name != ".git"));
+    let plain = Path::new(path).components().all(|part| matches!(part, Component::Normal(name) if plain_name(name)));
     if !plain {
         bail!("{path} isn't a path inside the folder.");
     }
     Ok(())
+}
+
+/// A name that is no way into git's folder: on Windows neither `.GIT`, `.git.` nor `GIT~1`, and no
+/// name with a stream (`a:b`) or of a device.
+fn plain_name(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy();
+    if !cfg!(windows) {
+        return name != ".git";
+    }
+    let trimmed = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    let stem = trimmed.split('.').next().unwrap_or_default();
+    let device = matches!(stem, "con" | "prn" | "aux" | "nul")
+        || (stem.len() == 4 && ["com", "lpt"].contains(&&stem[..3]) && stem.as_bytes()[3].is_ascii_digit());
+    trimmed != ".git" && trimmed != "git~1" && !name.contains(':') && !device
 }
 
 /// Which files outside a thread's folder the clients may read: any of the machine's, but what the
@@ -60,7 +75,7 @@ pub struct Readable {
 
 impl Readable {
     pub fn new(home: &str, data: &Path, worked_in: &[&Path]) -> Self {
-        let real = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let real = |path: &Path| crate::platform::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         Self {
             home: PathBuf::from(home),
             data: real(data),
@@ -70,8 +85,11 @@ impl Readable {
 
     /// `path`, absolute or from `~/`, as an absolute path.
     pub fn absolute(&self, path: &str) -> Option<PathBuf> {
-        if let Some(rest) = path.strip_prefix("~/") {
+        if let Some(rest) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\").filter(|_| cfg!(windows))) {
             return Some(self.home.join(rest));
+        }
+        if crate::platform::is_remote(Path::new(path)) {
+            return None;
         }
         Path::new(path).is_absolute().then(|| PathBuf::from(path))
     }
@@ -79,7 +97,8 @@ impl Readable {
     /// The file at `path`, absolute or from `~/`, when the clients may read it.
     pub fn file(&self, path: &str) -> anyhow::Result<PathBuf> {
         let absolute = self.absolute(path).with_context(|| format!("{path} isn't an absolute path."))?;
-        let found = absolute.canonicalize().with_context(|| format!("{path} can't be opened."))?;
+        crate::platform::local_path(&absolute).with_context(|| format!("{path} can't be opened."))?;
+        let found = crate::platform::canonicalize(absolute).with_context(|| format!("{path} can't be opened."))?;
         let kept = found.starts_with(&self.data) && !self.worked_in.iter().any(|folder| found.starts_with(folder));
         if kept {
             bail!("{path} is the server's own.");
@@ -124,7 +143,7 @@ fn walk(root: &Path) -> Vec<String> {
             if kind.is_dir() && !SKIPPED.contains(&name.as_str()) {
                 folders.push(path);
             } else if kind.is_file() {
-                files.push(path.to_string_lossy().into_owned());
+                files.push(path.to_string_lossy().replace('\\', "/"));
             }
         }
     }
@@ -138,13 +157,16 @@ pub async fn list_files(root: &str, path: &str, environment: &Environment) -> an
     let mut entries = Vec::new();
     for entry in listed.filter_map(Result::ok) {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if name == ".git" {
+        if name.eq_ignore_ascii_case(".git") {
             continue;
         }
         entries.push(FileEntry { folder: entry.path().is_dir(), name, ignored: false });
     }
     entries.sort_by_key(|entry| (!entry.folder, entry.name.to_lowercase()));
-    let from_root = |entry: &FileEntry| Path::new(path).join(&entry.name).to_string_lossy().into_owned();
+    let from_root = |entry: &FileEntry| match path.trim_matches('/') {
+        "" => entry.name.clone(),
+        folder => format!("{folder}/{}", entry.name),
+    };
     let ignored = git::ignored(root, environment, &entries.iter().map(from_root).collect::<Vec<_>>()).await;
     for entry in &mut entries {
         entry.ignored = ignored.contains(&from_root(entry));
@@ -206,9 +228,20 @@ fn shown(kind: FileKind, size: u64) -> (FileKind, u64) {
     (kind, size)
 }
 
+/// What the folder browser lists the drives of a Windows server as, above each drive's root.
+pub const DRIVES: &str = "/";
+
 pub fn list_dir(path: Option<&str>, home: &str, icons: bool, hidden: bool) -> anyhow::Result<Message> {
     let path = PathBuf::from(path.filter(|path| !path.is_empty()).unwrap_or(home));
-    if !path.is_absolute() {
+    if cfg!(windows) && path == Path::new(DRIVES) {
+        return Ok(Message::Dir {
+            path: DRIVES.to_string(),
+            parent: None,
+            folders: crate::platform::drives(),
+            files: Vec::new(),
+        });
+    }
+    if !path.is_absolute() || crate::platform::is_remote(&path) {
         bail!("{} isn't an absolute path.", path.display());
     }
     let entries = std::fs::read_dir(&path).with_context(|| format!("{} can't be opened.", path.display()))?;
@@ -216,7 +249,12 @@ pub fn list_dir(path: Option<&str>, home: &str, icons: bool, hidden: bool) -> an
     let mut files = Vec::new();
     for entry in entries.filter_map(Result::ok) {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if name.starts_with('.') && !hidden {
+        let Ok(metadata) = std::fs::symlink_metadata(entry.path()) else { continue };
+        if (name.starts_with('.') || crate::platform::is_hidden(&metadata)) && !hidden {
+            continue;
+        }
+        // A link is followed only when it stays on this machine: opening a share signs in to it.
+        if crate::platform::local_path(&entry.path()).is_err() {
             continue;
         }
         if entry.path().is_dir() {
@@ -229,7 +267,10 @@ pub fn list_dir(path: Option<&str>, home: &str, icons: bool, hidden: bool) -> an
     files.sort_by_key(|name| name.to_lowercase());
     Ok(Message::Dir {
         path: path.to_string_lossy().into_owned(),
-        parent: path.parent().map(|parent| parent.to_string_lossy().into_owned()),
+        parent: match path.parent() {
+            None if cfg!(windows) => Some(DRIVES.to_string()),
+            parent => parent.map(|parent| parent.to_string_lossy().into_owned()),
+        },
         folders,
         files,
     })
@@ -249,6 +290,7 @@ pub async fn receive_upload<R: AsyncRead + Unpin>(
     }
     let name =
         Path::new(name).file_name().and_then(|name| name.to_str()).context("The attachment needs a file name.")?;
+    let name = &upload_name(name);
     let (folder, path) = match poster_of {
         Some(video) => {
             let folder = upload_folder(attachments, video).context("That video isn't on your server.")?;
@@ -274,6 +316,28 @@ pub async fn receive_upload<R: AsyncRead + Unpin>(
         bail!("The upload was cut off.");
     }
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// A name Windows takes for a file: a Mac's screenshot at `10:30:00` is kept as `10.30.00`, and
+/// what Windows refuses in a name is left out. Elsewhere the name stays.
+fn upload_name(name: &str) -> String {
+    if !cfg!(windows) {
+        return name.to_string();
+    }
+    let replaced: String = name
+        .chars()
+        .filter(|character| !character.is_control())
+        .map(|character| match character {
+            ':' => '.',
+            '<' | '>' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            other => other,
+        })
+        .collect();
+    let trimmed = replaced.trim_end_matches(['.', ' ']);
+    match trimmed.is_empty() || !plain_name(std::ffi::OsStr::new(trimmed)) {
+        true => format!("_{trimmed}"),
+        false => trimmed.to_string(),
+    }
 }
 
 /// The folder an uploaded file was given, if `path` is one of this server's uploads.
@@ -316,14 +380,28 @@ mod tests {
         std::fs::create_dir_all(root.join(".git")).unwrap();
         std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         std::fs::write(dir.path().join("secret"), "token").unwrap();
-        std::os::unix::fs::symlink(dir.path().join("secret"), root.join("link")).unwrap();
+        let linked = link(&dir.path().join("secret"), &root.join("link"));
         let root = root.to_string_lossy().into_owned();
 
-        assert!(inside(&root, "src/main.rs").unwrap().ends_with("project/src/main.rs"));
+        assert!(inside(&root, "src/main.rs").unwrap().ends_with(Path::new("project").join("src").join("main.rs")));
         assert!(inside(&root, "").unwrap().ends_with("project"));
-        for refused in ["../secret", "src/../../secret", "/etc/hosts", "link", ".git", ".git/config", "missing"] {
+        let outside = if cfg!(windows) { r"C:\Windows\win.ini" } else { "/etc/hosts" };
+        for refused in ["../secret", "src/../../secret", outside, ".git", ".git/config", "missing"] {
             assert!(inside(&root, refused).is_err(), "{refused}");
         }
+        assert!(!linked || inside(&root, "link").is_err());
+        if cfg!(windows) {
+            for refused in [".GIT/config", ".git./config", "GIT~1/config", "src/main.rs:stream", "con", r"\\host\share"]
+            {
+                assert!(inside(&root, refused).is_err(), "{refused}");
+            }
+        }
+    }
+
+    /// Links `link` to the file `target`; false where the machine can't (Windows outside Developer
+    /// Mode).
+    fn link(target: &Path, link: &Path) -> bool {
+        crate::platform::link_file(target, link).unwrap()
     }
 
     #[test]
@@ -340,18 +418,18 @@ mod tests {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        std::os::unix::fs::symlink(data.join("device.key"), home.join("key")).unwrap();
+        let linked = link(&data.join("device.key"), &home.join("key"));
         let readable = Readable::new(&home.to_string_lossy(), &data, &[&worktrees]);
         let at = |path: &Path| path.to_string_lossy().into_owned();
 
         assert!(readable.file(&at(&home.join("clone/src/keys.ts"))).is_ok());
         assert!(readable.file("~/clone/src/keys.ts").is_ok());
         assert!(readable.file(&at(&worktrees.join("a/notes.md"))).is_ok());
-        for refused in
-            [at(&data.join("device.key")), at(&home.join("key")), at(&home.join("clone")), "clone/src/keys.ts".into()]
-        {
+        for refused in [at(&data.join("device.key")), at(&home.join("clone")), "clone/src/keys.ts".into()] {
             assert!(readable.file(&refused).is_err(), "{refused}");
         }
+        assert!(!linked || readable.file(&at(&home.join("key"))).is_err());
+        assert!(readable.file(r"\\host\share\x.png").is_err(), "a path on another machine is never opened");
     }
 
     async fn upload(attachments: &Path, name: &str, poster_of: Option<&str>) -> anyhow::Result<String> {

@@ -8,11 +8,15 @@ license.workspace = true
 name = "motile"
 path = "src/main.rs"
 
+[[bin]]
+name = "motilew"
+path = "src/motilew.rs"
+
 [dependencies]
 alacritty_terminal = { version = "0.26", default-features = false }
 motile-protocol = { workspace = true, features = ["auth-client", "relay"] }
 motile-openui.workspace = true
-motile-voice = { workspace = true, features = ["whisper"] }
+motile-voice.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
 anyhow.workspace = true
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "json", "ws"] }
@@ -34,7 +38,6 @@ rand = "0.10"
 resvg = { version = "0.50", default-features = false }
 rmcp = { version = "3.5", features = ["server", "client", "macros", "transport-streamable-http-server"] }
 rusqlite.workspace = true
-rustix-openpty = "0.2"
 serde.workspace = true
 serde_json.workspace = true
 tar = "0.4"
@@ -50,6 +53,19 @@ uuid.workspace = true
 zstd = "0.13"
 cliclack = "0.5"
 console = "0.16"
+dunce = "1"
+
+# Windows on ARM dictates with the cloud providers only: whisper.cpp doesn't build there with MSVC.
+[target.'cfg(not(all(windows, target_arch = "aarch64")))'.dependencies]
+motile-voice = { workspace = true, features = ["whisper"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix-openpty = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi"] }
+windows-registry = "0.6"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Environment", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_StationsAndDesktops", "Win32_System_IO", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_Networking_WinSock", "Win32_Graphics_Gdi"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 openh264 = "0.9"

@@ -101,6 +101,29 @@ pub fn arguments(turn: &Turn) -> Vec<String> {
     arguments
 }
 
+/// The arguments with the long ones moved into files in `folder`, which has to last as long as the
+/// process: Windows caps a command line at 32767 characters, and the instructions alone come close.
+pub fn into_files(arguments: Vec<String>, folder: &Path) -> std::io::Result<Vec<String>> {
+    let mut moved = Vec::with_capacity(arguments.len());
+    let mut arguments = arguments.into_iter();
+    while let Some(argument) = arguments.next() {
+        let file = match argument.as_str() {
+            "--append-system-prompt" => Some(("--append-system-prompt-file", "instructions.md")),
+            "--mcp-config" => Some(("--mcp-config", "mcp.json")),
+            _ => None,
+        };
+        let (Some((flag, name)), Some(value)) = (file, arguments.as_slice().first()) else {
+            moved.push(argument);
+            continue;
+        };
+        let path = folder.join(name);
+        std::fs::write(&path, value)?;
+        arguments.next();
+        moved.extend([flag.to_string(), path.to_string_lossy().into_owned()]);
+    }
+    Ok(moved)
+}
+
 /// The MCP servers a process is given, the tools it uses without asking and those it doesn't get.
 struct McpSetup {
     servers: serde_json::Map<String, Value>,
@@ -196,6 +219,11 @@ pub fn answer(approval: &Approval, allow: bool, answers: &HashMap<String, String
 
 fn control(request: Value) -> String {
     format!("{}\n", json!({"type": "control_request", "request_id": random_id(), "request": request}))
+}
+
+/// The line that stops the turn the process is on, as its SDK's `interrupt()` does.
+pub fn interrupt() -> String {
+    control(json!({"subtype": "interrupt"}))
 }
 
 /// Lines that give a running process the settings of its thread that changed.
@@ -1607,6 +1635,24 @@ mod tests {
         assert!(allowed.contains(&"mcp__motile__start_agent"), "{allowed:?}");
         assert!(allowed.contains(&"mcp__linear"), "the gateway's MCP servers ask as their tools' permissions say");
         assert!(!arguments.iter().any(|argument| argument.contains("secret")));
+    }
+
+    #[test]
+    fn the_long_arguments_go_through_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let arguments =
+            ["-p", "--mcp-config", "{\"mcpServers\":{}}", "--append-system-prompt", "Be brief.", "--model", "opus"]
+                .map(String::from)
+                .into();
+        let moved = into_files(arguments, folder.path()).unwrap();
+        let instructions = folder.path().join("instructions.md").to_string_lossy().into_owned();
+        let config = folder.path().join("mcp.json").to_string_lossy().into_owned();
+        assert_eq!(
+            moved,
+            ["-p", "--mcp-config", &config, "--append-system-prompt-file", &instructions, "--model", "opus"]
+        );
+        assert_eq!(std::fs::read_to_string(&instructions).unwrap(), "Be brief.");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "{\"mcpServers\":{}}");
     }
 
     #[test]

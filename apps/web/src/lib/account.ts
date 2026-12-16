@@ -34,7 +34,12 @@ export type RemovedServer = {
   removed_at: number
 }
 
-export type InstallCommand = { command: string; expires_at: number }
+export type InstallCommand = {
+  command: string
+  // The same command for a Windows server, in PowerShell.
+  windows_command?: string
+  expires_at: number
+}
 
 type Me = {
   user: Account["user"] | null

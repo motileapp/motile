@@ -334,6 +334,7 @@ async fn a_renamed_server_and_client_take_their_machines_new_names(db: PgPool) {
         auth_url: auth.base.clone(),
         name: None,
         assume_defaults: true,
+        install_nothing: true,
         skip_service: true,
     };
     setup::setup(&server_data, setup_options).await.unwrap();
@@ -381,6 +382,7 @@ async fn a_bot_shows_apart_from_the_threads_chats_through_its_thread_and_is_kept
         auth_url: auth.base.clone(),
         name: Some("build-box".into()),
         assume_defaults: true,
+        install_nothing: true,
         skip_service: true,
     };
     setup::setup(&server_data, setup_options).await.unwrap();
@@ -475,6 +477,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         auth_url: auth.base.clone(),
         name: Some("build-box".into()),
         assume_defaults: true,
+        install_nothing: true,
         skip_service: true,
     };
     setup::setup(&server_data, setup_options).await.unwrap();
@@ -788,6 +791,7 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
             auth_url: auth.base.clone(),
             name: Some(name.to_string()),
             assume_defaults: true,
+            install_nothing: true,
             skip_service: true,
         };
         setup::setup(data, setup_options).await.unwrap();
@@ -1000,6 +1004,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         auth_url: auth.base.clone(),
         name: Some("build-box".into()),
         assume_defaults: true,
+        install_nothing: true,
         skip_service: true,
     };
     setup::setup(&server_data, setup_options).await.unwrap();
@@ -1183,6 +1188,7 @@ async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: 
             auth_url: auth.base.clone(),
             name: Some(name.to_string()),
             assume_defaults: true,
+            install_nothing: true,
             skip_service: true,
         };
         setup::setup(data, setup_options).await.unwrap();

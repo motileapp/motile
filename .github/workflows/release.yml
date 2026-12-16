@@ -72,6 +72,44 @@ jobs:
           name: linux-${{ matrix.target }}
           path: "*.tar.gz"
 
+  # The server for Windows: both of its programs, motile.exe for the console and motilew.exe, which
+  # the scheduled task runs with none, in one zip.
+  windows:
+    strategy:
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Version
+        run: scripts/release-version.sh
+      - name: Toolchain
+        run: rustup update stable --no-self-update && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: server-${{ matrix.target }}
+      - name: Build
+        run: cargo build --release -p motile-server --target ${{ matrix.target }}
+      - name: Package
+        shell: pwsh
+        run: |
+          $release = "target/${{ matrix.target }}/release"
+          Compress-Archive -Path "$release/motile.exe", "$release/motilew.exe" -DestinationPath "motile-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.target }}
+          path: "motile-*.zip"
+
   gpui:
     strategy:
       matrix:
@@ -173,7 +211,7 @@ jobs:
 
   # The release is the latest one as soon as it exists, so it is made once, with every file.
   publish:
-    needs: [linux, gpui, macos, android]
+    needs: [linux, windows, gpui, macos, android]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

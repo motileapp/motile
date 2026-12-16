@@ -130,6 +130,7 @@ enum class Symbol(val character: String?) {
     OpenSUSE(null),
     AlpineLinux(null),
     NixOS(null),
+    Windows(null),
     /** Linear's logo, which Lucide doesn't have. */
     Linear(null),
     Link("\uE102"),

@@ -361,6 +361,28 @@ extension CoreBridge {
         text.withCString { motile_collapses($0) }
     }
 
+    /// The last part of a server's path, `x` of `/a/x` and of `C:\a\x`, answered at once on any thread.
+    static func pathName(_ path: String) -> String {
+        answer(path) { motile_path_name($0) }
+    }
+
+    /// The folder a server's path is in, empty at a root, answered at once on any thread.
+    static func pathParent(_ path: String) -> String {
+        answer(path) { motile_path_parent($0) }
+    }
+
+    /// What a server's path says before its name: `C:\a\` of `C:\a\x`, `src/` of `src/x`.
+    static func pathFolder(_ path: String) -> String {
+        let name = pathName(path)
+        return path.hasSuffix(name) ? String(path.dropLast(name.count)) : ""
+    }
+
+    private static func answer(_ input: String, _ ask: (UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?) -> String {
+        guard let answer = input.withCString(ask) else { return "" }
+        defer { motile_free_string(answer) }
+        return String(cString: answer)
+    }
+
     /// Asks the core's map maths (`map::map_json`) a question, answered at once on any thread:
     /// a camera, a line or nothing.
     static func uiMap(_ question: [String: Any]) -> Any? {

@@ -38,6 +38,14 @@ char *motile_model_search(const char *input_json);
 // Whether a message of `text_utf8` is shown cut, for the copy shown while it travels, on any thread.
 bool motile_collapses(const char *text_utf8);
 
+// The last part of a server's path, `x` of `/a/x` and of `C:\a\x`, on any thread. Free the
+// answer with `motile_free_string`.
+char *motile_path_name(const char *path_utf8);
+
+// The folder a server's path is in, empty at a root, on any thread. Free the answer with
+// `motile_free_string`.
+char *motile_path_parent(const char *path_utf8);
+
 // The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`),
 // on any thread. Free the answer with `motile_free_string`.
 char *motile_snooze(const char *input_json);

@@ -41,8 +41,8 @@ pub fn find(readable: &Readable, named: &str, folder: &str, worked_in: &[PathBuf
 
 /// Where the path is inside the folder once both are resolved, as `/tmp` is `/private/tmp` on a Mac.
 fn within_really(path: &str, folder: &str) -> Option<String> {
-    let path = std::fs::canonicalize(path).ok()?;
-    let folder = std::fs::canonicalize(folder).ok()?;
+    let path = crate::platform::canonicalize(path).ok()?;
+    let folder = crate::platform::canonicalize(folder).ok()?;
     file_links::within(path.to_str()?, folder.to_str()?)
 }
 
@@ -53,12 +53,23 @@ pub fn changed_into(command: &str, cwd: &Path) -> Vec<PathBuf> {
     let mut current = Some(cwd.to_path_buf());
     for step in command.split(['&', '|', ';', '\n', '(', ')']) {
         let mut words = step.split_whitespace();
-        if words.next() != Some("cd") {
+        let changes = words.next().is_some_and(|word| {
+            matches!(word.to_ascii_lowercase().as_str(), "cd" | "chdir" | "set-location" | "sl" | "pushd")
+        });
+        if !changes {
             continue;
         }
-        let Some(operand) = words.find(|word| !word.starts_with('-')) else { continue };
+        let Some(operand) = words.find(|word| !word.starts_with('-') && !word.eq_ignore_ascii_case("/d")) else {
+            continue;
+        };
         let operand = operand.trim_matches(['"', '\'']);
-        let expanded = operand.contains(['$', '`', '*', '?', '[', '{', '~']);
+        let expanded = operand.contains(['$', '`', '*', '?', '[', '{', '~', '%']);
+        let windows = motile_protocol::paths::from_git_bash(operand);
+        if cfg!(windows) && !expanded && motile_protocol::paths::is_drive_path(&windows) {
+            current = Some(PathBuf::from(windows));
+            folders.extend(current.clone());
+            continue;
+        }
         current = match current.filter(|_| !expanded) {
             Some(at) => file_links::normal(&at.join(operand).to_string_lossy()).map(PathBuf::from),
             None if !expanded && operand.starts_with('/') => file_links::normal(operand).map(PathBuf::from),
@@ -101,7 +112,7 @@ fn matches<'a>(named: &str, root: &str, files: &'a [String]) -> Vec<&'a String> 
 /// `named` without the folders it starts with that `root` ends with: `api/src/a.rs` in `/srv/api`.
 fn past_repeated_end(named: &str, root: &str) -> Option<String> {
     let parts: Vec<&str> = named.split('/').collect();
-    let root: Vec<&str> = root.split('/').filter(|part| !part.is_empty()).collect();
+    let root = motile_protocol::paths::components(root);
     (1..=root.len().min(parts.len() - 1))
         .rev()
         .find(|count| root[root.len() - count..] == parts[..*count])
@@ -223,7 +234,7 @@ mod tests {
     #[test]
     fn a_named_file_is_found_in_the_folder_then_where_the_agent_worked() {
         let temporary = tempfile::tempdir().unwrap();
-        let dir = temporary.path().canonicalize().unwrap();
+        let dir = crate::platform::canonicalize(temporary.path()).unwrap();
         let folder = dir.join("project");
         let clone = dir.join("clone");
         write(&[folder.join("src/hub.rs"), clone.join("src/hub.rs"), clone.join("packages/keys.ts")]);
@@ -268,7 +279,7 @@ mod tests {
     #[tokio::test]
     async fn names_are_searched_in_the_folder_then_the_projects_then_where_the_agent_worked() {
         let temporary = tempfile::tempdir().unwrap();
-        let dir = temporary.path().canonicalize().unwrap();
+        let dir = crate::platform::canonicalize(temporary.path()).unwrap();
         let (folder, web, docs, clone) = (dir.join("api"), dir.join("web"), dir.join("docs"), dir.join("clone"));
         write(&[
             folder.join("src/hub.rs"),
