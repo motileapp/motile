@@ -2265,7 +2265,12 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let c = colors(cx);
     let group: SharedString = format!("{}-agent", model.row.id).into();
     let place = agent.card;
-    let inset = if place.is_some() { CARD_PADDING } else { 0. };
+    let lines_up = lines_up_with_bubbles(model, ctx, cx);
+    let inset = match (place, lines_up) {
+        (Some(_), _) => CARD_PADDING,
+        (None, true) => BUBBLE_PADDING,
+        (None, false) => 0.,
+    };
     let above = if place == Some(CardPlace::First) { CARD_ABOVE } else { 0. };
     let below = if place == Some(CardPlace::Last) { CARD_BELOW } else { 0. };
     let overhang = Radius::LG + 1.;
@@ -2289,7 +2294,11 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     });
     // In a card the light keeps as far from the card's border as from the next row's light, in the
     // card's accent.
-    let side = if place.is_some() { CARD_LIGHT } else { -AGENT_BLEED };
+    let side = match (place, lines_up) {
+        (Some(_), _) => CARD_LIGHT,
+        (None, true) => 0.,
+        (None, false) => -AGENT_BLEED,
+    };
     let light = Highlight::new().radius(Radius::MD).inset(edges(above + LIGHT_GAP, side, below + LIGHT_GAP, side));
     let light = if place.is_some() { light.fill(c.card_accent) } else { light };
     let avatar = crate::ui::AgentAvatar::new(agent.agent).state(agent.state).bot(agent.bot.clone());
@@ -2328,7 +2337,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let (store, item, thread) = (ctx.store.clone(), model.row.item.clone(), agent.thread.clone());
     let (side_chat, server_id) = (ctx.side_chat.clone(), agent.server_id.clone());
     let bot = agent.bot.as_ref().map(|bot| bot.bot_id.clone());
-    div()
+    let row = div()
         .id(group.clone())
         .group(group.clone())
         .relative()
@@ -2357,7 +2366,23 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
                     cx.notify();
                 })
             })
-        })
+        });
+    agent_room(row, model, lines_up, ctx, cx)
+}
+
+/// In a chat, outside a fold, an agent's row lines up with the bubbles: it is as wide as theirs,
+/// its light is their box, and what it shows stands in as far as their text.
+fn lines_up_with_bubbles(model: &RowModel, ctx: &RowContext, cx: &App) -> bool {
+    is_chat(ctx, cx) && !model.row.in_fold
+}
+
+/// An agent's row in the room it keeps: a run's gap above it right under a bubble, and as wide as
+/// the bubbles where it lines up with them.
+fn agent_room(row: impl IntoElement, model: &RowModel, lines_up: bool, ctx: &RowContext, cx: &App) -> AnyElement {
+    div()
+        .pt(px(if model.row.under_bubble { CHAT_RUN_GAP } else { 0. }))
+        .when(lines_up, |room| room.max_w(px(box_width(ctx, cx))))
+        .child(row)
         .into_any_element()
 }
 
@@ -2381,16 +2406,19 @@ fn agents_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         None => duration_ms.map(duration).unwrap_or_default(),
     };
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
-    div()
+    let lines_up = lines_up_with_bubbles(model, ctx, cx);
+    let (inset, side) = if lines_up { (BUBBLE_PADDING, 0.) } else { (0., -AGENT_BLEED) };
+    let row = div()
         .id(group.clone())
         .group(group.clone())
         .relative()
-        .child(crate::ui::highlight(group, Radius::MD, edges(2., -AGENT_BLEED, 2., -AGENT_BLEED), false, cx))
+        .px(px(inset))
+        .child(crate::ui::highlight(group, Radius::MD, edges(2., side, 2., side), false, cx))
         .child(agent_line_box(avatars, title, line, time, Some(*open), cx))
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
-        })
-        .into_any_element()
+        });
+    agent_room(row, model, lines_up, ctx, cx)
 }
 
 /// Each count in its state's colour, between muted dots.
