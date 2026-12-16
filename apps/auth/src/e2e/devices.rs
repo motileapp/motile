@@ -18,6 +18,11 @@ async fn the_install_command_links_one_server_to_the_account(db: PgPool) {
     let token = auth.client.create_enroll_token(&client).await.unwrap();
     let command = format!("curl -fsSL {INSTALL_URL} | MOTILE_AUTH_URL={} sh -s -- {}", auth.base, token.token);
     assert_eq!(token.command, command);
+    let windows = format!(
+        "$env:MOTILE_AUTH_URL='{}'; $env:MOTILE_CODE='{}'; irm {INSTALL_URL}.ps1 | iex",
+        auth.base, token.token
+    );
+    assert_eq!(token.windows_command.as_deref(), Some(windows.as_str()));
     assert_eq!(token.token.len(), 8);
     assert!(token.token.chars().all(|character| character.is_ascii_uppercase() || character.is_ascii_digit()));
     assert!(token.expires_at > now() + 14.0 * 60.0 && token.expires_at <= now() + 15.0 * 60.0);

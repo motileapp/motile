@@ -1658,7 +1658,7 @@ final class AppStore {
     /// worktree.
     var composerProjectLine: [String]? {
         let project = composerProject
-        let folder = selectedThread.map { ($0.cwd as NSString).lastPathComponent }
+        let folder = selectedThread.map { CoreBridge.pathName($0.cwd) }
         guard let name = project?.name ?? folder else { return nil }
         if draftUsesWorktree, let start = draftStart { return [name, start, "New Worktree"] }
         guard let branch = project?.branch else { return [name] }
@@ -1710,7 +1710,7 @@ final class AppStore {
         let hasFolder = !project.noProject || selectedThread != nil
         return PanelTarget(
             key: draftKey, serverID: project.serverID, projectID: project.id, threadID: selectedThread?.id,
-            name: hasFolder ? ((folder ?? project.path) as NSString).lastPathComponent : project.name, hasFolder: hasFolder,
+            name: hasFolder ? CoreBridge.pathName(folder ?? project.path) : project.name, hasFolder: hasFolder,
             repository: hasFolder && project.branch != nil, worktree: project.worktree != nil, awaitsWorktree: awaitsWorktree,
             pullRequest: awaitsWorktree ? nil : (selectedThread?.pullRequest ?? project.git?.pullRequest)?.number)
     }
@@ -2601,7 +2601,7 @@ final class AppStore {
         if let project = projects.first(where: { $0.serverID == serverID && $0.path == trimmed }) {
             return goTo(project)
         }
-        let name = (trimmed as NSString).lastPathComponent
+        let name = CoreBridge.pathName(trimmed)
         core.send("request", ["server_id": serverID, "request": ["type": "add_project", "path": path]]) { [weak self] result in
             guard let self else { return }
             switch result {

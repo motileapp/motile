@@ -26,6 +26,33 @@ use tokio::io::AsyncReadExt;
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
+/// The variables of the user's login the driver runs with.
+#[cfg(unix)]
+const KEPT_VARIABLES: [&str; 8] = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL"];
+/// Those, and those every Windows program expects to find.
+#[cfg(windows)]
+const KEPT_VARIABLES: [&str; 14] = [
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "SystemDrive",
+    "WINDIR",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "TEMP",
+    "TMP",
+    "COMSPEC",
+    "ProgramData",
+    "USERNAME",
+    "HOME",
+];
+
+/// Windows names its variables in any case.
+fn same_variable(name: &str, other: &str) -> bool {
+    if cfg!(windows) { name.eq_ignore_ascii_case(other) } else { name == other }
+}
+
 /// What the agents know the driver's MCP server by.
 pub const SERVER_NAME: &str = "cua-driver";
 /// Names a driver to use in place of the release, for the tests and the dev apps. With it there is
@@ -133,8 +160,13 @@ pub struct ComputerUse {
 
 impl ComputerUse {
     pub fn new(folder: PathBuf, login: &HashMap<String, String>, enabled: bool) -> Arc<Self> {
-        let kept = ["PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL"];
-        let login = kept.iter().filter_map(|name| Some((name.to_string(), login.get(*name)?.clone()))).collect();
+        let login = KEPT_VARIABLES
+            .iter()
+            .filter_map(|name| {
+                let (_, value) = login.iter().find(|(kept, _)| same_variable(kept, name))?;
+                Some((name.to_string(), value.clone()))
+            })
+            .collect();
         Arc::new(Self {
             folder,
             login,
@@ -255,11 +287,13 @@ impl ComputerUse {
         let screen = self.screen(runtime, stand_in.is_some()).await?;
         let (screen_variables, own_display) = (screen.variables.clone(), screen.own_display.clone());
 
-        let socket = runtime.join("driver.sock");
+        let socket = endpoint(runtime);
         let _ = std::fs::remove_file(&socket);
         let driver_variables = self.driver_variables();
-        let mut driver = Command::new(&program);
+        let (command, before) = invocation(&program);
+        let mut driver = crate::platform::command(&command);
         driver
+            .args(&before)
             .args(serve_arguments(&socket))
             .env_clear()
             .envs(self.login.iter().cloned())
@@ -270,14 +304,14 @@ impl ComputerUse {
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let mut driver = driver.spawn().context("The computer use driver couldn't be started.")?;
+        let (mut driver, _group) = spawn(&mut driver).context("The computer use driver couldn't be started.")?;
         if let Some(pid) = driver.id() {
-            remember_driver(&self.folder, pid, &program);
+            remember_driver(&self.folder, pid, &command);
         }
         // Held apart, since waiting for the driver would close it.
         let _input = driver.stdin.take();
         let stderr = keep_stderr(&mut driver);
-        if let Err(error) = wait_for_socket(&socket, &mut driver).await {
+        if let Err(error) = wait_for_endpoint(&socket, &mut driver).await {
             let said = stderr.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
             return Err(error.context(said.trim().to_string()));
         }
@@ -287,8 +321,8 @@ impl ComputerUse {
         let run = self.runs.fetch_add(1, Ordering::Relaxed) + 1;
         variables.push((RUN_VARIABLE.to_string(), run.to_string()));
         self.set_access(Some(DriverAccess {
-            command: program,
-            arguments: mcp_arguments(&socket),
+            command,
+            arguments: [before, mcp_arguments(&socket)].concat(),
             variables,
             screen: screen_variables,
             own_display: own_display.clone(),
@@ -418,6 +452,7 @@ pub async fn open_privacy_settings(pane: PrivacyPane) -> anyhow::Result<()> {
     }
 }
 
+#[cfg(unix)]
 fn stand_in() -> bool {
     std::env::var_os(STAND_IN).is_some_and(|path| !path.is_empty())
 }
@@ -467,16 +502,38 @@ fn stop_leftover_driver(folder: &Path) {
     let Ok(kept) = std::fs::read_to_string(&file) else { return };
     let _ = std::fs::remove_file(&file);
     let Some((pid, program)) = kept.split_once('\n') else { return };
-    let Ok(pid) = pid.parse::<libc::pid_t>() else { return };
-    if pid <= 0 || pid == std::process::id() as libc::pid_t {
+    let Ok(pid) = pid.parse::<u32>() else { return };
+    if pid == 0 || pid == std::process::id() {
         return;
     }
-    let Ok(program) = std::fs::canonicalize(program) else { return };
-    let Some(running) = executable(pid).and_then(|path| std::fs::canonicalize(path).ok()) else { return };
+    let Ok(program) = crate::platform::canonicalize(program) else { return };
+    kill_if_running(pid, &program);
+}
+
+#[cfg(unix)]
+fn kill_if_running(pid: u32, program: &Path) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    let Some(running) = executable(pid).and_then(|path| crate::platform::canonicalize(path).ok()) else { return };
     if running != program {
         return;
     }
     unsafe { libc::kill(pid, libc::SIGKILL) };
+}
+
+/// Ends the process with `TerminateProcess` when it still runs `program`.
+#[cfg(windows)]
+fn kill_if_running(pid: u32, program: &Path) {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let pid = Pid::from_u32(pid);
+    let Ok(mut system) = System::new() else { return };
+    let refresh = ProcessRefreshKind::nothing().with_exe(UpdateKind::Always);
+    system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, refresh);
+    let Some(process) = system.process(pid) else { return };
+    let running = process.exe().and_then(|path| crate::platform::canonicalize(path).ok());
+    let same = running.is_some_and(|running| running == program);
+    if same {
+        process.kill();
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -491,9 +548,54 @@ fn executable(pid: libc::pid_t) -> Option<PathBuf> {
     Some(PathBuf::from(std::ffi::OsString::from_vec(buffer)))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn executable(pid: libc::pid_t) -> Option<PathBuf> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok()
+}
+
+/// The program to start for the driver, and the arguments before its own. A stand-in that is a
+/// script runs under Python on Windows, which can't start a script by itself, as `python.exe`
+/// directly, so that the process is the driver's.
+fn invocation(program: &Path) -> (PathBuf, Vec<String>) {
+    let runnable = program.extension().is_some_and(|extension| {
+        ["exe", "cmd", "bat", "com"].iter().any(|runnable| extension.eq_ignore_ascii_case(runnable))
+    });
+    match cfg!(windows) && !runnable {
+        true => {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let python = crate::platform::find_executable("python", std::env::split_paths(&path));
+            (python.unwrap_or_else(|| PathBuf::from("python")), vec![program.display().to_string()])
+        }
+        false => (program.to_path_buf(), Vec::new()),
+    }
+}
+
+/// Starts the driver. On Windows in a job of its own, which ends with it, so that the helpers it
+/// starts end too.
+#[cfg(unix)]
+fn spawn(command: &mut Command) -> std::io::Result<(Child, ())> {
+    Ok((command.spawn()?, ()))
+}
+
+#[cfg(windows)]
+fn spawn(command: &mut Command) -> std::io::Result<(Child, crate::platform::Group)> {
+    crate::platform::spawn_group(command)
+}
+
+/// Where the driver listens: a socket in `runtime` on Unix, and on Windows a named pipe that is
+/// new for every start, named after `runtime`, so that a driver left running never answers for
+/// the new one.
+#[cfg(unix)]
+fn endpoint(runtime: &Path) -> PathBuf {
+    runtime.join("driver.sock")
+}
+
+#[cfg(windows)]
+fn endpoint(runtime: &Path) -> PathBuf {
+    static STARTS: AtomicU64 = AtomicU64::new(0);
+    let start = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
+    let named = runtime.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    PathBuf::from(format!(r"\\.\pipe\{named}-{}-{start}", std::process::id()))
 }
 
 /// The folder of the driver's socket and the screen's session bus, removed once they stop.
@@ -509,15 +611,27 @@ impl Drop for Runtime {
 /// server's own folder can be too deep.
 fn runtime_folder(folder: &Path) -> anyhow::Result<PathBuf> {
     use sha2::Digest;
-    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     let named = hex::encode(&sha2::Sha256::digest(folder.as_os_str().as_encoded_bytes())[..6]);
     let runtime = std::env::temp_dir().join(format!("motile-cua-{named}"));
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(&runtime);
-    let metadata = std::fs::metadata(&runtime).context("The computer use driver has no folder for its socket.")?;
+    create_private(&runtime)?;
+    Ok(runtime)
+}
+
+#[cfg(unix)]
+fn create_private(runtime: &Path) -> anyhow::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+    let _ = std::fs::DirBuilder::new().mode(0o700).create(runtime);
+    let metadata = std::fs::metadata(runtime).context("The computer use driver has no folder for its socket.")?;
     if metadata.uid() != unsafe { libc::getuid() } || metadata.mode() & 0o077 != 0 {
         bail!("{} belongs to someone else.", runtime.display());
     }
-    Ok(runtime)
+    Ok(())
+}
+
+/// The user's own temporary folder, under their profile, keeps others out already.
+#[cfg(windows)]
+fn create_private(runtime: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(runtime).context("The computer use driver has no folder of its own.")
 }
 
 fn keep_stderr(driver: &mut Child) -> Arc<Mutex<String>> {
@@ -542,9 +656,9 @@ fn keep_stderr(driver: &mut Child) -> Arc<Mutex<String>> {
     kept
 }
 
-async fn wait_for_socket(socket: &Path, driver: &mut Child) -> anyhow::Result<()> {
+async fn wait_for_endpoint(endpoint: &Path, driver: &mut Child) -> anyhow::Result<()> {
     let started = tokio::time::Instant::now();
-    while !socket.exists() {
+    while !listens(endpoint).await {
         if let Ok(Some(status)) = driver.try_wait() {
             bail!("The computer use driver stopped as it started ({status}).");
         }
@@ -554,6 +668,26 @@ async fn wait_for_socket(socket: &Path, driver: &mut Child) -> anyhow::Result<()
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     Ok(())
+}
+
+#[cfg(unix)]
+async fn listens(socket: &Path) -> bool {
+    socket.exists()
+}
+
+/// Whether the pipe is there, without taking one of its connections: waiting for it fails at once
+/// with "not found" until the driver made it, and times out when every instance is busy.
+#[cfg(windows)]
+async fn listens(pipe: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{ERROR_SEM_TIMEOUT, GetLastError};
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+    let name: Vec<u16> = pipe.as_os_str().encode_wide().chain([0]).collect();
+    let waited = tokio::task::spawn_blocking(move || {
+        let ready = unsafe { WaitNamedPipeW(name.as_ptr(), 1) } != 0;
+        ready || unsafe { GetLastError() } == ERROR_SEM_TIMEOUT
+    });
+    waited.await.unwrap_or(false)
 }
 
 /// What the agents are told while they have the driver.
@@ -623,7 +757,7 @@ mod tests {
     fn the_driver_keeps_its_state_apart_and_reports_nothing() {
         let computer_use = ComputerUse::new(PathBuf::from("/data/computer-use"), &HashMap::new(), true);
         let variables: HashMap<String, String> = computer_use.driver_variables().into_iter().collect();
-        assert_eq!(variables["CUA_DRIVER_RS_HOME"], "/data/computer-use/state");
+        assert_eq!(Path::new(&variables["CUA_DRIVER_RS_HOME"]), Path::new("/data/computer-use").join("state"));
         assert_eq!(variables["CUA_DRIVER_RS_TELEMETRY_ENABLED"], "false");
         assert_eq!(variables["CUA_DRIVER_RS_UPDATE_CHECK"], "false");
     }
@@ -639,6 +773,7 @@ mod tests {
         assert!(runtime.0.join("driver.sock").as_os_str().len() < 104, "{}", runtime.0.display());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_driver_left_by_the_server_before_is_stopped_and_a_process_that_took_its_pid_is_not() {
         use std::os::unix::process::ExitStatusExt;
@@ -659,6 +794,41 @@ mod tests {
         other.wait().unwrap();
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_driver_left_by_the_server_before_is_stopped_and_a_process_that_took_its_pid_is_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let waits =
+            || std::process::Command::new(system.join("ping.exe")).args(["-n", "30", "127.0.0.1"]).spawn().unwrap();
+
+        let mut left = waits();
+        remember_driver(folder.path(), left.id(), &system.join("ping.exe"));
+        stop_leftover_driver(folder.path());
+        assert!(!left.wait().unwrap().success());
+        assert!(!folder.path().join(DRIVER_FILE).exists());
+
+        let mut other = waits();
+        remember_driver(folder.path(), other.id(), &system.join("cmd.exe"));
+        stop_leftover_driver(folder.path());
+        assert!(other.try_wait().unwrap().is_none());
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn each_start_of_the_driver_listens_on_a_pipe_of_its_own() {
+        let runtime = Path::new(r"C:\Users\me\AppData\Local\Temp\motile-cua-0123456789ab");
+        let (first, second) = (endpoint(runtime), endpoint(runtime));
+        assert!(first.to_string_lossy().starts_with(r"\\.\pipe\motile-cua-0123456789ab-"), "{}", first.display());
+        assert_ne!(first, second);
+        let (python, before) = invocation(Path::new(r"C:\repo\scripts\fake-cua-driver"));
+        assert_eq!(python.file_stem().map(|stem| stem.to_ascii_lowercase()), Some("python".into()));
+        assert_eq!(before, [r"C:\repo\scripts\fake-cua-driver"]);
+        assert_eq!(invocation(Path::new(r"C:\cua\cua-driver.exe")).1, Vec::<String>::new());
+    }
+
     #[test]
     fn agents_on_a_server_without_a_desktop_are_told_where_their_apps_show() {
         let access = DriverAccess {
@@ -676,6 +846,7 @@ mod tests {
         assert!(instructions(&own).contains("display :90"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_driver_that_starts_is_given_to_the_agents_until_computer_use_is_turned_off() {
         let folder = tempfile::tempdir().unwrap();

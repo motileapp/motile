@@ -15,6 +15,8 @@ use crate::hub::Hub;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(windows)]
+mod windows;
 
 const EVERY: Duration = Duration::from_secs(2);
 /// In the stand-in screen's folder, a dialog that says what the file holds while it exists.
@@ -79,7 +81,9 @@ fn windows(stand_in: Option<&Path>) -> Vec<Window> {
     }
     #[cfg(target_os = "macos")]
     return macos::windows();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return self::windows::windows();
+    #[cfg(not(any(target_os = "macos", windows)))]
     Vec::new()
 }
 
@@ -91,7 +95,9 @@ fn text(stand_in: Option<&Path>, window: u32) -> Option<String> {
     }
     #[cfg(target_os = "macos")]
     return macos::text(window).map(|lines| said(&lines)).filter(|text| !text.is_empty());
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    return self::windows::text(window).map(|lines| said(&lines)).filter(|text| !text.is_empty());
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         let _ = window;
         None

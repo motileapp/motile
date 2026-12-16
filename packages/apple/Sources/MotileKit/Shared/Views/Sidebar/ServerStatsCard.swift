@@ -288,6 +288,7 @@ extension ServerStats.Row.Mark {
         case .opensuse: .openSUSE
         case .alpine: .alpineLinux
         case .nixos: .nixOS
+        case .windows: .windows
         case .linux: .linux
         }
     }

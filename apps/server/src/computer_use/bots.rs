@@ -14,11 +14,13 @@ use anyhow::{Context, bail};
 use rmcp::ServiceExt;
 use rmcp::model::{CallToolRequestParams, CallToolResponse, Tool};
 use rmcp::service::{RoleClient, RunningService};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::{Mutex, watch};
 use tokio::time::Instant;
 
-use super::{ComputerUse, DriverAccess, HIDDEN_TOOLS, Runtime, mcp_arguments, runtime_folder, serve_arguments};
+use super::{
+    ComputerUse, DriverAccess, HIDDEN_TOOLS, Runtime, endpoint, mcp_arguments, runtime_folder, serve_arguments,
+};
 
 /// The displays the bots' screens of their own take, apart from the server's own screen's.
 pub const DISPLAYS: RangeInclusive<u32> = 100..=199;
@@ -360,12 +362,16 @@ impl OwnDriver {
         runtime: &std::path::Path,
         screen: &[(String, String)],
     ) -> anyhow::Result<Self> {
-        let socket = runtime.join("driver.sock");
+        let socket = endpoint(runtime);
         let _ = std::fs::remove_file(&socket);
         let state = computer_use.folder.join("bots").join(bot_id);
         let variables: Vec<(String, String)> =
             computer_use.login.iter().chain(screen).cloned().chain(computer_use.driver_variables_in(&state)).collect();
-        let mut process = Command::new(&driver.command)
+        // What runs the driver's program, as the agents' MCP servers are run: before its `mcp`.
+        let command = driver.command.clone();
+        let before: Vec<String> = driver.arguments.iter().take_while(|argument| *argument != "mcp").cloned().collect();
+        let mut process = crate::platform::command(&command)
+            .args(&before)
             .args(serve_arguments(&socket))
             .env_clear()
             .envs(variables.iter().cloned())
@@ -376,8 +382,9 @@ impl OwnDriver {
             .spawn()
             .context("The bot's computer use driver couldn't be started.")?;
         let input = process.stdin.take();
-        super::wait_for_socket(&socket, &mut process).await?;
-        let reached = DriverAccess { arguments: mcp_arguments(&socket), variables, ..driver.clone() };
+        super::wait_for_endpoint(&socket, &mut process).await?;
+        let arguments = [before, mcp_arguments(&socket)].concat();
+        let reached = DriverAccess { command, arguments, variables, ..driver.clone() };
         let client = Arc::new(Client::start(&reached).await?);
         Ok(Self { client, _process: process, _input: input })
     }
@@ -391,7 +398,7 @@ struct Client {
 
 impl Client {
     async fn start(access: &DriverAccess) -> anyhow::Result<Self> {
-        let mut process = Command::new(&access.command)
+        let mut process = crate::platform::command(&access.command)
             .args(&access.arguments)
             .env_clear()
             .envs(access.variables.iter().cloned())

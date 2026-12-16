@@ -124,10 +124,13 @@ impl Hub {
         if !working.await.is_empty() {
             bail!("Another thread is working in its folder. Try again once it stops.");
         }
+        self.let_go_of_folder(thread_id).await;
         let root = self.projects_root()?;
         let name = relocate::free_name(&root, &relocate::project_name(file_name(&cwd)), |_| false);
         let folder = root.join(name).to_string_lossy().into_owned();
-        std::fs::rename(&cwd, &folder).with_context(|| format!("{cwd} can't be moved to {folder}."))?;
+        crate::platform::rename(Path::new(&cwd), Path::new(&folder))
+            .await
+            .with_context(|| format!("{cwd} can't be moved to {folder}."))?;
         self.follow_folder(&cwd, &folder).await?;
         let project_id = self.add_project(&folder).await?;
         self.move_to_project(thread_id, &project_id).await?;
@@ -226,6 +229,12 @@ impl Hub {
         if copied != moved.work_bytes {
             bail!("The thread's work didn't arrive whole.");
         }
+        if cfg!(windows) {
+            let checked = tar.clone();
+            if let Some(name) = tokio::task::spawn_blocking(move || name_windows_refuses(&checked)).await?? {
+                bail!("{name} can't be kept on Windows, so the thread stays where it is.");
+            }
+        }
         let work = scratch.0.join("work");
         let unpacked = (tar.clone(), work.clone());
         tokio::task::spawn_blocking(move || tar::Archive::new(std::fs::File::open(&unpacked.0)?).unpack(&unpacked.1))
@@ -322,7 +331,7 @@ impl Hub {
         }
         let project_id = match origin.strip_prefix("github.com/") {
             Some(repo) => self.clone_repo(repo, None).await?,
-            None if origin.starts_with('/') => {
+            None if origin.starts_with('/') || motile_protocol::paths::is_drive_path(origin) => {
                 let path = self.projects_root()?.join(file_name(origin));
                 let folder = path.to_string_lossy().into_owned();
                 match path.exists() {
@@ -414,6 +423,29 @@ fn idle(live: &Live) -> bool {
 }
 
 /// Puts the work in a tar, and answers with its size.
+/// The first path in the archive Windows can't hold: a name with `\\ : * ? " < > |`, one of a
+/// device, one ending in a dot or a space, or two that differ only by case.
+fn name_windows_refuses(tar: &Path) -> std::io::Result<Option<String>> {
+    let mut archive = tar::Archive::new(std::fs::File::open(tar)?);
+    let mut seen = std::collections::HashSet::new();
+    for entry in archive.entries()? {
+        let entry = entry?;
+        let path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
+        let refused = path.split('/').filter(|name| !name.is_empty() && *name != ".").any(|name| {
+            let stem = name.split('.').next().unwrap_or_default().to_ascii_lowercase();
+            let device = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+                || (stem.len() == 4 && ["com", "lpt"].contains(&&stem[..3]) && stem.as_bytes()[3].is_ascii_digit());
+            device
+                || name.ends_with(['.', ' '])
+                || name.chars().any(|character| character.is_control() || "\\:*?\"<>|".contains(character))
+        });
+        if refused || !seen.insert(path.trim_end_matches('/').to_lowercase()) {
+            return Ok(Some(path));
+        }
+    }
+    Ok(None)
+}
+
 fn pack(work: &Path, into: &Path) -> std::io::Result<u64> {
     let mut builder = tar::Builder::new(std::fs::File::create(into)?);
     for name in ["commits.bundle", "changes.patch"] {

@@ -20,6 +20,7 @@ pub fn of(platform: &str, os: Option<&str>) -> Option<&'static str> {
         Some(OsMark::Opensuse) => return Some(OPENSUSE),
         Some(OsMark::Alpine) => return Some(ALPINE),
         Some(OsMark::Nixos) => return Some(NIXOS),
+        Some(OsMark::Windows) => return Some(WINDOWS),
         Some(OsMark::Linux) | None => {}
     }
     match platform {

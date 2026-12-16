@@ -36,6 +36,7 @@ const OWN: &[(&str, &[u8])] = &[
     ("icons/opensuse.svg", include_bytes!("../assets/icons/opensuse.svg")),
     ("icons/alpine.svg", include_bytes!("../assets/icons/alpine.svg")),
     ("icons/nixos.svg", include_bytes!("../assets/icons/nixos.svg")),
+    ("icons/windows.svg", include_bytes!("../assets/icons/windows.svg")),
     ("icons/mac-mini.svg", include_bytes!("../assets/icons/mac-mini.svg")),
     ("icons/mac-studio.svg", include_bytes!("../assets/icons/mac-studio.svg")),
     ("icons/dgx-spark.svg", include_bytes!("../assets/icons/dgx-spark.svg")),

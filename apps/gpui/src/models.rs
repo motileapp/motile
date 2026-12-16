@@ -1174,7 +1174,8 @@ pub fn shortened(path: &str, home: &str) -> String {
         return path.to_string();
     }
     let Some(rest) = path.strip_prefix(home) else { return path.to_string() };
-    if !rest.is_empty() && !rest.starts_with('/') {
+    let separators: &[char] = if motile_protocol::paths::is_windows(home) { &['/', '\\'] } else { &['/'] };
+    if !rest.is_empty() && !rest.starts_with(separators) {
         return path.to_string();
     }
     format!("~{rest}")
@@ -1403,7 +1404,7 @@ impl Attachment {
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             file: None,
-            name: Path::new(path).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default(),
+            name: motile_protocol::paths::file_name(path).to_string(),
             bytes: shown.map(|shown| shown.size).filter(|size| *size > 0),
             video: shown.is_some_and(|shown| shown.video),
             pictured: shown.is_some_and(AttachedFile::pictured),
@@ -1523,9 +1524,20 @@ pub struct EnrollToken {
     /// The command's colours, as the core's `[start, length, palette index]` spans.
     #[serde(default)]
     pub spans: Vec<u32>,
+    /// The same command for a Windows server, in PowerShell.
+    #[serde(default)]
+    pub windows: Option<InstallCommand>,
 }
 
 impl EnrollToken {
+    /// The command to run on a Windows server, or on a Mac or a Linux machine.
+    pub fn install(&self, windows: bool) -> InstallCommand {
+        match (&self.windows, windows) {
+            (Some(command), true) => command.clone(),
+            _ => InstallCommand { command: self.command.clone(), spans: self.spans.clone() },
+        }
+    }
+
     pub fn is_expired(&self, at: f64) -> bool {
         self.expires_at <= at
     }
@@ -1681,8 +1693,16 @@ pub const REVEAL_IN_FOLDER: &str = if cfg!(target_os = "macos") {
     "Show in Folder"
 };
 
+/// The last part of a server's path, `x` of `/a/x` and of `C:\\a\\x`.
 pub fn last_component(path: &str) -> String {
-    Path::new(path).file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
+    let name = motile_protocol::paths::file_name(path);
+    if name.is_empty() { path.to_string() } else { name.to_string() }
+}
+
+/// What a server's path says before its name: `C:\\a\\` of `C:\\a\\x`, `src/` of `src/x`.
+pub fn path_folder(path: &str) -> String {
+    let name = motile_protocol::paths::file_name(path);
+    path.strip_suffix(name).unwrap_or_default().to_string()
 }
 
 #[cfg(test)]
@@ -1798,7 +1818,7 @@ mod tests {
 
     #[test]
     fn an_enroll_token_counts_down_to_its_expiry() {
-        let token = EnrollToken { command: String::new(), expires_at: 1000., spans: Vec::new() };
+        let token = EnrollToken { command: String::new(), expires_at: 1000., spans: Vec::new(), windows: None };
         assert_eq!(token.time_left(100.5), "15:00");
         assert_eq!(token.time_left(941.), "0:59");
         assert_eq!(token.time_left(1200.), "0:00");

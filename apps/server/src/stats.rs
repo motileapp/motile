@@ -33,11 +33,14 @@ const NOT_COUNTED: [&str; 15] = [
     "llw",
     "anpi",
 ];
+/// The same on Windows, which names its interfaces for people, in any case.
+const NOT_COUNTED_ON_WINDOWS: [&str; 8] =
+    ["loopback", "vethernet", "tailscale", "wireguard", "zerotier", "vmware", "virtualbox", "bluetooth"];
 
 static STATS: LazyLock<watch::Sender<MachineStats>> = LazyLock::new(|| {
     let (sender, _) = watch::channel(MachineStats::default());
     let sampled = sender.clone();
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"));
+    let home = crate::platform::home_dir().unwrap_or_else(|_| PathBuf::from("/"));
     std::thread::Builder::new()
         .name("stats".into())
         .spawn(move || sample(&sampled, &home))
@@ -108,7 +111,13 @@ fn sample(stats: &watch::Sender<MachineStats>, home: &Path) {
 /// Short, as the machine's own settings name it: "macOS 27.2", "Ubuntu 26.04".
 fn os() -> String {
     let name = if cfg!(target_os = "macos") { Ok("macOS".to_string()) } else { System::name() };
-    short_os(&name.unwrap_or_default(), System::os_version().ok().as_deref())
+    let version = System::os_version().ok();
+    short_os(&name.unwrap_or_default(), version.as_deref().map(without_build))
+}
+
+/// Windows' version without the build sysinfo adds: "11" of "11 (26100)".
+fn without_build(version: &str) -> &str {
+    version.split_once(" (").map_or(version, |(version, _)| version)
 }
 
 /// Linux's name as people say it, and no version where it only counts the days of a rolling one.
@@ -150,6 +159,14 @@ fn traffic(networks: &mut Networks, elapsed: f64) -> (u64, u64) {
 }
 
 fn counts(interface: &str) -> bool {
+    counts_on(interface, cfg!(windows))
+}
+
+fn counts_on(interface: &str, windows: bool) -> bool {
+    if windows {
+        let interface = interface.to_lowercase();
+        return !NOT_COUNTED_ON_WINDOWS.iter().any(|prefix| interface.starts_with(prefix));
+    }
     !NOT_COUNTED.iter().any(|prefix| interface.starts_with(prefix))
 }
 
@@ -167,7 +184,7 @@ fn disk_of(disks: &mut Disks, home: &Path) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{counts, short_os};
+    use super::{counts_on, short_os, without_build};
 
     #[test]
     fn a_system_is_named_short() {
@@ -179,15 +196,23 @@ mod tests {
         assert_eq!(short_os("openSUSE Tumbleweed", Some("20261201")), "openSUSE Tumbleweed");
         assert_eq!(short_os("Arch Linux", None), "Arch Linux");
         assert_eq!(short_os("", Some("1")), "");
+        assert_eq!(short_os("Windows", Some(without_build("11 (26100)"))), "Windows 11");
+        assert_eq!(without_build("27.2"), "27.2");
     }
 
     #[test]
     fn only_the_interfaces_that_carry_traffic_once_count() {
         for counted in ["en0", "eth0", "enp3s0", "wlan0"] {
-            assert!(counts(counted), "{counted}");
+            assert!(counts_on(counted, false), "{counted}");
         }
         for skipped in ["lo", "lo0", "utun3", "tailscale0", "veth1a2b", "docker0", "br-91ab", "bridge100", "awdl0"] {
-            assert!(!counts(skipped), "{skipped}");
+            assert!(!counts_on(skipped, false), "{skipped}");
+        }
+        for counted in ["Ethernet", "Wi-Fi", "Local Area Connection"] {
+            assert!(counts_on(counted, true), "{counted}");
+        }
+        for skipped in ["Loopback Pseudo-Interface 1", "vEthernet (WSL)", "Tailscale", "WireGuard Tunnel"] {
+            assert!(!counts_on(skipped, true), "{skipped}");
         }
     }
 }

@@ -231,7 +231,7 @@ struct ScreenStage: View {
         let screenID = screenID
         #if os(iOS)
         let focus = place == .float ? nil : screen.focus[screenID]
-        let mac = store.server(ScreenID.server(screenID))?.platform != "linux"
+        let mac = store.server(ScreenID.server(screenID))?.platform == "macos"
         return ScreenPicture(
             screenID: screenID, screenSize: shown?.size, visible: visible, focus: focus,
             zoomedIn: { if screen.focus[screenID] == $0 { screen.focus[screenID] = nil } },

@@ -5,13 +5,19 @@
 
 mod grid;
 mod keys;
+#[cfg(unix)]
+mod unix;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(unix)]
+use unix as pty;
+#[cfg(windows)]
+use windows as pty;
 
 use std::collections::HashMap;
-use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+use std::io;
 use std::path::Path;
-use std::process::Stdio;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,8 +27,6 @@ use alacritty_terminal::term::{Config, Term};
 use alacritty_terminal::vte::ansi::{Processor, Rgb, StdSyncHandler};
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::terminal::{HISTORY_LINES, MAX_COLUMNS, MAX_ROWS, TerminalInput, TerminalUpdate};
-use rustix_openpty::rustix::termios::Winsize;
-use tokio::io::unix::AsyncFd;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{mpsc, watch};
 
@@ -180,52 +184,20 @@ pub struct Session {
     ended: watch::Sender<Option<Option<i32>>>,
     /// What to write to the shell.
     input: mpsc::UnboundedSender<Vec<u8>>,
-    controller: OwnedFd,
-    shell: i32,
+    pty: pty::Pty,
 }
 
 impl Session {
     /// Starts the login shell in the folder, `cols` by `rows`, with the user's environment.
     pub fn start(folder: &Path, variables: &HashMap<String, String>, cols: u16, rows: u16) -> io::Result<Arc<Self>> {
         let size = Size::clamped(cols, rows);
-        let winsize = Winsize { ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0 };
-        let pty = rustix_openpty::openpty(None, Some(&winsize))?;
-        let controller = pty.controller;
-        let user = pty.user;
-        speak_utf8(&controller);
-
         let mut variables = variables.clone();
         variables.retain(|name, _| !NOT_PASSED.contains(&name.as_str()) && !name.starts_with("MOTILE_"));
         variables.insert("TERM".into(), "xterm-256color".into());
         variables.insert("COLORTERM".into(), "truecolor".into());
         variables.insert("TERM_PROGRAM".into(), "Motile".into());
-        if !["LANG", "LC_ALL", "LC_CTYPE"].iter().any(|name| variables.contains_key(*name)) {
-            let utf8 = if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" };
-            variables.insert("LANG".into(), utf8.into());
-        }
-        let shell = variables
-            .get("SHELL")
-            .filter(|shell| !shell.is_empty())
-            .cloned()
-            .unwrap_or_else(crate::agents::environment::login_shell);
-        let mut command = tokio::process::Command::new(&shell);
-        command.arg("-l").current_dir(folder).env_clear().envs(&variables);
-        command.stdin(Stdio::from(user.try_clone()?)).stdout(Stdio::from(user.try_clone()?)).stderr(Stdio::from(user));
-        // The shell leads a session of its own, whose terminal is this one.
-        unsafe {
-            command.pre_exec(|| {
-                if libc::setsid() == -1 || libc::ioctl(0, libc::TIOCSCTTY as _, 0) == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
-        let mut child = command.spawn()?;
-        let shell_id = child.id().unwrap_or_default() as i32;
+        let pty::Spawned { pty, reader, writer, exit } = pty::spawn(folder, variables, size)?;
 
-        set_nonblocking(&controller)?;
-        let reader = AsyncFd::new(File::from(controller.try_clone()?))?;
-        let writer = AsyncFd::new(File::from(controller.try_clone()?))?;
         let requests = Requests::default();
         let config = Config { scrolling_history: HISTORY_LINES + HISTORY_SLACK, ..Config::default() };
         let term = Term::new(config, &size, requests.clone());
@@ -235,20 +207,22 @@ impl Session {
             version: watch::Sender::new(0),
             ended: watch::Sender::new(None),
             input,
-            controller,
-            shell: shell_id,
+            pty,
         });
 
-        let writing = tokio::spawn(write_all(writer, inputs));
+        let writing = pty::start_writing(writer, inputs);
         let reading = tokio::spawn(session.clone().read(reader, requests));
         let watched = session.clone();
         tokio::spawn(async move {
-            let code = child.wait().await.ok().and_then(|status| status.code());
+            let code = exit.await;
+            watched.pty.shell_ended();
             let mut reading = reading;
             if tokio::time::timeout(LAST_WORDS, &mut reading).await.is_err() {
                 reading.abort();
             }
-            writing.abort();
+            if let Some(writing) = writing {
+                writing.abort();
+            }
             watched.ended.send_replace(Some(code));
             watched.changed();
         });
@@ -264,30 +238,23 @@ impl Session {
     }
 
     /// Reads what the shell writes into the screen until it stops writing.
-    async fn read(self: Arc<Self>, reader: AsyncFd<File>, requests: Requests) {
+    async fn read(self: Arc<Self>, mut reader: pty::Reader, requests: Requests) {
         let mut parser = Processor::<StdSyncHandler>::new();
         let mut buffer = vec![0u8; CHUNK];
         loop {
             // A synchronized update that doesn't end in time is shown as far as it got.
-            let readable = match parser.sync_timeout().sync_timeout() {
-                Some(deadline) => match tokio::time::timeout_at(deadline.into(), reader.readable()).await {
-                    Ok(readable) => readable,
+            let read = match parser.sync_timeout().sync_timeout() {
+                Some(deadline) => match tokio::time::timeout_at(deadline.into(), reader.next(&mut buffer)).await {
+                    Ok(read) => read,
                     Err(_) => {
                         parser.stop_sync(&mut self.lock().term);
                         self.changed();
                         continue;
                     }
                 },
-                None => reader.readable().await,
+                None => reader.next(&mut buffer).await,
             };
-            let Ok(mut ready) = readable else { return };
-            let read = match ready.try_io(|file| file.get_ref().read(&mut buffer)) {
-                Ok(Ok(0)) => return,
-                Ok(Ok(read)) => read,
-                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Ok(Err(_)) => return,
-                Err(_would_block) => continue,
-            };
+            let Some(read) = read else { return };
             {
                 let mut screen = self.lock();
                 let screen = &mut *screen;
@@ -334,8 +301,7 @@ impl Session {
             screen.size = size;
             screen.term.resize(size);
             screen.history.restart(&screen.term);
-            let winsize = libc::winsize { ws_row: size.rows, ws_col: size.cols, ws_xpixel: 0, ws_ypixel: 0 };
-            unsafe { libc::ioctl(self.controller.as_raw_fd(), libc::TIOCSWINSZ as _, &winsize) };
+            self.pty.resize(size);
         }
         self.changed();
     }
@@ -415,83 +381,16 @@ impl Session {
 
     /// The program that runs in the terminal, when the shell isn't waiting for a command.
     pub fn busy(&self) -> Option<String> {
-        let group = unsafe { libc::tcgetpgrp(self.controller.as_raw_fd()) };
-        if group <= 0 || group == self.shell || self.ended.borrow().is_some() {
+        if self.ended.borrow().is_some() {
             return None;
         }
-        Some(process_name(group).unwrap_or_else(|| "A program".to_string()))
+        self.pty.busy()
     }
 
     /// Hangs up on the shell and what runs in it, and kills them if they don't end.
     pub fn close(&self) {
-        let group = unsafe { libc::tcgetpgrp(self.controller.as_raw_fd()) };
-        let groups = [self.shell, group];
-        let signal = move |number| {
-            for group in groups.into_iter().filter(|group| *group > 0) {
-                unsafe { libc::kill(-group, number) };
-            }
-        };
-        signal(libc::SIGHUP);
-        let mut ended = self.ended.subscribe();
-        tokio::spawn(async move {
-            if tokio::time::timeout(GRACE, ended.wait_for(Option::is_some)).await.is_err() {
-                signal(libc::SIGKILL);
-            }
-        });
+        self.pty.close(self.ended.subscribe());
     }
-}
-
-/// Writes what the clients send to the shell, in order.
-async fn write_all(writer: AsyncFd<File>, mut inputs: mpsc::UnboundedReceiver<Vec<u8>>) {
-    while let Some(bytes) = inputs.recv().await {
-        let mut written = 0;
-        while written < bytes.len() {
-            let Ok(mut ready) = writer.writable().await else { return };
-            match ready.try_io(|file| file.get_ref().write(&bytes[written..])) {
-                Ok(Ok(count)) => written += count,
-                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => {}
-                Ok(Err(_)) => return,
-                Err(_would_block) => {}
-            }
-        }
-    }
-}
-
-/// The terminal reads what is typed as UTF-8, so that erasing a character erases all of it.
-fn speak_utf8(fd: &impl AsFd) {
-    let raw = fd.as_fd().as_raw_fd();
-    let mut termios = std::mem::MaybeUninit::<libc::termios>::uninit();
-    unsafe {
-        if libc::tcgetattr(raw, termios.as_mut_ptr()) != 0 {
-            return;
-        }
-        let mut termios = termios.assume_init();
-        termios.c_iflag |= libc::IUTF8;
-        libc::tcsetattr(raw, libc::TCSANOW, &termios);
-    }
-}
-
-fn set_nonblocking(fd: &impl AsFd) -> io::Result<()> {
-    let raw = fd.as_fd().as_raw_fd();
-    let flags = unsafe { libc::fcntl(raw, libc::F_GETFL) };
-    if flags == -1 || unsafe { libc::fcntl(raw, libc::F_SETFL, flags | libc::O_NONBLOCK) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn process_name(pid: i32) -> Option<String> {
-    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-    Some(name.trim().to_string()).filter(|name| !name.is_empty())
-}
-
-#[cfg(target_os = "macos")]
-fn process_name(pid: i32) -> Option<String> {
-    let mut buffer = [0u8; 256];
-    let length = unsafe { libc::proc_name(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
-    let name = String::from_utf8_lossy(buffer.get(..usize::try_from(length).ok()?)?).into_owned();
-    Some(name).filter(|name| !name.is_empty())
 }
 
 /// A colour of xterm's palette, for a program that asks what one is.

@@ -181,6 +181,7 @@ pub async fn create_enroll_token(
     };
     Ok(Json(EnrollToken {
         command: state.config.install_command(&token),
+        windows_command: Some(state.config.windows_install_command(&token)),
         token,
         expires_at: expires_at.timestamp_millis() as f64 / 1000.0,
     }))

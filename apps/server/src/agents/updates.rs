@@ -87,6 +87,17 @@ impl Updates {
 }
 
 /// The installer each agent's makers publish, which `motile setup` runs too.
+#[cfg(windows)]
+pub fn install_command(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude => "irm https://claude.ai/install.ps1 | iex",
+        Agent::Codex => "irm https://chatgpt.com/codex/install.ps1 | iex",
+        Agent::Antigravity => "irm https://antigravity.google/cli/install.ps1 | iex",
+    }
+}
+
+/// The installer each agent's makers publish, which `motile setup` runs too.
+#[cfg(unix)]
 pub fn install_command(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
@@ -121,6 +132,7 @@ fn package(agent: Agent) -> Option<&'static str> {
 
 /// Tells the origin by where the CLI really is, past its links. None when nothing says.
 fn origin(agent: Agent, real: &str) -> Option<Origin> {
+    let real = &real.replace('\\', "/");
     if let Some(package) = package(agent) {
         if let Some((prefix, _)) = real.split_once(&format!("/lib/node_modules/{package}/")) {
             return Some(Origin::Npm { prefix: prefix.to_string() });
@@ -149,11 +161,14 @@ fn origin(agent: Agent, real: &str) -> Option<Origin> {
 /// themselves.
 pub fn update_command(agent: Agent, path: Option<&Path>, home: &str) -> Option<String> {
     let Some(path) = path else { return Some(install_command(agent).to_string()) };
-    let real = path.canonicalize().ok()?.to_string_lossy().into_owned();
+    let real = crate::platform::canonicalize(path).ok()?.to_string_lossy().into_owned();
     let origin = match std::env::var_os("MOTILE_AGENT_LATEST") {
         Some(_) => Origin::Own,
-        None => origin(agent, &real)?,
+        None => npm_shim(agent, path).or_else(|| origin(agent, &real))?,
     };
+    if cfg!(windows) {
+        return windows_update_command(agent, path, origin);
+    }
     Some(match origin {
         Origin::Own => format!("{} update", shell_word(&path.to_string_lossy(), home)),
         Origin::Npm { prefix } => {
@@ -165,6 +180,32 @@ pub fn update_command(agent: Agent, path: Option<&Path>, home: &str) -> Option<S
         Origin::Homebrew { name, cask: true } => format!("brew update --quiet && brew upgrade --cask {name}"),
         Origin::Homebrew { name, cask: false } => format!("brew update --quiet && brew upgrade {name}"),
     })
+}
+
+/// An npm install on Windows, told by the package beside the `.cmd` npm puts on `PATH`, which
+/// doesn't lead to it as a link does elsewhere.
+fn npm_shim(agent: Agent, path: &Path) -> Option<Origin> {
+    let folder = path.parent()?;
+    let installed = folder.join("node_modules").join(package(agent)?);
+    let shim = path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("cmd"));
+    (shim && installed.is_dir()).then(|| Origin::Npm { prefix: folder.to_string_lossy().into_owned() })
+}
+
+/// What updates the CLI on Windows, as PowerShell reads it.
+fn windows_update_command(agent: Agent, path: &Path, origin: Origin) -> Option<String> {
+    Some(match origin {
+        Origin::Own => format!("& {} update", powershell_word(&path.to_string_lossy())),
+        Origin::Npm { prefix } => {
+            format!("npm install -g --prefix {} {}@latest", powershell_word(&prefix), package(agent)?)
+        }
+        Origin::Bun => format!("bun add -g {}@latest", package(agent)?),
+        Origin::Homebrew { .. } => return None,
+    })
+}
+
+/// A word as PowerShell reads it.
+fn powershell_word(word: &str) -> String {
+    format!("'{}'", word.replace('\'', "''"))
 }
 
 /// A path as a shell reads it: `~` for the home folder, quoted when it has to be.
@@ -192,7 +233,8 @@ pub async fn latest(agent: Agent, path: Option<&Path>) -> anyhow::Result<String>
     }
     motile_protocol::tls::install();
     let client = reqwest::Client::builder().timeout(ASK_TIMEOUT).user_agent("Motile").build()?;
-    let real = path.and_then(|path| path.canonicalize().ok()).map(|real| real.to_string_lossy().into_owned());
+    let real =
+        path.and_then(|path| crate::platform::canonicalize(path).ok()).map(|real| real.to_string_lossy().into_owned());
     let homebrew = real.and_then(|real| origin(agent, &real)).and_then(|origin| match origin {
         Origin::Homebrew { name, cask } => Some((name, cask)),
         _ => None,
@@ -239,7 +281,13 @@ fn agent_key(agent: Agent) -> String {
 
 /// What Antigravity's installer calls this kind of machine.
 fn antigravity_platform() -> String {
-    let os = if cfg!(target_os = "macos") { "darwin" } else { "linux" };
+    let os = if cfg!(target_os = "macos") {
+        "darwin"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    };
     let arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "amd64" };
     format!("{os}_{arch}")
 }
@@ -256,11 +304,23 @@ pub fn is_older(version: &str, latest: &str) -> bool {
     numbers(version) < numbers(latest)
 }
 
+#[cfg(unix)]
+fn installer_shell(command: &str) -> Command {
+    let mut shell = Command::new("/bin/sh");
+    shell.args(["-c", &format!("{command} 2>&1")]);
+    shell
+}
+
+/// PowerShell, which the agents' Windows installers are written for, with what it prints in UTF-8.
+#[cfg(windows)]
+fn installer_shell(command: &str) -> Command {
+    crate::platform::powershell_script(&format!("& {{ {command} }} *>&1"))
+}
+
 /// Runs `command` with the login shell's variables. The error says why, with the end of what it
 /// printed.
 pub async fn run(command: &str, variables: &HashMap<String, String>) -> Result<(), String> {
-    let mut child = Command::new("/bin/sh")
-        .args(["-c", &format!("{command} 2>&1")])
+    let mut child = installer_shell(command)
         .env_clear()
         .envs(variables)
         .env("CODEX_NON_INTERACTIVE", "1")
@@ -366,11 +426,21 @@ mod tests {
         assert_eq!(version_number("0.177.3_1"), "0.177.3");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_failed_command_says_the_end_of_what_it_printed() {
         let variables = HashMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
         assert_eq!(run("true", &variables).await, Ok(()));
         let failed = run("echo 'npm ERR! EACCES' && exit 1", &variables).await.unwrap_err();
+        assert_eq!(failed, "npm ERR! EACCES");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_failed_command_says_the_end_of_what_it_printed() {
+        let variables: HashMap<String, String> = std::env::vars().collect();
+        assert_eq!(run("exit 0", &variables).await, Ok(()));
+        let failed = run("Write-Output 'npm ERR! EACCES'; exit 1", &variables).await.unwrap_err();
         assert_eq!(failed, "npm ERR! EACCES");
     }
 }

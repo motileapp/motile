@@ -14,6 +14,7 @@ pub mod identity;
 pub mod link;
 pub mod media;
 pub mod model_mentions;
+pub mod paths;
 pub mod quotes;
 pub mod relay;
 pub mod resets;
@@ -61,6 +62,16 @@ pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";
 /// Updates a server that can't update itself, run on its machine as the user it runs as. A linked
 /// server needs no code.
 pub const REINSTALL_COMMAND: &str = "curl -fsSL https://motile.app/i | sh";
+/// `REINSTALL_COMMAND` for a Windows server, in PowerShell.
+pub const REINSTALL_COMMAND_WINDOWS: &str = "irm https://motile.app/i.ps1 | iex";
+
+/// The command that updates a server that can't update itself, for the OS it says it runs.
+pub fn reinstall_command(platform: &str) -> &'static str {
+    match platform {
+        "windows" => REINSTALL_COMMAND_WINDOWS,
+        _ => REINSTALL_COMMAND,
+    }
+}
 /// Where the auth server sends the browser once a sign-in is done; the client owns this scheme.
 pub const APP_REDIRECT: &str = "motile://auth";
 /// Where Linear sends the browser once the user has approved a connection.

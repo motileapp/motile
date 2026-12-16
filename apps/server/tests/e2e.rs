@@ -21,6 +21,7 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{
     BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
+use motile_protocol::paths;
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
@@ -53,7 +54,89 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 fn repo_file(path: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path).canonicalize().unwrap()
+    dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
+}
+
+/// Puts one of the repo's Python stand-ins in `bin` as the program `name`: on Windows, which
+/// runs no script by its first line, as a `.cmd` that runs it with Python, and as an `sh` script
+/// that does for Git Bash, which runs no `.cmd` by its bare name.
+fn place_program(bin: &Path, name: &str, script: &Path) -> PathBuf {
+    std::fs::create_dir_all(bin).unwrap();
+    if cfg!(windows) {
+        let launcher = bin.join(format!("{name}.cmd"));
+        let state = if name == "gh" { "@set \"FAKE_GH_STATE=%~dp0fake-gh.json\"\r\n" } else { "" };
+        let python = python().display().to_string();
+        std::fs::write(&launcher, format!("{state}@\"{python}\" \"{}\" %*\r\n", script.display())).unwrap();
+        let forward = |path: &Path| path.display().to_string().replace('\\', "/");
+        let state = match name {
+            "gh" => format!("export FAKE_GH_STATE=\"{}\"\n", forward(&bin.join("fake-gh.json"))),
+            _ => String::new(),
+        };
+        let sh = format!("#!/bin/sh\n{state}exec \"{}\" \"{}\" \"$@\"\n", forward(Path::new(&python)), forward(script));
+        std::fs::write(bin.join(name), sh).unwrap();
+        return launcher;
+    }
+    let program = bin.join(name);
+    std::fs::copy(script, &program).unwrap();
+    program
+}
+
+/// Python as the tests' machine finds it, which the agents' cleared `PATH` may not.
+fn python() -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    motile_server::platform::find_executable("python", std::env::split_paths(&path)).expect("Python is installed")
+}
+
+/// The program `name` placed in `bin`, as Windows runs it.
+fn program_in(bin: &Path, name: &str) -> PathBuf {
+    if cfg!(windows) { bin.join(format!("{name}.cmd")) } else { bin.join(name) }
+}
+
+/// Puts the `sh` script `text` in `bin` as the program `name`, run by Git Bash on Windows.
+fn place_sh(bin: &Path, name: &str, text: &str) {
+    std::fs::create_dir_all(bin).unwrap();
+    let script = bin.join(name);
+    std::fs::write(&script, text).unwrap();
+    motile_server::platform::make_executable(&script).unwrap();
+    if let Some(bash) = motile_server::platform::git_bash() {
+        let launcher = format!("@\"{}\" \"{}\" %*\r\n", bash.display(), script.display());
+        std::fs::write(bin.join(format!("{name}.cmd")), launcher).unwrap();
+    }
+}
+
+/// The test's `PATH`: `bin` first, then the machine's.
+fn test_path(bin: &Path) -> String {
+    let machine = std::env::var_os("PATH").unwrap_or_default();
+    let folders = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&machine));
+    std::env::join_paths(folders).unwrap().to_string_lossy().into_owned()
+}
+
+/// What Windows programs need of the machine's environment, which the agents' is cleared of.
+fn system_variables() -> Vec<(String, String)> {
+    let names: &[&str] = if cfg!(windows) {
+        &[
+            "SYSTEMROOT",
+            "WINDIR",
+            "COMSPEC",
+            "PATHEXT",
+            "TEMP",
+            "TMP",
+            "APPDATA",
+            "LOCALAPPDATA",
+            "PROGRAMDATA",
+            "USERNAME",
+        ]
+    } else {
+        &[]
+    };
+    let mut variables: Vec<(String, String)> =
+        names.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect();
+    if cfg!(windows) {
+        variables.push(("PYTHONUTF8".to_string(), "1".to_string()));
+        // Git for Windows' own config turns LF into CRLF in the files it checks out.
+        variables.push(("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()));
+    }
+    variables
 }
 
 struct Harness {
@@ -114,13 +197,15 @@ impl Harness {
         let arguments_file = dir.path().join("arguments.txt");
         let mut variables = HashMap::from([
             // Programs a test stands in for, like GitHub's `gh`, are found in `bin` first.
-            ("PATH".to_string(), format!("{}/bin:{}", dir.path().display(), std::env::var("PATH").unwrap_or_default())),
+            ("PATH".to_string(), test_path(&dir.path().join("bin"))),
             ("HOME".to_string(), dir.path().to_string_lossy().into_owned()),
+            ("USERPROFILE".to_string(), dir.path().to_string_lossy().into_owned()),
             ("FAKE_AGENT_FIXTURE".to_string(), repo_file(fixture).to_string_lossy().into_owned()),
             ("FAKE_AGENT_DELAY".to_string(), delay.to_string()),
             ("FAKE_AGENT_RESET".to_string(), "2".to_string()),
             ("FAKE_AGENT_ARGUMENTS_FILE".to_string(), arguments_file.to_string_lossy().into_owned()),
         ]);
+        variables.extend(system_variables());
         for (name, value) in more {
             let value = match value.ends_with(".txt") {
                 true => dir.path().join(value).to_string_lossy().into_owned(),
@@ -255,7 +340,10 @@ async fn serve(
     account: Option<&AccountLinks>,
     continues: bool,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
-    let fake_agent = repo_file("scripts/fake-agent");
+    let fake_agent = match cfg!(windows) {
+        true => place_program(&dir.path().join(".bin"), "fake-agent", &repo_file("scripts/fake-agent")),
+        false => repo_file("scripts/fake-agent"),
+    };
     let executables = HashMap::from([
         (Agent::Claude, fake_agent.clone()),
         (Agent::Codex, fake_agent.clone()),
@@ -1842,7 +1930,17 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
     let listed = thread_where(&mut list, |thread| thread.id == thread_id && !thread.terminals.is_empty()).await;
     assert_eq!(listed.terminals, vec![terminal_id.clone()]);
 
-    write_frame(&mut send, &TerminalInput::Text { text: "echo motile-$((6*7)) && pwd\n".into() }).await.unwrap();
+    // The shell is the login shell, and PowerShell on Windows.
+    let (sums, runs, program) = if cfg!(windows) {
+        (
+            "\"motile-$(6*7)\"; (Get-Location).Path\n",
+            "cmd /c \"echo started& %SystemRoot%\\System32\\PING.EXE -n 30 127.0.0.1 >nul\"\n",
+            "PING",
+        )
+    } else {
+        ("echo motile-$((6*7)) && pwd\n", "sh -c 'echo started; exec sleep 30'\n", "sleep")
+    };
+    write_frame(&mut send, &TerminalInput::Text { text: sums.into() }).await.unwrap();
     let folder = listed.cwd.clone();
     loop {
         let TerminalUpdate::Screen(change) = next_update().await else { panic!("the shell ended") };
@@ -1857,9 +1955,7 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
     }
 
     // A terminal that runs a program is only closed when the user insists.
-    write_frame(&mut send, &TerminalInput::Text { text: "sh -c 'echo started; exec sleep 30'\n".into() })
-        .await
-        .unwrap();
+    write_frame(&mut send, &TerminalInput::Text { text: runs.into() }).await.unwrap();
     loop {
         let TerminalUpdate::Screen(change) = next_update().await else { panic!("the shell ended") };
         if change.rows.iter().any(|changed| changed.line.text() == "started") {
@@ -1870,15 +1966,15 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
         |force| Request::CloseTerminal { thread_id: thread_id.clone(), terminal_id: terminal_id.clone(), force };
     // The shell's child execs `sleep` once it has echoed; until then it is that child that runs.
     let busy = async || loop {
-        let Message::TerminalBusy { program } = connection.request(&close(false)).await.unwrap() else {
+        let Message::TerminalBusy { program: running } = connection.request(&close(false)).await.unwrap() else {
             panic!("a busy terminal was closed")
         };
-        if program == "sleep" {
+        if running.eq_ignore_ascii_case(program) {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     };
-    tokio::time::timeout(TIMEOUT, busy()).await.expect("the terminal runs sleep");
+    tokio::time::timeout(TIMEOUT, busy()).await.expect("the terminal runs its program");
     assert_eq!(connection.request(&close(true)).await.unwrap(), Message::Ok);
     loop {
         match next_update().await {
@@ -1914,7 +2010,9 @@ async fn a_terminal_opened_before_its_thread_starts_runs_in_the_project_and_is_t
         project_id: Some(new_thread.project_id.clone()),
     };
     let (mut send_input, mut recv) = connection.open(&open).await.unwrap();
-    write_frame(&mut send_input, &TerminalInput::Text { text: "pwd\n".into() }).await.unwrap();
+    // PowerShell's `pwd` is a table, cut to the terminal's width.
+    let pwd = if cfg!(windows) { "(Get-Location).Path\n" } else { "pwd\n" };
+    write_frame(&mut send_input, &TerminalInput::Text { text: pwd.into() }).await.unwrap();
     let folder_name = Path::new(&harness.folder("project")).file_name().unwrap().to_string_lossy().into_owned();
     let mut rows = vec![Line::default(); 10];
     loop {
@@ -2566,6 +2664,7 @@ async fn a_turn_a_restart_cuts_off_continues_after_another_restart_comes_first()
 async fn every_client_hears_where_the_update_of_the_server_is() {
     // Nothing listens there, so the download fails at once and the test's program stays as it is.
     unsafe { std::env::set_var("MOTILE_DOWNLOAD_URL", "http://127.0.0.1:9") };
+    motile_server::update::set_relaunches(true);
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     let connection = harness.connect().await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
@@ -3486,13 +3585,11 @@ esac
 
 #[tokio::test]
 async fn a_project_is_started_from_a_name_or_cloned_from_github() {
-    use std::os::unix::fs::PermissionsExt;
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
     let bin = harness.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("gh"), FAKE_GH_ACCOUNT).unwrap();
-    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    place_sh(&bin, "gh", FAKE_GH_ACCOUNT);
     let added = |answer: Message| match answer {
         Message::ProjectAdded { project_id } => project_id,
         other => panic!("expected the added project, got {other:?}"),
@@ -3756,7 +3853,7 @@ async fn a_pull_request_is_read_reviewed_and_merged_from_its_folder() {
     let root = harness.dir.path();
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(repo_file("scripts/fake-gh"), bin.join("gh")).unwrap();
+    place_program(&bin, "gh", &repo_file("scripts/fake-gh"));
 
     git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     git(root, &["clone", "-q", "origin.git", "repository"]);
@@ -3887,7 +3984,7 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     let root = harness.dir.path();
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(repo_file("scripts/fake-gh"), bin.join("gh")).unwrap();
+    place_program(&bin, "gh", &repo_file("scripts/fake-gh"));
 
     git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     git(root, &["clone", "-q", "origin.git", "repository"]);
@@ -4055,7 +4152,7 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     git(&repository, &["checkout", "-q", &branch]);
     std::fs::write(repository.join("notes.txt"), "again\n").unwrap();
     git(&repository, &["commit", "-q", "-am", "Note it again"]);
-    let created = std::process::Command::new(bin.join("gh"))
+    let created = std::process::Command::new(program_in(&bin, "gh"))
         .args(["pr", "create", "--title", "Note it again", "--body", "Again"])
         .current_dir(&repository)
         .output()
@@ -4099,7 +4196,7 @@ async fn project_with_a_branch(harness: &Harness, connection: &Connection) -> (P
     let root = harness.dir.path();
     let bin = root.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::copy(repo_file("scripts/fake-gh"), bin.join("gh")).unwrap();
+    place_program(&bin, "gh", &repo_file("scripts/fake-gh"));
     git(root, &["init", "-q", "--bare", "-b", "main", "origin.git"]);
     git(root, &["clone", "-q", "origin.git", "repository"]);
     let repository = root.join("repository");
@@ -4624,7 +4721,8 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     // The agent commits on a branch of its own in its worktree, pushes and opens the pull request
     // with `gh`, as the land skill does, without the git button.
     let gh = |folder: &Path, arguments: &[&str]| {
-        let done = std::process::Command::new(bin.join("gh")).args(arguments).current_dir(folder).output().unwrap();
+        let done =
+            std::process::Command::new(program_in(&bin, "gh")).args(arguments).current_dir(folder).output().unwrap();
         assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
     };
     let worked = async |branch: &str| {
@@ -4668,7 +4766,7 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     let (thread_id, worktree) = worked("greet-loudly").await;
     // `gh` writes down the folder of each call, so this counts the server's looks for a pull
     // request in this worktree; the one on archiving has to find none.
-    let (calls, folder) = (harness.dir.path().join("gh-calls.txt"), std::fs::canonicalize(&worktree).unwrap());
+    let (calls, folder) = (harness.dir.path().join("gh-calls.txt"), dunce::canonicalize(&worktree).unwrap());
     let looks = || {
         let read = std::fs::read_to_string(&calls).unwrap_or_default();
         let looks = read.lines().filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok());
@@ -4677,7 +4775,9 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
                 call["arguments"]
                     .as_array()
                     .is_some_and(|arguments| arguments.starts_with(&[json!("pr"), json!("view")]))
-                    && call["folder"].as_str().is_some_and(|ran_in| Path::new(ran_in) == folder)
+                    && call["folder"]
+                        .as_str()
+                        .is_some_and(|ran_in| dunce::canonicalize(ran_in).is_ok_and(|ran_in| ran_in == folder))
             })
             .count()
     };
@@ -4692,8 +4792,15 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     harness.restart().await;
     let connection = harness.connect().await;
     assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
-    let merged = thread_now(&connection, &thread_id).await.pull_request;
-    assert_eq!(merged.map(|found| (found.number, found.merged)), Some((8, true)));
+    // The server that stopped may have cleaned it up before this one looked the pull request up.
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let given = |thread: &Thread| thread.id == thread_id && thread.pull_request.is_some();
+    let merged = match threads.into_iter().find(given) {
+        Some(thread) => thread,
+        None => thread_where(&mut list, given).await,
+    };
+    assert_eq!(merged.pull_request.map(|found| (found.number, found.merged)), Some((8, true)));
 }
 
 #[tokio::test]
@@ -5022,7 +5129,8 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     assert_eq!(git_says(&repository, &["log", "-1", "--format=%s", "main"]), "Add the greeting");
 
     // A worktree that has gone is made again on its branch for the next turn.
-    std::fs::remove_dir_all(&worktree).unwrap();
+    harness.hub.let_go_of_folder(&thread_id).await;
+    motile_server::platform::remove_tree(Path::new(&worktree)).await.unwrap();
     send(&connection, Some(thread_id.clone()), None, "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
     assert_eq!(git_says(&worktree, &["log", "-1", "--format=%s"]), "Take a screenshot");
@@ -5418,8 +5526,9 @@ async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_
     else {
         panic!("the files of the project are found where they are: {inside:?}")
     };
-    assert!(absolute.starts_with('/') && absolute.ends_with("/project/lib/greeting.py"));
-    assert!(guide.starts_with('/') && guide.ends_with("/fake-agent-style-guide/src/greeting/style.py"));
+    assert!(paths::is_absolute(absolute) && Path::new(absolute).ends_with("project/lib/greeting.py"), "{absolute}");
+    let guide_file = "fake-agent-style-guide/src/greeting/style.py";
+    assert!(paths::is_absolute(guide) && Path::new(guide).ends_with(guide_file), "{guide}");
     assert_eq!(searched, guide);
 
     let shown = harness.dir.path().join("shown.py");
@@ -5663,13 +5772,11 @@ esac
 
 #[tokio::test]
 async fn a_thread_about_a_linked_pull_request_is_titled_after_what_that_is_about() {
-    use std::os::unix::fs::PermissionsExt;
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
     let bin = harness.dir.path().join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    std::fs::write(bin.join("gh"), FAKE_GH_SUBJECT).unwrap();
-    std::fs::set_permissions(bin.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    place_sh(&bin, "gh", FAKE_GH_SUBJECT);
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     next(&mut list).await;
@@ -5736,7 +5843,8 @@ async fn a_thread_without_a_project_whose_folder_was_deleted_goes_on_in_it_made_
     let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Look around").await;
     finished_transcript(&connection, &thread_id).await;
     let folder = harness.hub.thread(&thread_id).await.unwrap().cwd;
-    std::fs::remove_dir_all(&folder).unwrap();
+    harness.hub.let_go_of_folder(&thread_id).await;
+    motile_server::platform::remove_tree(Path::new(&folder)).await.unwrap();
 
     let mut follow = open(&connection, &thread_id, 0).await;
     let mut transcript = Transcript::default();
@@ -7010,7 +7118,9 @@ async fn the_agents_started_while_computer_use_runs_get_the_driver() {
     let turn = harness.recorded_turns().pop().unwrap();
     let config = turn.lines().skip_while(|line| *line != "--mcp-config").nth(1).unwrap();
     let driver = &serde_json::from_str::<serde_json::Value>(config).unwrap()["mcpServers"]["cua-driver"];
-    assert_eq!(driver["args"][0], "mcp", "{config}");
+    // On Windows the stand-in, a script, runs under Python, which takes it first.
+    let own = if cfg!(windows) { 1 } else { 0 };
+    assert_eq!(driver["args"][own], "mcp", "{config}");
     assert!(turn.contains("The cua-driver tools see and use the apps"));
 
     let off = connection.request(&Request::SetComputerUse { enabled: false }).await.unwrap();
@@ -7244,7 +7354,10 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     let server =
         accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity"]).await;
     let gateway = &server.agent_accounts[1];
-    assert!(gateway.gateway && gateway.name == "Gateway" && gateway.folder.ends_with("gateway/claude"), "{gateway:?}");
+    assert!(
+        gateway.gateway && gateway.name == "Gateway" && Path::new(&gateway.folder).ends_with("gateway/claude"),
+        "{gateway:?}"
+    );
     let config = std::fs::read_to_string(harness.dir.path().join("gateway/codex/config.toml")).unwrap();
     assert!(config.contains("model_provider = \"motile\""), "{config}");
 
@@ -8404,7 +8517,8 @@ async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across
     let notice = told(&transcript).unwrap();
     assert_eq!((notice.thread_id.as_str(), notice.server), (child.as_str(), Some(workshop.key())));
     assert_eq!(notice.event, motile_protocol::wire::NoticeEvent::Finished);
-    assert!(workshop.hub.store().link_notices().unwrap().is_empty(), "the notice is delivered once");
+    let delivered = || workshop.hub.store().link_notices().unwrap().is_empty();
+    assert!(eventually(delivered).await, "the notice is delivered once");
     assert_eq!(studio.hub.server_info().link_activity[0].agents, 0);
 }
 
@@ -8678,6 +8792,7 @@ async fn server_until(list: &mut Follow, what: &str, wanted: impl Fn(&ServerInfo
 async fn an_update_queued_for_another_server_is_kept_until_that_server_has_it() {
     // Nothing listens there, so an update that has to download fails at once.
     unsafe { std::env::set_var("MOTILE_DOWNLOAD_URL", "http://127.0.0.1:9") };
+    motile_server::update::set_relaunches(true);
     let (studio, workshop, connection, _project) = linked_servers(&[]).await;
     let mut kept = connection.follow(&Request::Subscribe).await.unwrap();
     let workshop_connection = workshop.connect().await;
@@ -8737,6 +8852,7 @@ async fn latest_release_at(version: &'static str) -> String {
 async fn a_server_set_to_update_by_itself_installs_the_latest_release() {
     // Nothing listens there, so the download fails at once and the test's program stays as it is.
     unsafe { std::env::set_var("MOTILE_DOWNLOAD_URL", "http://127.0.0.1:9") };
+    motile_server::update::set_relaunches(true);
     unsafe { std::env::set_var("MOTILE_LATEST_URL", latest_release_at("999.0.0").await) };
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
     harness.hub.keep_auto_updated();
@@ -8819,7 +8935,7 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
 
     let bot = create_bot(&connection, "Juniper").await;
     assert_eq!((bot.name.as_str(), bot.access, bot.asleep_at), ("Juniper", AgentAccess::Auto, None));
-    assert!(bot.home.ends_with(&format!("bots/{}", bot.id)), "{}", bot.home);
+    assert!(Path::new(&bot.home).ends_with(format!("bots/{}", bot.id)), "{}", bot.home);
     let again = create_bot_with_id(&connection, &bot.id).await;
     assert_eq!(again.chat_id, bot.chat_id, "a create that comes again makes nothing more");
     assert_eq!(
@@ -9817,7 +9933,8 @@ async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_t
         ["user: Scout, crash before taking this", "Ledger: Ledger here: all good on my side."]
     );
 
-    std::fs::remove_dir_all(&scout.home).unwrap();
+    harness.hub.let_go_of_folder(&scout.chat_id).await;
+    motile_server::platform::remove_tree(Path::new(&scout.home)).await.unwrap();
     send(&connection, Some(group.chat_id.clone()), None, "Still there?").await;
     let after = group_rested_after(&mut list, answered.turn_ended_at).await;
     assert_eq!(after.latest.as_ref().map(|latest| latest.name.as_str()), Some("Ledger"));

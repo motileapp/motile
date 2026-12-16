@@ -180,10 +180,30 @@ fn remote_urls(config: &str) -> Vec<(String, String)> {
         let Some(name) = &remote else { continue };
         let Some((key, value)) = line.split_once('=') else { continue };
         if key.trim() == "url" && !urls.iter().any(|(known, _)| known == name) {
-            urls.push((name.clone(), value.trim().to_string()));
+            urls.push((name.clone(), config_value(value)));
         }
     }
     urls
+}
+
+/// A git config value as git reads it: without its quotes, and with `\\`, `\"`, `\t` and `\n`
+/// undone, as in a Windows path git writes `C:\\Users`.
+fn config_value(raw: &str) -> String {
+    let mut value = String::new();
+    let mut characters = raw.trim().chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' => {}
+            '\\' => match characters.next() {
+                Some('n') => value.push('\n'),
+                Some('t') => value.push('\t'),
+                Some(escaped) => value.push(escaped),
+                None => {}
+            },
+            character => value.push(character),
+        }
+    }
+    value
 }
 
 /// The same repository's URLs alike: `git@github.com:owner/name.git` and
@@ -191,7 +211,9 @@ fn remote_urls(config: &str) -> Vec<(String, String)> {
 fn repository_key(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/');
     let url = url.strip_suffix(".git").unwrap_or(url);
-    if let Some(path) = url.strip_prefix("file://").or(url.starts_with('/').then_some(url)) {
+    let local = url.starts_with('/') || motile_protocol::paths::is_drive_path(url);
+    if let Some(path) = url.strip_prefix("file://").or(local.then_some(url)) {
+        let path = path.strip_prefix('/').filter(|drive| motile_protocol::paths::is_drive_path(drive)).unwrap_or(path);
         return Some(path.to_string());
     }
     let (address, has_scheme) = url.split_once("://").map_or((url, false), |(_, rest)| (rest, true));
@@ -513,7 +535,7 @@ pub(crate) fn on_path(program: &str, environment: &Environment) -> bool {
         return program.is_file();
     }
     let path = environment.variables.get("PATH").map(String::as_str).unwrap_or_default();
-    path.split(':').any(|folder| Path::new(folder).join(&program).is_file())
+    crate::platform::find_executable(&program.to_string_lossy(), std::env::split_paths(path)).is_some()
 }
 
 /// The fetches of each repository, which all its worktrees share, so that one runs at a time:
@@ -532,7 +554,7 @@ async fn fetches_of(folder: &str, environment: &Environment) -> Fetches {
     let common = git(folder, environment, &["rev-parse", "--git-common-dir"]).await;
     let repository = common
         .ok()
-        .and_then(|common| Path::new(folder).join(common.trim()).canonicalize().ok())
+        .and_then(|common| crate::platform::canonicalize(Path::new(folder).join(common.trim())).ok())
         .unwrap_or_else(|| PathBuf::from(folder));
     FETCHES.lock().unwrap().entry(repository).or_default().clone()
 }
@@ -711,16 +733,27 @@ async fn save_index_refresh(folder: String, environment: Environment) {
     if std::fs::OpenOptions::new().write(true).create_new(true).open(&lock).is_err() {
         return;
     }
-    let same = |now: std::fs::Metadata| {
-        use std::os::unix::fs::MetadataExt;
-        (now.ino(), now.len(), now.mtime(), now.mtime_nsec())
-            == (before.ino(), before.len(), before.mtime(), before.mtime_nsec())
-    };
+    let same = |now: std::fs::Metadata| same_file_version(&now, &before);
     let unchanged = std::fs::metadata(&index).is_ok_and(same);
     if unchanged {
         let _ = std::fs::rename(&copy.0, &index);
     }
     let _ = std::fs::remove_file(&lock);
+}
+
+/// Whether two looks at a file found it unchanged: the same inode, size and time where there are
+/// inodes, the same size and time on Windows.
+fn same_file_version(now: &std::fs::Metadata, before: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (now.ino(), now.len(), now.mtime(), now.mtime_nsec())
+            == (before.ino(), before.len(), before.mtime(), before.mtime_nsec())
+    }
+    #[cfg(windows)]
+    {
+        (now.len(), now.modified().ok()) == (before.len(), before.modified().ok())
+    }
 }
 
 /// A copy of the repository's index to stage changes in, so the repository's own is left alone.
@@ -1307,7 +1340,7 @@ pub async fn clear_build_files(folder: &str, environment: &Environment) -> anyho
         .filter(|path| path.rsplit('/').next().is_some_and(|name| BUILD_FOLDERS.contains(&name)));
     let mut cleared = 0;
     for path in build_folders {
-        match tokio::fs::remove_dir_all(Path::new(folder).join(path)).await {
+        match crate::platform::remove_tree(&Path::new(folder).join(path)).await {
             Ok(()) => cleared += 1,
             Err(error) => tracing::warn!(folder, path, "couldn't delete a build folder: {error}"),
         }
@@ -1438,7 +1471,11 @@ async fn git(folder: &str, environment: &Environment, arguments: &[&str]) -> any
 }
 
 pub(crate) fn command(program: &str, folder: &str, environment: &Environment, arguments: &[&str]) -> Command {
-    let mut command = Command::new(environment.program(program));
+    let mut command = crate::platform::command(environment.program(program));
+    if cfg!(windows) && program == "git" {
+        // Worktrees nest a project's paths a few folders deeper than Windows' 260 characters allow.
+        command.args(["-c", "core.longpaths=true"]);
+    }
     command
         .args(arguments)
         .current_dir(folder)
@@ -1449,7 +1486,7 @@ pub(crate) fn command(program: &str, folder: &str, environment: &Environment, ar
         .env("GIT_OPTIONAL_LOCKS", "0")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1");
-    crate::service::lower_child_priority(&mut command);
+    crate::platform::lower_child_priority(&mut command);
     command
 }
 
@@ -1524,6 +1561,10 @@ mod tests {
 
         assert_eq!(urls[0], ("fork".to_string(), "git@github.com:me/name.git".to_string()));
         assert_eq!(urls[1], ("origin".to_string(), "https://github.com/owner/name".to_string()));
+
+        let windows = remote_urls("[remote \"origin\"]\n\turl = C:\\\\Users\\\\me\\\\origin\n");
+        assert_eq!(windows[0].1, r"C:\Users\me\origin");
+        assert_eq!(remote_urls("[remote \"origin\"]\n\turl = \"/srv/my repo\"\n")[0].1, "/srv/my repo");
     }
 
     fn names(branches: &[Branch]) -> Vec<&str> {

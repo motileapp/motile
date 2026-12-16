@@ -828,7 +828,9 @@ static RESTARTING: LazyLock<watch::Sender<bool>> = LazyLock::new(|| watch::Sende
 /// so. Without `when`, as older clients ask, it refuses while agents work.
 async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<RestartWhen>) -> anyhow::Result<()> {
     if installed().is_none() {
-        let refusal = if when.is_none() && hub.any_running().await {
+        let refusal = if !update::restarts_by_itself() {
+            Some("This server runs in a terminal. Update it by running the install command on its machine again.")
+        } else if when.is_none() && hub.any_running().await {
             Some("Agents are still working. Update your server when they have finished.")
         } else if hub.updating.swap(true, Ordering::SeqCst) {
             Some("This server is already updating.")
@@ -883,7 +885,7 @@ async fn update_server(mut send: SendStream, hub: Arc<Hub>, when: Option<Restart
 pub(crate) async fn update_to(hub: Arc<Hub>, version: &str) -> anyhow::Result<()> {
     let waiting = installed();
     let waiting_version = waiting.as_ref().map(|installed| installed.version.as_deref());
-    if !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
+    if !update::restarts_by_itself() || !installs(env!("CARGO_PKG_VERSION"), waiting_version, version) {
         return Ok(());
     }
     if hub.updating.swap(true, Ordering::SeqCst) {

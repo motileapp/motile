@@ -7,7 +7,7 @@ use gpui_kit::*;
 use crate::models::now;
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Radius, TextSize, colors};
-use crate::ui::{ActionButton, CommandBox, Spinner, Variant, icons, logos};
+use crate::ui::{ActionButton, CommandBox, Segmented, Spinner, Variant, icons, logos};
 
 pub struct SignIn {
     store: Entity<Store>,
@@ -104,6 +104,8 @@ impl Render for SignIn {
 pub struct ConnectServer {
     store: Entity<Store>,
     is_first: bool,
+    /// Shows the command for a Windows server.
+    windows: bool,
     focus: FocusHandle,
     /// Draws the time the command has left again every second.
     _ticking: Task<()>,
@@ -124,7 +126,7 @@ impl ConnectServer {
                 }
             }
         });
-        Self { store, is_first, focus, _ticking: ticking }
+        Self { store, is_first, windows: false, focus, _ticking: ticking }
     }
 
     pub fn is_first(&self) -> bool {
@@ -139,11 +141,27 @@ impl ConnectServer {
     }
 
     fn command_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let token = self.store.read(cx).enroll_token.clone();
+        let install = self.store.read(cx).enroll_token.as_ref().map(|token| token.install(self.windows));
         div().w_full().max_w(px(560.)).child(
-            CommandBox::new("install-command", token.as_ref().map(|token| token.command.clone()))
-                .spans(token.map(|token| token.spans).unwrap_or_default()),
+            CommandBox::new("install-command", install.as_ref().map(|install| install.command.clone()))
+                .spans(install.map(|install| install.spans).unwrap_or_default()),
         )
+    }
+
+    /// Whether the auth server gave a command for Windows, or hasn't answered yet.
+    fn offers_windows(&self, cx: &App) -> bool {
+        self.store.read(cx).enroll_token.as_ref().is_none_or(|token| token.windows.is_some())
+    }
+
+    fn systems(&self, cx: &mut Context<Self>) -> Segmented {
+        let options = vec![SharedString::from("Linux & macOS"), SharedString::from("Windows")];
+        let this = cx.entity();
+        Segmented::new("server-system", options, usize::from(self.windows)).on_select(move |index, _, cx| {
+            this.update(cx, |this, cx| {
+                this.windows = index == 1;
+                cx.notify();
+            })
+        })
     }
 
     /// The spinner and the time the command has left, or that it has run out and a way to a new one.
@@ -190,6 +208,7 @@ impl Render for ConnectServer {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let is_first = self.is_first;
+        let offers_windows = self.offers_windows(cx);
         let email = self.store.read(cx).account.user.as_ref().map(|user| user.email.clone()).unwrap_or_default();
         let store = self.store.clone();
         div()
@@ -240,7 +259,15 @@ impl Render for ConnectServer {
                     .text_center()
                     .child("Run the command below on the server that will run your agents"),
             )
-            .child(div().mt(px(26.)).w_full().flex().justify_center().child(self.command_box(cx)))
+            .when(offers_windows, |page| page.child(div().mt(px(22.)).child(self.systems(cx))))
+            .child(
+                div()
+                    .mt(px(if offers_windows { 14. } else { 26. }))
+                    .w_full()
+                    .flex()
+                    .justify_center()
+                    .child(self.command_box(cx)),
+            )
             .child(div().mt(px(22.)).child(self.status(cx)))
             .when(is_first, |page| {
                 page.child(div().flex_1())

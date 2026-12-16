@@ -148,11 +148,11 @@ mod tests {
         write(project.path(), "apps/web/public/icon.svg");
         write(project.path(), "public/logo.svg");
         let found = in_usual_places(project.path()).unwrap();
-        assert!(found.ends_with("apps/web/public/icon.svg"), "{found}");
+        assert!(Path::new(&found).ends_with("apps/web/public/icon.svg"), "{found}");
 
         write(project.path(), "apps/marketing/public/favicon.svg");
         let found = in_usual_places(project.path()).unwrap();
-        assert!(found.ends_with("apps/marketing/public/favicon.svg"), "{found}");
+        assert!(Path::new(&found).ends_with("apps/marketing/public/favicon.svg"), "{found}");
     }
 
     #[tokio::test]
@@ -166,11 +166,11 @@ mod tests {
         write(project.path(), "packaging/icons/favicon.svg");
         write(project.path(), ".cache/favicon.svg");
         let found = find(&root, &environment()).await.unwrap();
-        assert!(found.ends_with("/packaging/icons/favicon.svg"), "{found}");
+        assert!(Path::new(&found).ends_with("packaging/icons/favicon.svg"), "{found}");
 
         write(project.path(), "docs/icon.png");
         let found = find(&root, &environment()).await.unwrap();
-        assert!(found.ends_with("/docs/icon.png"), "{found}");
+        assert!(Path::new(&found).ends_with("docs/icon.png"), "{found}");
     }
 
     #[test]

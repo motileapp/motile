@@ -1050,7 +1050,7 @@ struct FileSurface: View {
             PanelBar(leadsWithButton: back != nil) {
                 if let back { back.button }
                 (Text(back?.owner.map { "\($0) / " } ?? "").foregroundStyle(Color.themeMutedForeground) + Text(folder).foregroundStyle(Color.themeMutedForeground)
-                    + Text((path as NSString).lastPathComponent).foregroundStyle(Color.themeForeground))
+                    + Text(CoreBridge.pathName(path)).foregroundStyle(Color.themeForeground))
                     .font(.ui(.xs, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.head)
@@ -1093,8 +1093,7 @@ struct FileSurface: View {
     }
 
     private var folder: String {
-        let folder = (path as NSString).deletingLastPathComponent
-        return folder.isEmpty ? "" : folder + "/"
+        CoreBridge.pathFolder(path)
     }
 }
 

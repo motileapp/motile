@@ -79,7 +79,7 @@ pub fn prepare(command: &mut tokio::process::Command, environment: &Environment)
     if !environment.variables.contains_key("SSH_CONNECTION") {
         command.env("SSH_CONNECTION", "127.0.0.1 0 127.0.0.1 0");
     }
-    command.env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("BROWSER", "true");
+    command.env("AGY_ACP_FORCE_FILE_STORAGE", "1").env("BROWSER", crate::platform::no_browser());
 }
 
 /// What `agy acp --login` says when the folder holds a sign-in of `agy login`, which it won't sign
@@ -133,7 +133,7 @@ async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<st
         false => {
             let home = tempfile::tempdir()?;
             std::fs::create_dir_all(&folder)?;
-            std::os::unix::fs::symlink(&folder, home.path().join(".gemini"))?;
+            crate::platform::link_folder(&folder, &home.path().join(".gemini"))?;
             Some(home)
         }
     };
@@ -141,14 +141,15 @@ async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<st
         Some(linked) => linked.path().to_path_buf(),
         None => folder.parent().map(PathBuf::from).unwrap_or_default(),
     };
-    let mut command = tokio::process::Command::new(executable);
-    crate::service::lower_child_priority(&mut command);
+    let mut command = crate::platform::command(executable);
+    crate::platform::lower_child_priority(&mut command);
     let running = command
         .args(arguments)
         .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(&environment.variables)
-        .env("HOME", home)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
         .env("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1")
         .env("AGY_ACP_FORCE_FILE_STORAGE", "1")
         .env("NO_COLOR", "1")
@@ -156,6 +157,9 @@ async fn cli(environment: &Environment, arguments: &[&str]) -> anyhow::Result<st
         .kill_on_drop(true)
         .output();
     let output = tokio::time::timeout(CLI_ANSWERS_WITHIN, running).await;
+    if let Some(linked) = &linked {
+        let _ = crate::platform::remove_link(&linked.path().join(".gemini"));
+    }
     output.map_err(|_| anyhow::anyhow!("Antigravity didn't answer in time."))?.map_err(Into::into)
 }
 

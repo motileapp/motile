@@ -75,7 +75,7 @@ struct WorkLines: View {
 
     @ViewBuilder private func place(of thread: ThreadInfo) -> some View {
         let project = store.project(thread.projectID)?.seen(from: thread)
-        CardLine(text: project?.name ?? (thread.cwd as NSString).lastPathComponent) {
+        CardLine(text: project?.name ?? CoreBridge.pathName(thread.cwd)) {
             ProjectIcon(project: project, size: ThreadCard.iconSize)
         }
         if let project, let branch = project.branch {

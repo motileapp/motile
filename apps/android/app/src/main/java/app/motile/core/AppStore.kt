@@ -1628,7 +1628,7 @@ class AppStore(private val context: Context) {
     val composerProjectLine: List<String>?
         get() {
             val project = composerProject
-            val folder = selectedThread?.cwd?.substringAfterLast('/')
+            val folder = selectedThread?.cwd?.let(ServerPath::name)
             val name = project?.name ?: folder ?: return null
             val start = draftStart
             if (draftUsesWorktree && start != null) return listOf(name, start, "New worktree")
@@ -1683,7 +1683,7 @@ class AppStore(private val context: Context) {
             val hasFolder = !project.noProject || selectedThread != null
             return PanelTarget(
                 key = draftKey, serverID = project.serverID, projectID = project.id, threadID = selectedThread?.id,
-                name = if (hasFolder) (folder ?: project.path).trimEnd('/').substringAfterLast('/') else project.name, hasFolder = hasFolder,
+                name = if (hasFolder) ServerPath.name(folder ?: project.path) else project.name, hasFolder = hasFolder,
                 repository = hasFolder && project.branch != null, worktree = project.worktree != null, awaitsWorktree = awaitsWorktree,
                 pullRequest = if (awaitsWorktree) null else (selectedThread?.pullRequest ?: project.git?.pullRequest)?.number,
             )
@@ -2488,7 +2488,7 @@ class AppStore(private val context: Context) {
     /** Whether the thread works without a project, in a folder of its own that can become a project. */
     fun turnsIntoProject(thread: ThreadInfo): Boolean {
         val project = project(thread.projectID)?.takeIf { it.noProject } ?: return false
-        return File(thread.cwd).parent == project.path
+        return ServerPath.parent(thread.cwd) == project.path
     }
 
     /** Moves the idle thread into the project's folder, where its next message runs. Its files stay. */
@@ -2573,7 +2573,7 @@ class AppStore(private val context: Context) {
     fun addProject(serverID: String, path: String) {
         val trimmed = if (path.length > 1 && path.endsWith("/")) path.dropLast(1) else path
         projects.firstOrNull { it.serverID == serverID && it.path == trimmed }?.let { return goTo(it) }
-        val name = trimmed.substringAfterLast('/')
+        val name = ServerPath.name(trimmed)
         core.send("request", mapOf("server_id" to serverID, "request" to mapOf("type" to "add_project", "path" to path))) { result ->
             val error = result.coreError
             if (error != null) return@send show(Toast(title = "Couldn't add $name", description = error.message, failed = true))

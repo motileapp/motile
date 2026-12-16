@@ -103,7 +103,7 @@ impl Store {
         if let Some(project) = added.cloned() {
             return self.go_to(&project, cx);
         }
-        let name = trimmed.rsplit('/').find(|part| !part.is_empty()).unwrap_or(&trimmed).to_string();
+        let name = last_component(&trimmed);
         let server = server_id.to_string();
         self.request_then(server_id, Request::AddProject { path }, move |store, result, cx| {
             if let Err(error) = result {

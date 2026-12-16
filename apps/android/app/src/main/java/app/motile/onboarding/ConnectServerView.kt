@@ -18,7 +18,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -27,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.motile.LocalCloseSheet
 import app.motile.LocalStore
+import app.motile.core.ServerSystem
 import app.motile.core.Time
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
@@ -41,6 +45,7 @@ import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.CommandBox
 import app.motile.ui.Icon
+import app.motile.ui.Segmented
 import app.motile.ui.SheetBar
 import app.motile.ui.Spinner
 import app.motile.ui.Text
@@ -90,10 +95,16 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
                 )
 
                 val token = store.enrollToken
+                var system by remember { mutableStateOf(ServerSystem.Unix) }
+                val offersWindows = token == null || token.windows != null
+                if (offersWindows) {
+                    Segmented(ServerSystem.entries.map { it.label to it }, system, { system = it }, Modifier.padding(top = 22.dp))
+                }
+                val install = token?.install(system)
                 CommandBox(
-                    token?.command,
-                    Modifier.padding(top = 26.dp).widthIn(max = 560.dp).fillMaxWidth(),
-                    spans = token?.spans?.toList() ?: emptyList(),
+                    install?.command,
+                    Modifier.padding(top = if (offersWindows) 14.dp else 26.dp).widthIn(max = 560.dp).fillMaxWidth(),
+                    spans = install?.spans ?: emptyList(),
                 )
 
                 Status(Modifier.padding(top = 22.dp))

@@ -4,6 +4,8 @@
 
 use serde::Serialize;
 
+use motile_protocol::paths;
+
 use crate::skills::fit;
 
 const MAX_FOUND: usize = 200;
@@ -43,14 +45,20 @@ pub struct Image {
     pub path: String,
 }
 
-/// `None` when the path doesn't start at the root or at the home folder.
+/// `None` when the path doesn't start at the root or at the home folder. On a Windows server, whose
+/// home is `C:\Users\…`, a path starts at a drive (`C:\`, `C:/`), and `/` or `\` lists the drives.
 pub fn typed(query: &str, home: &str) -> Option<Typed> {
-    let home = home.trim_end_matches('/');
+    let windows = paths::is_windows(home);
+    let separator = if windows { '\\' } else { '/' };
+    let home = home.trim_end_matches(separator);
     let path = match query.strip_prefix('~') {
-        Some("") => format!("{home}/"),
-        Some(rest) if rest.starts_with('/') => format!("{home}{rest}"),
+        Some("") => format!("{home}{separator}"),
+        Some(rest) if rest.starts_with('/') || (windows && rest.starts_with('\\')) => format!("{home}{rest}"),
         _ => query.to_string(),
     };
+    if windows {
+        return typed_on_windows(&path.replace('/', "\\"));
+    }
     if !path.starts_with('/') {
         return None;
     }
@@ -59,26 +67,55 @@ pub fn typed(query: &str, home: &str) -> Option<Typed> {
     Some(Typed { directory: if directory.is_empty() { "/" } else { directory }.to_string(), leaf: leaf.to_string() })
 }
 
-/// How a directory is typed: from `~` when it is in the home folder, and ending in a slash.
+fn typed_on_windows(path: &str) -> Option<Typed> {
+    let drive = path.len() == 2 && path.as_bytes()[0].is_ascii_alphabetic() && path.ends_with(':');
+    if drive || path.strip_prefix('\\').is_some_and(|rest| !rest.contains('\\')) {
+        return Some(Typed { directory: paths::DRIVES.to_string(), leaf: path.trim_start_matches('\\').to_string() });
+    }
+    if !paths::is_drive_path(path) {
+        return None;
+    }
+    let (directory, leaf) = path.rsplit_once('\\')?;
+    let directory = directory.trim_end_matches('\\');
+    let directory = if directory.len() == 2 { format!("{directory}\\") } else { directory.to_string() };
+    Some(Typed { directory, leaf: leaf.to_string() })
+}
+
+/// How a directory is typed: from `~` when it is in the home folder, and ending in a separator.
 fn as_typed(path: &str, home: &str) -> String {
-    let home = home.trim_end_matches('/');
-    let path = path.trim_end_matches('/');
-    match path.strip_prefix(home) {
-        Some(rest) if !home.is_empty() && (rest.is_empty() || rest.starts_with('/')) => format!("~{rest}/"),
-        _ => format!("{path}/"),
+    let windows = paths::is_windows(home);
+    if windows && path == paths::DRIVES {
+        return path.to_string();
+    }
+    let separator = if windows { '\\' } else { '/' };
+    let path = path.trim_end_matches(separator);
+    match paths::relative(path, home) {
+        Some(rest) if !home.is_empty() && rest.is_empty() => format!("~{separator}"),
+        Some(rest) if !home.is_empty() => {
+            format!("~{separator}{}{separator}", rest.replace('/', &separator.to_string()))
+        }
+        _ => format!("{path}{separator}"),
     }
 }
 
 /// The folders of `directory` whose names start with `leaf`, whatever the case.
 pub fn listing(directory: &str, leaf: &str, folders: &[String], home: &str) -> Listing {
     let leaf = leaf.to_lowercase();
-    let base = directory.trim_end_matches('/');
     let named = |name: &&String| name.to_lowercase().starts_with(&leaf);
+    let drives = paths::is_windows(home) && directory == paths::DRIVES;
     let folder = |name: &String| {
-        let path = format!("{base}/{name}");
+        let path = match drives {
+            true => format!("{}\\", name.trim_end_matches('\\')),
+            false => paths::join(directory, name),
+        };
         Folder { name: name.clone(), typed: as_typed(&path, home), path }
     };
-    let parent = (directory != "/").then(|| as_typed(base.rsplit_once('/').map_or("", |(parent, _)| parent), home));
+    let parent = match paths::parent(directory) {
+        _ if drives => None,
+        Some(parent) => Some(as_typed(parent, home)),
+        None if paths::is_drive_path(directory) => Some(paths::DRIVES.to_string()),
+        None => None,
+    };
     Listing {
         path: directory.to_string(),
         typed: as_typed(directory, home),
@@ -103,10 +140,9 @@ pub fn images(folder: &str, paths: &[String], query: &str) -> Vec<Image> {
     let mut ranked: Vec<(u32, usize, &String)> =
         paths.iter().filter_map(|path| Some((score(path)?, path.matches('/').count(), path))).collect();
     ranked.sort();
-    let base = folder.trim_end_matches('/');
     let image = |path: &String| {
         let (inside, name) = path.rsplit_once('/').unwrap_or(("", path));
-        Image { name: name.to_string(), folder: inside.to_string(), path: format!("{base}/{path}") }
+        Image { name: name.to_string(), folder: inside.to_string(), path: paths::join(folder, path) }
     };
     ranked.into_iter().take(MAX_FOUND).map(|(_, _, path)| image(path)).collect()
 }
@@ -175,5 +211,43 @@ mod tests {
         assert_eq!(listing("/", "", &["etc".to_string()], HOME).parent, None);
         assert_eq!(listing("/", "", &["etc".to_string()], HOME).folders[0].typed, "/etc/");
         assert_eq!(listing("/home/adam", "", &[], HOME).typed, "/home/adam/");
+    }
+
+    const WINDOWS_HOME: &str = r"C:\Users\ada";
+
+    #[test]
+    fn a_windows_path_starts_at_a_drive_or_the_drives() {
+        let split = |query: &str| typed(query, WINDOWS_HOME).map(|typed| (typed.directory, typed.leaf));
+        assert_eq!(split("~"), Some((WINDOWS_HOME.into(), "".into())));
+        assert_eq!(split(r"~\code\mo"), Some((r"C:\Users\ada\code".into(), "mo".into())));
+        assert_eq!(split("~/code/mo"), Some((r"C:\Users\ada\code".into(), "mo".into())));
+        assert_eq!(split(r"C:\"), Some((r"C:\".into(), "".into())));
+        assert_eq!(split("D:/pro"), Some((r"D:\".into(), "pro".into())));
+        assert_eq!(split(r"\"), Some((paths::DRIVES.into(), "".into())));
+        assert_eq!(split("C:"), Some((paths::DRIVES.into(), "C:".into())));
+        assert_eq!(split("/"), Some((paths::DRIVES.into(), "".into())));
+        assert_eq!(split("code"), None);
+    }
+
+    #[test]
+    fn a_windows_drive_root_goes_up_to_the_drives() {
+        let listed = listing(r"C:\Users\ada\code", "", &["Motile".to_string()], WINDOWS_HOME);
+        assert_eq!(listed.typed, r"~\code\");
+        assert_eq!(listed.parent.as_deref(), Some(r"~\"));
+        assert_eq!(
+            (listed.folders[0].path.as_str(), listed.folders[0].typed.as_str()),
+            (r"C:\Users\ada\code\Motile", r"~\code\Motile\")
+        );
+        assert_eq!(listing(r"C:\Users", "", &[], WINDOWS_HOME).parent.as_deref(), Some(r"C:\"));
+        assert_eq!(listing(r"C:\", "", &[], WINDOWS_HOME).parent.as_deref(), Some(paths::DRIVES));
+        let drives = listing(paths::DRIVES, "", &["C:\\".to_string(), "D:\\".to_string()], WINDOWS_HOME);
+        assert_eq!(drives.parent, None);
+        assert_eq!((drives.folders[1].path.as_str(), drives.folders[1].typed.as_str()), (r"D:\", r"D:\"));
+    }
+
+    #[test]
+    fn a_windows_projects_images_are_joined_with_backslashes() {
+        let paths = ["apps/web/favicon.svg".to_string()];
+        assert_eq!(images(r"C:\code", &paths, "fav")[0].path, r"C:\code\apps\web\favicon.svg");
     }
 }

@@ -1097,8 +1097,8 @@ impl Transcript {
                     ("The plan is ready".to_string(), String::new(), Spans::default(), "Implement", "Keep planning")
                 }
                 Ask::Question => ("Question".to_string(), String::new(), Spans::default(), "Answer", "Skip"),
-                Ask::Approval if tool.input_language == "bash" => {
-                    let spans = highlight::highlight("bash", &tool.input);
+                Ask::Approval if matches!(tool.input_language.as_str(), "bash" | "powershell") => {
+                    let spans = highlight::highlight(&tool.input_language, &tool.input);
                     (tool.name, tool.input, spans, "Allow", "Refuse")
                 }
                 _ => (tool.name, tool.target, Spans::default(), "Allow", "Refuse"),
@@ -3299,11 +3299,15 @@ fn colour(
 }
 
 pub fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    motile_protocol::paths::file_name(path)
 }
 
 /// The path as the user thinks of it: relative to the thread's folder when inside it.
 fn short_path(path: &str, cwd: &str) -> String {
+    if motile_protocol::paths::is_windows(cwd) {
+        let relative = motile_protocol::paths::relative(path, cwd).filter(|relative| !relative.is_empty());
+        return relative.unwrap_or_else(|| path.to_string());
+    }
     match path.strip_prefix(cwd).and_then(|rest| rest.strip_prefix('/')) {
         Some(relative) if !cwd.is_empty() => relative.to_string(),
         _ => path.to_string(),
@@ -3351,6 +3355,10 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
     let (icon, verb, target, shown_input, input_language) = match call.name.as_str() {
         "Bash" => {
             ("terminal", verb("Running", "Ran"), first_line(&text("command")), text("command"), "bash".to_string())
+        }
+        "PowerShell" => {
+            let command = text("command");
+            ("terminal", verb("Running", "Ran"), first_line(&command), command, "powershell".to_string())
         }
         "Read" => ("file", verb("Reading", "Read"), path, String::new(), String::new()),
         "Write" => ("edit", verb("Writing", "Wrote"), path, text("content"), language_of(&text("file_path"))),

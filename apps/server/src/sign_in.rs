@@ -10,7 +10,7 @@ use std::time::Duration;
 use anyhow::Context;
 use motile_protocol::wire::Agent;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::agents::antigravity;
@@ -156,7 +156,7 @@ async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Resul
         Agent::Codex => ["login", "--device-auth"],
         Agent::Antigravity => ["acp", "--login"],
     };
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command.args(arguments);
     if agent == Agent::Antigravity {
         antigravity::prepare(&mut command, environment);
@@ -165,7 +165,7 @@ async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Resul
         .current_dir(std::env::temp_dir())
         .env_clear()
         .envs(&environment.variables)
-        .env("BROWSER", "true")
+        .env("BROWSER", crate::platform::no_browser())
         .env("NO_COLOR", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

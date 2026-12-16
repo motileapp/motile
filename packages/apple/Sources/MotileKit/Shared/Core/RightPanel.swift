@@ -167,7 +167,7 @@ enum PanelTab: Hashable, Codable, Identifiable {
         case .sideChat: "Side Chat"
         case .terminal: "Terminal"
         case .blank: "New Tab"
-        case .file(let path), .change(_, let path): (path as NSString).lastPathComponent
+        case .file(let path), .change(_, let path): CoreBridge.pathName(path)
         }
     }
 
@@ -974,12 +974,12 @@ final class RightPanel {
 
     /// Opens the folders the file is in, so that the files tab shows it.
     func revealInFiles(_ path: String) {
-        guard !path.hasPrefix("/"), !path.hasPrefix("~") else { return }
-        var folder = (path as NSString).deletingLastPathComponent
+        guard !path.hasPrefix("/"), !path.hasPrefix("~"), !path.contains(":") else { return }
+        var folder = CoreBridge.pathParent(path)
         var folders: [String] = []
         while !folder.isEmpty {
             folders.insert(folder, at: 0)
-            folder = (folder as NSString).deletingLastPathComponent
+            folder = CoreBridge.pathParent(folder)
         }
         for folder in folders where !openFolders.contains(folder) { toggleFolder(folder) }
     }
@@ -1064,7 +1064,7 @@ final class RightPanel {
     /// Opens the image or the video a diff shows in the viewer, once it is on this device.
     func viewMedia(of file: CodeFile) {
         guard let media = file.media, let url = mediaFiles[media.blob] else { return }
-        let name = (file.path as NSString).lastPathComponent
+        let name = CoreBridge.pathName(file.path)
         store?.view([ViewedMedia(name: name, video: media.video, source: .file(url))], at: 0)
     }
 

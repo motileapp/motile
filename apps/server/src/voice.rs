@@ -47,9 +47,16 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 impl Voice {
     /// The server's voice, kept in `dir`, run with whisper.cpp.
+    #[cfg(not(all(windows, target_arch = "aarch64")))]
     pub fn new(dir: PathBuf) -> Arc<Self> {
         let engine: Arc<dyn Transcriber> = Arc::new(motile_voice::whisper::Whisper::default());
         Self::with_engine(dir, Some(engine), motile_voice::whisper::supported())
+    }
+
+    /// The server's voice, kept in `dir`: only the cloud providers' on Windows on ARM.
+    #[cfg(all(windows, target_arch = "aarch64"))]
+    pub fn new(dir: PathBuf) -> Arc<Self> {
+        Self::with_engine(dir, None, false)
     }
 
     pub fn with_engine(dir: PathBuf, engine: Option<Arc<dyn Transcriber>>, supported: bool) -> Arc<Self> {
@@ -114,7 +121,7 @@ impl Voice {
                 mine.model = Some(model.trim().to_string()).filter(|model| !model.is_empty());
             }
             std::fs::create_dir_all(&self.dir)?;
-            write_private(&self.dir.join(PROVIDERS), &serde_json::to_vec_pretty(&*kept)?)?;
+            crate::platform::write_private(&self.dir.join(PROVIDERS), &serde_json::to_vec_pretty(&*kept)?)?;
         }
         self.publish_providers();
         if provider == Provider::Openrouter {
@@ -251,13 +258,6 @@ impl Voice {
         };
         Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
     }
-}
-
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut file = std::fs::OpenOptions::new().create(true).write(true).truncate(true).mode(0o600).open(path)?;
-    file.write_all(bytes)
 }
 
 fn name(provider: Provider) -> &'static str {

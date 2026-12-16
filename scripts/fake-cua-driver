@@ -1,39 +1,84 @@
-#!/bin/sh
-# Stands in for Cua Driver, the computer use driver, in the tests and the dev apps. `serve` makes
-# its socket and runs until its input ends, as the driver does. `mcp` is its MCP server, which the
-# server reaches for the bots: each tool answers with its name and the folder of the socket it was
-# given, which tells one bot's driver from another's.
-# A number of seconds in `starts-after`, in the driver's state folder, has it make its socket that late.
-command=$1
-while [ $# -gt 0 ]; do
-    [ "$1" = --socket ] && socket=$2
-    shift
-done
-if [ "$command" = mcp ]; then
-    exec python3 -c '
-import json, os, sys
-socket = sys.argv[1]
-tools = [{"name": name, "description": f"{name} on the screen", "inputSchema": {"type": "object"}}
-         for name in ("get_screen_size", "click", "set_config")]
-for line in sys.stdin:
-    message = json.loads(line)
-    method, ident = message.get("method"), message.get("id")
-    if ident is None:
-        continue
-    if method == "initialize":
-        result = {"protocolVersion": message["params"]["protocolVersion"], "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "fake-cua-driver", "version": "1"}}
-    elif method == "tools/list":
-        result = {"tools": tools}
-    elif method == "tools/call":
-        named = os.path.basename(os.path.dirname(socket))
-        result = {"content": [{"type": "text", "text": message["params"]["name"] + " on " + named}]}
+#!/usr/bin/env python3
+"""Stands in for Cua Driver, the computer use driver, in the tests and the dev apps.
+
+`serve` makes its socket (a named pipe on Windows) and runs until its input ends, as the driver
+does. `mcp` is its MCP server, which the server reaches for the bots: each tool answers with its
+name and what names the socket it was given, which tells one bot's driver from another's. A number
+of seconds in `starts-after`, in the driver's state folder, has it make its socket that late.
+"""
+
+import json
+import os
+import sys
+import time
+
+WINDOWS = os.name == "nt"
+
+
+def socket_argument():
+    arguments = sys.argv[1:]
+    for index, argument in enumerate(arguments[:-1]):
+        if argument == "--socket":
+            return arguments[index + 1]
+    return None
+
+
+def named(socket):
+    """The socket's folder on Unix; on Windows the pipe's own name, which carries it."""
+    if WINDOWS:
+        return socket.replace("/", "\\").rsplit("\\", 1)[-1]
+    return os.path.basename(os.path.dirname(socket))
+
+
+def mcp(socket):
+    tools = [{"name": name, "description": f"{name} on the screen", "inputSchema": {"type": "object"}}
+             for name in ("get_screen_size", "click", "set_config")]
+    for line in sys.stdin:
+        message = json.loads(line)
+        method, ident = message.get("method"), message.get("id")
+        if ident is None:
+            continue
+        if method == "initialize":
+            result = {"protocolVersion": message["params"]["protocolVersion"], "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "fake-cua-driver", "version": "1"}}
+        elif method == "tools/list":
+            result = {"tools": tools}
+        elif method == "tools/call":
+            result = {"content": [{"type": "text", "text": message["params"]["name"] + " on " + named(socket)}]}
+        else:
+            result = {}
+        print(json.dumps({"jsonrpc": "2.0", "id": ident, "result": result}), flush=True)
+
+
+def listen(socket):
+    """Makes the socket, kept until the process ends: on Windows a pipe the server sees is there."""
+    if WINDOWS:
+        from multiprocessing.connection import Listener
+        return Listener(address=socket, family="AF_PIPE")
+    open(socket, "w").close()
+    return None
+
+
+def serve(socket):
+    late = os.path.join(os.environ.get("CUA_DRIVER_RS_HOME", ""), "starts-after")
+    if os.path.isfile(late):
+        with open(late) as seconds:
+            time.sleep(float(seconds.read().strip() or 0))
+    kept = listen(socket)
+    sys.stdin.buffer.read()
+    del kept
+
+
+def main():
+    command = sys.argv[1] if len(sys.argv) > 1 else ""
+    socket = socket_argument()
+    if command == "mcp":
+        mcp(socket)
+    elif command == "serve":
+        serve(socket)
     else:
-        result = {}
-    print(json.dumps({"jsonrpc": "2.0", "id": ident, "result": result}), flush=True)
-' "$socket"
-fi
-late="$CUA_DRIVER_RS_HOME/starts-after"
-[ "$command" = serve ] && [ -f "$late" ] && sleep "$(cat "$late")"
-[ "$command" = serve ] && : > "$socket"
-exec cat > /dev/null
+        sys.stdin.buffer.read()
+
+
+if __name__ == "__main__":
+    main()

@@ -114,7 +114,7 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
         }
     }
     val held = remember { ScreenHeldKeys() }
-    held.mac = store.server(ScreenID.server(serverID))?.platform != "linux"
+    held.mac = store.server(ScreenID.server(serverID))?.platform == "macos"
     var typing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize()) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {

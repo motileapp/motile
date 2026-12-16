@@ -10,6 +10,7 @@ import app.motile.core.FolderListing
 import app.motile.core.GitHubState
 import app.motile.core.PanelPage
 import app.motile.core.Project
+import app.motile.core.ServerPath
 import app.motile.core.openFind
 import app.motile.core.ProjectImage
 import app.motile.core.Repo
@@ -613,7 +614,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     private fun threadItem(thread: ThreadInfo): PanelItem {
         val project = store.project(thread.projectID)
-        val name = project?.name ?: thread.cwd.trimEnd('/').substringAfterLast('/')
+        val name = project?.name ?: ServerPath.name(thread.cwd)
         val parent = thread.parentID?.let { store.anyThread(it)?.title }
         val from = parent?.let { if (thread.side) " · side chat of $it" else " · from $it" } ?: ""
         val waitsFor = thread.waitsFor

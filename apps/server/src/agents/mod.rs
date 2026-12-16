@@ -32,6 +32,12 @@ const SHOWING_MEDIA: &str = "You can show the user an image or a video by embedd
      a game or a small tool to try. When something is better looked at or tried than read about, pick whichever of \
      these shows it best.";
 
+/// What differs on a Windows server.
+const ON_WINDOWS: &str = " This server runs Windows. Write paths in Markdown links and images with / (C:/Users/me/a.png), \
+     in <…> when they have spaces, since Markdown drops a \\ before punctuation. Scripts for routines and project setup \
+     are sh, run in Git Bash. You can't elevate: a UAC prompt or an elevated window can't be seen or used from here, so \
+     ask the user to do what needs an administrator.";
+
 /// Told to an agent when it starts: where it runs, that it shows or sends what it made instead of
 /// naming a file, and how it shows a program, which one with the motile MCP server reads with
 /// `openui_guide`. Codex is told its model and effort last, so that the rest stays the same when a
@@ -47,6 +53,9 @@ pub fn instructions(turn: &Turn) -> String {
          thread from a Motile client on another device. No need to mention this unless asked. "
     );
     text += SHOWING_MEDIA;
+    if cfg!(windows) {
+        text += ON_WINDOWS;
+    }
     if let Some(bot) = turn.bot {
         text += &crate::bots::instructions(bot);
     }
@@ -422,10 +431,10 @@ pub fn answer(
     }
 }
 
-/// The line that asks the process to stop its turn. Claude Code is only ever signalled.
+/// The line that asks the process to stop its turn.
 pub fn stop(agent: Agent, session_id: Option<&str>, turn_id: Option<&str>) -> Option<String> {
     match agent {
-        Agent::Claude => None,
+        Agent::Claude => Some(claude::interrupt()),
         Agent::Codex => Some(codex::stop(session_id?, turn_id?)),
         Agent::Antigravity => Some(antigravity::stop(session_id?)),
     }

@@ -28,6 +28,7 @@ has read the file, so a test can wait until a pull request has been seen in some
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import time
@@ -579,7 +580,7 @@ def cloned(state, repo, into):
         subprocess.run(["git", "clone", "--quiet", remote, seed], check=True, stderr=subprocess.DEVNULL)
         subprocess.run(["git", "-C", seed, "commit", "--quiet", "--allow-empty", "-m", "Start"], check=True)
         subprocess.run(["git", "-C", seed, "push", "--quiet", "origin", "main"], check=True)
-        subprocess.run(["rm", "-rf", seed], check=True)
+        shutil.rmtree(seed)
     subprocess.run(["git", "clone", "--quiet", remote, into], check=True)
 
 

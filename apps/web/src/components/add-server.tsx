@@ -13,6 +13,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 
 const CHECK_EVERY_MS = 3000
 
@@ -21,6 +22,7 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
   const [open, setOpen] = useState(false)
   const [install, setInstall] = useState<InstallCommand>()
   const [pending, setPending] = useState(false)
+  const [system, setSystem] = useState<"unix" | "windows">("unix")
   const now = useNow(open)
   const expired = install !== undefined && install.expires_at * 1000 <= now
 
@@ -49,7 +51,9 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
     const known = new Set(servers.map((server) => server.public_key))
     const timer = setInterval(async () => {
       const account = await getAccount().catch(() => null)
-      const added = account?.servers.find((server) => !known.has(server.public_key))
+      const added = account?.servers.find(
+        (server) => !known.has(server.public_key)
+      )
       if (!added) return
       setOpen(false)
       toast.success(`${added.name} was added.`)
@@ -72,8 +76,25 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
               Run the command below on the server that will run your agents
             </DialogDescription>
           </DialogHeader>
+          {install?.windows_command !== undefined || !install ? (
+            <Tabs
+              value={system}
+              onValueChange={(value) => setSystem(value as typeof system)}
+            >
+              <TabsList>
+                <TabsTrigger value="unix">Linux & macOS</TabsTrigger>
+                <TabsTrigger value="windows">Windows</TabsTrigger>
+              </TabsList>
+            </Tabs>
+          ) : null}
           {install ? (
-            <Command text={install.command} />
+            <Command
+              text={
+                system === "windows" && install.windows_command
+                  ? install.windows_command
+                  : install.command
+              }
+            />
           ) : (
             <div className="flex h-24 items-center justify-center">
               <Spinner />
@@ -82,7 +103,12 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
           {expired ? (
             <div className="flex items-center justify-between gap-2 text-sm text-muted-foreground">
               The command has expired
-              <Button variant="secondary" size="sm" disabled={pending} onClick={generate}>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={pending}
+                onClick={generate}
+              >
                 {pending ? <Spinner data-icon="inline-start" /> : null}
                 Regenerate
               </Button>
@@ -158,6 +184,11 @@ const OPERATORS = new Set(["|", "&&", "||", ";"])
 function colouredWords(command: string) {
   let expectsProgram = true
   return command.split(" ").map((word) => {
+    // A PowerShell variable set before the program: `$env:NAME='value';`.
+    if (word.startsWith("$") && word.includes("=")) {
+      expectsProgram = true
+      return { word, colour: "text-syntax-type" }
+    }
     const isOperator = OPERATORS.has(word)
     const isVariable = !isOperator && expectsProgram && word.includes("=")
     const colour = isOperator

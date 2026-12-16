@@ -1,6 +1,7 @@
 //! Which of the servers' icons the machine is: a Mac by its model's name, a Linux machine by what
 //! its owner set in `/etc/machine-info`, by being a container, a DGX Spark or a virtual machine, or
-//! by the chassis its firmware names, as `hostnamectl` does.
+//! by the chassis its firmware names, as `hostnamectl` does, and a Windows PC by whether it has a
+//! battery.
 
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
@@ -9,9 +10,25 @@ pub fn detect() -> &'static str {
     mac::product_name().or_else(mac::model_identifier).map_or(DEFAULT_SERVER_ICON, |name| mac::of_mac(&name))
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 pub fn detect() -> &'static str {
     linux::of_linux(&|path| std::fs::read_to_string(path).ok())
+}
+
+/// A laptop when it has a battery, otherwise a desktop.
+#[cfg(windows)]
+pub fn detect() -> &'static str {
+    use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    const NO_BATTERY: u8 = 128;
+    const UNKNOWN: u8 = 255;
+    let mut status: SYSTEM_POWER_STATUS = unsafe { std::mem::zeroed() };
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return DEFAULT_SERVER_ICON;
+    }
+    match status.BatteryFlag {
+        NO_BATTERY | UNKNOWN => "monitor",
+        _ => "laptop",
+    }
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -58,7 +75,7 @@ mod mac {
     }
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 mod linux {
     use super::DEFAULT_SERVER_ICON;
 

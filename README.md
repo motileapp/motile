@@ -9,7 +9,7 @@ The command center for coding agents. [Claude Code](https://docs.claude.com/en/d
 | ![Starting a thread](docs/screenshots/new-thread.png) | ![An agent at work](docs/screenshots/working.png) |
 | ![A turn waiting for approval](docs/screenshots/approval.png) | ![Dark mode, with a thread marked done](docs/screenshots/done-dark.png) |
 
-- **Your machines do the work.** The Motile server is a small program that runs the agents on a Linux machine or a Mac and keeps the threads there. A turn keeps running when you close the client.
+- **Your machines do the work.** The Motile server is a small program that runs the agents on a Mac, a Linux machine or a Windows PC and keeps the threads there. A turn keeps running when you close the client.
 - **No ports to open.** The client connects straight to your server over [iroh](https://www.iroh.computer), encrypted end to end. It works behind a home router, and falls back to a relay when a direct path isn't possible.
 - **Opens where you left off.** The client keeps a local copy of every thread and shows it before it has connected to anything.
 - **Built not to stall.** Long threads, long replies and big code blocks stay smooth: only the rows on screen exist, and parsing and highlighting happen off the main thread.
@@ -21,7 +21,7 @@ These are its programs:
 | Motile.app (`apps/macos`) | Your Mac | The interface |
 | Motile for iOS (`apps/ios`) | Your iPhone and iPad | The interface. In TestFlight for now |
 | Motile for Android (`apps/android`) | Your Android phone and tablet | The interface |
-| `motile` (`apps/server`) | Your Linux machines and Macs | Runs the agents, stores the threads, serves your clients |
+| `motile` (`apps/server`) | Your Macs, Linux machines and Windows PCs | Runs the agents, stores the threads, serves your clients |
 | Auth server (`apps/auth`) | auth.motile.app | Signs you in and records which devices are yours. It never sees a thread |
 | Web app (`apps/web`) | [app.motile.app](https://app.motile.app) | Lists your servers and clients, adds a server, removes a device |
 | Marketing site (`apps/marketing`) | [motile.app](https://motile.app) | The landing page, the download and the installer |
@@ -51,7 +51,7 @@ curl -fsSL https://motile.app/i | sh -s -- <code>
 The installer:
 
 1. Downloads the `motile` binary to `~/.local/bin`, where the server updates itself without a password (`/usr/local/bin` when root installs it on Linux).
-2. Checks for Claude Code and Codex. If neither is installed it offers to install them; sign in to the agent once afterwards (`claude` or `codex login`).
+2. Installs what the server runs that is missing: Git, Claude Code, Codex, Antigravity and GitHub's CLI. It lists them all chosen, so Enter installs everything; `--yes` or a run without a terminal installs them without asking. Sign in to each once afterwards (`claude`, `codex login`, `agy acp --login`, `gh auth login`).
 3. Links the machine to your account with the code in the command.
 4. Installs and starts a service that survives reboots and crashes. On Linux it is `motile.service`, a systemd user unit of the user who ran the installer, with that user's sign-ins, so each user of a machine can run their own server. Lingering (`loginctl enable-linger`) starts it at boot and keeps it running after they log out; turning it on needs `sudo` once, or an administrator. Root's server is a system unit. On a Mac it is `app.motile.server`, a launchd agent in that user's desktop session, so the agents can use the Keychain, the simulators and code signing.
 

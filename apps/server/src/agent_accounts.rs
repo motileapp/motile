@@ -195,7 +195,7 @@ pub fn checked(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyhow::
     if others.iter().any(|other| other.name.eq_ignore_ascii_case(&account.name)) {
         bail!("Another {} account is called {}.", agent_name(account.agent), account.name);
     }
-    if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
+    if !account.folder.is_empty() && !motile_protocol::paths::is_absolute(&account.folder) {
         bail!("The folder has to be a full path, like {}.", example_folder(account.agent));
     }
     if others.iter().any(|other| other.folder == account.folder) {
@@ -246,7 +246,7 @@ pub fn signing_in(mut account: AgentAccount, accounts: &[AgentAccount]) -> anyho
         bail!("Your gateway signs its own accounts in.");
     }
     keep_sensitive_values(&mut account, existing)?;
-    if !account.folder.is_empty() && !account.folder.starts_with('/') && !account.folder.starts_with("~/") {
+    if !account.folder.is_empty() && !motile_protocol::paths::is_absolute(&account.folder) {
         bail!("Give the account a full folder first, like {}.", example_folder(account.agent));
     }
     Ok(account)
@@ -321,7 +321,7 @@ fn usual_folder(agent: Agent, base: &Environment) -> PathBuf {
 }
 
 fn expanded(folder: &str, base: &Environment) -> PathBuf {
-    match folder.strip_prefix("~/") {
+    match folder.strip_prefix("~/").or_else(|| folder.strip_prefix("~\\").filter(|_| cfg!(windows))) {
         Some(rest) => Path::new(base.variables.get("HOME").map(String::as_str).unwrap_or_default()).join(rest),
         None => PathBuf::from(folder),
     }
@@ -361,10 +361,10 @@ fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
     std::fs::create_dir_all(target)?;
     match link.symlink_metadata() {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            if std::fs::read_link(link)? == target {
+            if leads_to(link, target)? {
                 return Ok(());
             }
-            std::fs::remove_file(link)?;
+            crate::platform::remove_link(link)?;
         }
         Ok(metadata) if metadata.is_dir() => {
             move_own_skills(link, target)?;
@@ -373,8 +373,13 @@ fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
         Ok(_) => bail!("{} isn't a folder, so it isn't linked to {}.", link.display(), target.display()),
         Err(_) => {}
     }
-    std::os::unix::fs::symlink(target, link)?;
+    crate::platform::link_folder(target, link)?;
     Ok(())
+}
+
+/// Whether the link leads to `target`. Windows writes a junction's target as `\\?\C:\…`.
+fn leads_to(link: &Path, target: &Path) -> std::io::Result<bool> {
+    Ok(dunce::simplified(&std::fs::read_link(link)?) == dunce::simplified(target))
 }
 
 /// Moves what `folder` has but what the CLI puts there itself into `target`, none of it while
@@ -420,17 +425,22 @@ fn link_shared(shared: &Path, own: &Path) -> anyhow::Result<()> {
         let (target, link) = (shared.join(&name), own.join(&name));
         match link.symlink_metadata() {
             Ok(metadata) if metadata.file_type().is_symlink() => {
-                if std::fs::read_link(&link)? == target {
+                if leads_to(&link, &target)? {
                     continue;
                 }
-                std::fs::remove_file(&link)?;
+                crate::platform::remove_link(&link)?;
             }
             Ok(_) => {
                 bail!("{} is the account's own, so it can't be shared. Move it away and try again.", link.display())
             }
             Err(_) => {}
         }
-        std::os::unix::fs::symlink(&target, &link)?;
+        if target.is_dir() {
+            crate::platform::link_folder(&target, &link)?;
+        } else if !crate::platform::link_file(&target, &link)? {
+            // Windows links a file only in Developer Mode; the account keeps its own then.
+            tracing::info!("{} isn't shared: this machine can't link files", link.display());
+        }
     }
     Ok(())
 }
@@ -440,6 +450,11 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+
+    /// Where the link leads, as written elsewhere: a junction's target is a verbatim `\\?\` path.
+    fn link_of(link: &Path) -> PathBuf {
+        dunce::simplified(&std::fs::read_link(link).unwrap()).to_path_buf()
+    }
 
     fn account(id: &str, agent: Agent, name: &str, folder: &str) -> AgentAccount {
         AgentAccount {
@@ -495,8 +510,8 @@ mod tests {
         let work = account("work", Agent::Claude, "Work", "~/.claude-work");
         let accounts = with_gateway(with_every_agent(vec![work]), Some((folder, &[])));
         assert_eq!(ids(&accounts), ["work", "gateway-claude", "codex", "gateway-codex", "antigravity"]);
-        assert_eq!(accounts[1].folder, "/data/gateway/claude");
-        assert_eq!(accounts[3].folder, "/data/gateway/codex");
+        assert_eq!(Path::new(&accounts[1].folder), folder.join("claude"));
+        assert_eq!(Path::new(&accounts[3].folder), folder.join("codex"));
         assert!(accounts[1].gateway && accounts[1].name == "Gateway");
 
         let accounts = made_default(accounts, "gateway-codex").unwrap();
@@ -545,7 +560,7 @@ mod tests {
         );
         let pinned = &accounts[2];
         assert_eq!((pinned.name.as_str(), pinned.pin.as_deref(), pinned.gateway), ("org-1@b.c", Some("org-1"), true));
-        assert_eq!(pinned.folder, "/data/gateway/claude", "it runs where the Gateway account does");
+        assert_eq!(Path::new(&pinned.folder), folder.join("claude"), "it runs where the Gateway account does");
         assert_eq!(
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
             ["claude", "gateway-claude", "gateway-claude:org-1", "codex", "gateway-codex", "antigravity"]
@@ -635,7 +650,10 @@ mod tests {
         personal.variables =
             vec![Variable { name: "ANTHROPIC_BASE_URL".into(), value: "https://router".into(), sensitive: false }];
         let environment = environment(&base("/home/me"), &personal);
-        assert_eq!(environment.variables["CLAUDE_CONFIG_DIR"], "/home/me/.claude-personal");
+        assert_eq!(
+            Path::new(&environment.variables["CLAUDE_CONFIG_DIR"]),
+            Path::new("/home/me").join(".claude-personal")
+        );
         assert_eq!(environment.variables["ANTHROPIC_BASE_URL"], "https://router");
         assert_eq!(environment.variables["HOME"], "/home/me");
         let usual = usual_account(Agent::Claude);
@@ -669,7 +687,7 @@ mod tests {
         assert!(
             !own.join("auth.json").exists() && !own.join("models_cache.json").exists() && !own.join("log").exists()
         );
-        assert_eq!(std::fs::read_link(own.join("sessions")).unwrap(), shared.join("sessions"));
+        assert_eq!(link_of(&own.join("sessions")), shared.join("sessions"));
     }
 
     #[test]
@@ -683,15 +701,15 @@ mod tests {
             share_skills(Agent::Codex, &codex, &base(&home)).unwrap();
         }
         let usual = |path: &str| root.path().join(path);
-        assert_eq!(std::fs::read_link(claude.join("skills")).unwrap(), usual(".claude/skills"));
-        assert_eq!(std::fs::read_link(claude.join("commands")).unwrap(), usual(".claude/commands"));
-        assert_eq!(std::fs::read_link(codex.join("skills")).unwrap(), usual(".codex/skills"));
+        assert_eq!(link_of(&claude.join("skills")), usual(".claude/skills"));
+        assert_eq!(link_of(&claude.join("commands")), usual(".claude/commands"));
+        assert_eq!(link_of(&codex.join("skills")), usual(".codex/skills"));
 
         let mine = root.path().join("gateway/mine");
         std::fs::create_dir_all(mine.join("skills/review")).unwrap();
         std::fs::write(mine.join("skills/review/SKILL.md"), "Review").unwrap();
         share_skills(Agent::Claude, &mine, &base(&home)).unwrap();
-        assert_eq!(std::fs::read_link(mine.join("skills")).unwrap(), usual(".claude/skills"));
+        assert_eq!(link_of(&mine.join("skills")), usual(".claude/skills"));
         assert_eq!(std::fs::read_to_string(usual(".claude/skills/review/SKILL.md")).unwrap(), "Review");
 
         let clashing = root.path().join("gateway/clashing");

@@ -153,10 +153,10 @@ fn watchable(path: &Path, home: &Path, projects: &[PathBuf]) -> Option<PathBuf> 
 
 /// The path with the links on its way followed.
 fn resolved(path: &Path) -> PathBuf {
-    if let Ok(path) = path.canonicalize() {
+    if let Ok(path) = crate::platform::canonicalize(path) {
         return path;
     }
-    let parent = path.parent().and_then(|parent| parent.canonicalize().ok());
+    let parent = path.parent().and_then(|parent| crate::platform::canonicalize(parent).ok());
     match (parent, path.file_name()) {
         (Some(parent), Some(name)) => parent.join(name),
         _ => path.to_path_buf(),
