@@ -894,15 +894,21 @@ private fun Servers(store: AppStore, expanded: Boolean, toggle: () -> Unit) {
 @Composable
 private fun ServerErrors(servers: List<Server>) {
     val failing = servers.filter { it.state != Server.State.Connected && it.error != null }
-    for (server in failing) {
-        val error = server.error ?: continue
-        Text(
-            if (servers.size == 1) error else "${server.shortName}: $error",
-            Modifier.fillMaxWidth().padding(start = sidebarEdge + 16.dp, end = sidebarEdge, bottom = 10.dp),
-            size = TextSize.Xs,
-            color = Theme.colors.mutedStrongerForeground,
-            maxLines = 3,
-        )
+    if (failing.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth().padding(start = sidebarEdge + 16.dp, end = sidebarEdge, top = 8.dp, bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (server in failing) {
+            val error = server.error ?: continue
+            Text(
+                if (servers.size == 1) error else "${server.shortName}: $error",
+                Modifier.fillMaxWidth(),
+                size = TextSize.Xs,
+                color = Theme.colors.mutedStrongerForeground,
+                maxLines = 3,
+            )
+        }
     }
 }
 
