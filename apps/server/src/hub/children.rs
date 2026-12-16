@@ -1335,7 +1335,7 @@ fn doing(call: &ToolCall, cwd: &str) -> String {
     let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
     let name = call.name.rsplit("__").next().unwrap_or(&call.name);
     let (verb, keys): (&str, &[&str]) = match name {
-        "Bash" => ("Running", &["command"]),
+        "Bash" | "PowerShell" => ("Running", &["command"]),
         "Read" => ("Reading", &["file_path"]),
         "Write" => ("Writing", &["file_path"]),
         "Edit" | "MultiEdit" | "NotebookEdit" => ("Editing", &["file_path"]),

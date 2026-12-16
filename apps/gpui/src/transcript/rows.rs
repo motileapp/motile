@@ -45,7 +45,10 @@ const META_HEIGHT: f32 = 28.;
 /// Between the buttons under a message, side by side, and its time.
 const META_GAP: f32 = 4.;
 pub const TURN_END_HEIGHT: f32 = META_HEIGHT + 10.;
-pub(crate) const BUBBLE_PADDING: f32 = 14.;
+/// From a bubble's sides to what it shows.
+pub(crate) const BUBBLE_PADDING: f32 = 16.;
+/// From a bubble's top and bottom to a box it shows.
+const BUBBLE_PADDING_Y: f32 = 14.;
 /// Half as tall as a bubble of one line, which is then a pill.
 const BUBBLE_RADIUS: f32 = AVATAR_SIDE / 2.;
 /// The avatar beside a message the user didn't write is a circle as tall as a message of one line.
@@ -795,7 +798,7 @@ fn under_prose_baseline(cx: &App) -> f32 {
     let size = px(theme::PROSE_SIZE.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
-    let line = theme::PROSE_LINE_HEIGHT;
+    let line = theme::REPLY_LINE_HEIGHT;
     line - (line - ascent - descent) / 2. - ascent - trim(theme::PROSE_SIZE, line).round()
 }
 
@@ -830,7 +833,7 @@ fn face_top(rise: f32, top: f32, bottom: f32, line: f32) -> f32 {
 
 /// Where a group chat's first bubble of a speaker puts its name's line, from the row's top.
 pub(super) fn first_name_top(under_line: bool, cx: &App) -> f32 {
-    (if under_line { 0. } else { CHAT_SPEAKER_GAP }) + ChatText::of(cx).name_top
+    (if under_line { 0. } else { CHAT_SPEAKER_GAP }) + ChatText::of(false, cx).name_top
 }
 
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.
@@ -864,7 +867,7 @@ pub(super) fn chat_face_room(ctx: &RowContext, cx: &App) -> f32 {
 }
 
 /// The room above a box inside a bubble; text stands a paragraph from what is above it.
-const BUBBLE_BETWEEN: f32 = BUBBLE_PADDING;
+const BUBBLE_BETWEEN: f32 = BUBBLE_PADDING_Y;
 /// From a member's name's line to a box under it.
 const NAME_TO_BOX: f32 = 8.;
 
@@ -877,8 +880,14 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
     let c = colors(cx);
     let text = matches!(model.row.kind, RowKind::Prose { .. });
     let room = chat_face_room(ctx, cx);
-    let set = ChatText::of(cx);
     let named = bubble.member.is_some() && bubble.first;
+    let stamp = BubbleStamp::of(bubble, cx);
+    let one_line = text
+        && !named
+        && !bubble.joins_above
+        && !bubble.joins_below
+        && prose_is_one_line(model, stamp.as_ref(), ctx, cx);
+    let set = ChatText::of(one_line, cx);
     let name = bubble.member.as_ref().filter(|_| bubble.first).map(|member| {
         let gap = if text { set.name_gap } else { NAME_TO_BOX };
         div()
@@ -896,14 +905,13 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
         (false, true) if named => set.name_top,
         (false, true) => set.top,
         (false, false) if named => set.name_top,
-        (false, false) => BUBBLE_PADDING,
+        (false, false) => BUBBLE_PADDING_Y,
     };
-    let stamp = BubbleStamp::of(bubble, cx);
     let bottom = match (bubble.joins_below, text) {
         (true, _) => 0.,
         (false, true) => set.bottom,
-        (false, false) if stamp.is_some() => BUBBLE_PADDING + BubbleStamp::below_box(cx),
-        (false, false) => BUBBLE_PADDING,
+        (false, false) if stamp.is_some() => BUBBLE_PADDING_Y + BubbleStamp::below_box(cx),
+        (false, false) => BUBBLE_PADDING_Y,
     };
     let widest = (ctx.width - room - CHAT_BESIDE).max(0.);
     let least = stamp.as_ref().map_or(0., |stamp| stamp.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
@@ -934,9 +942,28 @@ fn chat_bubble(model: &RowModel, bubble: &Bubble, content: AnyElement, ctx: &Row
                 .flex_col()
                 .children(name)
                 .child(content)
-                .children(stamp.map(|stamp| stamp.element(CHAT_INK_PADDING, cx))),
+                .children(stamp.map(|stamp| stamp.element(chat_ink_padding(one_line), cx))),
         )
         .into_any_element()
+}
+
+/// Whether a bubble's prose is one paragraph of one line, its time beside it.
+fn prose_is_one_line(model: &RowModel, stamp: Option<&BubbleStamp>, ctx: &RowContext, cx: &App) -> bool {
+    let Some(prepared) = &model.prose else { return false };
+    let [ProseBlock::Para(para)] = prepared.blocks.as_slice() else { return false };
+    matches!(para.style, ParaStyle::Body)
+        && is_one_line(&para.text, bubble_inside(ctx, cx), stamp.map(BubbleStamp::room), cx)
+}
+
+/// Whether `text` fits one line of a bubble's inside `width` wide, with its time beside it.
+fn is_one_line(text: &str, width: f32, trailing: Option<TrailingRoom>, cx: &App) -> bool {
+    if text.is_empty() || text.contains('\n') {
+        return false;
+    }
+    let room = width - trailing.map_or(0., |trailing| f32::from(trailing.gap + trailing.width));
+    let mut wrapper =
+        cx.text_system().line_wrapper(font(theme::UI_FONT, FontWeight::NORMAL, false), theme::PROSE_SIZE.into());
+    wrapper.wrap_line(&[LineFragment::text(text)], px(room.max(0.)), IndentAdjustment::NoIndent).next().is_none()
 }
 
 /// The widest a chat bubble's inside may be in the column the rows are in.
@@ -955,7 +982,7 @@ struct ProseSet {
 
 impl ProseSet {
     const REPLY: Self = Self {
-        line: theme::PROSE_LINE_HEIGHT,
+        line: theme::REPLY_LINE_HEIGHT,
         paragraph: prose::BLOCK_GAP + prose::LINE_SPACING,
         item: 6. + prose::LINE_SPACING,
         quote: 8. + prose::LINE_SPACING,
@@ -1233,8 +1260,10 @@ const CUT_PAST_LINES: f32 = 10.;
 /// The cut text fades out over its last two and a half lines, so that it plainly goes on.
 const CUT_FADE_LINES: f32 = 2.5;
 /// How far a bubble's ink is from its top and bottom: its tallest letters' tops and its last
-/// baseline.
-const CHAT_INK_PADDING: f32 = 13.;
+/// baseline. A bubble of one line keeps a little less, so that it is a pill as tall as the faces.
+fn chat_ink_padding(one_line: bool) -> f32 {
+    if one_line { 13. } else { 14. }
+}
 pub(super) const NAME_SIZE: TextSize = TextSize::Sm;
 pub(super) const NAME_LINE: f32 = 16.;
 /// How much taller than its capitals the UI font's tallest letters (l, h, d) stand: 720 and 700
@@ -1242,7 +1271,7 @@ pub(super) const NAME_LINE: f32 = 16.;
 const TALLEST_OVER_CAPS: f32 = 720. / 700.;
 
 /// Where a bubble's text sits, as the Mac's `ChatText` has it: its tallest letters at most
-/// `CHAT_INK_PADDING` under the bubble's top or a bot's name's, its last baseline that far above its
+/// `chat_ink_padding` under the bubble's top or a bot's name's, its last baseline that far above its
 /// bottom, and the name's baseline one of the text's lines above the text's first. Layout rounds
 /// every length to whole pixels and glyphs land on whole pixels, so each is reckoned in them.
 struct ChatText {
@@ -1253,7 +1282,7 @@ struct ChatText {
 }
 
 impl ChatText {
-    fn of(cx: &App) -> Self {
+    fn of(one_line: bool, cx: &App) -> Self {
         let text_system = cx.text_system();
         // How far a line's glyphs sit down it, centred in it, and how tall its tallest letters stand.
         let metrics = |size: TextSize, weight: FontWeight, line: f32| {
@@ -1272,10 +1301,11 @@ impl ChatText {
         // The baseline goes on the last whole pixel that keeps the tallest letters within the
         // padding of the top, so that a line that can't sit right in the middle sits a little
         // high, which the eye takes for the middle, and not low.
-        let top = ((CHAT_INK_PADDING + tallest).floor() - baseline).round();
-        let bottom = CHAT_INK_PADDING - (edge - ((top + baseline).round() - top));
+        let ink = chat_ink_padding(one_line);
+        let top = ((ink + tallest).floor() - baseline).round();
+        let bottom = ink - (edge - ((top + baseline).round() - top));
         // The name's goes on the first whole pixel that keeps the padding over its tallest letters.
-        let name_top = ((CHAT_INK_PADDING + name_tallest).ceil() - name_baseline).round();
+        let name_top = ((chat_ink_padding(false) + name_tallest).ceil() - name_baseline).round();
         let text_top = ((name_top + name_baseline).round() + line - baseline).round();
         Self { top, bottom, name_top, name_gap: text_top - name_top - NAME_LINE }
     }
@@ -1328,7 +1358,7 @@ impl BubbleStamp {
 
     /// The room it adds under a box, so that it stands clear of it.
     fn below_box(cx: &App) -> f32 {
-        (CHAT_INK_PADDING + Self::metrics(Self::SIZE, cx).0 + 6. - BUBBLE_PADDING).ceil().max(0.)
+        (chat_ink_padding(false) + Self::metrics(Self::SIZE, cx).0 + 6. - BUBBLE_PADDING_Y).ceil().max(0.)
     }
 
     /// The room it keeps after the text's last line, or on a line of its own: a line of the text,
@@ -1364,12 +1394,15 @@ const MORE_BELOW: f32 = 10.;
 
 /// The message and the files of a bubble, as wide as they are up to the widest a bubble may be.
 /// A `collapsible` message too long for it is cut, and wants a button under it that shows the
-/// rest; says whether it does. Unless it does, its last line keeps the `trailing` room its time takes.
+/// rest; says whether it does, and whether the bubble is one line of text, which a `footed` one,
+/// with more under its text, never is. Unless it is cut, its last line keeps the `trailing` room
+/// its time takes.
 #[allow(clippy::too_many_arguments)]
 fn bubble_content(
     model: &RowModel,
     message: Message,
     collapsible: bool,
+    footed: bool,
     attachments: &[AttachedFile],
     color: Hsla,
     trailing: Option<TrailingRoom>,
@@ -1378,7 +1411,7 @@ fn bubble_content(
     ctx: &RowContext,
     window: &mut Window,
     cx: &mut App,
-) -> (Div, bool) {
+) -> (Div, bool, bool) {
     let text = message.text;
     let found = ctx.found.get(&model.row.id).map(|marks| marks.in_text(text, 0)).unwrap_or_default();
     let shown = with_skill_chips(message, cx);
@@ -1389,9 +1422,10 @@ fn bubble_content(
     let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx)) - BUBBLE_PADDING * 2.;
     let cut = if collapsible { cut_height(&shown.text, widest, window) } else { None };
     let more = cut.is_some();
+    let one_line = !footed && !has_files && !more && is_one_line(&shown.text, widest, trailing, cx);
     let bubble = div()
         .px(px(BUBBLE_PADDING))
-        .pt(px(if has_files { BUBBLE_PADDING } else { ChatText::of(cx).top }))
+        .pt(px(if has_files { BUBBLE_PADDING_Y } else { ChatText::of(one_line, cx).top }))
         .flex()
         .flex_col()
         .gap(px(if has_files && !text.is_empty() { 8. } else { 0. }))
@@ -1432,7 +1466,7 @@ fn bubble_content(
             };
             bubble.child(body)
         });
-    (bubble, more)
+    (bubble, more, one_line)
 }
 
 /// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's room
@@ -1550,10 +1584,11 @@ fn user_row(
     let sent = chat.then(|| BubbleStamp::new(at, cx));
     let dimmed = model.is_pending() && slow_send(at, window);
     let trailing = sent.as_ref().map(|sent| sent.room());
-    let (bubble, more) = bubble_content(
+    let (bubble, more, one_line) = bubble_content(
         model,
         message,
         collapsible,
+        false,
         attachments,
         c.foreground,
         trailing,
@@ -1564,18 +1599,18 @@ fn user_row(
         cx,
     );
     let bottom = if text.is_empty() {
-        BUBBLE_PADDING + sent.as_ref().map_or(0., |_| BubbleStamp::below_box(cx))
+        BUBBLE_PADDING_Y + sent.as_ref().map_or(0., |_| BubbleStamp::below_box(cx))
     } else if more {
         0.
     } else {
-        ChatText::of(cx).bottom
+        ChatText::of(one_line, cx).bottom
     };
     // A cut message's time stands on its button's line.
     let stamp_baseline = if more {
         let button = ControlSize::Regular;
         MORE_BELOW + button.height() - crate::ui::control::prose_baseline(button, cx)
     } else {
-        CHAT_INK_PADDING
+        chat_ink_padding(one_line)
     };
     let widest = bubble_widest(ctx.width - chat_face_room(ctx, cx));
     let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
@@ -1749,6 +1784,7 @@ fn queued_row(
                         model,
                         shown,
                         false,
+                        true,
                         attachments,
                         c.muted_foreground,
                         None,
@@ -2265,7 +2301,12 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let c = colors(cx);
     let group: SharedString = format!("{}-agent", model.row.id).into();
     let place = agent.card;
-    let inset = if place.is_some() { CARD_PADDING } else { 0. };
+    let lines_up = lines_up_with_bubbles(model, ctx, cx);
+    let inset = match (place, lines_up) {
+        (Some(_), _) => CARD_PADDING,
+        (None, true) => BUBBLE_PADDING,
+        (None, false) => 0.,
+    };
     let above = if place == Some(CardPlace::First) { CARD_ABOVE } else { 0. };
     let below = if place == Some(CardPlace::Last) { CARD_BELOW } else { 0. };
     let overhang = Radius::LG + 1.;
@@ -2289,7 +2330,11 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     });
     // In a card the light keeps as far from the card's border as from the next row's light, in the
     // card's accent.
-    let side = if place.is_some() { CARD_LIGHT } else { -AGENT_BLEED };
+    let side = match (place, lines_up) {
+        (Some(_), _) => CARD_LIGHT,
+        (None, true) => 0.,
+        (None, false) => -AGENT_BLEED,
+    };
     let light = Highlight::new().radius(Radius::MD).inset(edges(above + LIGHT_GAP, side, below + LIGHT_GAP, side));
     let light = if place.is_some() { light.fill(c.card_accent) } else { light };
     let avatar = crate::ui::AgentAvatar::new(agent.agent).state(agent.state).bot(agent.bot.clone());
@@ -2328,7 +2373,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let (store, item, thread) = (ctx.store.clone(), model.row.item.clone(), agent.thread.clone());
     let (side_chat, server_id) = (ctx.side_chat.clone(), agent.server_id.clone());
     let bot = agent.bot.as_ref().map(|bot| bot.bot_id.clone());
-    div()
+    let row = div()
         .id(group.clone())
         .group(group.clone())
         .relative()
@@ -2357,7 +2402,23 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
                     cx.notify();
                 })
             })
-        })
+        });
+    agent_room(row, model, lines_up, ctx, cx)
+}
+
+/// In a chat, outside a fold, an agent's row lines up with the bubbles: it is as wide as theirs,
+/// its light is their box, and what it shows stands in as far as their text.
+fn lines_up_with_bubbles(model: &RowModel, ctx: &RowContext, cx: &App) -> bool {
+    is_chat(ctx, cx) && !model.row.in_fold
+}
+
+/// An agent's row in the room it keeps: a run's gap above it right under a bubble, and as wide as
+/// the bubbles where it lines up with them.
+fn agent_room(row: impl IntoElement, model: &RowModel, lines_up: bool, ctx: &RowContext, cx: &App) -> AnyElement {
+    div()
+        .pt(px(if model.row.under_bubble { CHAT_RUN_GAP } else { 0. }))
+        .when(lines_up, |room| room.max_w(px(box_width(ctx, cx))))
+        .child(row)
         .into_any_element()
 }
 
@@ -2381,16 +2442,19 @@ fn agents_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         None => duration_ms.map(duration).unwrap_or_default(),
     };
     let (view, row_id) = (ctx.view.clone(), model.row.id.clone());
-    div()
+    let lines_up = lines_up_with_bubbles(model, ctx, cx);
+    let (inset, side) = if lines_up { (BUBBLE_PADDING, 0.) } else { (0., -AGENT_BLEED) };
+    let row = div()
         .id(group.clone())
         .group(group.clone())
         .relative()
-        .child(crate::ui::highlight(group, Radius::MD, edges(2., -AGENT_BLEED, 2., -AGENT_BLEED), false, cx))
+        .px(px(inset))
+        .child(crate::ui::highlight(group, Radius::MD, edges(2., side, 2., side), false, cx))
         .child(agent_line_box(avatars, title, line, time, Some(*open), cx))
         .on_click(move |_, _, cx| {
             let _ = view.update(cx, |view, cx| view.toggle_in_core(&row_id, cx));
-        })
-        .into_any_element()
+        });
+    agent_room(row, model, lines_up, ctx, cx)
 }
 
 /// Each count in its state's colour, between muted dots.

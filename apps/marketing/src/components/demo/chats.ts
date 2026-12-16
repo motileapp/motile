@@ -11,7 +11,13 @@ export type Bot = {
 
 /** A message in a chat: the user's, or a bot's. */
 /** A message and when it was sent, as its bubble shows it. */
-export type ChatMessage = { from?: Bot; text: string; at: string }
+/** `oneLine` marks a message that fits one line of its bubble, which is then a pill. */
+export type ChatMessage = {
+  from?: Bot
+  text: string
+  at: string
+  oneLine?: boolean
+}
 
 /** A bot's chat with the user, or a group chat of a server's bots. */
 export type Chat = {
@@ -48,7 +54,7 @@ export const chats: Chat[] = [
     model: "Opus 5.5 · Default",
     ago: "5m",
     messages: [
-      { text: "Morning both, how do things look?", at: "9:12" },
+      { text: "Morning both, how do things look?", at: "9:12", oneLine: true },
       {
         from: scout,
         text: "Scout here: the deploys from this morning all went out fine, but the second one built twice as slowly as usual, so I'll keep an eye on its cache.",
@@ -80,7 +86,11 @@ export const chats: Chat[] = [
     model: "Opus 5.5 · Default",
     ago: "12m",
     messages: [
-      { text: "Check the deploys every morning at 9", at: "8:54" },
+      {
+        text: "Check the deploys every morning at 9",
+        at: "8:54",
+        oneLine: true,
+      },
       {
         from: scout,
         text: "Got it. I'll look over the deploys every morning at 9 and only tell you when one needs you.",

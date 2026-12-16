@@ -1018,7 +1018,7 @@ struct ProjectTaken: Equatable {
     }
 
     var name: String {
-        (path as NSString).lastPathComponent
+        CoreBridge.pathName(path)
     }
 }
 
@@ -1935,7 +1935,7 @@ struct Attachment: Equatable, Identifiable {
         let shown = shown.flatMap { $0.pictured ? $0 : nil }
         id = UUID().uuidString
         file = nil
-        name = (path as NSString).lastPathComponent
+        name = CoreBridge.pathName(path)
         bytes = nil
         video = shown?.video == true
         pictured = shown != nil
@@ -2194,6 +2194,19 @@ struct InstallCommand: Sendable, Equatable {
     }
 }
 
+/// The systems a server's install command is written for.
+enum ServerSystem: CaseIterable {
+    case unix
+    case windows
+
+    var label: String {
+        switch self {
+        case .unix: "Linux & macOS"
+        case .windows: "Windows"
+        }
+    }
+}
+
 /// An update a server can't install itself, which the command installs on its machine.
 struct UpdateByHand: Identifiable {
     let serverID: String
@@ -2208,11 +2221,20 @@ struct EnrollToken {
     let expiresAt: Double
     /// The command's colours, as the core's `[start, length, palette index]` spans.
     let spans: [Int]
+    /// The same command for a Windows server, in PowerShell.
+    let windows: InstallCommand?
 
     init(json: JSON) {
         command = json.string("command")
         expiresAt = json.double("expires_at")
         spans = (json["spans"] as? [NSNumber] ?? []).map(\.intValue)
+        windows = json.object("windows").map(InstallCommand.init(json:))
+    }
+
+    /// The command to run on a server of this system.
+    func install(on system: ServerSystem) -> InstallCommand {
+        if system == .windows, let windows { return windows }
+        return InstallCommand(command: command, spans: spans)
     }
 
     func isExpired(at date: Date) -> Bool {
@@ -2661,7 +2683,7 @@ struct ServerStats: Equatable {
 
         /// The system whose mark goes before the value.
         enum Mark: String {
-            case macos, ubuntu, debian, fedora, centos, rhel, rocky, alma, arch, opensuse, alpine, nixos, linux
+            case macos, ubuntu, debian, fedora, centos, rhel, rocky, alma, arch, opensuse, alpine, nixos, windows, linux
         }
 
         let kind: Kind

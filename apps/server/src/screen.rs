@@ -11,6 +11,8 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod wallpaper;
+#[cfg(windows)]
+mod windows;
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
@@ -301,7 +303,12 @@ impl Screen {
         Some(ScreenInfo { state })
     }
 
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    #[cfg(windows)]
+    async fn check(&self) -> Option<ScreenInfo> {
+        Some(ScreenInfo { state: self::windows::state().await })
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
     async fn check(&self) -> Option<ScreenInfo> {
         None
     }
@@ -318,7 +325,9 @@ impl Screen {
             display_variables(&self.computer_use).ok_or_else(|| anyhow::anyhow!(linux::NO_SCREEN))?,
             feed,
         );
-        #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+        #[cfg(windows)]
+        return self::windows::start(feed);
+        #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
         anyhow::bail!("This server can't show its screen.")
     }
 

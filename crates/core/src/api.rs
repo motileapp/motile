@@ -179,7 +179,8 @@ pub enum Command {
     WatchServers {
         on: bool,
     },
-    /// Answers with `token`, `command` and `expires_at`.
+    /// Answers with `token`, `command`, its `spans`, `expires_at`, and `windows`, the `command` and
+    /// `spans` for a Windows server when the auth server gives one.
     CreateEnrollToken,
     /// Removes the server from the account. Its threads stay readable from the copies the
     /// account's other servers keep, and it shows as `removed`.

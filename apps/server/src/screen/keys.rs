@@ -1,6 +1,6 @@
 //! Keys as the clients name them, the `code` of a web `KeyboardEvent`, in what each screen takes:
-//! a Mac's virtual key codes, Linux's evdev codes (an X server's key code is 8 more) and the X11
-//! keysyms that VNC sends, as on a US keyboard.
+//! a Mac's virtual key codes, Linux's evdev codes (an X server's key code is 8 more), the X11
+//! keysyms that VNC sends, as on a US keyboard, and Windows' virtual keys.
 
 /// (code, Mac virtual key code, evdev code, X11 keysym unshifted)
 const KEYS: &[(&str, u16, u16, u32)] = &[
@@ -120,6 +120,73 @@ pub fn evdev(code: &str) -> Option<u16> {
     find(code).map(|key| key.2)
 }
 
+/// Windows' virtual key of a key, and whether it is one of the extended keys, which `SendInput` is
+/// told of so that an arrow isn't taken for the number pad's.
+pub fn windows_key(code: &str) -> Option<(u16, bool)> {
+    if let Some(letter) = code.strip_prefix("Key").filter(|letter| letter.len() == 1) {
+        return letter.bytes().next().filter(u8::is_ascii_uppercase).map(|letter| (u16::from(letter), false));
+    }
+    if let Some(digit) = code.strip_prefix("Digit").filter(|digit| digit.len() == 1) {
+        return digit.bytes().next().filter(u8::is_ascii_digit).map(|digit| (u16::from(digit), false));
+    }
+    if let Some(digit) =
+        code.strip_prefix("Numpad").and_then(|digit| digit.parse::<u16>().ok()).filter(|digit| *digit <= 9)
+    {
+        return Some((0x60 + digit, false));
+    }
+    if let Some(number) =
+        code.strip_prefix('F').and_then(|number| number.parse::<u16>().ok()).filter(|number| (1..=12).contains(number))
+    {
+        return Some((0x6f + number, false));
+    }
+    let key = match code {
+        "Enter" => (0x0d, false),
+        "Escape" => (0x1b, false),
+        "Backspace" => (0x08, false),
+        "Tab" => (0x09, false),
+        "Space" => (0x20, false),
+        "Minus" => (0xbd, false),
+        "Equal" => (0xbb, false),
+        "BracketLeft" => (0xdb, false),
+        "BracketRight" => (0xdd, false),
+        "Backslash" => (0xdc, false),
+        "Semicolon" => (0xba, false),
+        "Quote" => (0xde, false),
+        "Backquote" => (0xc0, false),
+        "Comma" => (0xbc, false),
+        "Period" => (0xbe, false),
+        "Slash" => (0xbf, false),
+        "IntlBackslash" => (0xe2, false),
+        "CapsLock" => (0x14, false),
+        "Insert" => (0x2d, true),
+        "Delete" => (0x2e, true),
+        "Home" => (0x24, true),
+        "End" => (0x23, true),
+        "PageUp" => (0x21, true),
+        "PageDown" => (0x22, true),
+        "ArrowLeft" => (0x25, true),
+        "ArrowUp" => (0x26, true),
+        "ArrowRight" => (0x27, true),
+        "ArrowDown" => (0x28, true),
+        "ShiftLeft" => (0xa0, false),
+        "ShiftRight" => (0xa1, false),
+        "ControlLeft" => (0xa2, false),
+        "ControlRight" => (0xa3, true),
+        "AltLeft" => (0xa4, false),
+        "AltRight" => (0xa5, true),
+        "MetaLeft" => (0x5b, true),
+        "MetaRight" => (0x5c, true),
+        "NumpadDecimal" => (0x6e, false),
+        "NumpadAdd" => (0x6b, false),
+        "NumpadSubtract" => (0x6d, false),
+        "NumpadMultiply" => (0x6a, false),
+        "NumpadDivide" => (0x6f, true),
+        "NumpadEnter" => (0x0d, true),
+        _ => return None,
+    };
+    Some(key)
+}
+
 /// The X11 keysym a key gives without Shift, which VNC sends.
 pub fn keysym(code: &str) -> Option<u32> {
     find(code).map(|key| key.3)
@@ -185,5 +252,18 @@ mod tests {
         assert_eq!(us_key('é'), None);
         assert_eq!(char_keysym('é'), 0xe9);
         assert_eq!(char_keysym('€'), 0x0100_20ac);
+    }
+
+    #[test]
+    fn every_key_has_a_windows_virtual_key() {
+        for (code, ..) in KEYS {
+            assert!(windows_key(code).is_some(), "{code}");
+        }
+        assert_eq!(windows_key("KeyA"), Some((0x41, false)));
+        assert_eq!(windows_key("Digit0"), Some((0x30, false)));
+        assert_eq!(windows_key("F12"), Some((0x7b, false)));
+        assert_eq!(windows_key("Numpad7"), Some((0x67, false)));
+        assert_eq!(windows_key("ArrowUp"), Some((0x26, true)));
+        assert_eq!(windows_key("Keya"), None);
     }
 }

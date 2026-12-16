@@ -389,7 +389,8 @@ async fn put_files(
         let id = id_of(&bytes);
         if id != file.id {
             // Only the file the scan listed, written since, not one reached through a link put in a folder's place.
-            let listed = named.remove(&path).is_some_and(|(was, _)| was.2 == stamp(&meta).2);
+            // Without inodes, as on Windows, there is no telling, and it goes up on the next pass.
+            let listed = named.remove(&path).is_some_and(|(was, _)| cfg!(unix) && was.2 == stamp(&meta).2);
             total = total - file.size + bytes.len() as u64;
             if total > HOME_MOST || !listed || !inside(home, &file.path) {
                 return Ok(false);
@@ -542,14 +543,17 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let home = folder.path().join("scout");
         std::fs::create_dir_all(home.join("memory")).unwrap();
-        std::fs::create_dir_all(home.join("locked")).unwrap();
         std::fs::create_dir_all(home.join("node_modules/x")).unwrap();
         std::fs::write(home.join("AGENTS.md"), "Be brief.").unwrap();
         std::fs::write(home.join("memory/deploys.md"), "- Fridays").unwrap();
         std::fs::write(home.join("node_modules/x/index.js"), "rebuilt").unwrap();
         std::fs::write(home.join(".MEMORY.md.tmp"), "half").unwrap();
-        std::fs::write(home.join("locked/secret"), "root's").unwrap();
-        lock(&home.join("locked"), true);
+        // Only unix can lock a folder from its owner.
+        if cfg!(unix) {
+            std::fs::create_dir_all(home.join("locked")).unwrap();
+            std::fs::write(home.join("locked/secret"), "root's").unwrap();
+            lock(&home.join("locked"), true);
+        }
         let bucket = Arc::new(InMemory::new());
         let mut kept = Kept::default();
         let homes = vec![("scout".to_string(), home.clone())];
@@ -567,8 +571,10 @@ mod tests {
         assert_eq!(std::fs::read_to_string(restored.join("memory/deploys.md")).unwrap(), "- Fridays");
         assert!(!restored.join("node_modules").exists());
         assert!(!restored.join("locked").exists(), "a folder it can't read stays out, and the rest goes up");
-        lock(&home.join("locked"), false);
-        std::fs::remove_dir_all(home.join("locked")).unwrap();
+        if cfg!(unix) {
+            lock(&home.join("locked"), false);
+            std::fs::remove_dir_all(home.join("locked")).unwrap();
+        }
 
         lock(&home.join("memory"), true);
         upload(bucket.clone(), "me", vec![("scout".to_string(), home.clone())], &mut kept).await.unwrap();

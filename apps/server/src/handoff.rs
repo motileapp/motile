@@ -275,7 +275,7 @@ fn historical(item: &Item) -> Option<HistoricalItem> {
         ItemKind::Tool { call } if let Some(message) = call.sent_to_user() => {
             ("assistant_message", Role::Assistant, "done".to_string(), message)
         }
-        ItemKind::Tool { call } if call.name == "Bash" => {
+        ItemKind::Tool { call } if motile_protocol::wire::is_shell_tool(&call.name) => {
             let status = tool_status(call.status).to_string();
             ("command", Role::Assistant, status.clone(), command_text(call, &status))
         }

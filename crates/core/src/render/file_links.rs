@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use motile_protocol::file_links::{self, Named, split_lines};
+use motile_protocol::paths;
 use motile_protocol::wire::PointedFile;
 
 use super::rows::ChipFile;
@@ -37,10 +38,12 @@ pub fn parents(paths: &[String]) -> HashMap<String, String> {
     let mut parents = HashMap::new();
     for named in by_name.values().filter(|named| named.len() > 1) {
         for path in named {
-            let folders: Vec<&str> = path.split('/').rev().skip(1).collect();
-            let shown = (1..=folders.len())
-                .map(|count| folders[..count].iter().rev().copied().collect::<Vec<_>>().join("/"))
-                .find(|shown| named.iter().filter(|other| other != &path).all(|other| !in_folder(other, shown)))
+            let own = folders(path);
+            let separator = if paths::is_windows(path) { "\\" } else { "/" };
+            let shown = (1..=own.len())
+                .map(|count| &own[own.len() - count..])
+                .find(|shown| named.iter().filter(|other| other != &path).all(|other| !folders(other).ends_with(shown)))
+                .map(|shown| shown.join(separator))
                 .unwrap_or_default();
             parents.insert(path.to_string(), shown);
         }
@@ -48,13 +51,14 @@ pub fn parents(paths: &[String]) -> HashMap<String, String> {
     parents
 }
 
-fn in_folder(path: &str, folder: &str) -> bool {
-    let parent = path.rsplit_once('/').map_or("", |(parent, _)| parent);
-    parent == folder || parent.ends_with(&format!("/{folder}"))
+fn folders(path: &str) -> Vec<&str> {
+    let mut parts = paths::components(path);
+    parts.pop();
+    parts
 }
 
 fn file_name(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
+    paths::file_name(path)
 }
 
 /// What a file's chip says: its name, the folder that tells it apart from another of the same
@@ -76,6 +80,10 @@ pub fn label(file: &ChipFile, parents: &HashMap<String, String>) -> String {
 pub fn names(text: &str, file: &ChipFile) -> bool {
     let (named, _) = split_lines(text.trim());
     let named = named.trim_start_matches("./");
+    if paths::is_windows(&file.path) {
+        let (path, named) = (paths::normalized(&file.path), paths::normalized(named));
+        return named.is_empty() || path == named || path.ends_with(&format!("/{named}")) || named.ends_with(&path);
+    }
     named.is_empty() || file.path == named || file.path.ends_with(&format!("/{named}")) || named.ends_with(&file.path)
 }
 
@@ -110,5 +118,14 @@ mod tests {
         }
         assert!(!names("restart_when_idle", &file));
         assert!(!names("b.rs", &file));
+    }
+
+    #[test]
+    fn windows_chips_are_told_apart_by_their_folders() {
+        let paths: Vec<String> = [r"C:\a\core\mod.rs", r"C:\a\gpui\mod.rs"].map(String::from).into();
+        let parents = parents(&paths);
+        let chip = ChipFile { path: r"C:\a\core\mod.rs".into(), line: None, end_line: None, written: String::new() };
+        assert_eq!(label(&chip, &parents), "mod.rs · core");
+        assert!(names("core/mod.rs", &chip) && names(r"c:\A\core\mod.rs", &chip) && !names("b.rs", &chip));
     }
 }

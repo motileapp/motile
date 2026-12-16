@@ -54,8 +54,8 @@ function Account() {
                 </EmptyMedia>
                 <EmptyTitle>No servers yet</EmptyTitle>
                 <EmptyDescription>
-                  Add a Linux machine or a Mac and your clients can start
-                  threads on it.
+                  Add a Mac, a Linux machine or a Windows PC and your clients
+                  can start threads on it.
                 </EmptyDescription>
               </EmptyHeader>
             </Empty>

@@ -69,6 +69,9 @@ fn linked_among(formers: Vec<PathBuf>, target: &Path) -> Option<PathBuf> {
 }
 
 fn former_folders() -> Vec<PathBuf> {
+    if cfg!(windows) {
+        return Vec::new();
+    }
     let xdg = std::env::var_os("XDG_DATA_HOME")
         .filter(|value| !value.is_empty())
         .map(|data| PathBuf::from(data).join("motile"));
@@ -77,6 +80,9 @@ fn former_folders() -> Vec<PathBuf> {
 }
 
 pub fn home() -> Option<PathBuf> {
+    if cfg!(windows) {
+        return crate::platform::home_dir().ok();
+    }
     std::env::var_os("HOME").filter(|value| !value.is_empty()).map(PathBuf::from)
 }
 
@@ -103,7 +109,7 @@ pub fn remove_former_links(data: &Path) {
 
 fn remove_link(former: &Path, data: &Path) {
     let is_link = std::fs::symlink_metadata(former).is_ok_and(|meta| meta.file_type().is_symlink());
-    if !is_link || former.canonicalize().ok().as_deref() != Some(data) {
+    if !is_link || crate::platform::canonicalize(former).ok().as_deref() != Some(data) {
         return;
     }
     if let Err(error) = std::fs::remove_file(former) {
@@ -495,9 +501,9 @@ fn is_path_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b'~')
 }
 
-/// Whether two spellings name the same folder: on a Mac, whatever their case.
+/// Whether two spellings name the same folder: on a Mac and on Windows, whatever their case.
 fn same(a: &[u8], b: &[u8]) -> bool {
-    match cfg!(target_os = "macos") {
+    match cfg!(any(target_os = "macos", windows)) {
         true => a.eq_ignore_ascii_case(b),
         false => a == b,
     }
@@ -571,6 +577,7 @@ mod tests {
         assert_eq!(project_name("notes"), "notes");
     }
 
+    #[cfg(unix)]
     fn git(folder: &Path, arguments: &[&str]) {
         let output = Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -581,14 +588,17 @@ mod tests {
         assert!(output.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
 
+    #[cfg(unix)]
     fn text(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap()
     }
 
+    // A server only ever moved from `~/.local/share/motile`, where none ran on Windows.
+    #[cfg(unix)]
     #[test]
     fn moves_a_server_and_its_projects_with_everything_that_names_them() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let home = root.join("home");
         let former = home.join(".local/share/motile");
         let api = home.join("projects/api");
@@ -691,7 +701,7 @@ mod tests {
     #[test]
     fn keeps_a_linked_server_folder_where_it_points() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let kept = root.join("disk/motile");
         let former = root.join("home/.local/share/motile");
         let target = root.join("home/.motile");
@@ -712,10 +722,11 @@ mod tests {
         assert_eq!(linked_among(vec![former], &target), None, "the link a move leaves isn't kept");
     }
 
+    #[cfg(unix)]
     #[test]
     fn removes_only_a_link_to_the_servers_folder() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let (data, other) = (root.join(".motile"), root.join("other"));
         std::fs::create_dir(&data).unwrap();
         std::fs::create_dir(&other).unwrap();

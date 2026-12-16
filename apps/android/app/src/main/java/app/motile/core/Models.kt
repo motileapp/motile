@@ -937,7 +937,7 @@ data class CloneAgain(val repo: String, val serverID: String, val folder: String
 
 /** A new project's or a clone's folder that is taken: by the project `projectID` when it says, and `freeName` is free beside it. */
 data class ProjectTaken(val serverID: String, val path: String, val projectID: String?, val freeName: String) {
-    val name: String get() = path.trimEnd('/').substringAfterLast('/')
+    val name: String get() = ServerPath.name(path)
 
     fun message(home: String): String {
         val shown = shortenedFolder(path, home)
@@ -1828,7 +1828,7 @@ data class Attachment(
         fun of(path: String, shown: AttachedFile?, serverID: String) = Attachment(
             id = UUID.randomUUID().toString(),
             file = null,
-            name = path.substringAfterLast('/'),
+            name = ServerPath.name(path),
             bytes = null,
             video = shown?.video == true,
             pictured = shown?.pictured == true,
@@ -1987,13 +1987,29 @@ data class InstallCommand(val command: String, val spans: List<Int>) {
     }
 }
 
+/** The systems a server's install command is written for. */
+enum class ServerSystem(val label: String) {
+    Unix("Linux & macOS"), Windows("Windows"),
+}
+
 data class EnrollToken(
     val command: String,
     val expiresAt: Double,
     /** The command's colours, as the core's `[start, length, palette index]` spans. */
     val spans: IntArray,
+    /** The same command for a Windows server, in PowerShell. */
+    val windows: InstallCommand? = null,
 ) {
-    constructor(json: JSON) : this(json.string("command"), json.double("expires_at"), json.ints("spans"))
+    constructor(json: JSON) : this(
+        json.string("command"),
+        json.double("expires_at"),
+        json.ints("spans"),
+        json.obj("windows")?.let(InstallCommand::of),
+    )
+
+    /** The command to run on a server of this system. */
+    fun install(system: ServerSystem): InstallCommand =
+        windows?.takeIf { system == ServerSystem.Windows } ?: InstallCommand(command, spans.toList())
 
     fun isExpired(at: Double = Time.now()): Boolean = expiresAt <= at
 
@@ -2448,7 +2464,7 @@ data class ServerStats(
     ) {
         enum class Kind(val raw: String) { Cpu("cpu"), Memory("memory"), Download("download"), Upload("upload"), Disk("disk"), Os("os") }
 
-        enum class Mark(val raw: String) { Macos("macos"), Ubuntu("ubuntu"), Debian("debian"), Fedora("fedora"), CentOS("centos"), RedHat("rhel"), RockyLinux("rocky"), AlmaLinux("alma"), ArchLinux("arch"), OpenSUSE("opensuse"), AlpineLinux("alpine"), NixOS("nixos"), Linux("linux") }
+        enum class Mark(val raw: String) { Macos("macos"), Ubuntu("ubuntu"), Debian("debian"), Fedora("fedora"), CentOS("centos"), RedHat("rhel"), RockyLinux("rocky"), AlmaLinux("alma"), ArchLinux("arch"), OpenSUSE("opensuse"), AlpineLinux("alpine"), NixOS("nixos"), Windows("windows"), Linux("linux") }
 
         constructor(json: JSON) : this(
             kind = Kind.entries.firstOrNull { it.raw == json.string("kind") } ?: Kind.Cpu,

@@ -1,6 +1,7 @@
 package app.motile.sidebar
 
 import androidx.compose.foundation.border
+import app.motile.core.ServerPath
 import app.motile.theme.Opacity
 import app.motile.theme.TextSize
 import app.motile.theme.symbolSide
@@ -147,13 +148,14 @@ private fun everySecond(): Double {
 }
 
 /** The last part of a path, as a folder's name. */
-internal fun lastComponent(path: String): String = path.trimEnd('/').substringAfterLast('/')
+internal fun lastComponent(path: String): String = ServerPath.name(path)
 
 /** The folder with its server's home as `~`. */
 fun shortenedFolder(path: String, home: String): String {
     if (home.isEmpty() || !path.startsWith(home)) return path
     val rest = path.drop(home.length)
-    if (rest.isNotEmpty() && !rest.startsWith("/")) return path
+    val windows = rest.startsWith("\\") && home.getOrNull(1) == ':'
+    if (rest.isNotEmpty() && !rest.startsWith("/") && !windows) return path
     return "~$rest"
 }
 

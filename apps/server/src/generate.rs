@@ -69,7 +69,7 @@ async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Re
     let environment = &writer.environment;
     let executable = environment.executable(Agent::Claude).ok_or_else(|| anyhow::anyhow!("claude isn't installed"))?;
     let folder = TempFolder::new("motile-ask-")?;
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command.args([
         "-p",
         "--no-session-persistence",
@@ -109,7 +109,7 @@ async fn ask_codex(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Res
     let answer_file = folder.path().join("answer.json");
     std::fs::write(&schema_file, schema.to_string())?;
 
-    let mut command = Command::new(executable);
+    let mut command = crate::platform::command(executable);
     command.args(["exec", "--ephemeral", "--skip-git-repo-check", "-s", "read-only", "--json"]);
     let effort = writer.effort.as_deref().unwrap_or(CODEX_EFFORT);
     command.args(["--config", &format!("model_reasoning_effort=\"{effort}\"")]);

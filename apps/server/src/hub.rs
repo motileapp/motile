@@ -34,7 +34,7 @@ use motile_protocol::wire::{
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::{Mutex, OwnedMutexGuard, broadcast, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
@@ -52,6 +52,7 @@ use crate::history;
 use crate::linear::Linear;
 use crate::mcp::{self, McpAccess};
 use crate::media::{self, MediaStore};
+use crate::platform::{self, Stop};
 use crate::pricing::{self, Prices};
 use crate::pull_request_commands::{self, PullRequestCommands};
 use crate::relocate;
@@ -2082,11 +2083,11 @@ impl Hub {
             return;
         }
         for process_id in &processes {
-            signal(*process_id, libc::SIGTERM);
+            platform::stop_group(*process_id, Stop::Terminate);
         }
         let deadline = Instant::now() + AGENTS_STOP_WITHIN;
         loop {
-            processes.retain(|process_id| group_alive(*process_id));
+            processes.retain(|process_id| platform::group_alive(*process_id));
             if processes.is_empty() {
                 return;
             }
@@ -2094,7 +2095,7 @@ impl Hub {
             tokio::time::sleep(AGENTS_STOP_POLL.min(remaining)).await;
         }
         for process_id in processes {
-            signal(process_id, libc::SIGKILL);
+            platform::stop_group(process_id, Stop::Kill);
         }
     }
 
@@ -3021,7 +3022,7 @@ impl Hub {
             preparing.task.abort();
             // What was made of the worktree so far may be half of it.
             if preparing.makes_worktree {
-                self.discard_worktree(&live.stored.thread).await;
+                self.discard_worktree(live).await;
             }
             if let Err(error) = self.end_without_agent(live, None) {
                 tracing::error!(thread_id, "couldn't save the end of a turn: {error:#}");
@@ -3054,9 +3055,21 @@ impl Hub {
         let asked = stop.is_some_and(|line| live.write(line));
         if !asked && let Some(run) = &mut live.run {
             run.input = None;
-            signal(process_id, libc::SIGINT);
+            platform::stop_group(process_id, Stop::Interrupt);
         }
         self.end_process(thread_id, process_id);
+    }
+
+    /// Lets the thread's resting process go and waits until it has ended, as Windows neither
+    /// moves nor deletes a folder a process works in.
+    pub async fn let_go_of_folder(&self, thread_id: &str) {
+        let resting = match self.live(thread_id).await {
+            Some(mut live) => live.let_go_of_process(),
+            None => None,
+        };
+        if let Some(process_id) = resting {
+            process_ended(process_id).await;
+        }
     }
 
     fn end_process(self: &Arc<Self>, thread_id: &str, process_id: u32) {
@@ -3064,14 +3077,14 @@ impl Hub {
         let hub = self.clone();
         let thread_id = thread_id.to_string();
         tokio::spawn(async move {
-            for (delay, signal_number) in [(1500, libc::SIGTERM), (2500, libc::SIGKILL)] {
+            for (delay, stop) in [(1500, Stop::Terminate), (2500, Stop::Kill)] {
                 tokio::time::sleep(Duration::from_millis(delay)).await;
                 let live = hub.live(&thread_id).await;
                 let still_running = live.as_ref().and_then(|live| live.run.as_ref());
                 if still_running.is_none_or(|run| run.process_id != process_id) {
                     return;
                 }
-                signal(process_id, signal_number);
+                platform::stop_group(process_id, stop);
             }
         });
     }
@@ -3336,7 +3349,7 @@ impl Hub {
         self.terminals.close_all(thread_id);
         self.lock_threads().remove(thread_id);
         if let Some(run) = &live.run {
-            signal(run.process_id, libc::SIGKILL);
+            platform::stop_group(run.process_id, Stop::Kill);
         }
         if let Some(preparing) = &live.preparing {
             preparing.task.abort();
@@ -3348,7 +3361,7 @@ impl Hub {
             tokio::spawn(async move { git::forget_snapshots(&repository, &environment, &name).await });
         }
         if self.lock_worktrees().remove(thread_id).is_some() {
-            self.discard_worktree(&live.stored.thread).await;
+            self.discard_worktree(&mut live).await;
             self.lock_git().remove(&live.stored.thread.cwd);
             self.announce_projects(&self.projects.lock().await);
         }
@@ -4420,7 +4433,7 @@ impl Hub {
         blob: Option<&str>,
     ) -> anyhow::Result<(FileBytes, FileKind, u64, u64)> {
         let Some(blob) = blob else {
-            if path.starts_with('/') || path.starts_with("~/") {
+            if motile_protocol::paths::is_absolute(path) {
                 return files::open_found(&self.readable.file(path)?, path).await;
             }
             let folder = self.git_folder(project_id, thread_id).await?;
@@ -4725,8 +4738,9 @@ impl Hub {
     }
 
     /// Removes the worktree of a thread whose pull request merged, when all it has is pushed and
-    /// committed: on a detached HEAD, when a remote branch holds it. The thread's next turn makes
-    /// it again.
+    /// committed: on a detached HEAD, when a remote branch holds it. The agents resting there let
+    /// go of it first, as Windows removes no folder a process works in. The thread's next turn
+    /// makes it again.
     async fn remove_merged_worktree(&self, path: &str, project_id: &str) {
         let Some((status, _, _)) = git::status(path, &self.environment).await else { return };
         let pushed = status.upstream || status.branch.is_none();
@@ -4734,6 +4748,11 @@ impl Hub {
             return;
         }
         let Ok(repository) = self.project_path(project_id).await else { return };
+        let working_there =
+            self.each_thread(|live| (live.stored.thread.cwd == path).then(|| live.stored.thread.id.clone())).await;
+        for thread_id in working_there {
+            self.let_go_of_folder(&thread_id).await;
+        }
         if let Err(error) = git::remove_worktree(&repository, &self.environment, path).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
             return;
@@ -4783,7 +4802,9 @@ impl Hub {
     /// Follows what a shell command of the agent's did to its worktree's branch and to pull
     /// requests, which GitHub sends no word of.
     fn after_command(self: &Arc<Self>, live: &mut Live, tool_id: &str) {
-        let Some(call) = live.tool_call(tool_id).filter(|call| call.name == "Bash") else { return };
+        let Some(call) = live.tool_call(tool_id).filter(|call| motile_protocol::wire::is_shell_tool(&call.name)) else {
+            return;
+        };
         self.follow_worktree_branch(live);
         let input: Value = serde_json::from_str(&call.input).unwrap_or_default();
         let output = call.output.as_deref().unwrap_or_default();
@@ -5340,9 +5361,15 @@ impl Hub {
         let mut call = new_tool_call(new_id(), "Bash".to_string());
         call.input = serde_json::json!({ "command": script }).to_string();
         self.show_setup(thread_id, &call).await;
-        let mut command = Command::new("sh");
+        let mut command = match platform::shell_script(script) {
+            Ok(command) => command,
+            Err(error) => {
+                call.output = Some(format!("The setup script couldn't be started: {error}"));
+                call.status = ToolStatus::Failed;
+                return self.show_setup(thread_id, &call).await;
+            }
+        };
         command
-            .args(["-c", script])
             .current_dir(worktree)
             .env_clear()
             .envs(&self.environment.variables)
@@ -5422,16 +5449,21 @@ impl Hub {
     }
 
     /// Takes the thread's worktree away with everything in it. Its branch stays.
-    async fn discard_worktree(&self, thread: &Thread) {
+    async fn discard_worktree(&self, live: &mut Live) {
+        if let Some(process_id) = live.let_go_of_process() {
+            process_ended(process_id).await;
+        }
+        let thread = &live.stored.thread;
         // Moved first, so nothing starts in a folder that is going.
         let going = format!("{}.removed", thread.cwd);
-        if std::fs::rename(&thread.cwd, &going).is_err() {
-            return;
+        self.terminals.close_all(&thread.id);
+        if let Err(error) = platform::rename(Path::new(&thread.cwd), Path::new(&going)).await {
+            return tracing::warn!("couldn't take {} away: {error}", thread.cwd);
         }
         let repository = self.project_path(&thread.project_id).await.ok();
         let environment = self.environment.clone();
         tokio::spawn(async move {
-            let _ = tokio::fs::remove_dir_all(&going).await;
+            let _ = platform::remove_tree(Path::new(&going)).await;
             if let Some(repository) = repository {
                 git::prune_worktrees(&repository, &environment).await;
             }
@@ -5647,8 +5679,8 @@ impl Hub {
             ),
             _ => (vec![], vec![]),
         };
-        let child = match self.spawn(&turn, &thread.cwd, &account, &token) {
-            Ok(child) => child,
+        let spawned = match self.spawn(&turn, &thread.cwd, &account, &token) {
+            Ok(spawned) => spawned,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
         };
         live.memory_turn = memory;
@@ -5669,7 +5701,7 @@ impl Hub {
         let parser = Parser::new(&turn, &thread.cwd, &sent, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
         live.run = Some(Run {
-            process_id: child.id().unwrap_or_default(),
+            process_id: spawned.group.process_id(),
             started: Instant::now(),
             interrupted: interrupted.clone(),
             received_result: false,
@@ -5684,7 +5716,7 @@ impl Hub {
         });
         self.announce_working(live)?;
 
-        tokio::spawn(self.clone().drive(live.stored.thread.id.clone(), agent, child, lines, parser, interrupted));
+        tokio::spawn(self.clone().drive(live.stored.thread.id.clone(), agent, spawned, lines, parser, interrupted));
         Ok(())
     }
 
@@ -5802,7 +5834,7 @@ impl Hub {
     }
 
     /// Starts the agent of a turn of the thread whose token is `token`.
-    fn spawn(&self, turn: &Turn, cwd: &str, account: &AgentAccount, token: &str) -> anyhow::Result<Child> {
+    fn spawn(&self, turn: &Turn, cwd: &str, account: &AgentAccount, token: &str) -> anyhow::Result<Spawned> {
         let name = executable_name(turn.agent);
         let executable = self
             .environment
@@ -5812,9 +5844,14 @@ impl Hub {
             bail!("The folder {cwd} no longer exists.");
         }
         agent_accounts::prepare(account, &self.environment)?;
-        let environment = self.account_environment(account);
-        let mut command = Command::new(executable);
-        command.args(turn.arguments());
+        let environment = self.account_environment(account).fresh();
+        let files = tempfile::Builder::new().prefix("motile-turn-").tempdir()?;
+        let arguments = match turn.agent {
+            Agent::Claude => agents::claude::into_files(turn.arguments(), files.path())?,
+            _ => turn.arguments(),
+        };
+        let mut command = platform::command(executable);
+        command.args(arguments);
         if turn.agent == Agent::Antigravity {
             agents::antigravity::prepare(&mut command, &environment);
         }
@@ -5825,11 +5862,14 @@ impl Hub {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            // Its own group, so stopping the turn also stops whatever the agent started.
-            .process_group(0)
             .kill_on_drop(true);
-        crate::service::lower_child_priority(&mut command);
-        if unsafe { libc::getuid() } == 0 {
+        platform::lower_child_priority(&mut command);
+        if turn.agent == Agent::Claude
+            && let Some(bash) = platform::git_bash()
+        {
+            command.env("CLAUDE_CODE_GIT_BASH_PATH", bash);
+        }
+        if platform::is_root() {
             command.env(crate::service::SANDBOX_VARIABLE, "1");
         }
         if let Some(mcp) = turn.mcp {
@@ -5845,19 +5885,23 @@ impl Hub {
                 way.tunnel.pin(&thread, account.pin.as_deref());
             }
         }
-        command.spawn().with_context(|| format!("{name} couldn't be started."))
+        // Its own group, so stopping the turn also stops whatever the agent started.
+        let (child, group) =
+            platform::spawn_group(&mut command).with_context(|| format!("{name} couldn't be started."))?;
+        Ok(Spawned { child, group, files })
     }
 
     async fn drive(
         self: Arc<Self>,
         thread_id: String,
         agent: Agent,
-        mut child: Child,
+        spawned: Spawned,
         mut lines: mpsc::UnboundedReceiver<String>,
         mut parser: Parser,
         interrupted: Arc<AtomicBool>,
     ) {
-        let process_id = child.id().unwrap_or_default();
+        let Spawned { mut child, group, files } = spawned;
+        let process_id = group.process_id();
         let started = Instant::now();
         let (mcp_sender, mcp_ready) = watch::channel(false);
         if let Some(mut stdin) = child.stdin.take() {
@@ -5881,9 +5925,26 @@ impl Hub {
             text
         });
 
+        let mut status = None;
         if let Some(stdout) = child.stdout.take() {
             let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
+            loop {
+                // Once the agent ended, what it started may still hold its output open: only what is
+                // already written is read.
+                let line = match status {
+                    None => tokio::select! {
+                        line = lines.next_line() => line,
+                        ended = child.wait() => {
+                            status = Some(ended);
+                            continue;
+                        }
+                    },
+                    Some(_) => match tokio::time::timeout(OUTPUT_DRAINED_WITHIN, lines.next_line()).await {
+                        Ok(line) => line,
+                        Err(_) => break,
+                    },
+                };
+                let Ok(Some(line)) = line else { break };
                 if let Some(ready) = claude::mcp_ready(&line, started.elapsed()) {
                     mcp_sender.send_replace(ready);
                     continue;
@@ -5894,8 +5955,14 @@ impl Hub {
                 }
             }
         }
-        let exit_code = child.wait().await.ok().and_then(|status| status.code());
-        let stderr = stderr.await.unwrap_or_default();
+        let status = match status {
+            Some(status) => status,
+            None => child.wait().await,
+        };
+        let exit_code = status.ok().and_then(|status| status.code());
+        drop((group, files));
+        let stderr =
+            tokio::time::timeout(OUTPUT_DRAINED_WITHIN, stderr).await.ok().and_then(Result::ok).unwrap_or_default();
         self.finish_turn(&thread_id, process_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
     }
 
@@ -6887,6 +6954,13 @@ impl Live {
         }
     }
 
+    /// The same, saying which process it let go, to wait for before its folder changes.
+    fn let_go_of_process(&mut self) -> Option<u32> {
+        let resting = self.run.as_ref().filter(|run| run.resting.is_some()).map(|run| run.process_id);
+        self.let_go();
+        resting
+    }
+
     /// Writes a line to the process's stdin. `false` when it takes no more.
     fn write(&self, line: String) -> bool {
         let input = self.run.as_ref().and_then(|run| run.input.as_ref());
@@ -7355,7 +7429,7 @@ impl Live {
             .open
             .values()
             .filter_map(|item| match &item.kind {
-                ItemKind::Tool { call } if call.name == "Bash" => {
+                ItemKind::Tool { call } if motile_protocol::wire::is_shell_tool(&call.name) => {
                     let input: Value = serde_json::from_str(&call.input).ok()?;
                     Some((item.seq, input["command"].as_str()?.to_string()))
                 }
@@ -7577,6 +7651,19 @@ fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::R
     Ok(())
 }
 
+/// Waits until the process that was let go has ended, and ends it if it takes too long.
+async fn process_ended(process_id: u32) {
+    for attempt in 0..50 {
+        if !platform::group_alive(process_id) {
+            return;
+        }
+        if attempt == 30 {
+            platform::stop_group(process_id, Stop::Kill);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
 /// Lets the account's resting processes go, so that the next turn starts with what it is now.
 fn let_go_of_account(threads: &mut [OwnedMutexGuard<Live>], account_id: &str) {
     for live in threads.iter_mut().filter(|live| live.stored.thread.agent_account == account_id) {
@@ -7664,7 +7751,7 @@ fn stop_git_above(environment: Environment, no_project_folder: &Path) -> Environ
     let Some(data_folder) = no_project_folder.parent() else { return environment };
     let data_folder = data_folder.to_string_lossy();
     let ceilings = match environment.variables.get("GIT_CEILING_DIRECTORIES") {
-        Some(others) if !others.is_empty() => format!("{others}:{data_folder}"),
+        Some(others) if !others.is_empty() => format!("{others}{}{data_folder}", if cfg!(windows) { ';' } else { ':' }),
         _ => data_folder.into_owned(),
     };
     environment.with([("GIT_CEILING_DIRECTORIES".to_string(), ceilings)])
@@ -7672,7 +7759,7 @@ fn stop_git_above(environment: Environment, no_project_folder: &Path) -> Environ
 
 /// Whether the two paths name one folder, however either is spelled.
 fn same_folder(a: &str, b: &str) -> bool {
-    let real = |path: &str| std::fs::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
+    let real = |path: &str| crate::platform::canonicalize(path).unwrap_or_else(|_| PathBuf::from(path));
     a == b || real(a) == real(b)
 }
 
@@ -7818,22 +7905,16 @@ fn agent_name(agent: Agent) -> &'static str {
     agent_accounts::agent_name(agent)
 }
 
-fn signal(process_id: u32, signal_number: i32) {
-    let Ok(group) = i32::try_from(process_id) else { return };
-    if group <= 0 {
-        return;
-    }
-    unsafe { libc::kill(-group, signal_number) };
+/// An agent's process, the group of what it starts, and the files its long arguments are in,
+/// which it reads as it starts and again when it resumes.
+struct Spawned {
+    child: Child,
+    group: platform::Group,
+    files: tempfile::TempDir,
 }
 
-fn group_alive(process_id: u32) -> bool {
-    let Ok(group) = i32::try_from(process_id) else { return false };
-    if group <= 0 {
-        return false;
-    }
-    let result = unsafe { libc::kill(-group, 0) };
-    result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
-}
+/// How long the output of an agent that ended is still read.
+const OUTPUT_DRAINED_WITHIN: Duration = Duration::from_secs(2);
 
 fn tail(text: &str, max_chars: usize) -> &str {
     let skip = text.chars().count().saturating_sub(max_chars);

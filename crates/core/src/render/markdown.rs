@@ -218,9 +218,9 @@ pub fn parse_in(markdown: &str, shown: &[&str], files: &[PointedFile]) -> Vec<Bl
     let mut builder = Builder { shown, files, parents, ..Builder::default() };
     for (event, range) in TextMergeWithOffset::new(Parser::new_ext(markdown, OPTIONS).into_offset_iter()) {
         if let Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) = &event {
-            builder.fence_closed = has_closing_fence(&markdown[range]);
+            builder.fence_closed = has_closing_fence(&markdown[range.clone()]);
         }
-        builder.event(event);
+        builder.event(motile_protocol::file_links::as_written(event, &markdown[range]));
     }
     builder.finish()
 }

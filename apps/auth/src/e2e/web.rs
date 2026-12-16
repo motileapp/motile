@@ -137,6 +137,8 @@ async fn a_session_adds_servers_and_removes_devices_of_its_own_account_only(db: 
 
     let token: EnrollToken = call(&auth, Method::POST, "/api/enroll-tokens", &ann).await.json().await.unwrap();
     assert!(token.command.ends_with(&format!("sh -s -- {}", token.token)), "{}", token.command);
+    let windows = token.windows_command.as_deref().unwrap_or_default();
+    assert!(windows.contains(&format!("$env:MOTILE_CODE='{}'", token.token)), "{windows}");
     auth.client.enroll(&server, &token.token, &LINUX).await.unwrap();
     assert_eq!(names(&me(&auth, &ann).await), vec!["build-box"]);
 

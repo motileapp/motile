@@ -11,6 +11,7 @@ import app.motile.core.AppStore
 import app.motile.core.JSON
 import app.motile.core.Preferences
 import app.motile.core.ScreenID
+import app.motile.core.ServerPath
 import app.motile.core.Time
 import app.motile.core.bool
 import app.motile.core.integration
@@ -174,8 +175,8 @@ sealed interface PanelTab {
             Ricrac -> "Ricrac"
             is RicracIssue -> identifier
             is Blank -> "New Tab"
-            is File -> path.substringAfterLast('/')
-            is Change -> path.substringAfterLast('/')
+            is File -> ServerPath.name(path)
+            is Change -> ServerPath.name(path)
             is SideChat -> "Side Chat"
             is Terminal -> "Terminal"
         }

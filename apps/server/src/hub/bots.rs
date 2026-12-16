@@ -340,6 +340,7 @@ impl Hub {
         for agent in self.descendants(&chat_id) {
             self.delete_one(&agent).await?;
         }
+        self.let_go_of_folder(&chat_id).await;
         self.delete_one(&chat_id).await?;
         self.store.delete_bot(bot_id)?;
         self.store.delete_memory_of(bot_id)?;
@@ -350,7 +351,7 @@ impl Hub {
         self.bot_screens.forget(bot_id).await;
         self.leave_groups(bot_id).await;
         let home = self.bot_home(bot_id);
-        if let Err(error) = std::fs::remove_dir_all(&home)
+        if let Err(error) = crate::platform::remove_tree(&home).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
             tracing::warn!(bot_id, "couldn't remove a bot's folder: {error:#}");

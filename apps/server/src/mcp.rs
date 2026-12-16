@@ -1424,7 +1424,9 @@ fn described(item: &Item) -> (&'static str, &'static str, String) {
             let output = call.output.as_deref().map(|output| format!("\n{output}")).unwrap_or_default();
             let status = tool_status(call.status);
             match call.name.as_str() {
-                "Bash" => ("command", status, format!("$ {}{output}", input["command"].as_str().unwrap_or_default())),
+                "Bash" | "PowerShell" => {
+                    ("command", status, format!("$ {}{output}", input["command"].as_str().unwrap_or_default()))
+                }
                 PLAN_TOOL => ("plan", status, input["plan"].as_str().unwrap_or_default().to_string()),
                 name => ("tool", status, format!("{name} {}{output}", call.input)),
             }

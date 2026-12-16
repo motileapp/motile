@@ -5868,11 +5868,16 @@ impl Core {
                     let token = auth.create_enroll_token(&key).await.map_err(error_text);
                     let token = token.map(|token| {
                         let spans = highlight::command(&token.command);
+                        let windows = token.windows_command.map(|command| {
+                            let spans = highlight::command(&command);
+                            json!({ "command": command, "spans": spans })
+                        });
                         json!({
                             "token": token.token,
                             "command": token.command,
                             "expires_at": token.expires_at,
                             "spans": spans,
+                            "windows": windows,
                         })
                     });
                     reply(&sink, id, token);
@@ -6029,6 +6034,9 @@ impl Core {
             }
             Command::ScreenInput { server_id, bot_id, input } => {
                 let screen_id = crate::screen::screen_id(&server_id, self.own_screen_of(&server_id, bot_id).as_deref());
+                let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+                let platform = server.map(|server| server.device.platform.as_str()).unwrap_or_default();
+                let input = crate::screen::for_server(input, &self.config.platform, platform);
                 if let Some(watched) = self.watched_screens.get(&screen_id) {
                     let _ = watched.inputs.send(input);
                 }
@@ -6220,7 +6228,10 @@ impl Core {
                 let server = self.servers.iter().find(|server| server.device.public_key == server_id);
                 let home = server.and_then(|server| server.info.as_ref()).map(|info| info.home.clone());
                 let Some(typed) = browse::typed(&query, &home.clone().unwrap_or_default()) else {
-                    return self.reply(id, Err("Start the path with / or ~/.".to_string()));
+                    let windows = server.is_some_and(|server| server.device.platform == "windows");
+                    let start =
+                        if windows { "Start the path with C:\\ or ~\\." } else { "Start the path with / or ~/." };
+                    return self.reply(id, Err(start.to_string()));
                 };
                 let (sink, browsed) = (self.sink.clone(), self.browsed.clone());
                 tokio::spawn(async move {
@@ -6411,12 +6422,13 @@ impl Core {
                 };
                 let server = self.servers.iter().find(|server| server.device.public_key == server_id);
                 let name = server.map(|server| short_name(&server.device.name)).unwrap_or_default();
+                let platform = server.map(|server| server.device.platform.clone()).unwrap_or_default();
                 let version = server.and_then(|server| server.info.as_ref()).map(|info| info.version.clone());
                 let by_hand = self.updates_by_hand.clone();
                 let failed_at =
                     by_hand.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).get(&server_id).cloned();
                 if version.is_some() && failed_at == version {
-                    return (self.sink)(update_by_hand(id, &name));
+                    return (self.sink)(update_by_hand(id, &name, &platform));
                 }
                 let sink = self.sink.clone();
                 let updating_id = server_id.clone();
@@ -6438,7 +6450,7 @@ impl Core {
                     if let Some(version) = version {
                         by_hand.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(updating_id, version);
                     }
-                    sink(update_by_hand(id, &name));
+                    sink(update_by_hand(id, &name, &platform));
                 });
             }
             Command::QueueUpdate { server_id, version } => {
@@ -8675,6 +8687,7 @@ impl Core {
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -9023,8 +9036,8 @@ fn cant_update_itself(error: &str) -> bool {
 
 /// The refusal of an update the server can't install itself, with the command that installs it on
 /// its machine.
-fn update_by_hand(id: u64, name: &str) -> Event {
-    let command = motile_protocol::REINSTALL_COMMAND;
+fn update_by_hand(id: u64, name: &str, platform: &str) -> Event {
+    let command = motile_protocol::reinstall_command(platform);
     let error = format!(
         "{name} can't install updates by itself. Run this on its machine, as the user the server runs as. From \
          then on it updates itself."
@@ -9287,10 +9300,12 @@ mod tests {
         assert!(cant_update_itself(too_old));
         assert!(!cant_update_itself("Agents are still working. Update your server when they have finished."));
 
-        let Event::Reply { ok, value, .. } = update_by_hand(7, "spark") else { panic!("not a reply") };
+        let Event::Reply { ok, value, .. } = update_by_hand(7, "spark", "linux") else { panic!("not a reply") };
         assert!(!ok);
         assert!(value["error"].as_str().unwrap().starts_with("spark can't install updates by itself."));
         assert_eq!(value["install"]["command"], "curl -fsSL https://motile.app/i | sh");
+        let Event::Reply { value, .. } = update_by_hand(7, "spark", "windows") else { panic!("not a reply") };
+        assert_eq!(value["install"]["command"], "irm https://motile.app/i.ps1 | iex");
     }
 
     #[test]
@@ -9646,6 +9661,7 @@ mod tests {
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();

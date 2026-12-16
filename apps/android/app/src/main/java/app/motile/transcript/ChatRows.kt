@@ -72,7 +72,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.TextLayoutResult
 
 object ChatBubbleView {
-    val padding = 14.dp
+    val padding = Bubble.PADDING.dp
+    val verticalPadding = Bubble.PADDING_Y.dp
     /** The line around a member's bubbles, and around the circle its face stands in. */
     val outline = 1.dp
     /** A member's face stands in a circle as big as a message's avatar, as far from its bubble, the face as big as the avatar's. */
@@ -81,7 +82,7 @@ object ChatBubbleView {
     val facesColumn: Dp @Composable get() = faceCircle + Bubble.avatarGap
     val nameStyle: TextStyle get() = Theme.ui(TextSize.Sm, FontWeight.SemiBold)
     /** Above a box that goes on from what is above it in the bubble. */
-    val between = padding
+    val between = verticalPadding
     /** From the name's bottom to a box under it. */
     val nameToBox = scaled(6f).dp
 
@@ -115,7 +116,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
         val widest = (maxWidth - padding * 2).coerceAtLeast(0.dp)
         val nameStyle = ChatBubbleView.nameStyle
         val room = ChatText.room(density)
-        val width = remember(blocks, bubble.wide, widest, member?.name, showsName, stamp, density) {
+        val width = remember(blocks, bubble.wide, bubble.joinsAbove, bubble.joinsBelow, widest, member?.name, showsName, stamp, density) {
             with(density) {
                 val limit = widest.roundToPx()
                 val measure = { block: TextBlock, space: Int ->
@@ -127,24 +128,27 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                     val least = maxOf(name, 12.dp.roundToPx())
                     ChatInk(maxOf(ink.advance, least).coerceAtMost(limit), maxOf(ink.ink, least).coerceAtMost(limit))
                 }
-                if (stamp == null) return@remember PartFit(ink.advance, ink.ink, 0.dp)
-                if (blocks == null) return@remember PartFit(ink.advance, ink.ink, room.stampBelowBox)
+                val alone = !bubble.joinsAbove && !bubble.joinsBelow && !showsName
+                val single = alone && (blocks?.singleOrNull() as? TextBlock)?.let { measure(it, limit).lineCount == 1 } == true
+                if (stamp == null) return@remember PartFit(ink.advance, ink.ink, 0.dp, single)
+                if (blocks == null) return@remember PartFit(ink.advance, ink.ink, room.stampBelowBox, false)
                 val time = BubbleStamp.ink(stamp, density).width
                 val fit = BubbleStamp.fit(lastLineEnd(blocks, limit, measure), time, BubbleStamp.gap.roundToPx(), ink.ink, limit, grows = !bubble.wide)
-                PartFit(ink.advance, fit.inner, if (fit.ownLine) room.stampBelowText else 0.dp)
+                PartFit(ink.advance, fit.inner, if (fit.ownLine) room.stampBelowText else 0.dp, single && !fit.ownLine)
             }
         }
         val side = with(density) { padding.roundToPx() }
+        val lines = ChatText.room(density, width.oneLine)
         val top = when {
             bubble.joinsAbove -> if (text != null) Typesetter.PARAGRAPH_GAP.dp else ChatBubbleView.between
             showsName -> room.nameTop
-            text != null -> room.top
-            else -> padding
+            text != null -> lines.top
+            else -> ChatBubbleView.verticalPadding
         }
         val bottom = when {
             bubble.joinsBelow -> 0.dp
-            text != null -> room.bottom
-            else -> padding
+            text != null -> lines.bottom
+            else -> ChatBubbleView.verticalPadding
         } + width.stampBelow
         val radius = bubbleRadius()
         Box {
@@ -169,13 +173,16 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                     CompositionLocalProvider(LocalInBubble provides true) { content() }
                 }
             }
-            if (stamp != null) BubbleTime(stamp, padding)
+            if (stamp != null) BubbleTime(stamp, padding, width.oneLine)
         }
     }
 }
 
-/** How wide a part's inside is, in pixels: what its text is laid out in and what it holds; and the room its message's time adds under it. */
-private class PartFit(val advance: Int, val inner: Int, val stampBelow: Dp)
+/**
+ * How wide a part's inside is, in pixels: what its text is laid out in and what it holds; the room its message's time adds under it; and
+ * whether it is one line of text, its time beside it.
+ */
+private class PartFit(val advance: Int, val inner: Int, val stampBelow: Dp, val oneLine: Boolean)
 
 /**
  * When a chat's message was sent, at the bottom end of its bubble as a messenger shows it: on the text's last line where that has room,
@@ -221,12 +228,12 @@ fun StampText(words: String, modifier: Modifier = Modifier) {
 
 /** The time at a bubble's bottom end, its ink `end` in from its edge, its baseline as far over its bottom as the text's last line's. */
 @Composable
-fun BoxScope.BubbleTime(words: String, end: Dp) {
+fun BoxScope.BubbleTime(words: String, end: Dp, oneLine: Boolean) {
     val density = LocalDensity.current
     val after = remember(words, density) { BubbleStamp.ink(words, density).after }
     StampText(
         words,
-        Modifier.align(Alignment.BottomEnd).padding(end = end).paddingFromBaseline(bottom = ChatText.room(density).baseline).offset { IntOffset(after, 0) },
+        Modifier.align(Alignment.BottomEnd).padding(end = end).paddingFromBaseline(bottom = ChatText.room(density, oneLine).baseline).offset { IntOffset(after, 0) },
     )
 }
 

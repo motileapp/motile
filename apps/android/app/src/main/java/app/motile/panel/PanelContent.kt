@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import app.motile.core.JSON
 import app.motile.core.Loaded
 import app.motile.core.Pictures
+import app.motile.core.ServerPath
 import app.motile.core.ViewedMedia
 import app.motile.core.bool
 import app.motile.core.coreError
@@ -161,8 +162,8 @@ class PanelContent(val panel: RightPanel) {
 
     /** Opens the folders the file is in, so that the files tab shows it. */
     fun revealInFiles(path: String) {
-        if (path.startsWith("/") || path.startsWith("~")) return
-        val folders = generateSequence(path.substringBeforeLast('/', "")) { it.substringBeforeLast('/', "") }.takeWhile { it.isNotEmpty() }.toList()
+        if (path.startsWith("/") || path.startsWith("~") || ':' in path) return
+        val folders = generateSequence(ServerPath.parent(path)) { ServerPath.parent(it) }.takeWhile { it.isNotEmpty() }.toList()
         for (folder in folders.asReversed()) if (folder !in openFolders) toggleFolder(folder)
     }
 
@@ -243,7 +244,7 @@ class PanelContent(val panel: RightPanel) {
     fun viewMedia(file: CodeFile) {
         val media = file.media ?: return
         val local = mediaFiles[media.blob] ?: return
-        val name = file.path.substringAfterLast('/')
+        val name = ServerPath.name(file.path)
         store?.view(listOf(ViewedMedia(name, media.video, ViewedMedia.Source.LocalFile(local))), 0)
     }
 

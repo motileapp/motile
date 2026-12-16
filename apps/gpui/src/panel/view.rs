@@ -1401,10 +1401,7 @@ impl RightPanelView {
         };
         let (load_target, load_path) = (target.clone(), path.to_string());
         self.follow(&format!("file:{path}"), trigger, move |store| store.load_file(&load_path, &load_target), cx);
-        let folder = std::path::Path::new(path)
-            .parent()
-            .map(|parent| parent.to_string_lossy().to_string())
-            .filter(|folder| !folder.is_empty());
+        let folder = crate::models::path_folder(path);
         let name = crate::models::last_component(path);
         let tab = PanelTab::File(path.to_string());
         let copied = self.copied.as_ref() == Some(&tab);
@@ -1426,7 +1423,7 @@ impl RightPanelView {
             .gap(px(4.))
             .children(back_button)
             .child({
-                let folder = owner.unwrap_or_default() + &folder.map(|folder| format!("{folder}/")).unwrap_or_default();
+                let folder = owner.unwrap_or_default() + &folder;
                 let muted = HighlightStyle { color: Some(c.muted_foreground), ..Default::default() };
                 let title = StyledText::new(format!("{folder}{name}")).with_highlights([(0..folder.len(), muted)]);
                 div()

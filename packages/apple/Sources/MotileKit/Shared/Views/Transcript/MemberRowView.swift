@@ -66,26 +66,27 @@ struct ChatBubble {
         return first && !afterWork ? ProseRowView.speakerGap : ProseRowView.runGap
     }
 
-    /// The bubble's padding, and the room between the boxes and the text inside it.
+    /// The bubble's padding at its sides, and at its top and bottom.
     static let padding = BubbleFit.padding
+    static let verticalPadding = BubbleFit.verticalPadding
     /// Half as tall as a bubble of one line, which is then a pill.
     static let radius = UserRowView.avatarSide / 2
     /// The room above a box inside a bubble; text stands a paragraph from what is above it.
-    static let between = padding
-    /// From the top of the part to what it shows, inside the bubble.
-    var top: CGFloat {
+    static let between = verticalPadding
+    /// From the top of the part to what it shows, inside the bubble, which is `oneLine` of text.
+    func top(oneLine: Bool) -> CGFloat {
         if joinsAbove {
             return text ? Typesetter.paragraphGap : Self.between
         }
-        guard showsName else { return text ? ChatText.top : Self.padding }
+        guard showsName else { return text ? ChatText.top(oneLine: oneLine) : Self.verticalPadding }
         return text ? ChatText.onPixels(Self.nameTop + Self.nameToText) : ChatText.onPixels(Self.nameTop + Self.nameBaseline + Self.nameBelow)
     }
 
     /// From what it shows to the bottom of the part, inside the bubble, without the room its time
     /// may add under it.
-    var bottom: CGFloat {
+    func bottom(oneLine: Bool) -> CGFloat {
         guard !joinsBelow else { return 0 }
-        return text ? ChatText.bottom : Self.padding
+        return text ? ChatText.bottom(oneLine: oneLine) : Self.verticalPadding
     }
 
     /// The room the time adds under a part that isn't text, to stand clear of what it shows.
@@ -108,7 +109,7 @@ struct ChatBubble {
     /// Where `NameLineView` draws the name's baseline, from its top.
     static let nameBaseline = nameFont.ascender.rounded()
     /// The name's letters are as far from the bubble's top as the text's would be.
-    static let nameTop = ChatText.onPixels(ChatText.inkPadding - (nameBaseline - ChatText.inkHeight(nameFont)), .up)
+    static let nameTop = ChatText.onPixels(ChatText.inkPadding(oneLine: false) - (nameBaseline - ChatText.inkHeight(nameFont)), .up)
     /// The name's baseline is a line above the text's first.
     private static let nameToText = nameBaseline + ChatText.belowBaseline
     /// From the name's baseline to a box under it.
@@ -131,6 +132,8 @@ struct ChatBubble {
         /// letters' advance needs.
         let textWidth: CGFloat
         let stampBelow: CGFloat
+        /// Whether the bubble is this one line of text, its time beside it.
+        let oneLine: Bool
 
         init(_ bubble: ChatBubble, text: NSAttributedString, widest: CGFloat) {
             var inner = widest
@@ -141,17 +144,19 @@ struct ChatBubble {
                 inner = min(widest, max(measured.ink, ceil(name), 12))
                 advance = measured.advance
             }
-            guard let stamp = bubble.joinsBelow ? nil : bubble.stamp else {
+            if let stamp = bubble.joinsBelow ? nil : bubble.stamp {
+                let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, advance))
+                let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: !bubble.wide)
+                innerWidth = fit.inner
+                textWidth = max(fit.inner, advance)
+                stampBelow = fit.below
+            } else {
                 innerWidth = inner
                 textWidth = max(inner, advance)
                 stampBelow = 0
-                return
             }
-            let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, advance))
-            let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: !bubble.wide)
-            innerWidth = fit.inner
-            textWidth = max(fit.inner, advance)
-            stampBelow = fit.below
+            let alone = !bubble.joinsAbove && !bubble.joinsBelow && !bubble.showsName
+            oneLine = alone && stampBelow == 0 && ChatText.isOneLine(text, width: textWidth)
         }
     }
 }
@@ -163,11 +168,11 @@ struct BubbleStamp {
     /// Between the text's last word and the time.
     static let gap = scaled(10)
     /// The time's baseline stands as far over the bubble's bottom as the text's last line's.
-    static let baselineAbove = ChatText.inkPadding
+    static func baselineAbove(oneLine: Bool) -> CGFloat { ChatText.inkPadding(oneLine: oneLine) }
     /// The room a line of its own adds under the text: a line of the text, so that it stands where the next one would.
     static let belowText = ChatText.lineHeight + ChatText.lineSpacing
     /// The room it adds under a box, so that it stands clear of it.
-    static let belowBox = max(0, ChatText.onPixels(baselineAbove + font.ascender + scaled(6) - ChatBubble.padding, .up))
+    static let belowBox = max(0, ChatText.onPixels(baselineAbove(oneLine: false) + font.ascender + scaled(6) - ChatBubble.verticalPadding, .up))
 
     let words: String
     /// From where its words start to where their last letter's ink ends, which lines up with the
@@ -246,7 +251,7 @@ final class BubbleChrome: FlippedView {
 
     /// Lays the part out: `box` is the bubble's part in the row, which reaches past the row's top
     /// and bottom where the bubble goes on, so that only its sides show there.
-    func layout(_ bubble: ChatBubble, box: CGRect, row: CGRect) {
+    func layout(_ bubble: ChatBubble, box: CGRect, row: CGRect, oneLine: Bool) {
         frame = row
         let box = box.offsetBy(dx: -row.minX, dy: -row.minY)
         let reach = ChatBubble.radius + 1
@@ -257,7 +262,7 @@ final class BubbleChrome: FlippedView {
         outline.frame = CGRect(x: 0, y: -above, width: box.width, height: clip.frame.height + above + (bubble.joinsBelow ? reach : 0))
         name.frame = CGRect(x: box.minX + ChatBubble.padding, y: box.minY + ChatBubble.nameTop, width: max(0, box.width - ChatBubble.padding * 2), height: ChatBubble.nameHeight)
         guard let words = bubble.stamp, !bubble.joinsBelow else { return }
-        words.place(stamp, end: box.maxX - ChatBubble.padding, baseline: box.maxY - BubbleStamp.baselineAbove)
+        words.place(stamp, end: box.maxX - ChatBubble.padding, baseline: box.maxY - BubbleStamp.baselineAbove(oneLine: oneLine))
     }
 }
 

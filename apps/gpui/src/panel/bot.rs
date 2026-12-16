@@ -293,7 +293,7 @@ const MONTHS: [&str; 12] = [
 
 /// `MEMORY.md`, a topic's file name, or a journal's month: "December 2026".
 fn memory_name(file: &MemoryFile) -> String {
-    let name = file.path.rsplit('/').next().unwrap_or_default();
+    let name = motile_protocol::paths::file_name(&file.path);
     if file.kind != MemoryFileKind::Journal {
         return name.to_string();
     }

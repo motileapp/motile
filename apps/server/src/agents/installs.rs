@@ -25,8 +25,10 @@ pub fn watch(environment: Environment, changed: impl Fn() -> bool + Send + 'stat
         if event.kind.is_access() {
             return;
         }
-        let relevant = event.paths.iter().any(|path| {
-            path.file_name().and_then(|name| name.to_str()).is_some_and(|name| names.contains(name))
+        let relevant = event.paths.iter().map(|path| dunce::simplified(path)).any(|path| {
+            path.file_stem()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| names.contains(name.to_ascii_lowercase().as_str()))
                 || wanted.iter().any(|folder| folder.starts_with(path))
         });
         if relevant {
@@ -41,7 +43,11 @@ pub fn watch(environment: Environment, changed: impl Fn() -> bool + Send + 'stat
     let mut watched = HashSet::new();
     follow(&mut watcher, &folders, &mut watched);
     tokio::spawn(async move {
-        while nudged.recv().await.is_some() {
+        loop {
+            tokio::select! {
+                nudge = nudged.recv() => if nudge.is_none() { return },
+                () = super::environment::path_changed() => {}
+            }
             tokio::time::sleep(SETTLE).await;
             while nudged.try_recv().is_ok() {}
             // A folder just made is watched before it is looked in, so that a CLI installed into
@@ -74,10 +80,10 @@ fn follow(watcher: &mut impl Watcher, folders: &HashSet<PathBuf>, watched: &mut 
 
 /// The folder with the links on its way followed, as some watchers name what changed.
 fn resolved(folder: &Path) -> PathBuf {
-    if let Ok(folder) = folder.canonicalize() {
+    if let Ok(folder) = crate::platform::canonicalize(folder) {
         return folder;
     }
-    let parent = folder.parent().and_then(|parent| parent.canonicalize().ok());
+    let parent = folder.parent().and_then(|parent| crate::platform::canonicalize(parent).ok());
     match (parent, folder.file_name()) {
         (Some(parent), Some(name)) => parent.join(name),
         _ => folder.to_path_buf(),
@@ -91,7 +97,7 @@ fn watchable(folder: &Path) -> Option<PathBuf> {
     folder.parent().filter(|parent| parent.is_dir()).map(Path::to_path_buf)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;

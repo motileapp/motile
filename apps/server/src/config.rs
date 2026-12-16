@@ -51,7 +51,8 @@ impl DataDir {
             }
         };
         std::fs::create_dir_all(&path).with_context(|| format!("{} can't be created.", path.display()))?;
-        let path = path.canonicalize().with_context(|| format!("{} can't be opened.", path.display()))?;
+        let path =
+            crate::platform::canonicalize(&path).with_context(|| format!("{} can't be opened.", path.display()))?;
         if let Some(former) = moves.then(|| relocate::finish(&path, &home()?)).transpose()?.flatten() {
             relocate::point_service(&former, &path);
         }

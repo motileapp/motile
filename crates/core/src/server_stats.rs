@@ -58,11 +58,12 @@ pub enum OsMark {
     Opensuse,
     Alpine,
     Nixos,
+    Windows,
     Linux,
 }
 
 /// The systems whose own mark is drawn, by how their names start; any other is Linux's.
-const MARKS: [(&str, OsMark); 12] = [
+const MARKS: [(&str, OsMark); 13] = [
     ("macOS", OsMark::Macos),
     ("Ubuntu", OsMark::Ubuntu),
     ("Debian", OsMark::Debian),
@@ -75,6 +76,7 @@ const MARKS: [(&str, OsMark); 12] = [
     ("openSUSE", OsMark::Opensuse),
     ("Alpine", OsMark::Alpine),
     ("NixOS", OsMark::Nixos),
+    ("Windows", OsMark::Windows),
 ];
 
 /// What a server's machine has, a fact each, as its row in the settings shows it.
@@ -375,6 +377,7 @@ mod tests {
         assert_eq!(os("Ubuntu 26.04"), ("Ubuntu 26.04".into(), Some(OsMark::Ubuntu)));
         assert_eq!(os("RHEL 9.4"), ("RHEL 9.4".into(), Some(OsMark::Rhel)));
         assert_eq!(os("Kali 2025.1"), ("Kali 2025.1".into(), Some(OsMark::Linux)));
+        assert_eq!(os("Windows 11"), ("Windows 11".into(), Some(OsMark::Windows)));
         assert_eq!(os(""), ("Unknown".into(), None));
     }
 }

@@ -85,7 +85,7 @@ object Theme {
     // Type, in sizes as on the Mac, enlarged.
     val proseSize: TextUnit = TextSize.Md.fontSize
     val codeSize: TextUnit = TextSize.Xs.fontSize
-    val proseLineHeight: TextUnit = scaled(24f).sp
+    val proseLineHeight: TextUnit = scaled(22f).sp
     val codeLineHeight: TextUnit = scaled(18f).sp
     val mono: FontFamily = FontFamily.Monospace
 

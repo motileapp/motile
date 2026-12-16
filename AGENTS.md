@@ -10,7 +10,7 @@ mode; a client always talks to a server.
 | Auth server (`apps/auth`) | auth.motile.app | Signs people in with Google, records which devices belong to an account |
 | Marketing site (`apps/marketing`) | motile.app, as static files | The landing page, privacy and terms, and the installer at `/i` |
 | Web app (`apps/web`) | app.motile.app | Lists an account's servers and clients, adds servers, removes devices |
-| Server (`apps/server`, the `motile` binary) | The user's Linux machines and Macs | Runs the agents, stores threads in SQLite, serves the account's clients |
+| Server (`apps/server`, the `motile` binary) | The user's Linux machines, Macs and Windows PCs | Runs the agents, stores threads in SQLite, serves the account's clients |
 | Mac app (`apps/macos`) | The user's Mac | The interface |
 | iOS app (`apps/ios`) | The user's iPhone and iPad | The interface |
 | Apple kit (`packages/apple`) | Inside the Mac and the iOS app | Their state and their views |
@@ -199,6 +199,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   projects in its `projects`, and moving a server's folder there from `~/.local/share/motile` and its
   projects from `~/projects`, with what names them: the database, the worktrees, the agents' sessions
   and settings, and the service.
+- `platform.rs`, `platform/`: every call that differs between Unix and Windows: processes in a
+  group (a job object on Windows) that stop together, finding programs, links (junctions on
+  Windows), Git Bash, which runs `sh` scripts on Windows, and refusing a path on another machine.
+  Nothing else calls `libc` or `windows-sys` for these.
 - `pacing.rs`, `setup.rs`, `service.rs`, `update.rs`.
 - `tests/e2e.rs`: the server against `scripts/fake-agent` over real iroh connections.
 

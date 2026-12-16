@@ -91,7 +91,7 @@ object Typesetter {
     /** What a heading keeps from what follows it. */
     const val AFTER_HEADING = 8f
     private const val HEADING_GAP = 14f
-    private const val BODY_LINE_SPACING = 7f
+    private const val BODY_LINE_SPACING = 5f
     /** In a chat's bubble, what text keeps from what is above it: a paragraph's gap. */
     const val PARAGRAPH_GAP = BODY_LINE_SPACING + BLOCK_GAP
     /** The room a prose row has around its text, which is what keeps two rows apart. */
@@ -451,7 +451,8 @@ object Typesetter {
 /**
  * The room around a chat bubble's text, the user's and the bots' alike, whose lines are set as a
  * thread's reply is: as much room above the first line's tallest letters as below the last line's
- * baseline, and the name above as far from the text as a heading is from its paragraph. It is in
+ * baseline, a little less in a bubble of one line, which is then a pill as tall as the faces beside
+ * the bubbles, and the name above as far from the text as a heading is from its paragraph. It is in
  * whole pixels, from the fonts' metrics at the screen's density, so that the text sits as exactly
  * in the middle as the pixels allow.
  */
@@ -475,23 +476,24 @@ object ChatText {
         return Metrics(-line.ascent, line.descent, -bounds.top)
     }
 
-    private val inkPadding: Float get() = app.motile.platform.scaled(13f)
-    private val rooms = java.util.concurrent.ConcurrentHashMap<Pair<Float, Float>, Room>()
+    private fun inkPadding(oneLine: Boolean): Float = app.motile.platform.scaled(if (oneLine) 13f else 14f)
+    private val rooms = java.util.concurrent.ConcurrentHashMap<Triple<Float, Float, Boolean>, Room>()
 
-    /** The room at `density`, which the tallest letters have `inkPadding` above them and the last baseline below it. */
-    fun room(density: Density): Room = rooms.getOrPut(density.density to density.fontScale) {
+    /** The room at `density` around `oneLine` of text, which the tallest letters have `inkPadding` above them and the last baseline below it. */
+    fun room(density: Density, oneLine: Boolean = false): Room = rooms.getOrPut(Triple(density.density, density.fontScale, oneLine)) {
         with(density) {
-            val ink = inkPadding.dp.roundToPx()
+            val ink = inkPadding(oneLine).dp.roundToPx()
+            val lines = inkPadding(false).dp.roundToPx()
             val body = metrics(Theme.proseSize.toPx(), 400)
             val name = metrics(app.motile.theme.TextSize.Sm.fontSize.toPx(), 600)
             val small = metrics(Theme.smallFont.fontSize.toPx(), 400)
             Room(
                 top = (ink - (body.ascent - body.tall)).toDp(),
-                nameTop = (ink - (name.ascent - name.tall)).toDp(),
+                nameTop = (lines - (name.ascent - name.tall)).toDp(),
                 bottom = (ink - body.descent).toDp(),
                 baseline = ink.toDp(),
                 stampBelowText = Theme.proseLineHeight.toDp(),
-                stampBelowBox = maxOf(0, ink + small.ascent + app.motile.platform.scaled(6f).dp.roundToPx() - ChatBubbleView.padding.roundToPx()).toDp(),
+                stampBelowBox = maxOf(0, lines + small.ascent + app.motile.platform.scaled(6f).dp.roundToPx() - ChatBubbleView.verticalPadding.roundToPx()).toDp(),
             )
         }
     }

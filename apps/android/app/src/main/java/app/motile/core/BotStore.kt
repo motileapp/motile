@@ -403,7 +403,7 @@ data class MemoryFile(
     /** `MEMORY.md`, a topic's file name, or a journal's month: "December 2026". */
     val name: String
         get() {
-            val file = path.substringAfterLast('/')
+            val file = ServerPath.name(path)
             if (kind != Kind.Journal) return file
             val parts = file.replace(".md", "").split("-").mapNotNull { it.toIntOrNull() }
             if (parts.size != 2 || parts[1] !in 1..12) return file

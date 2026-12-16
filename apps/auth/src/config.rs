@@ -89,6 +89,16 @@ impl Config {
         }
         format!("curl -fsSL {} | MOTILE_AUTH_URL={} sh -s -- {token}", self.install_url, self.public_url)
     }
+
+    /// `install_command` in PowerShell, for a Windows server: the installer reads the code and the
+    /// auth server from the session's variables.
+    pub fn windows_install_command(&self, token: &str) -> String {
+        let script = format!("irm {}.ps1 | iex", self.install_url);
+        if self.public_url == DEFAULT_AUTH_URL {
+            return format!("$env:MOTILE_CODE='{token}'; {script}");
+        }
+        format!("$env:MOTILE_AUTH_URL='{}'; $env:MOTILE_CODE='{token}'; {script}", self.public_url)
+    }
 }
 
 #[cfg(test)]
@@ -120,6 +130,18 @@ mod tests {
         assert_eq!(
             config("https://auth.example.com").install_command("ABCD1234"),
             "curl -fsSL https://motile.app/i | MOTILE_AUTH_URL=https://auth.example.com sh -s -- ABCD1234"
+        );
+    }
+
+    #[test]
+    fn the_windows_install_command_names_the_auth_server_only_when_it_is_not_motiles() {
+        assert_eq!(
+            config("https://auth.motile.app").windows_install_command("ABCD1234"),
+            "$env:MOTILE_CODE='ABCD1234'; irm https://motile.app/i.ps1 | iex"
+        );
+        assert_eq!(
+            config("https://auth.example.com").windows_install_command("ABCD1234"),
+            "$env:MOTILE_AUTH_URL='https://auth.example.com'; $env:MOTILE_CODE='ABCD1234'; irm https://motile.app/i.ps1 | iex"
         );
     }
 }
