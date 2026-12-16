@@ -65,7 +65,7 @@ pub const CANT_REPLACE_PROGRAM: &str = "This server can't replace";
 /// server needs no code.
 pub const REINSTALL_COMMAND: &str = "curl -fsSL https://motile.app/i | sh";
 /// `REINSTALL_COMMAND` for a Windows server, in PowerShell.
-pub const REINSTALL_COMMAND_WINDOWS: &str = "irm https://motile.app/i.ps1 | iex";
+pub const REINSTALL_COMMAND_WINDOWS: &str = "irm https://motile.app/w | iex";
 
 /// The command that updates a server that can't update itself, for the OS it says it runs.
 pub fn reinstall_command(platform: &str) -> &'static str {

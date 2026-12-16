@@ -350,7 +350,7 @@ mod tests {
 
     #[test]
     fn a_powershell_command_colours_its_variables_and_programs() {
-        let code = "$env:MOTILE_AUTH_URL='https://auth.example.com'; $env:MOTILE_CODE='ABCD1234'; irm https://motile.app/i.ps1 | iex";
+        let code = "$env:MOTILE_AUTH_URL='https://auth.example.com'; $env:MOTILE_CODE='ABCD1234'; irm https://motile.app/w | iex";
         let spans = command(code);
 
         assert_eq!(colour_of(code, &spans, "$env:MOTILE_CODE="), Some(Colour::Variable as u32));

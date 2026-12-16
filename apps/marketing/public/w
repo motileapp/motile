@@ -1,6 +1,6 @@
 # Installs the Motile server on this Windows machine and links it to your account:
 #
-#   $env:MOTILE_CODE='<code>'; irm https://motile.app/i.ps1 | iex
+#   $env:MOTILE_CODE='<code>'; irm https://motile.app/w | iex
 #
 # The code comes from the install command the Motile client shows; without one, the server installed
 # here is updated and stays linked as it was. MOTILE_AUTH_URL links the server with another auth

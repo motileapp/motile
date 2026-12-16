@@ -9305,7 +9305,7 @@ mod tests {
         assert!(value["error"].as_str().unwrap().starts_with("spark can't install updates by itself."));
         assert_eq!(value["install"]["command"], "curl -fsSL https://motile.app/i | sh");
         let Event::Reply { value, .. } = update_by_hand(7, "spark", "windows") else { panic!("not a reply") };
-        assert_eq!(value["install"]["command"], "irm https://motile.app/i.ps1 | iex");
+        assert_eq!(value["install"]["command"], "irm https://motile.app/w | iex");
     }
 
     #[test]

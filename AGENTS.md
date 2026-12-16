@@ -130,8 +130,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 
 - `apps/marketing`: ships no JavaScript but the theme switch, the download button and the demo.
   `src/components/demo` is the Mac app's window in React. `public/i` is the server's installer,
-  `public/linux` the GPUI app's. `pnpm --filter motile-marketing icons` draws the icons and
-  `pnpm --filter motile-marketing preview-image` the link preview; run that when the demo changes.
+  `public/w` its Windows one, `public/linux` the GPUI app's. `pnpm --filter motile-marketing icons`
+  draws the icons and `pnpm --filter motile-marketing preview-image` the link preview; run that
+  when the demo changes.
 - `apps/web`: `src/server/auth.ts` holds the session, `src/lib/account.ts` the server functions,
   `src/routes/auth/` the sign-in.
 
