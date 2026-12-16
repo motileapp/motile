@@ -513,7 +513,7 @@ private struct ActivityOverTime: View {
         let pointedIndex = pointedIndex
         let dimmed = Opacity.disabled.value(for: scheme)
         let series = sources.map { points(of: $0) }
-        let filled = report.starts.indices.map { index in series.indices.filter { (series[$0][safe: index] ?? 0) > 0 } }
+        let value = { (order: Int, index: Int) in max(series[order][safe: index] ?? 0, 0) }
         return Chart {
             ForEach(Array(sources.enumerated()), id: \.element.id) { order, source in
                 ForEach(Array(report.starts.enumerated()), id: \.offset) { index, start in
@@ -522,7 +522,7 @@ private struct ActivityOverTime: View {
                         y: .value(measure.label, series[order][safe: index] ?? 0)
                     )
                     .foregroundStyle(by: .value("Source", source.id))
-                    .clipShape(StackSegment(top: filled[index].last == order))
+                    .clipShape(StackSegment(value: value(order, index), above: (order + 1..<series.count).map { value($0, index) }))
                     .opacity(pointedIndex.map { $0 == index ? 1 : dimmed } ?? 1)
                 }
             }
@@ -617,13 +617,21 @@ private struct ActivityStatGrid: View {
     }
 }
 
-/// A bar's part: the top one rounded on top, the others a point short of the one above.
+/// A bar's part, left out under a point tall. The top one drawn is rounded on top, at most into a
+/// half circle; the others are a point short of the one above.
 private struct StackSegment: Shape {
-    let top: Bool
+    let value: Double
+    /// The values of the parts above it.
+    let above: [Double]
 
     func path(in rect: CGRect) -> Path {
-        guard top else { return Path(CGRect(x: rect.minX, y: rect.minY + 1, width: rect.width, height: max(rect.height - 1, 0))) }
-        return UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2, style: .continuous).path(in: rect)
+        guard value > 0, rect.height >= 1 else { return Path() }
+        let points = rect.height / value
+        guard above.contains(where: { $0 * points >= 1 }) else {
+            let radius = min(2, rect.width / 2, rect.height)
+            return UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .circular).path(in: rect)
+        }
+        return Path(CGRect(x: rect.minX, y: rect.minY + 1, width: rect.width, height: rect.height - 1))
     }
 }
 

@@ -180,6 +180,23 @@ fn charts_follow_the_references_rules() {
 }
 
 #[test]
+fn a_stack_keeps_its_rounded_end_under_a_sliver() {
+    for kind in ["bar", "hbar"] {
+        let chart = props(&format!(
+            r#"{{"type": "{kind}", "data": [{{"x": "a", "big": 100, "tiny": 0.001}}], "x": "x", "series": ["big", "tiny"], "stacked": true}}"#
+        ));
+        let scene = canvas::layout("Chart", &chart, 390.0, 14.0);
+        let square = scene.items.iter().filter(|item| matches!(item, Item::Rect { rx, .. } if *rx == 0.0)).count();
+        let rounded = scene
+            .items
+            .iter()
+            .filter(|item| matches!(item, Item::Path { paint, .. } if paint.fill.is_some() && paint.stroke.is_none()))
+            .count();
+        assert_eq!((square, rounded), (0, 1), "{kind}");
+    }
+}
+
+#[test]
 fn a_stack_with_a_value_below_zero_is_drawn_grouped() {
     for kind in ["bar", "hbar"] {
         let mut grouped = chart("bar-grouped");

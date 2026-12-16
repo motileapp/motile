@@ -34,6 +34,7 @@ use crate::ui::{
 const BESIDE_WIDTH: f32 = 640.;
 /// How much of its bucket's width a bar takes.
 const BAR_FILL: f32 = 0.7;
+const BAR_CORNER: f32 = 2.;
 const BADGE: f32 = 32.;
 const FEATURE_BAR_WIDTH: f32 = 56.;
 const HEATMAP_GAP: f32 = 3.;
@@ -1311,19 +1312,18 @@ fn paint_bars(
     for index in 0..count {
         let alpha = pointed.map_or(1., |pointed| if pointed == index { 1. } else { dimmed });
         let x = bounds.origin.x + px(band * index as f32 + (band - bar) / 2.);
-        let filled: Vec<usize> = (0..series.len()).filter(|order| series[*order].1[index] > 0.).collect();
-        let mut base = height;
-        for &order in &filled {
-            let (color, values) = &series[order];
-            let tall = height * (values[index] / top) as f32;
-            let upper = filled.last() == Some(&order);
+        let parts: Vec<(Hsla, f32)> =
+            series.iter().map(|(color, values)| (*color, height * (values[index] / top) as f32)).collect();
+        let shown: Vec<usize> = (0..parts.len()).filter(|order| parts[*order].1 >= 1.).collect();
+        for &order in &shown {
+            let (color, tall) = parts[order];
+            let base = height - parts[..order].iter().map(|(_, tall)| tall).sum::<f32>();
+            let upper = shown.last() == Some(&order);
             let gap = if upper { 0. } else { 1. };
-            let segment =
-                Bounds::new(point(x, bounds.origin.y + px(base - tall + gap)), size(px(bar), px((tall - gap).max(0.))));
-            let round = px(if upper { 2. } else { 0. });
+            let segment = Bounds::new(point(x, bounds.origin.y + px(base - tall + gap)), size(px(bar), px(tall - gap)));
+            let round = px(if upper { BAR_CORNER.min(bar / 2.).min(tall) } else { 0. });
             let corners = Corners { top_left: round, top_right: round, ..Default::default() };
             window.paint_quad(fill(segment, color.opacity(alpha)).corner_radii(corners));
-            base -= tall;
         }
     }
 }

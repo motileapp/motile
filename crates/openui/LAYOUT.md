@@ -470,7 +470,7 @@ control, the pair a column.
   24–160, default 40) tall and the column wide, or 96 with "No data" when there are no rows;
   solid 1 gridlines in `muted-foreground` at 12% (the zero line 30%), about five ticks, tick
   labels, category labels (at most 8), bars (at most 44 wide, grouped at most 24 and 3 apart (less when the bands are narrow), the
-  two corners away from the baseline 4, the others square; in a stack only the topmost segment,
+  two corners away from the baseline 4, the others square; in a stack only the topmost segment, one under 1 left out,
   segments 1 apart (less, so that one at least 1 tall stays so), and a stack with a negative value drawn grouped instead; under 16 a band, a histogram's bars 1 apart), value labels over the bars of one
   unstacked series of at most 8 (16 more below the plot when one is negative), monotone lines (2 wide, round; a stack's layers straight, so they never cross), dots only for 7 points or fewer
   (3, 4.5 hovered, ringed 2 in the surface's colour), area gradients (28% to 0), arcs (pie and
