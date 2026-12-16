@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What a thread is, beside its row in the sidebar: where it works, the model and the account as
-/// the composer shows them, and its pull request.
+/// What a thread is, beside its row in the sidebar: where it works, the model, effort and server it
+/// runs with as the composer shows them, and its pull request.
 struct ThreadCard: View {
     static let maxWidth: CGFloat = 320
     static let iconSize = IconSize.sm
@@ -20,24 +20,10 @@ struct ThreadCard: View {
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)
                 .lineLimit(1)
-            VStack(alignment: .leading, spacing: 10) {
-                CardLine(text: project?.name ?? (thread.cwd as NSString).lastPathComponent) {
-                    ProjectIcon(project: project, size: Self.iconSize)
-                }
-                if let project, let branch = project.branch {
-                    CardLine(text: branch, middle: true) { Image(project.checkoutSymbol, size: Self.iconSize) }
-                } else {
-                    let home = store.server(thread.serverID)?.home ?? ""
-                    CardLine(text: ThreadFolderLabel.shortened(thread.cwd, home: home), middle: true) { Image(.folder, size: Self.iconSize) }
-                }
-                let server = store.server(thread.serverID)
-                let proxied = server?.runsThroughGateway(thread.agentAccount, of: thread.agent) ?? false
-                let pinned = server?.runsPinned(thread.agentAccount, of: thread.agent) ?? false
-                CardLine(text: store.modelLabel(of: thread), proxied: proxied, pinned: pinned) { AgentIcon(agent: thread.agent, size: Self.iconSize) }
-                if let server = store.server(thread.serverID) {
-                    CardLine(text: server.shortName) { Image(server.icon.symbol, size: Self.iconSize) }
-                }
-            }
+            WorkLines(
+                thread: thread, agent: thread.agent, account: thread.agentAccount, model: thread.model,
+                effort: thread.effort ?? "", serverID: thread.serverID
+            )
             .padding(.top, 10)
             if let pullRequest = project?.pullRequest(of: thread) {
                 ThemeDivider()
@@ -47,6 +33,57 @@ struct ThreadCard: View {
         }
         .padding(12)
         .dropdownCard()
+    }
+}
+
+/// What a thread's card and the card of an agent's message both say, in this order: the project
+/// and the branch or folder the thread works in, the model and effort it runs with, and its server.
+struct WorkLines: View {
+    @Environment(AppStore.self) private var store
+    /// Where it works, when the thread is at hand.
+    let thread: ThreadInfo?
+    let agent: Agent
+    let account: String
+    let model: String?
+    /// "" for the model's default; nil where it isn't known.
+    let effort: String?
+    let serverID: String
+    /// The server's name where this client doesn't know it.
+    var serverName: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let thread { place(of: thread) }
+            let server = store.server(serverID)
+            let proxied = server?.runsThroughGateway(account, of: agent) ?? false
+            let pinned = server?.runsPinned(account, of: agent) ?? false
+            CardLine(text: store.modelLabel(model, account: account, of: agent, on: serverID), proxied: proxied, pinned: pinned) {
+                AgentIcon(agent: agent, size: ThreadCard.iconSize)
+            }
+            if let effort = effort.flatMap({ store.effort($0, of: model, account: account, of: agent, on: serverID) }) {
+                CardLine(text: ComposerView.effortLabel(effort)) {
+                    Image(ComposerView.effortSymbol(effort), size: ThreadCard.iconSize)
+                }
+            }
+            if let server {
+                CardLine(text: server.shortName) { Image(server.icon.symbol, size: ThreadCard.iconSize) }
+            } else if let serverName {
+                CardLine(text: serverName) { Image(.server, size: ThreadCard.iconSize) }
+            }
+        }
+    }
+
+    @ViewBuilder private func place(of thread: ThreadInfo) -> some View {
+        let project = store.project(thread.projectID)?.seen(from: thread)
+        CardLine(text: project?.name ?? (thread.cwd as NSString).lastPathComponent) {
+            ProjectIcon(project: project, size: ThreadCard.iconSize)
+        }
+        if let project, let branch = project.branch {
+            CardLine(text: branch, middle: true) { Image(project.checkoutSymbol, size: ThreadCard.iconSize) }
+        } else {
+            let home = store.server(thread.serverID)?.home ?? ""
+            CardLine(text: ThreadFolderLabel.shortened(thread.cwd, home: home), middle: true) { Image(.folder, size: ThreadCard.iconSize) }
+        }
     }
 }
 

@@ -136,6 +136,9 @@ pub struct MessageSender {
     pub account: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub model: String,
+    /// The effort it ran at: "" for the model's default, `None` where it wasn't recorded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     /// What it did: "Started this thread", or empty for an agent's later message.
     pub note: String,
     /// The server the sending thread is on, when it is another one: its id, which the thread is
@@ -148,11 +151,12 @@ pub struct MessageSender {
 
 impl MessageSender {
     pub fn of(by: &Actor, first: bool) -> Self {
-        let Actor::Agent { thread_id, account, model, server, .. } = by else { return Self::default() };
+        let Actor::Agent { thread_id, account, model, effort, server, .. } = by else { return Self::default() };
         Self {
             thread_id: thread_id.clone(),
             account: account.clone(),
             model: model.clone(),
+            effort: effort.clone(),
             note: if first { "Started this thread".to_string() } else { String::new() },
             server_id: server.clone().unwrap_or_default(),
             server: String::new(),
@@ -3484,7 +3488,14 @@ mod tests {
     }
 
     fn agent(agent: Agent) -> Actor {
-        Actor::Agent { thread_id: "lead".into(), agent, account: "a".into(), model: "opus".into(), server: None }
+        Actor::Agent {
+            thread_id: "lead".into(),
+            agent,
+            account: "a".into(),
+            model: "opus".into(),
+            effort: Some("high".into()),
+            server: None,
+        }
     }
 
     fn summary() -> motile_protocol::wire::TurnSummary {
@@ -3531,8 +3542,8 @@ mod tests {
         assert_eq!(
             senders,
             [
-                serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": "Started this thread"}),
-                serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "note": ""}),
+                serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "effort": "high", "note": "Started this thread"}),
+                serde_json::json!({"thread_id": "lead", "account": "a", "model": "opus", "effort": "high", "note": ""}),
                 Value::Null,
                 Value::Null,
             ]
@@ -5174,6 +5185,7 @@ mod tests {
                 agent: Agent::Claude,
                 account: "a".into(),
                 model: String::new(),
+                effort: None,
                 server: Some("w".into()),
             };
         }

@@ -1,5 +1,5 @@
 //! The avatar beside a message the user didn't write: a button that drops a card of who sent it
-//! and what it did, in the look of the sidebar's thread card, as the Mac's `MessageAvatarView`
+//! and what it did, with the lines of the sidebar's thread card, as the Mac's `MessageAvatarView`
 //! and `SenderCard.swift` have it. A bot that asked with ask_bot shows its face, which drops its
 //! card.
 
@@ -11,14 +11,15 @@ use gpui_kit::*;
 use motile_core::render::rows::{ChipMember, MessageAvatar, MessageSender};
 use motile_protocol::wire::Agent;
 
-use crate::models::{agent_name, last_component};
+use crate::models::agent_name;
+use crate::sidebar::{Work, work_lines};
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
 use crate::transcript::mention_cards;
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, GatewayMark, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip};
+use crate::ui::{ActionButton, divider_on, dropdown_card, icons, logos, overlay_opened, tooltip};
 
 const MAX_WIDTH: f32 = 320.;
 /// The logo or the face in the avatar's circle.
@@ -196,45 +197,35 @@ fn agent_lines(
     let store_handle = store;
     let store = store.read(cx);
     let sending = store.threads.get(&sender.thread_id);
-    let server_id =
-        thread_id.and_then(|id| store.threads.get(id)).map(|thread| thread.server_id.as_str()).unwrap_or_default();
-    let model = Some(sender.model.as_str()).filter(|model| !model.is_empty());
-    let label = store.label_of_model(model, &sender.account, agent, server_id);
-    let mark = store.gateway_mark_of(&sender.account, agent, server_id);
-    // Another server's thread may only be out of reach.
-    let where_line = match sending {
-        Some(sending) => {
-            let project = store.project(Some(&sending.project_id)).map(|project| project.seen(sending));
-            let name =
-                project.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| last_component(&sending.cwd));
-            Some(line(name, logos::project_icon(project.as_ref(), ICON, cx), cx))
+    let server_id = match sender.server_id.as_str() {
+        "" => {
+            thread_id.and_then(|id| store.threads.get(id)).map(|thread| thread.server_id.as_str()).unwrap_or_default()
         }
-        None if sender.server_id.is_empty() => {
-            Some(line("Its thread was deleted".into(), icons::symbol("trash-2", ICON).into_any_element(), cx))
-        }
-        None => None,
+        other => other,
     };
+    // Another server's thread may only be out of reach.
+    let deleted = (sending.is_none() && sender.server_id.is_empty())
+        .then(|| line("Its thread was deleted".into(), icons::symbol("trash-2", ICON).into_any_element(), cx));
+    let work = Work {
+        thread: sending,
+        agent,
+        account: &sender.account,
+        model: Some(sender.model.as_str()).filter(|model| !model.is_empty()),
+        effort: sender.effort.as_deref(),
+        server_id,
+        server_name: Some(sender.server.as_str()).filter(|name| !name.is_empty()),
+    };
+    let note = (!sender.note.is_empty())
+        .then(|| line(sender.note.clone(), icons::symbol("message-square-text", ICON).into_any_element(), cx));
+    let open = open_thread(sender, store_handle);
+    let below =
+        (note.is_some() || open.is_some()).then(|| div().flex().flex_col().gap(px(10.)).children(note).children(open));
     let title = sending.map(|thread| thread.title.clone()).unwrap_or_else(|| agent_name(agent).to_string());
-    card.child(title_text(title, cx)).child(
-        div()
-            .pt(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .child(model_line(label, mark, logos::agent_icon(agent, ICON, cx), cx))
-            .when(!sender.server.is_empty(), |lines| {
-                lines.child(line(sender.server.clone(), icons::symbol("server", ICON).into_any_element(), cx))
-            })
-            .children(where_line)
-            .when(!sender.note.is_empty(), |lines| {
-                lines.child(line(
-                    sender.note.clone(),
-                    icons::symbol("message-square-text", ICON).into_any_element(),
-                    cx,
-                ))
-            })
-            .children(open_thread(sender, store_handle)),
-    )
+    card.child(title_text(title, cx))
+        .child(div().pt(px(10.)).flex().flex_col().gap(px(10.)).children(deleted).child(work_lines(store, work, cx)))
+        .when_some(below, |card, below| {
+            card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(below)
+        })
 }
 
 /// Opens the sending agent's thread on its server, below what the card says of it.
@@ -263,15 +254,6 @@ fn title_text(text: String, cx: &App) -> Div {
 /// A line of the card: its icon, level with its first line, and its words, which wrap.
 fn line(text: String, icon: AnyElement, cx: &App) -> Div {
     line_of(div().min_w_0().child(text), icon, cx)
-}
-
-fn model_line(text: String, mark: GatewayMark, icon: AnyElement, cx: &App) -> Div {
-    let c = colors(cx);
-    let words = match mark {
-        GatewayMark::Hidden => div().min_w_0().child(crate::ui::control::dotted(text, c)),
-        mark => proxied_dotted(text, mark, TextSize::Xs, ICON, c),
-    };
-    line_of(words, icon, cx)
 }
 
 fn line_of(words: Div, icon: AnyElement, cx: &App) -> Div {

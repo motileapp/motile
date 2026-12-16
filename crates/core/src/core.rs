@@ -5122,6 +5122,7 @@ impl Core {
             agent: thread.agent,
             account: thread.agent_account.clone(),
             model: thread.model.clone().unwrap_or_default(),
+            effort: Some(thread.effort.clone().unwrap_or_default()),
             server: None,
         }
     }

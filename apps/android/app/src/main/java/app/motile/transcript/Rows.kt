@@ -246,13 +246,16 @@ enum class MessageAvatar(val raw: String?, val agent: Agent?) {
 
 /** Who sent a message the user didn't write, as the card its avatar opens says: the thread whose agent sent it, with the account and model it ran on then. */
 class MessageSender(
-    val threadID: String = "", val account: String = "", val model: String? = null, val note: String = "",
+    val threadID: String = "", val account: String = "", val model: String? = null,
+    /** "" for the model's default; null where it wasn't recorded. */
+    val effort: String? = null,
+    val note: String = "",
     /** The other server the sending agent's thread is on, and its name, for an agent of another server. */
     val serverID: String = "",
     val server: String = "",
 ) {
     constructor(json: JSON?) : this(
-        json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"),
+        json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"), json?.optionalString("effort"),
         json?.string("note") ?: "", json?.string("server_id") ?: "", json?.string("server") ?: "",
     )
 }

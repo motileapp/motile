@@ -948,8 +948,9 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
-/// of a bot that asks with ask_bot, and the bot a notice of its reply is of.
-pub const ITEMS_FORMAT: u32 = 11;
+/// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
+/// that acts from another thread ran at.
+pub const ITEMS_FORMAT: u32 = 12;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1191,6 +1192,9 @@ pub enum Actor {
         /// Empty for the agent's default.
         #[serde(default, skip_serializing_if = "String::is_empty")]
         model: String,
+        /// "" for the model's default; `None` where it wasn't recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         server: Option<String>,
     },
@@ -5065,7 +5069,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (11, "f639e705ec55bf01".to_string()),
+            (12, "8fb178abf13fbd1b".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

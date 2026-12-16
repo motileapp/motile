@@ -63,6 +63,8 @@ struct MessageSender {
     let account: String
     /// Nil for the agent's default.
     let model: String?
+    /// "" for the model's default; nil where it wasn't recorded.
+    let effort: String?
     let note: String
     /// The server the sending thread is on, when it is another one, by id, and its name.
     let serverID: String?
@@ -74,6 +76,7 @@ struct MessageSender {
         threadID = json.string("thread_id")
         account = json.string("account")
         model = json.optionalString("model")
+        effort = json.optionalString("effort")
         note = json.string("note")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")

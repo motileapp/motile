@@ -603,7 +603,7 @@ impl Parser {
                 decided_by: Actor::Unknown,
                 cut: false,
             };
-            vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call }]
+            vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }]
         };
 
         match item["type"].as_str() {
@@ -697,7 +697,7 @@ impl Parser {
                     decided_by: Actor::Unknown,
                     cut: false,
                 };
-                vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call }]
+                vec![AgentEvent::Thinking { active: false }, AgentEvent::Tool { call: Box::new(call) }]
             }
             Some("plan") if completed => {
                 let plan = item["text"].as_str().unwrap_or_default();
@@ -806,7 +806,7 @@ fn todo_list(params: &Value) -> Vec<AgentEvent> {
         decided_by: Actor::Unknown,
         cut: false,
     };
-    vec![AgentEvent::Tool { call }]
+    vec![AgentEvent::Tool { call: Box::new(call) }]
 }
 
 /// An agent the turn started: the item that started it, how large its conversation was at its
