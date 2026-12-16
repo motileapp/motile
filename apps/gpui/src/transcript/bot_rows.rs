@@ -130,7 +130,9 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx
         .on_hover(crate::ui::track_hover(&card_hover))
         .child(tile)
         .child(words)
-        .child(div().id(button_id).ml(px(TILE_INSET - 4.)).on_hover(crate::ui::track_hover(&button_hover)).child(button))
+        .child(
+            div().id(button_id).ml(px(TILE_INSET - 4.)).on_hover(crate::ui::track_hover(&button_hover)).child(button),
+        )
         .on_click(open);
     let (above, below) = super::rows::box_margins(CARD_GAP, CARD_GAP, ctx, cx);
     let above = if model.row.under_line { 0. } else { above };
