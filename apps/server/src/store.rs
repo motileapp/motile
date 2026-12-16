@@ -65,6 +65,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0048_bot_memory.sql"),
     include_str!("../migrations/0049_user_messages.sql"),
     include_str!("../migrations/0050_routine_checked.sql"),
+    include_str!("../migrations/0051_sync_bots.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -308,8 +309,12 @@ impl Store {
     }
 
     pub fn save_thread(&self, stored: &StoredThread) -> rusqlite::Result<()> {
+        Self::write_thread(&self.connection(), stored)
+    }
+
+    pub(crate) fn write_thread(connection: &Connection, stored: &StoredThread) -> rusqlite::Result<()> {
         let thread = &stored.thread;
-        self.connection().execute(
+        connection.execute(
             "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, model, effort, access,
                                   created_at, updated_at, done_at, needs_approval, turn_ended_at, position,
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
@@ -985,7 +990,11 @@ impl Store {
     }
 
     pub fn save_item(&self, thread_id: &str, item: &Item) -> rusqlite::Result<()> {
-        self.connection().execute(
+        Self::write_item(&self.connection(), thread_id, item)
+    }
+
+    pub(crate) fn write_item(connection: &Connection, thread_id: &str, item: &Item) -> rusqlite::Result<()> {
+        connection.execute(
             "INSERT INTO items (thread_id, id, seq, rev, payload, media_count, video_count)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(thread_id, id) DO UPDATE SET rev = excluded.rev, payload = excluded.payload,

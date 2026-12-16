@@ -143,7 +143,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
-  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/skill_watch.rs` lists a project's
+  one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/restore.rs` takes over an
+  unlinked server's bots from this server's copy and their homes from the bucket. `hub/skill_watch.rs` lists a project's
   or a bot's skills again as soon as one is added or changed, for the clients that follow them.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
@@ -178,7 +179,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `files.rs`, `media.rs`, `icons.rs`: files, media and project icons. `reply_files.rs` finds the
   files a reply names: where it says as it is written, by name in the projects once its turn ends.
 - `title.rs`, `drafts.rs`, `generate.rs`: titles, commit messages, pull request texts, branch names.
-- `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway. `gateway.rs`
+- `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway. `backup/homes.rs` keeps
+  the bots' home folders in the bucket, each file once. `gateway.rs`
   also writes `way.json` in the Gateway accounts' folder, with its port and the token local apps call
   `/claude` and `/codex` with; that token never reaches the MCP servers.
 - `computer_use.rs`, `computer_use/`: Cua Driver, which lets the agents see and use the apps on the

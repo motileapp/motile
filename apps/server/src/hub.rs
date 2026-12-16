@@ -77,6 +77,7 @@ mod list;
 mod memory_watch;
 mod moves;
 mod pages;
+mod restore;
 mod routines;
 mod side_chats;
 mod skill_watch;
@@ -1873,15 +1874,24 @@ impl Hub {
     /// Has the agents the last restart cut off go on, where the settings or the update say so, each
     /// apart, so that a slow one holds up none of the others.
     pub fn continue_interrupted(self: &Arc<Self>) {
-        let threads = std::mem::take(&mut *self.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
-        for thread_id in threads {
-            let hub = self.clone();
-            tokio::spawn(async move {
-                if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart)).await {
-                    tracing::warn!(thread_id, "couldn't continue a thread the restart cut off: {error:#}");
+        let hub = self.clone();
+        tokio::spawn(async move {
+            if let Some(links) = hub.links() {
+                links.access.settled().await;
+                if links.access.is_unlinked() {
+                    return;
                 }
-            });
-        }
+            }
+            let threads = std::mem::take(&mut *hub.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            for thread_id in threads {
+                let hub = hub.clone();
+                tokio::spawn(async move {
+                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart)).await {
+                        tracing::warn!(thread_id, "couldn't continue a thread the restart cut off: {error:#}");
+                    }
+                });
+            }
+        });
     }
 
     /// Has the thread's agent go on with what it was doing: for the client of `by`, or by itself
@@ -1906,6 +1916,9 @@ impl Hub {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(every).await;
+                if hub.unlinked() {
+                    continue;
+                }
                 if hub.waits_on_own_account().await {
                     hub.read_limits(every * 2).await;
                 }
@@ -4192,7 +4205,7 @@ impl Hub {
 
     /// What changed in a log after `after`: this server's own, or its copy of `origin`'s. The own
     /// log's projects say which is the "No project", and its usage the names of the accounts.
-    pub fn changes(&self, origin: Option<&str>, after: u64) -> anyhow::Result<Message> {
+    pub fn changes(&self, origin: Option<&str>, after: u64, until: Option<u64>) -> anyhow::Result<Message> {
         let Some(origin) = origin else {
             let mut part = self.store.changes(after)?;
             for logged in &mut part.set.projects {
@@ -4209,12 +4222,18 @@ impl Hub {
             }
             return Ok(Message::Changes { batch: part.encode()? });
         };
-        let part = self.store.copied_changes(origin, after)?;
+        let part = self.store.copied_changes(origin, after, until)?;
         Ok(Message::Changes { batch: part.encode()? })
     }
 
     pub fn watermarks(&self, bucket: Vec<String>) -> anyhow::Result<Message> {
-        Ok(Message::Watermarks { own: self.store.watermark()?, copies: self.store.origin_watermarks()?, bucket })
+        Ok(Message::Watermarks {
+            own: self.store.watermark()?,
+            copies: self.store.origin_watermarks()?,
+            bucket,
+            bots: true,
+            rereads: self.store.origin_rereads()?,
+        })
     }
 
     /// What the agents' accounts have used of their plans now: read again unless they just were.

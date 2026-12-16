@@ -65,6 +65,7 @@ import app.motile.ui.Icon
 import app.motile.ui.InputField
 import app.motile.ui.InputVariant
 import app.motile.ui.LocalEnabled
+import app.motile.ui.Spinner
 import app.motile.ui.Switch
 import app.motile.ui.Text
 import app.motile.ui.Chip
@@ -289,12 +290,20 @@ fun SettingsLink(onClick: () -> Unit, enabled: Boolean = true, content: @Composa
     }
 }
 
-/** A button's row: its words alone, in the tint or the destructive colour. */
+/** A button's row: its words alone, in the tint or the destructive colour; a `pending` one with the spinner after them, not pressable. */
 @Composable
-fun SettingsButton(title: String, destructive: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun SettingsButton(title: String, destructive: Boolean = false, enabled: Boolean = true, pending: Boolean = false, onClick: () -> Unit) {
     val palette = LocalPalette.current
+    val color = if (destructive) palette.destructive else palette.primary
+    if (pending) {
+        SettingsRow {
+            RowText(title, Modifier.weight(1f, fill = false), color = color)
+            Spinner(iconSize(text = ROW_TEXT), color = color)
+        }
+        return
+    }
     SettingsPressRow(onClick, enabled = enabled) {
-        RowText(title, color = if (destructive) palette.destructive else palette.primary)
+        RowText(title, color = color)
     }
 }
 

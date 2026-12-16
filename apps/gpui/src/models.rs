@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use motile_core::api::{
-    Children, Moved, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView, ThreadView,
+    Children, CopiedBotView, Moved, ProjectView, Section, ServerAccess, ServerView, SyncState, SyncView, ThreadView,
 };
 use motile_core::computer_use::{ComputerUseView, FullDiskAccessView, ScreenSetupView};
 use motile_core::connection::PathKind;
@@ -135,6 +135,10 @@ pub struct Server {
     pub terminals: bool,
     /// The servers it controls, itself first, and those that control it.
     pub access: ServerAccess,
+    /// A removed server's bots that another server can take over.
+    pub copied_bots: Vec<CopiedBotView>,
+    /// The connected servers that can take them over, by id.
+    pub bot_takers: Vec<String>,
 }
 
 impl From<ServerView> for Server {
@@ -182,6 +186,8 @@ impl From<ServerView> for Server {
             screen_setup: view.screen_setup,
             full_disk_access: view.full_disk_access,
             access: view.access,
+            copied_bots: view.copied_bots,
+            bot_takers: view.bot_takers,
             screen: info.as_ref().and_then(|info| info.screen.as_ref()).map(|screen| screen.state.clone()),
             terminals: info.as_ref().is_some_and(|info| info.terminals),
             picks_writers: info.as_ref().is_some_and(|info| info.writers.is_some()),
@@ -1877,6 +1883,8 @@ mod tests {
             screen_setup: None,
             full_disk_access: None,
             access: Default::default(),
+            copied_bots: Vec::new(),
+            bot_takers: Vec::new(),
         })
     }
 

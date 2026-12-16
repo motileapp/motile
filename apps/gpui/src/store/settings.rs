@@ -90,6 +90,13 @@ impl SettingsSection {
 pub const PULL_DEFAULT_BRANCH_CAPTION: &str =
     "Keeps each project's folder current while it is on its default branch with no changes or commits of its own.";
 
+/// Said under a removed server's bots that a connected server can take over.
+pub const RESTORED_BOTS_CAPTION: &str = "Their routines stay paused until you turn them on.";
+
+/// Said under a removed server's bots while no connected server can take them over.
+pub const NO_BOT_TAKERS_CAPTION: &str =
+    "They can be restored once a server that backs up to your bucket has copied them.";
+
 /// One group of settings, as the settings' search finds it. Its `id` is the group's on its page.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct SettingsEntry {

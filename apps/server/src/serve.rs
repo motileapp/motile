@@ -265,6 +265,49 @@ impl Server {
         }
     }
 
+    /// Takes over a removed server's bots, then fetches the media their chats show from the
+    /// bucket before answering, so that this server keeps its own once that server's backup is
+    /// deleted.
+    async fn restore_bots(
+        &self,
+        hub: &Arc<Hub>,
+        device: &str,
+        origin: &str,
+        bot_ids: &[String],
+    ) -> anyhow::Result<Vec<String>> {
+        if !self.access.checked().await {
+            anyhow::bail!("Couldn't reach your account to check that server is unlinked. Try again in a minute.");
+        }
+        if !self.access.is_listed(device).await {
+            anyhow::bail!("This device is no longer linked to the server's account.");
+        }
+        if !self.access.is_removed(origin).await {
+            anyhow::bail!("Only the bots of a server unlinked from your account can be taken over.");
+        }
+        let bucket = self.backup.bucket().context("Back this server up to your bucket to take over bots.")?;
+        if !self.backup.copied_all_of(origin).await? {
+            anyhow::bail!("This server is still copying that server's chats from your bucket. Try again in a minute.");
+        }
+        let restored = hub.restore_bots(origin, bot_ids, bucket).await?;
+        let origins = [origin.to_string()];
+        for id in restored.media.iter().filter(|id| !hub.media.has(id)) {
+            for tries in 1.. {
+                match self.backup.fetch_media_from(&origins, id).await {
+                    Ok(true) => break,
+                    Ok(false) => tracing::warn!(id, "the bucket has no copy of a restored bot's file"),
+                    Err(error) if tries < 3 => {
+                        tracing::debug!(id, "couldn't fetch a restored bot's file, trying again: {error:#}");
+                        tokio::time::sleep(Duration::from_secs(tries)).await;
+                        continue;
+                    }
+                    Err(error) => tracing::warn!(id, "couldn't fetch a restored bot's file from the bucket: {error:#}"),
+                }
+                break;
+            }
+        }
+        Ok(restored.bot_ids)
+    }
+
     async fn handle_stream(self, caller: &Caller, mut send: SendStream, mut recv: RecvStream) -> anyhow::Result<()> {
         let request: Request = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
         let hub = &self.hub;
@@ -569,27 +612,41 @@ impl Server {
                 })
                 .await?
             }
-            Request::Changes { origin, after } => {
+            Request::Changes { origin, after, until } => {
                 let hub = hub.clone();
-                tokio::task::spawn_blocking(move || hub.changes(origin.as_deref(), after)).await?
+                tokio::task::spawn_blocking(move || hub.changes(origin.as_deref(), after, until)).await?
             }
-            Request::Apply { origin, name, platform, batch, reset } => {
+            Request::Apply { origin, name, platform, batch, reset, whole } => {
                 if self.access.is_deleted(&origin).await {
                     Err(anyhow::anyhow!("That server was deleted completely."))
-                } else {
+                } else if let Some(whole) = whole {
                     let (hub, bucket) = (hub.clone(), self.backup.origins());
                     tokio::task::spawn_blocking(move || {
-                        hub.store().apply(&origin, &name, &platform, &batch, reset)?;
+                        hub.store().apply(&origin, &name, &platform, &batch, reset, whole)?;
                         hub.watermarks(bucket)
                     })
                     .await?
+                } else {
+                    Err(anyhow::anyhow!("Update this app to carry threads between your servers."))
                 }
             }
             Request::Copies { origin } => {
                 let hub = hub.clone();
-                let copies = tokio::task::spawn_blocking(move || hub.store().copies(&origin)).await?;
-                copies.map(|(projects, threads)| Message::Copies { projects, threads }).map_err(Into::into)
+                let copies = tokio::task::spawn_blocking(move || -> rusqlite::Result<_> {
+                    let (projects, threads) = hub.store().copies(&origin)?;
+                    Ok(Message::Copies {
+                        projects,
+                        threads,
+                        bots: hub.store().copied_bots(&origin)?,
+                        groups: hub.store().copied_groups(&origin)?,
+                    })
+                });
+                copies.await?.map_err(Into::into)
             }
+            Request::RestoreBots { origin, bot_ids } => self
+                .restore_bots(hub, &caller.device, &origin, &bot_ids)
+                .await
+                .map(|bot_ids| Message::BotsRestored { bot_ids }),
             Request::OpenCopy { origin, thread_id } => {
                 return open_copy(send, hub.clone(), origin, thread_id, caller.packed).await;
             }

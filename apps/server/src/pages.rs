@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::bail;
 use motile_openui::fences::{fences, is_patch};
-use motile_protocol::wire::Page;
-use rusqlite::params;
+use motile_protocol::wire::{CopiedPage, Page};
+use rusqlite::{Connection, params};
 use serde_json::Value;
 
 use crate::store::Store;
@@ -113,32 +113,47 @@ pub fn sorted(mut pages: Vec<Page>) -> Vec<Page> {
     pages
 }
 
+const PAGE_COLUMNS: &str = "id, slug, title, description, updated_at, updated_by, version";
+
+fn page_at(row: &rusqlite::Row, first: usize) -> rusqlite::Result<Page> {
+    Ok(Page {
+        id: row.get(first)?,
+        slug: row.get(first + 1)?,
+        title: row.get(first + 2)?,
+        description: row.get(first + 3)?,
+        updated_at: row.get(first + 4)?,
+        updated_by: row.get(first + 5)?,
+        version: row.get::<_, i64>(first + 6)?.max(0) as u64,
+    })
+}
+
+/// The bot's pages with the state each was left in, as a copy keeps them.
+pub(crate) fn copied_pages(connection: &Connection, bot_id: &str) -> rusqlite::Result<Vec<CopiedPage>> {
+    let mut statement =
+        connection.prepare(&format!("SELECT state, {PAGE_COLUMNS} FROM pages WHERE bot_id = ?1 ORDER BY slug"))?;
+    let pages = statement.query_map([bot_id], |row| {
+        let state = row.get::<_, Option<String>>(0)?.and_then(|state| serde_json::from_str(&state).ok());
+        Ok(CopiedPage { page: page_at(row, 1)?, state: state.unwrap_or_default() })
+    })?;
+    pages.collect()
+}
+
 impl Store {
     pub fn load_pages(&self) -> rusqlite::Result<Vec<PageRecord>> {
         let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT bot_id, id, slug, title, description, updated_at, updated_by, version FROM pages")?;
-        let pages = statement.query_map([], |row| {
-            Ok(PageRecord {
-                bot_id: row.get(0)?,
-                page: Page {
-                    id: row.get(1)?,
-                    slug: row.get(2)?,
-                    title: row.get(3)?,
-                    description: row.get(4)?,
-                    updated_at: row.get(5)?,
-                    updated_by: row.get(6)?,
-                    version: row.get::<_, i64>(7)?.max(0) as u64,
-                },
-            })
-        })?;
+        let mut statement = connection.prepare(&format!("SELECT bot_id, {PAGE_COLUMNS} FROM pages"))?;
+        let pages = statement.query_map([], |row| Ok(PageRecord { bot_id: row.get(0)?, page: page_at(row, 1)? }))?;
         pages.collect()
     }
 
     /// Keeps the page, and the state it was left in unless that is new.
     pub fn save_page(&self, record: &PageRecord) -> rusqlite::Result<()> {
+        Self::write_page(&self.connection(), record)
+    }
+
+    pub(crate) fn write_page(connection: &Connection, record: &PageRecord) -> rusqlite::Result<()> {
         let page = &record.page;
-        self.connection().execute(
+        connection.execute(
             "INSERT INTO pages (id, bot_id, slug, title, description, updated_at, updated_by, version)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
              ON CONFLICT (id) DO UPDATE SET title = ?4, description = ?5, updated_at = ?6, updated_by = ?7,
@@ -179,7 +194,11 @@ impl Store {
     }
 
     pub fn set_page_state(&self, page_id: &str, state: &Value) -> rusqlite::Result<()> {
-        self.connection().execute("UPDATE pages SET state = ?2 WHERE id = ?1", params![page_id, state.to_string()])?;
+        Self::write_page_state(&self.connection(), page_id, state)
+    }
+
+    pub(crate) fn write_page_state(connection: &Connection, page_id: &str, state: &Value) -> rusqlite::Result<()> {
+        connection.execute("UPDATE pages SET state = ?2 WHERE id = ?1", params![page_id, state.to_string()])?;
         Ok(())
     }
 }

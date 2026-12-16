@@ -1,4 +1,5 @@
 #if os(iOS)
+import MotileShared
 import SwiftUI
 
 /// The settings' sections in groups, each pushing its page, or selected beside it on a wide
@@ -774,12 +775,14 @@ private struct ServerSettingsPage: View {
     var body: some View {
         SettingsList {
             if let server = store.server(serverID), removed {
+                if !server.copiedBots.isEmpty { copiedBots(of: server) }
                 Section {
                     if server.deleting {
                         DeletingRow()
                     } else {
                         Button("Delete", role: .destructive) { removal = .serverCompletely(server) }
                             .foregroundStyle(Color.themeDestructive)
+                            .disabled(store.restoringBots[server.id] != nil)
                     }
                 }
             } else if let server = store.server(serverID) {
@@ -836,6 +839,35 @@ private struct ServerSettingsPage: View {
             guard left else { return }
             dismiss()
         }
+    }
+
+    /// A removed server's bots, and the connected servers that can take them over.
+    private func copiedBots(of server: Server) -> some View {
+        let takers = store.botTakers(of: server)
+        let restoringTo = store.restoringBots[server.id]
+        return Section {
+            ForEach(server.copiedBots) { bot in
+                SettingsItem(bot.name, description: nil) {
+                    BotFace(drawing: store.botFaces[bot.shape] ?? FaceDrawing(), color: bot.color, size: SettingsTile.symbolSize)
+                        .frame(width: SettingsTile.size, height: SettingsTile.size)
+                }
+            }
+            if !server.deleting {
+                ForEach(takers) { taker in
+                    let pending = restoringTo == taker.id
+                    SettingsActionButton("Restore Bots to \(taker.name)", symbol: .archiveRestore, pending: pending) {
+                        store.restoreBots(of: server, to: taker)
+                    }
+                    .disabled(restoringTo != nil && !pending)
+                }
+            }
+        } header: {
+            SettingsHeader("Bots")
+        } footer: {
+            Text(takers.isEmpty ? Server.noBotTakersCaption : Server.restoredBotsCaption)
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+        .task { store.loadBotFaces() }
     }
 
     private func updateLabel(_ server: Server) -> String {
@@ -1257,6 +1289,52 @@ struct SettingsActionLabel: View {
             Image(symbol, size: .xl)
         }
         .foregroundStyle(Color.themePrimary)
+    }
+}
+
+/// A button's row in a list, lit at once under a finger; while `pending`, it has the spinner after
+/// its words and takes no press.
+struct SettingsActionButton: View {
+    let title: String
+    let symbol: Symbol
+    var pending = false
+    let action: () -> Void
+    @State private var pressed = false
+
+    init(_ title: String, symbol: Symbol, pending: Bool = false, action: @escaping () -> Void) {
+        self.title = title
+        self.symbol = symbol
+        self.pending = pending
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                SettingsActionLabel(title, symbol: symbol)
+                Spacer()
+                if pending { Spinner(size: .sm).foregroundStyle(Color.themePrimary) }
+            }
+        }
+        .buttonStyle(SettingsRowStyle(pressed: $pressed, pending: pending))
+        .disabled(pending)
+        .listRowBackground(pressed && !pending ? Surface.card.color(.row) : Surface.card.color)
+    }
+}
+
+/// Tells its row it is pressed the moment a finger lands, and thins a row that can't be pressed
+/// unless it is pending.
+private struct SettingsRowStyle: ButtonStyle {
+    @Binding var pressed: Bool
+    let pending: Bool
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(.disabled, when: !enabled && !pending)
+            .onChange(of: configuration.isPressed) { pressed = configuration.isPressed }
+            .lightsAtOnce(configuration)
     }
 }
 

@@ -10,7 +10,7 @@ use jiff::tz::TimeZone;
 use motile_protocol::wire::{
     Day, MissedRuns, NewRoutine, Routine, RoutineChange, RoutineRun, Trigger, WatchCheck, WatchChecked,
 };
-use rusqlite::params;
+use rusqlite::{Connection, params};
 use sha2::{Digest, Sha256};
 
 use crate::agents::environment::Environment;
@@ -332,47 +332,61 @@ pub fn digest(text: &str) -> String {
     hex::encode(Sha256::digest(text.as_bytes()))
 }
 
+/// The routines `filter` picks, the oldest first.
+pub(crate) fn routines_where<P: rusqlite::Params>(
+    connection: &Connection,
+    filter: &str,
+    parameters: P,
+) -> rusqlite::Result<Vec<RoutineRecord>> {
+    let filter = if filter.is_empty() { String::new() } else { format!("WHERE {filter}") };
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures, next_run_at, last_run,
+                built_in, created_at, watched, due_at, checked
+         FROM routines {filter} ORDER BY created_at"
+    ))?;
+    let routines = statement.query_map(parameters, |row| {
+        let built_in: bool = row.get(11)?;
+        let prompt: String = row.get(3)?;
+        let routine = Routine {
+            id: row.get(0)?,
+            name: row.get(2)?,
+            prompt: if prompt.is_empty() && built_in { TIDY_MEMORY_PROMPT.to_string() } else { prompt },
+            trigger: serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or(Trigger::Unknown),
+            enabled: row.get(5)?,
+            time_zone: row.get(6)?,
+            missed: from_text(&row.get::<_, String>(7)?).unwrap_or_default(),
+            failures: row.get(8)?,
+            next_run_at: row.get(9)?,
+            last_run: row.get::<_, Option<String>>(10)?.and_then(|run| serde_json::from_str::<RoutineRun>(&run).ok()),
+            checked: row
+                .get::<_, Option<String>>(15)?
+                .and_then(|checked| serde_json::from_str::<WatchChecked>(&checked).ok()),
+            built_in,
+            created_at: row.get(12)?,
+        };
+        Ok(RoutineRecord { bot_id: row.get(1)?, routine, watched: row.get(13)?, due_at: row.get(14)? })
+    })?;
+    routines.collect()
+}
+
 impl Store {
     pub fn load_routines(&self) -> rusqlite::Result<Vec<RoutineRecord>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures, next_run_at, last_run,
-                    built_in, created_at, watched, due_at, checked
-             FROM routines ORDER BY created_at",
-        )?;
-        let routines = statement.query_map([], |row| {
-            let built_in: bool = row.get(11)?;
-            let prompt: String = row.get(3)?;
-            let routine = Routine {
-                id: row.get(0)?,
-                name: row.get(2)?,
-                prompt: if prompt.is_empty() && built_in { TIDY_MEMORY_PROMPT.to_string() } else { prompt },
-                trigger: serde_json::from_str(&row.get::<_, String>(4)?).unwrap_or(Trigger::Unknown),
-                enabled: row.get(5)?,
-                time_zone: row.get(6)?,
-                missed: from_text(&row.get::<_, String>(7)?).unwrap_or_default(),
-                failures: row.get(8)?,
-                next_run_at: row.get(9)?,
-                last_run: row
-                    .get::<_, Option<String>>(10)?
-                    .and_then(|run| serde_json::from_str::<RoutineRun>(&run).ok()),
-                checked: row
-                    .get::<_, Option<String>>(15)?
-                    .and_then(|checked| serde_json::from_str::<WatchChecked>(&checked).ok()),
-                built_in,
-                created_at: row.get(12)?,
-            };
-            Ok(RoutineRecord { bot_id: row.get(1)?, routine, watched: row.get(13)?, due_at: row.get(14)? })
-        })?;
-        routines.collect()
+        routines_where(&self.connection(), "", [])
     }
 
     pub fn save_routine(&self, record: &RoutineRecord) -> rusqlite::Result<()> {
+        Self::write_routine(&self.connection(), record)
+    }
+
+    pub(crate) fn write_routine(connection: &Connection, record: &RoutineRecord) -> rusqlite::Result<()> {
         let routine = &record.routine;
-        self.connection().execute(
-            "INSERT OR REPLACE INTO routines (id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures,
-                                              next_run_at, last_run, built_in, created_at, watched, due_at, checked)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+        connection.execute(
+            "INSERT INTO routines (id, bot_id, name, prompt, trigger, enabled, time_zone, missed, failures, next_run_at,
+                                   last_run, built_in, created_at, watched, due_at, checked)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+             ON CONFLICT (id) DO UPDATE SET bot_id = ?2, name = ?3, prompt = ?4, trigger = ?5, enabled = ?6,
+                 time_zone = ?7, missed = ?8, failures = ?9, next_run_at = ?10, last_run = ?11, built_in = ?12,
+                 created_at = ?13, watched = ?14, due_at = ?15, checked = ?16",
             params![
                 routine.id,
                 record.bot_id,

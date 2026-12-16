@@ -27,10 +27,10 @@ use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
     Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
-    ComputerUse, ComputerUseState, ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt,
-    Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap,
-    Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
-    bot_of_project, bot_project_id, group_of_project,
+    ComputerUse, ComputerUseState, ContinueSettings, CopiedBot, FileKind, GroupChat, Item, ItemKind, MachineStats,
+    Media, MediaAt, Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request,
+    ServerInfo, ServerMap, Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick,
+    WriterPurpose, bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -40,8 +40,8 @@ use crate::actions;
 use crate::alerts;
 use crate::all_servers;
 use crate::api::{
-    AccountView, Children, Command, Config, Event, FindFrom, Lit, Moved, ProjectView, ScrollAt, Section, ServerView,
-    SyncState, SyncView, ThreadView, WaitingChild,
+    AccountView, Children, Command, Config, CopiedBotView, Event, FindFrom, Lit, Moved, ProjectView, ScrollAt, Section,
+    ServerView, SyncState, SyncView, ThreadView, WaitingChild,
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
@@ -313,6 +313,12 @@ enum Input {
         origin: String,
         projects: Vec<Project>,
         threads: Vec<Thread>,
+        bots: Vec<CopiedBot>,
+    },
+    /// A server took over these bots of a removed server, which its copies no longer offer.
+    BotsRestored {
+        origin: String,
+        bot_ids: Vec<String>,
     },
     /// A page of a thread the server sent, and the commands that wait for it.
     PageFetched {
@@ -453,6 +459,8 @@ struct Server {
     groups: HashMap<String, GroupChat>,
     /// Its bots' `AGENTS.md` as last read, by their ids, which their settings open with at once.
     instructions: HashMap<String, String>,
+    /// A removed server's bots that another server can take over, as the copy has them.
+    copied_bots: Vec<CopiedBot>,
 }
 
 impl Server {
@@ -886,8 +894,13 @@ struct Relay {
     metered: bool,
     /// How far each server's logs went at the last round.
     marks: HashMap<String, relay::Marks>,
+    /// The servers that connected again while a round ran, whose marks from it may be behind.
+    reconnected: HashSet<String>,
     /// The removed servers whose copies have been read since the client started.
     read: HashSet<String>,
+    /// The bots a server took over since the client started, by the removed server they were
+    /// on, which the other servers' copies may still list until they hear of it.
+    restored: HashSet<(String, String)>,
     /// What the running round carries, with how far each log has reached.
     copying: Vec<(relay::Transfer, u64)>,
     /// When the running round planned what it carries, until the lines under its servers show it.
@@ -1564,7 +1577,17 @@ impl Core {
             Input::Relay => self.start_relay(),
             Input::RelayProgress(progress) => self.relay_progress(progress),
             Input::Relayed(round) => self.relayed(round),
-            Input::CopiesFetched { origin, projects, threads } => self.copies_fetched(&origin, projects, threads),
+            Input::CopiesFetched { origin, projects, threads, bots } => {
+                self.copies_fetched(&origin, projects, threads, bots)
+            }
+            Input::BotsRestored { origin, bot_ids } => {
+                if let Some(server) = self.server_mut(&origin) {
+                    server.copied_bots.retain(|bot| !bot_ids.contains(&bot.id));
+                }
+                self.relay.restored.extend(bot_ids.into_iter().map(|bot_id| (origin.clone(), bot_id)));
+                self.emit_servers();
+                self.start_relay();
+            }
             Input::CopyOpened { thread_id, result } => self.copy_opened(&thread_id, result),
             Input::CopyDeleted { origin, thread_ids } => {
                 for thread_id in thread_ids {
@@ -2270,6 +2293,7 @@ impl Core {
                     .map(|group| (group.id.clone(), group))
                     .collect(),
                 instructions: self.cache.kept(&instructions_key(&server_id)).unwrap_or_default(),
+                copied_bots: Vec::new(),
             });
             added.push((server_id, views));
         }
@@ -2656,6 +2680,12 @@ impl Core {
             .filter(|server| !server.removed)
             .map(|server| (server.device.public_key.as_str(), server.device.name.as_str(), server.icon()))
             .collect();
+        let running: HashSet<&String> =
+            self.servers.iter().filter(|server| !server.removed).flat_map(|server| server.bots.keys()).collect();
+        let restorable = |server: &Server| -> Vec<CopiedBotView> {
+            let bots = server.copied_bots.iter().filter(|bot| !running.contains(&bot.id));
+            bots.map(CopiedBotView::of).collect()
+        };
         let view = |server: &Server| ServerView {
             id: server.device.public_key.clone(),
             name: server.device.name.clone(),
@@ -2722,6 +2752,11 @@ impl Core {
                 &server.device.name,
             ),
             access: server_links::access(&named, self.current_links(), &server.device.public_key),
+            bot_takers: match restorable(server).is_empty() {
+                true => Vec::new(),
+                false => self.bot_takers(&server.device.public_key),
+            },
+            copied_bots: restorable(server),
         };
         let infos = self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.info.as_ref());
         let mut servers: Vec<ServerView> = self.servers.iter().map(view).collect();
@@ -3973,8 +4008,8 @@ impl Core {
             }
         }
         let furthest = |marks: &HashMap<String, relay::Marks>, origin: &str| {
-            let copies = marks.values().filter_map(|server| server.copies.get(origin));
-            copies.map(|copy| (copy.change, copy.log_id.clone())).max()
+            let copies = marks.values().filter_map(|server| server.copies.get(origin).map(|copy| (server, copy)));
+            copies.map(|(server, copy)| (server.whole_to(origin, &copy.log_id), copy.change, copy.log_id.clone())).max()
         };
         let mut changed = round.changed;
         for server in self.servers.iter().filter(|server| server.removed) {
@@ -3985,6 +4020,9 @@ impl Core {
         }
         self.relay.failed = round.failed;
         self.relay.marks = round.marks;
+        for server_id in std::mem::take(&mut self.relay.reconnected) {
+            self.relay.marks.remove(&server_id);
+        }
         self.emit_servers();
         let removed: Vec<String> = self
             .servers
@@ -4033,8 +4071,8 @@ impl Core {
         let (inputs, origin) = (self.inputs.clone(), origin.to_string());
         tokio::spawn(async move {
             match link.request(&Request::Copies { origin: origin.clone() }).await {
-                Ok(Message::Copies { projects, threads }) => {
-                    let _ = inputs.send(Input::CopiesFetched { origin, projects, threads });
+                Ok(Message::Copies { projects, threads, bots, .. }) => {
+                    let _ = inputs.send(Input::CopiesFetched { origin, projects, threads, bots });
                 }
                 Ok(other) => tracing::debug!("unexpected answer to copies: {other:?}"),
                 Err(error) => tracing::debug!(origin, "couldn't read a removed server's threads: {error:#}"),
@@ -4043,9 +4081,17 @@ impl Core {
     }
 
     /// Shows a removed server's threads as the copy has them. None of them works any more.
-    fn copies_fetched(&mut self, origin: &str, projects: Vec<Project>, threads: Vec<Thread>) {
+    fn copies_fetched(&mut self, origin: &str, projects: Vec<Project>, threads: Vec<Thread>, bots: Vec<CopiedBot>) {
         if !self.servers.iter().any(|server| server.device.public_key == origin && server.removed) {
             return;
+        }
+        let restored = |bot: &CopiedBot| self.relay.restored.contains(&(origin.to_string(), bot.id.clone()));
+        let bots: Vec<CopiedBot> = bots.into_iter().filter(|bot| !restored(bot)).collect();
+        if let Some(server) = self.server_mut(origin)
+            && server.copied_bots != bots
+        {
+            server.copied_bots = bots;
+            self.emit_servers();
         }
         let threads: Vec<Thread> = threads.into_iter().map(stopped).collect();
         let shown = self.servers.iter().find(|server| server.device.public_key == origin).map(|server| &server.threads);
@@ -4127,6 +4173,80 @@ impl Core {
             let error = answers.into_iter().find_map(Result::err).unwrap_or_default();
             let _ = inputs.send(Input::DeleteFailed { server_id: origin, thread_ids });
             reply(&sink, id, Err(error));
+        });
+    }
+
+    /// The connected servers that can take over the removed server's bots: those that back up to
+    /// the bucket their home folders are in and whose copy of it goes as far as any other, which
+    /// the takeover deletes, and has all it logged as far as any other has.
+    fn bot_takers(&self, origin: &str) -> Vec<String> {
+        let furthest = |log_id: &str| {
+            let copies = self.relay.marks.values().filter_map(|marks| marks.copies.get(origin));
+            copies.filter(|copy| copy.log_id == log_id).map(|copy| copy.change).max().unwrap_or(0)
+        };
+        let furthest_whole =
+            |log_id: &str| self.relay.marks.values().map(|marks| marks.whole_to(origin, log_id)).max().unwrap_or(0);
+        let holds = |id: &String| {
+            let Some(marks) = self.relay.marks.get(id) else { return false };
+            let Some(copy) = marks.copies.get(origin) else { return false };
+            copy.change >= furthest(&copy.log_id)
+                && marks.whole_to(origin, &copy.log_id) >= furthest_whole(&copy.log_id)
+        };
+        // A connected server whose logs weren't read, or that failed partway through taking a copy,
+        // may hold more than its marks say, which the handover would delete.
+        if self.peers().keys().any(|id| !self.relay.marks.contains_key(id) || self.relay.failed.contains_key(id)) {
+            return Vec::new();
+        }
+        let takes = |server: &&Server| {
+            let info = server.info.as_ref();
+            !server.removed
+                && server.status.state == State::Connected
+                && holds(&server.device.public_key)
+                && info.is_some_and(|info| {
+                    info.protocol >= motile_protocol::RESTORE_BOTS_PROTOCOL && info.backup.is_some()
+                })
+        };
+        self.servers.iter().filter(takes).map(|server| server.device.public_key.clone()).collect()
+    }
+
+    /// Has `server_id` take over the removed server's bots.
+    fn restore_bots(&mut self, id: u64, server_id: &str, origin: &str) {
+        if !self.bot_takers(origin).iter().any(|taker| taker == server_id) {
+            return self.reply(id, Err("That server can't take over these bots now.".into()));
+        }
+        // The round under way may have found a copy that goes further, which the handover would delete.
+        if self.relay.running {
+            return self
+                .reply(id, Err("Your servers are still copying each other's chats. Try again in a moment.".into()));
+        }
+        let link = match self.link(server_id) {
+            Ok(link) => link,
+            Err(error) => return self.reply(id, Err(error)),
+        };
+        // Only the bots it offers: another server's copy may still list one taken over meanwhile.
+        let running: HashSet<&String> =
+            self.servers.iter().filter(|server| !server.removed).flat_map(|server| server.bots.keys()).collect();
+        let removed = self.servers.iter().find(|server| server.device.public_key == origin);
+        let bot_ids: Vec<String> = removed
+            .map(|server| server.copied_bots.iter().filter(|bot| !running.contains(&bot.id)).map(|bot| bot.id.clone()))
+            .into_iter()
+            .flatten()
+            .collect();
+        if bot_ids.is_empty() {
+            return self.reply(id, Err("That server has no bots left to take over.".into()));
+        }
+        let request = Request::RestoreBots { origin: origin.to_string(), bot_ids };
+        let (sink, inputs, origin) = (self.sink.clone(), self.inputs.clone(), origin.to_string());
+        tokio::spawn(async move {
+            let answer = match link.request(&request).await {
+                Ok(Message::BotsRestored { bot_ids }) => Ok(bot_ids),
+                Ok(other) => Err(format!("unexpected answer to restoring bots: {other:?}")),
+                Err(error) => Err(error_text(error)),
+            };
+            if let Ok(bot_ids) = &answer {
+                let _ = inputs.send(Input::BotsRestored { origin, bot_ids: bot_ids.clone() });
+            }
+            reply(&sink, id, answer.map(|bot_ids| json!({ "bot_ids": bot_ids })));
         });
     }
 
@@ -4300,6 +4420,11 @@ impl Core {
                 self.open.retain(|thread_id, open| open.server_id != server_id || known.contains(thread_id));
                 self.followed
                     .retain(|thread_id, followed| followed.server_id != server_id || known.contains(thread_id));
+                // What it reported before it went may be behind what it took meanwhile.
+                self.relay.marks.remove(server_id);
+                if self.relay.running {
+                    self.relay.reconnected.insert(server_id.to_string());
+                }
                 self.emit_servers();
                 self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
                 self.emit_bots(server_id);
@@ -4395,10 +4520,22 @@ impl Core {
                 }
                 self.schedule_relay(RELAY_AFTER_CHANGE);
             }
-            Message::BotUpsert { bot } => self.bot_changed(server_id, bot),
-            Message::BotDeleted { bot_id } => self.bot_deleted(server_id, &bot_id),
-            Message::GroupUpsert { group } => self.group_changed(server_id, group),
-            Message::GroupDeleted { group_id } => self.group_deleted(server_id, &group_id),
+            Message::BotUpsert { bot } => {
+                self.bot_changed(server_id, bot);
+                self.schedule_relay(RELAY_AFTER_CHANGE);
+            }
+            Message::BotDeleted { bot_id } => {
+                self.bot_deleted(server_id, &bot_id);
+                self.schedule_relay(RELAY_AFTER_CHANGE);
+            }
+            Message::GroupUpsert { group } => {
+                self.group_changed(server_id, group);
+                self.schedule_relay(RELAY_AFTER_CHANGE);
+            }
+            Message::GroupDeleted { group_id } => {
+                self.group_deleted(server_id, &group_id);
+                self.schedule_relay(RELAY_AFTER_CHANGE);
+            }
             other => tracing::debug!("unexpected message on the thread list: {other:?}"),
         }
     }
@@ -6041,6 +6178,9 @@ impl Core {
             Command::BotFaces => self.reply(id, Ok(json!({ "faces": bots::face_choices() }))),
             Command::Request { server_id, request: Request::Delete { thread_id } } if self.is_removed(&server_id) => {
                 self.delete_copy(id, &server_id, &thread_id);
+            }
+            Command::Request { server_id, request: Request::RestoreBots { origin, .. } } => {
+                self.restore_bots(id, &server_id, &origin);
             }
             Command::Request { server_id, request } => {
                 let link = match self.link(&server_id) {
@@ -8026,6 +8166,13 @@ impl Core {
     /// Opens the thread's rows with what the agent does and the agents it started, which come
     /// first so that the client shows them with the rows, not a moment after.
     fn open_thread(&mut self, server_id: &str, thread_id: &str) -> Result<(), String> {
+        // A bot's chat taken over by another server keeps its id: what the first server kept open goes.
+        if self.open.get(thread_id).is_some_and(|open| open.server_id != server_id) {
+            self.open.remove(thread_id);
+        }
+        if self.followed.get(thread_id).is_some_and(|followed| followed.server_id != server_id) {
+            self.followed.remove(thread_id);
+        }
         let place = self.opening_place(thread_id).map(|place| place.seq);
         let out_of_reach = self.out_of_reach(server_id);
         if let Some(streamed) = self.open.get(thread_id).map(|open| open.live) {
@@ -8295,6 +8442,7 @@ impl Core {
         self.cache.upsert_thread(server_id, &chat);
         let Some(server) = self.server_mut(server_id) else { return };
         let (bot_id, chat_id) = (bot.id.clone(), chat.id.clone());
+        let new = !server.bots.contains_key(&bot_id);
         // A new bot's instructions are read ahead, and again after a turn, which may have rewritten them.
         let read = server.bots.get(&bot_id).is_none_or(|old| old.turn_ended_at != bot.turn_ended_at);
         // The chips that name it, in whichever thread is open, show its name and face.
@@ -8313,6 +8461,10 @@ impl Core {
         self.refresh_bots(server_id);
         self.refresh_groups(server_id);
         self.refollow(server_id, &chat_id);
+        // A bot restored here is no longer offered by the server it came from.
+        if new && self.servers.iter().any(|server| server.copied_bots.iter().any(|copied| copied.id == bot_id)) {
+            self.emit_servers();
+        }
     }
 
     fn bot_deleted(&mut self, server_id: &str, bot_id: &str) {
@@ -9129,6 +9281,7 @@ mod tests {
                 bots: HashMap::new(),
                 groups: HashMap::new(),
                 instructions: HashMap::new(),
+                copied_bots: Vec::new(),
             }
         };
         let shown = |server: Server| (server.icon().to_string(), server.detected_icon().to_string());

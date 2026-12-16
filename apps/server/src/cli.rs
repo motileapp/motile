@@ -265,7 +265,6 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     hub.pull_default_branches();
     hub.keep_limits_continued(LIMITS_CHECK);
     hub.keep_snoozes_woken(SNOOZE_CHECK);
-    hub.keep_routines_running();
     hub.keep_auto_updated();
     hub.keep_limits_current();
     hub.keep_prices_current(std::env::var("MOTILE_PRICES_URL").unwrap_or_else(|_| pricing::LIST_URL.to_string()));
@@ -294,6 +293,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     // Once the clients can connect, so the agents a restart cut off and other servers' dial_now
     // don't race ahead of the accept loop.
     hub.serve_links(Links::new(key.public(), endpoint.clone(), access));
+    hub.keep_routines_running();
     hub.continue_interrupted();
     lifetime::watch_session();
     lifetime::opt_out_of_throttling();

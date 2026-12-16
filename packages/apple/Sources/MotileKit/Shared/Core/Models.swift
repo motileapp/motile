@@ -418,6 +418,22 @@ struct ServerAccess: Equatable {
 }
 
 struct Server: Equatable, Identifiable {
+    /// A removed server's bot that a connected server can take over.
+    struct CopiedBot: Equatable, Identifiable {
+        let id: String
+        let name: String
+        let shape: BotShape
+        let color: BotColor
+
+        init(json: JSON) {
+            id = json.string("id")
+            name = json.string("name")
+            let face = json.object("face") ?? [:]
+            shape = BotShape(rawValue: face.string("shape")) ?? .circle
+            color = BotColor(rawValue: face.string("color")) ?? .blue
+        }
+    }
+
     /// What a server's machine has, a fact each.
     struct Machine: Equatable {
         /// "macOS 27.2".
@@ -535,6 +551,9 @@ struct Server: Equatable, Identifiable {
     let offlineSince: Double?
     /// The servers it controls, itself first, and those that control it.
     let access: ServerAccess
+    /// A removed server's bots that a connected server can take over, and those servers' ids.
+    let copiedBots: [CopiedBot]
+    let botTakers: [String]
 
     init(json: JSON) {
         id = json.string("id")
@@ -562,6 +581,8 @@ struct Server: Equatable, Identifiable {
         fullDiskAccess = json.object("full_disk_access").flatMap(FullDiskAccessNotice.init(json:))
         offlineSince = json.optionalDouble("offline_since")
         access = ServerAccess(json: json.object("access") ?? [:])
+        copiedBots = json.objects("copied_bots").map(CopiedBot.init(json:))
+        botTakers = json.strings("bot_takers")
         let info = json.object("info")
         known = info != nil
         home = info?.string("home") ?? ""

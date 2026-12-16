@@ -1,4 +1,5 @@
 #if os(macOS)
+import MotileShared
 import SwiftUI
 
 /// One section of the settings: its groups of rows, and the way to the group a search picked.
@@ -338,12 +339,21 @@ struct SettingsPage: View {
             SettingsGroup("removed-servers", "Unlinked") {
                 ForEach(removed) { server in
                     SettingsRow {
-                        serverName(server)
+                        SettingsLabel(server.name, description: server.deleting ? "Deleting" : nil, icon: server.icon.symbol) {
+                            if !server.copiedBots.isEmpty { copiedBots(of: server) }
+                        }
                     } trailing: {
                         if server.deleting {
                             DeletingButton(size: .regular)
+                        } else if store.restoringBots[server.id] != nil {
+                            ActionButton("Restore Bots", variant: .outline, size: .regular, pending: true, pendingTitle: "Restoring") {}
                         } else {
                             more("What to do with \(server.name)") {
+                                let takers = server.copiedBots.isEmpty ? [] : store.botTakers(of: server)
+                                ForEach(takers) { taker in
+                                    MenuItem("Restore Bots to \(taker.name)", symbol: .archiveRestore) { store.restoreBots(of: server, to: taker) }
+                                }
+                                if !takers.isEmpty { Divider() }
                                 MenuItem("Delete", symbol: .trash2, role: .destructive) { removal = .serverCompletely(server) }
                             }
                         }
@@ -352,6 +362,27 @@ struct SettingsPage: View {
                 }
             }
         }
+    }
+
+    /// A removed server's bots, which a connected server can take over from its menu.
+    private func copiedBots(of server: Server) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(server.copiedBots) { bot in
+                HStack(spacing: 6) {
+                    BotFace(drawing: store.botFaces[bot.shape] ?? FaceDrawing(), color: bot.color, size: .sm)
+                    Text(verbatim: bot.name)
+                        .font(.ui(.xs))
+                        .foregroundStyle(Color.themeForeground)
+                        .lineLimit(1)
+                }
+            }
+            Text(store.botTakers(of: server).isEmpty ? Server.noBotTakersCaption : Server.restoredBotsCaption)
+                .font(.ui(.xs))
+                .foregroundStyle(Color.themeMutedForeground)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.top, 6)
+        .task { store.loadBotFaces() }
     }
 
     /// Whether each server installs each new release by itself.

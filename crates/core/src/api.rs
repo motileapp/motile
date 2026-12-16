@@ -1675,6 +1675,25 @@ pub struct ServerView {
     pub full_disk_access: Option<crate::computer_use::FullDiskAccessView>,
     /// The servers it controls over its links, and those that control it.
     pub access: ServerAccess,
+    /// A removed server's bots that another server can take over.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copied_bots: Vec<CopiedBotView>,
+    /// The connected servers that can take them over, by id.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bot_takers: Vec<String>,
+}
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct CopiedBotView {
+    pub id: String,
+    pub name: String,
+    pub face: motile_protocol::wire::BotFace,
+}
+
+impl CopiedBotView {
+    pub fn of(bot: &motile_protocol::wire::CopiedBot) -> Self {
+        Self { id: bot.id.clone(), name: bot.name.clone(), face: bot.face }
+    }
 }
 
 /// The servers a server's threads and bots work on, it first then those it links to, and the

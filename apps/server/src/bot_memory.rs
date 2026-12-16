@@ -11,8 +11,8 @@ use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, bail};
 use motile_protocol::now;
-use motile_protocol::wire::MemoryFileKind;
-use rusqlite::{OptionalExtension, params};
+use motile_protocol::wire::{CopiedMemoryVersion, MemoryFileKind};
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::store::Store;
@@ -21,7 +21,7 @@ pub const MEMORY: &str = "MEMORY.md";
 pub const TOPICS: &str = "memory";
 const JOURNAL: &str = "journal";
 /// How many versions a bot keeps, beside the latest of each of its files.
-const KEPT: i64 = 300;
+pub(crate) const KEPT: i64 = 300;
 /// The longest file kept, in characters: as long as a client may write.
 pub const MAX_CHARS: usize = 200_000;
 /// How long a note of what changed may be before the session is told to read its memory again.
@@ -1063,6 +1063,42 @@ impl Store {
                  AND id NOT IN (SELECT id FROM bot_memory_versions WHERE bot_id = ?1 ORDER BY id DESC LIMIT ?2)",
             params![bot_id, kept],
         )?;
+        Ok(())
+    }
+
+    /// Keeps the versions of a bot's memory another server kept, the oldest first, each restored
+    /// from the one it was restored from there, in place of any it has.
+    pub fn restore_memory(&self, bot_id: &str, versions: &[CopiedMemoryVersion]) -> rusqlite::Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        Self::write_restored_memory(&transaction, bot_id, versions)?;
+        transaction.commit()
+    }
+
+    pub(crate) fn write_restored_memory(
+        connection: &Connection,
+        bot_id: &str,
+        versions: &[CopiedMemoryVersion],
+    ) -> rusqlite::Result<()> {
+        connection.execute("DELETE FROM bot_memory_versions WHERE bot_id = ?1", [bot_id])?;
+        let mut ids = std::collections::HashMap::new();
+        for version in versions {
+            connection.execute(
+                "INSERT INTO bot_memory_versions (bot_id, path, text, added, removed, by, saved_at, restored_from)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    bot_id,
+                    version.path,
+                    version.text,
+                    version.added,
+                    version.removed,
+                    version.by,
+                    version.saved_at,
+                    version.restored_from.and_then(|from| ids.get(&from).copied())
+                ],
+            )?;
+            ids.insert(version.id, connection.last_insert_rowid());
+        }
         Ok(())
     }
 

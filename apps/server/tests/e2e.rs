@@ -38,7 +38,7 @@ use motile_protocol::wire::{
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
-use motile_server::backup::Backup;
+use motile_server::backup::{Backup, homes};
 use motile_server::gateway;
 use motile_server::hub::{Caller, Hub};
 use motile_server::links::Links;
@@ -6739,7 +6739,7 @@ fn named(servers: &[&Harness]) -> HashMap<String, Origin> {
 async fn copies(connection: &Connection, origin: &Harness) -> (Vec<Project>, Vec<Thread>) {
     let request = Request::Copies { origin: origin.server_key.public() };
     match connection.request(&request).await.unwrap() {
-        Message::Copies { projects, threads } => (projects, threads),
+        Message::Copies { projects, threads, .. } => (projects, threads),
         other => panic!("unexpected answer to copies: {other:?}"),
     }
 }
@@ -6885,6 +6885,37 @@ async fn two_clients_relaying_at_once_leave_the_same_copy_as_one() {
     assert_eq!(held[0].watermark, own);
     let (_, threads) = copies(&b.connect().await, &a).await;
     assert_eq!(threads.len(), 3);
+}
+
+#[tokio::test]
+async fn a_removed_servers_bots_are_taken_over_with_their_chats_memory_and_paused_routines() {
+    let a = Harness::start(fixture(Agent::Claude), "0").await;
+    let b = a.another(fixture(Agent::Claude)).await;
+    let on_a = a.connect().await;
+    let mut list = on_a.follow(&Request::Subscribe).await.unwrap();
+    let bot = create_bot(&on_a, "Scout").await;
+    bot_rested_after(&mut list, None).await;
+    create_routine(&on_a, &bot.id, "Deploys", "Check the deploys", MissedRuns::Skip).await;
+    let write = Request::WriteBotFile { bot_id: bot.id.clone(), file: BotFile::Memory, text: "- Fridays\n".into() };
+    assert_eq!(on_a.request(&write).await.unwrap(), Message::Ok);
+    let chat = finished_transcript(&on_a, &bot.chat_id).await;
+    let bucket: Arc<dyn object_store::ObjectStore> = Arc::new(object_store::memory::InMemory::new());
+    let home = vec![(bot.id.clone(), PathBuf::from(&bot.home))];
+    homes::upload(bucket.clone(), &a.server_key.public(), home, &mut homes::Kept::default()).await.unwrap();
+    relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
+
+    let ids = [bot.id.clone()];
+    b.hub.restore_bots(&a.server_key.public(), &ids, bucket.clone()).await.unwrap();
+
+    let on_b = b.connect().await;
+    let restored = b.hub.bots().into_iter().find(|kept| kept.id == bot.id).expect("B runs the bot now");
+    assert_eq!(routine_named(&restored, "Deploys").map(|routine| routine.enabled), Some(false));
+    assert_eq!(routine_named(&restored, "Tidy memory").map(|routine| routine.enabled), Some(true));
+    assert_eq!(bot_file(&on_b, &bot.id, BotFile::Memory).await, "- Fridays\n");
+    assert_eq!(memory_history(&on_b, &bot.id).await.len(), memory_history(&on_a, &bot.id).await.len());
+    assert_eq!(finished_transcript(&on_b, &bot.chat_id).await.texts(), chat.texts());
+    assert!(b.hub.store().copied_bots(&a.server_key.public()).unwrap().is_empty(), "its copy is handed over");
+    assert!(b.hub.restore_bots(&a.server_key.public(), &ids, bucket).await.is_err(), "a bot is taken over once");
 }
 
 #[tokio::test]
