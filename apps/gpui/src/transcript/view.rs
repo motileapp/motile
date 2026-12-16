@@ -1003,6 +1003,19 @@ impl Render for TranscriptView {
         let bottom = self.bottom_inset;
         let top = self.top_padding() + self.find_cover;
         let padding = self.side_padding();
+        let held = {
+            let (items, rows, pending) = (items.clone(), rows.clone(), pending.clone());
+            keep_held_row_in_sight(list_state.clone(), top, bottom, move |held| {
+                items.iter().position(|item| {
+                    let model = match item {
+                        Item::Row(index) => rows.get(*index),
+                        Item::Pending(index) => pending.get(*index),
+                        _ => None,
+                    };
+                    model.is_some_and(|model| rows::row_key(&model.row.id) == held)
+                })
+            })
+        };
         let shown_area: Rc<dyn Fn(Bounds<Pixels>) -> Bounds<Pixels>> = {
             let cover = px(self.find_cover);
             Rc::new(move |viewport| {
@@ -1129,7 +1142,10 @@ impl Render for TranscriptView {
             let entity = entity.clone();
             let row = div().w_full().px(px(padding)).flex().justify_center().child(
                 div()
-                    .id(("transcript-item", index))
+                    .id(match pressed {
+                        Some(key) => ElementId::NamedInteger("transcript-row".into(), key),
+                        None => ElementId::NamedInteger("transcript-item".into(), index as u64),
+                    })
                     .w_full()
                     .max_w(px(column))
                     .when_some(pressed, |row, pressed| {
@@ -1181,6 +1197,7 @@ impl Render for TranscriptView {
         div()
             .size_full()
             .relative()
+            .child(held)
             .child(list)
             .children(faces)
             .child(fade_top)
@@ -1204,6 +1221,50 @@ impl Render for TranscriptView {
                 )
             })
     }
+}
+
+/// How much of the row a selection is dragged in stays in sight.
+const HELD_ROW_IN_SIGHT: Pixels = px(24.);
+
+/// While a selection is dragged in a row, the rows scroll only as far as keeps that row in sight:
+/// the selection keeps to its row, which the list lays out only while it is on screen.
+pub(crate) fn keep_held_row_in_sight(
+    list: ListState,
+    top: f32,
+    bottom: f32,
+    index_of: impl Fn(u64) -> Option<usize> + 'static,
+) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                if !phase.capture() {
+                    return;
+                }
+                let Some(held) = crate::ui::rich_text::held_row(cx) else { return };
+                let viewport = list.viewport_bounds();
+                if !viewport.contains(&event.position) {
+                    return;
+                }
+                let Some(row) = index_of(held).and_then(|index| list.bounds_for_item(index)) else { return };
+                let moved = event.delta.pixel_delta(px(20.)).y;
+                let room = if moved < px(0.) {
+                    row.bottom() - (viewport.top() + px(top) + HELD_ROW_IN_SIGHT)
+                } else {
+                    viewport.bottom() - px(bottom) - HELD_ROW_IN_SIGHT - row.top()
+                };
+                let room = room.max(px(0.));
+                if moved.abs() <= room {
+                    return;
+                }
+                cx.stop_propagation();
+                list.scroll_by(if moved < px(0.) { room } else { -room });
+                window.refresh();
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The faces of a group chat's members over the rows, each in a circle outlined as its bubbles are,
