@@ -4788,8 +4788,15 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     harness.restart().await;
     let connection = harness.connect().await;
     assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
-    let merged = thread_now(&connection, &thread_id).await.pull_request;
-    assert_eq!(merged.map(|found| (found.number, found.merged)), Some((8, true)));
+    // The server that stopped may have cleaned it up before this one looked the pull request up.
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let given = |thread: &Thread| thread.id == thread_id && thread.pull_request.is_some();
+    let merged = match threads.into_iter().find(given) {
+        Some(thread) => thread,
+        None => thread_where(&mut list, given).await,
+    };
+    assert_eq!(merged.pull_request.map(|found| (found.number, found.merged)), Some((8, true)));
 }
 
 #[tokio::test]
