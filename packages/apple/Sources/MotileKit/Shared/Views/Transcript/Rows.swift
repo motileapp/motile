@@ -264,7 +264,15 @@ final class RowModel {
         apart = json.bool("apart")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
-        above = bubble.map(\.above) ?? (["user", "queued"].contains(json.string("kind")) ? UserRowView.chatAbove(json) : Typesetter.spaceAbove(json))
+        above = if let bubble {
+            bubble.above
+        } else if json.bool("under_bubble") {
+            ProseRowView.runGap
+        } else if ["user", "queued"].contains(json.string("kind")) {
+            UserRowView.chatAbove(json)
+        } else {
+            Typesetter.spaceAbove(json)
+        }
         below = json.bool("work_below") ? ProseRowView.speakerGap : 0
         switch json.string("kind") {
         case "user":

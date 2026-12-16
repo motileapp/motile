@@ -69,6 +69,10 @@ pub struct Row {
     /// In a chat it is a line across, which stands further apart from the rows around it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub apart: bool,
+    /// In a chat it is an agent's row right under a bubble, which keeps no room under it, so the
+    /// row keeps a run's gap above it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub under_bubble: bool,
 }
 
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
@@ -1372,6 +1376,7 @@ impl Transcript {
                 in_fold: false,
                 gap_below: false,
                 apart: false,
+                under_bubble: false,
             }));
         }
         name_servers(&mut shown, &self.places);
@@ -1534,6 +1539,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         in_fold: false,
         gap_below: false,
         apart: false,
+        under_bubble: false,
     };
     queued.map(row).collect()
 }
@@ -1565,6 +1571,7 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         }),
     );
 }
@@ -1629,6 +1636,7 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
                 in_fold: false,
                 gap_below: false,
                 apart: false,
+                under_bubble: false,
             }),
         );
     }
@@ -1800,6 +1808,7 @@ fn present_turn<'a>(
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         }));
         if !open {
             if !part.chat {
@@ -1873,6 +1882,7 @@ fn present_turn<'a>(
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -1927,6 +1937,7 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         in_fold: false,
         gap_below: false,
         apart: false,
+        under_bubble: false,
     })
 }
 
@@ -2077,6 +2088,7 @@ fn present_agents<'a>(
         in_fold: false,
         gap_below: false,
         apart: false,
+        under_bubble: false,
     }));
     if !open {
         return;
@@ -2278,6 +2290,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         in_fold: false,
         gap_below: false,
         apart: false,
+        under_bubble: false,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2474,6 +2487,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         }));
     }
     if !open {
@@ -2491,6 +2505,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         in_fold: false,
         gap_below: false,
         apart: false,
+        under_bubble: false,
     }));
 }
 
@@ -2947,7 +2962,20 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     mark_gaps_below(shown);
     mark_under_lines(shown);
     mark_apart(shown);
+    mark_under_bubbles(shown);
     time_after
+}
+
+/// Marks the agents' rows right under a bubble.
+fn mark_under_bubbles(shown: &mut [Cow<'_, Row>]) {
+    for index in 1..shown.len() {
+        let row = &shown[index];
+        let agent = matches!(row.kind, RowKind::Agent { .. } | RowKind::Agents { .. });
+        if !agent || row.nested || row.in_fold || shown[index - 1].bubble.is_none() {
+            continue;
+        }
+        shown[index].to_mut().under_bubble = true;
+    }
 }
 
 /// The `MemberTurn` item of the member whose turn runs now: the last one, if it is that member's.
@@ -3164,6 +3192,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>, in_fol
                 in_fold: false,
                 gap_below: false,
                 apart: false,
+                under_bubble: false,
             };
             shown.insert(index, Cow::Owned(time));
             index += 1;
@@ -3247,6 +3276,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         });
     }
     rows
@@ -5449,6 +5479,29 @@ mod tests {
             })
             .collect();
         assert_eq!(gaps, [("user", true), ("agent", false), ("bubble", true), ("user", false), ("bubble", false)]);
+    }
+
+    #[test]
+    fn a_chat_s_agent_right_under_a_bubble_keeps_a_run_s_gap_above_it() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Ship the models")),
+            assistant("a", 1, "The uploads are done."),
+            item("e1", 2, ItemKind::TurnEnd { summary: summary() }),
+            agent_call("t", 3, "Open the worker's pull request", None, ToolStatus::Succeeded),
+            assistant("b", 4, "Everything is done."),
+            item("e2", 5, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        let agents: Vec<bool> = chat
+            .rows()
+            .iter()
+            .filter(|row| matches!(row.kind, RowKind::Agent { .. }))
+            .map(|row| row.under_bubble)
+            .collect();
+        assert_eq!(agents, [true]);
+        let marked = chat.rows().iter().filter(|row| row.under_bubble).count();
+        assert_eq!(marked, 1, "only the agent's row keeps it");
     }
 
     #[test]

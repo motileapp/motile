@@ -87,6 +87,7 @@ impl RowModel {
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         })
     }
 
@@ -104,6 +105,7 @@ impl RowModel {
             in_fold: false,
             gap_below: false,
             apart: false,
+            under_bubble: false,
         })
     }
 

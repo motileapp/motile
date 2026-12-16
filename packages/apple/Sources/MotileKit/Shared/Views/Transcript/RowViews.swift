@@ -117,7 +117,7 @@ class RowView: FlippedView {
     private var chrome: BubbleChrome?
     /// In a chat it is right under the time or a line, which keeps the room above it.
     private(set) var underLine = false
-    private var inFold = false
+    private(set) var inFold = false
     /// In a chat it ends a turn's work and keeps the speaker's gap under its words itself.
     private(set) var gapBelow = false
     /// In a chat it is a line across, which stands further apart.
@@ -310,9 +310,9 @@ class RowView: FlippedView {
         case .tool, .thinking, .group, .fold:
             return ToolRowView.height(row)
         case .agent(let content):
-            return AgentRowView.height(content)
+            return row.above + AgentRowView.height(content)
         case .agents:
-            return AgentRowView.rowHeight
+            return row.above + AgentRowView.rowHeight
         case .media(let content):
             return MediaRowView.height(content, width: width)
         case .file:
@@ -1931,6 +1931,10 @@ final class AgentRowView: RowView {
         rowHeight + (content.card == .first ? cardAbove : 0) + (content.card == .last ? cardBelow : 0)
     }
 
+    /// In a chat, outside a fold, the row lines up with the bubbles: it is as wide as theirs, its
+    /// light is their box, and what it shows stands in as far as their text.
+    static func linesUp(_ row: RowView) -> Bool { row.owner?.chat == true && !row.inFold }
+
     /// Holds the card, of which it shows only the row's own part.
     private let cardClip = FlippedView()
     private let card = SurfaceView()
@@ -1943,6 +1947,7 @@ final class AgentRowView: RowView {
     private let time = TextLabel(font: .uiDigits(.xs), color: Theme.mutedStrongerForeground)
     private let chevron = SymbolView(tint: Theme.mutedStrongerForeground)
     private var content: AgentContent?
+    private var above: CGFloat = 0
     private var timer: Timer?
 
     override init(frame: CGRect) {
@@ -1982,6 +1987,7 @@ final class AgentRowView: RowView {
         super.configure(row)
         guard case .agent(let content) = row.kind else { return }
         self.content = content
+        above = row.above
         highlight.fill = .clear
         avatar.agent = content.agent
         avatar.state = content.state
@@ -2028,22 +2034,25 @@ final class AgentRowView: RowView {
         guard let content else { return Self.rowHeight }
         let height = Self.rowHeight
         let place = content.card
-        let inset = place == nil ? 0 : Self.cardPadding
-        let y = place == .first ? Self.cardAbove : 0
+        let linesUp = Self.linesUp(self)
+        let span = linesUp ? boxWidth(width) : width
+        let inset = place != nil ? Self.cardPadding : linesUp ? ChatBubble.padding : 0
+        let cardY = place == .first ? Self.cardAbove : 0
+        let y = above + cardY
         // A card's rows are one card: each draws the part of it that is its own.
         let overhang = Radius.lg + 1
         let ends = Self.cardLight - Self.lightGap
-        let top: CGFloat = place == .first ? y - ends : -overhang
-        let bottom: CGFloat = place == .last ? y + height + ends : y + height + overhang
-        cardClip.frame = CGRect(x: 0, y: 0, width: width, height: Self.height(content))
-        card.frame = CGRect(x: 0, y: top, width: width, height: bottom - top)
+        let top: CGFloat = place == .first ? cardY - ends : -overhang
+        let bottom: CGFloat = place == .last ? cardY + height + ends : cardY + height + overhang
+        cardClip.frame = CGRect(x: 0, y: above, width: span, height: Self.height(content))
+        card.frame = CGRect(x: 0, y: top, width: span, height: bottom - top)
         // In a card the light keeps as far from the card's border as from the next row's light.
-        let lit = place == nil ? -Self.bleed : Self.cardLight
-        highlight.frame = CGRect(x: lit, y: y + Self.lightGap, width: width - lit * 2, height: height - Self.lightGap * 2)
+        let lit = place != nil ? Self.cardLight : linesUp ? 0 : -Self.bleed
+        highlight.frame = CGRect(x: lit, y: y + Self.lightGap, width: span - lit * 2, height: height - Self.lightGap * 2)
         let side = AgentAvatarDrawing.side
         avatar.frame = CGRect(x: inset, y: y + ((height - side) / 2).rounded(), width: side, height: side)
         let textX = inset + side + Self.avatarGap
-        let right = width - inset
+        let right = span - inset
         let chevronSide = PlatformImage.symbolSide(.xs)
         chevron.frame = CGRect(x: right - chevronSide, y: y + ((height - chevronSide) / 2).rounded(), width: chevronSide, height: chevronSide)
         let timeWidth = time.string.isEmpty ? 0 : time.naturalWidth + 4
@@ -2059,7 +2068,7 @@ final class AgentRowView: RowView {
             x += width + gap
         }
         line.frame = CGRect(x: textX, y: y + (height / 2 + 1).rounded(), width: max(0, room), height: scaled(16))
-        return Self.height(content)
+        return above + Self.height(content)
     }
 }
 
@@ -2076,6 +2085,7 @@ final class AgentsRowView: RowView {
     private let time = TextLabel(font: .uiDigits(.xs), color: Theme.mutedStrongerForeground)
     private let chevron = SymbolView(tint: Theme.mutedStrongerForeground)
     private var content: AgentsContent?
+    private var above: CGFloat = 0
     private var timer: Timer?
 
     override init(frame: CGRect) {
@@ -2100,6 +2110,7 @@ final class AgentsRowView: RowView {
         super.configure(row)
         guard case .agents(let content) = row.kind else { return }
         self.content = content
+        above = row.above
         highlight.fill = .clear
         showAvatars(content)
         title.string = content.title
@@ -2167,21 +2178,26 @@ final class AgentsRowView: RowView {
     override func layout(width: CGFloat) -> CGFloat {
         let height = AgentRowView.rowHeight
         let side = AgentAvatarDrawing.side
-        highlight.frame = CGRect(x: -Self.bleed, y: 2, width: width + Self.bleed * 2, height: height - 4)
-        let y = ((height - side) / 2).rounded()
+        let linesUp = AgentRowView.linesUp(self)
+        let span = linesUp ? boxWidth(width) : width
+        let inset = linesUp ? ChatBubble.padding : 0
+        let lit = linesUp ? 0 : -Self.bleed
+        let top = above
+        highlight.frame = CGRect(x: lit, y: top + 2, width: span - lit * 2, height: height - 4)
+        let y = top + ((height - side) / 2).rounded()
         for (index, avatar) in avatars.enumerated() {
-            avatar.frame = CGRect(x: CGFloat(index) * Self.step, y: y, width: side, height: side)
+            avatar.frame = CGRect(x: inset + CGFloat(index) * Self.step, y: y, width: side, height: side)
         }
-        let end = avatars.last.map { $0.frame.maxX } ?? 0
+        let end = avatars.last.map { $0.frame.maxX } ?? inset
         let textX = end + scaled(10)
         let chevronSide = PlatformImage.symbolSide(.xs)
-        chevron.frame = CGRect(x: width - chevronSide, y: ((height - chevronSide) / 2).rounded(), width: chevronSide, height: chevronSide)
+        chevron.frame = CGRect(x: span - inset - chevronSide, y: top + ((height - chevronSide) / 2).rounded(), width: chevronSide, height: chevronSide)
         let timeWidth = time.string.isEmpty ? 0 : time.naturalWidth + 4
-        time.frame = CGRect(x: chevron.frame.minX - 6 - timeWidth, y: ((height - scaled(16)) / 2).rounded(), width: timeWidth, height: scaled(16))
+        time.frame = CGRect(x: chevron.frame.minX - 6 - timeWidth, y: top + ((height - scaled(16)) / 2).rounded(), width: timeWidth, height: scaled(16))
         let room = max(0, time.frame.minX - 12 - textX)
-        title.frame = CGRect(x: textX, y: (height / 2 - scaled(18) + 1).rounded(), width: room, height: scaled(18))
-        summary.frame = CGRect(x: textX, y: (height / 2 + 1).rounded(), width: room, height: scaled(16))
-        return height
+        title.frame = CGRect(x: textX, y: top + (height / 2 - scaled(18) + 1).rounded(), width: room, height: scaled(18))
+        summary.frame = CGRect(x: textX, y: top + (height / 2 + 1).rounded(), width: room, height: scaled(16))
+        return top + height
     }
 }
 

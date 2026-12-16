@@ -213,7 +213,7 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            val above = bubble?.above ?: Typesetter.spaceAbove(json)
+            val above = bubble?.above ?: if (json.bool("under_bubble")) ChatBubble.runGap else Typesetter.spaceAbove(json)
             return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"), json.bool("gap_below"), json.bool("apart"))
         }
 

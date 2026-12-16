@@ -962,6 +962,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
     val palette = LocalPalette.current
     val actions = LocalTranscript.current
     val place = content.card
+    val linesUp = place == null && AgentRow.linesUp(row, actions.chat)
     val inset = if (place == null) 0.dp else AgentRow.cardPadding
     val top = if (place == AgentContent.Card.First) AgentRow.cardAbove else 0.dp
     val bottom = if (place == AgentContent.Card.Last) AgentRow.cardBelow else 0.dp
@@ -980,7 +981,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
     // In a card the light keeps as far from the card's border as from the next row's light, in the card's accent.
     val lit = if (place == null) 0.dp else (AgentRow.cardLight - (AgentRow.cardPadding - AgentRow.bleed)).coerceAtLeast(0.dp)
     CompositionLocalProvider(LocalSurface provides if (place == null) LocalSurface.current else Surface.Card) {
-        Box(card.fillMaxWidth().padding(top = top, bottom = bottom).padding(horizontal = inset).height(AgentRow.height)) {
+        Box(Modifier.padding(top = row.above.dp).then(card).fillMaxWidth().padding(top = top, bottom = bottom).padding(horizontal = inset).height(AgentRow.height)) {
             HighlightButton(
                 onClick = {
                     val thread = content.thread
@@ -990,12 +991,12 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                         else -> actions.openAgent(row.itemID)
                     }
                 },
-                modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed),
+                modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed(linesUp)),
                 enabled = content.opens || content.bot != null,
                 inset = PaddingValues(horizontal = lit, vertical = AgentRow.lightGap),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                Row(Modifier.fillMaxSize().padding(horizontal = AgentRow.bleed), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxSize().padding(horizontal = AgentRow.padding(linesUp)), verticalAlignment = Alignment.CenterVertically) {
                     AgentAvatar(content.agent, content.state, bot = content.bot)
                     Spacer(Modifier.width(AgentRow.avatarGap))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
@@ -1044,14 +1045,15 @@ private fun AgentsRow(row: RowModel, content: AgentsContent) {
     val actions = LocalTranscript.current
     val now = ticking(content.startedAt != null)
     val time = content.startedAt?.let { Time.elapsed(it, now) } ?: content.durationMs?.let { Time.duration(it) } ?: ""
-    Box(Modifier.fillMaxWidth().height(AgentRow.height)) {
+    val linesUp = AgentRow.linesUp(row, actions.chat)
+    Box(Modifier.padding(top = row.above.dp).fillMaxWidth().height(AgentRow.height)) {
         HighlightButton(
             onClick = { actions.toggleRow(row.id) },
-            modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed),
+            modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed(linesUp)),
             inset = PaddingValues(vertical = 2.dp),
             contentAlignment = Alignment.CenterStart,
         ) {
-            Row(Modifier.fillMaxSize().padding(horizontal = AgentRow.bleed), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxSize().padding(horizontal = AgentRow.padding(linesUp)), verticalAlignment = Alignment.CenterVertically) {
                 AgentAvatars(content.avatars, content.more)
                 Spacer(Modifier.width(AgentRow.avatarGap))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
@@ -1087,6 +1089,11 @@ private object AgentRow {
     /** The room above a group's card and under it, which its border stands in from by what the light leaves at the card's ends. */
     val cardAbove = scaled(4f).dp + cardLight - lightGap
     val cardBelow = scaled(10f).dp + cardLight - lightGap
+
+    /** In a chat, outside a fold, a row lines up with the bubbles: its light is their box, and what it shows stands in as far as their text. */
+    fun linesUp(row: RowModel, chat: Boolean): Boolean = chat && !row.inFold
+    fun bleed(linesUp: Boolean): Dp = if (linesUp) 0.dp else bleed
+    fun padding(linesUp: Boolean): Dp = if (linesUp) ChatBubbleView.padding else bleed
 }
 
 /** Reaches `by` past both sides of the room it is given. */
