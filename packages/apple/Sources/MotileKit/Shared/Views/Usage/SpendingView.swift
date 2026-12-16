@@ -28,7 +28,6 @@ struct SpendingView: View {
     /// Narrower than this, a row's bar goes under its name and numbers.
     private static let stackWidth: CGFloat = 520
 
-    @Environment(AppStore.self) private var store
     @Environment(\.colorScheme) private var scheme
     @Environment(\.surface) private var surface
     let report: UsageReport
@@ -37,11 +36,6 @@ struct SpendingView: View {
     @AppStorage("usage.breakdown") private var breakdown = Breakdown.models
     @State private var pointed: Date?
     @State private var width: CGFloat = 0
-
-    /// The servers from before usage was kept.
-    private var outdated: [Server] {
-        store.servers.filter { $0.state == .connected && $0.protocolVersion < 10 }
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 24) {
@@ -61,11 +55,7 @@ struct SpendingView: View {
                 }
                 lines
             }
-            ForEach(outdated) { server in
-                Text("Update \(server.shortName) to see what its agents spend.")
-                    .font(.ui(.xxs))
-                    .foregroundStyle(Color.themeMutedForeground)
-            }
+            UsageOutdated(below: 10) { "Update \($0) to see what its agents spend." }
         }
         // The width given, not the content's, which would keep a wide layout wide once the page narrows.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)

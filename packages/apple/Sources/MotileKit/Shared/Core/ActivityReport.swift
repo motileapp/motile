@@ -162,6 +162,10 @@ struct ActivityReport {
     /// Only the period's shape, while the servers are asked.
     let loading: Bool
     let starts: [Date]
+    /// The time of each start as the chart says it when pointed at: "Wed 5 PM" or "Wed, Nov 11".
+    let pointedLabels: [String]
+    /// Every shape those take, their digits as zeros, which the label keeps the room of.
+    let pointedShapes: [String]
     let tiles: [Tile]
     let sources: [Source]
     /// Where the chart of the user's time, and of the agents', draws its lines.
@@ -183,6 +187,11 @@ struct ActivityReport {
         empty = json.bool("empty")
         loading = json.bool("loading")
         starts = (json["starts"] as? [NSNumber] ?? []).map { Date(timeIntervalSince1970: $0.doubleValue) }
+        let hourly = starts.count > 1 && starts[1].timeIntervalSince(starts[0]) < 86_400
+        pointedLabels = starts.map {
+            hourly ? $0.formatted(.dateTime.weekday().hour()) : $0.formatted(.dateTime.weekday().month(.abbreviated).day())
+        }
+        pointedShapes = Array(Set(pointedLabels.map { String($0.map { $0.isASCII && $0.isNumber ? "0" : $0 }) })).sorted()
         tiles = json.objects("tiles").map { Tile(label: $0.string("label"), value: $0.string("value"), detail: $0.string("detail")) }
         sources = json.objects("sources").map { source in
             let points = { (key: String) in (source[key] as? [NSNumber] ?? []).map(\.doubleValue) }

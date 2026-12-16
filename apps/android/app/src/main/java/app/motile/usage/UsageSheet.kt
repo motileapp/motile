@@ -34,26 +34,31 @@ private val margin = 16.dp
  */
 @Composable
 fun UsageSheet() {
-    val store = LocalStore.current
-    val model = store.usage
-    val servers = store.usageServers
-    val picksServers = servers.size > 1
-    val picksPeriod = model.tab != UsageModel.Tab.Limits
+    val model = LocalStore.current.usage
     Column(Modifier.fillMaxSize()) {
-        SheetBar(
-            "Usage",
-            subtitle = if (picksServers) model.serversLabel(servers) else null,
-            trailing = {
-                if (picksPeriod) PeriodMenu(model)
-                if (picksServers) GlassCheckMenu(Symbol.Server, "Servers counted", model.serverChecks(servers), bare = true)
-                GlassButton(Symbol.RefreshCw, "Refresh", onClick = { model.refresh() }, bare = true, pending = model.refreshing)
-            },
-        )
+        UsageBar(model)
         Box(Modifier.weight(1f)) {
             if (model.tab == UsageModel.Tab.Limits) LimitsList(model) else UsageContent(model, margin = margin, top = 12.dp)
         }
         UsageTabBar(model)
     }
+}
+
+/** The sheet's bar, apart from the page, as the servers it reads change every few seconds. */
+@Composable
+private fun UsageBar(model: UsageModel) {
+    val servers = LocalStore.current.usageServers
+    val picksServers = servers.size > 1
+    val picksPeriod = model.tab != UsageModel.Tab.Limits
+    SheetBar(
+        "Usage",
+        subtitle = if (picksServers) model.serversLabel(servers) else null,
+        trailing = {
+            if (picksPeriod) PeriodMenu(model)
+            if (picksServers) GlassCheckMenu(Symbol.Server, "Servers counted", model.serverChecks(servers), bare = true)
+            GlassButton(Symbol.RefreshCw, "Refresh", onClick = { model.refresh() }, bare = true, pending = model.refreshing)
+        },
+    )
 }
 
 @Composable

@@ -3,10 +3,13 @@ import SwiftUI
 /// Content as tall as it is up to `maxHeight`, past which it scrolls, fading out at an edge
 /// with more behind it. `padding` insets the content inside the scrolling edges, and the fade
 /// stays within it. A mouse wheel over it scrolls it alone, never what it lies in, even at its ends.
+/// `onCard` fades by drawing the card over its ends instead of masking them off screen. Its card
+/// covers its corners.
 struct FadingScroll<Content: View>: View {
     let maxHeight: CGFloat
     var anchor: UnitPoint = .top
     var padding: CGFloat = 0
+    var onCard = false
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -21,7 +24,7 @@ struct FadingScroll<Content: View>: View {
                 }
                     .contentMargins(padding, for: .scrollContent)
                     .defaultScrollAnchor(anchor)
-                    .fadesHiddenEdges(length: padding > 0 ? padding : EdgeFade.length)
+                    .fadesHiddenEdges(length: padding > 0 ? padding : EdgeFade.length, onCard: onCard)
             }
         }
     }
@@ -53,10 +56,28 @@ private struct FadesHiddenEdges: ViewModifier {
     let length: CGFloat
     /// How much has to be hidden at an edge before its fade is at its strongest.
     let ramp: CGFloat
+    let onCard: Bool
     @State private var hidden = HiddenEdges()
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        tracked(content).mask { mask }
+        if onCard, axis == .vertical {
+            tracked(content).overlay { cardEnds.allowsHitTesting(false) }
+        } else {
+            tracked(content).mask { mask }
+        }
+    }
+
+    /// The card drawn over each end as much as is hidden past it.
+    private var cardEnds: some View {
+        let card = Color.themeCard
+        return VStack(spacing: 0) {
+            LinearGradient(colors: [card.opacity(hidden.above / ramp), card.opacity(0)], startPoint: .top, endPoint: .bottom)
+                .frame(height: length)
+            Spacer(minLength: 0)
+            LinearGradient(colors: [card.opacity(0), card.opacity(hidden.below / ramp)], startPoint: .top, endPoint: .bottom)
+                .frame(height: length)
+        }
     }
 
     @ViewBuilder
@@ -109,12 +130,35 @@ private struct FadesHiddenEdges: ViewModifier {
 extension View {
     /// Fades a scroll view's content out at an edge with more behind it, as a recycled list does. The
     /// fade is at its strongest once `ramp` is hidden, the whole `length` unless given.
-    func fadesHiddenEdges(_ axis: Axis = .vertical, length: CGFloat = EdgeFade.length, ramp: CGFloat? = nil) -> some View {
-        modifier(FadesHiddenEdges(axis: axis, length: length, ramp: ramp ?? length))
+    func fadesHiddenEdges(_ axis: Axis = .vertical, length: CGFloat = EdgeFade.length, ramp: CGFloat? = nil, onCard: Bool = false) -> some View {
+        modifier(FadesHiddenEdges(axis: axis, length: length, ramp: ramp ?? length, onCard: onCard))
     }
 
     /// Fades a scroll view's content out under the window's top bar, as the transcript does.
-    func fadesUnderTopBar() -> some View {
+    /// `overBackground` draws the page's background over it instead of masking it, for a page on
+    /// the background, which a mask would draw again off screen every frame it scrolls.
+    @ViewBuilder
+    func fadesUnderTopBar(overBackground: Bool = false) -> some View {
+        if overBackground {
+            overlay {
+                GeometryReader { proxy in
+                    VStack(spacing: 0) {
+                        Color.themeBackground.frame(height: proxy.safeAreaInsets.top)
+                        LinearGradient(colors: [.themeBackground, .themeBackground.opacity(0)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: 20)
+                            .padding(.trailing, TranscriptScroller.indicatorWidth)
+                        Spacer(minLength: 0)
+                    }
+                    .ignoresSafeArea()
+                }
+                .allowsHitTesting(false)
+            }
+        } else {
+            maskedUnderTopBar()
+        }
+    }
+
+    private func maskedUnderTopBar() -> some View {
         mask {
             GeometryReader { proxy in
                 ZStack(alignment: .topTrailing) {

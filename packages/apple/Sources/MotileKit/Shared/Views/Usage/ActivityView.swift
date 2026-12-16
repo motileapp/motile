@@ -54,23 +54,13 @@ struct ActivityView: View {
     /// Narrower than this, the tiles go two to a row and the turns' cards under each other.
     static let besideWidth: CGFloat = 640
 
-    @Environment(AppStore.self) private var store
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.surface) private var surface
     @Environment(\.usagePageHeight) private var pageHeight
     let report: ActivityReport
     let period: UsageModel.Period
-    @AppStorage("activity.measure") private var measure = Measure.messages
     @AppStorage("activity.breakdown") private var breakdown = Breakdown.agents
     @AppStorage("activity.who") private var who = Who.you
     @AppStorage("activity.hours") private var hourMeasure = HourMeasure.time
-    @State private var pointed: Date?
     @State private var width: CGFloat = 0
-
-    /// The servers from before what is done was kept.
-    private var outdated: [Server] {
-        store.servers.filter { $0.state == .connected && $0.protocolVersion < 40 }
-    }
 
     private var beside: Bool { width >= Self.besideWidth }
 
@@ -83,23 +73,17 @@ struct ActivityView: View {
                 UsageNote(text: "Nothing was done in this time. Servers keep what is done from the version that shows this on.")
             } else {
                 tiles
-                overTime
+                ActivityOverTime(report: report, period: period, beside: beside)
                 hours
                 if !report.clients.isEmpty { clients }
                 if !report.outcomes.isEmpty { turns }
                 if !report.features.isEmpty || !report.agentFeatures.isEmpty { features }
             }
-            ForEach(outdated) { server in
-                Text("Update \(server.shortName) to see what was done on it.")
-                    .font(.ui(.xxs))
-                    .foregroundStyle(Color.themeMutedForeground)
-            }
+            UsageOutdated(below: 40) { "Update \($0) to see what was done on it." }
         }
         // The width given, not the content's, which would keep a wide layout wide once the page narrows.
         .frame(minWidth: 0, maxWidth: .infinity, alignment: .topLeading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-        .onChange(of: period) { pointed = nil }
-        .lettingGo { pointed = nil }
     }
 
     // MARK: Tiles
@@ -110,177 +94,12 @@ struct ActivityView: View {
             columns: beside ? 4 : 2, valueSize: .xl, loading: report.loading)
     }
 
-    // MARK: Over time
-
-    private var shownSources: [ActivityReport.Source] {
-        report.sources.filter { total(of: $0) > 0 }
-    }
-
-    private func points(of source: ActivityReport.Source) -> [Double] {
-        switch measure {
-        case .messages: source.messagePoints
-        case .turns: source.turnPoints
-        case .engaged: source.engagedPoints
-        case .time: source.secondPoints
-        }
-    }
-
-    private func total(of source: ActivityReport.Source) -> Double {
-        switch measure {
-        case .messages: Double(source.messages)
-        case .turns: Double(source.turns)
-        case .engaged: source.engagedSeconds
-        case .time: source.seconds
-        }
-    }
-
-    private func legendLine(of source: ActivityReport.Source) -> ActivityReport.Legend {
-        switch measure {
-        case .messages: source.messageLegend
-        case .turns: source.turnLegend
-        case .engaged: source.engagedLegend
-        case .time: source.secondLegend
-        }
-    }
-
-    /// The lines of a chart of durations, where people count time; nil leaves a count's to the chart.
-    private var durationTicks: [Double]? {
-        switch measure {
-        case .messages, .turns: nil
-        case .engaged: report.engagedTicks
-        case .time: report.secondTicks
-        }
-    }
-
-    private func amount(_ value: Double) -> String {
-        switch measure {
-        case .messages, .turns: Int(value.rounded()).formatted()
-        case .engaged, .time: Self.duration(value)
-        }
-    }
-
-    private var overTime: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ActivityHeading(title: "Over Time", stacked: true) {
-                Segmented(Measure.allCases.map { ($0.label, $0) }, selection: $measure, fills: !beside)
-            }
-            if report.loading {
-                Pulsing { RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(surface.color(.control)) }
-                    .frame(height: Self.chartHeight)
-                    .padding(.top, 2)
-                PlaceholderBar(width: 180, size: .xs)
-            } else {
-                chart.padding(.top, 2)
-                legend
-            }
-        }
-    }
-
-    /// Each source with its total and its share, or those at the time the pointer is over. Every
-    /// text holds the room of the widest it can show, so the legend never moves with the pointer.
-    private var legend: some View {
-        let index = pointedIndex
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            FlowRow(spacing: 14) {
-                ForEach(shownSources) { source in
-                    let line = legendLine(of: source)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(Self.color(source.color, in: scheme))
-                            .frame(width: 8, height: 8)
-                        Image(source.symbol, size: .xs)
-                            .foregroundStyle(Color.themeMutedForeground)
-                        Text(source.label)
-                            .foregroundStyle(Color.themeForeground)
-                        ZStack(alignment: .leading) {
-                            ForEach(line.shapes, id: \.self) { Text($0).hidden() }
-                            Text(index.flatMap { line.points[safe: $0] } ?? line.total)
-                        }
-                        .foregroundStyle(Color.themeMutedForeground)
-                        .monospacedDigit()
-                    }
-                    .font(.ui(.xs))
-                    .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 0)
-            ZStack(alignment: .trailing) {
-                ForEach(pointedShapes, id: \.self) { Text($0).hidden() }
-                if let index { Text(pointedLabel(report.starts[index])) }
-            }
-            .font(.ui(.xs))
-            .monospacedDigit()
-            .foregroundStyle(Color.themeMutedForeground)
-            .lineLimit(1)
-            .fixedSize()
-        }
-    }
-
-    private func pointedLabel(_ start: Date) -> String {
-        period == .day ? start.formatted(.dateTime.weekday().hour()) : start.formatted(.dateTime.weekday().month(.abbreviated).day())
-    }
-
-    /// Every shape the time pointed at takes, its digits as zeros.
-    private var pointedShapes: [String] {
-        Array(Set(report.starts.map { String(pointedLabel($0).map { $0.isASCII && $0.isNumber ? "0" : $0 }) })).sorted()
-    }
-
-    private var chart: some View {
-        let sources = shownSources
-        return Chart {
-            ForEach(sources) { source in
-                let values = points(of: source)
-                ForEach(Array(report.starts.enumerated()), id: \.offset) { index, start in
-                    BarMark(
-                        x: .value("Time", start, unit: period == .day ? .hour : .day),
-                        y: .value(measure.label, values[safe: index] ?? 0)
-                    )
-                    .foregroundStyle(by: .value("Source", source.label))
-                    .cornerRadius(2)
-                    .opacity(pointedIndex.map { $0 == index ? 1 : Opacity.disabled.value(for: scheme) } ?? 1)
-                }
-            }
-        }
-        .chartForegroundStyleScale(domain: sources.map(\.label), range: sources.map { Self.color($0.color, in: scheme) })
-        .chartLegend(.hidden)
-        .chartPointing($pointed, starts: report.starts, marks: .bars)
-        .chartXAxis {
-            AxisMarks(values: .automatic(desiredCount: 5)) { _ in
-                AxisValueLabel(format: period == .day ? .dateTime.hour() : .dateTime.month(.abbreviated).day())
-                    .foregroundStyle(Color.themeMutedForeground)
-            }
-        }
-        .modifier(DurationScale(ticks: durationTicks))
-        .chartYAxis {
-            if let ticks = durationTicks {
-                AxisMarks(values: ticks) { mark in yMark(mark) }
-            } else {
-                AxisMarks(values: .automatic(desiredCount: 4)) { mark in yMark(mark) }
-            }
-        }
-        .frame(height: Self.chartHeight)
-    }
-
-    private static let chartHeight: CGFloat = 190
-
-    @AxisMarkBuilder private func yMark(_ mark: AxisValue) -> some AxisMark {
-        AxisGridLine().foregroundStyle(Color.themeBorder)
-        AxisValueLabel {
-            if let value = mark.as(Double.self) { Text(amount(value)) }
-        }
-        .foregroundStyle(Color.themeMutedForeground)
-    }
-
-    private var pointedIndex: Int? {
-        pointed.flatMap { ChartMarks.bars.index(at: $0, in: report.starts) }
-    }
-
     // MARK: Clients
 
     private var clients: some View {
         VStack(alignment: .leading, spacing: 12) {
             ActivityHeading(title: "Clients", detail: "Where you worked from")
-            FadingScroll(maxHeight: listHeight) {
+            FadingScroll(maxHeight: listHeight, onCard: true) {
                 VStack(spacing: 0) {
                     ForEach(report.clients) { client in
                         ActivityClientRow(client: client, beside: beside)
@@ -290,7 +109,7 @@ struct ActivityView: View {
                     }
                 }
             }
-            .card()
+            .card(coversCorners: true)
         }
     }
 
@@ -322,12 +141,12 @@ struct ActivityView: View {
                         .card()
                     breakdownCard
                         .frame(maxHeight: .infinity, alignment: .top)
-                        .card()
+                        .card(coversCorners: true)
                 }
                 .fixedSize(horizontal: false, vertical: true)
             } else {
                 outcomes.card()
-                breakdownCard.card()
+                breakdownCard.card(coversCorners: true)
             }
             if !report.facts.isEmpty {
                 ActivityStatGrid(
@@ -374,7 +193,7 @@ struct ActivityView: View {
             Segmented(offered.map { ($0.label, $0) }, selection: Binding { current } set: { breakdown = $0 }, fills: true)
                 .padding(Self.breakdownPadding)
             ThemeDivider()
-            FadingScroll(maxHeight: listHeight) {
+            FadingScroll(maxHeight: listHeight, onCard: true) {
                 VStack(spacing: 0) {
                     ForEach(shown) { line in
                         ActivityLineRow(line: line, tint: nil)
@@ -457,6 +276,182 @@ struct ActivityView: View {
         if seconds < 3600 { return "\(seconds / 60)m" }
         let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60)
         return minutes == 0 || hours >= 100 ? "\(hours.formatted())h" : "\(hours)h \(minutes)m"
+    }
+}
+
+/// The work over time by where it came from, with its legend: a view of its own, so that what the
+/// chart points at redraws only the chart.
+private struct ActivityOverTime: View {
+    typealias Measure = ActivityView.Measure
+
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.surface) private var surface
+    let report: ActivityReport
+    let period: UsageModel.Period
+    let beside: Bool
+    @AppStorage("activity.measure") private var measure = Measure.messages
+    @State private var pointed: Date?
+
+    var body: some View {
+        overTime
+            .onChange(of: period) { pointed = nil }
+            .lettingGo { pointed = nil }
+    }
+
+    private var shownSources: [ActivityReport.Source] {
+        report.sources.filter { total(of: $0) > 0 }
+    }
+
+    private func points(of source: ActivityReport.Source) -> [Double] {
+        switch measure {
+        case .messages: source.messagePoints
+        case .turns: source.turnPoints
+        case .engaged: source.engagedPoints
+        case .time: source.secondPoints
+        }
+    }
+
+    private func total(of source: ActivityReport.Source) -> Double {
+        switch measure {
+        case .messages: Double(source.messages)
+        case .turns: Double(source.turns)
+        case .engaged: source.engagedSeconds
+        case .time: source.seconds
+        }
+    }
+
+    private func legendLine(of source: ActivityReport.Source) -> ActivityReport.Legend {
+        switch measure {
+        case .messages: source.messageLegend
+        case .turns: source.turnLegend
+        case .engaged: source.engagedLegend
+        case .time: source.secondLegend
+        }
+    }
+
+    /// The lines of a chart of durations, where people count time; nil leaves a count's to the chart.
+    private var durationTicks: [Double]? {
+        switch measure {
+        case .messages, .turns: nil
+        case .engaged: report.engagedTicks
+        case .time: report.secondTicks
+        }
+    }
+
+    private func amount(_ value: Double) -> String {
+        switch measure {
+        case .messages, .turns: Int(value.rounded()).formatted()
+        case .engaged, .time: ActivityView.duration(value)
+        }
+    }
+
+    private var overTime: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ActivityHeading(title: "Over Time", stacked: true) {
+                Segmented(Measure.allCases.map { ($0.label, $0) }, selection: $measure, fills: !beside)
+            }
+            if report.loading {
+                Pulsing { RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(surface.color(.control)) }
+                    .frame(height: Self.chartHeight)
+                    .padding(.top, 2)
+                PlaceholderBar(width: 180, size: .xs)
+            } else {
+                chart.padding(.top, 2)
+                legend
+            }
+        }
+    }
+
+    /// Each source with its total and its share, or those at the time the pointer is over. Every
+    /// text holds the room of the widest it can show, so the legend never moves with the pointer.
+    private var legend: some View {
+        let index = pointedIndex
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            FlowRow(spacing: 14) {
+                ForEach(shownSources) { source in
+                    let line = legendLine(of: source)
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(ActivityView.color(source.color, in: scheme))
+                            .frame(width: 8, height: 8)
+                        Image(source.symbol, size: .xs)
+                            .foregroundStyle(Color.themeMutedForeground)
+                        Text(source.label)
+                            .foregroundStyle(Color.themeForeground)
+                        ZStack(alignment: .leading) {
+                            ForEach(line.shapes, id: \.self) { Text($0).hidden() }
+                            Text(index.flatMap { line.points[safe: $0] } ?? line.total)
+                        }
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .monospacedDigit()
+                    }
+                    .font(.ui(.xs))
+                    .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 0)
+            ZStack(alignment: .trailing) {
+                ForEach(report.pointedShapes, id: \.self) { Text($0).hidden() }
+                if let index, let label = report.pointedLabels[safe: index] { Text(label) }
+            }
+            .font(.ui(.xs))
+            .monospacedDigit()
+            .foregroundStyle(Color.themeMutedForeground)
+            .lineLimit(1)
+            .fixedSize()
+        }
+    }
+
+    private var chart: some View {
+        let sources = shownSources
+        let pointedIndex = pointedIndex
+        let dimmed = Opacity.disabled.value(for: scheme)
+        return Chart {
+            ForEach(sources) { source in
+                let values = points(of: source)
+                ForEach(Array(report.starts.enumerated()), id: \.offset) { index, start in
+                    BarMark(
+                        x: .value("Time", start, unit: period == .day ? .hour : .day),
+                        y: .value(measure.label, values[safe: index] ?? 0)
+                    )
+                    .foregroundStyle(by: .value("Source", source.label))
+                    .cornerRadius(2)
+                    .opacity(pointedIndex.map { $0 == index ? 1 : dimmed } ?? 1)
+                }
+            }
+        }
+        .chartForegroundStyleScale(domain: sources.map(\.label), range: sources.map { ActivityView.color($0.color, in: scheme) })
+        .chartLegend(.hidden)
+        .chartPointing($pointed, starts: report.starts, marks: .bars)
+        .chartXAxis {
+            AxisMarks(values: .automatic(desiredCount: 5)) { _ in
+                AxisValueLabel(format: period == .day ? .dateTime.hour() : .dateTime.month(.abbreviated).day())
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+        }
+        .modifier(DurationScale(ticks: durationTicks))
+        .chartYAxis {
+            if let ticks = durationTicks {
+                AxisMarks(values: ticks) { mark in yMark(mark) }
+            } else {
+                AxisMarks(values: .automatic(desiredCount: 4)) { mark in yMark(mark) }
+            }
+        }
+        .frame(height: Self.chartHeight)
+    }
+
+    private static let chartHeight: CGFloat = 190
+
+    @AxisMarkBuilder private func yMark(_ mark: AxisValue) -> some AxisMark {
+        AxisGridLine().foregroundStyle(Color.themeBorder)
+        AxisValueLabel {
+            if let value = mark.as(Double.self) { Text(amount(value)) }
+        }
+        .foregroundStyle(Color.themeMutedForeground)
+    }
+
+    private var pointedIndex: Int? {
+        pointed.flatMap { ChartMarks.bars.index(at: $0, in: report.starts) }
     }
 }
 
@@ -713,7 +708,7 @@ private struct ActivityFeatureCard: View {
             .padding(.horizontal, 14)
             .activityTableHeader()
             ThemeDivider()
-            FadingScroll(maxHeight: maxHeight) {
+            FadingScroll(maxHeight: maxHeight, onCard: true) {
                 VStack(spacing: 0) {
                     ForEach(features) { feature in
                         row(feature)
@@ -725,7 +720,7 @@ private struct ActivityFeatureCard: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .card()
+        .card(coversCorners: true)
     }
 
     private func row(_ feature: ActivityReport.Feature) -> some View {
@@ -756,6 +751,23 @@ private struct ActivityFeatureCard: View {
     }
 }
 
+/// The heatmap's slots of the cells that have come, so that a tap where none has yet goes to the page.
+private struct FilledSlots: Shape {
+    let cells: [ActivityReport.Heatmap.Cell?]
+    let columns: Int
+    let pitch: CGFloat
+    let rowPitch: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        guard columns > 0 else { return path }
+        for (index, cell) in cells.enumerated() where cell != nil {
+            path.addRect(CGRect(x: CGFloat(index % columns) * pitch, y: CGFloat(index / columns) * rowPitch, width: pitch, height: rowPitch))
+        }
+        return path
+    }
+}
+
 /// A part of the whole as a thin bar across what it is given.
 private struct ActivityBar: View {
     @Environment(\.surface) private var surface
@@ -763,16 +775,22 @@ private struct ActivityBar: View {
     let color: Color
 
     var body: some View {
-        Capsule()
-            .fill(surface.color(.control))
-            .frame(height: 4)
-            .overlay(alignment: .leading) {
-                GeometryReader { track in
-                    Capsule()
-                        .fill(color)
-                        .frame(width: max(track.size.width * min(max(share, 0), 1), share > 0 ? 4 : 0))
-                }
-            }
+        ZStack {
+            Capsule().fill(surface.color(.control))
+            ShareCapsule(share: share).fill(color)
+        }
+        .frame(height: 4)
+    }
+}
+
+/// A capsule from the leading edge across `share` of the width, never shorter than it is tall.
+private struct ShareCapsule: Shape {
+    let share: Double
+
+    func path(in rect: CGRect) -> Path {
+        guard share > 0 else { return Path() }
+        let width = max(rect.width * min(share, 1), rect.height)
+        return Capsule().path(in: CGRect(x: rect.minX, y: rect.minY, width: width, height: rect.height))
     }
 }
 
@@ -798,7 +816,7 @@ private struct ActivityHeatmap: View {
     private var cellHeight: CGFloat { max(min(max(pitch - Self.gap, 4), scaled(18)), Self.labelLine) }
     private static let labelLine = PlatformFont.ui(.xxs).textLineHeight.rounded(.up)
     /// Small cells round less, so that they stay squares and don't turn into dots.
-    private var corner: CGFloat { min(Radius.xs, min(pitch - Self.gap, cellHeight) / 4) }
+    private var corner: CGFloat { max(min(Radius.xs, min(pitch - Self.gap, cellHeight) / 4), 0) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -832,17 +850,33 @@ private struct ActivityHeatmap: View {
         .lettingGo { chosen = nil }
     }
 
+    /// The cells drawn at once, each in a slot that reaches halfway into the gaps around it, which
+    /// the pointer, a tap or a sliding finger picks.
     private var cells: some View {
-        VStack(spacing: 0) {
-            ForEach(0..<heatmap.rowCount, id: \.self) { row in
-                HStack(spacing: 0) {
-                    ForEach(0..<heatmap.columns, id: \.self) { column in
-                        cell(row * heatmap.columns + column)
-                    }
-                }
+        let rowPitch = cellHeight + Self.gap
+        let fills = (0..<5).map(fill)
+        let chosenIndex = loading ? nil : shown
+        return Canvas { context, _ in
+            guard width > 0, heatmap.columns > 0 else { return }
+            for (index, cell) in heatmap.cells.enumerated() {
+                guard let cell else { continue }
+                let rect = CGRect(
+                    x: CGFloat(index % heatmap.columns) * pitch + Self.gap / 2, y: CGFloat(index / heatmap.columns) * rowPitch + Self.gap / 2,
+                    width: max(pitch - Self.gap, 0), height: cellHeight)
+                let level = min(max(measure == .time ? cell.timeLevel : cell.messageLevel, 0), 4)
+                context.fill(Path(roundedRect: rect, cornerRadius: corner, style: .continuous), with: .style(fills[level]))
+                guard index == chosenIndex else { continue }
+                let edge = Path(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerRadius: max(corner - 0.5, 0), style: .continuous)
+                context.stroke(edge, with: .color(.themeForeground), lineWidth: 1)
             }
         }
-        .frame(width: width + Self.gap)
+        .frame(width: width + Self.gap, height: CGFloat(heatmap.rowCount) * rowPitch)
+        .contentShape(FilledSlots(cells: heatmap.cells, columns: heatmap.columns, pitch: pitch, rowPitch: rowPitch))
+        .onTapGesture(coordinateSpace: .local) { slid(to: $0) }
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            guard case .active(let location) = phase else { return }
+            slid(to: location)
+        }
         #if os(iOS)
         .gesture(ScrubPan { slid(to: $0) })
         .sensoryFeedback(.selection, trigger: chosen) { _, new in new != nil }
@@ -856,32 +890,8 @@ private struct ActivityHeatmap: View {
         let row = Int(location.y / (cellHeight + Self.gap))
         guard column < heatmap.columns, row < heatmap.rowCount else { return }
         let index = row * heatmap.columns + column
-        guard (heatmap.cells[safe: index] ?? nil) != nil else { return }
+        guard (heatmap.cells[safe: index] ?? nil) != nil, chosen != index else { return }
         chosen = index
-    }
-
-    @ViewBuilder private func cell(_ index: Int) -> some View {
-        let slot = CGSize(width: pitch, height: cellHeight + Self.gap)
-        if let cell = heatmap.cells[safe: index] ?? nil {
-            let isChosen = shown == index && !loading
-            RoundedRectangle(cornerRadius: corner, style: .continuous)
-                .fill(fill(measure == .time ? cell.timeLevel : cell.messageLevel))
-                .overlay {
-                    if isChosen {
-                        RoundedRectangle(cornerRadius: corner, style: .continuous)
-                            .strokeBorder(Color.themeForeground, lineWidth: 1)
-                    }
-                }
-                .padding(Self.gap / 2)
-                .frame(width: slot.width, height: slot.height)
-                .contentShape(Rectangle())
-                .onHover { inside in
-                    if inside { chosen = index }
-                }
-                .onTapGesture { chosen = index }
-        } else {
-            Color.clear.frame(width: slot.width, height: slot.height)
-        }
     }
 
     /// Each label from the left edge of its column.

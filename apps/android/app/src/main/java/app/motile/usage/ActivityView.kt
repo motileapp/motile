@@ -45,16 +45,15 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import androidx.compose.ui.unit.min
-import app.motile.LocalStore
 import app.motile.core.ActivityReport
 import app.motile.core.Preferences
-import app.motile.core.Server
 import app.motile.core.Time
 import app.motile.core.grouped
 import app.motile.core.UsageModel
 import app.motile.platform.scaled
 import app.motile.theme.ControlSize
 import app.motile.theme.IconSize
+import app.motile.theme.LocalDark
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalSurface
 import app.motile.theme.Opacity
@@ -129,6 +128,9 @@ private const val BREAKDOWN_KEY = "activity.breakdown"
 private const val WHO_KEY = "activity.who"
 private const val HOURS_KEY = "activity.hours"
 
+private val measureChoices = ActivityMeasure.entries.map { it.label to it }
+private val hourChoices = HourMeasure.entries.map { it.label to it }
+
 /** The most a long list shows before it scrolls: half the screen. */
 @Composable
 private fun listHeight(): Dp = maxOf(240.dp, LocalConfiguration.current.screenHeightDp.dp / 2)
@@ -138,7 +140,7 @@ private fun Hours(report: ActivityReport, beside: Boolean) {
     var measure by remember { mutableStateOf(HourMeasure.entries.firstOrNull { it.raw == Preferences.string(HOURS_KEY) } ?: HourMeasure.Time) }
     val busiest = if (measure == HourMeasure.Time) report.busiestTime else report.busiestMessages
     Section("When You Work", busiest, loading = report.loading, stacked = true, trailing = {
-        Segmented(HourMeasure.entries.map { it.label to it }, measure, {
+        Segmented(hourChoices, measure, {
             measure = it
             Preferences.set(HOURS_KEY, it.raw)
         }, fills = !beside)
@@ -158,24 +160,21 @@ private val besideWidth = 640.dp
  */
 @Composable
 fun ActivityView(report: ActivityReport, period: UsageModel.Period) {
-    val store = LocalStore.current
-    val palette = LocalPalette.current
-    var pointed by remember(period, LocalLetGo.current.intValue) { mutableStateOf<Int?>(null) }
-    val outdated = store.servers.filter { it.state == Server.State.Connected && it.protocolVersion < 40 }
+    val tiles = remember(report.tiles) { report.tiles.map { Stat(it.label, it.value, it.detail) } }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val beside = maxWidth >= besideWidth
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(36.dp)) {
             if (report.empty) {
                 UsageNote("Nothing was done in this time. Servers keep what is done from the version that shows this on.")
             } else {
-                StatGrid(report.tiles.map { Stat(it.label, it.value, it.detail) }, if (beside) 4 else 2, TextSize.Xl, report.loading)
-                OverTime(report, period, beside, pointed) { pointed = it }
+                StatGrid(tiles, if (beside) 4 else 2, TextSize.Xl, report.loading)
+                OverTime(report, period, beside)
                 Hours(report, beside)
                 if (report.clients.isNotEmpty()) Clients(report, beside)
                 if (report.outcomes.isNotEmpty()) Turns(report, beside)
                 if (report.features.isNotEmpty() || report.agentFeatures.isNotEmpty()) Features(report, beside)
             }
-            for (server in outdated) Text("Update ${server.shortName} to see what was done on it.", size = TextSize.Xxs, color = palette.mutedForeground)
+            OutdatedServers(40, TextSize.Xxs) { "Update $it to see what was done on it." }
         }
     }
 }
@@ -263,13 +262,16 @@ private fun StatGrid(stats: List<Stat>, columns: Int, valueSize: TextSize, loadi
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: Boolean, pointed: Int?, point: (Int?) -> Unit) {
+private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: Boolean) {
     val palette = LocalPalette.current
+    val dark = LocalDark.current
+    var pointed by remember(period, LocalLetGo.current.intValue) { mutableStateOf<Int?>(null) }
     var measure by remember { mutableStateOf(ActivityMeasure.entries.firstOrNull { it.raw == Preferences.string(MEASURE_KEY) } ?: ActivityMeasure.Messages) }
-    val shown = report.sources.filter { measure.total(it) > 0 }
+    val shown = remember(report.sources, measure) { report.sources.filter { measure.total(it) > 0 } }
+    val series = remember(shown, measure, palette, dark) { shown.map { palette.chart(it.color, dark) to measure.points(it) } }
     val index = pointed?.takeIf { it in report.starts.indices }
     Section("Over Time", stacked = true, trailing = {
-        Segmented(ActivityMeasure.entries.map { it.label to it }, measure, {
+        Segmented(measureChoices, measure, {
             measure = it
             Preferences.set(MEASURE_KEY, it.raw)
         }, fills = !beside)
@@ -282,7 +284,7 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                 )
                 PlaceholderBar(180.dp, Theme.ui(TextSize.Xs))
             } else {
-                ActivityChart(report.starts, shown.map { palette.chart(it.color) to measure.points(it) }, measure.ticks(report), period, index, measure::amount, point)
+                ActivityChart(report.starts, series, measure.ticks(report), period, index, measure::amount) { pointed = it }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
                     FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         for (source in shown) {
@@ -295,10 +297,12 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                             }
                         }
                     }
-                    val pointedShapes = remember(report.starts, period) {
-                        report.starts.map { pointedTime(it, period).replace(Regex("\\d"), "0") }.distinct()
+                    val pointedLabels = remember(report.starts, period) { report.starts.map { pointedTime(it, period) } }
+                    val pointedShapes = remember(pointedLabels) {
+                        val digit = Regex("\\d")
+                        pointedLabels.map { it.replace(digit, "0") }.distinct()
                     }
-                    Holding(pointedShapes, index?.let { pointedTime(report.starts[it], period) }, Alignment.TopEnd)
+                    Holding(pointedShapes, index?.let { pointedLabels.getOrNull(it) }, Alignment.TopEnd)
                 }
             }
         }
@@ -309,7 +313,7 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
 private fun Clients(report: ActivityReport, beside: Boolean) {
     Section("Clients", "Where you worked from") {
         Card(Modifier.fillMaxWidth()) {
-            FadingScroll(listHeight()) {
+            FadingScroll(listHeight(), fill = LocalPalette.current.card) {
                 Column {
                     report.clients.forEachIndexed { index, client ->
                         if (index > 0) ThemeDivider()
@@ -370,6 +374,7 @@ private fun ClientRow(client: ActivityReport.Client, beside: Boolean) {
 
 @Composable
 private fun Turns(report: ActivityReport, beside: Boolean) {
+    val facts = remember(report.facts) { report.facts.map { Stat(it.label, it.value, it.detail) } }
     Section("Turns") {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (beside) {
@@ -381,7 +386,7 @@ private fun Turns(report: ActivityReport, beside: Boolean) {
                 Outcomes(report, Modifier.fillMaxWidth())
                 Breakdown(report, Modifier.fillMaxWidth())
             }
-            if (report.facts.isNotEmpty()) StatGrid(report.facts.map { Stat(it.label, it.value, it.detail) }, if (beside) 4 else 2, TextSize.Lg)
+            if (facts.isNotEmpty()) StatGrid(facts, if (beside) 4 else 2, TextSize.Lg)
         }
     }
 }
@@ -410,7 +415,7 @@ private fun breakdownHeaderHeight(): Dp = ControlSize.Regular.height + (Segmente
 @Composable
 private fun Breakdown(report: ActivityReport, modifier: Modifier) {
     var breakdown by remember { mutableStateOf(TurnBreakdown.entries.firstOrNull { it.raw == Preferences.string(BREAKDOWN_KEY) } ?: TurnBreakdown.Agents) }
-    val offered = TurnBreakdown.entries.filter { it != TurnBreakdown.Projects || report.projects.size > 1 }
+    val offered = remember(report.projects.size > 1) { TurnBreakdown.entries.filter { it != TurnBreakdown.Projects || report.projects.size > 1 } }
     val current = if (breakdown in offered) breakdown else TurnBreakdown.Agents
     val shown = when (current) {
         TurnBreakdown.Agents -> report.agents
@@ -419,13 +424,13 @@ private fun Breakdown(report: ActivityReport, modifier: Modifier) {
     }
     Card(modifier) {
         Box(Modifier.fillMaxWidth().padding(BREAKDOWN_PADDING), contentAlignment = Alignment.Center) {
-            Segmented(offered.map { it.label to it }, current, {
+            Segmented(remember(offered) { offered.map { it.label to it } }, current, {
                 breakdown = it
                 Preferences.set(BREAKDOWN_KEY, it.raw)
             }, fills = true)
         }
         ThemeDivider()
-        FadingScroll(listHeight()) {
+        FadingScroll(listHeight(), fill = LocalPalette.current.card) {
             Column {
                 shown.forEachIndexed { index, line ->
                     if (index > 0) ThemeDivider()
@@ -459,11 +464,14 @@ private fun LineRow(line: ActivityReport.Line, tint: Color?) {
 @Composable
 private fun Features(report: ActivityReport, beside: Boolean) {
     var who by remember { mutableStateOf(Who.entries.firstOrNull { it.raw == Preferences.string(WHO_KEY) } ?: Who.You) }
-    val offered = Who.entries.filter { if (it == Who.You) report.features.isNotEmpty() else report.agentFeatures.isNotEmpty() }
+    val offered = remember(report.features.isNotEmpty(), report.agentFeatures.isNotEmpty()) {
+        Who.entries.filter { if (it == Who.You) report.features.isNotEmpty() else report.agentFeatures.isNotEmpty() }
+    }
+    val columns = remember(report.features) { report.features.filter { it.column == 0 } to report.features.filter { it.column == 1 } }
     val current = if (who in offered) who else offered.firstOrNull() ?: Who.You
     Section("Features", stacked = !beside && offered.size > 1, trailing = {
         if (offered.size > 1) {
-            Segmented(offered.map { it.label to it }, current, {
+            Segmented(remember(offered) { offered.map { it.label to it } }, current, {
                 who = it
                 Preferences.set(WHO_KEY, it.raw)
             }, fills = !beside)
@@ -472,8 +480,8 @@ private fun Features(report: ActivityReport, beside: Boolean) {
         when (current) {
             Who.You -> if (beside) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                    FeatureColumn(report.features.filter { it.column == 0 }, Modifier.weight(1f))
-                    FeatureColumn(report.features.filter { it.column == 1 }, Modifier.weight(1f))
+                    FeatureColumn(columns.first, Modifier.weight(1f))
+                    FeatureColumn(columns.second, Modifier.weight(1f))
                 }
             } else {
                 FeatureColumn(report.features, Modifier.fillMaxWidth())
@@ -506,7 +514,7 @@ private fun FeatureCard(title: String, count: Int, features: List<ActivityReport
             Text(count.grouped, style = Theme.uiDigits(TextSize.Sm, FontWeight.Medium), color = palette.mutedForeground)
         }
         ThemeDivider()
-        FadingScroll(listHeight()) {
+        FadingScroll(listHeight(), fill = LocalPalette.current.card) {
             Column {
                 features.forEachIndexed { index, feature ->
                     if (index > 0) ThemeDivider()
@@ -574,9 +582,9 @@ private fun Heatmap(heatmap: ActivityReport.Heatmap, measure: HourMeasure, loadi
     )
     val measurer = rememberTextMeasurer()
     val labelStyle = Theme.ui(TextSize.Xxs).copy(color = palette.mutedForeground)
-    val rowLabels = heatmap.rows.map { measurer.measure(it, labelStyle, maxLines = 1) }
-    val axisLabels = heatmap.axis.map { it.column to measurer.measure(it.label, labelStyle, maxLines = 1) }
-    val axisHeight = with(density) { measurer.measure(" ", labelStyle).size.height.toDp() }
+    val rowLabels = remember(heatmap.rows, labelStyle, measurer) { heatmap.rows.map { measurer.measure(it, labelStyle, maxLines = 1) } }
+    val axisLabels = remember(heatmap.axis, labelStyle, measurer) { heatmap.axis.map { it.column to measurer.measure(it.label, labelStyle, maxLines = 1) } }
+    val axisHeight = remember(labelStyle, measurer, density) { with(density) { measurer.measure(" ", labelStyle).size.height.toDp() } }
     val leading = with(density) { rowLabels.maxOfOrNull { it.size.width }?.toDp()?.plus(8.dp) ?: 0.dp }
     // The canvas reaches half a gap past each side, so that the slots, each a cell and half the gaps around it, start at its edge.
     val reach = cellGap / 2
@@ -662,7 +670,9 @@ private fun Heatmap(heatmap: ActivityReport.Heatmap, measure: HourMeasure, loadi
 
 /** A source's or a client's colour: one of the six chart colours, the agents' colour or its tint, or muted for clients that didn't say which they are. */
 @Composable
-private fun Palette.chart(index: Int): Color = when (index) {
+private fun Palette.chart(index: Int): Color = chart(index, LocalDark.current)
+
+private fun Palette.chart(index: Int, dark: Boolean): Color = when (index) {
     1 -> chart1
     2 -> chart2
     3 -> chart3
@@ -670,7 +680,7 @@ private fun Palette.chart(index: Int): Color = when (index) {
     5 -> chart5
     6 -> chart6
     7 -> pending
-    8 -> pending.at(Opacity.ColorTintChartStronger)
+    8 -> pending.at(Opacity.ColorTintChartStronger, dark)
     else -> mutedForeground
 }
 

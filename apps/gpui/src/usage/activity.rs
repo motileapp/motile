@@ -2,6 +2,9 @@
 //! the headline numbers, the work over time by where it came from, the clients it came from, the
 //! times it was done at, how the turns went and the features used.
 
+use std::rc::Rc;
+use std::sync::Arc;
+
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::activity::{duration, number};
@@ -168,17 +171,86 @@ pub struct ActivityView {
     pointed: Option<usize>,
     /// Where the plot was drawn, to tell which bucket the pointer is over.
     plot: Anchor,
+    /// Where the heatmap's cells were drawn, to tell which cell the pointer is over.
+    cells: Anchor,
     /// The heatmap's cell the pointer was over or clicked last, with the heatmap's shape then.
     chosen: Option<(usize, HeatmapShape)>,
     /// How wide the content is, which lays it out.
     pub width: f32,
     period: UsagePeriod,
+    prepared: Option<Prepared>,
+}
+
+/// What the report shows that is slow to work out every frame: its dates written out and the widths of its
+/// texts, kept until the report or the period changes.
+struct Prepared {
+    report: Arc<ActivityReport>,
+    period: UsagePeriod,
+    /// The date of each bucket, as the legend says it of the one pointed at.
+    pointed: Vec<String>,
+    /// Every shape those take, their digits as zeros.
+    pointed_shapes: Vec<String>,
+    /// The chart's time axis: each label with its place across.
+    axis: Vec<(f32, String)>,
+    /// The widest of the heatmap's row names.
+    row_labels: f32,
+    /// The key to the heatmap's colours.
+    key: f32,
+    /// What the heatmap's chosen cell says, and how wide: by the cell.
+    said: Option<(usize, String, f32)>,
 }
 
 impl ActivityView {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let period = store.read(cx).usage_period();
-        Self { store, pointed: None, plot: Anchor::default(), chosen: None, width: 0., period }
+        Self {
+            store,
+            pointed: None,
+            plot: Anchor::default(),
+            cells: Anchor::default(),
+            chosen: None,
+            width: 0.,
+            period,
+            prepared: None,
+        }
+    }
+
+    /// Works out again what `Prepared` keeps, once the report or the period changed, and what the shown cell says.
+    fn prepare(&mut self, report: &Arc<ActivityReport>, window: &mut Window) {
+        let period = self.period;
+        let current = self
+            .prepared
+            .as_ref()
+            .is_some_and(|prepared| Arc::ptr_eq(&prepared.report, report) && prepared.period == period);
+        if !current {
+            let starts = &report.starts;
+            let pointed: Vec<String> = starts.iter().map(|start| pointed_label(*start, period)).collect();
+            let axis = axis_ticks(starts, period)
+                .into_iter()
+                .map(|index| ((index as f32 + 0.5) / starts.len() as f32, axis_label(starts[index], period)))
+                .collect();
+            let words = |text: &str, window: &mut Window| text_width(text, TextSize::Xxs, FontWeight::NORMAL, window);
+            let row_labels = report.heatmap.rows.iter().map(|row| words(row, window)).fold(0., f32::max).ceil();
+            let key = words("Less", window) + words("More", window) + 2. * 3. + 5. * 10. + 6. * HEATMAP_GAP;
+            self.prepared = Some(Prepared {
+                report: report.clone(),
+                period,
+                pointed_shapes: shapes(&pointed),
+                pointed,
+                axis,
+                row_labels,
+                key,
+                said: None,
+            });
+        }
+        let shown = self.shown(&report.heatmap);
+        let Some(prepared) = self.prepared.as_mut() else { return };
+        if prepared.said.as_ref().is_some_and(|(index, ..)| *index == shown) {
+            return;
+        }
+        let said = said(&report.heatmap, shown);
+        let width = tabular_text_width(&said, TextSize::Xxs, FontWeight::NORMAL, window);
+        prepared.said = Some((shown, said, width));
     }
 
     fn beside(&self) -> bool {
@@ -234,7 +306,7 @@ impl ActivityView {
         stat_grid(&report.tiles, self.columns(), TextSize::Xl, report.loading, cx).into_any_element()
     }
 
-    fn over_time(&self, report: &ActivityReport, cx: &mut Context<Self>) -> AnyElement {
+    fn over_time(&self, report: &ActivityReport, prepared: &Prepared, cx: &mut Context<Self>) -> AnyElement {
         let measure: Measure = self.pref(MEASURE_KEY, cx);
         let picker = self.picker(MEASURE_KEY, Measure::ALL.to_vec(), measure, Measure::label).fills(!self.beside());
         let section = div().flex().flex_col().gap(px(12.)).child(heading(
@@ -256,14 +328,14 @@ impl ActivityView {
                 .into_any_element();
         }
         section
-            .child(div().pt(px(2.)).child(self.chart(report, measure, cx)))
-            .child(self.legend(report, measure, cx))
+            .child(div().pt(px(2.)).child(self.chart(report, prepared, measure, cx)))
+            .child(self.legend(report, prepared, measure, cx))
             .into_any_element()
     }
 
     /// Each source with its total and its share, or those in the bucket the pointer is over, whose date ends the
     /// line. Every text holds the room of the widest it can show, so the legend never moves with the pointer.
-    fn legend(&self, report: &ActivityReport, measure: Measure, cx: &App) -> AnyElement {
+    fn legend(&self, report: &ActivityReport, prepared: &Prepared, measure: Measure, cx: &App) -> AnyElement {
         let c = colors(cx);
         let index = self.pointed.filter(|index| *index < report.starts.len());
         div()
@@ -292,21 +364,24 @@ impl ActivityView {
                 }),
             ))
             .child(
-                holding(
-                    &pointed_shapes(&report.starts, self.period),
-                    index.map(|index| pointed_label(report.starts[index], self.period)),
-                )
-                .items_end()
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .text_color(c.muted_foreground)
-                .font_features(tabular_numbers()),
+                holding(&prepared.pointed_shapes, index.and_then(|index| prepared.pointed.get(index)).cloned())
+                    .items_end()
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .text_color(c.muted_foreground)
+                    .font_features(tabular_numbers()),
             )
             .into_any_element()
     }
 
     /// A bar for each bucket, its sources stacked in their colours.
-    fn chart(&self, report: &ActivityReport, measure: Measure, cx: &mut Context<Self>) -> AnyElement {
+    fn chart(
+        &self,
+        report: &ActivityReport,
+        prepared: &Prepared,
+        measure: Measure,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let c = colors(cx);
         let count = report.starts.len();
         let series: Vec<(Hsla, Vec<f64>)> = shown_sources(report, measure)
@@ -324,7 +399,6 @@ impl ActivityView {
             None => ticks(max),
         };
         let tick_count = (top / step).round() as usize;
-        let labelled = axis_ticks(&report.starts, self.period);
         let pointed = self.pointed.filter(|index| *index < count);
         let dimmed = c.opacity(Opacity::Disabled);
         div()
@@ -371,19 +445,7 @@ impl ActivityView {
                             .size_full(),
                         ),
                     )
-                    .child(time_axis(
-                        labelled
-                            .into_iter()
-                            .map(|index| {
-                                (
-                                    (index as f32 + 0.5) / count.max(1) as f32,
-                                    axis_label(report.starts[index], self.period),
-                                )
-                            })
-                            .collect(),
-                        0.,
-                        c.muted_foreground,
-                    ))
+                    .child(time_axis(prepared.axis.clone(), 0., c.muted_foreground))
                     .on_mouse_move(
                         cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                             this.point_at(event.position, count, cx)
@@ -504,7 +566,7 @@ impl ActivityView {
             .into_any_element()
     }
 
-    fn hours(&self, report: &ActivityReport, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn hours(&self, report: &ActivityReport, prepared: &Prepared, cx: &mut Context<Self>) -> AnyElement {
         let measure: HourMeasure = self.pref(HOURS_KEY, cx);
         let picker =
             self.picker(HOURS_KEY, HourMeasure::ALL.to_vec(), measure, HourMeasure::label).fills(!self.beside());
@@ -526,43 +588,45 @@ impl ActivityView {
             .child(heading("When You Work", busiest, Some(picker.into_any_element()), true, cx))
             .child(card_default(div().p(px(HEATMAP_PADDING)), cx).child(self.heatmap(
                 &report.heatmap,
+                prepared,
                 measure,
                 report.loading,
-                window,
                 cx,
             )))
             .into_any_element()
     }
 
     /// When the work was done, each slice as busy as its colour is strong. The slice the pointer was
-    /// over or clicked last says what was done in it, the slice of now to start with. The gaps
-    /// between the slices are only drawn: each one's hit area is an even share of its cell's. While
-    /// `loading`, only the slices' places, fading in and out.
+    /// over or clicked last says what was done in it, the slice of now to start with. The slices are
+    /// painted, and the gaps between them only drawn: the pointer picks the slice whose even share of
+    /// the grid it is in. While `loading`, only the slices' places, fading in and out.
     fn heatmap(
         &self,
         heatmap: &ActivityHeatmap,
+        prepared: &Prepared,
         measure: HourMeasure,
         loading: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = colors(cx);
         let of = heatmap.shape();
         let shown = self.shown(heatmap);
         let inner = self.width - 2. * HEATMAP_PADDING - 2.;
-        let labels = heatmap
-            .rows
-            .iter()
-            .map(|row| text_width(row, TextSize::Xxs, FontWeight::NORMAL, window))
-            .fold(0., f32::max)
-            .ceil();
+        let labels = prepared.row_labels;
         let beside_labels = if heatmap.rows.is_empty() { 0. } else { labels + 8. };
         let width = (inner - beside_labels).max(0.);
         let pitch = (width + HEATMAP_GAP) / heatmap.columns.max(1) as f32;
         let cell_width = (pitch - HEATMAP_GAP).max(1.);
         let label_line = (TextSize::Xxs.points() * crate::theme::LINE_HEIGHT).ceil();
         let height = cell_width.clamp(4., HEATMAP_CELL_HEIGHT).max(label_line);
-        let corner = Radius::XS.min(cell_width.min(height) / 4.);
+        let slots = CellGrid {
+            columns: heatmap.columns,
+            rows: heatmap.row_count(),
+            pitch,
+            row_pitch: height + HEATMAP_GAP,
+            cell: size(px(cell_width), px(height)),
+            corner: Radius::XS.min(cell_width.min(height) / 4.),
+        };
         let label = |text: &str| {
             div().text_size(TextSize::Xxs).text_color(c.muted_foreground).whitespace_nowrap().child(text.to_string())
         };
@@ -573,45 +637,70 @@ impl ActivityView {
             .flex_col()
             .gap(px(HEATMAP_GAP))
             .children(heatmap.rows.iter().map(|row| label(row).h(px(height)).flex().items_center()));
-        let rows = (0..heatmap.row_count()).map(|row| {
-            div().flex().children((0..heatmap.columns).map(|column| {
-                let index = row * heatmap.columns + column;
-                let slot = div().flex_shrink_0().w(px(pitch)).h(px(height + HEATMAP_GAP));
-                let Some(cell) = heatmap.cells.get(index).and_then(Option::as_ref) else {
-                    return slot.into_any_element();
-                };
-                let level = match measure {
-                    HourMeasure::Time => cell.time_level,
-                    HourMeasure::Messages => cell.message_level,
-                };
-                let shape = div()
-                    .absolute()
-                    .top(px(HEATMAP_GAP / 2.))
-                    .left(px(HEATMAP_GAP / 2.))
-                    .w(px(cell_width))
-                    .h(px(height))
-                    .rounded(px(corner))
-                    .bg(level_fill(level, c))
-                    .when(shown == index && !loading, |shape| shape.border_1().border_color(c.foreground));
-                if loading {
-                    return slot.relative().child(shape).into_any_element();
+        let fills: Rc<[Option<Hsla>]> = heatmap
+            .cells
+            .iter()
+            .take(slots.rows * slots.columns)
+            .map(|cell| {
+                cell.as_ref().map(|cell| match measure {
+                    HourMeasure::Time => level_fill(cell.time_level, c),
+                    HourMeasure::Messages => level_fill(cell.message_level, c),
+                })
+            })
+            .collect();
+        let outlined = (!loading).then_some(shown);
+        let border = c.foreground;
+        let painted = fills.clone();
+        let view = cx.entity().downgrade();
+        let painting = canvas(
+            move |bounds, window, _| (!loading).then(|| window.insert_hitbox(bounds, HitboxBehavior::Normal)),
+            move |bounds, hitbox, window, cx| {
+                paint_cells(bounds, &slots, &painted, outlined, border, window);
+                if cx.has_active_drag() || !hitbox.is_some_and(|hitbox| hitbox.is_hovered(window)) {
+                    return;
                 }
-                slot.relative()
-                    .id(("activity-cell", index))
-                    .child(shape)
-                    .on_hover(cx.listener(move |this, inside: &bool, _, cx| {
-                        if *inside {
+                let Some(index) = slots
+                    .index_at(bounds, window.mouse_position())
+                    .filter(|index| painted.get(*index).is_some_and(Option::is_some) && outlined != Some(*index))
+                else {
+                    return;
+                };
+                window.defer(cx, move |_, cx| {
+                    view.update(cx, |this, cx| this.choose(index, of, cx)).ok();
+                });
+            },
+        )
+        .size_full();
+        let cells =
+            div().w(px(width + HEATMAP_GAP)).h(px(slots.rows as f32 * slots.row_pitch)).m(px(-HEATMAP_GAP / 2.));
+        let cells = match loading {
+            true => pulsing("activity-cells-placeholder", cells.child(painting), cx).into_any_element(),
+            false => {
+                let cell_at = move |this: &Self, position: Point<Pixels>| {
+                    slots
+                        .index_at(this.cells.bounds(), position)
+                        .filter(|index| fills.get(*index).is_some_and(Option::is_some))
+                };
+                let clicked = cell_at.clone();
+                cells
+                    .id("activity-cells")
+                    .child(self.cells.track())
+                    .child(painting)
+                    .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                        if cx.has_active_drag() {
+                            return;
+                        }
+                        if let Some(index) = cell_at(this, event.position) {
                             this.choose(index, of, cx);
                         }
                     }))
-                    .on_click(cx.listener(move |this, _, _, cx| this.choose(index, of, cx)))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                        if let Some(index) = clicked(this, event.position()) {
+                            this.choose(index, of, cx);
+                        }
+                    }))
                     .into_any_element()
-            }))
-        });
-        let cells = div().w(px(width + HEATMAP_GAP)).m(px(-HEATMAP_GAP / 2.)).flex().flex_col().children(rows);
-        let cells = match loading {
-            true => pulsing("activity-cells-placeholder", cells, cx).into_any_element(),
-            false => cells.into_any_element(),
+            }
         };
         let axis = div().relative().w(px(width)).child(label(" ").invisible()).children(
             heatmap.axis.iter().map(|axis| label(&axis.label).absolute().top_0().left(px(axis.column as f32 * pitch))),
@@ -627,7 +716,7 @@ impl ActivityView {
             .flex_col()
             .gap(px(12.))
             .child(grid)
-            .child(self.heatmap_caption(heatmap, shown, loading, inner, window, cx))
+            .child(self.heatmap_caption(prepared, loading, inner, cx))
             .into_any_element()
     }
 
@@ -645,33 +734,14 @@ impl ActivityView {
 
     /// What the chosen cell holds and the key to the colours: beside each other, or the key under it
     /// where they don't fit.
-    fn heatmap_caption(
-        &self,
-        heatmap: &ActivityHeatmap,
-        shown: usize,
-        loading: bool,
-        room: f32,
-        window: &mut Window,
-        cx: &App,
-    ) -> Div {
+    fn heatmap_caption(&self, prepared: &Prepared, loading: bool, room: f32, cx: &App) -> Div {
         let c = colors(cx);
-        let said = heatmap.cells.get(shown).and_then(Option::as_ref).map_or_else(String::new, |cell| {
-            let messages =
-                if cell.messages == 1 { "1 message".into() } else { format!("{} messages", number(cell.messages)) };
-            let turns = if cell.turns == 1 { "1 turn".into() } else { format!("{} turns", number(cell.turns)) };
-            if cell.time.is_empty() {
-                format!("{} · {messages} · {turns}", cell.label)
-            } else {
-                format!("{} · {} · {messages} · {turns}", cell.label, cell.time)
-            }
-        });
-        let words = |text: &str, window: &mut Window| text_width(text, TextSize::Xxs, FontWeight::NORMAL, window);
-        let key_width = words("Less", window) + words("More", window) + 2. * 3. + 5. * 10. + 6. * HEATMAP_GAP;
-        let said_width = match loading {
-            true => SAID_PLACEHOLDER_WIDTH,
-            false => tabular_text_width(&said, TextSize::Xxs, FontWeight::NORMAL, window),
+        let (said, said_width) = match (&prepared.said, loading) {
+            (_, true) => (String::new(), SAID_PLACEHOLDER_WIDTH),
+            (Some((_, said, width)), false) => (said.clone(), *width),
+            (None, false) => (String::new(), 0.),
         };
-        let fits = said_width + 8. + key_width <= room;
+        let fits = said_width + 8. + prepared.key <= room;
         let said = match loading {
             true => {
                 placeholder_bar("activity-said-placeholder", SAID_PLACEHOLDER_WIDTH, TextSize::Xxs, Surface::Card, cx)
@@ -870,14 +940,16 @@ impl Render for ActivityView {
             .filter(|server| server.connected() && server.protocol_version < 40)
             .map(|server| server.short_name.clone())
             .collect();
+        self.prepare(&report, window);
+        let Some(prepared) = &self.prepared else { return div() };
         let body: Vec<AnyElement> = if report.empty {
             vec![super::note(
                 "Nothing was done in this time. Servers keep what is done from the version that shows this on.",
                 cx,
             )]
         } else {
-            let mut sections = vec![self.tiles(&report, cx), self.over_time(&report, cx)];
-            sections.push(self.hours(&report, window, cx));
+            let mut sections = vec![self.tiles(&report, cx), self.over_time(&report, prepared, cx)];
+            sections.push(self.hours(&report, prepared, cx));
             if !report.clients.is_empty() {
                 sections.push(self.clients(&report, window, cx));
             }
@@ -1191,15 +1263,76 @@ fn holding(shapes: &[String], shown: Option<String>) -> Div {
         .children(shown)
 }
 
-/// Every shape the time pointed at takes, its digits as zeros.
-fn pointed_shapes(starts: &[f64], period: UsagePeriod) -> Vec<String> {
-    let mut shapes: Vec<String> = starts
-        .iter()
-        .map(|start| pointed_label(*start, period).chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect())
-        .collect();
+/// Every shape the labels take, their digits as zeros.
+fn shapes(labels: &[String]) -> Vec<String> {
+    let mut shapes: Vec<String> =
+        labels.iter().map(|label| label.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()).collect();
     shapes.sort();
     shapes.dedup();
     shapes
+}
+
+/// What a heatmap's cell holds: when it is, your time in it, its messages and its turns.
+fn said(heatmap: &ActivityHeatmap, index: usize) -> String {
+    let Some(cell) = heatmap.cells.get(index).and_then(Option::as_ref) else { return String::new() };
+    let messages = if cell.messages == 1 { "1 message".into() } else { format!("{} messages", number(cell.messages)) };
+    let turns = if cell.turns == 1 { "1 turn".into() } else { format!("{} turns", number(cell.turns)) };
+    if cell.time.is_empty() {
+        return format!("{} · {messages} · {turns}", cell.label);
+    }
+    format!("{} · {} · {messages} · {turns}", cell.label, cell.time)
+}
+
+/// Where the heatmap's cells lie: each in a slot `pitch` wide and `row_pitch` tall, which holds
+/// half the gap on each of its sides, the cell drawn in its middle.
+#[derive(Clone, Copy, Debug)]
+struct CellGrid {
+    columns: usize,
+    rows: usize,
+    pitch: f32,
+    row_pitch: f32,
+    cell: Size<Pixels>,
+    corner: f32,
+}
+
+impl CellGrid {
+    /// The cell whose slot holds `position`, in a grid of slots laid from `bounds`' top left.
+    fn index_at(&self, bounds: Bounds<Pixels>, position: Point<Pixels>) -> Option<usize> {
+        if !bounds.contains(&position) || self.pitch <= 0. || self.row_pitch <= 0. {
+            return None;
+        }
+        let column = (f32::from(position.x - bounds.origin.x) / self.pitch) as usize;
+        let row = (f32::from(position.y - bounds.origin.y) / self.row_pitch) as usize;
+        (column < self.columns && row < self.rows).then_some(row * self.columns + column)
+    }
+
+    fn cell_bounds(&self, bounds: Bounds<Pixels>, index: usize) -> Bounds<Pixels> {
+        let (row, column) = (index / self.columns.max(1), index % self.columns.max(1));
+        let x = column as f32 * self.pitch + HEATMAP_GAP / 2.;
+        let y = row as f32 * self.row_pitch + HEATMAP_GAP / 2.;
+        Bounds::new(bounds.origin + point(px(x), px(y)), self.cell)
+    }
+}
+
+/// Each cell that has come in its colour, and the `outlined` one ringed in `border`, painted as a
+/// div with a background and a border is.
+fn paint_cells(
+    bounds: Bounds<Pixels>,
+    grid: &CellGrid,
+    fills: &[Option<Hsla>],
+    outlined: Option<usize>,
+    border: Hsla,
+    window: &mut Window,
+) {
+    let corner = px(grid.corner);
+    for (index, color) in fills.iter().enumerate() {
+        let Some(color) = *color else { continue };
+        let cell = grid.cell_bounds(bounds, index);
+        window.paint_quad(quad(cell, corner, color, Edges::default(), color.opacity(0.), BorderStyle::default()));
+        if outlined == Some(index) {
+            window.paint_quad(quad(cell, corner, border.opacity(0.), px(1.), border, BorderStyle::default()));
+        }
+    }
 }
 
 fn pointed_label(start: f64, period: UsagePeriod) -> String {
@@ -1207,5 +1340,43 @@ fn pointed_label(start: f64, period: UsagePeriod) -> String {
         format::date(start, "EEEj", "%a %H:00")
     } else {
         format::date(start, "EEEMMMd", "%a, %b %-d")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Bounds, Pixels, point, px, size};
+
+    use super::CellGrid;
+
+    fn slots() -> (CellGrid, Bounds<Pixels>) {
+        let grid =
+            CellGrid { columns: 3, rows: 2, pitch: 20., row_pitch: 21., cell: size(px(17.), px(18.)), corner: 2. };
+        (grid, Bounds::new(point(px(100.), px(50.)), size(px(63.), px(42.))))
+    }
+
+    #[test]
+    fn a_cell_is_picked_up_to_halfway_into_the_gaps_around_it() {
+        let (grid, bounds) = slots();
+        let at = |x: f32, y: f32| grid.index_at(bounds, point(px(x), px(y)));
+        for index in 0..6 {
+            assert_eq!(
+                at(
+                    f32::from(grid.cell_bounds(bounds, index).center().x),
+                    f32::from(grid.cell_bounds(bounds, index).center().y)
+                ),
+                Some(index)
+            );
+        }
+        assert_eq!(at(119.9, 60.), Some(0));
+        assert_eq!(at(120.1, 60.), Some(1));
+        assert_eq!(at(110., 70.9), Some(0));
+        assert_eq!(at(110., 71.1), Some(3));
+        assert_eq!(at(100., 50.), Some(0));
+        assert_eq!(at(159., 91.), Some(5));
+        assert_eq!(at(159., 60.), Some(2));
+        assert_eq!(at(161., 60.), None);
+        assert_eq!(at(99., 60.), None);
+        assert_eq!(at(110., 93.), None);
     }
 }
