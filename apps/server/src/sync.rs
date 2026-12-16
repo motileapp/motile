@@ -2,14 +2,15 @@
 //! carry between servers. A batch of a log holds every row written after one change and up to
 //! another; a copy keeps each row with the change its origin gave it, so a copy can be passed on.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::{Context, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use motile_protocol::wire::{
-    Agent, ChangeBatch, ChangeSet, CopyDeletion, Item, Logged, LoggedItem, OriginWatermark, Project, Thread, Tombstone,
-    TombstoneKind, UsageRecord, Watermark,
+    Agent, ChangeBatch, ChangeSet, CopiedBot, CopiedChat, CopiedGroup, CopiedMemoryVersion, CopyDeletion, Item, Logged,
+    LoggedItem, OriginWatermark, Project, Removal, RemovalKind, Routine, Thread, Tombstone, TombstoneKind, UsageRecord,
+    Watermark,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -18,7 +19,12 @@ use crate::activity::{
     client_values, engaged_record, engaged_values, placeholders, turn_record, turn_values,
 };
 
+use crate::bot_memory::KEPT as KEPT_MEMORY;
+use crate::bots::bots_where;
+use crate::groups::groups_where;
 use crate::hub::file_name;
+use crate::pages::copied_pages;
+use crate::routines::routines_where;
 use crate::store::{Store, as_text, from_text, threads_where, tokens_at};
 
 /// How many rows of each kind a batch holds at most.
@@ -66,6 +72,13 @@ fn read_rows<T, P: rusqlite::Params>(
     Ok(Rows { rows, full: false })
 }
 
+/// Rows read with their changes, after the most a batch holds.
+fn rows_of<T>(found: Vec<(T, u64)>) -> Rows<T> {
+    let full = found.len() > BATCH_ROWS;
+    let rows = found.into_iter().take(BATCH_ROWS).map(|(value, change)| (change, value)).collect();
+    Rows { rows, full }
+}
+
 fn json<T: serde::de::DeserializeOwned>(row: &rusqlite::Row, index: usize) -> rusqlite::Result<Option<(T, usize)>> {
     let payload: String = row.get(index)?;
     Ok(serde_json::from_str(&payload).ok().map(|value| (value, payload.len())))
@@ -97,6 +110,90 @@ fn kind_text(kind: TombstoneKind) -> &'static str {
     }
 }
 
+fn removal_text(kind: RemovalKind) -> Option<&'static str> {
+    match kind {
+        RemovalKind::Bot => Some("bot"),
+        RemovalKind::Group => Some("group"),
+        RemovalKind::Unknown => None,
+    }
+}
+
+fn removal_of(text: &str) -> RemovalKind {
+    match text {
+        "bot" => RemovalKind::Bot,
+        "group" => RemovalKind::Group,
+        _ => RemovalKind::Unknown,
+    }
+}
+
+/// The kinds of `tombstones` an older server reads; the others are `removed`.
+const TOMBSTONE_KINDS: &str = "kind IN ('project', 'thread')";
+const REMOVAL_KINDS: &str = "kind IN ('bot', 'group')";
+
+/// The bots logged after `at`, each with its routines and pages.
+fn changed_bots(connection: &Connection, at: i64, limit: i64) -> rusqlite::Result<Rows<CopiedBot>> {
+    let found = bots_where(connection, "change > ?1", "ORDER BY change LIMIT ?2", params![at, limit])?;
+    let mut bots = Vec::with_capacity(found.len());
+    for (bot, change) in found {
+        let routines = routines_where(connection, "bot_id = ?1", [&bot.id])?
+            .into_iter()
+            .map(|record| Routine { next_run_at: None, checked: None, ..record.routine })
+            .collect();
+        let copied = CopiedBot {
+            routines,
+            pages: copied_pages(connection, &bot.id)?,
+            id: bot.id,
+            chat_id: bot.chat_id,
+            name: bot.name,
+            description: bot.description,
+            face: bot.face,
+            time_zone: bot.time_zone,
+            asleep_at: bot.asleep_at,
+            woke_at: bot.woke_at,
+            muted: bot.muted,
+            created_at: bot.created_at,
+            updated_at: bot.updated_at,
+        };
+        bots.push((copied, change));
+    }
+    Ok(rows_of(bots))
+}
+
+fn changed_groups(connection: &Connection, at: i64, limit: i64) -> rusqlite::Result<Rows<CopiedGroup>> {
+    let found = groups_where(connection, "change > ?1", "ORDER BY change LIMIT ?2", params![at, limit])?;
+    let groups = found.into_iter().map(|(group, change)| {
+        let copied = CopiedGroup {
+            id: group.id,
+            chat_id: group.chat_id,
+            title: group.title,
+            members: group.members,
+            asleep_at: group.asleep_at,
+            woke_at: group.woke_at,
+            muted: group.muted,
+            created_at: group.created_at,
+            updated_at: group.updated_at,
+        };
+        (copied, change)
+    });
+    Ok(rows_of(groups.collect()))
+}
+
+fn memory_version(row: &rusqlite::Row) -> rusqlite::Result<Option<(CopiedMemoryVersion, usize)>> {
+    let version = CopiedMemoryVersion {
+        id: row.get(1)?,
+        bot_id: row.get(2)?,
+        path: row.get(3)?,
+        text: row.get(4)?,
+        added: row.get(5)?,
+        removed: row.get(6)?,
+        by: row.get(7)?,
+        saved_at: row.get(8)?,
+        restored_from: row.get(9)?,
+    };
+    let size = version.text.as_ref().map_or(0, String::len) + 200;
+    Ok(Some((version, size)))
+}
+
 fn kind_of(text: &str) -> TombstoneKind {
     match text {
         "project" => TombstoneKind::Project,
@@ -110,6 +207,13 @@ fn cut(end: u64, lasts: &[Option<u64>]) -> (u64, bool) {
         Some(last) => (*last, true),
         None => (end, false),
     }
+}
+
+/// Where a copy is read again from and how many batches it took in.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Stamp {
+    pub reread: Option<u64>,
+    applied: i64,
 }
 
 /// A part of a log, before it is compressed into a `ChangeBatch`.
@@ -163,6 +267,32 @@ fn origin_watermark(connection: &Connection, origin: &str) -> rusqlite::Result<O
         .optional()
 }
 
+/// Whether the copy keeps a thread or chat of this id written after `change`, made again after a
+/// deletion that comes late, as a copy read again from the start has them.
+fn copied_since(connection: &Connection, origin: &str, id: &str, change: u64) -> rusqlite::Result<bool> {
+    connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM copied_threads WHERE origin = ?1 AND id = ?2 AND change > ?3)
+             OR EXISTS (SELECT 1 FROM copied_chats WHERE origin = ?1 AND id = ?2 AND change > ?3)",
+        params![origin, id, change as i64],
+        |row| row.get(0),
+    )
+}
+
+/// How far the copy of `origin` went reading its log again from the start, while it does.
+fn origin_reread(connection: &Connection, origin: &str) -> rusqlite::Result<Option<u64>> {
+    let reread =
+        connection.query_row("SELECT reread FROM origins WHERE id = ?1", [origin], |row| row.get::<_, Option<i64>>(0));
+    Ok(reread.optional()?.flatten().map(|reread| reread as u64))
+}
+
+/// When the copy of `origin` last heard of each project, thread, bot and group deleted, by kind
+/// and id, which a copy read again doesn't bring back from before.
+fn copied_deaths(connection: &Connection, origin: &str) -> rusqlite::Result<HashMap<(String, String), u64>> {
+    let mut statement = connection.prepare("SELECT kind, id, change FROM copied_tombstones WHERE origin = ?1")?;
+    let deaths = statement.query_map([origin], |row| Ok(((row.get(0)?, row.get(1)?), row.get::<_, i64>(2)? as u64)))?;
+    deaths.collect()
+}
+
 fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> {
     let tables = [
         "copied_projects",
@@ -175,6 +305,10 @@ fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> 
         "copied_engaged",
         "copied_tombstones",
         "copied_copy_deletions",
+        "copied_bots",
+        "copied_groups",
+        "copied_chats",
+        "copied_memory",
         "origins",
     ];
     for table in tables {
@@ -184,8 +318,21 @@ fn drop_copies(transaction: &Transaction, origin: &str) -> rusqlite::Result<()> 
     Ok(())
 }
 
-fn drop_copied_thread(transaction: &Transaction, origin: &str, thread_id: &str) -> rusqlite::Result<()> {
+/// Drops a thread of `origin` from the copy, and the bot or group chat whose chat it is.
+fn drop_copied_thread(transaction: &Connection, origin: &str, thread_id: &str) -> rusqlite::Result<()> {
     transaction.execute("DELETE FROM copied_threads WHERE origin = ?1 AND id = ?2", [origin, thread_id])?;
+    transaction.execute("DELETE FROM copied_chats WHERE origin = ?1 AND id = ?2", [origin, thread_id])?;
+    transaction.execute(
+        "DELETE FROM copied_memory WHERE origin = ?1
+             AND bot_id IN (SELECT id FROM copied_bots WHERE origin = ?1 AND json_extract(payload, '$.chat_id') = ?2)",
+        [origin, thread_id],
+    )?;
+    for table in ["copied_bots", "copied_groups"] {
+        transaction.execute(
+            &format!("DELETE FROM {table} WHERE origin = ?1 AND json_extract(payload, '$.chat_id') = ?2"),
+            [origin, thread_id],
+        )?;
+    }
     transaction.execute("DELETE FROM copied_items WHERE origin = ?1 AND thread_id = ?2", [origin, thread_id])?;
     Ok(())
 }
@@ -211,6 +358,40 @@ impl Store {
 
     pub fn origin_watermark(&self, origin: &str) -> rusqlite::Result<Option<Watermark>> {
         origin_watermark(&self.connection(), origin)
+    }
+
+    /// Where the copy of `origin` is read again from and how many batches it took in, which every
+    /// batch changes.
+    pub(crate) fn origin_stamp(connection: &Connection, origin: &str) -> rusqlite::Result<Option<Stamp>> {
+        connection
+            .query_row("SELECT reread, applied FROM origins WHERE id = ?1", [origin], |row| {
+                Ok(Stamp { reread: row.get::<_, Option<i64>>(0)?.map(|reread| reread as u64), applied: row.get(1)? })
+            })
+            .optional()
+    }
+
+    /// How far the copy of `origin` has to be read from: where it reads its log again, while it does.
+    pub fn origin_wanted(&self, origin: &str) -> rusqlite::Result<Option<Watermark>> {
+        let connection = self.connection();
+        let Some(mut copy) = origin_watermark(&connection, origin)? else { return Ok(None) };
+        if let Some(reread) = origin_reread(&connection, origin)? {
+            copy.change = reread;
+        }
+        Ok(Some(copy))
+    }
+
+    /// The copies read again from the start, and how far each went.
+    pub fn origin_rereads(&self) -> rusqlite::Result<Vec<OriginWatermark>> {
+        let connection = self.connection();
+        let mut statement =
+            connection.prepare("SELECT id, log_id, reread FROM origins WHERE reread IS NOT NULL ORDER BY id")?;
+        let origins = statement.query_map([], |row| {
+            Ok(OriginWatermark {
+                origin: row.get(0)?,
+                watermark: Watermark { log_id: row.get(1)?, change: row.get::<_, i64>(2)? as u64 },
+            })
+        })?;
+        origins.collect()
     }
 
     pub fn origin_watermarks(&self) -> rusqlite::Result<Vec<OriginWatermark>> {
@@ -245,16 +426,32 @@ impl Store {
                 "ORDER BY t.change LIMIT ?2",
                 params![at, limit],
             )?;
-            let full = found.len() > BATCH_ROWS;
-            let rows = found.into_iter().take(BATCH_ROWS).map(|(stored, change)| (change, stored.thread)).collect();
-            Rows { rows, full }
+            rows_of(found.into_iter().map(|(stored, change)| (stored.thread, change)).collect())
         };
+        let chats = {
+            let found = threads_where(
+                &connection,
+                "t.change > ?1 AND (t.bot_id IS NOT NULL OR t.group_id IS NOT NULL)",
+                "ORDER BY t.change LIMIT ?2",
+                params![at, limit],
+            )?;
+            let chats = found.into_iter().map(|(stored, change)| {
+                (CopiedChat { bot_id: stored.bot_id, group_id: stored.group_id, thread: stored.thread }, change)
+            });
+            rows_of(chats.collect())
+        };
+        let bots = changed_bots(&connection, at, limit)?;
+        let groups = changed_groups(&connection, at, limit)?;
+        let memory = read_rows(
+            &connection,
+            "SELECT change, id, bot_id, path, text, added, removed, by, saved_at, restored_from
+             FROM bot_memory_versions WHERE change > ?1 ORDER BY change LIMIT ?2",
+            params![at, limit],
+            memory_version,
+        )?;
         let items = read_rows(
             &connection,
-            "SELECT change, thread_id, payload FROM items
-             WHERE change > ?1
-                 AND thread_id NOT IN (SELECT id FROM threads WHERE bot_id IS NOT NULL OR group_id IS NOT NULL)
-             ORDER BY change LIMIT ?2",
+            "SELECT change, thread_id, payload FROM items WHERE change > ?1 ORDER BY change LIMIT ?2",
             params![at, limit],
             |row| {
                 let thread_id: String = row.get(1)?;
@@ -271,9 +468,19 @@ impl Store {
         )?;
         let tombstones = read_rows(
             &connection,
-            "SELECT change, kind, id FROM tombstones WHERE change > ?1 ORDER BY change LIMIT ?2",
+            &format!(
+                "SELECT change, kind, id FROM tombstones WHERE change > ?1 AND {TOMBSTONE_KINDS} ORDER BY change LIMIT ?2"
+            ),
             params![at, limit],
             |row| Ok(Some(((kind_of(&row.get::<_, String>(1)?), row.get::<_, String>(2)?), 100))),
+        )?;
+        let removed = read_rows(
+            &connection,
+            &format!(
+                "SELECT change, kind, id FROM tombstones WHERE change > ?1 AND {REMOVAL_KINDS} ORDER BY change LIMIT ?2"
+            ),
+            params![at, limit],
+            |row| Ok(Some(((removal_of(&row.get::<_, String>(1)?), row.get::<_, String>(2)?), 100))),
         )?;
         let own_rows = |table: &str, columns: &str| {
             format!("SELECT change, {columns} FROM {table} WHERE change > ?1 ORDER BY change LIMIT ?2")
@@ -307,6 +514,11 @@ impl Store {
             actions.last(),
             engaged.last(),
             copy_deletions.last(),
+            chats.last(),
+            bots.last(),
+            groups.last(),
+            memory.last(),
+            removed.last(),
         ];
         let (up_to, more) = cut(own.change, &lasts);
         let set = ChangeSet {
@@ -328,12 +540,21 @@ impl Store {
             actions: logged(actions.up_to(up_to)),
             engaged: logged(engaged.up_to(up_to)),
             copy_deletions: logged(copy_deletions.up_to(up_to)),
+            bots: logged(bots.up_to(up_to)),
+            groups: logged(groups.up_to(up_to)),
+            chats: logged(chats.up_to(up_to)),
+            memory: logged(memory.up_to(up_to)),
+            removed: removed
+                .up_to(up_to)
+                .into_iter()
+                .map(|(change, (kind, id))| Removal { kind, id, change })
+                .collect(),
         };
         Ok(LogPart { log_id: own.log_id, after, up_to, more, set })
     }
 
     /// What changed in this server's copy of `origin`'s log after `after`.
-    pub fn copied_changes(&self, origin: &str, after: u64) -> anyhow::Result<LogPart> {
+    pub fn copied_changes(&self, origin: &str, after: u64, until: Option<u64>) -> anyhow::Result<LogPart> {
         let connection = self.connection();
         let Some(copy) = origin_watermark(&connection, origin)? else {
             bail!("This server has no copy of that server's threads.");
@@ -349,6 +570,18 @@ impl Store {
         })?;
         let threads = read_rows(&connection, &payloads("copied_threads"), params![origin, at, limit], |row| {
             json::<Thread>(row, 1)
+        })?;
+        let chats = read_rows(&connection, &payloads("copied_chats"), params![origin, at, limit], |row| {
+            json::<CopiedChat>(row, 1)
+        })?;
+        let bots = read_rows(&connection, &payloads("copied_bots"), params![origin, at, limit], |row| {
+            json::<CopiedBot>(row, 1)
+        })?;
+        let groups = read_rows(&connection, &payloads("copied_groups"), params![origin, at, limit], |row| {
+            json::<CopiedGroup>(row, 1)
+        })?;
+        let memory = read_rows(&connection, &payloads("copied_memory"), params![origin, at, limit], |row| {
+            json::<CopiedMemoryVersion>(row, 1)
         })?;
         let items = read_rows(
             &connection,
@@ -368,12 +601,19 @@ impl Store {
             params![origin, at, limit],
             |row| Ok(Some((usage_record(row, 1)?, 200))),
         )?;
-        let tombstones = read_rows(
-            &connection,
-            "SELECT change, kind, id FROM copied_tombstones WHERE origin = ?1 AND change > ?2 ORDER BY change LIMIT ?3",
-            params![origin, at, limit],
-            |row| Ok(Some(((kind_of(&row.get::<_, String>(1)?), row.get::<_, String>(2)?), 100))),
-        )?;
+        let copied_tombstones = |kinds: &str| {
+            format!(
+                "SELECT change, kind, id FROM copied_tombstones WHERE origin = ?1 AND change > ?2 AND {kinds}
+                 ORDER BY change LIMIT ?3"
+            )
+        };
+        let tombstones =
+            read_rows(&connection, &copied_tombstones(TOMBSTONE_KINDS), params![origin, at, limit], |row| {
+                Ok(Some(((kind_of(&row.get::<_, String>(1)?), row.get::<_, String>(2)?), 100)))
+            })?;
+        let removed = read_rows(&connection, &copied_tombstones(REMOVAL_KINDS), params![origin, at, limit], |row| {
+            Ok(Some(((removal_of(&row.get::<_, String>(1)?), row.get::<_, String>(2)?), 100)))
+        })?;
         let copied_rows = |table: &str, columns: &str| {
             format!("SELECT change, {columns} FROM {table} WHERE origin = ?1 AND change > ?2 ORDER BY change LIMIT ?3")
         };
@@ -416,8 +656,17 @@ impl Store {
             actions.last(),
             engaged.last(),
             copy_deletions.last(),
+            chats.last(),
+            bots.last(),
+            groups.last(),
+            memory.last(),
+            removed.last(),
         ];
-        let (up_to, more) = cut(copy.change, &lasts);
+        let end = until.map_or(copy.change, |until| until.clamp(after, copy.change));
+        let (up_to, more) = match cut(end, &lasts) {
+            (up_to, _) if up_to >= end => (end, false),
+            cut => cut,
+        };
         let set = ChangeSet {
             projects: projects.up_to(up_to).into_iter().map(|(change, value)| Logged { change, value }).collect(),
             threads: threads.up_to(up_to).into_iter().map(|(change, value)| Logged { change, value }).collect(),
@@ -437,6 +686,15 @@ impl Store {
             actions: logged(actions.up_to(up_to)),
             engaged: logged(engaged.up_to(up_to)),
             copy_deletions: logged(copy_deletions.up_to(up_to)),
+            bots: logged(bots.up_to(up_to)),
+            groups: logged(groups.up_to(up_to)),
+            chats: logged(chats.up_to(up_to)),
+            memory: logged(memory.up_to(up_to)),
+            removed: removed
+                .up_to(up_to)
+                .into_iter()
+                .map(|(change, (kind, id))| Removal { kind, id, change })
+                .collect(),
         };
         Ok(LogPart { log_id: copy.log_id, after, up_to, more, set })
     }
@@ -452,8 +710,9 @@ impl Store {
         platform: &str,
         batch: &ChangeBatch,
         reset: bool,
+        whole: bool,
     ) -> anyhow::Result<()> {
-        self.apply_part(origin, name, platform, &LogPart::decode(batch)?, reset)
+        self.apply_part(origin, name, platform, &LogPart::decode(batch)?, reset, whole)
     }
 
     pub fn apply_part(
@@ -463,6 +722,7 @@ impl Store {
         platform: &str,
         batch: &LogPart,
         reset: bool,
+        whole: bool,
     ) -> anyhow::Result<()> {
         let set = &batch.set;
         let mut connection = self.connection();
@@ -470,20 +730,25 @@ impl Store {
         if own_watermark(&transaction)?.log_id == batch.log_id {
             bail!("That is this server's own log.");
         }
-        let have = match origin_watermark(&transaction, origin)? {
-            Some(copy) if copy.log_id == batch.log_id && !reset => copy.change,
+        let (have, reread) = match origin_watermark(&transaction, origin)? {
+            Some(copy) if copy.log_id == batch.log_id && !reset => (copy.change, origin_reread(&transaction, origin)?),
             Some(_) | None => {
                 if batch.after != 0 {
                     bail!("The copy starts with a batch from the beginning of the log.");
                 }
                 drop_copies(&transaction, origin)?;
-                0
+                (0, None)
             }
         };
         if batch.after > have {
             bail!("The batch starts after what the copy has.");
         }
-        let fresh = |change: u64| change > have;
+        let floor = reread.map_or(have, |reread| reread.min(batch.after));
+        let fresh = |change: u64| change > floor;
+        let deaths = copied_deaths(&transaction, origin)?;
+        let buried = |kind: &str, id: &str, change: u64| {
+            deaths.get(&(kind.to_string(), id.to_string())).is_some_and(|died| *died > change)
+        };
         for logged in set.copy_deletions.iter().filter(|logged| fresh(logged.change)) {
             let deletion = &logged.value;
             transaction.execute(
@@ -495,7 +760,11 @@ impl Store {
         }
         let deleted = deleted_copies(&transaction, origin)?;
         let kept = |thread_id: &str| !deleted.contains(thread_id);
-        for project in set.projects.iter().filter(|logged| fresh(logged.change)) {
+        for project in set
+            .projects
+            .iter()
+            .filter(|logged| fresh(logged.change) && !buried("project", &logged.value.id, logged.change))
+        {
             transaction.execute(
                 "INSERT INTO copied_projects (origin, id, change, payload) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (origin, id) DO UPDATE SET change = excluded.change, payload = excluded.payload
@@ -503,7 +772,8 @@ impl Store {
                 params![origin, project.value.id, project.change as i64, serde_json::to_string(&project.value)?],
             )?;
         }
-        for thread in set.threads.iter().filter(|logged| fresh(logged.change) && kept(&logged.value.id)) {
+        let alive = |kind: &str, id: &str, change: u64| fresh(change) && kept(id) && !buried(kind, id, change);
+        for thread in set.threads.iter().filter(|logged| alive("thread", &logged.value.id, logged.change)) {
             transaction.execute(
                 "INSERT INTO copied_threads (origin, id, change, payload) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT (origin, id) DO UPDATE SET change = excluded.change, payload = excluded.payload
@@ -511,7 +781,7 @@ impl Store {
                 params![origin, thread.value.id, thread.change as i64, serde_json::to_string(&thread.value)?],
             )?;
         }
-        for logged in set.items.iter().filter(|logged| fresh(logged.change) && kept(&logged.thread_id)) {
+        for logged in set.items.iter().filter(|logged| alive("thread", &logged.thread_id, logged.change)) {
             transaction.execute(
                 "INSERT INTO copied_items (origin, thread_id, id, seq, change, payload) VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (origin, thread_id, id) DO UPDATE SET
@@ -526,6 +796,34 @@ impl Store {
                     serde_json::to_string(&logged.item)?
                 ],
             )?;
+        }
+        for logged in set.chats.iter().filter(|logged| alive("thread", &logged.value.thread.id, logged.change)) {
+            upsert_copy(&transaction, "copied_chats", origin, &logged.value.thread.id, logged.change, &logged.value)?;
+        }
+        let kept_bot = |bot: &CopiedBot, change: u64| {
+            kept(&bot.chat_id) && !buried("thread", &bot.chat_id, change) && alive("bot", &bot.id, change)
+        };
+        for logged in set.bots.iter().filter(|logged| kept_bot(&logged.value, logged.change)) {
+            upsert_copy(&transaction, "copied_bots", origin, &logged.value.id, logged.change, &logged.value)?;
+        }
+        for logged in set
+            .groups
+            .iter()
+            .filter(|logged| kept(&logged.value.chat_id) && alive("group", &logged.value.id, logged.change))
+        {
+            upsert_copy(&transaction, "copied_groups", origin, &logged.value.id, logged.change, &logged.value)?;
+        }
+        let mut remembering = HashSet::new();
+        for logged in set.memory.iter().filter(|logged| alive("bot", &logged.value.bot_id, logged.change)) {
+            let version = &logged.value;
+            transaction.execute(
+                "INSERT OR IGNORE INTO copied_memory (origin, id, bot_id, change, payload) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![origin, version.id, version.bot_id, logged.change as i64, serde_json::to_string(version)?],
+            )?;
+            remembering.insert(version.bot_id.as_str());
+        }
+        for bot_id in remembering {
+            prune_copied_memory(&transaction, origin, bot_id)?;
         }
         for logged in set.usage.iter().filter(|logged| fresh(logged.change)) {
             let usage = &logged.value;
@@ -607,7 +905,9 @@ impl Store {
             )?;
         }
         for tombstone in set.tombstones.iter().filter(|tombstone| fresh(tombstone.change)) {
+            let id = tombstone.id.as_str();
             match tombstone.kind {
+                TombstoneKind::Thread if copied_since(&transaction, origin, id, tombstone.change)? => {}
                 TombstoneKind::Project => {
                     transaction.execute(
                         "DELETE FROM copied_projects WHERE origin = ?1 AND id = ?2",
@@ -617,8 +917,37 @@ impl Store {
                 TombstoneKind::Thread => drop_copied_thread(&transaction, origin, &tombstone.id)?,
             }
             transaction.execute(
-                "INSERT OR REPLACE INTO copied_tombstones (origin, kind, id, change) VALUES (?1, ?2, ?3, ?4)",
+                "INSERT INTO copied_tombstones (origin, kind, id, change) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET change = MAX(copied_tombstones.change, excluded.change)",
                 params![origin, kind_text(tombstone.kind), tombstone.id, tombstone.change as i64],
+            )?;
+        }
+        for removal in set.removed.iter().filter(|removal| fresh(removal.change)) {
+            let Some(kind) = removal_text(removal.kind) else { continue };
+            let id = removal.id.as_str();
+            match removal.kind {
+                RemovalKind::Bot => {
+                    transaction.execute(
+                        "DELETE FROM copied_bots WHERE origin = ?1 AND id = ?2 AND change < ?3",
+                        params![origin, id, removal.change as i64],
+                    )?;
+                    transaction.execute(
+                        "DELETE FROM copied_memory WHERE origin = ?1 AND bot_id = ?2 AND change < ?3",
+                        params![origin, id, removal.change as i64],
+                    )?;
+                }
+                RemovalKind::Group => {
+                    transaction.execute(
+                        "DELETE FROM copied_groups WHERE origin = ?1 AND id = ?2 AND change < ?3",
+                        params![origin, id, removal.change as i64],
+                    )?;
+                }
+                RemovalKind::Unknown => {}
+            }
+            transaction.execute(
+                "INSERT INTO copied_tombstones (origin, kind, id, change) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT DO UPDATE SET change = MAX(copied_tombstones.change, excluded.change)",
+                params![origin, kind, id, removal.change as i64],
             )?;
         }
         transaction.execute(
@@ -627,6 +956,16 @@ impl Store {
                  log_id = excluded.log_id, change = MAX(origins.change, excluded.change),
                  name = excluded.name, platform = excluded.platform",
             params![origin, batch.log_id, batch.up_to.max(have) as i64, name, platform],
+        )?;
+        let reread = match reread {
+            _ if !whole && batch.up_to > have => Some(reread.unwrap_or(have)),
+            _ if !whole => reread,
+            Some(reread) if batch.after <= reread => Some(batch.up_to.max(reread)).filter(|reached| *reached < have),
+            reread => reread,
+        };
+        transaction.execute(
+            "UPDATE origins SET reread = ?2, applied = applied + 1 WHERE id = ?1",
+            params![origin, reread.map(|reread| reread as i64)],
         )?;
         transaction.commit()?;
         Ok(())
@@ -693,6 +1032,86 @@ impl Store {
         Ok((projects, threads))
     }
 
+    /// The bots of `origin` in this server's copy, the oldest first.
+    pub fn copied_bots(&self, origin: &str) -> rusqlite::Result<Vec<CopiedBot>> {
+        self.copied_payloads("copied_bots", origin)
+    }
+
+    pub fn copied_groups(&self, origin: &str) -> rusqlite::Result<Vec<CopiedGroup>> {
+        self.copied_payloads("copied_groups", origin)
+    }
+
+    fn copied_payloads<T: serde::de::DeserializeOwned>(&self, table: &str, origin: &str) -> rusqlite::Result<Vec<T>> {
+        let connection = self.connection();
+        let mut statement = connection.prepare(&format!(
+            "SELECT payload FROM {table} WHERE origin = ?1 ORDER BY json_extract(payload, '$.created_at')"
+        ))?;
+        let payloads = statement.query_map([origin], |row| row.get::<_, String>(0))?;
+        let mut found = Vec::new();
+        for payload in payloads {
+            if let Ok(value) = serde_json::from_str(&payload?) {
+                found.push(value);
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn copied_chat(&self, origin: &str, chat_id: &str) -> rusqlite::Result<Option<CopiedChat>> {
+        let payload: Option<String> = self
+            .connection()
+            .query_row("SELECT payload FROM copied_chats WHERE origin = ?1 AND id = ?2", [origin, chat_id], |row| {
+                row.get(0)
+            })
+            .optional()?;
+        Ok(payload.and_then(|payload| serde_json::from_str(&payload).ok()))
+    }
+
+    /// The bot's memory versions in this server's copy of `origin`, the oldest first.
+    pub fn copied_memory(&self, origin: &str, bot_id: &str) -> rusqlite::Result<Vec<CopiedMemoryVersion>> {
+        let connection = self.connection();
+        let mut statement =
+            connection.prepare("SELECT payload FROM copied_memory WHERE origin = ?1 AND bot_id = ?2 ORDER BY id")?;
+        let payloads = statement.query_map([origin, bot_id], |row| row.get::<_, String>(0))?;
+        let mut versions = Vec::new();
+        for payload in payloads {
+            if let Ok(version) = serde_json::from_str(&payload?) {
+                versions.push(version);
+            }
+        }
+        Ok(versions)
+    }
+
+    /// Drops the bots and chats of `origin` this server took over from its copy, and logs each as a deleted
+    /// copy, so that no other server's copy offers them again.
+    pub fn hand_over_copies(&self, origin: &str, chat_ids: &[String], bot_ids: &[String]) -> rusqlite::Result<()> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        Self::write_hand_over(&transaction, origin, chat_ids, bot_ids)?;
+        transaction.commit()
+    }
+
+    pub(crate) fn write_hand_over(
+        connection: &Connection,
+        origin: &str,
+        chat_ids: &[String],
+        bot_ids: &[String],
+    ) -> rusqlite::Result<()> {
+        for bot_id in bot_ids {
+            connection.execute(
+                "INSERT OR IGNORE INTO copy_deletions (server, thread_id) VALUES (?1, ?2)",
+                [origin, bot_id.as_str()],
+            )?;
+        }
+        for chat_id in chat_ids {
+            connection.execute(
+                "INSERT OR IGNORE INTO copy_deletions (server, thread_id) VALUES (?1, ?2)",
+                [origin, chat_id.as_str()],
+            )?;
+            drop_copied_thread(connection, origin, chat_id)?;
+        }
+        Ok(())
+    }
+
     /// The transcript of a thread of `origin`, from this server's copy, in pieces.
     pub fn copied_transcript(&self, origin: &str, thread_id: &str) -> rusqlite::Result<Vec<Vec<Item>>> {
         let items = self.copied_items(origin, thread_id)?;
@@ -730,6 +1149,40 @@ impl Store {
     }
 }
 
+/// Keeps a row of a copy unless the copy has it from a later change.
+fn upsert_copy(
+    transaction: &Transaction,
+    table: &str,
+    origin: &str,
+    id: &str,
+    change: u64,
+    value: &impl serde::Serialize,
+) -> anyhow::Result<()> {
+    transaction.execute(
+        &format!(
+            "INSERT INTO {table} (origin, id, change, payload) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (origin, id) DO UPDATE SET change = excluded.change, payload = excluded.payload
+             WHERE excluded.change > {table}.change"
+        ),
+        params![origin, id, change as i64, serde_json::to_string(value)?],
+    )?;
+    Ok(())
+}
+
+/// Keeps what the bot's own server keeps of its memory: its latest versions and the latest of
+/// each of its files.
+fn prune_copied_memory(transaction: &Transaction, origin: &str, bot_id: &str) -> rusqlite::Result<()> {
+    transaction.execute(
+        "DELETE FROM copied_memory WHERE origin = ?1 AND bot_id = ?2
+             AND id NOT IN (SELECT max(id) FROM copied_memory WHERE origin = ?1 AND bot_id = ?2
+                            GROUP BY json_extract(payload, '$.path'))
+             AND id NOT IN (SELECT id FROM copied_memory WHERE origin = ?1 AND bot_id = ?2
+                            ORDER BY id DESC LIMIT ?3)",
+        params![origin, bot_id, KEPT_MEMORY],
+    )?;
+    Ok(())
+}
+
 fn logged<T>(rows: Vec<(u64, T)>) -> Vec<Logged<T>> {
     rows.into_iter().map(|(change, value)| Logged { change, value }).collect()
 }
@@ -750,6 +1203,8 @@ fn usage_record(row: &rusqlite::Row, first: usize) -> rusqlite::Result<UsageReco
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::Page;
+
     use super::*;
 
     fn store() -> (tempfile::TempDir, Store) {
@@ -785,14 +1240,10 @@ mod tests {
     fn carry(from: &Store, origin: &str, own: bool, to: &Store) -> usize {
         let mut batches = 0;
         loop {
-            let after = to
-                .origin_watermarks()
-                .unwrap()
-                .iter()
-                .find(|copy| copy.origin == origin)
-                .map_or(0, |copy| copy.watermark.change);
-            let part = if own { from.changes(after).unwrap() } else { from.copied_changes(origin, after).unwrap() };
-            to.apply(origin, "build-box", "linux", &part.encode().unwrap(), false).unwrap();
+            let after = to.origin_wanted(origin).unwrap().map_or(0, |copy| copy.change);
+            let part =
+                if own { from.changes(after).unwrap() } else { from.copied_changes(origin, after, None).unwrap() };
+            to.apply(origin, "build-box", "linux", &part.encode().unwrap(), false, true).unwrap();
             batches += 1;
             if !part.more {
                 return batches;
@@ -851,11 +1302,14 @@ mod tests {
         add_thread(&from, "b", 1);
         let middle_part = from.changes(middle).unwrap().encode().unwrap();
 
-        assert!(to.apply("origin", "box", "linux", &middle_part, false).is_err(), "it starts after what the copy has");
-        to.apply("origin", "box", "linux", &first, false).unwrap();
-        to.apply("origin", "box", "linux", &middle_part, false).unwrap();
+        assert!(
+            to.apply("origin", "box", "linux", &middle_part, false, true).is_err(),
+            "it starts after what the copy has"
+        );
+        to.apply("origin", "box", "linux", &first, false, true).unwrap();
+        to.apply("origin", "box", "linux", &middle_part, false, true).unwrap();
         // The first batch again doesn't bring back the thread that was deleted since.
-        to.apply("origin", "box", "linux", &first, false).unwrap();
+        to.apply("origin", "box", "linux", &first, false, true).unwrap();
 
         let (_, threads) = to.copies("origin").unwrap();
         assert_eq!(threads.iter().map(|thread| thread.id.as_str()).collect::<Vec<_>>(), vec!["b"]);
@@ -873,8 +1327,8 @@ mod tests {
         let (_restored, again) = store();
         add_thread(&again, "c", 1);
         let later = again.changes(1).unwrap().encode().unwrap();
-        assert!(to.apply("origin", "box", "linux", &later, false).is_err(), "a new log starts at its beginning");
-        to.apply("origin", "box", "linux", &again.changes(0).unwrap().encode().unwrap(), false).unwrap();
+        assert!(to.apply("origin", "box", "linux", &later, false, true).is_err(), "a new log starts at its beginning");
+        to.apply("origin", "box", "linux", &again.changes(0).unwrap().encode().unwrap(), false, true).unwrap();
 
         let (_, threads) = to.copies("origin").unwrap();
         assert_eq!(threads.iter().map(|thread| thread.id.as_str()).collect::<Vec<_>>(), vec!["c"]);
@@ -883,9 +1337,9 @@ mod tests {
         let reset = from.changes(0).unwrap().encode().unwrap();
         let (_, threads) = {
             let (_copy, copy) = store();
-            copy.apply("origin", "box", "linux", &reset, false).unwrap();
+            copy.apply("origin", "box", "linux", &reset, false, true).unwrap();
             add_thread(&from, "d", 1);
-            copy.apply("origin", "box", "linux", &from.changes(0).unwrap().encode().unwrap(), true).unwrap();
+            copy.apply("origin", "box", "linux", &from.changes(0).unwrap().encode().unwrap(), true, true).unwrap();
             copy.copies("origin").unwrap()
         };
         assert_eq!(threads.len(), 2);
@@ -896,7 +1350,7 @@ mod tests {
         let (_folder, store) = store();
         add_thread(&store, "a", 1);
         let own = store.changes(0).unwrap().encode().unwrap();
-        assert!(store.apply("me", "box", "linux", &own, false).is_err());
+        assert!(store.apply("me", "box", "linux", &own, false, true).is_err());
     }
 
     #[test]
@@ -917,7 +1371,7 @@ mod tests {
         assert_eq!(threads.iter().map(|thread| thread.id.as_str()).collect::<Vec<_>>(), vec!["kept"]);
         assert_eq!(c.copied_items("a", "kept").unwrap().len(), 2);
         assert!(c.copied_items("a", "gone").unwrap().is_empty());
-        let tombstones = set(&c.copied_changes("a", 0).unwrap()).tombstones;
+        let tombstones = set(&c.copied_changes("a", 0, None).unwrap()).tombstones;
         assert_eq!(tombstones.iter().map(|tombstone| tombstone.id.as_str()).collect::<Vec<_>>(), vec!["gone"]);
     }
 
@@ -1078,8 +1532,8 @@ mod tests {
         assert!(b.copied_items("r", "gone").unwrap().is_empty());
 
         let rebuilt = removed.changes(0).unwrap().encode().unwrap();
-        b.apply("r", "box", "linux", &rebuilt, true).unwrap();
-        a.apply("r", "box", "linux", &rebuilt, true).unwrap();
+        b.apply("r", "box", "linux", &rebuilt, true, true).unwrap();
+        a.apply("r", "box", "linux", &rebuilt, true, true).unwrap();
         assert_eq!(copied_ids(&b, "r"), ["kept"], "a copy made again leaves the deleted thread out");
         assert_eq!(copied_ids(&a, "r"), ["kept"]);
 
@@ -1163,5 +1617,280 @@ mod tests {
         assert_eq!(store.watermark().unwrap().change, 2);
         add_thread(&store, "u", 0);
         assert_eq!(store.watermark().unwrap().change, 3);
+    }
+
+    #[test]
+    fn bots_the_log_passed_over_go_in_it_and_every_copy_is_read_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        let uploaded = {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in crate::store::MIGRATIONS.iter().take(50).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            connection
+                .execute_batch(
+                    "INSERT INTO bots (id, chat_id, name, shape, color, time_zone, created_at, updated_at)
+                     VALUES ('scout', 'chat', 'Scout', 'round', 'blue', 'UTC', 0, 0);
+                     INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at, updated_at,
+                                          bot_id)
+                     VALUES ('chat', 'Scout', 'user', 'bot:scout', '/tmp', 'claude', 'full', 0, 0, 'scout');
+                     INSERT INTO items (thread_id, id, seq, rev, payload)
+                     VALUES ('chat', 'i', 0, 1, '{\"id\":\"i\",\"seq\":0,\"rev\":1,\"created_at\":0,\"type\":\"assistant\",\"text\":\"Hi\"}');
+                     INSERT INTO bot_memory_versions (bot_id, path, text, by, saved_at)
+                     VALUES ('scout', 'MEMORY.md', '- Hi', '\"user\"', 0);
+                     INSERT INTO origins (id, log_id, change, name, platform) VALUES ('other', 'log', 40, 'box', 'linux');",
+                )
+                .unwrap();
+            connection.query_row("SELECT change FROM sync", [], |row| row.get::<_, i64>(0)).unwrap() as u64
+        };
+        let store = Store::open(&path).unwrap();
+
+        let changes = set(&store.changes(uploaded).unwrap());
+        assert_eq!(changes.bots.iter().map(|logged| logged.value.id.as_str()).collect::<Vec<_>>(), ["scout"]);
+        assert_eq!(changes.chats.iter().map(|logged| logged.value.thread.id.as_str()).collect::<Vec<_>>(), ["chat"]);
+        assert_eq!(changes.items.len(), 1);
+        assert_eq!(changes.memory.len(), 1);
+        assert_eq!(store.origin_watermark("other").unwrap().unwrap().change, 40);
+        assert_eq!(store.origin_wanted("other").unwrap().unwrap().change, 0);
+    }
+
+    #[test]
+    fn a_copy_hands_out_its_log_no_further_than_asked() {
+        let (_folder, from) = store();
+        let (_other, to) = store();
+        add_thread(&from, "plain", 3);
+        carry(&from, "origin", true, &to);
+        let have = to.origin_watermark("origin").unwrap().unwrap().change;
+
+        let part = to.copied_changes("origin", 0, Some(have - 1)).unwrap();
+
+        assert_eq!((part.up_to, part.more), (have - 1, false));
+        assert!(part.set.items.iter().all(|logged| logged.change < have));
+    }
+
+    #[test]
+    fn a_copy_read_again_from_an_older_log_doesnt_bring_back_a_bot_it_heard_was_deleted() {
+        let (_folder, from) = store();
+        let (_other, to) = store();
+        add_bot(&from, "scout");
+        let older = from.changes(0).unwrap().encode().unwrap();
+        carry(&from, "origin", true, &to);
+        from.delete_thread("scout-chat").unwrap();
+        from.delete_bot("scout").unwrap();
+        carry(&from, "origin", true, &to);
+        to.connection().execute("UPDATE origins SET reread = 0", []).unwrap();
+
+        to.apply("origin", "build-box", "linux", &older, false, true).unwrap();
+
+        assert!(to.copied_bots("origin").unwrap().is_empty());
+        assert!(to.copied_chat("origin", "scout-chat").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_copy_read_again_fills_in_what_it_dropped_and_serves_what_it_had_meanwhile() {
+        let (_folder, from) = store();
+        let (_other, to) = store();
+        let (_third, third) = store();
+        add_bot(&from, "scout");
+        add_thread(&from, "plain", 1);
+        carry(&from, "origin", true, &to);
+        let have = to.origin_watermark("origin").unwrap().unwrap().change;
+        to.connection()
+            .execute_batch(
+                "DELETE FROM copied_bots; DELETE FROM copied_chats; DELETE FROM copied_memory;
+                 UPDATE origins SET reread = 0;",
+            )
+            .unwrap();
+
+        let served = set(&to.copied_changes("origin", 0, None).unwrap());
+        assert_eq!(served.threads.iter().map(|logged| logged.value.id.as_str()).collect::<Vec<_>>(), ["plain"]);
+        carry(&to, "origin", false, &third);
+        assert_eq!(third.origin_watermark("origin").unwrap().unwrap().change, have);
+
+        carry(&from, "origin", true, &to);
+        assert_eq!(copied::<CopiedBot>(&to, "copied_bots", "origin").len(), 1);
+        assert_eq!(copied::<CopiedMemoryVersion>(&to, "copied_memory", "origin").len(), 1);
+        assert!(to.origin_rereads().unwrap().is_empty());
+        assert_eq!(to.origin_watermark("origin").unwrap().unwrap().change, have);
+
+        let (_fourth, fourth) = store();
+        fourth.apply("origin", "box", "linux", &from.changes(0).unwrap().encode().unwrap(), false, false).unwrap();
+        assert_eq!(
+            fourth.origin_wanted("origin").unwrap().unwrap().change,
+            0,
+            "a batch that may lack bots is read again"
+        );
+        carry(&from, "origin", true, &fourth);
+        assert!(fourth.origin_rereads().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_bot_made_again_after_it_was_deleted_reaches_every_copy_with_only_its_new_memory() {
+        let (_folder, from) = store();
+        let (_other, kept) = store();
+        let (_third, fresh) = store();
+        add_bot(&from, "scout");
+        carry(&from, "origin", true, &kept);
+        let mut bot = from.load_bots().unwrap().remove(0);
+        from.delete_bot("scout").unwrap();
+        from.delete_memory_of("scout").unwrap();
+        from.delete_thread("scout-chat").unwrap();
+        bot.chat_id = "scout-chat-2".to_string();
+        from.save_bot(&bot).unwrap();
+        add_thread(&from, "scout-chat-2", 1);
+        from.connection()
+            .execute(
+                "INSERT INTO bot_memory_versions (bot_id, path, text, by, saved_at) VALUES ('scout', 'MEMORY.md', '- Again', '\"user\"', 1)",
+                [],
+            )
+            .unwrap();
+
+        carry(&from, "origin", true, &kept);
+        carry(&from, "origin", true, &fresh);
+
+        for copy in [&kept, &fresh] {
+            let bots: Vec<CopiedBot> = copied(copy, "copied_bots", "origin");
+            assert_eq!(bots.iter().map(|bot| bot.chat_id.as_str()).collect::<Vec<_>>(), ["scout-chat-2"]);
+            let memory: Vec<CopiedMemoryVersion> = copied(copy, "copied_memory", "origin");
+            assert_eq!(memory.iter().filter_map(|version| version.text.as_deref()).collect::<Vec<_>>(), ["- Again"]);
+        }
+    }
+
+    fn add_bot(store: &Store, id: &str) {
+        let bot = crate::bots::BotRecord {
+            id: id.to_string(),
+            chat_id: format!("{id}-chat"),
+            name: "Scout".to_string(),
+            description: String::new(),
+            face: Default::default(),
+            time_zone: "UTC".to_string(),
+            asleep_at: None,
+            woke_at: None,
+            muted: false,
+            created_at: 0.0,
+            updated_at: 0.0,
+        };
+        store.save_bot(&bot).unwrap();
+        add_thread(store, &bot.chat_id, 2);
+        store.connection().execute("UPDATE threads SET bot_id = ?1 WHERE id = ?2", [id, &bot.chat_id]).unwrap();
+        store.save_routine(&crate::routines::tidy_memory(id, "UTC", 0.0)).unwrap();
+        let page = Page {
+            id: format!("{id}-page"),
+            slug: "deploys".to_string(),
+            title: "Deploys".to_string(),
+            description: String::new(),
+            updated_at: 0.0,
+            updated_by: None,
+            version: 1,
+        };
+        store.save_page(&crate::pages::PageRecord { bot_id: id.to_string(), page }).unwrap();
+        store.set_page_state(&format!("{id}-page"), &serde_json::json!({"tab": 2})).unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO bot_memory_versions (bot_id, path, text, by, saved_at) VALUES (?1, 'MEMORY.md', '- Hi', '\"user\"', 0)",
+                [id],
+            )
+            .unwrap();
+    }
+
+    fn copied<T: serde::de::DeserializeOwned>(store: &Store, table: &str, origin: &str) -> Vec<T> {
+        let connection = store.connection();
+        let mut statement = connection.prepare(&format!("SELECT payload FROM {table} WHERE origin = ?1")).unwrap();
+        let payloads = statement.query_map([origin], |row| row.get::<_, String>(0)).unwrap();
+        payloads.map(|payload| serde_json::from_str(&payload.unwrap()).unwrap()).collect()
+    }
+
+    #[test]
+    fn a_bot_with_its_chat_routines_pages_and_memory_reaches_a_copy_and_goes_on_to_a_third() {
+        let (_folder, from) = store();
+        let (_other, to) = store();
+        let (_third, third) = store();
+        add_bot(&from, "scout");
+
+        carry(&from, "origin", true, &to);
+        carry(&to, "origin", false, &third);
+
+        for copy in [&to, &third] {
+            let bots: Vec<CopiedBot> = copied(copy, "copied_bots", "origin");
+            assert_eq!(bots.len(), 1);
+            assert_eq!(
+                bots[0].routines.iter().map(|routine| routine.name.as_str()).collect::<Vec<_>>(),
+                ["Tidy memory"]
+            );
+            assert_eq!(bots[0].pages[0].page.slug, "deploys");
+            assert_eq!(bots[0].pages[0].state, serde_json::json!({"tab": 2}));
+            let chats: Vec<CopiedChat> = copied(copy, "copied_chats", "origin");
+            assert_eq!(chats[0].bot_id.as_deref(), Some("scout"));
+            assert_eq!(copy.copied_items("origin", "scout-chat").unwrap().len(), 2);
+            let memory: Vec<CopiedMemoryVersion> = copied(copy, "copied_memory", "origin");
+            assert_eq!(memory[0].text.as_deref(), Some("- Hi"));
+            let (_, threads) = copy.copies("origin").unwrap();
+            assert!(threads.is_empty(), "a bot's chat isn't listed as a thread");
+        }
+    }
+
+    #[test]
+    fn a_routine_logs_its_bot_again_only_for_what_a_copy_keeps() {
+        let (_folder, store) = store();
+        add_bot(&store, "scout");
+        let mut routine = store.load_routines().unwrap().remove(0);
+
+        let before = store.watermark().unwrap().change;
+        routine.routine.next_run_at = Some(100.0);
+        routine.due_at = Some(90.0);
+        store.save_routine(&routine).unwrap();
+        assert_eq!(store.watermark().unwrap().change, before, "running on schedule logs nothing");
+
+        routine.routine.enabled = false;
+        store.save_routine(&routine).unwrap();
+        let changed = set(&store.changes(before).unwrap());
+        assert_eq!(changed.bots.len(), 1);
+        assert!(!changed.bots[0].value.routines[0].enabled);
+        assert_eq!(changed.bots[0].value.routines[0].next_run_at, None);
+    }
+
+    #[test]
+    fn a_deleted_bot_and_group_chat_leave_the_copies_as_removals_an_older_server_never_reads() {
+        let (_folder, from) = store();
+        let (_other, to) = store();
+        add_bot(&from, "scout");
+        let group = crate::groups::GroupRecord {
+            id: "crew".to_string(),
+            chat_id: "crew-chat".to_string(),
+            title: String::new(),
+            members: vec!["scout".to_string(), "ledger".to_string()],
+            asleep_at: None,
+            woke_at: None,
+            muted: false,
+            created_at: 0.0,
+            updated_at: 0.0,
+        };
+        from.save_group(&group).unwrap();
+        carry(&from, "origin", true, &to);
+        let groups: Vec<CopiedGroup> = copied(&to, "copied_groups", "origin");
+        assert_eq!(groups[0].members, ["scout", "ledger"]);
+
+        let after = from.watermark().unwrap().change;
+        from.delete_bot("scout").unwrap();
+        from.delete_thread("scout-chat").unwrap();
+        from.delete_group("crew").unwrap();
+        let deleted = set(&from.changes(after).unwrap());
+        assert_eq!(
+            deleted.removed.iter().map(|removal| removal.kind).collect::<Vec<_>>(),
+            [RemovalKind::Bot, RemovalKind::Group]
+        );
+        assert_eq!(
+            deleted.tombstones.iter().map(|tombstone| tombstone.id.as_str()).collect::<Vec<_>>(),
+            ["scout-chat"]
+        );
+        carry(&from, "origin", true, &to);
+
+        assert!(copied::<CopiedBot>(&to, "copied_bots", "origin").is_empty());
+        assert!(copied::<CopiedGroup>(&to, "copied_groups", "origin").is_empty());
+        assert!(copied::<CopiedChat>(&to, "copied_chats", "origin").is_empty());
+        assert!(copied::<CopiedMemoryVersion>(&to, "copied_memory", "origin").is_empty());
+        assert!(to.copied_items("origin", "scout-chat").unwrap().is_empty());
     }
 }

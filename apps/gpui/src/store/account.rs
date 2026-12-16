@@ -4,7 +4,7 @@ use gpui_kit::prelude::*;
 use motile_core::api::{AccountView, Command};
 use motile_core::link::State;
 
-use motile_protocol::wire::RestartWhen;
+use motile_protocol::wire::{Request, RestartWhen};
 
 use super::{ComposerScope, Store};
 use crate::bridge::CoreError;
@@ -411,6 +411,24 @@ impl Store {
                 store.fail(error);
             }
         });
+    }
+
+    /// Has `taker` take over the removed server `origin`'s bots from its copy.
+    pub fn restore_bots(&mut self, origin: &str, taker: &str) {
+        if !self.restoring_bots.insert(origin.to_string()) {
+            return;
+        }
+        let request = Request::RestoreBots { origin: origin.to_string(), bot_ids: Vec::new() };
+        let restored = origin.to_string();
+        let id = self.request_then(taker, request, move |store, result, _| {
+            store.restoring_bots.remove(&restored);
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+        if id == 0 {
+            self.restoring_bots.remove(origin);
+        }
     }
 
     /// Moves the server to `index` among the others in every list of servers, on every device.

@@ -293,6 +293,10 @@ data class Server(
     val projectsFolder: String? = null,
     /** The servers its bots and threads reach, and those that reach it. */
     val access: ServerAccess = ServerAccess(),
+    /** A removed server's bots, which a connected server can take over. */
+    val copiedBots: List<CopiedBot> = emptyList(),
+    /** The connected servers that can take them over, by id. */
+    val botTakers: List<String> = emptyList(),
 ) {
     /** Where new projects and clones go, with its home as `~`. */
     val shownProjectsFolder: String get() = projectsFolder?.let { shortenedFolder(it, home) } ?: "~/projects"
@@ -498,6 +502,8 @@ data class Server(
                 terminals = info?.bool("terminals") ?: false,
                 projectsFolder = info?.optionalString("projects_folder"),
                 access = json.obj("access")?.let(ServerAccess::of) ?: ServerAccess(),
+                copiedBots = json.objects("copied_bots").map(::CopiedBot),
+                botTakers = json.strings("bot_takers"),
             )
         }
 
@@ -513,7 +519,14 @@ data class Server(
     }
 }
 
-/** A server that is installing a new version of itself. */
+/** A bot of a removed server, kept by the account's other servers until one takes it over. */
+data class CopiedBot(val id: String, val name: String, val shape: BotShape, val color: BotColor) {
+    constructor(json: JSON) : this(
+        json.string("id"), json.string("name"),
+        BotShape.of(json.obj("face")?.optionalString("shape")) ?: BotShape.Circle, BotColor.of(json.obj("face")?.optionalString("color")) ?: BotColor.Blue,
+    )
+}
+
 /** Whether a server's agents can see and use the apps on its screen, and how that stands. */
 data class ComputerUseStatus(
     val enabled: Boolean,

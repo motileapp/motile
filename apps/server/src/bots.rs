@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use motile_protocol::wire::{BotColor, BotFace, BotFile, BotShape};
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::store::{Store, as_text, from_text};
 
@@ -130,40 +130,58 @@ pub fn latest_text(text: &str) -> String {
     }
 }
 
+/// The bots `filter` picks, each with the change that last logged it.
+pub(crate) fn bots_where<P: rusqlite::Params>(
+    connection: &Connection,
+    filter: &str,
+    tail: &str,
+    parameters: P,
+) -> rusqlite::Result<Vec<(BotRecord, u64)>> {
+    let filter = if filter.is_empty() { String::new() } else { format!("WHERE {filter}") };
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, chat_id, name, description, shape, color, time_zone, asleep_at, muted, created_at, updated_at,
+                woke_at, change
+         FROM bots {filter} {tail}"
+    ))?;
+    let bots = statement.query_map(parameters, |row| {
+        let bot = BotRecord {
+            id: row.get(0)?,
+            chat_id: row.get(1)?,
+            name: row.get(2)?,
+            description: row.get(3)?,
+            face: BotFace {
+                shape: from_text::<BotShape>(&row.get::<_, String>(4)?).unwrap_or_default(),
+                color: from_text::<BotColor>(&row.get::<_, String>(5)?).unwrap_or_default(),
+            },
+            time_zone: row.get(6)?,
+            asleep_at: row.get(7)?,
+            muted: row.get(8)?,
+            created_at: row.get(9)?,
+            updated_at: row.get(10)?,
+            woke_at: row.get(11)?,
+        };
+        Ok((bot, row.get::<_, i64>(12)?.max(0) as u64))
+    })?;
+    bots.collect()
+}
+
 impl Store {
     pub fn load_bots(&self) -> rusqlite::Result<Vec<BotRecord>> {
-        let connection = self.connection();
-        let mut statement = connection.prepare(
-            "SELECT id, chat_id, name, description, shape, color, time_zone, asleep_at, muted, created_at, updated_at,
-                    woke_at
-             FROM bots",
-        )?;
-        let bots = statement.query_map([], |row| {
-            Ok(BotRecord {
-                id: row.get(0)?,
-                chat_id: row.get(1)?,
-                name: row.get(2)?,
-                description: row.get(3)?,
-                face: BotFace {
-                    shape: from_text::<BotShape>(&row.get::<_, String>(4)?).unwrap_or_default(),
-                    color: from_text::<BotColor>(&row.get::<_, String>(5)?).unwrap_or_default(),
-                },
-                time_zone: row.get(6)?,
-                asleep_at: row.get(7)?,
-                muted: row.get(8)?,
-                created_at: row.get(9)?,
-                updated_at: row.get(10)?,
-                woke_at: row.get(11)?,
-            })
-        })?;
-        bots.collect()
+        let bots = bots_where(&self.connection(), "", "", [])?;
+        Ok(bots.into_iter().map(|(bot, _)| bot).collect())
     }
 
     pub fn save_bot(&self, bot: &BotRecord) -> rusqlite::Result<()> {
-        self.connection().execute(
-            "INSERT OR REPLACE INTO bots (id, chat_id, name, description, shape, color, time_zone, asleep_at, muted,
-                                          created_at, updated_at, woke_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        Self::write_bot(&self.connection(), bot)
+    }
+
+    pub(crate) fn write_bot(connection: &Connection, bot: &BotRecord) -> rusqlite::Result<()> {
+        connection.execute(
+            "INSERT INTO bots (id, chat_id, name, description, shape, color, time_zone, asleep_at, muted, created_at,
+                               updated_at, woke_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+             ON CONFLICT (id) DO UPDATE SET chat_id = ?2, name = ?3, description = ?4, shape = ?5, color = ?6,
+                 time_zone = ?7, asleep_at = ?8, muted = ?9, created_at = ?10, updated_at = ?11, woke_at = ?12",
             params![
                 bot.id,
                 bot.chat_id,

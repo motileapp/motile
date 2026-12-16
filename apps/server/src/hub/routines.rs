@@ -69,6 +69,9 @@ impl Hub {
     pub fn keep_routines_running(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
+            if let Some(links) = hub.links() {
+                links.access.settled().await;
+            }
             loop {
                 hub.run_due_routines().await;
                 let _ = tokio::time::timeout(LOOK_EVERY, hub.clock.changed()).await;
@@ -76,8 +79,26 @@ impl Hub {
         });
     }
 
+    fn any_due(&self, now: f64) -> bool {
+        let bots = self.lock_bots();
+        let mut routines = bots.values().flat_map(|state| state.routines.iter());
+        routines.any(|record| record.routine.enabled && record.routine.next_run_at.is_some_and(|at| at <= now))
+    }
+
+    /// Whether the account unlinked this server, whose bots another server may run now.
+    pub(super) fn unlinked(&self) -> bool {
+        self.links().is_some_and(|links| links.access.is_unlinked())
+    }
+
     async fn run_due_routines(self: &Arc<Self>) {
         let now = self.clock.now();
+        // The account may have unlinked this server since it last asked, and its bots run elsewhere.
+        if let Some(links) = self.links().filter(|_| !self.unlinked() && self.any_due(now)) {
+            links.access.checked().await;
+        }
+        if self.unlinked() {
+            return;
+        }
         let mut checks = Vec::new();
         let mut waiting = Vec::new();
         let mut retimed = Vec::new();
@@ -194,7 +215,7 @@ impl Hub {
     pub(super) fn start_due_routine(self: &Arc<Self>, live: &mut Live) {
         let Some(bot_id) = live.stored.bot_id.clone() else { return };
         let occupied = live.busy() || live.routine.is_some() || live.quiet.is_some() || live.stored.thread.running;
-        if occupied || live.queued.iter().any(|queued| !queued.held) {
+        if occupied || live.queued.iter().any(|queued| !queued.held) || self.unlinked() {
             return;
         }
         let taken = {

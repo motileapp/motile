@@ -9,6 +9,7 @@ use gpui_kit::*;
 use motile_core::alerts::{Mode, Settings as NotificationSettings};
 use motile_core::all_servers::AllServersView;
 use motile_core::api::{SyncState, SyncView};
+use motile_core::bots;
 use motile_core::computer_use::OpenSettings;
 use motile_core::link::State;
 use motile_protocol::wire::{
@@ -20,8 +21,8 @@ use super::agent_gateway::AgentGatewayPage;
 use super::backup_sheet::BackupSheet;
 use super::keybindings::KeybindingsPage;
 use super::layout::{
-    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, column, found_label, group,
-    item_group, label, large_outset, more, note, proxied_label, row, row_outset, row_with, switch_row, target,
+    Cut, END_ROOM, GROUP_GAP, HALF_GAP, INSET, Lit, PAGE_PADDING, ROW_GAP, Targets, column, footed_label, found_label,
+    group, item_group, label, large_outset, more, note, proxied_label, row, row_outset, row_with, switch_row, target,
     warned_label,
 };
 use super::links::{LinksCanvas, server_target};
@@ -37,9 +38,13 @@ use crate::models::{
 };
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
-use crate::store::settings::{BOT_ALERTS, PULL_DEFAULT_BRANCH_CAPTION, SettingsSection, THREAD_ALERTS};
+use crate::store::settings::{
+    BOT_ALERTS, NO_BOT_TAKERS_CAPTION, PULL_DEFAULT_BRANCH_CAPTION, RESTORED_BOTS_CAPTION, SettingsSection,
+    THREAD_ALERTS,
+};
 use crate::store::{PanelPage, Store};
 use crate::theme::{self, Appearance, ControlSize, IconSize, Layer, Radius, Surface, TextSize, colors};
+use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::menu::Menu;
 use crate::ui::modal::{Answer, Confirmation, confirmation, modal, present_sheet, presented};
 use crate::ui::motion::{SPRING, Tween, spring};
@@ -52,6 +57,8 @@ use crate::updater::UpdateState;
 /// What a row's menu runs, kept for each time the menu is built again.
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 
+/// The size of a removed server's bot's face.
+const BOT_FACE: IconSize = IconSize::Sm;
 /// How far the page fades in under the top bar.
 const FADE: f32 = 20.;
 /// The side of an integration's logo tile, and the room between it and the integration's name.
@@ -680,7 +687,7 @@ impl SettingsPage {
     }
 
     /// The servers removed from the account, whose threads the other servers keep copies of, to
-    /// delete those copies too.
+    /// delete those copies too, and whose bots a connected server can take over.
     fn removed_servers(&self, removed: &[Server], cx: &mut Context<Self>) -> Option<AnyElement> {
         if removed.is_empty() {
             return None;
@@ -689,21 +696,59 @@ impl SettingsPage {
         let mut rows = Vec::new();
         for (index, server) in removed.iter().enumerate() {
             let delete = Self::ask_removal(&page, Removal::ServerCompletely(Box::new(server.clone())));
+            let takers = self.bot_takers(server, cx);
+            let label = removed_server_label(server, !takers.is_empty(), cx);
+            let (store, origin) = (self.store.clone(), server.id.clone());
             let menu = more(("removed-server-menu", index), format!("What to do with {}", server.name), move |_, _| {
                 let delete = delete.clone();
-                Menu::new().danger_symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
+                let mut menu = Menu::new();
+                for (taker, name) in &takers {
+                    let (store, origin, taker) = (store.clone(), origin.clone(), taker.clone());
+                    menu = menu.symbol_item(format!("Restore Bots to {name}"), "archive-restore", move |_, cx| {
+                        store.update(cx, |store, cx| {
+                            store.restore_bots(&origin, &taker);
+                            cx.notify();
+                        })
+                    });
+                }
+                menu.when(!takers.is_empty(), Menu::separator).danger_symbol_item(
+                    "Delete",
+                    "trash-2",
+                    move |window, cx| delete(window, cx),
+                )
             });
+            let restoring = self.store.read(cx).restoring_bots.contains(&server.id);
             let trailing = if server.deleting {
                 deleting_button(("removed-server-deleting", index), ControlSize::Regular).into_any_element()
+            } else if restoring {
+                ActionButton::new(("removed-server-restoring", index), "Restore Bots")
+                    .variant(Variant::Outline)
+                    .size(ControlSize::Regular)
+                    .pending(true)
+                    .pending_title("Restoring")
+                    .into_any_element()
             } else {
                 menu.into_any_element()
             };
-            rows.push(row(vec![server_label(server, cx)], vec![trailing]).into_any_element());
+            rows.push(row(vec![label], vec![trailing]).into_any_element());
             if index + 1 < removed.len() {
                 rows.push(divider_on(Surface::Card, cx).into_any_element());
             }
         }
         Some(group("removed-servers", "Unlinked", None, true, rows, cx))
+    }
+
+    /// The connected servers that can take over a removed server's bots, by id with their names.
+    fn bot_takers(&self, server: &Server, cx: &App) -> Vec<(String, String)> {
+        if server.copied_bots.is_empty() {
+            return Vec::new();
+        }
+        let store = self.store.read(cx);
+        server
+            .bot_takers
+            .iter()
+            .filter_map(|id| Some((id.clone(), store.server(Some(id.as_str()))?.name.clone())))
+            .collect()
     }
 
     /// Whether each server installs each new release by itself.
@@ -2005,6 +2050,35 @@ fn accounts_unavailable(server: &Server) -> Option<String> {
 fn server_label(server: &Server, cx: &App) -> AnyElement {
     let deleting = server.deleting.then(|| "Deleting".to_string());
     label(server.name.clone(), deleting, Some(server.icon), Cut::Wraps, cx)
+}
+
+/// A removed server's name, with the bots of it that can be taken over under it, one to a line.
+fn removed_server_label(server: &Server, has_takers: bool, cx: &App) -> AnyElement {
+    if server.copied_bots.is_empty() {
+        return server_label(server, cx);
+    }
+    let c = colors(cx);
+    let faces = server.copied_bots.iter().map(|bot| {
+        let face = bot_face(&bots::drawing(bot.face.shape), face_color(bot.face.color.token(), cx), BOT_FACE.side());
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_color(c.foreground)
+            .child(face)
+            .child(div().min_w_0().truncate().child(bot.name.clone()))
+    });
+    let caption = if has_takers { RESTORED_BOTS_CAPTION } else { NO_BOT_TAKERS_CAPTION };
+    let footer = div()
+        .pt(px(4.))
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .text_size(TextSize::Xs)
+        .children(faces)
+        .child(div().text_color(c.muted_foreground).child(caption));
+    let deleting = server.deleting.then(|| "Deleting".to_string());
+    footed_label(server.name.clone(), deleting, Some(server.icon), Cut::Wraps, Some(footer.into_any_element()), cx)
 }
 
 /// Stands in for a server's menu while it is deleted completely.

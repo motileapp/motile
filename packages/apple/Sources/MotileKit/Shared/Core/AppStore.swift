@@ -421,6 +421,8 @@ final class AppStore {
     private(set) var servers: [Server] = []
     /// The servers removed from the account, whose threads stay to read from the copies.
     private(set) var removedServers: [Server] = []
+    /// The connected server taking over each removed server's bots, by the removed server's id.
+    private(set) var restoringBots: [String: String] = [:]
     /// Each server's last round trip in milliseconds, apart from `servers`: it changes every
     /// few seconds, and only the servers' lines show it.
     private(set) var roundTrips: [String: Int] = [:]
@@ -2590,6 +2592,19 @@ final class AppStore {
         core.send("delete_server_completely", ["server_id": server.id]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
         }
+    }
+
+    /// The connected servers that can take over the removed server's bots.
+    func botTakers(of removed: Server) -> [Server] {
+        removed.botTakers.compactMap { server($0) }
+    }
+
+    /// Has the taker take over the removed server's bots, their routines paused.
+    func restoreBots(of removed: Server, to taker: Server) {
+        guard restoringBots[removed.id] == nil else { return }
+        restoringBots[removed.id] = taker.id
+        let finished: () -> Void = { [weak self] in self?.restoringBots[removed.id] = nil }
+        request(taker.id, ["type": "restore_bots", "origin": removed.id], done: finished, failed: finished)
     }
 
     // MARK: Projects

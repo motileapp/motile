@@ -47,6 +47,10 @@ extension Server {
 
     static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."
 
+    static let restoredBotsCaption = "Their routines stay paused until you turn them on."
+
+    static let noBotTakersCaption = "They can be restored once a server that backs up to your bucket has copied them."
+
     /// The word or two in the chip by its name.
     var statusLabel: String {
         guard !deleting else { return "Deleting" }

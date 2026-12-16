@@ -403,6 +403,9 @@ class AppStore(private val context: Context) {
     /** The servers removed from the account, whose threads stay to read from the copies. */
     var removedServers by mutableStateOf(emptyList<Server>())
         private set
+    /** The server each removed server's bots are being restored to, by the removed server's id. */
+    var restoringBots by mutableStateOf(emptyMap<String, String>())
+        private set
     /** Each server's last round trip in milliseconds, apart from `servers`: it changes every few seconds, and only the servers' lines show it. */
     var roundTrips by mutableStateOf(emptyMap<String, Int>())
         private set
@@ -2565,6 +2568,14 @@ class AppStore(private val context: Context) {
     /** Removes the server if it is still the account's, and deletes every copy of its threads. */
     fun deleteServerCompletely(server: Server) {
         core.send("delete_server_completely", json("server_id" to server.id)) { alert(it) }
+    }
+
+    /** Has `taker` take over the bots the account's servers keep of the removed server. */
+    fun restoreBots(removed: Server, taker: Server) {
+        if (removed.id in restoringBots) return
+        restoringBots = restoringBots + (removed.id to taker.id)
+        val finish = { restoringBots = restoringBots - removed.id }
+        request(taker.id, mapOf("type" to "restore_bots", "origin" to removed.id), done = finish, failed = finish)
     }
 
     // Projects

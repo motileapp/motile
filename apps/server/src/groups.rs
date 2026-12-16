@@ -2,7 +2,7 @@
 //! threads' runtime as a row of `threads` that names its group, and is never listed as a thread.
 //! Each member answers in a turn of its own, in a session of its own.
 
-use rusqlite::params;
+use rusqlite::{Connection, params};
 
 use crate::store::Store;
 
@@ -62,42 +62,60 @@ pub fn turn_prompt(name: &str, from: &str, text: &str) -> String {
     )
 }
 
+/// The group chats `filter` picks with their members, each with the change that last logged it.
+pub(crate) fn groups_where<P: rusqlite::Params>(
+    connection: &Connection,
+    filter: &str,
+    tail: &str,
+    parameters: P,
+) -> rusqlite::Result<Vec<(GroupRecord, u64)>> {
+    let filter = if filter.is_empty() { String::new() } else { format!("WHERE {filter}") };
+    let mut statement = connection.prepare(&format!(
+        "SELECT id, chat_id, title, asleep_at, woke_at, muted, created_at, updated_at, change
+         FROM group_chats {filter} {tail}"
+    ))?;
+    let groups = statement.query_map(parameters, |row| {
+        let group = GroupRecord {
+            id: row.get(0)?,
+            chat_id: row.get(1)?,
+            title: row.get(2)?,
+            members: Vec::new(),
+            asleep_at: row.get(3)?,
+            woke_at: row.get(4)?,
+            muted: row.get(5)?,
+            created_at: row.get(6)?,
+            updated_at: row.get(7)?,
+        };
+        Ok((group, row.get::<_, i64>(8)?.max(0) as u64))
+    })?;
+    let mut groups = groups.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut statement = connection.prepare("SELECT bot_id FROM group_members WHERE group_id = ?1 ORDER BY seat")?;
+    for (group, _) in &mut groups {
+        let members = statement.query_map([&group.id], |row| row.get::<_, String>(0))?;
+        group.members = members.collect::<rusqlite::Result<_>>()?;
+    }
+    Ok(groups)
+}
+
 impl Store {
     pub fn load_groups(&self) -> rusqlite::Result<Vec<GroupRecord>> {
-        let connection = self.connection();
-        let mut statement = connection
-            .prepare("SELECT id, chat_id, title, asleep_at, woke_at, muted, created_at, updated_at FROM group_chats")?;
-        let groups = statement.query_map([], |row| {
-            Ok(GroupRecord {
-                id: row.get(0)?,
-                chat_id: row.get(1)?,
-                title: row.get(2)?,
-                members: Vec::new(),
-                asleep_at: row.get(3)?,
-                woke_at: row.get(4)?,
-                muted: row.get(5)?,
-                created_at: row.get(6)?,
-                updated_at: row.get(7)?,
-            })
-        })?;
-        let mut groups = groups.collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut statement = connection.prepare("SELECT group_id, bot_id FROM group_members ORDER BY seat")?;
-        let seats = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?;
-        for seat in seats {
-            let (group_id, bot_id) = seat?;
-            if let Some(group) = groups.iter_mut().find(|group| group.id == group_id) {
-                group.members.push(bot_id);
-            }
-        }
-        Ok(groups)
+        let groups = groups_where(&self.connection(), "", "", [])?;
+        Ok(groups.into_iter().map(|(group, _)| group).collect())
     }
 
     pub fn save_group(&self, group: &GroupRecord) -> rusqlite::Result<()> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
-        transaction.execute(
-            "INSERT OR REPLACE INTO group_chats (id, chat_id, title, asleep_at, woke_at, muted, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        Self::write_group(&transaction, group)?;
+        transaction.commit()
+    }
+
+    pub(crate) fn write_group(connection: &Connection, group: &GroupRecord) -> rusqlite::Result<()> {
+        connection.execute(
+            "INSERT INTO group_chats (id, chat_id, title, asleep_at, woke_at, muted, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT (id) DO UPDATE SET chat_id = ?2, title = ?3, asleep_at = ?4, woke_at = ?5, muted = ?6,
+                 created_at = ?7, updated_at = ?8",
             params![
                 group.id,
                 group.chat_id,
@@ -109,14 +127,14 @@ impl Store {
                 group.updated_at,
             ],
         )?;
-        transaction.execute("DELETE FROM group_members WHERE group_id = ?1", [&group.id])?;
+        connection.execute("DELETE FROM group_members WHERE group_id = ?1", [&group.id])?;
         for (seat, bot_id) in group.members.iter().enumerate() {
-            transaction.execute(
+            connection.execute(
                 "INSERT INTO group_members (group_id, bot_id, seat) VALUES (?1, ?2, ?3)",
                 params![group.id, bot_id, seat as i64],
             )?;
         }
-        transaction.commit()
+        Ok(())
     }
 
     pub fn delete_group(&self, group_id: &str) -> rusqlite::Result<()> {

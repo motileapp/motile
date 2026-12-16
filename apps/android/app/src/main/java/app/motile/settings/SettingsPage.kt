@@ -40,6 +40,7 @@ import app.motile.core.Server
 import app.motile.core.ServerIcon
 import app.motile.core.SettingsSection
 import app.motile.core.WriterPurpose
+import app.motile.core.loadBotFaces
 import app.motile.core.logDescription
 import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
@@ -68,6 +69,7 @@ import app.motile.theme.Theme
 import app.motile.ui.SheetBarButton
 import app.motile.ui.ActionButton
 import app.motile.ui.AgentIcon
+import app.motile.ui.BotFace
 import app.motile.ui.ContextMenuArea
 import app.motile.ui.ButtonVariant
 import app.motile.ui.Icon
@@ -588,12 +590,16 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
     val server = store.server(serverID)
     val left = server == null || server.removed != removed
     LaunchedEffect(left) { if (left) navigator.pop() }
+    LaunchedEffect(removed) { if (removed) store.loadBotFaces() }
     SettingsScreen(server?.name ?: "Server") {
         SettingsList {
             if (server == null) return@SettingsList
             if (removed) {
+                copiedBots(store, server)
                 group {
-                    if (server.deleting) row { DeletingRow() } else row { SettingsButton("Delete", destructive = true) { removal = Removal.OfServerCompletely(server) } }
+                    if (server.deleting) row { DeletingRow() } else row {
+                        SettingsButton("Delete", destructive = true, enabled = server.id !in store.restoringBots) { removal = Removal.OfServerCompletely(server) }
+                    }
                 }
                 return@SettingsList
             }
@@ -638,6 +644,29 @@ internal fun ServerSettingsPage(serverID: String, removed: Boolean) {
         }
     }
     ConfirmsRemoval(removal) { removal = null }
+}
+
+/** A removed server's bots that the account's servers keep, with a button for each connected server that can take them over. */
+private fun SettingsGroups.copiedBots(store: AppStore, removed: Server) {
+    if (removed.copiedBots.isEmpty()) return
+    val takers = removed.botTakers.mapNotNull(store::server)
+    val restoringTo = store.restoringBots[removed.id]
+    val caption = if (takers.isEmpty()) "They can be restored once a server that backs up to your bucket has copied them." else "Their routines stay paused until you turn them on."
+    group(header = "Bots", footer = caption) {
+        for (bot in removed.copiedBots) row {
+            SettingsRow {
+                SettingsItem(bot.name, null, picture = {
+                    Box(Modifier.size(SettingsTile.size.dp), contentAlignment = Alignment.Center) {
+                        store.botFaces[bot.shape]?.let { BotFace(it, bot.color, SettingsTile.symbolSize) }
+                    }
+                })
+            }
+        }
+        if (!removed.deleting) for (taker in takers) row {
+            val pending = restoringTo == taker.id
+            SettingsButton("Restore Bots to ${taker.name}", enabled = restoringTo == null, pending = pending) { store.restoreBots(removed, taker) }
+        }
+    }
 }
 
 /** The icon a server is shown with on every device of the account, set at a tap. The one its machine says it is is marked. */

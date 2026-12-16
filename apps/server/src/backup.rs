@@ -5,6 +5,7 @@
 //! - `<key>/server.json`: its name, its platform and its log, once the log is all there
 //! - `<key>/log/<log id>/<up to>-<after>.zst`: the log's batches, numbered to sort as numbers do
 //! - `<key>/media/<id>`: its images, videos and files
+//! - `<key>/bots/<bot id>.json`, `<key>/bot-files/<id>`: its bots' home folders (`homes`)
 //!
 //! A server copies every other server of the account, the unlinked ones too, and deletes the
 //! prefix of one the account deleted completely.
@@ -31,6 +32,8 @@ use crate::access::{Access, Named};
 use crate::hub::Hub;
 use crate::store::Store;
 use crate::sync::LogPart;
+
+pub mod homes;
 
 const EVERY: Duration = Duration::from_secs(60);
 /// A part of a pass that ends sooner than this never says how far it is: the minute's few new
@@ -94,6 +97,7 @@ struct Kept {
     origins: Vec<String>,
     /// The media the bucket has of this server, once listed.
     media: Option<HashSet<String>>,
+    homes: homes::Kept,
     state: BackupState,
 }
 
@@ -131,6 +135,7 @@ impl Backup {
         }
         kept.origins.clear();
         kept.media = None;
+        kept.homes = homes::Kept::default();
         let state = kept.state.clone();
         drop(kept);
         self.hub.set_backup(Some(state));
@@ -176,6 +181,7 @@ impl Backup {
     pub fn start(self: &Arc<Self>) {
         let backup = self.clone();
         tokio::spawn(async move {
+            backup.access.settled().await;
             loop {
                 backup.pass().await;
                 tokio::select! {
@@ -192,6 +198,10 @@ impl Backup {
             self.hub.media.take_removed();
             return;
         };
+        if self.access.is_unlinked() {
+            let error = "This server is no longer linked to your account, so it backs nothing up.".to_string();
+            return self.report(|state| state.error = Some(error));
+        }
         let uploaded = self.upload(&opened).await;
         self.report(|state| state.progress = None);
         if let Err(error) = &uploaded {
@@ -270,6 +280,15 @@ impl Backup {
         }
         self.kept().media = Some(known);
         deleted?;
+        let bots = self.hub.bots().into_iter().map(|bot| (bot.id, PathBuf::from(bot.home))).collect();
+        let mut kept_homes = std::mem::take(&mut self.kept().homes);
+        let uploaded = homes::upload(opened.store.clone(), &self.me, bots, &mut kept_homes).await;
+        let mut kept = self.kept();
+        if kept.opened.as_ref().is_some_and(|now| now.settings == opened.settings) {
+            kept.homes = kept_homes;
+        }
+        drop(kept);
+        uploaded?;
         self.report(|state| state.backed_up_at = Some(motile_protocol::now()));
         Ok(())
     }
@@ -288,13 +307,49 @@ impl Backup {
         Ok(())
     }
 
+    /// The bucket, once the server keeps one.
+    pub fn bucket(&self) -> Option<Arc<dyn ObjectStore>> {
+        self.kept().opened.as_ref().map(|opened| opened.store.clone())
+    }
+
+    /// Whether this server's copy of `origin` has every batch the bucket has of its log, read
+    /// again where it has to be: that no other copy has more of it whole, the client checks. One
+    /// that lacks some has the next pass copy them.
+    pub async fn copied_all_of(&self, origin: &str) -> anyhow::Result<bool> {
+        let Some(opened) = self.kept().opened.clone() else { return Ok(false) };
+        let file = match opened.store.get(&Key::from(format!("{origin}/{SERVER_FILE}"))).await {
+            Ok(found) => serde_json::from_slice::<ServerFile>(&found.bytes().await?)?,
+            Err(object_store::Error::NotFound { .. }) => anyhow::bail!("Your bucket has no backup of that server."),
+            Err(error) => return Err(error.into()),
+        };
+        let key = origin.to_string();
+        let wanted = blocking(&self.hub, move |store| Ok(store.origin_wanted(&key)?)).await?;
+        let Some(have) = wanted.filter(|copy| copy.log_id == file.log_id).map(|copy| copy.change) else {
+            self.wake.notify_one();
+            return Ok(false);
+        };
+        let prefix = Key::from(format!("{origin}/log/{}", file.log_id));
+        let offset = Key::from(format!("{origin}/log/{}/{have:020}-~", file.log_id));
+        let listed: Vec<_> = opened.store.list_with_offset(Some(&prefix), &offset).try_collect().await?;
+        let lacking =
+            listed.iter().filter_map(|meta| parse_batch(meta.location.filename()?)).any(|(up_to, _)| up_to > have);
+        if lacking {
+            self.wake.notify_one();
+        }
+        Ok(!lacking)
+    }
+
     /// Fetches media this server doesn't have from the other servers' prefixes and keeps it.
     /// Whether it found it.
     pub async fn fetch_media(&self, id: &str) -> anyhow::Result<bool> {
-        let (opened, origins) = {
-            let kept = self.kept();
-            (kept.opened.clone(), kept.origins.clone())
-        };
+        let origins = self.kept().origins.clone();
+        self.fetch_media_from(&origins, id).await
+    }
+
+    /// Fetches media this server doesn't have from the `origins`' prefixes and keeps it. Whether it
+    /// found it.
+    pub async fn fetch_media_from(&self, origins: &[String], id: &str) -> anyhow::Result<bool> {
+        let opened = self.kept().opened.clone();
         let Some(opened) = opened.filter(|_| is_id(id)) else { return Ok(false) };
         for origin in origins {
             let found = match opened.store.get(&Key::from(format!("{origin}/media/{id}"))).await {
@@ -615,7 +670,7 @@ async fn lacking<D: Database>(
     log_id: &str,
 ) -> anyhow::Result<Copy> {
     let key = origin.to_string();
-    let copy = blocking(database, move |store| Ok(store.origin_watermark(&key)?)).await?;
+    let copy = blocking(database, move |store| Ok(store.origin_wanted(&key)?)).await?;
     let have = copy.filter(|copy| copy.log_id == log_id).map_or(0, |copy| copy.change);
     let prefix = Key::from(format!("{origin}/log/{log_id}"));
     // A batch is named by its last change first, so every one that ends after `have` sorts after this.
@@ -644,7 +699,8 @@ async fn apply_copy<D: Database>(
         let compressed = bucket.get(&location).await?.bytes().await?;
         let part = LogPart::decompress(&copy.log_id, after, up_to, &compressed)?;
         let (origin, named) = (copy.origin.clone(), copy.named.clone());
-        blocking(database, move |store| store.apply_part(&origin, &named.name, &named.platform, &part, false)).await?;
+        blocking(database, move |store| store.apply_part(&origin, &named.name, &named.platform, &part, false, true))
+            .await?;
         report(up_to - copy.have);
     }
     Ok(())

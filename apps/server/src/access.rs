@@ -25,6 +25,11 @@ pub struct Access {
     linked: RwLock<HashSet<String>>,
     /// The servers the account deleted completely, whose copies this server drops.
     deleted: RwLock<HashSet<String>>,
+    /// The servers the account unlinked, whose bots another server may take over.
+    removed: RwLock<HashSet<String>>,
+    /// The auth server said this server is no longer the account's, so that it runs no routine
+    /// and backs nothing up beside the server its bots were taken to.
+    unlinked: std::sync::atomic::AtomicBool,
     /// The account's servers, this one too, and the ones it unlinked, by key.
     servers: RwLock<HashMap<String, Named>>,
     /// The account's servers now, this one too, by key.
@@ -69,6 +74,8 @@ impl Access {
             fixed: fixed.into_iter().collect(),
             linked: RwLock::new(cached.clients),
             deleted: RwLock::default(),
+            removed: RwLock::default(),
+            unlinked: std::sync::atomic::AtomicBool::new(cached.unlinked),
             servers: RwLock::default(),
             current: RwLock::new(cached.servers),
             links: RwLock::new(cached.links),
@@ -143,6 +150,23 @@ impl Access {
         self.deleted.read().await.contains(public_key)
     }
 
+    pub async fn is_removed(&self, public_key: &str) -> bool {
+        if self.removed.read().await.contains(public_key) {
+            return true;
+        }
+        self.refresh_if_stale().await;
+        self.removed.read().await.contains(public_key)
+    }
+
+    /// Waits until the account was asked once since the server started, or failed to answer.
+    pub async fn settled(&self) {
+        self.refresh_if_stale().await;
+    }
+
+    pub fn is_unlinked(&self) -> bool {
+        self.unlinked.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     pub fn gateway(&self) -> Option<String> {
         self.gateway.borrow().clone()
     }
@@ -191,11 +215,16 @@ impl Access {
         self.refresh_inner(true).await;
     }
 
-    async fn refresh_inner(&self, force: bool) {
-        let Some(account) = &self.account else { return };
+    /// Asks the auth server again now. Whether it answered.
+    pub async fn checked(&self) -> bool {
+        self.refresh_inner(true).await
+    }
+
+    async fn refresh_inner(&self, force: bool) -> bool {
+        let Some(account) = &self.account else { return true };
         let mut last = account.last_refresh.lock().await;
         if !force && last.is_some_and(|at| at.elapsed() < MIN_REFRESH_GAP) {
-            return;
+            return true;
         }
 
         let mut me = match account.auth.me(&account.key).await {
@@ -203,14 +232,16 @@ impl Access {
             Err(error) => {
                 *last = Some(Instant::now());
                 tracing::warn!("couldn't refresh the account's devices: {error:#}");
-                return;
+                return false;
             }
         };
         if me.user.is_none() {
             tracing::warn!("this server is no longer linked to an account; no client may connect");
         }
+        self.unlinked.store(me.user.is_none(), std::sync::atomic::Ordering::Relaxed);
         self.keep_named(account, &mut me).await;
         *self.deleted.write().await = me.deleted.into_iter().collect();
+        *self.removed.write().await = me.removed.iter().map(|removed| removed.public_key.clone()).collect();
         let servers = me.devices.iter().filter(|device| device.kind == DeviceKind::Server);
         let mut named: HashMap<String, Named> = servers
             .map(|device| {
@@ -240,6 +271,7 @@ impl Access {
             relay: me.relay.clone(),
             servers: current,
             links: me.links.clone(),
+            unlinked: me.user.is_none(),
         };
         if let Ok(text) = serde_json::to_string(&listed) {
             let _ = std::fs::write(&account.cache, text);
@@ -253,6 +285,7 @@ impl Access {
             changed
         });
         *last = Some(Instant::now());
+        true
     }
 
     /// Renames this server on the auth server when the account calls it otherwise, as once its
@@ -308,6 +341,8 @@ struct Listed {
     servers: HashMap<String, Named>,
     #[serde(default)]
     links: Vec<ServerLink>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unlinked: bool,
 }
 
 fn read_listed(file: &std::path::Path) -> Listed {

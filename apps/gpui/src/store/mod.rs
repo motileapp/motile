@@ -404,6 +404,8 @@ pub struct Store {
     pub initializing_git: HashSet<String>,
     /// The `draft_worktree_key`s whose base is being pulled.
     pulling_bases: HashSet<String>,
+    /// The removed servers whose bots another server is taking over.
+    pub restoring_bots: HashSet<String>,
     /// What a new worktree starts at, like `origin/main`, by `draft_worktree_key`.
     worktree_starts: HashMap<String, String>,
     pub panel: Option<PanelPage>,
@@ -688,6 +690,7 @@ impl Store {
             dismissed_outages: HashSet::new(),
             initializing_git: HashSet::new(),
             pulling_bases: HashSet::new(),
+            restoring_bots: HashSet::new(),
             worktree_starts: HashMap::new(),
             panel: None,
             panel_notice: None,

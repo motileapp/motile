@@ -37,7 +37,7 @@ pub const PACKED_ALPN: &[u8] = b"motile/2";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 61;
+pub const PROTOCOL_VERSION: u32 = 62;
 /// The first protocol whose servers pick the account for new threads and switch accounts at usage
 /// limits themselves.
 pub const ACCOUNT_SWITCHING_PROTOCOL: u32 = 61;
@@ -53,6 +53,8 @@ pub const QUEUED_UPDATES_PROTOCOL: u32 = 50;
 pub const RELEASES_PROTOCOL: u32 = 51;
 /// The first protocol whose servers delete a removed server's thread from their copies.
 pub const DELETE_COPY_PROTOCOL: u32 = 53;
+/// The first protocol whose servers copy the bots and take over a removed server's.
+pub const RESTORE_BOTS_PROTOCOL: u32 = 62;
 pub const DEFAULT_AUTH_URL: &str = "https://auth.motile.app";
 /// The QUIC application close code a server hangs up with before restarting into a new process.
 pub const RESTARTING_CLOSE: u32 = 1012;

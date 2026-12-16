@@ -2487,10 +2487,13 @@ pub enum Request {
     /// answers.
     Watermarks,
     /// What changed in a log after `after`: the server's own, or with `origin` its copy of that
-    /// server's. `Changes` answers with one batch; ask again from its `up_to` while it has `more`.
+    /// server's, no further than `until` when given. `Changes` answers with one batch; ask again
+    /// from its `up_to` while it has `more`.
     Changes {
         origin: Option<String>,
         after: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<u64>,
     },
     /// Keeps a batch of another server's log in this server's copy of it. `Watermarks` answers with
     /// where the copies now go. A batch that would leave a gap, or that is this server's own, is
@@ -2503,6 +2506,11 @@ pub enum Request {
         batch: ChangeBatch,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reset: bool,
+        /// The batch comes from the origin or a copy that has all it logged, or else may lack the
+        /// bots, which the copy reads again later. One from an older client, which doesn't say, is
+        /// refused.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        whole: Option<bool>,
     },
     /// The account's S3 bucket, which the server backs its threads and media up to and copies the
     /// other servers' threads from; `None` stops. The server checks that it can list, write, read and
@@ -2525,6 +2533,14 @@ pub enum Request {
     DeleteCopy {
         origin: String,
         thread_id: String,
+    },
+    /// Takes over the removed server's bots of `bot_ids` from this server's copy and their home
+    /// folders from the bucket, with the group chats all of whose members it then runs. Their
+    /// routines stay paused but the built-in one. `BotsRestored` answers.
+    RestoreBots {
+        origin: String,
+        #[serde(default)]
+        bot_ids: Vec<String>,
     },
 }
 
@@ -2638,6 +2654,115 @@ pub struct ChangeSet {
     pub engaged: Vec<Logged<EngagedRecord>>,
     #[serde(default)]
     pub copy_deletions: Vec<Logged<CopyDeletion>>,
+    #[serde(default)]
+    pub bots: Vec<Logged<CopiedBot>>,
+    #[serde(default)]
+    pub groups: Vec<Logged<CopiedGroup>>,
+    /// The chats of the bots and the group chats, which `threads` leaves out. Their items are in
+    /// `items`.
+    #[serde(default)]
+    pub chats: Vec<Logged<CopiedChat>>,
+    #[serde(default)]
+    pub memory: Vec<Logged<CopiedMemoryVersion>>,
+    /// The bots and group chats deleted, kept apart from `tombstones`, whose kinds an older server
+    /// couldn't read.
+    #[serde(default)]
+    pub removed: Vec<Removal>,
+}
+
+/// A bot as a copy keeps it: what it is, its routines and its pages, but nothing of what it does now.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopiedBot {
+    pub id: String,
+    pub chat_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub face: BotFace,
+    pub time_zone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woke_at: Option<f64>,
+    #[serde(default)]
+    pub muted: bool,
+    pub created_at: f64,
+    pub updated_at: f64,
+    #[serde(default)]
+    pub routines: Vec<Routine>,
+    #[serde(default)]
+    pub pages: Vec<CopiedPage>,
+}
+
+/// A page with the state the user left it in. Its program is a file of the bot's home folder.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopiedPage {
+    #[serde(flatten)]
+    pub page: Page,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub state: Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopiedGroup {
+    pub id: String,
+    pub chat_id: String,
+    #[serde(default)]
+    pub title: String,
+    /// Its bots, in the order they answer.
+    pub members: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asleep_at: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub woke_at: Option<f64>,
+    #[serde(default)]
+    pub muted: bool,
+    pub created_at: f64,
+    pub updated_at: f64,
+}
+
+/// The chat of a bot or of a group chat.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopiedChat {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
+    pub thread: Thread,
+}
+
+/// A version of one of a bot's memory files. `by` is who changed it, as its server keeps it.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CopiedMemoryVersion {
+    pub id: i64,
+    pub bot_id: String,
+    pub path: String,
+    /// None where the file was deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    pub added: u32,
+    pub removed: u32,
+    pub by: String,
+    pub saved_at: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restored_from: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct Removal {
+    pub kind: RemovalKind,
+    pub id: String,
+    pub change: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum RemovalKind {
+    Bot,
+    Group,
+    /// What a newer server removes, which this one doesn't copy.
+    #[serde(other)]
+    Unknown,
 }
 
 /// A removed server's thread the user deleted, which no copy keeps or brings back.
@@ -4978,6 +5103,13 @@ pub enum Message {
         /// The servers whose logs it copies from its bucket, which no client needs to carry to it.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         bucket: Vec<String>,
+        /// Whether its logs and copies carry the bots. An older server's copies dropped them.
+        #[serde(default)]
+        bots: bool,
+        /// The copies it reads again from the start, to fill in what an older version of it
+        /// dropped, and how far each went.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rereads: Vec<OriginWatermark>,
     },
     Changes {
         batch: ChangeBatch,
@@ -4985,6 +5117,14 @@ pub enum Message {
     Copies {
         projects: Vec<Project>,
         threads: Vec<Thread>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bots: Vec<CopiedBot>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        groups: Vec<CopiedGroup>,
+    },
+    /// The bots a server took over; those the bucket had no home of yet stay with the copies.
+    BotsRestored {
+        bot_ids: Vec<String>,
     },
     /// Every item with `from <= seq < to`: a page `History` asked for.
     History {
