@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use motile_protocol::file_links;
+use motile_protocol::{file_links, paths};
 use tokio::task::JoinSet;
 
 use crate::agents::environment::Environment;
@@ -192,7 +192,7 @@ impl Search<'_> {
                 let mut agreed: Vec<String> = projects
                     .iter()
                     .flat_map(|(root, listed)| {
-                        matches(named, root, listed).into_iter().map(move |path| format!("{root}/{path}"))
+                        matches(named, root, listed).into_iter().map(move |path| paths::join(root, path))
                     })
                     .collect();
                 agreed.sort();
@@ -210,7 +210,7 @@ impl Search<'_> {
             let worked_in = self.listings.all_of(roots.collect(), self.environment).await;
             for named in &unfound {
                 let first =
-                    worked_in.iter().find_map(|(root, listed)| Some(format!("{root}/{}", pick(named, root, listed)?)));
+                    worked_in.iter().find_map(|(root, listed)| Some(paths::join(root, &pick(named, root, listed)?)));
                 if let Some(path) = first.filter(|path| self.readable.file(path).is_ok()) {
                     found.insert(named.clone(), path);
                 }

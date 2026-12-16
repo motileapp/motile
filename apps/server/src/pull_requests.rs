@@ -63,7 +63,7 @@ pub async fn detail(folder: &str, environment: &Environment, number: u64) -> any
         "api".to_string(),
         "graphql".to_string(),
         "-f".to_string(),
-        format!("query={QUERY}"),
+        query_field(QUERY),
         "-F".to_string(),
         "owner={owner}".to_string(),
         "-F".to_string(),
@@ -310,7 +310,7 @@ async fn node_id(folder: &str, environment: &Environment, number: u64) -> anyhow
         "api".to_string(),
         "graphql".to_string(),
         "-f".to_string(),
-        format!("query={query}"),
+        query_field(query),
         "-F".to_string(),
         "owner={owner}".to_string(),
         "-F".to_string(),
@@ -327,6 +327,12 @@ async fn node_id(folder: &str, environment: &Environment, number: u64) -> anyhow
         .to_string())
 }
 
+/// The `query` field of a GraphQL call, on one line, which GraphQL reads alike: a `gh` run
+/// through a `.cmd` on Windows takes no argument of several.
+fn query_field(query: &str) -> String {
+    format!("query={}", query.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
 /// Runs a GraphQL mutation with string variables.
 async fn graphql(
     folder: &str,
@@ -334,7 +340,7 @@ async fn graphql(
     query: &str,
     variables: &[(&str, &str)],
 ) -> anyhow::Result<()> {
-    let mut arguments = vec!["api".to_string(), "graphql".to_string(), "-f".to_string(), format!("query={query}")];
+    let mut arguments = vec!["api".to_string(), "graphql".to_string(), "-f".to_string(), query_field(query)];
     for (name, value) in variables {
         arguments.extend(["-f".to_string(), format!("{name}={value}")]);
     }

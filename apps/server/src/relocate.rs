@@ -577,6 +577,7 @@ mod tests {
         assert_eq!(project_name("notes"), "notes");
     }
 
+    #[cfg(unix)]
     fn git(folder: &Path, arguments: &[&str]) {
         let output = Command::new("git")
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
@@ -587,10 +588,13 @@ mod tests {
         assert!(output.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
     }
 
+    #[cfg(unix)]
     fn text(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap()
     }
 
+    // A server only ever moved from `~/.local/share/motile`, where none ran on Windows.
+    #[cfg(unix)]
     #[test]
     fn moves_a_server_and_its_projects_with_everything_that_names_them() {
         let root = tempfile::tempdir().unwrap();

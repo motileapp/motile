@@ -133,6 +133,8 @@ fn system_variables() -> Vec<(String, String)> {
         names.iter().filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?))).collect();
     if cfg!(windows) {
         variables.push(("PYTHONUTF8".to_string(), "1".to_string()));
+        // Git for Windows' own config turns LF into CRLF in the files it checks out.
+        variables.push(("GIT_CONFIG_NOSYSTEM".to_string(), "1".to_string()));
     }
     variables
 }
@@ -4769,7 +4771,9 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
                 call["arguments"]
                     .as_array()
                     .is_some_and(|arguments| arguments.starts_with(&[json!("pr"), json!("view")]))
-                    && call["folder"].as_str().is_some_and(|ran_in| Path::new(ran_in) == folder)
+                    && call["folder"]
+                        .as_str()
+                        .is_some_and(|ran_in| dunce::canonicalize(ran_in).is_ok_and(|ran_in| ran_in == folder))
             })
             .count()
     };
