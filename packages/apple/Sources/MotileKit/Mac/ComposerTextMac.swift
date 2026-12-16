@@ -216,7 +216,7 @@ struct ComposerTextView: NSViewRepresentable {
             let text = asked as NSString
             let ended = spans.filter { span in
                 let end = NSMaxRange(span.range)
-                guard !span.kind.isLink, end < text.length else { return atEnd || span.kind.isLink }
+                guard !span.isLink, end < text.length else { return atEnd || span.isLink }
                 return UnicodeScalar(text.character(at: end)).map(CharacterSet.whitespacesAndNewlines.contains) ?? false
             }
             for span in ended.reversed() {

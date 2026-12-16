@@ -50,6 +50,7 @@ final class TranscriptView: FlippedView, RowOwner {
     var onOpenAgent: ((String) -> Void)?
     var onOpenThread: ((String) -> Void)?
     var onOpenThreadOn: ((String, String) -> Void)?
+    var onOpenBot: ((String) -> Void)?
     var onOpenThreadLink: ((ThreadLink) -> Void)?
     var onOpenPage: ((String, String?) -> Void)?
     /// Brings the reply a quote's or an answer's chip points at into sight.
@@ -258,8 +259,8 @@ final class TranscriptView: FlippedView, RowOwner {
     private var offsets: [CGFloat] = [0]
     private var views: [String: RowView] = [:]
     /// The faces of a group chat's members, by the row of the bubble each stands beside.
-    private var faces: [String: BotFaceView] = [:]
-    private var sparedFaces: [BotFaceView] = []
+    private var faces: [String: RunFaceView] = [:]
+    private var sparedFaces: [RunFaceView] = []
     /// The composer moved: the faces glide with it, rather than jump.
     private var facesGlide = false
     /// Views whose content or width changed since they were last laid out.
@@ -1146,10 +1147,7 @@ final class TranscriptView: FlippedView, RowOwner {
             guard let bubble = rows[last].bubble, bubble.showsFace, let member = bubble.member else { continue }
             let id = rows[last].id
             let face = faces[id] ?? sparedFaces.popLast() ?? {
-                let face = BotFaceView()
-                #if os(iOS)
-                face.isUserInteractionEnabled = false
-                #endif
+                let face = RunFaceView()
                 document.addSubview(face)
                 return face
             }()
@@ -1158,17 +1156,16 @@ final class TranscriptView: FlippedView, RowOwner {
             shown.insert(id)
             if fresh { face.show(member.drawing, color: member.color) }
             let side = ChatBubble.faceSide
-            let rise = side - face.inkBelow(side: side)
             let top = rowTop(first) + (rows[first].bubble?.above ?? 0)
             let bottom = rowTop(last) + heights[last]
-            let y = min(bottom - rise, max(top, min(bottom, line) - rise))
+            let y = min(bottom - side, max(top, min(bottom, line) - side))
             let frame = CGRect(x: columnX - facesColumn, y: ChatText.onPixels(y + 0.001, .down), width: side, height: side)
             move(face, to: frame, glides: glides && !fresh)
             face.isHidden = false
         }
     }
 
-    private func move(_ face: BotFaceView, to frame: CGRect, glides: Bool) {
+    private func move(_ face: RunFaceView, to frame: CGRect, glides: Bool) {
         guard face.frame != frame else { return }
         #if os(iOS)
         guard glides, !reducesMotion else {
@@ -1642,6 +1639,7 @@ final class TranscriptView: FlippedView, RowOwner {
     func openThread(id: String) { onOpenThread?(id) }
 
     func openThread(id: String, on serverID: String) { onOpenThreadOn?(id, serverID) }
+    func openBot(id: String) { onOpenBot?(id) }
     func openThreadLink(_ link: ThreadLink) { onOpenThreadLink?(link) }
     func openQuoteLink(_ quote: QuoteLink) { onOpenQuoteLink?(quote) }
     var quotesReplies: Bool { onQuote != nil }

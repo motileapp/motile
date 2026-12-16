@@ -1,7 +1,7 @@
 //! The skills that fit the word typed before the composer's cursor, as the Mac app's
 //! `Core/Skills.swift` keeps them: the menu, the row lit in it, and the skill picked from it. A
-//! word that starts with `@` lists servers, models and threads, whose mentions and links the
-//! composer shows as chips too.
+//! word that starts with `@` lists a group chat's members, servers, models, bots and threads, whose
+//! mentions and links the composer shows as chips too.
 
 use std::ops::Range;
 use std::time::Duration;
@@ -10,7 +10,7 @@ use gpui_kit::*;
 use motile_core::api::Command;
 use motile_core::model_mentions::MenuModel;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::{ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip};
+use motile_core::render::rows::{ChipMember, ChipModel, ChipQuote, ChipServer, ChipThread, SkillChip};
 use motile_core::server_mentions::MenuServer;
 use serde::Deserialize;
 
@@ -47,9 +47,10 @@ pub struct SkillRow {
     /// The server it is, whose mention picking it writes in place of the word typed.
     #[serde(default)]
     pub server: Option<MenuServer>,
-    /// The bot a group chat's member row @mentions.
-    #[serde(skip)]
-    pub member: Option<String>,
+    /// The bot it is, whose face it shows: a group chat's member, which picking writes `@` and its
+    /// name for, or another bot, whose link it writes.
+    #[serde(default)]
+    pub member: Option<ChipMember>,
 }
 
 /// A skill a text names by its `$name`, the side chat command it starts with, a thread it links
@@ -67,7 +68,7 @@ pub struct SkillSpan {
     #[serde(default)]
     pub quote: Option<ChipQuote>,
     #[serde(default)]
-    pub member: Option<motile_core::render::rows::ChipMember>,
+    pub member: Option<ChipMember>,
     #[serde(default)]
     pub model: Option<ChipModel>,
     #[serde(default)]
@@ -115,8 +116,8 @@ pub enum PickKind {
     Model(String),
     /// A server, by the link that names it.
     Server(String),
-    /// A group chat's member, written as `@name`, by its bot's id.
-    Mention(String),
+    /// A bot: a group chat's member, written as `@name`, or another, by the link that names it.
+    Mention(ChipMember),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -230,10 +231,6 @@ impl Store {
             self.skills.dismissed = None;
             return self.close_skill_menu(cx);
         }
-        let mentions = last_word(before_cursor).starts_with('@');
-        if *scope == ComposerScope::Main && self.selected_group().is_some() && mentions {
-            return self.show_mention_menu(before_cursor, cx);
-        }
         let Some((server_id, project_id, account)) = self.composer_menu_place(scope) else {
             return self.close_skill_menu(cx);
         };
@@ -301,33 +298,6 @@ impl Store {
         }));
     }
 
-    /// The open group chat's members whose names start with the word typed after an `@`.
-    fn show_mention_menu(&mut self, before_cursor: &str, cx: &mut Context<Self>) {
-        let menu = self.selected_group().and_then(|group| {
-            let rows = group
-                .faces
-                .iter()
-                .map(|face| {
-                    let about = self.bot(&face.bot_id).map(|bot| bot.bot.description.clone()).unwrap_or_default();
-                    (face.bot_id.clone(), face.name.clone(), about)
-                })
-                .collect();
-            mention_menu(before_cursor, rows)
-        });
-        if menu.as_ref().map(|menu| &menu.typed) != self.skills.dismissed.as_ref() {
-            self.skills.dismissed = None;
-        }
-        let shown =
-            self.skills.menu.as_ref().map(|menu| menu.rows.iter().map(|row| row.name.clone()).collect::<Vec<_>>());
-        self.close_skill_menu(cx);
-        let Some(menu) = menu.filter(|_| self.skills.dismissed.is_none()) else { return };
-        if Some(menu.rows.iter().map(|row| row.name.clone()).collect()) != shown {
-            self.skills.highlight = 0;
-        }
-        self.skills.menu = Some(menu);
-        cx.notify();
-    }
-
     /// Asks for the menu again once the skills of its composer's project changed, while a word is
     /// typed that it offers them for.
     pub fn skills_changed(&mut self, server_id: &str, project_id: &str, cx: &mut Context<Self>) {
@@ -384,7 +354,7 @@ impl Store {
         let Some(row) = menu.rows.get(index.unwrap_or(self.skills.highlight)) else { return };
         let id = self.skills.pick.as_ref().map_or(0, |pick| pick.id) + 1;
         let kind = match (&row.model, &row.link, row.source.as_str()) {
-            _ if let Some(bot_id) = &row.member => PickKind::Mention(bot_id.clone()),
+            _ if let Some(member) = &row.member => PickKind::Mention(member.clone()),
             _ if let Some(server) = &row.server => PickKind::Server(server.written.clone()),
             (Some(model), _, _) => PickKind::Model(model.written.clone()),
             (None, Some(link), _) => PickKind::Thread(link.clone()),
@@ -467,13 +437,13 @@ impl Store {
 }
 
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
-/// or an answer's, or a model's or a server's mention.
+/// or an answer's, or a model's, a server's or a bot's mention.
 pub fn may_have_chips(text: &str) -> bool {
     use motile_protocol::{quotes, server_mentions, thread_links};
     text.contains('$')
         || text.contains("model:")
         || text.trim_start().starts_with('/')
-        || [thread_links::SCHEME, quotes::QUOTE, quotes::REPLY, server_mentions::SCHEME]
+        || [thread_links::SCHEME, thread_links::BOT_SCHEME, quotes::QUOTE, quotes::REPLY, server_mentions::SCHEME]
             .iter()
             .any(|scheme| text.contains(scheme))
 }
@@ -500,40 +470,6 @@ pub fn utf16_range(text: &str, start: usize, len: usize) -> Option<Range<usize>>
     None
 }
 
-/// The word that ends `text`, after its last space or line.
-fn last_word(text: &str) -> &str {
-    text.rsplit(char::is_whitespace).next().unwrap_or_default()
-}
-
-/// The members, by name and what each is for, whose names start with the word typed after an `@`
-/// that starts a word and ends `before_cursor`.
-fn mention_menu(before_cursor: &str, members: Vec<(String, String, String)>) -> Option<SkillMenu> {
-    let at = before_cursor.rfind('@')?;
-    let typed = &before_cursor[at..];
-    let starts_word = before_cursor[..at].chars().next_back().is_none_or(char::is_whitespace);
-    if typed.contains(char::is_whitespace) || !starts_word {
-        return None;
-    }
-    let word = typed[1..].to_lowercase();
-    let rows: Vec<SkillRow> = members
-        .into_iter()
-        .filter(|(_, name, _)| name.to_lowercase().starts_with(&word))
-        .map(|(bot_id, name, description)| SkillRow {
-            label: name.clone(),
-            name,
-            description,
-            source: String::new(),
-            source_symbol: String::new(),
-            symbol: "bot".into(),
-            link: None,
-            model: None,
-            server: None,
-            member: Some(bot_id),
-        })
-        .collect();
-    (!rows.is_empty()).then(|| SkillMenu { typed: typed.to_string(), rows })
-}
-
 /// The word that ends at `cursor` when it starts with `$`, `/` or `@`, which what is picked from the
 /// menu replaces: what is typed now, which the menu may not have caught up with.
 pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
@@ -549,27 +485,7 @@ pub fn skill_word(text: &str, cursor: usize) -> Option<Range<usize>> {
 mod tests {
     use motile_core::render::rows::SkillChip;
 
-    use super::{chips_in, last_word, may_have_chips, mention_menu, skill_word, utf16_range};
-
-    #[test]
-    fn only_a_last_word_that_starts_with_an_at_lists_a_group_chats_members() {
-        assert!(last_word("ask @sc").starts_with('@'));
-        assert!(last_word("@scout run\n$re").starts_with('$'));
-        assert!(!last_word("@scout ").starts_with('@'));
-    }
-
-    #[test]
-    fn an_at_starting_a_word_lists_the_members_whose_names_start_with_it() {
-        let member = |id: &str, name: &str, about: &str| (id.to_string(), name.to_string(), about.to_string());
-        let members = || vec![member("b1", "Scout", ""), member("b2", "Ledger", "Books")];
-        let names = |menu: Option<super::SkillMenu>| {
-            menu.map(|menu| menu.rows.into_iter().map(|row| row.name).collect::<Vec<_>>()).unwrap_or_default()
-        };
-        assert_eq!(names(mention_menu("ask @", members())), ["Scout", "Ledger"]);
-        assert_eq!(names(mention_menu("ask @le", members())), ["Ledger"]);
-        assert_eq!(names(mention_menu("mail me@le", members())), Vec::<String>::new());
-        assert_eq!(names(mention_menu("@le and", members())), Vec::<String>::new());
-    }
+    use super::{chips_in, may_have_chips, skill_word, utf16_range};
 
     #[test]
     fn a_text_may_have_chips_with_a_dollar_a_leading_slash_or_a_link_to_a_thread_or_a_reply() {
@@ -580,6 +496,7 @@ mod tests {
         assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
         assert!(may_have_chips("ask model:claude-code/claude-opus-5-5"));
         assert!(may_have_chips("run it on [studio](motile://server/ab12)"));
+        assert!(may_have_chips("ask [Scout](motile://bot/ab12/b1)"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }
 

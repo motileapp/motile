@@ -1,6 +1,6 @@
 package app.motile.core
 
-/** A model, a server or a group chat's member a message names, whose chip shows the agent's logo, the server's icon or the bot's face and opens its card. */
+/** A model, a server or a bot a message names, whose chip shows the agent's logo, the server's icon or the bot's face and opens its card. */
 sealed interface ChipMention {
     val kind: ChipKind
 
@@ -13,7 +13,7 @@ sealed interface ChipMention {
     companion object {
         /** The mention a menu row or a chip of the core names. */
         fun of(json: JSON): ChipMention? =
-            ModelMention.of(json.obj("model")) ?: ServerMention.of(json.obj("server")) ?: json.obj("member")?.let { MemberMention(GroupFace.of(it)) }
+            ModelMention.of(json.obj("model")) ?: ServerMention.of(json.obj("server")) ?: json.obj("member")?.let { MemberMention(GroupFace.of(it), it.optionalString("written")) }
 
         /** The mention a chip's [mark] names. */
         fun ofMark(mark: String): ChipMention? = ModelMention.ofMark(mark) ?: ServerMention.ofMark(mark) ?: MemberMention.ofMark(mark)
@@ -76,13 +76,13 @@ data class ServerMention(val id: String, val icon: ServerIcon, override val writ
 }
 
 /**
- * A group chat's member a message @mentions, which the core finds among the chat's members and the composer offers itself. Its chip
- * is in the bot's colour with its face, and opens the bot's sheet. The faces chips have named are kept by their bots' ids, so that a
- * chip's [mark] names its bot alone.
+ * A bot a message names: a group chat's member it @mentions, or any bot by its link, `[Scout](motile://bot/<server>/<bot>)`, which the
+ * core finds. Its chip is in the bot's colour with its face, and opens the bot's sheet. The faces chips have named are kept by their
+ * bots' ids, so that a chip's [mark] names its bot and how the text writes it alone.
  */
-data class MemberMention(val face: GroupFace) : ChipMention {
+data class MemberMention(val face: GroupFace, val link: String? = null) : ChipMention {
     override val kind: ChipKind get() = ChipKind.Member
-    override val written: String get() = "@${face.name}"
+    override val written: String get() = link ?: "@${face.name}"
     override val mark: String get() = "$PREFIX${face.botID} $written"
 
     init {
@@ -95,7 +95,8 @@ data class MemberMention(val face: GroupFace) : ChipMention {
 
         fun ofMark(mark: String): MemberMention? {
             if (!mark.startsWith(PREFIX)) return null
-            return known[mark.substringBefore(' ').removePrefix(PREFIX)]?.let(::MemberMention)
+            val face = known[mark.substringBefore(' ').removePrefix(PREFIX)] ?: return null
+            return MemberMention(face, mark.substringAfter(' ', "").takeIf { it.startsWith('[') })
         }
     }
 }

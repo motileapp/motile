@@ -1,9 +1,10 @@
-//! An agent's avatar, as the Mac app's `AgentAvatar.swift` draws it: its logo in a ring, with a
-//! dot on its corner in the colour of how it is doing, cut out of the ring.
+//! An agent's avatar, as the Mac app's `AgentAvatar.swift` draws it: its logo in a ring, or a bot's
+//! face, with a dot on its corner in the colour of how it is doing, cut out of the ring.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
+use motile_core::render::rows::ChipMember;
 use motile_protocol::wire::Agent;
 
 use crate::theme::{Colors, colors};
@@ -38,11 +39,18 @@ pub struct AgentAvatar {
     under: Option<f32>,
     /// It stands for the agents there is no room for.
     more: bool,
+    /// The bot it is, whose face it shows in place of the agent's logo.
+    bot: Option<ChipMember>,
 }
 
 impl AgentAvatar {
     pub fn new(agent: Option<Agent>) -> Self {
-        Self { agent, state: None, side: SIDE, under: None, more: false }
+        Self { agent, state: None, side: SIDE, under: None, more: false, bot: None }
+    }
+
+    pub fn bot(mut self, bot: Option<ChipMember>) -> Self {
+        self.bot = bot;
+        self
     }
 
     pub fn state(mut self, state: impl Into<Option<AgentState>>) -> Self {
@@ -75,6 +83,10 @@ impl RenderOnce for AgentAvatar {
             (true, _) => icons::symbol_side("ellipsis", (circle * ELLIPSIS).round())
                 .text_color(c.muted_foreground)
                 .into_any_element(),
+            _ if let Some(bot) = &self.bot => {
+                let color = crate::ui::bot_face::face_color(&bot.color, cx);
+                crate::ui::bot_face::bot_face(&bot.drawing, color, (circle * MARK).round()).into_any_element()
+            }
             (false, Some(agent)) => logos::agent_icon_side(agent, (circle * MARK).round(), cx),
             (false, None) => {
                 icons::symbol_side("bot", (circle * MARK).round()).text_color(c.muted_foreground).into_any_element()

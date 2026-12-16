@@ -121,6 +121,8 @@ import kotlin.math.pow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import app.motile.core.bot
+import app.motile.core.openBotChat
 import app.motile.core.selectedChat
 
 /** What a row needs from the transcript around it. */
@@ -193,7 +195,7 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
     val chat: Boolean get() = ofThread && store.selectedChat
 
     /** The room left of a group chat's rows, where its members' faces stand beside their bubbles. */
-    val facesColumn: Dp get() = if (ofThread && store.selectedGroup != null) ChatBubbleView.facesColumn else 0.dp
+    val facesColumn: Dp @Composable get() = if (ofThread && store.selectedGroup != null) ChatBubbleView.facesColumn else 0.dp
 
     /** Shows what the turn that ended with the item changed, with the file at `path` in view. */
     fun openDiff(itemID: String, path: String?) {
@@ -221,6 +223,12 @@ class TranscriptActions(val store: AppStore, val model: TranscriptModel, val ofA
 
     /** Opens the thread an agent the thread's agent started works in. */
     fun openThread(id: String) = store.openStartedThread(id)
+
+    /** Opens the chat of the bot that answered an agent, on the agent's server, or else the thread's, or else the bot's own. */
+    fun openBot(botID: String, serverID: String?) {
+        val server = serverID ?: store.anyThread(model.threadID ?: "")?.serverID ?: store.bot(botID)?.serverID ?: return
+        store.openBotChat(botID, server)
+    }
 
     /** Opens a thread on another server: where the thread moved, or where it came from. */
     fun openThread(serverID: String, threadID: String) = store.openThreadOn(serverID, threadID)
@@ -694,7 +702,7 @@ fun TranscriptView(
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
                     .fades(top, topFade, bottomFade)
-                    .memberFaces(state, entries, palette, start, direction, shown = faces > 0.dp)
+                    .memberFaces(state, entries, palette, start, ChatBubbleView.faceCircle, direction, shown = faces > 0.dp)
                     .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
@@ -880,11 +888,11 @@ private suspend fun LazyListState.scrollToEnd() {
 }
 
 /**
- * Stands each member's face in the column left of `start` beside the last bubble of its run, as Telegram does its avatars: it rides
+ * Stands each member's face, in an outlined circle `circle` wide, in the column at `start` beside the last bubble of its run, as Telegram does its avatars: it rides
  * the composer's top, as far over it as the jump to the end, held between the top of the run's first bubble and the bottom of its
  * last. The parts of a run out of sight lie past the viewport's ends.
  */
-private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palette: Palette, start: Dp, direction: LayoutDirection, shown: Boolean): Modifier {
+private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palette: Palette, start: Dp, circle: Dp, direction: LayoutDirection, shown: Boolean): Modifier {
     if (!shown) return this
     return drawWithContent {
         drawContent()
@@ -893,7 +901,10 @@ private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palet
         val shift = -info.viewportStartOffset.toFloat()
         val overComposer = if (info.afterContentPadding > 0) (TranscriptView.composerGap - TranscriptView.jumpButtonGap).toPx() else 0f
         val line = info.viewportSize.height - info.afterContentPadding + overComposer
-        val side = ChatBubbleView.faceSide.toPx()
+        val side = circle.toPx()
+        val face = symbolSide(ChatBubbleView.face).toPx()
+        val inset = (side - face) / 2
+        val outline = Stroke(ChatBubbleView.outline.toPx())
         val x = if (direction == LayoutDirection.Ltr) start.toPx() else size.width - start.toPx() - side
         val bubbleAt = { index: Int -> (entries.getOrNull(index) as? RowModel)?.bubble }
         var next = 0
@@ -910,9 +921,9 @@ private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palet
             val top = laid[first]?.let { it.offset + shift + (entries[first] as RowModel).above.dp.toPx() } ?: Float.NEGATIVE_INFINITY
             if (top >= line) continue
             val bottom = laid[last]?.let { it.offset + shift + it.size } ?: Float.POSITIVE_INFINITY
-            val rise = side * (1 - member.drawing.marginBelow)
-            val y = floor(ChatBubbleView.faceTop(top, bottom, line, rise) + 0.001f)
-            drawFace(member.drawing, member.color.color(palette), Offset(x, y), side)
+            val y = floor(ChatBubbleView.faceTop(top, bottom, line, side) + 0.001f)
+            drawCircle(palette.border, (side - outline.width) / 2, Offset(x + side / 2, y + side / 2), style = outline)
+            drawFace(member.drawing, member.color.color(palette), Offset(x + inset, y + inset), face)
         }
     }
 }

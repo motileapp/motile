@@ -64,7 +64,7 @@ struct AgentBar: View {
 
     private func line(saying: Bool) -> some View {
         HStack(spacing: 8) {
-            AgentAvatar(agent: agent.agent, state: agent.state)
+            AgentAvatar(agent: agent.agent, state: agent.state, bot: agent.bot)
             Text(agent.title)
                 .font(.ui(.sm, weight: .medium))
                 .foregroundStyle(Color.themeForeground)

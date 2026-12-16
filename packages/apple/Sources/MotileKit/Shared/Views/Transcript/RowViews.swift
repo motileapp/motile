@@ -44,6 +44,8 @@ protocol RowOwner: AnyObject {
     func openThread(id: String)
     /// Opens a thread on another server, which the client may not have yet.
     func openThread(id: String, on serverID: String)
+    /// Opens the chat of the bot that answered what an agent asked it.
+    func openBot(id: String)
     /// Opens the thread a chip in a message links to.
     func openThreadLink(_ link: ThreadLink)
     /// Brings the reply a quote's or an answer's chip in a message points at into sight.
@@ -513,6 +515,7 @@ final class UserRowView: RowView {
         addSubview(avatarView)
         avatarView.onOpen = { [weak self] in
             guard let self else { return nil }
+            if let bot = self.sender.bot { return self.owner?.openMention(.member(MemberMention(face: bot))) }
             return self.owner?.senderCard(avatar: self.avatar, sender: self.sender)
         }
         addSubview(meta)
@@ -569,8 +572,8 @@ final class UserRowView: RowView {
         self.collapsible = collapsible
         self.avatar = avatar
         self.sender = sender
-        avatarView.avatar = avatar
-        avatarView.isHidden = avatar == .none
+        avatarView.show(avatar, bot: sender.bot)
+        avatarView.isHidden = avatar == .none && sender.bot == nil
         more.dim()
         text.isHidden = content.length == 0
         pending = row.id == RowModel.pendingID
@@ -748,17 +751,12 @@ final class UserRowView: RowView {
 }
 
 /// The circle beside a message the user didn't write, in the bubble's colour, with the logo of the
-/// agent that sent it in the agent's colour, or the server's in the text's colour. It is a
-/// button that drops a card of who sent it, and is lit while the pointer is on it or the card is open.
+/// agent that sent it in the agent's colour, the server's in the text's colour, or the face of the
+/// bot that asked it in the bot's. It is a button that drops a card of who sent it, or of the bot,
+/// and is lit while the pointer is on it or the card is open.
 final class MessageAvatarView: FlippedView {
-    var avatar = MessageAvatar.none {
-        didSet {
-            guard avatar != oldValue else { return }
-            tip = avatar.agent.map { "Sent by \($0.name)" } ?? "Sent by your server"
-            describe(tip ?? "", button: true)
-            redraw()
-        }
-    }
+    private var avatar = MessageAvatar.none
+    private var bot: GroupFace?
     /// What the card shows, asked for each time it opens.
     var onOpen: (() -> AnyView?)?
     private var hovered = false { didSet { if hovered != oldValue { redraw() } } }
@@ -776,6 +774,15 @@ final class MessageAvatarView: FlippedView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    func show(_ avatar: MessageAvatar, bot: GroupFace?) {
+        guard avatar != self.avatar || bot != self.bot else { return }
+        self.avatar = avatar
+        self.bot = bot
+        tip = bot.map { "Asked by \($0.name)" } ?? avatar.agent.map { "Sent by \($0.name)" } ?? "Sent by your server"
+        describe(tip ?? "", button: true)
+        redraw()
+    }
+
     private func toggle() {
         guard let card = onOpen?() else { return }
         HungDropdown.shared.toggle(from: self, content: card) { [weak self] in self?.open = false }
@@ -783,9 +790,15 @@ final class MessageAvatarView: FlippedView {
     }
 
     override func draw(_ dirtyRect: CGRect) {
-        guard let symbol = avatar.symbol else { return }
+        guard bot != nil || avatar.symbol != nil else { return }
         (hovered || open ? Surface.bubble.platform(.control) : Surface.bubble.platform).setFill()
         RoundedBox.fill(bounds, radius: bounds.width / 2)
+        if let bot {
+            let side = PlatformImage.symbolSide(.lg)
+            let place = CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
+            return bot.drawing.draw(in: place, color: bot.color)
+        }
+        guard let symbol = avatar.symbol else { return }
         TintedSymbol.draw(symbol, size: .lg, color: avatar.platformColor, in: bounds)
     }
 }
@@ -1847,7 +1860,7 @@ final class TurnEndRowView: RowView {
 
 /// An agent the thread's agent started, or what it was told of one: its avatar, its title and word,
 /// then what it runs on and does or said, and how long it worked. A click opens it: its thread, or
-/// what it did. In the card of an open group it lies on the card.
+/// what it did, or the chat of the bot that answered. In the card of an open group it lies on the card.
 final class AgentRowView: RowView {
     static let rowHeight = scaled(50)
     private static let avatarGap = scaled(10)
@@ -1904,6 +1917,7 @@ final class AgentRowView: RowView {
         }
         onPress = { [weak self] _ in
             guard let self, let content = self.content, content.opens else { return }
+            if let bot = content.bot { return self.owner?.openBot(id: bot.botID) ?? () }
             if let thread = content.thread, let server = content.serverID { return self.owner?.openThread(id: thread, on: server) ?? () }
             if let thread = content.thread { return self.owner?.openThread(id: thread) ?? () }
             self.owner?.openAgent(itemID: self.itemID)
@@ -1921,6 +1935,7 @@ final class AgentRowView: RowView {
         highlight.fill = .clear
         avatar.agent = content.agent
         avatar.state = content.state
+        avatar.bot = content.bot
         cardClip.isHidden = content.card == nil
         title.string = content.title
         role.string = content.role ?? ""

@@ -203,6 +203,7 @@ impl Hub {
             self.take_pending(state)
         };
         let Some((routine, returned)) = taken else { return };
+        live.settle_cut_askers(&self.store, "");
         if let Err(error) = self.note_handoff(live) {
             tracing::error!(routine_id = routine.id, "couldn't note a handoff: {error:#}");
         }

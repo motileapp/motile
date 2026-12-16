@@ -13,13 +13,10 @@ const CHIP: Record<Bot["color"], string> = {
     "border-bot-amber/(--opacity-color-tint-chart) bg-bot-amber/(--opacity-color-tint) text-bot-amber",
 }
 
-/** Each shape's outline and eyes on the core's 24-unit grid: the eyes' left x, top and bottom. */
-const SHAPES: Record<
-  Bot["shape"],
-  { eyes: [number, number, number]; bottom: number }
-> = {
-  circle: { eyes: [14, 11.2, 14.6], bottom: 22 },
-  square: { eyes: [14, 10.8, 14.4], bottom: 22 },
+/** Each shape's eyes on the core's 24-unit grid: their left x, top and bottom. */
+const SHAPES: Record<Bot["shape"], { eyes: [number, number, number] }> = {
+  circle: { eyes: [14, 11.2, 14.6] },
+  square: { eyes: [14, 10.8, 14.4] },
 }
 const EYES_APART = 3.4
 const STROKE = 2
@@ -67,11 +64,6 @@ export function Face({ bot, size }: { bot: Bot; size: number }) {
       <FaceStrokes bot={bot} />
     </FaceSvg>
   )
-}
-
-/** How far a face's lowest ink stays above its square's bottom, `size` wide. */
-function inkBelow(bot: Bot, size: number) {
-  return size - ((SHAPES[bot.shape].bottom + STROKE / 2) * size) / 24
 }
 
 /** A group chat's first two members, overlapped: the first on top, clearing a ring round it in the second. */
@@ -179,9 +171,9 @@ export function ChatHeader({ chat }: { chat: Chat }) {
   )
 }
 
-/** Room left of a group chat's bubbles for its members' faces: the face and the gap after it. */
-const FACE = 26
-const FACE_GAP = 6
+/** Room left of a group chat's bubbles for its members' faces: a circle as tall as a bubble of one line and the gap after it. */
+const FACE_CIRCLE = 36
+const FACE_GAP = 4
 /** How far over the composer a face riding it stays, as the jump to the end. */
 const OVER_COMPOSER = 10
 
@@ -196,7 +188,7 @@ export function ChatTranscript({ chat }: { chat: Chat }) {
     <div
       className={cn(
         "mx-auto flex max-w-[756px] flex-col px-[38px] pt-6 pb-2",
-        chat.group && "pl-[70px]"
+        chat.group && "pl-[78px]"
       )}
     >
       {runs(chat.messages).map((run, index) => {
@@ -249,20 +241,22 @@ function runs(messages: ChatMessage[]) {
   return all
 }
 
-/** A bot's face beside its run of bubbles, at the last one's bottom or on the composer's top. */
+/** A bot's face in a circle outlined as its bubbles are, beside its run, at the last one's bottom or on the composer's top. */
 function RunFace({ bot }: { bot: Bot }) {
   return (
     <span
-      className="absolute top-0 flex flex-col justify-end"
-      style={{ left: -(FACE + FACE_GAP), bottom: -inkBelow(bot, FACE) }}
+      className="absolute top-0 bottom-0 flex flex-col justify-end"
+      style={{ left: -(FACE_CIRCLE + FACE_GAP) }}
     >
       <span
-        className="sticky flex"
+        className="sticky flex items-center justify-center rounded-full border"
         style={{
-          bottom: `calc(var(--composer-top, 0px) + ${OVER_COMPOSER - inkBelow(bot, FACE)}px)`,
+          width: FACE_CIRCLE,
+          height: FACE_CIRCLE,
+          bottom: `calc(var(--composer-top, 0px) + ${OVER_COMPOSER}px)`,
         }}
       >
-        <Face bot={bot} size={FACE} />
+        <Face bot={bot} size={18} />
       </span>
     </span>
   )

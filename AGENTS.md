@@ -138,7 +138,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 
 - `hub.rs`, `hub/`: the live state of every thread. `hub/list.rs` is the thread list the clients
   follow, only what changed for one that comes back. `hub/children.rs` is the agents an agent
-  starts, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
+  starts, `hub/asks.rs` the bots and the threads it didn't start that an agent asks, whose replies
+  come back to it, `hub/threads.rs` the motile tools that find and change threads, `hub/side_chats.rs` the
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/skill_watch.rs` lists a project's
@@ -495,6 +496,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "look over" | Reads greet.py and runs the tests, a step every `FAKE_AGENT_CHILD_STEP` seconds, and says what it would change |
 | A side chat's first turn (`/side <question>`) | Reads its main thread with `read_thread` and answers about it without going on with its task (Claude Code) |
 | A message that links to a thread (`@`, or Add to chat on a side chat) | Reads the thread with `read_thread` and says what it will do (Claude Code) |
+| A message that names a bot (`@`), to a thread or a bot | Asks it with `ask_bot` when the message starts with "ask", and reads its chat with `read_thread` otherwise; told its reply, says it (Claude Code) |
 | "link a thread" | Lists the threads with `list_threads` and answers with the link of the first resting one, which shows as its chip (Claude Code) |
 | "leave an agent working" | Starts an agent in the background that works until the process is stopped (Claude Code) |
 | "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
@@ -526,6 +528,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
 | "look into it" (a bot) | Says what it does between reading its `AGENTS.md` and running a command, then answers, all of it under the fold of what it did |
+| "how the deploys are going" (a bot) | Says all three deploys went out fine |
 | "where are your instructions" (a bot) | Answers with links to its `AGENTS.md` and `MEMORY.md`, which show as file chips; in a group chat each member links its own `AGENTS.md` |
 | "look it up" (a bot) | Reads its `AGENTS.md`, then answers in one line, under the fold of what it did |
 | "write it out" (a bot) | Reads its `AGENTS.md`, then answers at length with a quote, lists and code, under the fold of what it did |

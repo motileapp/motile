@@ -13,8 +13,7 @@ import UIKit
 /// with its project's icon, a reply it quotes or answers, with the quote's or the reply's symbol, and
 /// a file of the thread's folder a reply points at, with the file symbol. A model a message names
 /// is one in the text's colour, with its agent's logo in the agent's colour, and so is a server it
-/// names, with the server's icon. A group chat's member it names is one in its bot's colour, with
-/// the bot's face.
+/// names, with the server's icon. A bot it names is one in its colour, with its face.
 enum SkillChip {
     enum Kind {
         case skill, command, thread, quote, reply, file, model, server, member
@@ -168,7 +167,7 @@ enum SkillChip {
         let side = iconSide(in: rect.height)
         let place = CGRect(x: rect.minX + iconInset, y: rect.minY + iconInset, width: side, height: side)
         if case .member(let member) = mention, let face = memberFace(member.botID) {
-            return drawFace(face.drawing, color: face.color, in: place)
+            return face.drawing.draw(in: place, color: face.color)
         }
         let icon = switch kind {
         case .thread: thread.flatMap(threadIcon)
@@ -190,19 +189,6 @@ enum SkillChip {
         context.addPath(path)
         context.setFillColor(color.drawn.cgColor)
         context.fillPath()
-        context.restoreGState()
-    }
-
-    private static func drawFace(_ drawing: FaceDrawing, color: BotColor, in place: CGRect) {
-        guard let context = Platform.drawing else { return }
-        context.saveGState()
-        context.translateBy(x: place.minX, y: place.minY)
-        context.addPath(drawing.path(side: place.width).cgPath)
-        context.setLineWidth(CGFloat(drawing.stroke) * place.width / CGFloat(drawing.size))
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.setStrokeColor((Theme.named(color.token) ?? Theme.foreground).drawn.cgColor)
-        context.strokePath()
         context.restoreGState()
     }
 

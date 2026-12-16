@@ -71,6 +71,7 @@ impl RowModel {
                 at: crate::models::now(),
                 avatar: MessageAvatar::None,
                 sender: Default::default(),
+                sender_bot: None,
                 work_below: false,
             }
         };

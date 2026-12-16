@@ -57,33 +57,51 @@ struct ServerMention: Equatable {
     }
 }
 
-/// A member of a group chat a message names, `@Scout`, which the core finds in a group chat and the
-/// composer and the transcript show as a chip in its bot's colour, with its face. It opens the bot's card.
+/// A bot a message names: a group chat's member, `@Scout`, or any bot by its link,
+/// `[Scout](motile://bot/<server>/<bot>)`, which the core finds and the composer and the transcript
+/// show as a chip in its bot's colour, with its face. It opens the bot's card.
 struct MemberMention: Equatable {
     let botID: String
     let name: String
     /// The bot's colour, as the chip came with it.
     let color: BotColor?
+    /// The link that names a bot outside a group chat, as the text writes it.
+    let link: String?
 
     fileprivate static let prefix = "motile://bot/"
 
-    var written: String { "@" + name }
+    var written: String { link ?? "@" + name }
 
-    init(botID: String, name: String, color: BotColor? = nil) {
+    init(botID: String, name: String, color: BotColor? = nil, link: String? = nil) {
         self.botID = botID
         self.name = name
         self.color = color
+        self.link = link
     }
 
     init?(json: JSON?) {
         guard let json, !json.string("bot_id").isEmpty else { return nil }
         let color = BotColor(rawValue: json.string("color").replacingOccurrences(of: "bot-", with: ""))
-        self.init(botID: json.string("bot_id"), name: json.string("name"), color: color)
+        self.init(botID: json.string("bot_id"), name: json.string("name"), color: color, link: json.optionalString("written"))
+    }
+
+    /// The bot a chip names, written as `written`: `@` and its name, or its link.
+    init(botID: String, written: String) {
+        guard !written.hasPrefix("@") else {
+            self.init(botID: botID, name: String(written.dropFirst()))
+            return
+        }
+        let name = written.dropFirst().prefix { $0 != "]" }
+        self.init(botID: botID, name: String(name), link: written)
+    }
+
+    init(face: GroupFace) {
+        self.init(botID: face.botID, name: face.name, color: face.color)
     }
 }
 
-/// A model, a server or a group chat's member a message names, whose chip shows the agent's logo,
-/// the server's icon or the bot's face and opens its card.
+/// A model, a server or a bot a message names, whose chip shows the agent's logo, the server's
+/// icon or the bot's face and opens its card.
 enum ChipMention: Equatable {
     case model(ModelMention)
     case server(ServerMention)
@@ -112,6 +130,15 @@ enum ChipMention: Equatable {
         case .model(let model): model.address
         case .server(let server): ServerMention.prefix + server.id + "/" + server.icon.rawValue
         case .member(let member): MemberMention.prefix + member.botID
+        }
+    }
+
+    /// A link's chip, which is one as soon as the link is whole.
+    var isLink: Bool {
+        switch self {
+        case .model: false
+        case .server: true
+        case .member(let member): member.link != nil
         }
     }
 
@@ -146,8 +173,7 @@ enum ChipMention: Equatable {
             return
         }
         if address.hasPrefix(MemberMention.prefix) {
-            let name = written.hasPrefix("@") ? String(written.dropFirst()) : written
-            self = .member(MemberMention(botID: String(address.dropFirst(MemberMention.prefix.count)), name: name))
+            self = .member(MemberMention(botID: String(address.dropFirst(MemberMention.prefix.count)), written: written))
             return
         }
         guard address.hasPrefix(ServerMention.prefix) else { return nil }

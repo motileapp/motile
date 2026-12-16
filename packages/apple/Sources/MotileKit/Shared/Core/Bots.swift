@@ -37,6 +37,21 @@ extension FaceDrawing {
     func eyesPath(side: CGFloat) -> Path {
         Path(eyesCGPath(side: side))
     }
+
+    /// Strokes the face in its colour in the square `place` of the current context, whose y grows
+    /// downwards.
+    func draw(in place: CGRect, color: BotColor) {
+        guard let context = Platform.drawing else { return }
+        context.saveGState()
+        context.translateBy(x: place.minX, y: place.minY)
+        context.addPath(path(side: place.width).cgPath)
+        context.setLineWidth(CGFloat(stroke) * place.width / CGFloat(size))
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+        context.setStrokeColor((Theme.named(color.token) ?? Theme.foreground).drawn.cgColor)
+        context.strokePath()
+        context.restoreGState()
+    }
 }
 
 /// What a bot does by itself: on a schedule, or when what a check returns changes. Its texts are

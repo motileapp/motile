@@ -182,9 +182,12 @@ fn with_links(text: &str, range: Range<usize>, links: &[(Range<usize>, String)])
             copied.push_str(&file.written);
         } else if let Some(quote) = crate::transcript::quotes::parse(url) {
             copied.push_str(&quote.written);
-        } else if crate::transcript::mention_cards::is_member(url) {
-            let name = &text[link.clone()];
-            copied.push_str(&format!("@{}", name.trim_matches(['\u{a0}', '\u{202f}', ' '])));
+        } else if let Some((bot_id, server)) = crate::transcript::mention_cards::member_of(url) {
+            let name = text[link.clone()].trim_matches(['\u{a0}', '\u{202f}', ' ']);
+            match server {
+                Some(server) => copied.push_str(&motile_protocol::bot_mentions::written(server, bot_id, name)),
+                None => copied.push_str(&format!("@{name}")),
+            }
         } else if words == url || words == bare {
             copied.push_str(words);
         } else {
@@ -1238,6 +1241,13 @@ mod tests {
         let text = "ask \u{a0}Ledger now";
         let links = [(4..text.len() - 4, crate::transcript::mention_cards::member_url("b1"))];
         assert_eq!(with_links(text, 0..text.len(), &links), "ask @Ledger now");
+    }
+
+    #[test]
+    fn a_copy_writes_a_bot_s_chip_with_its_link() {
+        let text = "ask \u{a0}Scout now";
+        let links = [(4..text.len() - 4, "motile-member:b1/s1".to_string())];
+        assert_eq!(with_links(text, 0..text.len(), &links), "ask [Scout](motile://bot/s1/b1) now");
     }
 
     #[test]

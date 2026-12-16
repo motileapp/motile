@@ -222,7 +222,7 @@ class ComposerTextModel(private val store: AppStore, val scope: ComposerScope = 
                 if (span.start < 0 || span.end > asked.length) return@filter false
                 if (made.any { it.start < span.end && span.start < it.end }) return@filter false
                 when {
-                    span.kind.isLink -> true
+                    span.isLink -> true
                     span.end == asked.length -> atEnd
                     else -> asked[span.end].isWhitespace()
                 }

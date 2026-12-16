@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use iroh::endpoint::RecvStream;
-use motile_protocol::link::{LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller};
+use motile_protocol::link::{
+    CallerBot, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
+};
 use motile_protocol::wire::{
     Agent, AgentNotice, Ask, LinkActivity, NoticeEvent, Project, RunsOn, ServerMap, Subagent, Thread, ToolStatus,
 };
@@ -187,15 +189,22 @@ impl Hub {
         Ok(())
     }
 
-    /// The thread `given` names for the caller to read: a thread of this server, or a bot's own
-    /// chat, by its id or, given none, as the chat it works in.
+    /// The thread `given` names for the caller to read: a thread of this server, a bot's chat by the
+    /// bot's id or name, or a bot's own chat, by its id or, given none, as the chat it works in.
     fn readable_thread(&self, caller: &Caller, given: &str) -> anyhow::Result<String> {
         let given = given.trim();
         let own = &caller.thread_id;
         let names_own = given.is_empty() || given == own || (given.len() >= 8 && own.starts_with(given));
-        match self.calls_from_chat(caller) && names_own {
-            true => Ok(own.clone()),
-            false => self.thread_id_of(given),
+        if self.calls_from_chat(caller) && names_own {
+            return Ok(own.clone());
+        }
+        match self.thread_id_of(given) {
+            Ok(thread_id) => Ok(thread_id),
+            Err(error) => match self.bot_named(given) {
+                Ok(bot) => Ok(bot.chat_id),
+                Err(_) if !self.bot_name_taken(given) => Err(error),
+                Err(named) => Err(named),
+            },
         }
     }
 
@@ -251,6 +260,7 @@ impl Hub {
                 let store = self.store.clone();
                 tokio::task::spawn_blocking(move || crate::mcp::read_thread(&store, &request)).await??
             }
+            "ask_bot" => self.ask_bot(caller, read(arguments)?).await?,
             "list_accounts" => self.accounts_for(caller).await?,
             "start_agent" => serde_json::to_value(self.start_child(caller, read(arguments)?).await?)?,
             "agent_status" => {
@@ -261,12 +271,12 @@ impl Hub {
             }
             "message_agent" => {
                 let request: MessageAgent = read(arguments)?;
-                serde_json::to_value(self.message_child(caller, &self.thread_id_of(&request.id)?, request.text).await?)?
+                let id = self.thread_id_of(&request.id)?;
+                serde_json::to_value(self.message_child(caller, &id, request.text, request.chain).await?)?
             }
             "compact_agent" => {
                 let request: CompactAgent = read(arguments)?;
-                let compact = crate::agents::COMPACT.to_string();
-                serde_json::to_value(self.message_child(caller, &self.thread_id_of(&request.id)?, compact).await?)?
+                serde_json::to_value(self.compact_child(caller, &self.thread_id_of(&request.id)?).await?)?
             }
             "answer_agent" => {
                 let request: AnswerAgent = read(arguments)?;
@@ -325,7 +335,7 @@ impl Hub {
         mut arguments: Value,
     ) -> anyhow::Result<Value> {
         let local = Caller::local(caller);
-        if tool == "start_agent" {
+        if ["start_agent", "ask_bot", "message_agent"].contains(&tool) {
             self.refuse_group_agents(&local)?;
         }
         let names_none = arguments["project"].as_str().is_none_or(|named| named.trim().is_empty());
@@ -355,6 +365,7 @@ impl Hub {
             access: own.access,
             origin: self.project_origin(&own.project_id).await,
             routine,
+            bot: self.caller_bot(&local).map(|bot| CallerBot { id: bot.id, name: bot.name, face: bot.face }),
         };
         let prompt = arguments["prompt"].as_str().map(|prompt| prompt.trim().to_string());
         if let Some(prompt) = prompt.as_ref().filter(|_| tool == "start_agent") {
@@ -737,7 +748,11 @@ impl Hub {
         }
         let started = {
             let used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let started = used.agents.iter().find(|agent| agent.server == from && agent.thread_id == notice.thread_id);
+            let started = used.agents.iter().find(|agent| {
+                agent.server == from
+                    && agent.thread_id == notice.thread_id
+                    && agent.parent_thread_id == parent_thread_id
+            });
             started.cloned()
         };
         // Forgotten even when the parent is gone, as a deleted bot's chat is.
@@ -745,7 +760,11 @@ impl Hub {
             && matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
         {
             self.change_remote_agents(|agents| {
-                agents.retain(|agent| !(agent.server == from && agent.thread_id == notice.thread_id));
+                agents.retain(|agent| {
+                    !(agent.server == from
+                        && agent.thread_id == notice.thread_id
+                        && agent.parent_thread_id == parent_thread_id)
+                });
             });
         }
         let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;

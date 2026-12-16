@@ -66,6 +66,7 @@ use crate::{
     title, ui,
 };
 
+mod asks;
 mod bots;
 mod children;
 mod dialogs;
@@ -477,6 +478,12 @@ struct Live {
     told_ask: Option<String>,
     /// The agent that started the thread was told it waits for its usage limit to reset.
     told_limit: bool,
+    /// The agents that wrote to this thread with ask_bot or message_agent and hear its reply.
+    askers: Vec<asks::Asker>,
+    /// What the askers are told, once the hub next gets to it.
+    answers: Vec<asks::Answer>,
+    /// The threads the questions its agent asks came through, kept while their replies wake it.
+    asked_through: Vec<String>,
     /// When its usage limit stopped it last.
     limited_at: Option<Instant>,
     /// How much of its context the session it resumes takes, which its activity says.
@@ -2814,10 +2821,12 @@ impl Hub {
     }
 
     /// Takes a queued message back.
-    pub async fn cancel_queued(&self, thread_id: &str, message_id: &str) -> anyhow::Result<()> {
+    pub async fn cancel_queued(self: &Arc<Self>, thread_id: &str, message_id: &str) -> anyhow::Result<()> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
         let index = live.queued_index(message_id)?;
         live.queued.remove(index);
+        live.take_back_asked(message_id);
+        self.answer_askers(&mut live);
         live.save_queued(&self.store)?;
         live.send_activity();
         Ok(())
@@ -2912,6 +2921,7 @@ impl Hub {
             {
                 tracing::error!(thread_id, "couldn't stop a thread that waits for its usage limit: {error:#}");
             }
+            self.answer_askers(live);
             return;
         };
         run.interrupted.store(true, Ordering::Relaxed);
@@ -3196,7 +3206,7 @@ impl Hub {
     }
 
     /// Deletes the thread and the threads its agent started, theirs first.
-    pub async fn delete(&self, thread_id: &str) -> anyhow::Result<()> {
+    pub async fn delete(self: &Arc<Self>, thread_id: &str) -> anyhow::Result<()> {
         self.refuse_bot_chat(thread_id)?;
         let children = self.descendants(thread_id);
         for child in children {
@@ -3205,9 +3215,11 @@ impl Hub {
         self.delete_one(thread_id).await
     }
 
-    async fn delete_one(&self, thread_id: &str) -> anyhow::Result<()> {
+    async fn delete_one(self: &Arc<Self>, thread_id: &str) -> anyhow::Result<()> {
         let Some(mut live) = self.live(thread_id).await else { return Ok(()) };
         live.deleted = true;
+        live.take_back_all_asked();
+        self.answer_askers(&mut live);
         self.terminals.close_all(thread_id);
         self.lock_threads().remove(thread_id);
         if let Some(run) = &live.run {
@@ -5328,6 +5340,7 @@ impl Hub {
         thread.turn_ended_at = Some(now());
         finish(thread, worked);
         self.settle_bot_turn(live);
+        self.answer_askers(live);
         live.activity = Activity::default();
         live.server_asks.clear();
         live.open.clear();
@@ -5792,6 +5805,7 @@ impl Hub {
         if settles && let Err(error) = self.rest(live) {
             tracing::error!(thread_id, "couldn't save a thread update: {error:#}");
         }
+        self.answer_askers(live);
         self.read_changes(live);
         if live.stored.thread.started_from().is_some() {
             let _ = self.children_changed.send(thread_id.to_string());
@@ -6194,6 +6208,7 @@ impl Hub {
             thread.interruption = None;
         }
         self.settle_bot_turn(live);
+        self.answer_askers(live);
         live.activity = Activity { agents: live.stored.thread.agents, ..Activity::default() };
         live.server_asks.clear();
         live.open.clear();
@@ -6319,6 +6334,7 @@ impl Hub {
             let ended = PullRequestCommands { ended: true, ..PullRequestCommands::default() };
             tokio::spawn(self.clone().follow_pull_request_commands(live.stored.thread.id.clone(), ended));
         }
+        self.answer_askers(live);
         self.save_memory_if_full(live);
         self.start_due_routine(live);
         self.go_on_in_group(live);
@@ -6422,6 +6438,8 @@ impl Hub {
             repair: true,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
         self.tell(live, notice, repair.text)
     }
@@ -6458,6 +6476,9 @@ impl Live {
             mcp_token: None,
             told_ask: None,
             told_limit: false,
+            askers: Vec::new(),
+            asked_through: Vec::new(),
+            answers: Vec::new(),
             limited_at: None,
             context: None,
             tools: None,
@@ -6898,6 +6919,7 @@ impl Live {
 
     /// Keeps what the turn that ran did, as ending now with `outcome`.
     fn keep_turn(&mut self, store: &Store, id: String, outcome: TurnOutcome) {
+        self.note_answers(store, outcome);
         self.end_memory_turn(store, outcome);
         self.keep_for_journal(store, &id, outcome);
         let started = self.run.as_ref().map(|run| now() - run.started.elapsed().as_secs_f64());
@@ -7006,6 +7028,7 @@ impl Live {
     /// to it, or as the notice it is. A queued message keeps its id, so that the client can tell
     /// which waiting row it replaces.
     fn append_queued(&mut self, store: &Store, queued: Queued) -> anyhow::Result<()> {
+        self.take_asked(store, &queued.id, &queued.text, queued.notice.as_ref());
         match &mut self.tally {
             Some(tally) => tally.steered(),
             None => self.tally = Some(Tally::new(starter_of(&queued), queued.by.device_key(), now())),

@@ -2484,8 +2484,12 @@ fn agent_row(
     let stoppable = agent.working() && agent.thread_id.is_some();
     let open = {
         let (id, thread, server_id) = (agent.id.clone(), agent.thread_id.clone(), agent.server_id.clone());
+        let bot = agent.bot.as_ref().map(|bot| bot.bot_id.clone());
         move |store: &mut Store, cx: &mut Context<Store>| {
             store.visit_agent(id.clone());
+            if let Some(bot_id) = &bot {
+                return store.open_bot_of_agent(server_id.as_deref(), bot_id, cx);
+            }
             match (&thread, &server_id) {
                 (Some(thread), Some(server_id)) => store.open_thread_on(server_id, thread, cx),
                 (Some(thread), None) => store.open_started_thread(thread, cx),
@@ -2504,7 +2508,11 @@ fn agent_row(
     let (hover_view, hover_id) = (view.clone(), agent.id.clone());
     let menu_store = store.clone();
     let (menu_open, menu_stop) = (open.clone(), stop.clone());
-    let menu_title = if agent.thread_id.is_none() { "Show What It Did" } else { "Open Thread" };
+    let menu_title = match (&agent.bot, &agent.thread_id) {
+        (Some(_), _) => "Open Chat",
+        (None, None) => "Show What It Did",
+        (None, Some(_)) => "Open Thread",
+    };
     // The stop button is as far from the row's top as the title's line is.
     let stop_top = 8. - (ControlSize::Small.height() - 18.) / 2. + super::ROW_MARGIN;
     div()
@@ -2522,7 +2530,7 @@ fn agent_row(
                 .flex()
                 .items_start()
                 .gap(px(10.))
-                .child(AgentAvatar::new(agent.agent).state(agent.state))
+                .child(AgentAvatar::new(agent.agent).state(agent.state).bot(agent.bot.clone()))
                 .child(
                     div()
                         .flex_1()

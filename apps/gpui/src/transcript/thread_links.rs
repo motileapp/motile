@@ -177,6 +177,14 @@ impl Store {
         };
         self.open_thread_link(&thread_links::url(Some(server), &chat_id), cx);
     }
+
+    /// Opens the chat of the bot an agent's row is, which answered what it was asked: on the row's
+    /// server when it has one, else on the open thread's.
+    pub fn open_bot_of_agent(&mut self, server_id: Option<&str>, bot_id: &str, cx: &mut Context<Self>) {
+        let open = self.selected_thread().map(|thread| thread.server_id.clone());
+        let Some(server) = server_id.map(str::to_string).or(open) else { return };
+        self.open_link(&thread_links::bot_url(&server, bot_id), cx);
+    }
 }
 
 /// The chip the pointer is on in the text `owner`, if any, with where it is in the window.

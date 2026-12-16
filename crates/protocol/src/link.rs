@@ -6,7 +6,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::wire::{Access, Actor, Agent, AgentNotice, Item, Thread};
+use crate::wire::{Access, Actor, Agent, AgentNotice, BotFace, Item, Thread};
 
 pub const LINK_ALPN: &[u8] = b"motile-link/1";
 
@@ -61,6 +61,16 @@ pub struct RemoteCaller {
     /// It is a bot's routine, run while the user may be away: it only drives the threads it started.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub routine: bool,
+    /// The bot whose chat it is, which asks as itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<CallerBot>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct CallerBot {
+    pub id: String,
+    pub name: String,
+    pub face: BotFace,
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

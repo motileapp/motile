@@ -1614,6 +1614,8 @@ data class AgentInfo(
     /** The other server its thread is on, and that server's name. */
     val serverID: String? = null,
     val server: String? = null,
+    /** The bot that answered what it was asked, whose face it shows and whose chat it opens. */
+    val bot: GroupFace? = null,
 ) {
     constructor(json: JSON) : this(
         id = json.string("id"),
@@ -1637,6 +1639,7 @@ data class AgentInfo(
         pinned = json.bool("pinned"),
         serverID = json.optionalString("server_id"),
         server = json.optionalString("server"),
+        bot = json.obj("bot")?.let(GroupFace::of),
     )
 
     val working: Boolean get() = status == ToolStatus.Running

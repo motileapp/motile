@@ -71,11 +71,6 @@ class FaceDrawing(val size: Float = 24f, val stroke: Float = 2f, private val bod
         }
     }
 
-    /** What the square leaves under the outline's stroke, as a share of its side. */
-    val marginBelow: Float by lazy {
-        if (size <= 0f || body.isEmpty()) 0f else ((size - (outline(size).getBounds().bottom + stroke / 2)) / size).coerceAtLeast(0f)
-    }
-
     /** Where the eyes' middle is, down from the top, as a share of the face's height. */
     val eyesMiddle: Float
         get() = if (eyes.isEmpty() || size <= 0f) 0.5f else eyes.map { (it.top + it.bottom) / 2 }.average().toFloat() / size

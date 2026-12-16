@@ -20,6 +20,7 @@ use motile_protocol::wire::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bot_mentions::KnownBot;
 use crate::model_mentions::{self, KnownModel};
 use crate::server_mentions::{self, KnownServer};
 
@@ -110,6 +111,18 @@ impl MessageAvatar {
     }
 }
 
+/// The bot that asked a message with ask_bot, as its avatar shows it.
+fn asking_bot(by: &Actor) -> Option<ChipMember> {
+    let Actor::Bot { bot_id, name, face: Some(face) } = by else { return None };
+    Some(ChipMember {
+        bot_id: bot_id.clone(),
+        name: name.clone(),
+        drawing: Box::new(crate::bots::drawing(face.shape)),
+        color: face.color.token().to_string(),
+        written: None,
+    })
+}
+
 /// What the card an avatar opens says of who sent the message.
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct MessageSender {
@@ -165,6 +178,9 @@ pub enum RowKind {
         avatar: MessageAvatar,
         #[serde(skip_serializing_if = "MessageSender::is_empty")]
         sender: MessageSender,
+        /// The bot that asked it with ask_bot, whose face is its avatar and opens its card.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sender_bot: Option<ChipMember>,
         /// In a chat the reply under it starts with work, as an agent it started, which keeps no
         /// room above it: the message keeps a speaker's gap under it instead.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -420,6 +436,9 @@ pub struct AgentRow {
     /// Where it is in the card of an open group.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub card: Option<CardPlace>,
+    /// The bot it heard from, whose face it shows in place of the agent's logo.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<ChipMember>,
 }
 
 impl AgentRow {
@@ -444,6 +463,7 @@ impl AgentRow {
             server_id: view.server_id,
             server: view.server,
             card: None,
+            bot: view.bot,
         }
     }
 
@@ -534,6 +554,8 @@ pub struct Places {
     pub models: Vec<KnownModel>,
     /// The account's servers, which name the chips of the servers the messages name.
     pub servers: Vec<KnownServer>,
+    /// The account's bots, which name the chips of the bots the messages name.
+    pub bots: Vec<KnownBot>,
 }
 
 impl Places {
@@ -548,6 +570,7 @@ impl Places {
             names,
             models: Vec::new(),
             servers: Vec::new(),
+            bots: Vec::new(),
         }
     }
 
@@ -1523,16 +1546,19 @@ fn name_servers(rows: &mut [Cow<'_, Row>], places: &Places) {
     }
 }
 
-/// Names the models the messages name by the servers' names for them, and the servers they name.
+/// Names the models the messages name by the servers' names for them, and the servers and the bots
+/// they name.
 fn name_mentions(rows: &mut [Cow<'_, Row>], places: &Places) {
     for row in rows {
         let (RowKind::User { skills, .. } | RowKind::Queued { skills, .. }) = &row.kind else { continue };
-        if !skills.iter().any(|chip| chip.model.is_some() || chip.server.is_some()) {
+        let bot = |chip: &SkillChip| chip.member.as_ref().is_some_and(|member| member.written.is_some());
+        if !skills.iter().any(|chip| chip.model.is_some() || chip.server.is_some() || bot(chip)) {
             continue;
         }
         let mut named = skills.clone();
         let models = model_mentions::name(&mut named, &places.models);
-        if !(server_mentions::name(&mut named, &places.servers) || models) {
+        let servers = server_mentions::name(&mut named, &places.servers);
+        if !(crate::bot_mentions::name(&mut named, &places.bots) || servers || models) {
             continue;
         }
         if let RowKind::User { skills, .. } | RowKind::Queued { skills, .. } = &mut row.to_mut().kind {
@@ -2241,8 +2267,19 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             let at = item.created_at;
             let avatar = MessageAvatar::of(by);
             let sender = MessageSender::of(by, item.seq == 0);
-            let kind =
-                RowKind::User { text, links, skills, attachments, at, collapsible, avatar, sender, work_below: false };
+            let sender_bot = asking_bot(by);
+            let kind = RowKind::User {
+                text,
+                links,
+                skills,
+                attachments,
+                at,
+                collapsible,
+                avatar,
+                sender,
+                sender_bot,
+                work_below: false,
+            };
             vec![row(0, kind)]
         }
         ItemKind::Assistant { text } => {
@@ -2482,6 +2519,10 @@ pub struct ChipMember {
     pub drawing: Box<crate::bots::FaceDrawing>,
     /// The colour token its face is drawn in, as `bot-blue`.
     pub color: String,
+    /// The link that names a bot outside a group chat, as the text writes it; a member is `@` and
+    /// its name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written: Option<String>,
 }
 
 /// The @mentions of `text` that name a member of `members`, the longest name that fits, as chips
@@ -2520,6 +2561,7 @@ pub fn mention_chips(text: &str, members: &[MemberView]) -> Vec<SkillChip> {
                 name: member.name.clone(),
                 drawing: Box::new(member.drawing.clone()),
                 color: member.color.to_string(),
+                written: None,
             }),
             model: None,
             server: None,
@@ -2590,8 +2632,8 @@ pub struct ChipFile {
 }
 
 /// The chips of a message: the skills it starts by their `$name`s, the threads it links to, the
-/// replies it quotes or answers, and the models and the servers it names, by what the text writes
-/// until `name_mentions`.
+/// replies it quotes or answers, and the models, the servers and the bots it names, by what the
+/// text writes until `name_mentions`.
 pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let threads = thread_links::links(text);
     let pointers = quotes::pointers(text);
@@ -2656,7 +2698,10 @@ pub fn skill_chips(text: &str, skills: &[SkillMention]) -> Vec<SkillChip> {
     let models = models.map(|mention| crate::model_mentions::chip(text, mention));
     let servers = motile_protocol::server_mentions::mentions(text);
     let servers = servers.iter().map(|mention| crate::server_mentions::chip(text, mention));
-    let mut chips: Vec<SkillChip> = skills.chain(threads).chain(quoted).chain(models).chain(servers).collect();
+    let bots = motile_protocol::bot_mentions::mentions(text);
+    let bots = bots.iter().map(|mention| crate::bot_mentions::chip(text, mention));
+    let mut chips: Vec<SkillChip> =
+        skills.chain(threads).chain(quoted).chain(models).chain(servers).chain(bots).collect();
     chips.sort_by_key(|chip| chip.start);
     chips
 }
@@ -2779,6 +2824,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             name: member.name.clone(),
             drawing: Box::new(member.drawing.clone()),
             color: member.color.to_string(),
+            written: None,
         });
         let at = by_id.get(shown[start].item.as_str()).map(|item| item.created_at);
         for (index, row) in shown[start..end].iter_mut().enumerate() {
@@ -3169,6 +3215,12 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
             let count = input["ids"].as_array().map_or(0, Vec::len);
             let target = if count == 1 { "an agent".to_string() } else { format!("{count} agents") };
             ("tool", verb(doing, did), target, String::new(), String::new())
+        }
+        "mcp__motile__ask_bot" => {
+            let output: Value =
+                call.output.as_deref().and_then(|output| serde_json::from_str(output).ok()).unwrap_or_default();
+            let bot = output["bot"]["name"].as_str().map_or_else(|| text("bot"), str::to_string);
+            ("agent", verb("Asking", "Asked"), bot, text("question"), String::new())
         }
         "mcp__motile__message_agent" => {
             ("tool", verb("Messaging", "Messaged"), "an agent".to_string(), text("text"), String::new())
@@ -4131,6 +4183,8 @@ mod tests {
             repair: false,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
         let notice = Item { created_at: 12.0, ..item("n", 5, ItemKind::Notice { notice, text: String::new() }) };
         let mut transcript = Transcript::new("");
@@ -4146,6 +4200,27 @@ mod tests {
         transcript.set_agents(&[started(ToolStatus::Succeeded, Some(30_000))], &HashMap::new());
         let done = agent_row(&transcript, 0);
         assert_eq!((done.state, done.at, done.duration_ms), (AgentState::Done, None, Some(30_000)));
+    }
+
+    #[test]
+    fn a_notice_of_a_bots_reply_is_a_row_with_the_bots_face() {
+        let notice = AgentNotice {
+            thread_id: "juniper-chat".into(),
+            title: "Juniper".into(),
+            event: NoticeEvent::Finished,
+            agent: Agent::Claude,
+            summary: Some("All three deploys went out fine.".into()),
+            repair: false,
+            server: Some("workshop".into()),
+            journal_only: false,
+            bot: Some(motile_protocol::wire::NoticeBot { id: "juniper".into(), face: Default::default() }),
+            chain: Vec::new(),
+        };
+        let mut transcript = Transcript::new("");
+        transcript.load(vec![item("n", 0, ItemKind::Notice { notice, text: String::new() })]);
+        let heard = agent_row(&transcript, 0);
+        let bot = heard.bot.expect("the row shows the bot");
+        assert_eq!((bot.bot_id.as_str(), bot.name.as_str()), ("juniper", "Juniper"));
     }
 
     #[test]
@@ -4220,7 +4295,7 @@ mod tests {
             item(id, seq, ItemKind::MemberTurn { bot_id: bot_id.into(), name: name.into(), face, quiet })
         };
         let by = |mut item: Item, bot_id: &str, name: &str| {
-            item.actor = Actor::Bot { bot_id: bot_id.into(), name: name.into() };
+            item.actor = Actor::Bot { bot_id: bot_id.into(), name: name.into(), face: None };
             item
         };
         let mut transcript = Transcript::new("");
@@ -4819,6 +4894,7 @@ mod tests {
             moved_from: moved_from.map(|(server, since)| (Moved::new(false, &at(server), "studio".into()), since)),
             models: Vec::new(),
             servers: Vec::new(),
+            bots: Vec::new(),
         }
     }
 
@@ -5172,7 +5248,7 @@ mod tests {
             )
         };
         let by = |mut item: Item, bot_id: &str| {
-            item.actor = Actor::Bot { bot_id: bot_id.into(), name: bot_id.into() };
+            item.actor = Actor::Bot { bot_id: bot_id.into(), name: bot_id.into(), face: None };
             at(item, 10.0)
         };
         let face = |bot_id: &str| MemberView {

@@ -12,7 +12,7 @@ use gpui_kit::component::input::{InlineToken, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::markdown::utf16_len;
-use motile_core::render::rows::SkillChip;
+use motile_core::render::rows::{ChipMember, SkillChip};
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
 use super::{Composer, strips};
@@ -178,7 +178,7 @@ impl Composer {
             PickKind::Skill => skill_token(&pick.name, pick.label, false),
             PickKind::Command => skill_token(&pick.name, pick.label, true),
             PickKind::Thread(link) | PickKind::Model(link) | PickKind::Server(link) => token(link, pick.label),
-            PickKind::Mention(bot_id) => mention_token(&pick.name, &bot_id),
+            PickKind::Mention(member) => mention_token(&member, pick.label),
         };
         self.text.update(cx, |text, cx| {
             let Some(typed) = skill_word(&text.value(), text.cursor()) else { return };
@@ -195,7 +195,9 @@ impl Composer {
         let c = colors(cx);
         let skills = &self.store.read(cx).skills;
         let ours = skills.scope == self.scope;
-        let mentions = skills.menu.as_ref().is_some_and(|menu| menu.rows.iter().any(|row| row.member.is_some()));
+        let mentions = self.scope == ComposerScope::Main
+            && self.store.read(cx).selected_group().is_some()
+            && skills.menu.as_ref().is_some_and(|menu| menu.typed.starts_with('@'));
         let content = match skills.menu.as_ref().filter(|_| ours) {
             Some(menu) => Some(self.skill_list(Rc::new(menu.rows.clone()), skills.highlight, cx)),
             None if ours && skills.loading => Some(loading_row(cx)),
@@ -207,7 +209,7 @@ impl Composer {
                 .occlude()
                 .shadow(c.shadow(theme::ShadowSize::Lg, theme::Opacity::Shadow))
                 .child(div().flex_1().min_w_0().child(content));
-            // The members to mention float apart from the composer, as a menu of their own.
+            // A group chat's mentions float apart from the composer, as a menu of their own.
             let strip =
                 strip.when(mentions, |strip| strip.mb_0().pb_0().border_b_1().rounded(px(strips::STRIP_RADIUS)));
             div().absolute().bottom(px(if mentions { MENTION_GAP } else { 0. })).left_0().right_0().child(strip)
@@ -253,14 +255,11 @@ impl Composer {
         // Motile's own commands, the members, the servers, the models and the threads aren't
         // skills, and say what they are.
         let size = IconSize::text(skill_chip::TEXT_SIZE);
-        let face = || match crate::transcript::thread_links::bot_lead(row.member.as_deref().unwrap_or_default(), cx) {
-            skill_chip::Lead::Face(drawing, color) => {
-                crate::ui::bot_face::bot_face(&drawing, color, size.side()).into_any_element()
-            }
-            _ => icons::symbol(skill_chip::Kind::Member.symbol(), size).text_color(c.foreground).into_any_element(),
-        };
         let lead = match (&row.model, &row.link, row.source.as_str()) {
-            _ if row.member.is_some() => face(),
+            _ if let Some(member) = &row.member => {
+                let color = crate::ui::bot_face::face_color(&member.color, cx);
+                crate::ui::bot_face::bot_face(&member.drawing, color, size.side()).into_any_element()
+            }
             _ if let Some(server) = &row.server => icons::symbol(crate::models::server_icon_named(&server.icon), size)
                 .text_color(c.foreground)
                 .into_any_element(),
@@ -359,20 +358,21 @@ fn skill_token(name: &str, label: impl Into<SharedString>, command: bool) -> Inl
     token(format!("{}{name}", if command { '/' } else { '$' }), label)
 }
 
-/// A group chat member's chip, which stands for its `@name` and knows its bot by its id.
-fn mention_token(name: &str, bot_id: &str) -> InlineToken {
-    InlineToken::new(crate::transcript::mention_cards::member_url(bot_id), format!("@{name}"))
-        .with_label(name.to_string())
+/// A bot's chip, which knows its bot by its id and stands for the link that names it, or for a group
+/// chat's member its `@name`.
+fn mention_token(member: &ChipMember, label: impl Into<SharedString>) -> InlineToken {
+    let written = member.written.clone().unwrap_or_else(|| format!("@{}", member.name));
+    InlineToken::new(crate::transcript::mention_cards::member_url(&member.bot_id), written).with_label(label)
 }
 
 /// A chip of `spans`: a server's or a model's stands for its mention, a member's for its `@name`,
-/// a thread's, a quote's or an answer's for its link.
+/// a bot's, a thread's, a quote's or an answer's for its link.
 fn span_token(span: SkillSpan) -> InlineToken {
     if let Some(server) = span.server {
         return token(server.written, span.label);
     }
     if let Some(member) = span.member {
-        return mention_token(&member.name, &member.bot_id);
+        return mention_token(&member, span.label);
     }
     match (span.model, span.quote, span.thread) {
         (Some(model), _, _) => token(model.written, span.label),

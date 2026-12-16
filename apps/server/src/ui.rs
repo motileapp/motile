@@ -311,6 +311,8 @@ note = Badge(\"Tuesday was the best day\", \"success\")";
             repair: true,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
         item(id, ItemKind::Notice { notice, text: String::new() })
     }

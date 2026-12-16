@@ -90,6 +90,7 @@ import app.motile.core.Activity
 import app.motile.core.AgentState
 import app.motile.core.FoundMarks
 import app.motile.core.FoundSpan
+import app.motile.core.GroupFace
 import app.motile.core.MovedThread
 import app.motile.core.ShownIn
 import app.motile.core.Time
@@ -126,6 +127,7 @@ import app.motile.ui.CopyButton
 import app.motile.ui.Dropdown
 import app.motile.ui.GatewayMark
 import app.motile.ui.HighlightButton
+import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Spinner
 import app.motile.ui.Text
@@ -193,7 +195,7 @@ fun ticking(running: Boolean): Double {
     return now
 }
 
-private object Bubble {
+internal object Bubble {
     const val PADDING = 14f
     val avatarGap = 8.dp
 }
@@ -215,8 +217,8 @@ private fun bubbleRoom(): Dp = avatarSide() + Bubble.avatarGap
 
 /** The room an avatar takes at a bubble's left: none without one. */
 @Composable
-private fun avatarBeside(avatar: MessageAvatar): Dp {
-    if (avatar == MessageAvatar.None) return 0.dp
+private fun avatarBeside(user: RowModel.Kind.User): Dp {
+    if (user.avatar == MessageAvatar.None && user.senderBot == null) return 0.dp
     return avatarSide() + Bubble.avatarGap
 }
 
@@ -226,7 +228,7 @@ fun bubbleRadius(): Dp = avatarSide() / 2
 
 /** The avatar beside a message the user didn't write is a circle as tall as a bubble of one line. */
 @Composable
-private fun avatarSide(): Dp {
+fun avatarSide(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val line = remember(measurer, density) { measurer.measure("M", messageStyle).size.height }
@@ -312,7 +314,7 @@ private object Cut {
 private fun UserRow(row: RowModel, user: RowModel.Kind.User) {
     val palette = LocalPalette.current
     val text = remember(user.text, palette) { user.text.styled.get(palette) }
-    val beside = avatarBeside(user.avatar)
+    val beside = avatarBeside(user)
     if (!user.collapsible) return UserBubble(row, user, text, more = false, beside)
     // A long message counts its lines as its bubble's widest text sets them, before it is drawn.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -366,7 +368,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val stampWidth = with(density) { remember(stamp, density) { stamp?.let { BubbleStamp.ink(it, density).width } ?: 0 }.toDp() }
     Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
         val shape = RoundedCornerShape(bubbleRadius())
-        WithAvatar(user.avatar, user.sender, beside) {
+        WithAvatar(user, beside) {
             Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
                 Column(
                     Modifier
@@ -421,9 +423,13 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
 
 /** A message's bubble, with the avatar of who sent it at its left, level with its top, when it has one. */
 @Composable
-private fun WithAvatar(avatar: MessageAvatar, sender: MessageSender, beside: Dp, bubble: @Composable () -> Unit) {
-    if (avatar == MessageAvatar.None) return bubble()
-    Layout({ MessageAvatarView(avatar, sender, beside - Bubble.avatarGap); bubble() }) { measurables, constraints ->
+private fun WithAvatar(user: RowModel.Kind.User, beside: Dp, bubble: @Composable () -> Unit) {
+    val avatar = @Composable {
+        val side = beside - Bubble.avatarGap
+        if (user.senderBot != null) BotAvatarView(user.senderBot, side) else MessageAvatarView(user.avatar, user.sender, side)
+    }
+    if (user.avatar == MessageAvatar.None && user.senderBot == null) return bubble()
+    Layout({ avatar(); bubble() }) { measurables, constraints ->
         val circle = measurables[0].measure(Constraints())
         val placed = measurables[1].measure(constraints.copy(minWidth = 0))
         val right = constraints.maxWidth
@@ -454,6 +460,20 @@ private fun MessageAvatarView(avatar: MessageAvatar, sender: MessageSender, side
             Icon(agent?.symbol ?: Symbol.Server, IconSize.Lg, color = agent?.color(palette) ?: palette.foreground)
         }
         Dropdown(open, onDismiss = { open = false }) { SenderCard(avatar, sender, actions.model.threadID ?: "") { open = false } }
+    }
+}
+
+/** The circle beside a message a bot asked, with the bot's face in its colour: a button that opens the bot's card, lit while it is open. */
+@Composable
+private fun BotAvatarView(bot: GroupFace, side: Dp) {
+    val palette = LocalPalette.current
+    val store = LocalTranscript.current.store
+    HighlightButton(
+        { store.chipBotID = bot.botID },
+        Modifier.size(side).background(palette.bubble, CircleShape).semantics { contentDescription = "Asked by ${bot.name}" },
+        radius = side / 2, lit = store.chipBotID == bot.botID, fill = palette.bubbleAccent, contentAlignment = Alignment.Center,
+    ) {
+        BotFace(bot.drawing, bot.color, IconSize.Lg)
     }
 }
 
@@ -928,15 +948,19 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
             HighlightButton(
                 onClick = {
                     val thread = content.thread
-                    if (thread != null) actions.openThread(thread) else actions.openAgent(row.itemID)
+                    when {
+                        content.bot != null -> actions.openBot(content.bot.botID, content.serverID)
+                        thread != null -> actions.openThread(thread)
+                        else -> actions.openAgent(row.itemID)
+                    }
                 },
                 modifier = Modifier.fillMaxSize().bleed(AgentRow.bleed),
-                enabled = content.opens,
+                enabled = content.opens || content.bot != null,
                 inset = PaddingValues(horizontal = lit, vertical = AgentRow.lightGap),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Row(Modifier.fillMaxSize().padding(horizontal = AgentRow.bleed), verticalAlignment = Alignment.CenterVertically) {
-                    AgentAvatar(content.agent, content.state)
+                    AgentAvatar(content.agent, content.state, bot = content.bot)
                     Spacer(Modifier.width(AgentRow.avatarGap))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
                         // The title first, then its role and its word in what room is left.
@@ -952,7 +976,7 @@ private fun AgentRow(row: RowModel, content: AgentContent) {
                         Text(content.line, Modifier.padding(top = 1.dp), size = TextSize.Xs, color = color, maxLines = 1, inlineContent = GatewayMark.content(color, TextSize.Xs))
                     }
                     if (time.isNotEmpty()) Text(time, Modifier.padding(start = 12.dp), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedStrongerForeground, maxLines = 1)
-                    AgentRowChevron(open = false, shown = content.opens)
+                    AgentRowChevron(open = false, shown = content.opens || content.bot != null)
                 }
             }
         }

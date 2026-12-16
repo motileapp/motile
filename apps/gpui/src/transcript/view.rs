@@ -19,6 +19,7 @@ use motile_core::render::rows::{ChipMember, RowKind};
 use super::model::{FADE, Item, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use super::selection_bar::{Release, WithSelectionBar};
+use super::sender::AVATAR_FACE;
 use crate::store::Store;
 use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
@@ -1166,9 +1167,10 @@ impl Render for TranscriptView {
     }
 }
 
-/// The faces of a group chat's members over the rows, each beside the last bubble of its run, in
-/// the column `width` wide. As Telegram's avatars, a face rides the composer's top, as far over it as
-/// the jump to the end, held beside its run's bubbles. The composer starts `COMPOSER_GAP` into `bottom`.
+/// The faces of a group chat's members over the rows, each in a circle outlined as its bubbles are,
+/// beside the last bubble of its run, in the column `width` wide. As Telegram's avatars, a face
+/// rides the composer's top, as far over it as the jump to the end, held beside its run's bubbles.
+/// The composer starts `COMPOSER_GAP` into `bottom`.
 fn chat_faces(
     list: ListState,
     items: Rc<Vec<Item>>,
@@ -1183,10 +1185,17 @@ fn chat_faces(
             let line = f32::from(bounds.bottom()) - bottom + over_composer;
             let left = bounds.center().x - px(width / 2.);
             let scale = window.scale_factor();
+            let border = colors(cx).border;
+            let (side, inset) = (px(rows::CHAT_FACE), px((rows::CHAT_FACE - AVATAR_FACE.side()) / 2.));
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 for (member, top) in placed_faces(&list, &items, &rows, line) {
                     let top = ((top + 0.001) * scale).floor() / scale;
-                    let face = Bounds::new(point(left, px(top)), size(px(rows::CHAT_FACE), px(rows::CHAT_FACE)));
+                    let circle = Bounds::new(point(left, px(top)), size(side, side));
+                    window.paint_quad(quad(circle, side / 2., transparent_black(), px(1.), border, BorderStyle::Solid));
+                    let face = Bounds::new(
+                        circle.origin + point(inset, inset),
+                        size(px(AVATAR_FACE.side()), px(AVATAR_FACE.side())),
+                    );
                     let color = crate::ui::bot_face::face_color(&member.color, cx);
                     crate::ui::bot_face::paint_face_in(&member.drawing, color, face, window);
                 }
@@ -1232,7 +1241,7 @@ fn placed_faces<'a>(
             continue;
         };
         let bottom = list.bounds_for_item(last).map_or(f32::INFINITY, |bounds| f32::from(bounds.bottom()));
-        faces.push((member, rows::chat_face_top(&member.drawing, top, bottom, line)));
+        faces.push((member, rows::chat_face_top(top, bottom, line)));
     }
     faces
 }

@@ -178,7 +178,7 @@ private struct AgentRow: View, Equatable {
             open()
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                AgentAvatar(agent: agent.agent, state: agent.state)
+                AgentAvatar(agent: agent.agent, state: agent.state, bot: agent.bot)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
                         Text(agent.title)
@@ -239,7 +239,7 @@ private struct AgentRow: View, Equatable {
         }
         .onHover { hovered = $0 }
         .contextMenu {
-            Button(agent.threadID == nil ? "Show What It Did" : "Open Thread") { open() }
+            Button(agent.bot != nil ? "Open Chat" : agent.threadID == nil ? "Show What It Did" : "Open Thread") { open() }
             if stoppable { Button("Stop Agent") { stop() } }
         }
     }
@@ -256,6 +256,7 @@ private struct AgentRow: View, Equatable {
 
     private func open() {
         store.rightPanel.visit(agent: agent.id)
+        if let bot = store.bot(agent.bot?.botID) { return store.openChat(of: bot) }
         if let thread = agent.threadID, let server = agent.serverID { return store.openThread(thread, on: server) }
         if let thread = agent.threadID { return store.openStartedThread(thread) }
         store.rightPanel.showAgent(agent.id)

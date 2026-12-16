@@ -856,15 +856,24 @@ impl Store {
         Ok(())
     }
 
-    /// The thread's own items from its last message on: what its last turn did.
-    pub fn last_turn(&self, thread_id: &str) -> rusqlite::Result<Vec<Item>> {
+    /// The thread's own items from its last message on: what its last turn did. The messages
+    /// `later` start the turn after it.
+    pub fn last_turn(&self, thread_id: &str, later: &[String]) -> rusqlite::Result<Vec<Item>> {
         let connection = self.connection();
         let mut statement = connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 ORDER BY seq DESC")?;
         let mut rows = statement.query([thread_id])?;
-        let mut items = Vec::new();
+        let mut items: Vec<Item> = Vec::new();
         while let Some(row) = rows.next()? {
             let Ok(item) = serde_json::from_str::<Item>(&row.get::<_, String>(0)?) else { continue };
             let starts = matches!(item.kind, ItemKind::User { .. } | ItemKind::Notice { .. });
+            if starts && later.contains(&item.id) {
+                continue;
+            }
+            // The turn before ended here, after a message given too late for it.
+            let ends = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. });
+            if ends(&item) && items.iter().any(ends) {
+                break;
+            }
             if item.parent.is_none() {
                 items.push(item);
             }

@@ -166,7 +166,7 @@ pub fn agent_bar(store: &Entity<Store>, agent: &AgentView, cx: &App) -> impl Int
         .border_color(c.border_composer)
         .shadow(c.shadow(theme::ShadowSize::Lg, theme::Opacity::Shadow))
         .block_mouse_except_scroll()
-        .child(AgentAvatar::new(agent.agent).state(agent.state))
+        .child(AgentAvatar::new(agent.agent).state(agent.state).bot(agent.bot.clone()))
         .child(
             div()
                 .min_w_0()
