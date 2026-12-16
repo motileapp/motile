@@ -9,11 +9,15 @@ use serde::de::DeserializeOwned;
 
 use crate::auth_api::{
     ApiError, DevLoginRequest, DevLoginResponse, DeviceKind, DeviceNameRequest, EnrollRequest, EnrollResponse,
-    EnrollToken, ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, RelayRequest, SealedAlert,
+    EnrollToken, ExchangeRequest, Me, PushRegistration, PushTarget, PushWork, PushedAlerts, RelayRequest, SealedAlert,
     ServerIconRequest, ServerLink, ServerLinksRequest, ServerSettingsRequest, enroll_message, link_message,
 };
 use crate::identity::{DeviceKey, sha256_hex, sign_request};
 use crate::{APP_REDIRECT, now};
+
+/// How long pushing alerts may take: the auth server answers once its delivery to every phone,
+/// tried twice, ended.
+const PUSH_ALERTS_WITHIN: Duration = Duration::from_secs(40);
 
 #[derive(Clone)]
 pub struct AuthClient {
@@ -214,11 +218,12 @@ impl AuthClient {
         self.send(self.signed(key, Method::GET, "/api/push/targets", b"")).await
     }
 
-    /// Pushes alerts a server sealed for the account's phones.
-    pub async fn push_alerts(&self, key: &DeviceKey, alerts: &[SealedAlert]) -> anyhow::Result<()> {
+    /// Pushes alerts a server sealed for the account's phones, and gives back the phones it couldn't.
+    pub async fn push_alerts(&self, key: &DeviceKey, alerts: &[SealedAlert]) -> anyhow::Result<Vec<String>> {
         let body = serde_json::to_vec(alerts)?;
-        let _: serde_json::Value = self.send(self.signed(key, Method::POST, "/api/push/alerts", &body)).await?;
-        Ok(())
+        let request = self.signed(key, Method::POST, "/api/push/alerts", &body).timeout(PUSH_ALERTS_WITHIN);
+        let pushed: PushedAlerts = self.send(request).await?;
+        Ok(pushed.failed)
     }
 
     /// Pushes what a server's agents are doing to the account's phones.

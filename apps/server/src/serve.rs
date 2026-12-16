@@ -25,7 +25,7 @@ use tokio::sync::{Notify, watch};
 
 use crate::access::Access;
 use crate::activity::{self as kept, Sender};
-use crate::alerts::Alerts;
+use crate::alerts::{Alerts, ConnectionActivity};
 use crate::backup::Backup;
 use crate::hub::{FolderTaken, GitRun, Hub, NewMessage, ThreadSubscription};
 use crate::media::MediaStore;
@@ -94,6 +94,8 @@ struct Caller {
     /// The client speaks `PACKED_ALPN`, and with it this server's protocol: it reads compressed
     /// messages and `TextDone`.
     packed: bool,
+    /// What it told of the user being active.
+    active: ConnectionActivity,
 }
 
 impl Caller {
@@ -196,7 +198,12 @@ impl Server {
         self.clients.add(&connection);
         self.hub.client_connected(&device);
         let packed = connection.alpn() == PACKED_ALPN;
-        let caller = Arc::new(Caller { device: device.clone(), connection: connection.clone(), packed });
+        let caller = Arc::new(Caller {
+            device: device.clone(),
+            connection: connection.clone(),
+            packed,
+            active: ConnectionActivity::default(),
+        });
         let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
         let reason = loop {
             tokio::select! {
@@ -224,6 +231,7 @@ impl Server {
         tracing::info!(device, reason, "client disconnected");
         self.clients.remove(&connection);
         self.hub.client_disconnected(&device);
+        self.alerts.left(&device, &caller.active, true);
     }
 
     /// Serves another server of the account, which says what it wants on a stream for each request.
@@ -273,6 +281,14 @@ impl Server {
             Request::Ping => Ok(Message::Pong),
             Request::WatchStats => return follow_stats(send).await,
             Request::WatchAlerts => return follow_alerts(send, self.alerts.watch()).await,
+            Request::Pressed { ago_secs } => {
+                self.alerts.pressed(&caller.device, &caller.active, ago_secs);
+                Ok(Message::Ok)
+            }
+            Request::Left => {
+                self.alerts.left(&caller.device, &caller.active, false);
+                Ok(Message::Ok)
+            }
             Request::WatchSkills => return follow_skills(send, hub.watch_skills()).await,
             Request::WatchVoice => return self.voice.follow(send).await,
             Request::Voice { engine, language, translate, prompt } => {

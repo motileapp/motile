@@ -1663,6 +1663,14 @@ pub enum Request {
     /// What the user would want to hear of the server's threads: `Alert` answers with each, as it
     /// happens, until the client stops listening.
     WatchAlerts,
+    /// The user clicked, scrolled, typed or touched in the client, in front, `ago_secs` ago. While
+    /// the user is active the phones aren't pushed alerts. `Ok` answers.
+    Pressed {
+        ago_secs: f64,
+    },
+    /// The client isn't in front any more: what the user pressed before doesn't make them active,
+    /// until it is told again. `Ok` answers.
+    Left,
     /// The server's screen, `width` by `height` at most, and control of it: the stream carries
     /// `screen::Packet`s back and `screen::ScreenInput`s on, until either end stops.
     WatchScreen {

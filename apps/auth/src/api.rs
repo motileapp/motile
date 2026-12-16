@@ -11,7 +11,7 @@ use axum::extract::{ConnectInfo, Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use motile_protocol::auth_api::{
     DevLoginRequest, DevLoginResponse, DeviceKind, DeviceNameRequest, EnrollRequest, EnrollResponse, EnrollToken,
-    ExchangeRequest, Me, PushRegistration, PushService, PushTarget, PushWork, RelayRequest, SealedAlert,
+    ExchangeRequest, Me, PushRegistration, PushService, PushTarget, PushWork, PushedAlerts, RelayRequest, SealedAlert,
     ServerIconRequest, ServerLink, ServerLinksRequest, ServerSettingsRequest, Session, SessionRequest, device_name,
     enroll_message, link_message, server_icon,
 };
@@ -508,7 +508,10 @@ pub async fn push_targets(
 }
 
 /// Pushes each alert to its phone if the phone is the server's account's and wants that kind;
-/// skips the others.
+/// skips the others. It answers once they are delivered, so that a server's next alert can't
+/// overtake them and take the place of a newer one of the same thread, but delivers them even
+/// if the server stops waiting. Each phone gets its alerts in order, all phones at once. It
+/// answers with the phones it couldn't push to, for the server to try again.
 pub async fn push_alerts(
     State(state): State<AppState>,
     method: Method,
@@ -527,15 +530,28 @@ pub async fn push_alerts(
             phone.registration.choices.might_want(alert.kind).then(|| (phone.clone(), alert))
         })
         .collect();
-    if !deliveries.is_empty() {
-        let state = state.clone();
-        tokio::spawn(async move {
-            for (phone, alert) in deliveries {
-                state.push.alert(&state.db, &phone, &alert).await;
-            }
-        });
+    let mut by_phone: Vec<(Phone, Vec<SealedAlert>)> = Vec::new();
+    for (phone, alert) in deliveries {
+        match by_phone.iter_mut().find(|(each, _)| each.device == phone.device) {
+            Some((_, alerts)) => alerts.push(alert),
+            None => by_phone.push((phone, vec![alert])),
+        }
     }
-    Ok(Json(json!({ "ok": true })))
+    let delivering = tokio::spawn(async move {
+        let mut phones = tokio::task::JoinSet::new();
+        for (phone, alerts) in by_phone {
+            let state = state.clone();
+            phones.spawn(async move {
+                let delivered = state.push.alerts(&state.db, &phone, &alerts).await;
+                (!delivered).then_some(phone.device)
+            });
+        }
+        phones.join_all().await.into_iter().flatten().collect()
+    });
+    let Ok(failed) = delivering.await else {
+        return Err(AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong"));
+    };
+    Ok(Json(json!(PushedAlerts { failed })))
 }
 
 /// Keeps what the server's agents are doing for each of the account's phones it was sealed for,

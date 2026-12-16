@@ -140,6 +140,10 @@ pub enum Command {
     Input {
         #[serde(default)]
         idle_secs: f64,
+        /// How long ago the user last pressed a key, clicked, scrolled or touched, where the client
+        /// tells it apart from the pointer only moving; `idle_secs` otherwise.
+        #[serde(default)]
+        pressed_secs: Option<f64>,
     },
     /// The device changed networks: what waits to dial again dials now.
     NetworkChanged,

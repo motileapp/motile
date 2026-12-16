@@ -520,7 +520,7 @@ fn watch_input(window: &mut Window) {
     });
     window.on_mouse_event(|_: &MouseMoveEvent, phase, _, _| {
         if phase == DispatchPhase::Capture {
-            crate::store::engaged::touched();
+            crate::store::engaged::moved();
         }
     });
     window.on_mouse_event(|_: &ScrollWheelEvent, phase, _, _| {

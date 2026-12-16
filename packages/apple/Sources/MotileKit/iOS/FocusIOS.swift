@@ -7,7 +7,15 @@ import UIKit.UIGestureRecognizerSubclass
 /// the system's, like Control Center or the app switcher, over it. And when they last touched it,
 /// typed in it, or pressed a key of a keyboard, a shortcut too.
 final class FocusWatch {
-    private(set) var lastInput: Date?
+    private(set) var lastInput: Date? {
+        didSet { lastPress = ProcessInfo.processInfo.systemUptime }
+    }
+    /// When they last touched or pressed a key, on the clock that doesn't jump with the wall clock.
+    private var lastPress: TimeInterval?
+
+    var pressedAgo: TimeInterval? {
+        lastPress.map { ProcessInfo.processInfo.systemUptime - $0 }
+    }
     private var changed: () -> Void = {}
 
     var focused: Bool {

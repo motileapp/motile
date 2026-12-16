@@ -82,7 +82,9 @@ final class Engagement: @unchecked Sendable {
     private func sendInput() {
         guard sent?.focused == true, let latest = focus.lastInput, latest.timeIntervalSince(inputSent) > 0.5 else { return }
         inputSent = latest
-        store?.core.send("input", ["idle_secs": max(Date().timeIntervalSince(latest), 0)])
+        // Never pressed yet is a time the core takes as none.
+        let pressed = focus.pressedAgo.map { max($0, 0) } ?? -1
+        store?.core.send("input", ["idle_secs": max(Date().timeIntervalSince(latest), 0), "pressed_secs": pressed])
     }
 }
 
