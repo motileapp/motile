@@ -314,8 +314,9 @@ enum ProgramFields {
             oneLine: true)
         read += look.lineHeight
         readWidth = min(room, max(readWidth, timeWidth))
-        let toggle = ControlView.width(title: timer.toggle.label, symbol: timer.toggle.icon != nil, size: .small)
-        let reset = ControlView.width(title: timer.reset.label, symbol: timer.reset.icon != nil, size: .small)
+        let symbol = ProgramStyle.symbolSize(.small)
+        let toggle = ControlView.width(title: timer.toggle.label, symbol: timer.toggle.icon != nil, size: .small, symbolSize: symbol)
+        let reset = ControlView.width(title: timer.reset.label, symbol: timer.reset.icon != nil, size: .small, symbolSize: symbol)
         let buttons = toggle + timerButtonGap + reset
         let buttonHeight = ControlSize.small.height
         let side = readWidth + timerGap + buttons <= room

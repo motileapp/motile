@@ -374,6 +374,27 @@ fn opens_web_pages_and_copies() {
 }
 
 #[test]
+fn a_button_that_copied_shows_a_check_for_a_moment() {
+    let mut thread = Thread::of(
+        "root = Row([Button(\"Copy list\", @CopyToClipboard(\"milk\"), \"outline\", null, \"sm\", \"copy\"), Button(\"Shop\", @OpenUrl(\"https://motile.app\"), null, null, null, \"store\")])",
+    );
+    thread.ui(PROGRAM);
+    let copy = find(&thread.tree(), "Button", "Copy list").unwrap();
+    let shop = find(&thread.tree(), "Button", "Shop").unwrap();
+    let pressed = Instant::now();
+    thread.event(&copy, UiEvent::Press);
+    thread.event(&shop, UiEvent::Press);
+    assert_eq!(node(&thread.tree(), &copy)["icon"]["name"], "check");
+    assert_eq!(node(&thread.tree(), &copy)["label"], "Copy list");
+    assert_eq!(node(&thread.tree(), &shop)["icon"]["name"], "store");
+
+    assert!(patches(&thread.programs.wake(pressed)).is_empty(), "too soon");
+    let outs = thread.programs.wake(Instant::now() + Duration::from_secs(2));
+    assert!(!patches(&outs).is_empty());
+    assert_eq!(node(&thread.tree(), &copy)["icon"]["name"], "copy");
+}
+
+#[test]
 fn asks_before_running_a_command_without_full_access() {
     let program = "root = Col([go, Text(result.status)])\nresult = Mutation(\"run\", {command: \"npm test\"})\ngo = Button(\"Test\", @Run(result))";
     let mut thread = Thread::of(program);

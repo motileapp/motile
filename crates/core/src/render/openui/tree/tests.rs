@@ -544,6 +544,7 @@ impl UiState for Running {
             burst: 2,
             failed: false,
             in_view: true,
+            copied: false,
         }
     }
 

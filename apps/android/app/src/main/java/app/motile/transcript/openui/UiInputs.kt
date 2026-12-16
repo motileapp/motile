@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiAlign
 import app.motile.core.UiBasis
@@ -53,11 +54,13 @@ import app.motile.core.UiRadioVariant
 import app.motile.core.UiSizing
 import app.motile.core.UiTextStyle
 import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalSurface
 import app.motile.theme.Opacity
 import app.motile.theme.Surface
 import app.motile.theme.opacity
+import app.motile.theme.symbolSide
 import app.motile.theme.wash
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
@@ -115,6 +118,11 @@ private fun UiControlSize.kit(): ControlSize = when (this) {
     UiControlSize.Large -> ControlSize.Large
 }
 
+/** A small button's symbol, smaller than its words' so that it stands as far from its edges as they do, as the sidebar's small buttons have it. */
+private val ControlSize.programSymbol: IconSize? get() = if (this == ControlSize.Small) smallSymbol else null
+
+private val ControlSize.programSymbolSide: Dp get() = programSymbol?.let(::symbolSide) ?: symbolSide
+
 private fun UiButtonVariant.kit(): ButtonVariant = when (this) {
     UiButtonVariant.Primary -> ButtonVariant.Primary
     UiButtonVariant.Danger -> ButtonVariant.Danger
@@ -132,9 +140,10 @@ fun UiButton(node: UiNode, kind: UiKind.Button) {
     ActionButton(
         title = kind.label,
         modifier = Modifier.uiNode(node),
-        picture = kind.icon?.let { icon -> { Glyph(icon.glyph, size.symbolSide) } },
+        picture = kind.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
         variant = kind.variant.kit(),
         size = size,
+        symbolSize = size.programSymbol,
         fills = kind.block,
         tint = kind.tint?.let { palette.token(it) },
         disabled = kind.disabled != null,
@@ -405,12 +414,12 @@ fun UiTimer(node: UiNode, kind: UiKind.Timer) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             val size = ControlSize.Small
             ActionButton(
-                kind.toggle.label, picture = kind.toggle.icon?.let { icon -> { Glyph(icon.glyph, size.symbolSide) } },
-                variant = ButtonVariant.Primary, size = size, disabled = kind.toggle.disabled != null,
+                kind.toggle.label, picture = kind.toggle.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
+                variant = ButtonVariant.Primary, size = size, symbolSize = size.programSymbol, disabled = kind.toggle.disabled != null,
             ) { host?.send(node.id, if (kind.running) "pause" else "start") }
             ActionButton(
-                kind.reset.label, picture = kind.reset.icon?.let { icon -> { Glyph(icon.glyph, size.symbolSide) } },
-                variant = ButtonVariant.Ghost, size = size, disabled = kind.reset.disabled != null,
+                kind.reset.label, picture = kind.reset.icon?.let { icon -> { Glyph(icon.glyph, size.programSymbolSide) } },
+                variant = ButtonVariant.Ghost, size = size, symbolSize = size.programSymbol, disabled = kind.reset.disabled != null,
             ) { host?.send(node.id, "reset") }
         }
     }

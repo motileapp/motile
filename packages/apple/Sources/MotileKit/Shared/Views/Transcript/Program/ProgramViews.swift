@@ -271,11 +271,12 @@ final class ProgramTextView: FlippedView, ProgramSelectable {
         guard let url = link(at: point) else { return }
         onLink?(url)
     }
+    #endif
 
+    /// Only its links take presses, so that a press on its words reaches the Pressable around it.
     override func takesPress(at point: CGPoint) -> Bool {
         link(at: point) != nil
     }
-    #endif
 
     private static func hasLinks(_ text: NSAttributedString) -> Bool {
         var found = false

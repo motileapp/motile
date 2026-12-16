@@ -22,6 +22,8 @@ const SAVE_AFTER: Duration = Duration::from_millis(500);
 /// How long a program wants the photos of a query before they are looked up, so that a query
 /// being typed isn't looked up at every letter.
 const LOOK_UP_AFTER: Duration = Duration::from_millis(300);
+/// How long a button that copied shows a check.
+const COPIED_FOR: Duration = Duration::from_millis(1200);
 /// How many of the states sent to the server are known again when they come back.
 const SAVES_KEPT: usize = 8;
 const RUN: &str = "run";
@@ -171,6 +173,8 @@ struct NodeState {
     burst: u32,
     /// What its `when` was last.
     when: bool,
+    /// When the button copied, while it shows it did.
+    copied: Option<Instant>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -263,6 +267,7 @@ impl UiState for HostState<'_> {
             burst: node.burst,
             failed: node.failed,
             in_view: node.in_view,
+            copied: node.copied.is_some(),
         }
     }
 
@@ -314,7 +319,8 @@ pub struct Programs {
     wanted: HashMap<String, Instant>,
     /// The code being highlighted.
     highlighting: HashSet<(String, String)>,
-    waking: bool,
+    /// When the core is to wake the programs next, once it was asked to.
+    wake_at: Option<Instant>,
 }
 
 impl Programs {
@@ -461,10 +467,12 @@ impl Programs {
     }
 
     fn wake_in(&mut self, after: Duration, outs: &mut Vec<Out>) {
-        if !self.waking {
-            self.waking = true;
-            outs.push(Out::Wake { after });
+        let at = Instant::now() + after;
+        if self.wake_at.is_some_and(|wake_at| wake_at > Instant::now() && wake_at <= at) {
+            return;
         }
+        self.wake_at = Some(at);
+        outs.push(Out::Wake { after });
     }
 
     /// Carries out what a call into a program's runtime asked for.
@@ -612,6 +620,10 @@ impl Programs {
                 }
             }
         };
+        if effects.events.iter().any(|event| matches!(told(event, false), Some(Out::Copy { .. }))) {
+            state.copied = Some(Instant::now());
+            self.wake_in(COPIED_FOR, &mut outs);
+        }
         self.carry(row_id, effects, &mut outs);
         self.repaint(row_id, &mut outs);
         outs
@@ -681,10 +693,23 @@ impl Programs {
     /// Keeps the state that has stayed still long enough, and looks up the photos wanted long
     /// enough.
     pub fn wake(&mut self, now: Instant) -> Vec<Out> {
-        self.waking = false;
+        self.wake_at = None;
         let mut outs = Vec::new();
         let mut next: Option<Duration> = None;
         let mut sooner = |left: Duration| next = Some(next.map_or(left, |next: Duration| next.min(left)));
+        let mut copied = Vec::new();
+        for (row_id, hosted) in &mut self.programs {
+            for node in hosted.nodes.values_mut() {
+                let Some(since) = node.copied else { continue };
+                let shown = now.saturating_duration_since(since);
+                if shown < COPIED_FOR {
+                    sooner(COPIED_FOR - shown);
+                    continue;
+                }
+                node.copied = None;
+                copied.push(row_id.clone());
+            }
+        }
         for hosted in self.programs.values_mut() {
             let Some(since) = hosted.dirty else { continue };
             let waited = now.saturating_duration_since(since);
@@ -707,6 +732,10 @@ impl Programs {
             }
             self.lookups.images.insert(query.clone(), None);
             outs.push(Out::Images { query });
+        }
+        copied.dedup();
+        for row_id in copied {
+            self.repaint(&row_id, &mut outs);
         }
         if let Some(after) = next {
             self.wake_in(after, &mut outs);

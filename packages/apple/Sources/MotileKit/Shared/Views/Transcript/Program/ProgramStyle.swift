@@ -101,6 +101,12 @@ enum ProgramStyle {
         }
     }
 
+    /// A small button's symbol, smaller than its words' so that it stands as far from its edges as
+    /// they do, as the sidebar's small buttons have it.
+    static func symbolSize(_ size: ControlSize) -> IconSize? {
+        size == .small ? ControlSize.small.smallSymbol : nil
+    }
+
     /// The kit's button for a program's: a coloured one takes the colour as its tint.
     static func variant(_ variant: UiButtonVariant) -> ButtonVariant {
         switch variant {

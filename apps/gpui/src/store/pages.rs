@@ -1,6 +1,8 @@
 //! The bot's page that is open: its program, run by the core, in place of the main area beside
 //! the bot's chat. The Mac app's `Pages.swift`.
 
+use std::collections::HashMap;
+
 use gpui_kit::prelude::*;
 use motile_core::api::Command;
 use motile_core::bots::PageView;
@@ -11,6 +13,8 @@ use super::{Selection, Store, Toast};
 #[derive(Default)]
 pub struct Pages {
     pub open: Option<OpenPage>,
+    /// The page each bot's chat was left on, by bot, which it opens on again.
+    pub left: HashMap<String, String>,
 }
 
 /// The page that is open, and its program once the core sends it.
@@ -61,6 +65,9 @@ impl Store {
     }
 
     pub(super) fn page_gone(&mut self, bot_id: String, slug: String, message: String, cx: &mut Context<Self>) {
+        if self.pages.left.get(&bot_id) == Some(&slug) {
+            self.pages.left.remove(&bot_id);
+        }
         let Some(open) = &self.pages.open else { return };
         if open.bot_id != bot_id || open.slug != slug {
             return;
@@ -74,6 +81,7 @@ impl Store {
 
     /// The bot is gone, and its page with it.
     pub(super) fn bot_gone(&mut self, bot_id: &str, cx: &mut Context<Self>) {
+        self.pages.left.remove(bot_id);
         if self.pages.open.as_ref().is_some_and(|open| open.bot_id == bot_id) {
             self.pages.open = None;
             cx.notify();
@@ -89,6 +97,7 @@ impl Store {
         }
         let Some(bot) = self.bot(bot_id) else { return };
         let (server_id, chat_id) = (bot.server_id.clone(), bot.bot.chat_id.clone());
+        self.pages.left.remove(bot_id);
         if self.selected_bot().map(|bot| bot.bot.id.as_str()) != Some(bot_id) {
             self.select(Selection::Thread(chat_id.clone()), cx);
         }
@@ -119,6 +128,28 @@ impl Store {
     pub fn close_page(&mut self) {
         let Some(open) = self.pages.open.take() else { return };
         self.send(Command::ClosePage { bot_id: open.bot_id });
+    }
+
+    /// Closes the page as its bot's chat is left, to open it again when the chat is back.
+    pub fn leave_page(&mut self) {
+        let Some(open) = self.pages.open.as_ref() else { return };
+        self.pages.left.insert(open.bot_id.clone(), open.slug.clone());
+        self.close_page();
+    }
+
+    /// Leaves the open page when another chat is picked, and opens again the one the picked bot's
+    /// chat was left on.
+    pub(super) fn follow_pages(&mut self, cx: &mut Context<Self>) {
+        let selected = self.selected_bot().map(|bot| bot.bot.id.clone());
+        if self.pages.open.as_ref().is_some_and(|open| Some(&open.bot_id) != selected.as_ref()) {
+            self.leave_page();
+        }
+        let Some(bot_id) = selected.filter(|_| self.pages.open.is_none()) else { return };
+        let Some(slug) = self.pages.left.remove(&bot_id) else { return };
+        let kept = self.bot(&bot_id).is_some_and(|bot| bot.pages.iter().any(|page| page.page.slug == slug));
+        if kept {
+            self.open_page(&bot_id, &slug, cx);
+        }
     }
 
     /// The open page, while its bot's chat is the open thread.

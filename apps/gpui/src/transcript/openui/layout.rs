@@ -27,7 +27,9 @@ const POPOVER_MARGIN: f32 = 12.;
 pub fn layout(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
     let element = div().id(cx.id(&node.id, "node"));
     match &node.kind {
-        UiKind::Col { children, align, spacing } => column(element, children, *align, spacing, false, cx, window, app),
+        UiKind::Col { children, align, spacing } => {
+            column(element, children, *align, spacing, false, false, cx, window, app)
+        }
         UiKind::Row { children, gap, align, justify, wrap, sizing } => {
             let line = Line { gap: *gap, align: *align, justify: *justify, wrap: *wrap };
             row(element, children, sizing, line, cx, window, app)
@@ -51,7 +53,7 @@ pub fn layout(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> S
                 .rounded(px(radius))
                 .when_some(fill, |card, fill| card.bg(fill))
                 .when(!soft, |card| card.bg(c.card).border_1().border_color(c.border_card));
-            let element = column(element, children, Align::Stretch, spacing, false, &inner_cx, window, app);
+            let element = column(element, children, Align::Stretch, spacing, false, false, &inner_cx, window, app);
             let edge = (!soft).then_some(c.border_card);
             style::keep_corners(element, children, radius, padding.max(border), edge, cx, app)
         }
@@ -83,6 +85,7 @@ pub fn column(
     align: Align,
     spacing: &[f32],
     fixed_height: bool,
+    clips: bool,
     cx: &UiCx,
     window: &mut Window,
     app: &mut App,
@@ -103,11 +106,14 @@ pub fn column(
                 UiKind::Box { flex: Some(flex), .. } if fixed_height => Some(*flex),
                 _ => None,
             };
-            let laid = node(child, cx, window, app)
-                .max_w_full()
+            let laid = node(child, cx, window, app).max_w_full();
+            let laid = match flex {
+                Some(flex) => shared(laid, cx.id(&child.id, "share"), flex, clips),
+                None => laid,
+            };
+            let laid = laid
                 .when(space > 0., |child| child.mt(px(space)))
-                .when(align == Align::Stretch && keeps_width(&child.kind), |child| child.self_start())
-                .when_some(flex, |child, flex| grown(child.flex_basis(px(0.)).min_h_0(), flex));
+                .when(align == Align::Stretch && keeps_width(&child.kind), |child| child.self_start());
             framed(&child.id, laid)
         })
         .collect();
@@ -116,6 +122,12 @@ pub fn column(
 
 fn grown(element: Stateful<Div>, grow: f32) -> Stateful<Div> {
     element.flex_grow(grow).flex_shrink(0.)
+}
+
+/// A Box's share of a column's fixed height, its padding within it rather than on top of it.
+fn shared(element: Stateful<Div>, id: ElementId, flex: f32, clips: bool) -> Stateful<Div> {
+    let share = div().id(id).flex().flex_col().max_w_full().flex_basis(px(0.)).when(clips, |share| share.min_h_0());
+    grown(share, flex).child(element.flex_grow(1.))
 }
 
 /// How a row lays its children out.
@@ -247,16 +259,22 @@ fn boxed(element: Stateful<Div>, node: &UiNode, cx: &UiCx, window: &mut Window, 
             LengthUnit::Fraction => element.w(relative(width.value)),
             _ => element.w(px(points(width, cx))),
         })
-        .when_some(*height, |element, height| match height.unit {
-            LengthUnit::Fraction => element.h(relative(height.value)),
-            LengthUnit::Column => element.h(px(height.value * cx.column)),
-            LengthUnit::Window => element.h(px(height.value * cx.window_height)),
-            LengthUnit::Points => element.h(px(height.value)),
+        .when_some(*height, |element, height| {
+            let height = match height.unit {
+                LengthUnit::Fraction => relative(height.value),
+                LengthUnit::Column => px(height.value * cx.column).into(),
+                LengthUnit::Window => px(height.value * cx.window_height).into(),
+                LengthUnit::Points => px(height.value).into(),
+            };
+            match radius {
+                Some(_) => element.h(height),
+                None => element.min_h(height),
+            }
         });
     let element = match direction {
         Direction::Col => {
             let element = justified(element, *justify);
-            column(element, children, *align, spacing, fixed_height, &inner_cx, window, app)
+            column(element, children, *align, spacing, fixed_height, radius.is_some(), &inner_cx, window, app)
         }
         Direction::Row => {
             let line = Line { gap: *gap, align: *align, justify: *justify, wrap: *wrap };

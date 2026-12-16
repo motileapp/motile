@@ -73,7 +73,7 @@ final class ProgramButtonView: ProgramNodeView {
     private func control(size: ControlSize) -> ControlView {
         if let control, control.size == size { return control }
         self.control?.removeFromSuperview()
-        let control = ControlView(nil, size: size) { [weak self] in
+        let control = ControlView(nil, size: size, symbolSize: ProgramStyle.symbolSize(size)) { [weak self] in
             guard let self else { return }
             host?.press(nodeID)
         }
@@ -366,8 +366,10 @@ final class ProgramDateView: ProgramFieldHolder {
 /// Timer: its label and time, and the buttons that start, pause and reset it. The core counts.
 final class ProgramTimerView: ProgramFieldHolder {
     private let face = SurfaceView()
-    private lazy var toggle = ControlView(nil, variant: .primary, size: .small) { [weak self] in self?.pressToggle() }
-    private lazy var reset = ControlView(nil, variant: .ghost, size: .small) { [weak self] in
+    private lazy var toggle = ControlView(nil, variant: .primary, size: .small, symbolSize: ProgramStyle.symbolSize(.small)) { [weak self] in
+        self?.pressToggle()
+    }
+    private lazy var reset = ControlView(nil, variant: .ghost, size: .small, symbolSize: ProgramStyle.symbolSize(.small)) { [weak self] in
         guard let self else { return }
         host?.send(nodeID, ["type": "reset"])
     }

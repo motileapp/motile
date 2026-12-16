@@ -206,6 +206,8 @@ impl Store {
         self.attachments_by_key.clear();
         self.thread_drafts.clear();
         self.prefs.remove("drafts");
+        self.close_page();
+        self.pages.left.clear();
         self.open_empty_draft(cx);
         self.send(Command::SignOut);
     }

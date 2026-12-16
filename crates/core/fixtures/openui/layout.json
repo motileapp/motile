@@ -583,17 +583,149 @@
     },
     {
       "id": "children/3",
+      "component": "Box",
+      "children": [
+        {
+          "id": "children/3/children/0",
+          "a11y": {
+            "role": "text"
+          },
+          "component": "Text",
+          "text": {
+            "text": "A box 200 tall: the two below share what the words leave, two to one.",
+            "runs": [],
+            "links": []
+          },
+          "inlines": [],
+          "style": "small",
+          "color": "foreground",
+          "weight": "regular",
+          "italic": false,
+          "strike": false,
+          "digits": false,
+          "max_lines": null
+        },
+        {
+          "id": "children/3/children/1",
+          "component": "Box",
+          "children": [
+            {
+              "id": "children/3/children/1/children/0",
+              "a11y": {
+                "role": "text"
+              },
+              "component": "Caption",
+              "text": {
+                "text": "Two shares",
+                "runs": [],
+                "links": []
+              },
+              "style": "caption",
+              "color": "muted-foreground"
+            }
+          ],
+          "direction": "col",
+          "gap": 0.0,
+          "spacing": [
+            0.0
+          ],
+          "sizing": [],
+          "padding": 8.0,
+          "background": {
+            "wash": "foreground"
+          },
+          "inner_surface": true,
+          "radius": {
+            "kind": "md",
+            "points": 8.0
+          },
+          "border": false,
+          "width": null,
+          "height": null,
+          "flex": 2.0,
+          "align": "stretch",
+          "justify": "start",
+          "wrap": false
+        },
+        {
+          "id": "children/3/children/2",
+          "component": "Box",
+          "children": [
+            {
+              "id": "children/3/children/2/children/0",
+              "a11y": {
+                "role": "text"
+              },
+              "component": "Caption",
+              "text": {
+                "text": "One share",
+                "runs": [],
+                "links": []
+              },
+              "style": "caption",
+              "color": "muted-foreground"
+            }
+          ],
+          "direction": "col",
+          "gap": 0.0,
+          "spacing": [
+            0.0
+          ],
+          "sizing": [],
+          "padding": 8.0,
+          "background": {
+            "wash": "success"
+          },
+          "inner_surface": true,
+          "radius": {
+            "kind": "md",
+            "points": 8.0
+          },
+          "border": false,
+          "width": null,
+          "height": null,
+          "flex": 1.0,
+          "align": "stretch",
+          "justify": "start",
+          "wrap": false
+        }
+      ],
+      "direction": "col",
+      "gap": 8.0,
+      "spacing": [
+        0.0,
+        8.0,
+        8.0
+      ],
+      "sizing": [],
+      "padding": 12.0,
+      "background": null,
+      "inner_surface": false,
+      "radius": null,
+      "border": true,
+      "width": null,
+      "height": {
+        "unit": "points",
+        "value": 200.0
+      },
+      "flex": null,
+      "align": "stretch",
+      "justify": "start",
+      "wrap": false
+    },
+    {
+      "id": "children/4",
       "a11y": {
         "role": "group"
       },
       "component": "Card",
       "children": [
         {
-          "id": "children/3/children/0",
+          "id": "children/4/children/0",
           "component": "Row",
           "children": [
             {
-              "id": "children/3/children/0/children/0",
+              "id": "children/4/children/0/children/0",
               "a11y": {
                 "role": "text"
               },
@@ -613,14 +745,14 @@
               "max_lines": null
             },
             {
-              "id": "children/3/children/0/children/1",
+              "id": "children/4/children/0/children/1",
               "a11y": {
                 "role": "hidden"
               },
               "component": "Spacer"
             },
             {
-              "id": "children/3/children/0/children/2",
+              "id": "children/4/children/0/children/2",
               "a11y": {
                 "role": "text"
               },
@@ -666,11 +798,11 @@
           ]
         },
         {
-          "id": "children/3/children/1",
+          "id": "children/4/children/1",
           "component": "Row",
           "children": [
             {
-              "id": "children/3/children/1/children/0",
+              "id": "children/4/children/1/children/0",
               "a11y": {
                 "role": "text"
               },
@@ -690,14 +822,14 @@
               "max_lines": null
             },
             {
-              "id": "children/3/children/1/children/1",
+              "id": "children/4/children/1/children/1",
               "a11y": {
                 "role": "hidden"
               },
               "component": "Spacer"
             },
             {
-              "id": "children/3/children/1/children/2",
+              "id": "children/4/children/1/children/2",
               "a11y": {
                 "role": "text"
               },
@@ -743,18 +875,18 @@
           ]
         },
         {
-          "id": "children/3/children/2",
+          "id": "children/4/children/2",
           "a11y": {
             "role": "hidden"
           },
           "component": "Divider"
         },
         {
-          "id": "children/3/children/3",
+          "id": "children/4/children/3",
           "component": "Row",
           "children": [
             {
-              "id": "children/3/children/3/children/0",
+              "id": "children/4/children/3/children/0",
               "a11y": {
                 "role": "text"
               },
@@ -774,14 +906,14 @@
               "max_lines": null
             },
             {
-              "id": "children/3/children/3/children/1",
+              "id": "children/4/children/3/children/1",
               "a11y": {
                 "role": "hidden"
               },
               "component": "Spacer"
             },
             {
-              "id": "children/3/children/3/children/2",
+              "id": "children/4/children/3/children/2",
               "a11y": {
                 "role": "heading",
                 "level": 2
@@ -840,6 +972,7 @@
   "align": "stretch",
   "spacing": [
     0.0,
+    16.0,
     16.0,
     16.0,
     16.0

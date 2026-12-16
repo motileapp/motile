@@ -117,6 +117,7 @@ fun AppStore.hideBot(id: String) {
     rightPanel.forget(bot.chatID)
     if (editingBotID == id) editingBotID = null
     if (openPage?.botID == id) closePage()
+    leftPages.remove(id)
     if (selection == Selection.Thread(bot.chatID)) openEmptyDraft()
 }
 
@@ -125,6 +126,7 @@ fun AppStore.setBots(given: Map<String, BotInfo>) {
     for (id in botDeletions.keys) given[id]?.let { deletedBots[id] = it }
     val new = given - botDeletions.keys
     bots = new
+    leftPages.keys.retainAll(new.keys)
     botIDsByChat = new.values.associate { it.chatID to it.id }
     val listed = new.values.map { if (workingShelf) it else it.unshelved }.sortedWith(compareByDescending<BotInfo> { it.listedAt }.thenByDescending { it.id })
     val active = listed.filter { it.section == ChatSection.Active }
@@ -626,6 +628,7 @@ fun AppStore.toggleChatAsleep(): Boolean {
 /** Opens the bot's page over its chat; it takes the place of whichever of its pages was open. */
 fun AppStore.openPage(slug: String, bot: BotInfo) {
     openPage?.let { if (it.botID == bot.id && it.slug == slug) return }
+    leftPages.remove(bot.id)
     if (selectedBot?.id != bot.id) select(Selection.Thread(bot.chatID))
     openPage?.let { if (it.botID != bot.id) core.send("close_page", mapOf("bot_id" to it.botID)) }
     openPage = OpenPage(bot.id, bot.serverID, slug)
@@ -642,6 +645,12 @@ fun AppStore.closePage() {
     val open = openPage ?: return
     openPage = null
     core.send("close_page", mapOf("bot_id" to open.botID))
+}
+
+/** Closes the page as its bot's chat is left, to open it again when the chat is back. */
+fun AppStore.leavePage(open: OpenPage) {
+    leftPages[open.botID] = open.slug
+    closePage()
 }
 
 /** The open page, while its bot's chat is the open thread. */
@@ -671,6 +680,7 @@ fun AppStore.takePage(event: JSON): (() -> Unit)? {
 }
 
 fun AppStore.pageGone(botID: String, slug: String, message: String) {
+    if (leftPages[botID] == slug) leftPages.remove(botID)
     val open = openPage ?: return
     if (open.botID != botID || open.slug != slug) return
     openPage = null

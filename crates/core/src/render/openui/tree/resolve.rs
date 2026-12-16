@@ -59,6 +59,8 @@ pub struct Widgets {
     pub failed: bool,
     /// An image in or near the viewport.
     pub in_view: bool,
+    /// A button that copied a moment ago.
+    pub copied: bool,
 }
 
 /// Nothing beside the tree: controls show their props and every lookup waits.
@@ -805,7 +807,7 @@ fn sizing_of(value: &Value) -> Sizing {
     match element.component.as_str() {
         "Spacer" => Sizing { basis: Basis::Zero, length: None, grow: 1.0, shrink: false },
         "Button" | "IconButton" | "Badge" | "Icon" => Sizing { shrink: false, ..content },
-        "Card" | "Input" | "TextArea" | "Select" | "DatePicker" => Sizing { basis: Basis::Row, ..content },
+        "Card" | "Input" | "TextArea" | "Select" | "DatePicker" | "Slider" => Sizing { basis: Basis::Row, ..content },
         "Box" => {
             if let Some(flex) = number(element, "flex") {
                 return Sizing { basis: Basis::Zero, length: None, grow: flex.max(0.0) as f32, shrink: false };
@@ -816,11 +818,17 @@ fn sizing_of(value: &Value) -> Sizing {
                     let fixed = matches!(width, Some(Value::Number(_)));
                     Sizing { basis: Basis::Length, length: Some(length), grow: 0.0, shrink: !fixed }
                 }
+                None if takes_row(element) => Sizing { basis: Basis::Row, ..content },
                 None => content,
             }
         }
         _ => content,
     }
+}
+
+/// Whether a Box holds something that takes the row's width, and so takes it too.
+fn takes_row(element: &Element) -> bool {
+    items(element.prop("children")).iter().any(|(_, child)| sizing_of(child).basis == Basis::Row)
 }
 
 pub(super) fn body_style(cx: Cx) -> TextStyle {

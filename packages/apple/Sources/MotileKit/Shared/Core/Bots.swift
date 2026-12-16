@@ -357,6 +357,7 @@ extension AppStore {
         rightPanel.forget(bot.chatID)
         if editingBotID == id { editingBotID = nil }
         if openPage?.botID == id { closePage() }
+        leftPages[id] = nil
         if selection == .thread(bot.chatID) { openEmptyDraft() }
     }
 
@@ -368,6 +369,7 @@ extension AppStore {
             deletedBots[id] = deleted
         }
         bots = new
+        leftPages = leftPages.filter { new[$0.key] != nil }
         botIDsByChat = Dictionary(new.values.map { ($0.chatID, $0.id) }, uniquingKeysWith: { first, _ in first })
         let listed = new.values.map { workingShelf ? $0 : $0.unshelved }.sorted { ($0.listedAt, $0.id) > ($1.listedAt, $1.id) }
         let active = listed.filter { $0.section == .active }

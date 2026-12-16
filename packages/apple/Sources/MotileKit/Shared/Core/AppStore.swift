@@ -495,6 +495,8 @@ final class AppStore {
     var deletingBot: BotInfo?
     /// The bot's page that is open, beside its chat on a Mac and over it on a phone.
     var openPage: OpenPage?
+    /// The page each bot's chat was left on, by bot, which it opens on again.
+    @ObservationIgnored var leftPages: [String: String] = [:]
     /// Every server's group chats, by id, listed beside the bots.
     var groups: [String: GroupInfo] = [:]
     @ObservationIgnored var groupIDsByChat: [String: String] = [:]
@@ -1480,7 +1482,10 @@ final class AppStore {
         if selectedBot != bot { selectedBot = bot }
         let group = group(ofChat: selected?.id)
         if selectedGroup != group { selectedGroup = group }
-        if let open = openPage, open.botID != bot?.id { closePage() }
+        if let open = openPage, open.botID != bot?.id { leavePage(open) }
+        if openPage == nil, let bot, let slug = leftPages.removeValue(forKey: bot.id), bot.pages.contains(where: { $0.slug == slug }) {
+            openPage(slug, of: bot)
+        }
         let parent = selected?.parentID.flatMap { anyThread($0) }
         if parentThread != parent { parentThread = parent }
     }
@@ -2315,6 +2320,8 @@ final class AppStore {
         memories = [:]
         threadDrafts = []
         defaults.removeObject(forKey: "drafts")
+        closePage()
+        leftPages = [:]
         openEmptyDraft()
         core.send("sign_out")
     }
@@ -3489,7 +3496,8 @@ final class AppStore {
             return
         }
         selectionAsked = false
-        if openPage != nil { closePage() }
+        if let open = openPage { leavePage(open) }
+        if let bot = bot(ofChat: threadId) { leftPages[bot.id] = nil }
         editingBotID = nil
         if rightPanel.coversThread || rightPanel.isMaximized { rightPanel.isOpen = false }
         reveal(threadId)

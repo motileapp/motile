@@ -15,6 +15,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.core.UiAlign
 import app.motile.core.UiBasis
@@ -417,7 +418,7 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
  * A box's own `width` and `height`: points, a share of what its parent offers, of the transcript's
  * column or of the window. A share of a height the parent doesn't fix is left out.
  */
-fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, around: Float? = null): Modifier {
+fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, around: Float? = null, clips: Boolean = true): Modifier {
     if (width == null && height == null) return this
     // Lengths known here are Compose's own sizes, which a grid's intrinsic measuring reads too.
     val points = { length: UiLength, parent: Float? ->
@@ -428,7 +429,7 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
             UiLengthUnit.Window -> extent.window * length.value
         }
     }
-    val sized = height?.let { points(it, around) }?.let { requiredHeight(it.dp) } ?: this
+    val sized = height?.let { points(it, around) }?.let { if (clips) requiredHeight(it.dp) else leastHeight(it.dp) } ?: this
     if (width == null) return sized
     points(width, null)?.let { return sized.width(it.dp) }
     return sized.layout { measurable, constraints ->
@@ -437,4 +438,12 @@ fun Modifier.uiSize(width: UiLength?, height: UiLength?, extent: UiExtent, aroun
         val placeable = measurable.measure(if (w == null) constraints else constraints.copy(minWidth = w, maxWidth = w))
         layout(placeable.width, placeable.height) { placeable.place(0, 0) }
     }
+}
+
+/** At least [least] tall, and as tall as its content; what it fixes, its flex children share. */
+private fun Modifier.leastHeight(least: Dp): Modifier = layout { measurable, constraints ->
+    val width = if (constraints.hasBoundedWidth) constraints.maxWidth else Constraints.Infinity
+    val height = max(least.roundToPx(), measurable.maxIntrinsicHeight(width))
+    val placeable = measurable.measure(constraints.copy(minHeight = height, maxHeight = height))
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
 }

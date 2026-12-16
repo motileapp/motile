@@ -122,6 +122,7 @@ impl Store {
         }
         let left = self.selected_draft().cloned();
         self.set_selection(new.clone());
+        self.follow_pages(cx);
         if self.sidebar.revealed_thread_id.as_ref().map(|id| Selection::Thread(id.clone())) != Some(new.clone()) {
             self.sidebar.revealed_thread_id = None;
         }

@@ -60,6 +60,7 @@ extension AppStore {
     /// Opens the bot's page, which takes the place of whichever of its pages was open.
     func openPage(_ slug: String, of bot: BotInfo) {
         if let open = openPage, open.botID == bot.id, open.slug == slug { return }
+        leftPages[bot.id] = nil
         if selectedBot?.id != bot.id { select(.thread(bot.chatID)) }
         if let open = openPage, open.botID != bot.id { core.send("close_page", ["bot_id": open.botID]) }
         openPage = OpenPage(botID: bot.id, serverID: bot.serverID, slug: slug)
@@ -76,6 +77,12 @@ extension AppStore {
         guard let open = openPage else { return }
         openPage = nil
         core.send("close_page", ["bot_id": open.botID])
+    }
+
+    /// Closes the page as its bot's chat is left, to open it again when the chat is back.
+    func leavePage(_ open: OpenPage) {
+        leftPages[open.botID] = open.slug
+        closePage()
     }
 
     /// The open page, while its bot's chat is the open thread.
@@ -101,6 +108,7 @@ extension AppStore {
     }
 
     func pageGone(botID: String, slug: String, message: String) {
+        if leftPages[botID] == slug { leftPages[botID] = nil }
         guard let open = openPage, open.botID == botID, open.slug == slug else { return }
         openPage = nil
         guard !message.isEmpty else { return }
