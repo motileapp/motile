@@ -451,6 +451,11 @@ mod tests {
 
     use super::*;
 
+    /// Where the link leads, as written elsewhere: a junction's target is a verbatim `\\?\` path.
+    fn link_of(link: &Path) -> PathBuf {
+        dunce::simplified(&std::fs::read_link(link).unwrap()).to_path_buf()
+    }
+
     fn account(id: &str, agent: Agent, name: &str, folder: &str) -> AgentAccount {
         AgentAccount {
             id: id.to_string(),
@@ -505,8 +510,8 @@ mod tests {
         let work = account("work", Agent::Claude, "Work", "~/.claude-work");
         let accounts = with_gateway(with_every_agent(vec![work]), Some((folder, &[])));
         assert_eq!(ids(&accounts), ["work", "gateway-claude", "codex", "gateway-codex", "antigravity"]);
-        assert_eq!(accounts[1].folder, "/data/gateway/claude");
-        assert_eq!(accounts[3].folder, "/data/gateway/codex");
+        assert_eq!(Path::new(&accounts[1].folder), folder.join("claude"));
+        assert_eq!(Path::new(&accounts[3].folder), folder.join("codex"));
         assert!(accounts[1].gateway && accounts[1].name == "Gateway");
 
         let accounts = made_default(accounts, "gateway-codex").unwrap();
@@ -555,7 +560,7 @@ mod tests {
         );
         let pinned = &accounts[2];
         assert_eq!((pinned.name.as_str(), pinned.pin.as_deref(), pinned.gateway), ("org-1@b.c", Some("org-1"), true));
-        assert_eq!(pinned.folder, "/data/gateway/claude", "it runs where the Gateway account does");
+        assert_eq!(Path::new(&pinned.folder), folder.join("claude"), "it runs where the Gateway account does");
         assert_eq!(
             ids(&with_gateway(accounts, Some((folder, &pool[..1])))),
             ["claude", "gateway-claude", "gateway-claude:org-1", "codex", "gateway-codex", "antigravity"]
@@ -645,7 +650,10 @@ mod tests {
         personal.variables =
             vec![Variable { name: "ANTHROPIC_BASE_URL".into(), value: "https://router".into(), sensitive: false }];
         let environment = environment(&base("/home/me"), &personal);
-        assert_eq!(environment.variables["CLAUDE_CONFIG_DIR"], "/home/me/.claude-personal");
+        assert_eq!(
+            Path::new(&environment.variables["CLAUDE_CONFIG_DIR"]),
+            Path::new("/home/me").join(".claude-personal")
+        );
         assert_eq!(environment.variables["ANTHROPIC_BASE_URL"], "https://router");
         assert_eq!(environment.variables["HOME"], "/home/me");
         let usual = usual_account(Agent::Claude);
@@ -679,7 +687,7 @@ mod tests {
         assert!(
             !own.join("auth.json").exists() && !own.join("models_cache.json").exists() && !own.join("log").exists()
         );
-        assert_eq!(std::fs::read_link(own.join("sessions")).unwrap(), shared.join("sessions"));
+        assert_eq!(link_of(&own.join("sessions")), shared.join("sessions"));
     }
 
     #[test]
@@ -693,15 +701,15 @@ mod tests {
             share_skills(Agent::Codex, &codex, &base(&home)).unwrap();
         }
         let usual = |path: &str| root.path().join(path);
-        assert_eq!(std::fs::read_link(claude.join("skills")).unwrap(), usual(".claude/skills"));
-        assert_eq!(std::fs::read_link(claude.join("commands")).unwrap(), usual(".claude/commands"));
-        assert_eq!(std::fs::read_link(codex.join("skills")).unwrap(), usual(".codex/skills"));
+        assert_eq!(link_of(&claude.join("skills")), usual(".claude/skills"));
+        assert_eq!(link_of(&claude.join("commands")), usual(".claude/commands"));
+        assert_eq!(link_of(&codex.join("skills")), usual(".codex/skills"));
 
         let mine = root.path().join("gateway/mine");
         std::fs::create_dir_all(mine.join("skills/review")).unwrap();
         std::fs::write(mine.join("skills/review/SKILL.md"), "Review").unwrap();
         share_skills(Agent::Claude, &mine, &base(&home)).unwrap();
-        assert_eq!(std::fs::read_link(mine.join("skills")).unwrap(), usual(".claude/skills"));
+        assert_eq!(link_of(&mine.join("skills")), usual(".claude/skills"));
         assert_eq!(std::fs::read_to_string(usual(".claude/skills/review/SKILL.md")).unwrap(), "Review");
 
         let clashing = root.path().join("gateway/clashing");

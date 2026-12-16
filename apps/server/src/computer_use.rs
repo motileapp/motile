@@ -561,7 +561,11 @@ fn invocation(program: &Path) -> (PathBuf, Vec<String>) {
         ["exe", "cmd", "bat", "com"].iter().any(|runnable| extension.eq_ignore_ascii_case(runnable))
     });
     match cfg!(windows) && !runnable {
-        true => (PathBuf::from("python"), vec![program.display().to_string()]),
+        true => {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let python = crate::platform::find_executable("python", std::env::split_paths(&path));
+            (python.unwrap_or_else(|| PathBuf::from("python")), vec![program.display().to_string()])
+        }
         false => (program.to_path_buf(), Vec::new()),
     }
 }
@@ -753,7 +757,7 @@ mod tests {
     fn the_driver_keeps_its_state_apart_and_reports_nothing() {
         let computer_use = ComputerUse::new(PathBuf::from("/data/computer-use"), &HashMap::new(), true);
         let variables: HashMap<String, String> = computer_use.driver_variables().into_iter().collect();
-        assert_eq!(variables["CUA_DRIVER_RS_HOME"], "/data/computer-use/state");
+        assert_eq!(Path::new(&variables["CUA_DRIVER_RS_HOME"]), Path::new("/data/computer-use").join("state"));
         assert_eq!(variables["CUA_DRIVER_RS_TELEMETRY_ENABLED"], "false");
         assert_eq!(variables["CUA_DRIVER_RS_UPDATE_CHECK"], "false");
     }
@@ -820,7 +824,8 @@ mod tests {
         assert!(first.to_string_lossy().starts_with(r"\\.\pipe\motile-cua-0123456789ab-"), "{}", first.display());
         assert_ne!(first, second);
         let (python, before) = invocation(Path::new(r"C:\repo\scripts\fake-cua-driver"));
-        assert_eq!((python, before), (PathBuf::from("python"), vec![r"C:\repo\scripts\fake-cua-driver".to_string()]));
+        assert_eq!(python.file_stem().map(|stem| stem.to_ascii_lowercase()), Some("python".into()));
+        assert_eq!(before, [r"C:\repo\scripts\fake-cua-driver"]);
         assert_eq!(invocation(Path::new(r"C:\cua\cua-driver.exe")).1, Vec::<String>::new());
     }
 

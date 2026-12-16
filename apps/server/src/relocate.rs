@@ -109,7 +109,7 @@ pub fn remove_former_links(data: &Path) {
 
 fn remove_link(former: &Path, data: &Path) {
     let is_link = std::fs::symlink_metadata(former).is_ok_and(|meta| meta.file_type().is_symlink());
-    if !is_link || former.canonicalize().ok().as_deref() != Some(data) {
+    if !is_link || crate::platform::canonicalize(former).ok().as_deref() != Some(data) {
         return;
     }
     if let Err(error) = std::fs::remove_file(former) {
@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn moves_a_server_and_its_projects_with_everything_that_names_them() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let home = root.join("home");
         let former = home.join(".local/share/motile");
         let api = home.join("projects/api");
@@ -697,7 +697,7 @@ mod tests {
     #[test]
     fn keeps_a_linked_server_folder_where_it_points() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let kept = root.join("disk/motile");
         let former = root.join("home/.local/share/motile");
         let target = root.join("home/.motile");
@@ -722,7 +722,7 @@ mod tests {
     #[test]
     fn removes_only_a_link_to_the_servers_folder() {
         let root = tempfile::tempdir().unwrap();
-        let root = root.path().canonicalize().unwrap();
+        let root = crate::platform::canonicalize(root.path()).unwrap();
         let (data, other) = (root.join(".motile"), root.join("other"));
         std::fs::create_dir(&data).unwrap();
         std::fs::create_dir(&other).unwrap();

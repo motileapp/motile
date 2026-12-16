@@ -262,8 +262,8 @@ pub fn link_folder(target: &Path, link: &Path) -> io::Result<()> {
         .arg("/c")
         .arg("mklink")
         .arg("/J")
-        .arg(link)
-        .arg(target)
+        .arg(for_cmd(link)?)
+        .arg(for_cmd(target)?)
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()?;
@@ -271,6 +271,12 @@ pub fn link_folder(target: &Path, link: &Path) -> io::Result<()> {
         true => Ok(()),
         false => Err(io::Error::other(format!("Couldn't link {} to {}.", link.display(), target.display()))),
     }
+}
+
+/// `path` as `cmd` reads one: whole, with backslashes only, as a `/` starts a switch there.
+fn for_cmd(path: &Path) -> io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    Ok(PathBuf::from(dunce::simplified(&absolute).to_string_lossy().replace('/', "\\")))
 }
 
 /// Makes `link` a symlink to the file `target` when Developer Mode allows it. False otherwise.

@@ -180,10 +180,30 @@ fn remote_urls(config: &str) -> Vec<(String, String)> {
         let Some(name) = &remote else { continue };
         let Some((key, value)) = line.split_once('=') else { continue };
         if key.trim() == "url" && !urls.iter().any(|(known, _)| known == name) {
-            urls.push((name.clone(), value.trim().to_string()));
+            urls.push((name.clone(), config_value(value)));
         }
     }
     urls
+}
+
+/// A git config value as git reads it: without its quotes, and with `\\`, `\"`, `\t` and `\n`
+/// undone, as in a Windows path git writes `C:\\Users`.
+fn config_value(raw: &str) -> String {
+    let mut value = String::new();
+    let mut characters = raw.trim().chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '"' => {}
+            '\\' => match characters.next() {
+                Some('n') => value.push('\n'),
+                Some('t') => value.push('\t'),
+                Some(escaped) => value.push(escaped),
+                None => {}
+            },
+            character => value.push(character),
+        }
+    }
+    value
 }
 
 /// The same repository's URLs alike: `git@github.com:owner/name.git` and
@@ -1541,6 +1561,10 @@ mod tests {
 
         assert_eq!(urls[0], ("fork".to_string(), "git@github.com:me/name.git".to_string()));
         assert_eq!(urls[1], ("origin".to_string(), "https://github.com/owner/name".to_string()));
+
+        let windows = remote_urls("[remote \"origin\"]\n\turl = C:\\\\Users\\\\me\\\\origin\n");
+        assert_eq!(windows[0].1, r"C:\Users\me\origin");
+        assert_eq!(remote_urls("[remote \"origin\"]\n\turl = \"/srv/my repo\"\n")[0].1, "/srv/my repo");
     }
 
     fn names(branches: &[Branch]) -> Vec<&str> {

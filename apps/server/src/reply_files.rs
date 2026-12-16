@@ -63,7 +63,7 @@ pub fn changed_into(command: &str, cwd: &Path) -> Vec<PathBuf> {
             continue;
         };
         let operand = operand.trim_matches(['"', '\'']);
-        let expanded = operand.contains(['$', '`', '*', '?', '[', '{', '~', '%']);
+        let expanded = operand.contains(['$', '`', '*', '?', '[', '{', '%']) || operand.starts_with('~');
         let windows = motile_protocol::paths::from_git_bash(operand);
         if cfg!(windows) && !expanded && motile_protocol::paths::is_drive_path(&windows) {
             current = Some(PathBuf::from(windows));
@@ -244,17 +244,28 @@ mod tests {
 
         assert_eq!(find("src/hub.rs").as_deref(), Some("src/hub.rs"));
         assert_eq!(find(&format!("{folder}/src/hub.rs")).as_deref(), Some("src/hub.rs"));
-        assert_eq!(find("packages/keys.ts"), Some(clone.join("packages/keys.ts").to_string_lossy().into_owned()));
+        assert_eq!(find("packages/keys.ts").map(PathBuf::from), Some(clone.join("packages/keys.ts")));
         assert_eq!(find("../clone/packages/keys.ts"), find("packages/keys.ts"));
         assert_eq!(find("src/gone.rs"), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_folders_a_command_changes_into_are_read_from_its_cds() {
         let cwd = Path::new("/srv/api");
         let command = "mkdir -p /tmp/r && cd /tmp/r && (test -d t3 || git clone x) && cd t3; cd ../t3/src && ls";
         assert_eq!(changed_into(command, cwd), ["/tmp/r/t3/src", "/tmp/r/t3", "/tmp/r"].map(PathBuf::from));
         assert_eq!(changed_into("cd \"$HOME/x\" && cd y && cd /a", cwd), [PathBuf::from("/a")]);
+        assert!(changed_into("git status", cwd).is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_folders_a_command_changes_into_are_read_from_its_cds() {
+        let cwd = Path::new(r"C:\srv\api");
+        let command = r"mkdir C:\tmp\r && cd C:\tmp\r && cd t3; cd ../t3/src && dir";
+        assert_eq!(changed_into(command, cwd), [r"C:\tmp\r\t3\src", r"C:\tmp\r\t3", r"C:\tmp\r"].map(PathBuf::from));
+        assert_eq!(changed_into("cd /d D:\\work && cd /c/Users", cwd), [r"C:\Users", r"D:\work"].map(PathBuf::from));
         assert!(changed_into("git status", cwd).is_empty());
     }
 
@@ -304,8 +315,8 @@ mod tests {
         let found = search.find(&names).await;
 
         assert_eq!(found.get("hub.rs").map(String::as_str), Some("src/hub.rs"));
-        assert_eq!(found.get("http.ts"), Some(&at(web.join("cloud/http.ts"))));
-        assert_eq!(found.get("keys.ts"), Some(&at(clone.join("packages/keys.ts"))));
+        assert_eq!(found.get("http.ts").map(PathBuf::from), Some(web.join("cloud/http.ts")));
+        assert_eq!(found.get("keys.ts").map(PathBuf::from), Some(clone.join("packages/keys.ts")));
         assert_eq!((found.get("style.md"), found.get("gone.rs")), (None, None));
     }
 }

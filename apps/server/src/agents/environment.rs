@@ -147,12 +147,20 @@ impl Environment {
         environment
     }
 
-    /// The program to run for `name`: the stand-in for `gh` when there is one.
+    /// The program to run for `name`: the stand-in for `gh` when there is one, and on Windows the
+    /// one found on this environment's `PATH`, which may be a `.cmd` that Windows only runs by its
+    /// full name.
     pub fn program(&self, name: &str) -> PathBuf {
-        match &self.gh {
-            Some(gh) if name == "gh" => gh.clone(),
-            _ => PathBuf::from(name),
+        if let Some(gh) = self.gh.as_ref().filter(|_| name == "gh") {
+            return gh.clone();
         }
+        if cfg!(windows) {
+            let path = self.variables.get("PATH").map(String::as_str).unwrap_or_default();
+            if let Some(found) = crate::platform::find_executable(name, std::env::split_paths(path)) {
+                return found;
+            }
+        }
+        PathBuf::from(name)
     }
 
     pub fn executable(&self, agent: Agent) -> Option<PathBuf> {

@@ -209,6 +209,16 @@ import urllib.request
 import uuid
 import zlib
 
+_open = open
+
+
+def open(file, mode="r", *args, newline=None, **kwargs):
+    """Writes text with LF line endings on Windows too, as the agents it stands in for do."""
+    if "b" not in mode and newline is None and any(letter in mode for letter in "wax+"):
+        newline = "\n"
+    return _open(file, mode, *args, newline=newline, **kwargs)
+
+
 # Which CLI it stands in for, by the name it was started as: the dev apps link `claude`, `codex` and
 # `agy` to it.
 CLI = {"codex": "codex", "agy": "antigravity"}.get(os.path.basename(sys.argv[0]), "claude")
@@ -1903,7 +1913,7 @@ def point_at_the_files():
         f.write(STYLE)
     command = f"cd {guide} && grep -n upper src/greeting/style.py"
     turn.tool("Bash", {"command": command, "description": "Read the style guide"}, "13:    return text.upper()", seconds=0.1)
-    greeting = os.path.join(folder, "lib/greeting.py")
+    greeting = os.path.join(folder, "lib/greeting.py").replace(os.sep, "/")
     turn.text(
         "I split the greeting out of `greet.py`:\n\n"
         "- [`lib/greeting.py`](lib/greeting.py) words the greeting, and `lib/__init__.py` exports `greet`.\n"

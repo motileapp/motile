@@ -124,10 +124,13 @@ impl Hub {
         if !working.await.is_empty() {
             bail!("Another thread is working in its folder. Try again once it stops.");
         }
+        self.let_go_of_folder(thread_id).await;
         let root = self.projects_root()?;
         let name = relocate::free_name(&root, &relocate::project_name(file_name(&cwd)), |_| false);
         let folder = root.join(name).to_string_lossy().into_owned();
-        std::fs::rename(&cwd, &folder).with_context(|| format!("{cwd} can't be moved to {folder}."))?;
+        crate::platform::rename(Path::new(&cwd), Path::new(&folder))
+            .await
+            .with_context(|| format!("{cwd} can't be moved to {folder}."))?;
         self.follow_folder(&cwd, &folder).await?;
         let project_id = self.add_project(&folder).await?;
         self.move_to_project(thread_id, &project_id).await?;

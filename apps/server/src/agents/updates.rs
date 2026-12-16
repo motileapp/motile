@@ -426,11 +426,21 @@ mod tests {
         assert_eq!(version_number("0.177.3_1"), "0.177.3");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_failed_command_says_the_end_of_what_it_printed() {
         let variables = HashMap::from([("PATH".to_string(), "/usr/bin:/bin".to_string())]);
         assert_eq!(run("true", &variables).await, Ok(()));
         let failed = run("echo 'npm ERR! EACCES' && exit 1", &variables).await.unwrap_err();
+        assert_eq!(failed, "npm ERR! EACCES");
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_failed_command_says_the_end_of_what_it_printed() {
+        let variables: HashMap<String, String> = std::env::vars().collect();
+        assert_eq!(run("exit 0", &variables).await, Ok(()));
+        let failed = run("Write-Output 'npm ERR! EACCES'; exit 1", &variables).await.unwrap_err();
         assert_eq!(failed, "npm ERR! EACCES");
     }
 }

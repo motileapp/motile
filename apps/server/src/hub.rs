@@ -3009,7 +3009,7 @@ impl Hub {
             preparing.task.abort();
             // What was made of the worktree so far may be half of it.
             if preparing.makes_worktree {
-                self.discard_worktree(&live.stored.thread).await;
+                self.discard_worktree(live).await;
             }
             if let Err(error) = self.end_without_agent(live, None) {
                 tracing::error!(thread_id, "couldn't save the end of a turn: {error:#}");
@@ -3045,6 +3045,18 @@ impl Hub {
             platform::stop_group(process_id, Stop::Interrupt);
         }
         self.end_process(thread_id, process_id);
+    }
+
+    /// Lets the thread's resting process go and waits until it has ended, as Windows neither
+    /// moves nor deletes a folder a process works in.
+    pub async fn let_go_of_folder(&self, thread_id: &str) {
+        let resting = match self.live(thread_id).await {
+            Some(mut live) => live.let_go_of_process(),
+            None => None,
+        };
+        if let Some(process_id) = resting {
+            process_ended(process_id).await;
+        }
     }
 
     fn end_process(self: &Arc<Self>, thread_id: &str, process_id: u32) {
@@ -3336,7 +3348,7 @@ impl Hub {
             tokio::spawn(async move { git::forget_snapshots(&repository, &environment, &name).await });
         }
         if self.lock_worktrees().remove(thread_id).is_some() {
-            self.discard_worktree(&live.stored.thread).await;
+            self.discard_worktree(&mut live).await;
             self.lock_git().remove(&live.stored.thread.cwd);
             self.announce_projects(&self.projects.lock().await);
         }
@@ -5412,7 +5424,11 @@ impl Hub {
     }
 
     /// Takes the thread's worktree away with everything in it. Its branch stays.
-    async fn discard_worktree(&self, thread: &Thread) {
+    async fn discard_worktree(&self, live: &mut Live) {
+        if let Some(process_id) = live.let_go_of_process() {
+            process_ended(process_id).await;
+        }
+        let thread = &live.stored.thread;
         // Moved first, so nothing starts in a folder that is going.
         let going = format!("{}.removed", thread.cwd);
         self.terminals.close_all(&thread.id);
@@ -6913,6 +6929,13 @@ impl Live {
         }
     }
 
+    /// The same, saying which process it let go, to wait for before its folder changes.
+    fn let_go_of_process(&mut self) -> Option<u32> {
+        let resting = self.run.as_ref().filter(|run| run.resting.is_some()).map(|run| run.process_id);
+        self.let_go();
+        resting
+    }
+
     /// Writes a line to the process's stdin. `false` when it takes no more.
     fn write(&self, line: String) -> bool {
         let input = self.run.as_ref().and_then(|run| run.input.as_ref());
@@ -7601,6 +7624,19 @@ fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::R
         bail!("An agent still works with this account. Change it once the agent has finished.");
     }
     Ok(())
+}
+
+/// Waits until the process that was let go has ended, and ends it if it takes too long.
+async fn process_ended(process_id: u32) {
+    for attempt in 0..50 {
+        if !platform::group_alive(process_id) {
+            return;
+        }
+        if attempt == 30 {
+            platform::stop_group(process_id, Stop::Kill);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// Lets the account's resting processes go, so that the next turn starts with what it is now.
