@@ -12,8 +12,7 @@ enum ProgramStyle {
     /// Under this column width the narrow rules apply.
     static let narrowBelow: CGFloat = 640
 
-    static func cardPadding(narrow: Bool) -> CGFloat { narrow ? 16 : 20 }
-    static let nestedCardPadding: CGFloat = 16
+    static let cardPadding: CGFloat = 16
     static let labelGap: CGFloat = 8
     static let errorGap: CGFloat = 4
     static let popoverGap: CGFloat = 4

@@ -1,0 +1,12 @@
+root = Col([head, kpis, trend, Grid([ranks, goals], 2, 280, 6)])
+$range = "30d"
+head = Row([Col([Title("Store sales", "lg"), Caption("Last " + $range + " · sample data")], 1), Spacer(), SegmentedControl($range, ["7d", "30d"])], 3, null, null, true)
+all = @Each(@Range(0, 60), "i", {day: @FormatDate(@AddDays(@Today(), i - 59), "short"), revenue: 3800 + 45 * i + 70 * (i % 7 - 3) * (i % 7 - 3), orders: 38 + @Round(i / 3) + (i % 7 - 3) * (i % 7 - 3)})
+n = $range == "7d" ? 7 : 30
+days = @Take(all, -n)
+before = @Slice(all, -2 * n, -n)
+month = @Take(all, -30)
+kpis = Grid([Stat("Revenue", "$" + @Format(@Sum(days.revenue), "compact", 1), @Change(@Sum(days.revenue), @Sum(before.revenue)), "vs the " + $range + " before", days.revenue), Stat("Orders", @Format(@Sum(days.orders)), @Change(@Sum(days.orders), @Sum(before.orders)), "vs the " + $range + " before", days.orders), Stat("Refunds", "1.8%", "−0.4 pts", "vs the " + $range + " before", null, "down")], 3, 150, 6)
+trend = Col([Title("Revenue by day", "sm"), Chart("area", days, "day", ["revenue"], "currency")], 2)
+ranks = Col([Title("Units sold by product, last 30d", "sm"), Chart("hbar", [{product: "Trail runner", units: 412}, {product: "Rain shell", units: 288}, {product: "Merino tee", units: 241}, {product: "Day pack", units: 160}], "product", ["units"])], 2)
+goals = Col([Title("30-day goals", "sm"), Progress(@Sum(month.revenue), 200000, "Revenue", "$" + @Format(@Sum(month.revenue), "compact", 1) + " of $200K"), Progress(68, 100, "New customers"), Progress(3, 8, "Launches shipped", "3 of 8")], 3)

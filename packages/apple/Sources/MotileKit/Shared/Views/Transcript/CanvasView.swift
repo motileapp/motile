@@ -85,7 +85,10 @@ final class CanvasView: FlippedView {
         }
         let tip = content.tips[lit]
         tipView.show(tip, dots: tip.dots.map { dot($0.frame, $0.color) }, labels: tip.texts.map(label))
-        tipView.frame = tip.frame.offsetBy(dx: content.origin.x, dy: content.origin.y)
+        var frame = tip.frame.offsetBy(dx: content.origin.x, dy: content.origin.y)
+        frame.origin.x = max(0, min(frame.minX, bounds.width - frame.width))
+        frame.origin.y = max(0, min(frame.minY, bounds.height - frame.height))
+        tipView.frame = frame
         tipView.isHidden = false
     }
 

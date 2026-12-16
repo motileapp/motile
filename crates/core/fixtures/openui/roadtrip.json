@@ -2244,7 +2244,7 @@
                     "runs": [],
                     "links": []
                   },
-                  "style": "card_heading",
+                  "style": "title_xl",
                   "color": "foreground"
                 }
               ],
@@ -2293,7 +2293,7 @@
                     "runs": [],
                     "links": []
                   },
-                  "style": "card_heading",
+                  "style": "title_xl",
                   "color": "foreground"
                 }
               ],

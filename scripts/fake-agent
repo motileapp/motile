@@ -1902,7 +1902,7 @@ def show_the_recording():
     turn.done()
 
 
-OPENUI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "openui")
+OPENUI = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "fixtures", "openui")
 CONTEXT = "context and form values = "
 
 
@@ -2332,7 +2332,7 @@ class Codex:
 
     def replay_fixture(self, params):
         fixture = os.environ.get("FAKE_AGENT_FIXTURE") or os.path.join(
-            os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "codex-edit-and-run.jsonl"
+            os.path.dirname(os.path.realpath(__file__)), "..", "fixtures", "codex-edit-and-run.jsonl"
         )
         with open(fixture) as f:
             for line in f:
@@ -2668,7 +2668,7 @@ SCRIPTED = {
 
 def replay_fixture():
     fixture = os.environ.get("FAKE_AGENT_FIXTURE") or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "fixtures", "edit-and-run.jsonl"
+        os.path.dirname(os.path.realpath(__file__)), "..", "fixtures", "edit-and-run.jsonl"
     )
     context = os.environ.get("FAKE_AGENT_CONTEXT")
     replay = os.urandom(4).hex()

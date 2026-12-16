@@ -39,8 +39,8 @@ that width; the tree doesn't change.
 
 | What | Wide | Narrow |
 | --- | --- | --- |
-| Card padding (outline and soft, not nested) | 20 | 16 |
-| Table cell padding (vertical, horizontal) | 10, 12; header 8, 12 | 8, 10; header 8, 10 |
+| Card padding (outline and soft, not nested) | 16 | 16 |
+| Table cell padding (vertical, horizontal) | 7, 12; header 8, 12 | 6, 10; header 8, 10 |
 | List text lane (`wide`) | 76 lane, 16 gap; timeline 24 gap | 64 lane, 20 gap; timeline 20 gap |
 | Map expanded inset (window under 520 wide) | 24 | 12 |
 | Map pin label | xs 12, 160 max | xxs 10, 120 max |
@@ -134,6 +134,7 @@ but the first by the first rule that matches.
 | --- | --- |
 | A Text, a Caption, or a Row that holds a Badge as a direct child, after a Title | 8 |
 | A Title after a Caption | 4 |
+| A Caption after a Text, in a card or a nested column | 4 |
 | A Text after a Text | 12 |
 | Anything, in a flow inside another flow, or in a Card | 12 |
 | Anything after a Title | 12 |
@@ -225,17 +226,17 @@ when it has a token background.
   without dividing, so that floating point can't drop a column at the boundary (390 wide, 3 of at least
   100 with gap 8). Core gives the count for a width (`grid_columns`); clients compute it with this
   formula at their width.
-- Cells fill rows left to right; a row is as tall as its tallest cell and every cell in it is
-  stretched to that height.
+- Cells fill rows left to right; a row is as tall as its tallest cell. A Card or Pressable cell is
+  stretched to that height; any other cell keeps its own height at the row's top.
 
 ### Card
 
 | | |
 | --- | --- |
 | Look | Motile's card: `card` fill, 1 `border-card`, `Radius.lg`, content on `Surface.card` |
-| Padding | 20 (narrow 16), or the `padding` prop, from the card's edge: its line lies inside the padding (Motile's), as a Box's does |
+| Padding | 16, or the `padding` prop, from the card's edge: its line lies inside the padding (Motile's), as a Box's does |
 | Nested (a Card in a Card) | `Radius.xs` (below), padding 16 |
-| `soft` | No border; fill the surface's `box` layer; content on that box's surface; padding 20 (narrow 16) |
+| `soft` | No border; fill the surface's `box` layer; content on that box's surface; padding 16 |
 | Width | The parent's |
 
 ### Context rules (core applies them)
@@ -244,8 +245,8 @@ when it has a token background.
   first child, is `card-title`; a Text or Caption right after it (its sibling) is `card-subtitle`,
   2 below it in a Card with a gap (on top of the gap), 8 in a flow (the flow's rule wins).
 - Card typography: the direct children of a Card, of a grid cell that is a flow, and of a carousel
-  item that is a flow: Title lg, xl, 2xl, 3xl → `card-heading`; Text with no size or md →
-  `body-card`.
+  item that is a flow: Title lg → `card-heading` (xl, 2xl and 3xl keep their size); Text with no
+  size or md → `body-card`.
 - Corners in a card: inside a Card or a Table, every component that draws its own corner (a Card, an
   Image or SearchImage, Code, a Table, a Map, YouTube, HtmlView, a Pressable, a Timer, RadioGroup's
   cards, a Flashcard's faces) has `Radius.xs`, which fits the card's corner; a `radius` the program
@@ -440,16 +441,17 @@ control, the pair a column.
   26 in `muted-stronger-foreground`, centred, no shimmer. The photos and the fallback order are core's
   and the server's (PLAN decision 17).
 
-**Table** (Motile's: a card, Motile's prose table's text sizes)
+**Table** (open on the page, Motile's prose table's text sizes)
 
-- A card (`card`, 1 `border-card`, `Radius.lg`), clipped, the column's width; the cells inside on
-  `Surface.card`.
-- Header row: `card-accent` fill; `label` style in `foreground`; one line each; padding 8 vertical,
-  12 horizontal (narrow 8, 10).
-- Body cells: `small` in `foreground`; padding 10 vertical, 12 horizontal (narrow 8, 10); centred
-  vertically; a 1 line in `border-card` under every row but the last, and under the header. A cell
-  that is a component is laid out at the cell's width.
-- Numeric columns (core's flag): header and cells trailing, digits, one line.
+- No frame or fill: the column's width, the cells on the surface it lies on, scrolling sideways
+  when its columns don't fit.
+- Header row: `caption` style in `muted-foreground`; one line each; padding 8 vertical.
+- Body cells: `small` in `foreground`; padding 7 vertical (narrow 6); centred vertically; a 1 line
+  in the surface's border under the header and every row but the last. Columns are 12 apart on each
+  side (narrow 10), with none before the first or after the last, so the table lines up with the
+  text around it. A cell that is a component is laid out at the cell's width.
+- Numeric columns (core's flag: numbers, amounts, percents and durations like 3:31): header and
+  cells trailing, digits, one line.
 - Column widths (the automatic table layout): each column's least width is its widest unbreakable
   part (a word, a run between spaces with its punctuation; a one-line cell or the header, which is one line) plus padding; its most, its widest
   cell on one line plus padding. A cell that is a component counts its width on one line for its most
@@ -459,21 +461,28 @@ control, the pair a column.
   ≤ W → least + (W − Σleast) × (most − least) / Σ(most − least). Otherwise the table scrolls
   horizontally inside its frame and each column gets max(least, min(most, 240 + its padding)), as a
   reply's table caps its columns, so that no column is squeezed to its widest word.
-- The header's `card-accent` band lies across the card and doesn't scroll; at a side with more past
-  it, only the cells and their lines fade.
+- At a side with more past it, the cells and their lines fade.
 - No row hover (Motile's tables have none).
 
 **Chart** (a canvas scene; the chrome around it)
 
-- The scene is core's for (node, width): the plot `height` (140–480, default 240) tall and the
-  column wide; gridlines (zero solid, the rest dashed 3/4), tick labels, category labels, bars
-  (the two corners away from the baseline 4, the others square; in a stack only the topmost
-  segment with a height), lines (2.2 wide, round), dots (3, 4.5 hovered, ringed 1.5 in the surface's colour),
-  area gradients, arcs (pie and donut, 2 apart in the surface's colour), scatter points (5, 6.5
-  hovered, 78%), and the hover bands with their tooltip rows. Paint it: colours are tokens
-  (`border` for grid, `muted-stronger-foreground` ticks in `tick`, `muted-foreground` categories in
-  `caption`, `chart-1…6` series, the surface's `row` for a hovered bar band, `border-accent` dashed
-  3/3 for the hover guide). Text is drawn by the client at core's anchor (end-, middle-aligned).
+- The scene is core's for (node, width): the plot `height` (140–480, default 240; a sparkline
+  24–160, default 40) tall and the column wide, or 96 with "No data" when there are no rows;
+  solid 1 gridlines in `muted-foreground` at 12% (the zero line 30%), about five ticks, tick
+  labels, category labels (at most 8), bars (at most 44 wide, grouped at most 24 and 3 apart (less when the bands are narrow), the
+  two corners away from the baseline 4, the others square; in a stack only the topmost segment,
+  segments 2 apart (less, so that one at least 1 tall stays so), and a stack with a negative value drawn grouped instead; under 16 a band, a histogram's bars 1 apart), value labels over the bars of one
+  unstacked series of at most 8 (16 more below the plot when one is negative), monotone lines (2 wide, round; a stack's layers straight, so they never cross), dots only for 7 points or fewer
+  (3, 4.5 hovered, ringed 2 in the surface's colour), area gradients (28% to 0), arcs (pie and
+  donut, 2 apart in the surface's colour; a donut's hole 0.68 of it with the total and "Total"),
+  scatter points (5, 6.5 hovered, 78%), and the hover bands with their tooltip rows. `hbar` lays
+  the categories out as rows 30 tall (grouped: 9 a series, 2 apart, plus 16) (labels in a lane at the left, 0.56 em a character plus 4, at most 38% wide, ellipsised;
+  bars 14, grouped 9, rounded at their end, the value after it). `sparkline` has no axes: an area
+  wash, a 1.75 line and a dot at its end. Paint it: colours are tokens
+  (`muted-foreground` ticks in `tick` and categories in `caption`, `chart-1…6` series, `foreground`
+  at 5% for a hovered band, a solid 1 `muted-foreground` guide at 40% for a hovered point). A tooltip names its rows only when there are several series, and
+  then puts each value at its end; a lone value follows its dot. A sparkline's tooltip has its
+  first series' row; a Stat's sparkline has none. Text is drawn by the client at core's anchor (end-, middle-aligned).
   No label leaves the scene: core estimates a label at 0.7 em a character, makes the y gutter
   that wide plus 12, and sets an x label that would cross an edge against that edge instead of
   centring it.
@@ -481,16 +490,27 @@ control, the pair a column.
   a tap shows the tapped band's, a horizontal drag moves it, a vertical drag scrolls the transcript,
   a tap on the same band or anywhere else in the window hides it.
 - Tooltip: Motile's popover look (`popover`, 1 `border-popover`, `Radius.lg`, `ShadowSize.md`),
-  padding 10 vertical, 12 horizontal, at least 110 wide, rows 3 apart; beside what it tells of, never
+  padding 8 vertical, 10 horizontal, at least 72 wide, rows 3 apart, kept inside the view; beside what it tells of, never
   over it: 10 right of the guide (a bar's band, a point's ring), or left of it past the scene's middle.
   Core's x is its near edge (its right edge when `left`), its top at core's y. The heading `caption` semibold `foreground`; each row
   an 8 dot in its series' colour, 6, the series name in `caption` `muted-foreground`, and the value
   in `readout` `foreground` at the end, at least 8 after the name.
 - Legend (two series or more, not pie): 10 under the plot, wrapping, items 16 apart and lines 6
   apart; an 8 dot, 7, the name in `caption` `muted-foreground`.
-- Pie and donut: the disc (core's size) and a legend column beside it, 24 apart; the legend at least
-  160 wide and growing, else under the disc; rows 9 apart, each an 8 dot, 8, the label (`small`,
+- Pie and donut: the disc (core's size) and a legend column beside it, 24 apart, when the column is
+  at least 284 wide; else the disc centred and the legend centred under it, at most 240 wide; rows 9 apart, each an 8 dot, 8, the label (`small`,
   wrapping, growing) and the share (`small` medium digits).
+
+**Stat and Progress** (Motile's; core writes each out as the components it is made of)
+
+- Stat: a Col of the label (Caption), the value (Title 2xl) and a Row of the change (Text sm
+  medium in `success`, `destructive` or `muted`, by whether it went the `better` way, after an
+  `arrow-up-right`, `arrow-down-right` or, for a change that rounds to 0, `arrow-right` Icon) and
+  the note (Caption), 8 apart and wrapping; then, 12 under, a sparkline Chart of `trend` with no
+  tooltip.
+- Progress: a Row of the label (Text sm) and the percent or `detail` (Text sm, muted, tabular)
+  at the end, then 8 under, a Chart scene of type `meter`: a track 6 tall, fully rounded, in
+  `muted-foreground` at 12%, filled from the start to value / max in `color` (default `chart-1`).
 
 **Diagram** (a canvas scene, drawn as Chart's is)
 
@@ -600,11 +620,23 @@ control, the pair a column.
 
 **HtmlView**
 
-- The column's width; height `height` (80–2400), else what the page reports (80–2400), 360 until it
-  does, at most the window's height less max(120, 0.2 × the window's height) above and below
-  (`web::max_height`), so that the transcript can always be scrolled past it. A taller page scrolls
-  inside it. 1 in the surface's border, `Radius.lg`, clipped, the surface's colour behind.
-- 6 under the page, centred, a `small` outline pill button with `maximize-2` at the size's
+- Two modes, core's `flow`: `mode` "flow" or "app"; without one, an app when it has a `height` or
+  its page loops or fills the viewport (it names `requestAnimationFrame`, `setAnimationLoop`,
+  `setInterval(`, `100vh`, `100dvh` or `100svh`), else a document.
+- A document (`flow`): the column's width, as tall as the page reports (80–2400), 240 until it does;
+  no border, no corner, no chip, the surface's colour behind, so that it lies flush on the page.
+  A page taller than 2400 scrolls inside it; every wheel and finger the page doesn't take scrolls
+  the transcript.
+- An app: the column's width; height `height` (80–2400), else what the page reports (80–2400), 360
+  until it does, at most the window's height less max(120, 0.2 × the window's height) above and
+  below (`web::max_height`), so that the transcript can always be scrolled past it. A taller page
+  scrolls inside it. 1 in the surface's border, `Radius.lg`, clipped, the surface's colour behind.
+- The page reads Motile's look as CSS variables with shadcn's names (`--background` is the surface
+  it lies on, `--foreground`, `--muted`, `--muted-foreground`, `--border`, `--card`, `--primary`,
+  `--success`, `--warning`, `--destructive`, `--positive`, `--negative`, `--chart-1`…`--chart-6`,
+  `--radius`, `--font-sans`, `--font-mono`), and a light base under its own styles: links in
+  `--primary`, tables with `--border` rules and tabular digits, media at most the page's width.
+- An app's chip: 6 under the page, centred, a `small` outline pill button with `maximize-2` at the size's
   `smallSymbol` and "Full screen", as the way back to a parent thread is drawn. It lies outside the
   page, so that it never covers what the page draws; it is disabled while the program streams.
 - Full screen moves the page's web view, as it is, over the whole window, and back when it closes,
@@ -628,8 +660,8 @@ control, the pair a column.
   down, or once the page prevents its touch (`hold`): the transcript doesn't scroll and the drawer
   doesn't open under it. A wheel (Mac) is the page's when the page prevents it or scrolls with it
   (`wheel`); until the page says, it is held, then handed to the transcript if it isn't.
-- While the program streams: Motile's `Spinner` and "Preparing the interactive view" (`small`,
-  `muted-foreground`), centred. Then the sandboxed web view of PLAN decision 19, in the appearance's
+- While the program streams: Motile's `Spinner` and "Preparing the interactive view" ("Preparing
+  the view" for a `flow` page) (`small`, `muted-foreground`), centred. Then the sandboxed web view of PLAN decision 19, in the appearance's
   colour scheme.
 
 ## States

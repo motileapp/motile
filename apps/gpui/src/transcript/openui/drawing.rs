@@ -69,7 +69,7 @@ pub fn drawing(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> 
             flashcard(element, id, front, back, hint, *flipped, canvas, style::radius(radius), cx, window, app)
         }
         UiKind::Celebration { burst, canvas } => celebration(element, id, *burst, canvas, cx, window, app),
-        UiKind::HtmlView { html, height, title, streaming, radius } => {
+        UiKind::HtmlView { html, height, title, streaming, radius, .. } => {
             super::web::html_view(element, id, html, *height, title, *streaming, style::radius(radius), cx, window, app)
         }
         _ => element,

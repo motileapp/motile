@@ -8,6 +8,7 @@ use motile_openui::{Element, Step, Value, js};
 
 use super::color::{self, Ink};
 use super::media::{canvas, map_marker, youtube};
+use super::metrics;
 use super::text::{self, Builder, collapse_lines, trim_block};
 use super::*;
 use crate::render::highlight::Spans;
@@ -289,6 +290,11 @@ impl Pass<'_, '_> {
     }
 
     pub fn build(&mut self, element: &Element, cx: Cx) -> UiNode {
+        match element.component.as_str() {
+            "Stat" => return self.build(&metrics::stat(element), cx),
+            "Progress" => return self.build(&metrics::progress(element), cx),
+            _ => {}
+        }
         let kind = match element.component.as_str() {
             "Col" => self.col(element, cx),
             "Row" => self.row(element, cx),
@@ -381,7 +387,7 @@ impl Pass<'_, '_> {
         });
         let spacing = match kind {
             Column::Form => form_spacing(&nodes),
-            _ => spacing(&nodes, gap, flow && (cx.flow || kind == Column::Card), kind == Column::Card),
+            _ => spacing(&nodes, gap, flow && (cx.flow || cx.card || kind == Column::Card), kind == Column::Card),
         };
         (nodes, spacing)
     }
@@ -751,7 +757,9 @@ fn flow_space(before: &UiKind, kind: &UiKind, nested: bool) -> f32 {
     let badge_row = matches!(kind, UiKind::Row { children, .. } if children.iter().any(|child| matches!(child.kind, UiKind::Badge { .. })));
     if title(before) && (text(kind) || matches!(kind, UiKind::Caption { .. }) || badge_row) {
         8.0
-    } else if title(kind) && matches!(before, UiKind::Caption { .. }) {
+    } else if nested && text(before) && matches!(kind, UiKind::Caption { .. })
+        || title(kind) && matches!(before, UiKind::Caption { .. })
+    {
         4.0
     } else if text(before) && text(kind) || nested || title(before) {
         12.0
@@ -823,7 +831,7 @@ fn title(element: &Element, cx: Cx) -> UiKind {
     let size = str_of(element, "size").unwrap_or("md");
     let style = match size {
         "sm" | "md" if cx.part == Part::CardTitle => TextStyle::CardTitle,
-        "lg" | "xl" | "2xl" | "3xl" if cx.typography => TextStyle::CardHeading,
+        "lg" if cx.typography => TextStyle::CardHeading,
         "sm" => TextStyle::TitleSm,
         "lg" => TextStyle::TitleLg,
         "xl" => TextStyle::TitleXl,
@@ -1018,9 +1026,17 @@ fn a11y_of(kind: &UiKind) -> Option<A11y> {
 /// "bar chart of revenue, cost by month", from the props the program gave.
 fn chart_label(props: &Value) -> String {
     let kind = props.get("type").and_then(Value::as_str).unwrap_or("bar");
+    if kind == "meter" {
+        let value = props.get("value").and_then(Value::as_number).filter(|value| value.is_finite()).unwrap_or(0.0);
+        let max = props.get("max").and_then(Value::as_number).filter(|max| *max > 0.0).unwrap_or(100.0);
+        let share = js::round((value / max * 100.0).clamp(0.0, 100.0));
+        let label = props.get("label").and_then(Value::as_str).unwrap_or("Progress");
+        return format!("{label}, {}%", js::number_to_string(share));
+    }
     let series: Vec<&str> =
         props.get("series").and_then(Value::as_array).unwrap_or_default().iter().filter_map(Value::as_str).collect();
-    match (series.is_empty(), props.get("x").and_then(Value::as_str)) {
+    let x = props.get("x").and_then(Value::as_str).filter(|_| kind != "sparkline");
+    match (series.is_empty(), x) {
         (false, Some(x)) => format!("{kind} chart of {} by {x}", series.join(", ")),
         (false, None) => format!("{kind} chart of {}", series.join(", ")),
         (true, _) => format!("{kind} chart"),

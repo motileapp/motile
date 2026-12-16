@@ -157,10 +157,11 @@ fn tooltip(tip: &Tip, scene_at: Point<Pixels>, palette: &Palette, cx: &App) -> D
                 let dot = div().flex_none().size(px(TIP_DOT)).rounded_full().bg(palette.resolve(color, 1.));
                 line.child(dot.mr(px(TIP_DOT_GAP)))
             })
-            .child(div().flex_1().text_color(c.muted_foreground).child(row.name.clone()))
+            .when(!row.name.is_empty(), |line| {
+                line.child(div().flex_1().pr(px(TIP_VALUE_GAP)).text_color(c.muted_foreground).child(row.name.clone()))
+            })
             .child(
                 div()
-                    .pl(px(TIP_VALUE_GAP))
                     .font_weight(FontWeight::MEDIUM)
                     .font_features(tabular_numbers())
                     .text_color(c.foreground)

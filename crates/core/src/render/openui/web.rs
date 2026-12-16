@@ -13,6 +13,7 @@ pub const CSP: &str = "default-src 'none'; \
     img-src data: blob: https:; \
     media-src data: blob:; \
     connect-src https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com https://esm.sh; \
+    worker-src blob:; \
     frame-src 'none'; \
     form-action 'none'; \
     base-uri 'none'";
@@ -147,12 +148,10 @@ const HEIGHTS: Heights = Heights { start: START_HEIGHT, min: MIN_HEIGHT, max: MA
 /// carries it, then the program's markup.
 pub fn html_page(html: &str, style: &PageStyle, bridge: Bridge) -> String {
     let scheme = if style.dark { "dark" } else { "light" };
-    let font = format!(
-        "{}px/{}px -apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif",
-        style.text_size, style.line_height
-    );
+    let font = format!("{}px/{}px {FONT}", style.text_size, style.line_height);
     let background = colour(&style.background).map(|colour| format!("html{{background:{colour}}}")).unwrap_or_default();
     let color = colour(&style.color).map(|colour| format!(";color:{colour}")).unwrap_or_default();
+    let theme = theme(style);
     let reporter = match bridge {
         Bridge::WebKit | Bridge::Browser => String::new(),
         bridge => format!("<script>{}</script>", reporter(bridge)),
@@ -160,10 +159,71 @@ pub fn html_page(html: &str, style: &PageStyle, bridge: Bridge) -> String {
     format!(
         "<!doctype html><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"{CSP}\">\
          <meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\
-         <style>:root{{color-scheme:{scheme}}}html,body{{margin:0}}html{{overscroll-behavior:none}}{background}body{{font:{font}{color}}}</style>\
+         <style>:root{{color-scheme:{scheme}}}{theme}html,body{{margin:0}}html{{overscroll-behavior:none}}{background}body{{font:{font}{color}}}{BASE}</style>\
          {reporter}{html}"
     )
 }
+
+/// What a page's own markup reads Motile's look from, by the names shadcn gives them: the
+/// colours of `packages/theme/tokens.json` in the page's appearance, its corners and fonts.
+fn theme(style: &PageStyle) -> String {
+    static TOKENS: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    let tokens = TOKENS.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../../../packages/theme/tokens.json")).unwrap_or_default()
+    });
+    let colors = &tokens["colors"][if style.dark { "dark" } else { "light" }];
+    let token = |name: &str| colors[name].as_str().unwrap_or("transparent").to_owned();
+    let background = colour(&style.background).map_or_else(|| token("background"), str::to_owned);
+    let foreground = colour(&style.color).map_or_else(|| token("foreground"), str::to_owned);
+    let mut vars = vec![
+        ("background", background),
+        ("foreground", foreground.clone()),
+        ("card", token("card")),
+        ("card-foreground", foreground.clone()),
+        ("popover", token("popover")),
+        ("popover-foreground", foreground),
+        ("muted", token("background-accent")),
+        ("muted-foreground", token("muted-foreground")),
+        ("faint-foreground", token("muted-stronger-foreground")),
+        ("accent", token("background-accent")),
+        ("border", token("border")),
+        ("input", token("border-input")),
+        ("primary", token("primary")),
+        ("primary-foreground", token("primary-foreground")),
+        ("ring", token("primary")),
+        ("destructive", token("destructive")),
+        ("success", token("success")),
+        ("warning", token("warning")),
+        ("positive", token("success")),
+        ("negative", token("destructive")),
+    ];
+    vars.extend(["chart-1", "chart-2", "chart-3", "chart-4", "chart-5", "chart-6"].map(|name| (name, token(name))));
+    let radius = |name: &str| tokens["radius"][name].as_f64().unwrap_or(0.0);
+    let mut css: String = vars.iter().map(|(name, value)| format!("--{name}:{value};")).collect();
+    css.push_str(&format!(
+        "--radius:{}px;--radius-sm:{}px;--radius-md:{}px;--radius-lg:{}px;--font-sans:{FONT};--font-mono:{MONO};",
+        radius("lg"),
+        radius("sm"),
+        radius("md"),
+        radius("lg")
+    ));
+    format!(":root{{{css}}}")
+}
+
+const FONT: &str = "-apple-system,BlinkMacSystemFont,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif";
+const MONO: &str = "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace";
+
+/// A light start that the page's own styles override: Motile's links, tables, rules and code.
+const BASE: &str = "*,*::before,*::after{box-sizing:border-box}\
+    body{-webkit-font-smoothing:antialiased}\
+    :where(a){color:var(--primary);text-decoration:none}:where(a:hover){text-decoration:underline}\
+    :where(img,video){max-width:100%;height:auto}:where(svg){max-width:100%}\
+    :where(table){border-collapse:collapse;font-variant-numeric:tabular-nums}\
+    :where(th){font-weight:500;color:var(--muted-foreground);text-align:start}\
+    :where(th,td){padding:6px 12px 6px 0;border-bottom:1px solid var(--border)}\
+    :where(hr){border:0;border-top:1px solid var(--border)}\
+    :where(code,pre,kbd){font-family:var(--font-mono)}\
+    :where(:focus-visible){outline:2px solid var(--ring);outline-offset:2px}";
 
 /// The script that reports the page's height whenever it changes, by `bridge`, and where there are
 /// fingers or a wheel, whose they are.
@@ -319,6 +379,20 @@ mod tests {
     }
 
     #[test]
+    fn a_page_reads_motiles_look_from_shadcns_names() {
+        let tokens: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../../packages/theme/tokens.json")).unwrap();
+        for (dark, appearance) in [(true, "dark"), (false, "light")] {
+            let page = html_page("<p>hi</p>", &PageStyle { dark, ..style() }, Bridge::Browser);
+            let colors = &tokens["colors"][appearance];
+            assert!(page.contains("--background:#171717;"), "the surface it lies on");
+            assert!(page.contains(&format!("--chart-1:{};", colors["chart-1"].as_str().unwrap())));
+            assert!(page.contains(&format!("--border:{};", colors["border"].as_str().unwrap())));
+            assert!(page.contains(&format!("--radius:{}px;", tokens["radius"]["lg"])));
+        }
+    }
+
+    #[test]
     fn the_policy_comes_before_the_programs_markup() {
         let page = html_page("<script>alert(1)</script>", &style(), Bridge::Android);
         let policy = page.find("Content-Security-Policy").unwrap();
@@ -343,7 +417,8 @@ mod tests {
         assert!(rules.contains(&"img-src data: blob: https:"));
         assert!(rules.contains(&"media-src data: blob:"));
         assert!(rules.contains(&"font-src https://fonts.gstatic.com data:"));
-        assert_eq!(rules.len(), 10);
+        assert!(rules.contains(&"worker-src blob:"), "three.js and pyodide start workers from blobs");
+        assert_eq!(rules.len(), 11);
     }
 
     #[test]

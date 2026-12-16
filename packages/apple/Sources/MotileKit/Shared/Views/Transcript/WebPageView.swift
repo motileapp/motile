@@ -68,14 +68,15 @@ struct WebPage: Decodable {
         return try? JSONDecoder().decode(WebPage.self, from: Data(String(cString: answer).utf8))
     }
 
-    /// A message of the reporter, with a height within the page's bounds.
+    /// A message of the reporter, with a height at least the page's least; a taller page than its
+    /// most scrolls inside.
     func message(from body: Any) -> Message? {
         guard let text = body as? String, let data = text.data(using: .utf8) else { return nil }
         guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         switch message["type"] as? String {
         case "iui-html-view-height":
             guard let value = message["height"] as? Double, value.isFinite else { return nil }
-            return .height(Swift.min(Swift.max(CGFloat(value), height.min), height.max))
+            return .height(Swift.max(CGFloat(value), height.min))
         case "iui-html-view-hold":
             return (message["hold"] as? Bool).map(Message.hold)
         case "iui-html-view-wheel":
@@ -195,7 +196,7 @@ final class WebPageView: FlippedView, WKNavigationDelegate, WKUIDelegate {
             let zoom = min(max(webView.pageZoom * ratio, 1), page.fit.max)
             guard abs(zoom - webView.pageZoom) > 0.01 else { return }
             webView.pageZoom = zoom
-            onContent?(reported * zoom)
+            onContent?(min(reported, page.height.max) * zoom)
         }
     }
 
@@ -213,12 +214,13 @@ final class WebPageView: FlippedView, WKNavigationDelegate, WKUIDelegate {
     fileprivate func report(_ body: Any) {
         guard let message = page.message(from: body) else { return }
         webView.heard(message)
-        guard case .height(let height) = message else { return }
-        reported = height
+        guard case .height(let content) = message else { return }
+        reported = content
         #if os(iOS)
         setNeedsLayout()
         #endif
         refit()
+        let height = min(content, page.height.max)
         if fills { onContent?(height * webView.pageZoom) }
         onHeight?(height)
     }

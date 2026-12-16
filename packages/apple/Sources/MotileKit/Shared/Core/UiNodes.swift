@@ -1082,6 +1082,9 @@ indirect enum UiKind {
         /// The spinner shows in its place.
         let streaming: Bool
         let radius: UiRadius
+        /// A document: flush on the page and as tall as its content, which the transcript scrolls
+        /// past. Otherwise an app: framed, at most a share of the window, its gestures its own.
+        let flow: Bool
 
         init(json: JSON) {
             html = json["html"] as? String ?? ""
@@ -1089,6 +1092,7 @@ indirect enum UiKind {
             title = json["title"] as? String ?? ""
             streaming = json["streaming"] as? Bool ?? false
             radius = UiRadius(json: json["radius"] as? JSON ?? [:])
+            flow = json["flow"] as? Bool ?? false
         }
     }
 }

@@ -31,15 +31,6 @@ final class ProgramFramesTests: XCTestCase {
         }
     }
 
-    func testANarrowColumnPadsCardsLess() throws {
-        let tree: JSON = [
-            "id": "", "component": "Card", "soft": false, "nested": false, "spacing": [0],
-            "children": [["id": "children/0", "component": "Spacer"]],
-        ]
-        XCTAssertEqual(ProgramFrames.frames(tree: tree, width: 720)["children/0"]?[0], 20)
-        XCTAssertEqual(ProgramFrames.frames(tree: tree, width: 390)["children/0"]?[0], 16)
-    }
-
     func testAGridFitsAsManyColumnsAsTheirLeastWidthAllows() {
         let grid = { (min: Double) in
             UiKind.Grid(json: ["children": [], "columns": 4, "min_child_width": min, "gap": 12])

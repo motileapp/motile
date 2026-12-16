@@ -122,16 +122,22 @@ const CHARTS: [&str; 13] = [
 #[test]
 fn a_tooltip_lies_beside_the_column_on_the_side_with_more_room() {
     let scene = canvas::layout("Chart", &chart("line"), 560.0, 14.0);
-    let guide_x = |i: usize| match scene.hits[i].region {
-        canvas::Region::Rect { x, width, .. } => x + width / 2.0,
-        _ => unreachable!(),
+    let point_x = |i: usize| {
+        scene.hits[i]
+            .lit
+            .iter()
+            .find_map(|item| match item {
+                Item::Circle { cx, .. } => Some(*cx),
+                _ => None,
+            })
+            .unwrap()
     };
     let first = &scene.hits[0].tip;
     assert!(!first.left);
-    assert!((first.x - (guide_x(0) + 10.0)).abs() <= 1.0);
+    assert!((first.x - (point_x(0) + 10.0)).abs() <= 1.0);
     let last = &scene.hits[scene.hits.len() - 1].tip;
     assert!(last.left);
-    assert!((last.x - (guide_x(scene.hits.len() - 1) - 10.0)).abs() <= 1.0);
+    assert!((last.x - (point_x(scene.hits.len() - 1) - 10.0)).abs() <= 1.0);
 }
 
 #[test]
@@ -167,10 +173,25 @@ fn charts_follow_the_references_rules() {
     assert!(legend.beside);
     let shares: Vec<_> = legend.entries.iter().map(|entry| entry.share.clone().unwrap()).collect();
     assert_eq!(shares, ["31%", "12.5%", "38%", "18.5%"]);
-    assert_eq!(pie.width, 200.0);
-    let narrow = canvas::layout("Chart", &chart("pie"), 300.0, 14.0);
-    assert_eq!(narrow.width, 186.0);
+    assert_eq!(pie.width, 160.0);
+    let narrow = canvas::layout("Chart", &chart("pie"), 280.0, 14.0);
+    assert_eq!(narrow.width, 173.6);
     assert!(!narrow.legend.unwrap().beside);
+}
+
+#[test]
+fn a_stack_with_a_value_below_zero_is_drawn_grouped() {
+    for kind in ["bar", "hbar"] {
+        let mut grouped = chart("bar-grouped");
+        grouped.insert("type".into(), Value::from(kind));
+        let mut stacked = grouped.clone();
+        stacked.insert("stacked".into(), Value::Bool(true));
+        assert_eq!(
+            canvas::layout("Chart", &stacked, 390.0, 14.0),
+            canvas::layout("Chart", &grouped, 390.0, 14.0),
+            "{kind}"
+        );
+    }
 }
 
 #[test]
@@ -336,7 +357,7 @@ fn layout_reads_and_writes_json() {
     assert_eq!(scene, canvas::layout("Chart", &chart_of(input), 300.0, 14.0));
     assert_eq!(serde_json::to_string(&scene).unwrap(), output);
     assert!(output.contains(r#""fill":"chart-1""#), "{output}");
-    assert!(output.contains(r#""fill":{"surface":"row"}"#), "{output}");
+    assert!(output.contains(r#""fill":"foreground","fill_opacity":0.05"#), "{output}");
     assert_eq!(canvas::layout_json("not json"), r#"{"width":0.0,"height":0.0,"items":[]}"#);
     let math = canvas::layout_json(r#"{"kind": "Math", "props": {"tex": "x^2", "inline": true}, "text_size": 16}"#);
     let math: Scene = serde_json::from_str(&math).unwrap();

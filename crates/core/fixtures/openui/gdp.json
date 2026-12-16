@@ -124,7 +124,7 @@
         "runs": [],
         "links": []
       },
-      "style": "card_heading",
+      "style": "title2xl",
       "color": "foreground"
     },
     {

@@ -222,7 +222,7 @@ function Figure({
       </p>
       <p
         className={cn(
-          "text-(length:--type-lg) leading-[22px] font-semibold tabular-nums",
+          "text-(length:--type-xl) leading-[26px] font-semibold tabular-nums",
           success && "text-success"
         )}
       >
@@ -339,7 +339,7 @@ function Slider({
 const HEIGHT = 240
 const TOP = 10
 const BOTTOM = 26
-const RIGHT = 4
+const RIGHT = 8
 const TIP_GAP = 10
 
 /** A step of 1, 2, 2.5, 5 or 10 times a power of ten, at least `span`. */
@@ -367,9 +367,46 @@ const labelWidth = (label: string, size: number) => label.length * size * 0.7
 
 const tenth = (value: number) => Number(value.toFixed(1))
 
+/** A monotone curve through `points`, as core's `curve` runs it. */
+function monotone(points: [number, number][]) {
+  const n = points.length
+  if (n === 0) return ""
+  const slope = (i: number) => {
+    const dx = points[i + 1][0] - points[i][0]
+    return dx === 0 ? 0 : (points[i + 1][1] - points[i][1]) / dx
+  }
+  const t = new Array<number>(n).fill(0)
+  if (n > 1) {
+    for (let i = 1; i < n - 1; i++) {
+      const [s0, s1] = [slope(i - 1), slope(i)]
+      const [h0, h1] = [
+        points[i][0] - points[i - 1][0],
+        points[i + 1][0] - points[i][0],
+      ]
+      if (s0 * s1 <= 0 || h0 + h1 === 0) continue
+      const p = (s0 * h1 + s1 * h0) / (h0 + h1)
+      t[i] =
+        Math.sign(s0) *
+        Math.min(Math.abs(s0), Math.abs(s1), 0.5 * Math.abs(p)) *
+        2
+    }
+    t[0] = n > 2 ? (3 * slope(0) - t[1]) / 2 : slope(0)
+    t[n - 1] = n > 2 ? (3 * slope(n - 2) - t[n - 2]) / 2 : slope(n - 2)
+    if (slope(0) * t[0] < 0) t[0] = 0
+    if (slope(n - 2) * t[n - 1] < 0) t[n - 1] = 0
+  }
+  let path = `M${points[0][0]},${points[0][1]}`
+  for (let i = 1; i < n; i++) {
+    const [[xa, ya], [xb, yb]] = [points[i - 1], points[i]]
+    const h = (xb - xa) / 3
+    path += `C${tenth(xa + h)},${tenth(ya + t[i - 1] * h)} ${tenth(xb - h)},${tenth(yb - t[i] * h)} ${xb},${yb}`
+  }
+  return path
+}
+
 /** An area chart of the rows' two series, laid out as core's `canvas/chart.rs` does. */
 function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
-  const [lit, setLit] = useState<number | null>(null)
+  const [hovered, setLit] = useState<number | null>(null)
   const max = Math.max(0, ...rows.flatMap((row) => SERIES.map((s) => row[s])))
   const step = niceStep(max / 5)
   const hi = Math.max(step, Math.ceil(max / step) * step)
@@ -381,17 +418,23 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
     Math.max(...ticks.map((tick) => labelWidth(money(tick, true), 11))) + 12
   const w = Math.max(10, width - left - RIGHT)
   const h = HEIGHT - TOP - BOTTOM
-  const band = w / rows.length
-  const xAt = (i: number) => left + band * i + band / 2
+  const n = rows.length
+  const lit = hovered !== null && hovered < n ? hovered : null
+  const band = n > 1 ? w / (n - 1) : w
+  const xAt = (i: number) => (n > 1 ? left + band * i : left + w / 2)
   const y = (v: number) => TOP + h - (v / hi) * h
   const longest = Math.max(1, ...rows.map((row) => row.year.length))
-  const every = Math.max(1, Math.ceil((longest * 6.6 + 10) / band))
+  const every = Math.max(
+    1,
+    Math.ceil((longest * 6.6 + 16) / band),
+    Math.ceil(n / 8)
+  )
 
   const point = (event: PointerEvent<SVGSVGElement>) => {
     const box = event.currentTarget.getBoundingClientRect()
     const x = ((event.clientX - box.left) * width) / box.width
-    const i = Math.floor((x - left) / band)
-    setLit(i >= 0 && i < rows.length ? i : null)
+    const i = Math.round((x - left) / band)
+    setLit(Math.min(Math.max(i, 0), n - 1))
   }
 
   return (
@@ -419,8 +462,8 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
                   y1={top}
                   y2={tenth(y(0))}
                 >
-                  <stop offset={0} stopColor={COLORS[si]} stopOpacity={0.24} />
-                  <stop offset={1} stopColor={COLORS[si]} stopOpacity={0.02} />
+                  <stop offset={0} stopColor={COLORS[si]} stopOpacity={0.28} />
+                  <stop offset={1} stopColor={COLORS[si]} stopOpacity={0} />
                 </linearGradient>
               )
             })}
@@ -432,14 +475,14 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
                 x2={left + w}
                 y1={y(tick)}
                 y2={y(tick)}
-                stroke="var(--border-card)"
-                strokeDasharray={tick === 0 ? undefined : "3 4"}
+                stroke="var(--muted-foreground)"
+                strokeOpacity={tick === 0 ? 0.3 : 0.12}
               />
               <text
                 x={left - 10}
                 y={y(tick) + 4}
                 textAnchor="end"
-                className="fill-muted-stronger-foreground text-(length:--type-xs) tabular-nums"
+                className="fill-muted-foreground text-(length:--type-xs) tabular-nums"
               >
                 {money(tick, true)}
               </text>
@@ -467,31 +510,54 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
             )
           })}
           {SERIES.map((series, si) => {
-            const line = rows.map(
-              (row, i) => `${tenth(xAt(i))},${tenth(y(row[series]))}`
+            const line = monotone(
+              rows.map((row, i): [number, number] => [
+                tenth(xAt(i)),
+                tenth(y(row[series])),
+              ])
             )
-            const base = `${tenth(xAt(rows.length - 1))},${tenth(y(0))} ${tenth(xAt(0))},${tenth(y(0))}`
+            const base = `L${tenth(xAt(n - 1))},${tenth(y(0))} L${tenth(xAt(0))},${tenth(y(0))}Z`
             return (
               <g key={series}>
-                {rows.length > 1 && (
-                  <polygon
-                    points={`${line.join(" ")} ${base}`}
+                {n > 1 && (
+                  <path
+                    d={`${line} ${base}`}
                     fill={`url(#savings-${series})`}
                   />
                 )}
-                <polyline
-                  points={line.join(" ")}
+                <path
+                  d={line}
                   fill="none"
                   stroke={COLORS[si]}
-                  strokeWidth={2.2}
+                  strokeWidth={2}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
+                {n <= 7 &&
+                  rows.map((row, i) => (
+                    <circle
+                      key={row.year}
+                      cx={xAt(i)}
+                      cy={y(row[series])}
+                      r={3}
+                      fill={COLORS[si]}
+                      stroke="var(--card)"
+                      strokeWidth={2}
+                    />
+                  ))}
               </g>
             )
           })}
           {lit !== null && (
             <g>
+              <line
+                x1={xAt(lit)}
+                x2={xAt(lit)}
+                y1={TOP}
+                y2={TOP + h}
+                stroke="var(--muted-foreground)"
+                strokeOpacity={0.4}
+              />
               {SERIES.map((series, si) => (
                 <circle
                   key={series}
@@ -500,17 +566,9 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
                   r={4.5}
                   fill={COLORS[si]}
                   stroke="var(--card)"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                 />
               ))}
-              <line
-                x1={xAt(lit)}
-                x2={xAt(lit)}
-                y1={TOP}
-                y2={TOP + h}
-                stroke="var(--border-accent)"
-                strokeDasharray="3 3"
-              />
             </g>
           )}
         </svg>
@@ -539,7 +597,7 @@ function AreaChart({ rows, width }: { rows: Year[]; width: number }) {
 function ChartTip({ x, left, row }: { x: number; left: boolean; row: Year }) {
   return (
     <div
-      className={`pointer-events-none absolute flex min-w-[110px] ${left ? "-translate-x-full" : ""} flex-col gap-[3px] rounded-lg border border-border-popover bg-popover px-3 py-2.5 text-(length:--type-xs) leading-[18px] shadow-md shadow-shadow/(--opacity-shadow)`}
+      className={`pointer-events-none absolute flex min-w-[72px] ${left ? "-translate-x-full" : ""} flex-col gap-[3px] rounded-lg border border-border-popover bg-popover px-2.5 py-2 text-(length:--type-xs) leading-[18px] shadow-md shadow-shadow/(--opacity-shadow)`}
       style={{ left: left ? x - TIP_GAP : x + TIP_GAP, top: TOP }}
     >
       <span className="font-semibold">{row.year}</span>

@@ -274,8 +274,10 @@ private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors) {
                         Dot(colors.of(color))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(row.name, style = CanvasType.caption, color = palette.mutedForeground)
-                    Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                    if (row.name.isNotEmpty()) {
+                        Text(row.name, style = CanvasType.caption, color = palette.mutedForeground)
+                        Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                    }
                     Text(row.value, style = CanvasType.readout, color = palette.foreground)
                 }
             }

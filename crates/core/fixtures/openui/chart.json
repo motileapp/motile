@@ -1,9 +1,6 @@
 {
   "id": "",
-  "a11y": {
-    "role": "group"
-  },
-  "component": "Card",
+  "component": "Col",
   "children": [
     {
       "id": "children/0",
@@ -17,7 +14,7 @@
               "id": "children/0/children/0/children/0",
               "a11y": {
                 "role": "heading",
-                "level": 3
+                "level": 2
               },
               "component": "Title",
               "text": {
@@ -25,7 +22,7 @@
                 "runs": [],
                 "links": []
               },
-              "style": "card_title",
+              "style": "title_lg",
               "color": "foreground"
             },
             {
@@ -39,7 +36,7 @@
                 "runs": [],
                 "links": []
               },
-              "style": "card_subtitle",
+              "style": "caption",
               "color": "muted-foreground"
             }
           ],
@@ -284,18 +281,79 @@
       "columns": 2,
       "min_child_width": 260.0,
       "gap": 24.0
+    },
+    {
+      "id": "children/3",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/3/children/0",
+          "a11y": {
+            "role": "heading",
+            "level": 4
+          },
+          "component": "Title",
+          "text": {
+            "text": "Flight hours by region",
+            "runs": [],
+            "links": []
+          },
+          "style": "title_sm",
+          "color": "foreground"
+        },
+        {
+          "id": "children/3/children/1",
+          "a11y": {
+            "role": "image",
+            "label": "hbar chart of hours by region"
+          },
+          "component": "Chart",
+          "canvas": {
+            "kind": "Chart",
+            "props": {
+              "type": "hbar",
+              "data": [
+                {
+                  "region": "North America",
+                  "hours": 48200
+                },
+                {
+                  "region": "Europe",
+                  "hours": 39100
+                },
+                {
+                  "region": "Asia Pacific",
+                  "hours": 31800
+                },
+                {
+                  "region": "Latin America",
+                  "hours": 9400
+                },
+                {
+                  "region": "Middle East and Africa",
+                  "hours": 6200
+                }
+              ],
+              "x": "region",
+              "series": [
+                "hours"
+              ]
+            }
+          }
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        8.0
+      ]
     }
   ],
-  "soft": false,
-  "nested": false,
-  "padding": null,
+  "align": "stretch",
   "spacing": [
     0.0,
-    12.0,
-    12.0
-  ],
-  "radius": {
-    "kind": "lg",
-    "points": 12.0
-  }
+    24.0,
+    24.0,
+    24.0
+  ]
 }
