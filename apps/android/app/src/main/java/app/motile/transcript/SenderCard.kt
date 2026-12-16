@@ -13,21 +13,18 @@ import app.motile.core.Agent
 import app.motile.platform.Symbol
 import app.motile.sidebar.CardLine
 import app.motile.sidebar.ThreadCard
-import app.motile.sidebar.lastComponent
+import app.motile.sidebar.WorkLines
 import app.motile.theme.ControlSize
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
-import app.motile.thread.effortLabel
-import app.motile.thread.effortSymbol
 import app.motile.ui.ActionButton
-import app.motile.ui.AgentIcon
 import app.motile.ui.ButtonVariant
 import app.motile.ui.DropdownCard
+import app.motile.ui.ThemeDivider
 import app.motile.ui.Icon
-import app.motile.ui.ProjectIcon
 import app.motile.ui.Text
 
-/** What the avatar beside a message the user didn't write opens: who sent it and what it did, in the look and the order of the sidebar's thread card. `threadID` is the thread the message is in. */
+/** What the avatar beside a message the user didn't write opens: who sent it and what it did, with the lines of the sidebar's thread card. `threadID` is the thread the message is in. */
 @Composable
 fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, close: () -> Unit = {}) {
     DropdownCard(Modifier.widthIn(max = ThreadCard.maxWidth)) {
@@ -37,36 +34,23 @@ fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, c
     }
 }
 
-/** An agent's message; one of another server's says which, and opens its thread there. */
+/** An agent's message: the lines of the thread card, then what it did; one of another server's opens its thread there. */
 @Composable
 private fun AgentLines(agent: Agent, sender: MessageSender, threadID: String, close: () -> Unit) {
     val store = LocalStore.current
     val sending = store.anyThread(sender.threadID)
     Title(sending?.title ?: agent.title)
     Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (sending != null) {
-            val project = store.project(sending.projectID)?.seen(sending)
-            CardLine(project?.name ?: lastComponent(sending.cwd), wraps = true) { ProjectIcon(project, size = ThreadCard.iconSize) }
-        } else if (sender.serverID.isEmpty()) {
-            // Another server's thread may only be out of reach.
-            CardLine("Its thread was deleted", wraps = true) { Icon(Symbol.Trash2, ThreadCard.iconSize) }
+        // Another server's thread may only be out of reach.
+        if (sending == null && sender.serverID.isEmpty()) {
+            CardLine("Its thread was deleted") { Icon(Symbol.Trash2, ThreadCard.iconSize) }
         }
         val serverID = sender.serverID.ifEmpty { store.anyThread(threadID)?.serverID ?: "" }
-        CardLine(
-            store.modelLabel(sender.model, sender.account, agent, serverID),
-            proxied = store.modelProxied(sender.account, agent, serverID),
-            pinned = store.modelPinned(sender.account, agent, serverID),
-            wraps = true,
-        ) { AgentIcon(agent, size = ThreadCard.iconSize) }
-        sender.effort?.let { store.effort(it, sender.model, sender.account, agent, serverID) }?.let { effort ->
-            CardLine(effortLabel(effort)) { Icon(effortSymbol(effort), ThreadCard.iconSize) }
-        }
-        val server = store.server(serverID)
-        if (server != null) {
-            CardLine(server.shortName, wraps = true) { Icon(server.icon.symbol, ThreadCard.iconSize) }
-        } else if (sender.server.isNotEmpty()) {
-            CardLine(sender.server, wraps = true) { Icon(Symbol.Server, ThreadCard.iconSize) }
-        }
+        WorkLines(Modifier, sending, agent, sender.account, sender.model, sender.effort, serverID, sender.server)
+    }
+    if (sender.note.isEmpty() && sender.serverID.isEmpty()) return
+    ThemeDivider(Modifier.padding(vertical = 10.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (sender.note.isNotEmpty()) {
             CardLine(sender.note, wraps = true) { Icon(Symbol.MessageSquareText, ThreadCard.iconSize) }
         }

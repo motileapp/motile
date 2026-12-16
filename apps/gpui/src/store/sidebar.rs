@@ -292,11 +292,7 @@ impl Store {
         }
     }
 
-    /// The gateway's mark after the thread's model: it runs through the gateway, pinned or not.
-    pub fn model_gateway_mark(&self, thread: &ThreadInfo) -> GatewayMark {
-        self.gateway_mark_of(&thread.agent_account, thread.agent, &thread.server_id)
-    }
-
+    /// The gateway's mark after a model: it runs through the gateway, pinned or not.
     pub fn gateway_mark_of(&self, account: &str, agent: Agent, server_id: &str) -> GatewayMark {
         let account = Some(account).filter(|account| !account.is_empty());
         let Some(server) = self.server(Some(server_id)) else { return GatewayMark::Hidden };

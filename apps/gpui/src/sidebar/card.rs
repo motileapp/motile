@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 use motile_core::bots::BotView;
 use motile_core::bots::groups::GroupView;
+use motile_protocol::wire::Agent;
 
 use super::{ROW_INSET, Sidebar, row_margin};
 use crate::composer::{access_symbol, effort_label, effort_symbol};
@@ -171,57 +172,90 @@ impl Sidebar {
     }
 
     fn card(&self, thread: &ThreadInfo, cx: &App) -> Div {
-        let c = colors(cx);
         let store = self.store.read(cx);
         let project = store.project(Some(&thread.project_id)).map(|project| project.seen(thread));
-        let server = store.server(Some(&thread.server_id));
-        let card_line =
-            |text: String, middle: bool, mark: GatewayMark, icon: AnyElement| card_line(text, middle, mark, icon, c);
-        let line = |text: String, middle: bool, icon: AnyElement| card_line(text, middle, GatewayMark::Hidden, icon);
-        let name = project.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| last_component(&thread.cwd));
-        let checkout = match project.as_ref().and_then(|project| project.branch.clone().map(|branch| (project, branch)))
-        {
-            Some((project, branch)) => {
-                line(branch, true, icons::symbol(project.checkout_symbol(), ICON).into_any_element())
-            }
-            None => {
-                let home = server.map(|server| server.home.as_str()).unwrap_or_default();
-                line(shortened(&thread.cwd, home), true, icons::symbol("folder", ICON).into_any_element())
-            }
-        };
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
-        framed(thread.title.clone(), cx)
-            .child(
-                div()
-                    .pt(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.))
-                    .child(line(name, false, logos::project_icon(project.as_ref(), ICON, cx)))
-                    .child(checkout)
-                    .child(card_line(
-                        store.model_label(thread),
-                        false,
-                        store.model_gateway_mark(thread),
-                        logos::agent_icon(thread.agent, ICON, cx),
-                    ))
-                    .when_some(server, |lines, server| {
-                        lines.child(line(
-                            server.short_name.clone(),
-                            false,
-                            icons::symbol(server.icon, ICON).into_any_element(),
-                        ))
-                    }),
-            )
-            .when_some(pull_request, |card, pull_request| {
+        let lines = Work {
+            thread: Some(thread),
+            agent: thread.agent,
+            account: &thread.agent_account,
+            model: thread.model.as_deref(),
+            effort: Some(thread.effort.as_deref().unwrap_or_default()),
+            server_id: &thread.server_id,
+            server_name: None,
+        };
+        framed(thread.title.clone(), cx).child(work_lines(store, lines, cx).pt(px(10.))).when_some(
+            pull_request,
+            |card, pull_request| {
                 card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(logos::pull_request_line(
                     &pull_request,
                     ICON,
                     false,
                     cx,
                 ))
-            })
+            },
+        )
     }
+}
+
+/// What a thread's card and the card of an agent's message both say of the work.
+pub struct Work<'a> {
+    /// Where it works, when the thread is at hand.
+    pub thread: Option<&'a ThreadInfo>,
+    pub agent: Agent,
+    pub account: &'a str,
+    pub model: Option<&'a str>,
+    /// "" for the model's default; `None` where it isn't known.
+    pub effort: Option<&'a str>,
+    pub server_id: &'a str,
+    /// The server's name where this client doesn't know it.
+    pub server_name: Option<&'a str>,
+}
+
+/// The lines of the work, in this order: the project and the branch or folder the thread works
+/// in, the model and effort it runs with, and its server.
+pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
+    let c = colors(cx);
+    let place = work.thread.map(|thread| {
+        let project = store.project(Some(&thread.project_id)).map(|project| project.seen(thread));
+        let name = project.as_ref().map(|project| project.name.clone()).unwrap_or_else(|| last_component(&thread.cwd));
+        let checkout = match project.as_ref().and_then(|project| project.branch.clone().map(|branch| (project, branch)))
+        {
+            Some((project, branch)) => card_line(
+                branch,
+                true,
+                GatewayMark::Hidden,
+                icons::symbol(project.checkout_symbol(), ICON).into_any_element(),
+                c,
+            ),
+            None => {
+                let home = store.server(Some(&thread.server_id)).map(|server| server.home.as_str()).unwrap_or_default();
+                let folder = shortened(&thread.cwd, home);
+                card_line(folder, true, GatewayMark::Hidden, icons::symbol("folder", ICON).into_any_element(), c)
+            }
+        };
+        [line(name, logos::project_icon(project.as_ref(), ICON, cx), c), checkout]
+    });
+    let (agent, account, server_id) = (work.agent, work.account, work.server_id);
+    let model = store.label_of_model(work.model, account, agent, server_id);
+    let mark = store.gateway_mark_of(account, agent, server_id);
+    let effort = work.effort.and_then(|effort| store.effort_of(Some(effort), work.model, account, agent, server_id));
+    let server = match store.server(Some(server_id)) {
+        Some(server) => Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON).into_any_element(), c)),
+        None => {
+            work.server_name.map(|name| line(name.to_string(), icons::symbol("server", ICON).into_any_element(), c))
+        }
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .children(place.into_iter().flatten())
+        .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
+        .when_some(effort, |lines, effort| {
+            lines.child(line(effort_label(&effort), icons::symbol(effort_symbol(&effort), ICON).into_any_element(), c))
+        })
+        .children(server)
 }
 
 /// What a bot is: its face beside its name and what it is for, the model, effort and access it runs

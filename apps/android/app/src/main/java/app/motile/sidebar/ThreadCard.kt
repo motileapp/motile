@@ -42,12 +42,16 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.motile.LocalStore
+import app.motile.core.Agent
 import app.motile.core.PullRequest
+import app.motile.core.ThreadInfo
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.LocalForeground
 import app.motile.theme.Theme
+import app.motile.thread.effortLabel
+import app.motile.thread.effortSymbol
 import app.motile.ui.AgentIcon
 import app.motile.ui.DropdownCard
 import app.motile.ui.Icon
@@ -65,7 +69,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
-/** What a thread is, beside its row in the sidebar: where it works, the model and the account as the composer shows them, and its pull request. */
+/** What a thread is, beside its row in the sidebar: where it works, the model, effort and server it runs with as the composer shows them, and its pull request. */
 object ThreadCard {
     val maxWidth = 320.dp
     /** The icon of each line, beside its words. */
@@ -81,21 +85,52 @@ fun ThreadCard(threadID: String, modifier: Modifier = Modifier) {
     DropdownCard(modifier.widthIn(max = ThreadCard.maxWidth)) {
         Column(Modifier.padding(12.dp)) {
             Text(thread.title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
-            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CardLine(project?.name ?: lastComponent(thread.cwd)) { ProjectIcon(project, size = ThreadCard.iconSize) }
-                val branch = project?.branch
-                if (project != null && branch != null) {
-                    CardLine(branch, middle = true) { Icon(project.checkoutSymbol, ThreadCard.iconSize) }
-                } else {
-                    val home = store.server(thread.serverID)?.home ?: ""
-                    CardLine(shortenedFolder(thread.cwd, home), middle = true) { Icon(Symbol.Folder, ThreadCard.iconSize) }
-                }
-                CardLine(store.modelLabel(thread), proxied = store.modelProxied(thread), pinned = store.modelPinned(thread)) { AgentIcon(thread.agent, size = ThreadCard.iconSize) }
-                store.server(thread.serverID)?.let { server -> CardLine(server.shortName) { Icon(server.icon.symbol, ThreadCard.iconSize) } }
-            }
+            WorkLines(
+                Modifier.padding(top = 10.dp), thread, thread.agent, thread.agentAccount, thread.model, thread.effort ?: "", thread.serverID,
+            )
             val pullRequest = project?.pullRequest(thread) ?: return@Column
             ThemeDivider(Modifier.padding(vertical = 10.dp))
             PullRequestLine(pullRequest)
+        }
+    }
+}
+
+/**
+ * What a thread's card and the card of an agent's message both say, in this order: the project and the branch or folder [thread]
+ * works in, when it is at hand, the model and effort it runs with, and its server. [effort] is "" for the model's default and
+ * null where it isn't known; [serverName] names a server this client doesn't know.
+ */
+@Composable
+fun WorkLines(
+    modifier: Modifier, thread: ThreadInfo?, agent: Agent, account: String, model: String?, effort: String?, serverID: String,
+    serverName: String = "",
+) {
+    val store = LocalStore.current
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (thread != null) {
+            val project = store.project(thread.projectID)?.seen(thread)
+            CardLine(project?.name ?: lastComponent(thread.cwd)) { ProjectIcon(project, size = ThreadCard.iconSize) }
+            val branch = project?.branch
+            if (project != null && branch != null) {
+                CardLine(branch, middle = true) { Icon(project.checkoutSymbol, ThreadCard.iconSize) }
+            } else {
+                val home = store.server(thread.serverID)?.home ?: ""
+                CardLine(shortenedFolder(thread.cwd, home), middle = true) { Icon(Symbol.Folder, ThreadCard.iconSize) }
+            }
+        }
+        CardLine(
+            store.modelLabel(model, account, agent, serverID),
+            proxied = store.modelProxied(account, agent, serverID),
+            pinned = store.modelPinned(account, agent, serverID),
+        ) { AgentIcon(agent, size = ThreadCard.iconSize) }
+        effort?.let { store.effort(it, model, account, agent, serverID) }?.let { shown ->
+            CardLine(effortLabel(shown)) { Icon(effortSymbol(shown), ThreadCard.iconSize) }
+        }
+        val server = store.server(serverID)
+        if (server != null) {
+            CardLine(server.shortName) { Icon(server.icon.symbol, ThreadCard.iconSize) }
+        } else if (serverName.isNotEmpty()) {
+            CardLine(serverName) { Icon(Symbol.Server, ThreadCard.iconSize) }
         }
     }
 }
