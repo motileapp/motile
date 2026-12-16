@@ -24,7 +24,7 @@ object BotPicture {
     /** The app icon's gradient, top to bottom (apps/macos/Resources/AppIcon.icon). */
     private const val TOP = 0xFF20222A.toInt()
     /** How much of the picture's side the face's outline takes, its longer side, inside the circle the system crops. */
-    const val FACE_SHARE = 0.58f
+    const val FACE_SHARE = 0.54f
     /** The same in an adaptive icon, which shows only its middle 72 of 108 units. */
     const val ADAPTIVE_FACE_SHARE = FACE_SHARE * 72f / 108f
 

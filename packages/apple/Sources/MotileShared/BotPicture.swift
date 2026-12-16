@@ -106,7 +106,7 @@ public enum BotPicture {
     private static let bottom = SharedTokens.background.dark
     /// How much of the picture's side the face's outline takes, its longer side, inside the circle
     /// the system crops.
-    private static let faceShare: CGFloat = 0.58
+    private static let faceShare: CGFloat = 0.54
 
     /// A PNG `side` pixels square, or nil if it couldn't be drawn.
     public static func png(_ drawing: FaceDrawing, color: String, side: Int = 256) -> Data? {
