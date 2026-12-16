@@ -23,6 +23,8 @@ const PLAY_SYMBOL: f32 = IconSize::Hero.side();
 /// The pill under a program's page that opens it over the window, and the room above it.
 const PILL: ControlSize = ControlSize::Small;
 const PILL_GAP: f32 = 6.;
+/// A document's height until it reports its own, about a chart's.
+const DOCUMENT_START_HEIGHT: f32 = 240.;
 
 /// The heights pages reported, by row and node, so that a still keeps the height of its page.
 #[derive(Default)]
@@ -34,26 +36,37 @@ fn reported(key: &str, app: &App) -> Option<f32> {
     app.try_global::<Heights>().and_then(|heights| heights.0.get(key).copied())
 }
 
-/// The program's page: its `height`, else what the page reported, 360 until it does, leaving room
-/// above and below it in the window to scroll the transcript past it. Under it, centred, the pill
-/// that opens it over the window.
-#[allow(clippy::too_many_arguments)]
+/// What an HtmlView shows: its page, and whether it is a document (`flow`) or an app.
+pub struct Page<'a> {
+    pub html: &'a str,
+    pub height: Option<f32>,
+    pub title: &'a str,
+    pub streaming: bool,
+    pub flow: bool,
+}
+
+/// An app's page: its `height`, else what the page reported, 360 until it does, leaving room above
+/// and below it in the window to scroll the transcript past it. Under it, centred, the pill that
+/// opens it over the window. A document's: as tall as it reported, 240 until it does, flush on the
+/// page with no border and no pill.
 pub fn html_view(
     element: Stateful<Div>,
     id: &str,
-    html: &str,
-    height: Option<f32>,
-    title: &str,
-    streaming: bool,
+    view: Page,
     radius: f32,
     cx: &UiCx,
     window: &mut Window,
     app: &mut App,
 ) -> Stateful<Div> {
     let c = colors(app);
+    let Page { html, height, title, streaming, flow } = view;
     let key = format!("{}/{id}", cx.row);
-    let height =
-        height.or_else(|| reported(&key, app)).unwrap_or(web::START_HEIGHT).min(web::max_height(cx.window_height));
+    let height = match flow {
+        true => reported(&key, app).unwrap_or(DOCUMENT_START_HEIGHT).clamp(web::MIN_HEIGHT, web::MAX_HEIGHT),
+        false => {
+            height.or_else(|| reported(&key, app)).unwrap_or(web::START_HEIGHT).min(web::max_height(cx.window_height))
+        }
+    };
     let style = PageStyle {
         dark: c.dark,
         text_size: theme::PROSE_SIZE.points(),
@@ -82,9 +95,7 @@ pub fn html_view(
         .relative()
         .w_full()
         .h(px(height))
-        .rounded(px(radius))
-        .border_1()
-        .border_color(cx.surface.border(c))
+        .when(!flow, |card| card.rounded(px(radius)).border_1().border_color(cx.surface.border(c)))
         .bg(cx.surface.color(c))
         .overflow_hidden()
         .flex()
@@ -96,9 +107,10 @@ pub fn html_view(
         .text_center()
         .child(live.track());
     let card = if streaming {
+        let waiting = if flow { "Preparing the view" } else { "Preparing the interactive view" };
         card.flex_row()
             .child(div().text_color(c.muted_foreground).child(Spinner::regular().render(app)))
-            .child(SMALL.text_box().text_color(c.muted_foreground).child("Preparing the interactive view"))
+            .child(SMALL.text_box().text_color(c.muted_foreground).child(waiting))
     } else if live.expanded(app) {
         card
     } else if let Some(view) = live.view(app) {
@@ -113,14 +125,11 @@ pub fn html_view(
                 live.open(page(), background, transcript.clone(), window, app);
             }))
     };
-    element
-        .w_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .gap(px(PILL_GAP))
-        .child(card)
-        .child(div().relative().child(live.track_pill()).child(pill))
+    let element = element.w_full().flex().flex_col().items_center().gap(px(PILL_GAP)).child(card);
+    if flow {
+        return element;
+    }
+    element.child(div().relative().child(live.track_pill()).child(pill))
 }
 
 /// YouTube's player, 16:9 and the column's width: its thumbnail, with the player over it once

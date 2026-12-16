@@ -362,15 +362,15 @@ mod tests {
     }
 
     #[test]
-    fn a_cards_content_is_inset_by_its_padding_which_narrows_in_a_narrow_column() {
+    fn a_cards_content_is_inset_by_its_padding_at_any_width() {
         let Some(mut cx) = headless() else {
             eprintln!("skipped: GPUI has no text system here");
             return;
         };
-        for (width, inset) in [(720., 20.), (390., 16.)] {
+        for width in [720., 390.] {
             let frames = frame_dump(&mut cx, golden("text"), width);
             let [x, y, content, _] = frame(&frames, "children/0");
-            assert_eq!((x, y, content), (inset, inset, width - 2. * inset));
+            assert_eq!((x, y, content), (16., 16., width - 32.));
         }
     }
 }

@@ -20,6 +20,8 @@ const PIE_GAP: f32 = 24.;
 const ROW_GAP: f32 = 9.;
 const PIE_DOT_GAP: f32 = 8.;
 const SHARE_GAP: f32 = 8.;
+/// How wide a pie's legend column is at most.
+const PIE_COLUMN: f32 = 240.;
 
 /// The legend's text styles: a chart's labels, a pie's labels, and a pie's shares.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -142,7 +144,7 @@ fn chart(scene: &Scene, legend: &Legend, width: f32, measure: &impl Measure) -> 
 }
 
 fn pie(scene: &Scene, legend: &Legend, width: f32, measure: &impl Measure) -> Arrangement {
-    let column = if legend.beside { width - scene.width - PIE_GAP } else { width }.max(1.);
+    let column = if legend.beside { width - scene.width - PIE_GAP } else { width }.clamp(1., PIE_COLUMN);
     let line_height = LegendText::Small.line_height();
     let rows: Vec<(Vec<String>, Option<&String>)> = legend
         .entries
@@ -156,14 +158,15 @@ fn pie(scene: &Scene, legend: &Legend, width: f32, measure: &impl Measure) -> Ar
     let row_height = |lines: &[String]| lines.len().max(1) as f32 * line_height;
     let column_height =
         rows.iter().map(|(lines, _)| row_height(lines)).sum::<f32>() + ROW_GAP * rows.len().saturating_sub(1) as f32;
-    let (column_x, column_y, scene_y, height) = if legend.beside {
+    let (column_x, column_y, scene_x, scene_y, height) = if legend.beside {
         let height = scene.height.max(column_height);
-        (scene.width + PIE_GAP, (height - column_height) / 2., (height - scene.height) / 2., height)
+        (scene.width + PIE_GAP, (height - column_height) / 2., 0., (height - scene.height) / 2., height)
     } else {
         let column_y = scene.height + PIE_GAP;
-        (0., column_y, 0., column_y + column_height)
+        let (column_x, scene_x) = (((width - column) / 2.).round(), ((width - scene.width) / 2.).round());
+        (column_x, column_y, scene_x, 0., column_y + column_height)
     };
-    let mut arrangement = Arrangement { width, height, scene_y, ..Arrangement::default() };
+    let mut arrangement = Arrangement { width, height, scene_x, scene_y, ..Arrangement::default() };
     let mut top = column_y;
     for ((lines, share), entry) in rows.iter().zip(&legend.entries) {
         let tall = row_height(lines);
