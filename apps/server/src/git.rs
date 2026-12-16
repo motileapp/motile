@@ -1302,8 +1302,17 @@ pub async fn update_base(repository: &str, environment: &Environment, base: &str
 }
 
 /// Removes the worktree at `path`, which git refuses while it has changes. Its branch stays.
+/// Removes the worktree, again for a while when another program still holds a file in it.
 pub async fn remove_worktree(repository: &str, environment: &Environment, path: &str) -> anyhow::Result<()> {
-    git(repository, environment, &["worktree", "remove", path]).await.map(|_| ())
+    let mut tried = 1;
+    loop {
+        let removed = git(repository, environment, &["worktree", "remove", path]).await.map(|_| ());
+        if removed.is_ok() || tried >= crate::platform::TRIES {
+            return removed;
+        }
+        tried += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
 }
 
 /// The folders build tools and package managers fill, which a setup script or a build makes again.
