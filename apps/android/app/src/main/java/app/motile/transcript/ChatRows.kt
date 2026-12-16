@@ -383,18 +383,18 @@ private fun WorkingMemberRow(member: GroupFace, underLine: Boolean, activity: Ac
 
 /** The room over a waiting message while the working line stands beside a member's name, which puts the message a speaker's gap under the name's words. */
 @Composable
-fun WorkingBesideNameRoom(queuedUnderLine: Boolean) {
+fun WorkingBesideNameRoom(queuedAbove: Dp) {
     val name = rememberTextMeasurer().measure("H", ChatBubbleView.nameStyle)
     val circle = ChatBubbleView.faceCircle
     val underWords = with(LocalDensity.current) { (name.firstBaseline - name.size.height / 2f).toDp() } - circle / 2
-    val room = underWords + ChatBubble.speakerGap.dp - (if (queuedUnderLine) 0.dp else QueuedRow.room)
+    val room = underWords + ChatBubble.speakerGap.dp - queuedAbove
     Spacer(Modifier.height(room.coerceAtLeast(0.dp)))
 }
 
-/** When a chat's messages go on, small and centred, as a messenger shows it. */
+/** When a chat's messages go on, small and centred, as a messenger shows it, as tall as a line across the chat. */
 @Composable
 fun TimeRow(label: String) {
-    Box(Modifier.fillMaxWidth().padding(top = scaled(20f).dp, bottom = scaled(8f).dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().height(chatLineHeight), contentAlignment = Alignment.Center) {
         Text(label, style = Theme.ui(TextSize.Xs, FontWeight.Medium).copy(textAlign = TextAlign.Center), color = LocalPalette.current.mutedForeground, maxLines = 1)
     }
 }

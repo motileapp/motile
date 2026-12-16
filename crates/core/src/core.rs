@@ -8435,6 +8435,7 @@ impl Core {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -9404,6 +9405,7 @@ mod tests {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();

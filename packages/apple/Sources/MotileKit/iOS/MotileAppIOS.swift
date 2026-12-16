@@ -186,9 +186,12 @@ struct MotileCommands: Commands {
             Button("Go Forward") { _ = store.go(back: false) }
                 .shortcut("navigation.forward", in: keys)
                 .disabled(!store.canGo(back: false))
-            Button("Close Tab") { _ = store.rightPanel.closeActive() }
+            Button("Close Tab") {
+                guard store.shownPage == nil else { return store.closePage() }
+                _ = store.rightPanel.closeActive()
+            }
                 .shortcut("rightPanel.close", in: keys)
-                .disabled(!store.rightPanel.isOpen)
+                .disabled(store.shownPage == nil && !store.rightPanel.isOpen)
             Divider()
             Button("New Bot") { store.openNewBot() }
                 .disabled(store.botServers.isEmpty)

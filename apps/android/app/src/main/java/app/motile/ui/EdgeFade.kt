@@ -28,7 +28,7 @@ object EdgeFade {
 /**
  * Fades what scrolls sideways out at a side with more past it. Put it before the `horizontalScroll` of the same state. What is drawn
  * up to `overhang` past its top and bottom still shows, as the underline of a tab on the line under its strip. The fade is at its
- * strongest once `ramp` is hidden.
+ * strongest once `ramp` is hidden, or all there is to scroll.
  */
 fun Modifier.fadesHiddenSides(state: ScrollState, length: Dp = EdgeFade.side, overhang: Dp = 0.dp, ramp: Dp = length): Modifier =
     sideFade({ state.value.toFloat() }, { (state.maxValue - state.value).toFloat() }, length, overhang, ramp)
@@ -56,7 +56,7 @@ private fun Modifier.sideFade(before: () -> Float, after: () -> Float, length: D
         if (size.width <= 0f || (hiddenBefore <= 0f && hiddenAfter <= 0f)) return@drawWithContent drawContent()
         val fade = length.toPx()
         val edge = min(0.5f, fade / size.width)
-        val full = ramp.toPx()
+        val full = min(ramp.toPx(), hiddenBefore + hiddenAfter)
         val start = 1f - min(1f, hiddenBefore / full)
         val end = 1f - min(1f, hiddenAfter / full)
         val mask = Brush.horizontalGradient(

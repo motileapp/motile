@@ -120,6 +120,8 @@ class RowView: FlippedView {
     private var inFold = false
     /// In a chat it ends a turn's work and keeps the speaker's gap under its words itself.
     private(set) var gapBelow = false
+    /// In a chat it is a line across, which stands further apart.
+    private(set) var apart = false
 
     func configure(_ row: RowModel) {
         rowID = row.id
@@ -129,6 +131,7 @@ class RowView: FlippedView {
         underLine = row.underLine
         inFold = row.inFold
         gapBelow = row.gapBelow
+        apart = row.apart
         chrome?.isHidden = chatBubble == nil
         guard let bubble = chatBubble else { return }
         let chrome = chrome ?? {
@@ -327,17 +330,17 @@ class RowView: FlippedView {
         case .handoff:
             return HandoffRowView.height
         case .compaction:
-            return CompactionRowView.height
+            return CompactionRowView.height(apart: row.apart)
         case .serverNote(let note):
-            return ServerNoteRowView.height(label: note.label, width: width)
+            return ServerNoteRowView.height(label: note.label, width: width, apart: row.apart)
         case .showScreen:
             return ShowScreenRowView.height
         case .noteEnd:
             return NoteEndRowView.height
         case .moved(let moved):
-            return NoteLineRowView.height(label: moved.label, width: width)
+            return NoteLineRowView.height(label: moved.label, width: width, apart: row.apart)
         case .routine(let run):
-            return NoteLineRowView.height(label: run.label, width: width, chevron: run.folds)
+            return NoteLineRowView.height(label: run.label, width: width, chevron: run.folds, apart: row.apart)
         case .gap:
             return GapRowView.height
         case .queued(let content):
@@ -818,9 +821,10 @@ final class MessageAvatarView: FlippedView {
 
 /// A message that waits for the agent: what it says, how it waits, and the buttons that steer
 /// the turn with it or take it back into the composer. It stands where the user's messages do,
-/// dotted around instead of filled.
+/// dotted around instead of filled, and as close to the others in a chat.
 final class QueuedRowView: RowView {
     /// The room above and below the bubble; under a row that keeps the gap above it, none above.
+    /// In a chat it keeps a user's message's room above it and none below.
     static let room: CGFloat = 14
     /// The strip under the message, down to the bubble's edge, that holds the status and the buttons.
     static let footHeight: CGFloat = buttonGap + RowButton.metrics.height + buttonMargin
@@ -842,6 +846,7 @@ final class QueuedRowView: RowView {
     private var messageID = ""
     private var attached: [AttachedFile] = []
     private var hasText = false
+    private var chatAbove: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -893,6 +898,7 @@ final class QueuedRowView: RowView {
         super.configure(row)
         guard case .queued(let content) = row.kind else { return }
         messageID = row.itemID
+        chatAbove = row.above
         text.content = content.text
         text.describeThreads { [weak self] in self?.owner?.summary(of: $0) }
         hasText = content.text.length > 0
@@ -915,7 +921,8 @@ final class QueuedRowView: RowView {
         let textHeight = hasText ? text.height(forWidth: fit.textWidth) : 0
         let footY = top + files.height + between + textHeight
         let bubbleSize = CGSize(width: innerWidth + padding * 2, height: footY + Self.footHeight)
-        let above = underLine ? 0 : Self.room
+        let chat = owner?.chat == true
+        let above = underLine ? 0 : (chat ? chatAbove : Self.room)
         bubble.frame = CGRect(x: width - bubbleSize.width, y: above, width: bubbleSize.width, height: bubbleSize.height)
         attachments.frame = CGRect(x: padding, y: top, width: innerWidth, height: files.height)
         attachments.layout(width: innerWidth)
@@ -933,7 +940,7 @@ final class QueuedRowView: RowView {
         clock.frame = CGRect(x: padding, y: lineY, width: clockSide, height: lineHeight)
         let statusX = clock.frame.maxX + 4
         status.frame = CGRect(x: statusX, y: lineY, width: max(0, statusEnd - statusX), height: lineHeight)
-        return bubbleSize.height + above + Self.room
+        return bubbleSize.height + above + (chat ? 0 : Self.room)
     }
 
     override func clearSelection() { text.clearSelection() }
@@ -2463,16 +2470,14 @@ final class GapRowView: RowView {
     }
 }
 
-/// When a chat's messages go on, small and centred, as a messenger shows it.
+/// When a chat's messages go on, small and centred, as a messenger shows it, as tall as a line
+/// across the chat.
 final class TimeRowView: RowView {
     override var spansFaces: Bool { true }
 
     private static let font = PlatformFont.ui(.xs, weight: .medium)
     private static let lineHeight = ceil(font.ascender - font.descender)
-    /// The time belongs to the message under it: it stands further from what is above it.
-    private static let above = scaled(20)
-    private static let below = scaled(8)
-    static let height = above + lineHeight + below
+    static let height = CompactionRowView.height(apart: true)
 
     private let label = TextLabel(font: font, color: Theme.mutedForeground)
 
@@ -2491,7 +2496,7 @@ final class TimeRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        label.frame = CGRect(x: 0, y: Self.above, width: width, height: Self.lineHeight)
+        label.frame = CGRect(x: 0, y: ((Self.height - Self.lineHeight) / 2).rounded(), width: width, height: Self.lineHeight)
         return Self.height
     }
 }
@@ -2501,6 +2506,12 @@ final class CompactionRowView: RowView {
 
     /// The height of every line across the transcript, with room above and below to set it apart.
     static let height = ControlSize.large.height + scaled(8)
+    /// What a line across a chat adds above it and below it.
+    static let apartRoom = scaled(4)
+
+    static func height(apart: Bool) -> CGFloat {
+        height + (apart ? apartRoom * 2 : 0)
+    }
 
     private static let lineGap = ControlSize.regular.padding
     private static let symbolSize = ControlSize.regular.symbol
@@ -2522,7 +2533,7 @@ final class CompactionRowView: RowView {
         redraw()
     }
 
-    override func layout(width: CGFloat) -> CGFloat { Self.height }
+    override func layout(width: CGFloat) -> CGFloat { Self.height(apart: apart) }
 
     override func draw(_ dirtyRect: CGRect) {
         guard let label else { return }
@@ -2565,9 +2576,9 @@ class NoteLineRowView: RowView {
     private static let shortestLine = scaled(24)
     private static let lineHeight = ceil(label("A", color: Theme.foreground).size().height)
 
-    static func height(label: String, width: CGFloat, chevron: Bool = true) -> CGFloat {
+    static func height(label: String, width: CGFloat, chevron: Bool = true, apart: Bool = false) -> CGFloat {
         let text = size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron).height
-        return CompactionRowView.height + max(0, text - lineHeight)
+        return CompactionRowView.height(apart: apart) + max(0, text - lineHeight)
     }
 
     private static func label(_ label: String, color: PlatformColor) -> NSMutableAttributedString {
@@ -2629,7 +2640,7 @@ class NoteLineRowView: RowView {
     }
 
     override func layout(width: CGFloat) -> CGFloat {
-        let height = Self.height(label: label, width: width, chevron: chevron != nil)
+        let height = Self.height(label: label, width: width, chevron: chevron != nil, apart: apart)
         header.frame = light(width: width, height: height)
         return height
     }

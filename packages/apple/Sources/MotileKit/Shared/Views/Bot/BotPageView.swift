@@ -11,7 +11,7 @@ struct BotPageContent: View {
             Spinner(size: ControlSize.large.symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            TranscriptRepresentable(store: store, page: page, topInset: topInset, bottomInset: 0)
+            TranscriptRepresentable(store: store, page: page, topInset: topInset, bottomInset: TranscriptView.composerGap)
                 .id(page.slug)
         }
     }

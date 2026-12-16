@@ -28,6 +28,7 @@ struct TranscriptRepresentable {
         view.contextFrom = sideChat.map { store.anyThread($0.parentID)?.title ?? "the thread" }
         view.inPanel = sideChat != nil
         view.wide = page != nil
+        view.startsAtTop = page != nil
         view.chat = ofThread && store.selectedChat
         view.facesColumn = facesColumn
         view.topInset = topInset

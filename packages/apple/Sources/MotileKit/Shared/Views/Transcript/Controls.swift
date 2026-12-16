@@ -1037,13 +1037,15 @@ enum SideFade {
     static let length: CGFloat = 16
 
     /// The mask for a viewport `size` wide at `origin`, scrolled `offset` into `overflow` more, `current` reused; none
-    /// when nothing overflows. It moves without animating, so that it never trails a scroll.
+    /// when nothing overflows. A side fades fully at the other's end, however little overflows. It moves without
+    /// animating, so that it never trails a scroll.
     static func mask(_ current: CALayer?, origin: CGPoint = .zero, size: CGSize, offset: CGFloat, overflow: CGFloat) -> CAGradientLayer? {
         guard overflow > 0.5, size.width > 0 else { return nil }
         let mask = current as? CAGradientLayer ?? CAGradientLayer()
         let edge = min(0.5, length / size.width)
-        let start = 1 - min(1, max(0, offset) / length)
-        let end = 1 - min(1, max(0, overflow - offset) / length)
+        let ramp = min(length, overflow)
+        let start = 1 - min(1, max(0, offset) / ramp)
+        let end = 1 - min(1, max(0, overflow - offset) / ramp)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.startPoint = CGPoint(x: 0, y: 0.5)
