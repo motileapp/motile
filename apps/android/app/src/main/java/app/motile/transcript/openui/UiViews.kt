@@ -149,7 +149,9 @@ fun UiNodeView(node: UiNode) {
             kind.children.forEach { UiNodeView(it) }
         }
         is UiKind.Box -> UiBox(node, kind)
-        is UiKind.Grid -> UiGridLayout(kind.columns, kind.minChildWidth, kind.gap, Modifier.uiNode(node)) { kind.children.forEach { UiNodeView(it) } }
+        is UiKind.Grid -> UiGridLayout(kind.columns, kind.minChildWidth, kind.gap, Modifier.uiNode(node), kind.children.map(::stretchesInGrid)) {
+            kind.children.forEach { UiNodeView(it) }
+        }
         is UiKind.Card -> UiCard(node, kind)
         is UiKind.Carousel -> UiCarousel(node, kind)
         is UiKind.Popover -> DisableSelection { UiPopover(node, kind) }
@@ -209,6 +211,9 @@ fun keepsWidth(node: UiNode): Boolean = when (val kind = node.kind) {
     is UiKind.Box -> kind.width != null
     else -> false
 }
+
+/** Only a grid's framed cells grow to the row's tallest. */
+private fun stretchesInGrid(node: UiNode): Boolean = node.kind is UiKind.Card || node.kind is UiKind.Pressable
 
 /** In a column that centres or ends its children, their text lines up the same way. */
 @Composable
@@ -277,15 +282,14 @@ private fun UiBox(node: UiNode, kind: UiKind.Box) {
     }
 }
 
-/** Motile's card, or a soft box on the surface; a card in a card is smaller. */
+/** Motile's card, or a soft box on the surface. */
 @Composable
 private fun UiCard(node: UiNode, kind: UiKind.Card) {
     val palette = LocalPalette.current
     val surface = LocalSurface.current
-    val narrow = LocalUiNarrow.current
     val radius = UiStyle.radius(kind.radius)
     val shape = RoundedCornerShape(radius)
-    val padding = kind.padding ?: if (kind.nested) 16f else UiStyle.cardPadding(narrow)
+    val padding = kind.padding ?: UiStyle.CARD_PADDING
     val clipped = if (padding < radius.value) Modifier.clip(shape) else Modifier
     val frame = if (kind.soft) {
         clipped.background(surface.color(Surface.Layer.Box), shape)

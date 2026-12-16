@@ -343,13 +343,23 @@ fun gridColumns(columns: Int, minChildWidth: Float?, gap: Float, width: Float): 
     return max(1, min(most, floor((width + gap) / (least + gap)).toInt()))
 }
 
-/** Cells in rows of `columns`, each row as tall as its tallest cell, every cell stretched to it. */
+/**
+ * Cells in rows of `columns`, each row as tall as its tallest cell. A cell `stretches` names (every
+ * cell without it) is stretched to that height; the others keep their own at the row's top.
+ */
 @Composable
-fun UiGridLayout(columns: Int, minChildWidth: Float?, gap: Float, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Layout(content, modifier, GridPolicy(columns, minChildWidth, gap))
+fun UiGridLayout(
+    columns: Int,
+    minChildWidth: Float?,
+    gap: Float,
+    modifier: Modifier = Modifier,
+    stretches: List<Boolean>? = null,
+    content: @Composable () -> Unit,
+) {
+    Layout(content, modifier, GridPolicy(columns, minChildWidth, gap, stretches))
 }
 
-private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: Float) : MeasurePolicy {
+private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: Float, val stretches: List<Boolean>?) : MeasurePolicy {
     private fun Density.cells(width: Int): Pair<Int, Float> {
         val count = gridColumns(columns, minChildWidth, gap, width / density)
         val gapPx = gap * density
@@ -359,13 +369,18 @@ private class GridPolicy(val columns: Int, val minChildWidth: Float?, val gap: F
     private fun Density.heights(measurables: List<IntrinsicMeasurable>, count: Int, cell: Int): List<Int> =
         measurables.indices.chunked(count).map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(cell) } }
 
+    private fun stretches(index: Int): Boolean = stretches?.getOrNull(index) ?: true
+
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
         val width = if (constraints.hasBoundedWidth) constraints.maxWidth else maxIntrinsicWidth(measurables, Constraints.Infinity)
         val (count, cell) = cells(width)
         val cellWidth = cell.roundToInt()
         val heights = heights(measurables, count, cellWidth)
         val gapPx = gap * density
-        val placeables = measurables.mapIndexed { index, measurable -> measurable.measure(Constraints.fixed(cellWidth, heights[index / count])) }
+        val placeables = measurables.mapIndexed { index, measurable ->
+            val rowHeight = heights[index / count]
+            measurable.measure(if (stretches(index)) Constraints.fixed(cellWidth, rowHeight) else Constraints(cellWidth, cellWidth, 0, rowHeight))
+        }
         val height = heights.sum() + (gapPx * max(0, heights.size - 1)).roundToInt()
         return layout(width, max(height, constraints.minHeight)) {
             var y = 0f

@@ -28,7 +28,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -62,6 +61,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.UiAlign
@@ -233,79 +233,77 @@ fun UiIcon(node: UiNode, kind: UiKind.Icon) {
 }
 
 /**
- * A table in a card: a header row, then the rows, with lines between them. Its columns share the
- * width as a browser's automatic table layout does, and the table scrolls sideways when even their
- * least doesn't fit.
+ * A table open on the page: a header row, then the rows, with lines between them. Its columns share
+ * the width as a browser's automatic table layout does, and the table scrolls sideways when even
+ * their least doesn't fit. Columns are apart by their sides, with none before the first or after the
+ * last, so that the table lines up with the text around it.
  */
 @Composable
 fun UiTable(node: UiNode, kind: UiKind.Table) {
     val palette = LocalPalette.current
+    val border = LocalSurface.current.border
     val narrow = LocalUiNarrow.current
-    val shape = RoundedCornerShape(UiStyle.radius(kind.radius))
     val columns = kind.columns.size
     if (columns == 0) return
-    val horizontal = if (narrow) 10.dp else 12.dp
-    val vertical = if (narrow) 8.dp else 10.dp
-    val cap = with(LocalDensity.current) { (SCROLLING_COLUMN + horizontal * 2).toPx() }
-    val policy = remember(columns, cap) { TablePolicy(columns, cap) }
+    val side = if (narrow) 10.dp else 12.dp
+    val vertical = if (narrow) 6.dp else 7.dp
+    val sides = List(columns) { column -> CellSides(if (column == 0) 0.dp else side, if (column == columns - 1) 0.dp else side) }
+    val caps = with(LocalDensity.current) { sides.map { (SCROLLING_COLUMN + it.start + it.end).toPx() } }
+    val policy = remember(columns, caps) { TablePolicy(columns, caps) }
     val scroll = rememberScrollState()
-    Box(
-        Modifier.uiNode(node).fillMaxWidth().clip(shape).background(palette.card, shape).border(1.dp, palette.borderCard, shape)
-            .drawBehind { drawRect(palette.cardAccent, size = Size(size.width, policy.header.toFloat())) },
-    ) {
-        CompositionLocalProvider(LocalSurface provides Surface.Card) {
-            Layout(
-                content = {
-                    kind.columns.forEach { column ->
-                        Cell(column.numeric, null, line = true, horizontal, 8.dp, oneLine = true) {
-                            Text(
-                                column.title, style = UiStyle.text(UiTextStyle.Label), color = palette.foreground, maxLines = 1,
-                                align = if (column.numeric) TextAlign.End else null, overflow = TextOverflow.Clip,
-                            )
-                        }
+    Box(Modifier.uiNode(node).fillMaxWidth()) {
+        Layout(
+            content = {
+                kind.columns.forEachIndexed { column, header ->
+                    Cell(header.numeric, border, sides[column], HEADER_ENDS, oneLine = true) {
+                        Text(
+                            header.title, style = UiStyle.text(UiTextStyle.Caption), color = palette.mutedForeground, maxLines = 1,
+                            align = if (header.numeric) TextAlign.End else null, overflow = TextOverflow.Clip,
+                        )
                     }
-                    kind.rows.forEachIndexed { index, row ->
-                        for (column in 0 until columns) {
-                            val numeric = kind.columns[column].numeric
-                            val cell = row.getOrNull(column)
-                            Cell(numeric, null, line = index < kind.rows.lastIndex, horizontal, vertical, oneLine = cell is UiTableCell.Node && !wrapsInCell(cell.node)) {
-                                when (cell) {
-                                    is UiTableCell.Text -> {
-                                        val style = UiStyle.text(UiTextStyle.Small).let { if (numeric) it.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End) else it }
-                                        UiRichText(cell.text, style, palette.foreground, maxLines = if (numeric) 1 else Int.MAX_VALUE)
-                                    }
-                                    is UiTableCell.Node -> UiColumnLayout(listOf(0f), UiAlign.Stretch, listOf(keepsWidth(cell.node)), Modifier.fillMaxWidth()) {
-                                        UiNodeView(cell.node)
-                                    }
-                                    null -> Unit
+                }
+                kind.rows.forEachIndexed { index, row ->
+                    for (column in 0 until columns) {
+                        val numeric = kind.columns[column].numeric
+                        val cell = row.getOrNull(column)
+                        val line = border.takeIf { index < kind.rows.lastIndex }
+                        Cell(numeric, line, sides[column], vertical, oneLine = cell is UiTableCell.Node && !wrapsInCell(cell.node)) {
+                            when (cell) {
+                                is UiTableCell.Text -> {
+                                    val style = UiStyle.text(UiTextStyle.Small).let { if (numeric) it.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End) else it }
+                                    UiRichText(cell.text, style, palette.foreground, maxLines = if (numeric) 1 else Int.MAX_VALUE)
                                 }
+                                is UiTableCell.Node -> UiColumnLayout(listOf(0f), UiAlign.Stretch, listOf(keepsWidth(cell.node)), Modifier.fillMaxWidth()) {
+                                    UiNodeView(cell.node)
+                                }
+                                null -> Unit
                             }
                         }
                     }
-                },
-                modifier = Modifier.then(TableWidth(policy)).fadesHiddenSides(scroll).horizontalScroll(scroll),
-                measurePolicy = policy,
-            )
-        }
+                }
+            },
+            modifier = Modifier.then(TableWidth(policy)).fadesHiddenSides(scroll).horizontalScroll(scroll),
+            measurePolicy = policy,
+        )
     }
 }
 
+private val HEADER_ENDS = 8.dp
+
+/** How far a cell's content is in from its column's start and end. */
+private data class CellSides(val start: Dp, val end: Dp)
+
 /**
- * A cell: its content in from its sides, centred across the row, a line under it where one runs. A
+ * A cell: its content in from its sides, centred across the row, a `line` under it where one runs. A
  * header or a component counts its whole line as the least its column can be (`oneLine`).
  */
 @Composable
-private fun Cell(
-    trailing: Boolean, fill: Color?, line: Boolean, horizontal: androidx.compose.ui.unit.Dp, vertical: androidx.compose.ui.unit.Dp,
-    oneLine: Boolean = false, content: @Composable () -> Unit,
-) {
-    val border = LocalPalette.current.borderCard
+private fun Cell(trailing: Boolean, line: Color?, sides: CellSides, vertical: Dp, oneLine: Boolean = false, content: @Composable () -> Unit) {
     Box(
         Modifier
             .layoutId(if (oneLine) ONE_LINE else CELL)
-            .then(if (fill != null) Modifier.background(fill) else Modifier)
-            .drawBehind { if (line) drawRect(border, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
-            .padding(horizontal = horizontal, vertical = vertical),
+            .drawBehind { if (line != null) drawRect(line, Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx())) }
+            .padding(start = sides.start, end = sides.end, top = vertical, bottom = vertical),
         contentAlignment = if (trailing) Alignment.CenterEnd else Alignment.CenterStart,
     ) { content() }
 }
@@ -346,12 +344,9 @@ private class TableWidth(val policy: TablePolicy) : LayoutModifier {
 /** How wide a column of a table that scrolls may be, past which its cells wrap, as a reply's table's. */
 private val SCROLLING_COLUMN = 240.dp
 
-/** Lays a table out; when even its columns' least don't fit, it scrolls and each gets its widest cell up to `cap`. */
-private class TablePolicy(val columns: Int, val cap: Float) : MeasurePolicy {
+/** Lays a table out; when even its columns' least don't fit, it scrolls and each gets its widest cell up to its cap. */
+private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePolicy {
     var available = 0
-
-    /** How tall the header row is, for the band the card draws under it, which doesn't scroll. */
-    var header by mutableIntStateOf(0)
 
     /** Each column's least and most width: its widest unbreakable part, and its widest cell on one line. */
     private fun bounds(measurables: List<IntrinsicMeasurable>): Pair<FloatArray, FloatArray> {
@@ -379,7 +374,7 @@ private class TablePolicy(val columns: Int, val cap: Float) : MeasurePolicy {
                     val spread = (0 until columns).sumOf { (most[it] - least[it]).toDouble() }.toFloat()
                     least[column] + if (spread > 0) (width - totalLeast) * (most[column] - least[column]) / spread else 0f
                 }
-                else -> max(least[column], min(most[column], cap))
+                else -> max(least[column], min(most[column], caps[column]))
             }
         }
         val widths = IntArray(columns) { shares[it].roundToInt() }
@@ -392,7 +387,6 @@ private class TablePolicy(val columns: Int, val cap: Float) : MeasurePolicy {
         val rows = measurables.indices.chunked(columns)
         val heights = rows.map { row -> row.maxOf { measurables[it].maxIntrinsicHeight(widths[it % columns]) } }
         val placeables = measurables.mapIndexed { index, cell -> cell.measure(Constraints.fixed(widths[index % columns], heights[index / columns])) }
-        header = heights.firstOrNull() ?: 0
         return layout(widths.sum(), heights.sum()) {
             var y = 0
             rows.forEachIndexed { row, cells ->
