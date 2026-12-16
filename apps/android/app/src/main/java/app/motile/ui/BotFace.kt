@@ -1,15 +1,13 @@
 package app.motile.ui
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.InfiniteRepeatableSpec
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -35,6 +33,7 @@ import app.motile.platform.Platform
 import app.motile.theme.IconSize
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
+import kotlinx.coroutines.delay
 
 /** Draws the face in a square `side` wide at `origin`: its outline and its eyes, moved by `eyes` and closed to `open` of their height. */
 fun DrawScope.drawFace(drawing: FaceDrawing, color: Color, origin: Offset, side: Float, eyes: Offset = Offset.Zero, open: Float = 1f) {
@@ -93,45 +92,39 @@ fun BotFace(
 fun BotFace(bot: BotInfo, size: IconSize, modifier: Modifier = Modifier, moving: Boolean = false) =
     BotFace(bot.drawing, bot.color, symbolSide(size), modifier, if (moving) bot.mood else FaceMood.Still)
 
-/** The eyes' motion of a mood, as one value the transition moves, read only while drawing. */
+/** The eyes' motion of a mood, as one value that moves, read only while drawing. */
 private class EyeMotion(val value: State<Float>, val at: (Float) -> Pair<Offset, Float>)
 
+/** Its eyes' moves, each to a value over milliseconds, eased or not, round and round. */
+private val FaceMood.moves: List<Triple<Float, Int, Boolean>>
+    get() = when (this) {
+        FaceMood.Still -> emptyList()
+        FaceMood.Idle -> listOf(Triple(1f, 5500, false), Triple(0.1f, 80, false), Triple(1f, 120, false))
+        FaceMood.Working -> listOf(
+            Triple(-1f, 350, true), Triple(-1f, 800, false), Triple(1f, 500, true),
+            Triple(1f, 800, false), Triple(0f, 350, true), Triple(0f, 600, false),
+        )
+        FaceMood.NeedsYou -> listOf(Triple(1f, 300, true), Triple(1f, 1600, false), Triple(0f, 300, true), Triple(0f, 1000, false))
+    }
+
+/** Moves the eyes only while they move: an infinite transition would draw the face on every frame, through every hold. */
 @Composable
 private fun eyeMotion(mood: FaceMood): EyeMotion? {
     if (mood == FaceMood.Still) return null
-    val transition = rememberInfiniteTransition(label = "face")
-    val spec: InfiniteRepeatableSpec<Float> = remember(mood) {
-        when (mood) {
-            FaceMood.Idle -> infiniteRepeatable(keyframes {
-                durationMillis = 5700
-                1f at 5500 using LinearEasing
-                0.1f at 5580 using LinearEasing
-                1f at 5700
-            })
-            FaceMood.Working -> infiniteRepeatable(keyframes {
-                durationMillis = 3400
-                0f at 0 using FastOutSlowInEasing
-                -1f at 350 using LinearEasing
-                -1f at 1150 using FastOutSlowInEasing
-                1f at 1650 using LinearEasing
-                1f at 2450 using FastOutSlowInEasing
-                0f at 2800 using LinearEasing
-                0f at 3400
-            })
-            else -> infiniteRepeatable(keyframes {
-                durationMillis = 3200
-                0f at 0 using FastOutSlowInEasing
-                1f at 300 using LinearEasing
-                1f at 1900 using FastOutSlowInEasing
-                0f at 2200 using LinearEasing
-                0f at 3200
-            })
+    val value = remember(mood) { Animatable(if (mood == FaceMood.Idle) 1f else 0f) }
+    LaunchedEffect(mood) {
+        while (true) {
+            for ((to, millis, eased) in mood.moves) {
+                if (to == value.value) {
+                    delay(millis.toLong())
+                    continue
+                }
+                value.animateTo(to, tween(millis, easing = if (eased) FastOutSlowInEasing else LinearEasing))
+            }
         }
     }
-    val initial = if (mood == FaceMood.Idle) 1f else 0f
-    val value = transition.animateFloat(initial, initial, spec, label = "eyes")
     return remember(mood, value) {
-        EyeMotion(value) { v ->
+        EyeMotion(value.asState()) { v ->
             when (mood) {
                 FaceMood.Idle -> Offset.Zero to v
                 FaceMood.Working -> Offset(v * 1.5f, 0f) to 1f

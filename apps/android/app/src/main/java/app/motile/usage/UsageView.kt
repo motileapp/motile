@@ -70,7 +70,7 @@ fun UsageContent(model: UsageModel, modifier: Modifier = Modifier, margin: Dp = 
     }
 }
 
-/** A line for each connected server older than `version`, apart from the page, as the servers change every few seconds. */
+/** A line for each connected server older than `version`, apart from the page, so that a change of the servers leaves the page alone. */
 @Composable
 internal fun OutdatedServers(version: Int, size: TextSize, line: (String) -> String) {
     val outdated = LocalStore.current.servers.filter { it.state == Server.State.Connected && it.protocolVersion < version }

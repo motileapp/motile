@@ -686,45 +686,59 @@ extension BotInfo {
     }
 }
 
-/// Moves the eyes only by transforms, so that no frame lays anything out.
+/// Moves the eyes only by transforms, and only while they move: a repeating keyframe animation
+/// would update the face on every frame, through every hold.
 private struct EyeMotion: ViewModifier {
     let mood: FaceMood
     /// A point of the face's drawing, in points.
     let unit: CGFloat
     let middle: Double
+    /// The mood the eyes move for and where they are in its moves.
+    @State private var pose: (mood: FaceMood, value: Double)?
 
     func body(content: Content) -> some View {
-        switch mood {
-        case .still:
-            content
-        case .idle:
-            content.keyframeAnimator(initialValue: 1.0, repeating: true) { eyes, open in
-                eyes.scaleEffect(x: 1, y: open, anchor: UnitPoint(x: 0.5, y: middle))
-            } keyframes: { _ in
-                LinearKeyframe(1, duration: 5.5)
-                LinearKeyframe(0.1, duration: 0.08)
-                LinearKeyframe(1, duration: 0.12)
+        let value = pose.flatMap { $0.mood == mood ? $0.value : nil } ?? mood.rest
+        return Group {
+            switch mood {
+            case .still:
+                content
+            case .idle:
+                content.scaleEffect(x: 1, y: value, anchor: UnitPoint(x: 0.5, y: middle))
+            case .working:
+                content.offset(x: value * unit * 1.5)
+            case .needsYou:
+                content.offset(x: value * unit * 0.8, y: -value * unit * 1.6)
             }
-        case .working:
-            content.keyframeAnimator(initialValue: 0.0, repeating: true) { eyes, glance in
-                eyes.offset(x: glance * unit * 1.5)
-            } keyframes: { _ in
-                CubicKeyframe(-1, duration: 0.35)
-                LinearKeyframe(-1, duration: 0.8)
-                CubicKeyframe(1, duration: 0.5)
-                LinearKeyframe(1, duration: 0.8)
-                CubicKeyframe(0, duration: 0.35)
-                LinearKeyframe(0, duration: 0.6)
+        }
+        .task(id: mood) { await move() }
+    }
+
+    private func move() async {
+        let moves = mood.moves
+        pose = (mood, mood.rest)
+        guard !moves.isEmpty else { return }
+        while !Task.isCancelled {
+            for (to, duration, eased) in moves {
+                if to != pose?.value {
+                    withAnimation(eased ? .easeInOut(duration: duration) : .linear(duration: duration)) { pose = (mood, to) }
+                }
+                try? await Task.sleep(for: .seconds(duration))
+                guard !Task.isCancelled else { return }
             }
-        case .needsYou:
-            content.keyframeAnimator(initialValue: 0.0, repeating: true) { eyes, up in
-                eyes.offset(x: up * unit * 0.8, y: -up * unit * 1.6)
-            } keyframes: { _ in
-                CubicKeyframe(1, duration: 0.3)
-                LinearKeyframe(1, duration: 1.6)
-                CubicKeyframe(0, duration: 0.3)
-                LinearKeyframe(0, duration: 1.0)
-            }
+        }
+    }
+}
+
+private extension FaceMood {
+    var rest: Double { self == .idle ? 1 : 0 }
+
+    /// Its eyes' moves, each to a value over a time, eased or not, round and round.
+    var moves: [(Double, Double, Bool)] {
+        switch self {
+        case .still: []
+        case .idle: [(1, 5.5, false), (0.1, 0.08, false), (1, 0.12, false)]
+        case .working: [(-1, 0.35, true), (-1, 0.8, false), (1, 0.5, true), (1, 0.8, false), (0, 0.35, true), (0, 0.6, false)]
+        case .needsYou: [(1, 0.3, true), (1, 1.6, false), (0, 0.3, true), (0, 1.0, false)]
         }
     }
 }

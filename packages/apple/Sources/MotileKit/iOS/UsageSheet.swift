@@ -50,8 +50,7 @@ struct UsageSheet: View {
 }
 
 /// The sheet's bar: the period, the servers counted once there are several, and the way to read
-/// it again. A modifier of its own, as the servers change every few seconds with their round
-/// trips, which then leaves the page under it alone.
+/// it again. A modifier of its own, so that a change of the servers leaves the page under it alone.
 private struct UsageSheetBar: ViewModifier {
     @Environment(AppStore.self) private var store
     let model: UsageModel

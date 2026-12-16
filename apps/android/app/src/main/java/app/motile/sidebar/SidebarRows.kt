@@ -716,7 +716,7 @@ fun AllServersLine(servers: List<Server>, expanded: Boolean, modifier: Modifier 
         ShelfLineMark { StateRing(servers.worstTint(Theme.colors)) }
         ShelfTitle("Servers", expanded)
         Spacer(Modifier.weight(1f))
-        Text(servers.reach, style = Theme.uiDigits(TextSize.Xs), color = Theme.colors.mutedStrongerForeground, maxLines = 1)
+        Text(servers.reach(LocalStore.current.roundTrips), style = Theme.uiDigits(TextSize.Xs), color = Theme.colors.mutedStrongerForeground, maxLines = 1)
     }
 }
 
@@ -735,14 +735,13 @@ fun List<Server>.worstTint(palette: Palette): Color {
 }
 
 /** How the connected ones are reached, "Mixed" if not all alike, and their slowest round trip. */
-val List<Server>.reach: String
-    get() {
-        val connected = filter { it.state == Server.State.Connected }
-        val paths = connected.mapNotNull { it.path }.toSet()
-        val path = if (paths.size > 1) "Mixed" else paths.firstOrNull()?.let(::capitalized)
-        val slowest = connected.mapNotNull { it.rttMs }.maxOrNull()?.let { "$it ms" }
-        return listOfNotNull(path, slowest).joinToString(" · ")
-    }
+fun List<Server>.reach(roundTrips: Map<String, Int>): String {
+    val connected = filter { it.state == Server.State.Connected }
+    val paths = connected.mapNotNull { it.path }.toSet()
+    val path = if (paths.size > 1) "Mixed" else paths.firstOrNull()?.let(::capitalized)
+    val slowest = connected.mapNotNull { roundTrips[it.id] }.maxOrNull()?.let { "$it ms" }
+    return listOfNotNull(path, slowest).joinToString(" · ")
+}
 
 /** A server and how the client reaches it, or its update. */
 @Composable
@@ -751,7 +750,7 @@ fun ServerLine(server: Server, modifier: Modifier = Modifier) {
     val detail = when (server.state) {
         Server.State.Connected -> {
             val path = server.path?.let(::capitalized) ?: "Connected"
-            server.rttMs?.let { "$path · $it ms" } ?: path
+            LocalStore.current.roundTrips[server.id]?.let { "$path · $it ms" } ?: path
         }
         Server.State.Connecting -> "Connecting"
         Server.State.Disconnected -> "Offline"
