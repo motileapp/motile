@@ -445,6 +445,8 @@ struct Live {
     /// The tool call that started the agent whose items are being added.
     parent: Option<String>,
     run: Option<Run>,
+    /// The processes it let go that may still be ending, which a folder waits for.
+    let_go_of: Vec<Ending>,
     /// The turn starts when its folder is ready.
     preparing: Option<Preparing>,
     /// The item that ended a turn whose changes haven't been read yet.
@@ -565,6 +567,8 @@ struct Run {
     stale: bool,
     /// The turn that runs failed because the account's sign-in stopped working.
     signed_out: bool,
+    /// True once the process and everything it started have ended.
+    ended: watch::Receiver<bool>,
 }
 
 pub struct ListSubscription {
@@ -3063,12 +3067,12 @@ impl Hub {
     /// Lets the thread's resting process go and waits until it has ended, as Windows neither
     /// moves nor deletes a folder a process works in.
     pub async fn let_go_of_folder(&self, thread_id: &str) {
-        let resting = match self.live(thread_id).await {
-            Some(mut live) => live.let_go_of_process(),
-            None => None,
+        let ending = match self.live(thread_id).await {
+            Some(mut live) => live.let_go_of_processes(),
+            None => Vec::new(),
         };
-        if let Some(process_id) = resting {
-            process_ended(process_id).await;
+        for ending in ending {
+            ending.wait().await;
         }
     }
 
@@ -5450,8 +5454,8 @@ impl Hub {
 
     /// Takes the thread's worktree away with everything in it. Its branch stays.
     async fn discard_worktree(&self, live: &mut Live) {
-        if let Some(process_id) = live.let_go_of_process() {
-            process_ended(process_id).await;
+        for ending in live.let_go_of_processes() {
+            ending.wait().await;
         }
         let thread = &live.stored.thread;
         // Moved first, so nothing starts in a folder that is going.
@@ -5691,6 +5695,7 @@ impl Hub {
 
         let interrupted = Arc::new(AtomicBool::new(false));
         let (input, lines) = mpsc::unbounded_channel();
+        let (ends, ended) = watch::channel(false);
         let prompt_id = new_id();
         // Codex is given what the thread said as messages of its own once its thread is there.
         let opening = match (agent, &handoff) {
@@ -5713,10 +5718,12 @@ impl Hub {
             instructed: mcp.as_ref().is_some_and(|mcp| mcp.computer_use.is_some()),
             mcp,
             stale: false,
+            ended,
         });
         self.announce_working(live)?;
 
-        tokio::spawn(self.clone().drive(live.stored.thread.id.clone(), agent, spawned, lines, parser, interrupted));
+        let thread_id = live.stored.thread.id.clone();
+        tokio::spawn(self.clone().drive(thread_id, agent, spawned, lines, parser, interrupted, ends));
         Ok(())
     }
 
@@ -5891,6 +5898,7 @@ impl Hub {
         Ok(Spawned { child, group, files })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn drive(
         self: Arc<Self>,
         thread_id: String,
@@ -5899,6 +5907,7 @@ impl Hub {
         mut lines: mpsc::UnboundedReceiver<String>,
         mut parser: Parser,
         interrupted: Arc<AtomicBool>,
+        ends: watch::Sender<bool>,
     ) {
         let Spawned { mut child, group, files } = spawned;
         let process_id = group.process_id();
@@ -5961,6 +5970,7 @@ impl Hub {
         };
         let exit_code = status.ok().and_then(|status| status.code());
         drop((group, files));
+        let _ = ends.send(true);
         let stderr =
             tokio::time::timeout(OUTPUT_DRAINED_WITHIN, stderr).await.ok().and_then(Result::ok).unwrap_or_default();
         self.finish_turn(&thread_id, process_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
@@ -6646,6 +6656,7 @@ impl Live {
             updates: None,
             parent: None,
             run: None,
+            let_go_of: Vec::new(),
             preparing: None,
             ended: None,
             stopped_by: Actor::Unknown,
@@ -6949,16 +6960,20 @@ impl Live {
 
     /// Lets the resting process go: its stdin closes and it exits. The next turn starts a new one.
     fn let_go(&mut self) {
-        if self.run.as_ref().is_some_and(|run| run.resting.is_some()) {
-            self.run = None;
-        }
+        self.let_go_of.retain(|ending| !*ending.ended.borrow());
+        let Some(run) = self.run.take_if(|run| run.resting.is_some()) else { return };
+        self.let_go_of.push(Ending { process_id: run.process_id, ended: run.ended });
     }
 
-    /// The same, saying which process it let go, to wait for before its folder changes.
-    fn let_go_of_process(&mut self) -> Option<u32> {
-        let resting = self.run.as_ref().filter(|run| run.resting.is_some()).map(|run| run.process_id);
+    /// Lets its resting process go and gives the processes that may still work in its folder:
+    /// those it let go and one whose turn ended on its way out.
+    fn let_go_of_processes(&mut self) -> Vec<Ending> {
         self.let_go();
-        resting
+        let mut ending = std::mem::take(&mut self.let_go_of);
+        if let Some(run) = self.run.as_ref().filter(|run| run.received_result) {
+            ending.push(Ending { process_id: run.process_id, ended: run.ended.clone() });
+        }
+        ending
     }
 
     /// Writes a line to the process's stdin. `false` when it takes no more.
@@ -7652,15 +7667,20 @@ fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::R
 }
 
 /// Waits until the process that was let go has ended, and ends it if it takes too long.
-async fn process_ended(process_id: u32) {
-    for attempt in 0..50 {
-        if !platform::group_alive(process_id) {
+/// A process a thread let go, until it and everything it started have ended.
+struct Ending {
+    process_id: u32,
+    ended: watch::Receiver<bool>,
+}
+
+impl Ending {
+    /// Waits for it to end, ending it when it doesn't by itself once its stdin closed.
+    async fn wait(mut self) {
+        if tokio::time::timeout(Duration::from_secs(3), self.ended.wait_for(|ended| *ended)).await.is_ok() {
             return;
         }
-        if attempt == 30 {
-            platform::stop_group(process_id, Stop::Kill);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        platform::stop_group(self.process_id, Stop::Kill);
+        let _ = self.ended.wait_for(|ended| *ended).await;
     }
 }
 
