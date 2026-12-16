@@ -1,6 +1,9 @@
 package app.motile.transcript
 
 import app.motile.media.mediaSource
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,15 +114,19 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, open: 
         val fetched = store.mediaFile(id) ?: return@produceState
         value = PictureCache.decode(fetched, key, maxPixels)
     }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val pressed by interaction.collectIsPressedAsState()
     ContextMenuArea(
         items = { mediaActions(file.video, file.name) { done -> file.media?.let { fetchThen(store, scope, it, done) } } },
         modifier = Modifier.size(AttachedFiles.tile).semantics { contentDescription = file.name },
         onClick = open,
+        interaction = interaction,
     ) {
         val viewed = file.viewed(shownIn)
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
-        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed, surface = surface) {
+        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }

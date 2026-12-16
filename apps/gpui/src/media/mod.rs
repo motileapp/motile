@@ -21,7 +21,7 @@ use pictures::{Failure, Picture, Pictures};
 
 use crate::models::{AttachedFile, MediaSource, ShownIn, ViewedMedia};
 use crate::store::Store;
-use crate::theme::{ControlSize, Radius, Surface, TextSize, colors};
+use crate::theme::{ControlSize, Opacity, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::RowButton;
 use crate::transcript::model::RowModel;
 use crate::transcript::rows::RowContext;
@@ -38,6 +38,7 @@ const TILE: f32 = 96.;
 /// The smallest box a picture is shown in, so that a small one can be made out and pressed.
 const SMALLEST_BOX: f32 = 96.;
 const TILE_GAP: f32 = 6.;
+const ATTACHED_TILE: &str = "attached-tile";
 const PLAYED_HERE: [&str; 3] = ["mp4", "mov", "m4v"];
 pub const SAVE_TITLE: &str = "Save As";
 
@@ -358,6 +359,7 @@ pub fn attached_files(
                         view_from_row(&open_store, thread_id.as_deref(), open_viewed.clone(), index, cx)
                     };
                     let play = open.clone();
+                    let lit = c.opacity(Opacity::LitPicture);
                     div()
                         .id(SharedString::from(format!("attached-{media}-{index}")))
                         .relative()
@@ -367,12 +369,19 @@ pub fn attached_files(
                         .bg(surface.color(c))
                         .border_1()
                         .border_color(surface.border(c))
+                        .group(ATTACHED_TILE)
                         .when_some(file.picture().cloned(), |tile, picture| {
                             tile.child(
-                                MediaImage::new(store.clone(), picture)
-                                    .size(TILE - 2.)
-                                    .radius(Radius::LG - 1.)
-                                    .surface(surface),
+                                div()
+                                    .id(SharedString::from(format!("attached-picture-{media}-{index}")))
+                                    .group_hover(ATTACHED_TILE, move |picture| picture.opacity(lit))
+                                    .group_active(ATTACHED_TILE, move |picture| picture.opacity(lit))
+                                    .child(
+                                        MediaImage::new(store.clone(), picture)
+                                            .size(TILE - 2.)
+                                            .radius(Radius::LG - 1.)
+                                            .surface(surface),
+                                    ),
                             )
                         })
                         .when(file.video, |tile| {
