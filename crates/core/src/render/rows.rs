@@ -189,6 +189,10 @@ pub enum RowKind {
         /// room above it: the message keeps a speaker's gap under it instead.
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         work_below: bool,
+        /// In a chat it is right under another message of the same sender's, and keeps a run's gap
+        /// above it, as a reply's bubble does.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        after_own: bool,
     },
     Prose {
         #[serde(flatten)]
@@ -2292,6 +2296,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
                 sender,
                 sender_bot,
                 work_below: false,
+                after_own: false,
             };
             vec![row(0, kind)]
         }
@@ -2868,6 +2873,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             *work_below = true;
         }
     }
+    mark_own_runs(shown);
     let answered: HashSet<&str> = shown
         .iter()
         .filter(|row| row.bubble.is_some())
@@ -2910,6 +2916,26 @@ fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashMap<String, bool> {
         }
     }
     inside
+}
+
+/// Marks each message of the user's, or of another sender's, that is right under one of the
+/// same sender's.
+fn mark_own_runs(shown: &mut [Cow<'_, Row>]) {
+    let sender = |row: &Row| match &row.kind {
+        RowKind::User { avatar, sender, sender_bot, .. } => {
+            Some((*avatar, sender.thread_id.clone(), sender_bot.as_ref().map(|bot| bot.bot_id.clone())))
+        }
+        _ => None,
+    };
+    for index in 1..shown.len() {
+        let Some(above) = sender(&shown[index - 1]) else { continue };
+        if sender(&shown[index]) != Some(above) {
+            continue;
+        }
+        if let RowKind::User { after_own, .. } = &mut shown[index].to_mut().kind {
+            *after_own = true;
+        }
+    }
 }
 
 /// Marks the first and the last bubble of each run of one speaker's, which another speaker's
@@ -5248,6 +5274,30 @@ mod tests {
             })
             .collect();
         assert_eq!(gaps, [("user", true), ("agent", false), ("bubble", true), ("user", false), ("bubble", false)]);
+    }
+
+    #[test]
+    fn a_chat_s_message_right_under_another_of_the_user_s_keeps_a_run_s_gap() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Make the images")),
+            assistant("a", 1, "On it."),
+            item("u2", 2, said("Not too fast")),
+            item("u3", 3, said("We have time")),
+            item("u4", 4, said("No rush")),
+            assistant("b", 5, "Slowing down."),
+            item("u5", 6, said("Thanks")),
+        ]);
+        let runs: Vec<bool> = chat
+            .rows()
+            .iter()
+            .filter_map(|row| match row.kind {
+                RowKind::User { after_own, .. } => Some(after_own),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(runs, [false, false, true, true, false]);
     }
 
     #[test]

@@ -73,6 +73,7 @@ impl RowModel {
                 sender: Default::default(),
                 sender_bot: None,
                 work_below: false,
+                after_own: false,
             }
         };
         Self::new(Row {
@@ -192,6 +193,14 @@ pub enum Prepared {
         rows: Vec<Arc<RowModel>>,
         at: Option<ScrollAt>,
     },
+}
+
+/// A message the user wrote, rather than an agent or a bot.
+fn is_users_own(row: &Row) -> bool {
+    matches!(
+        &row.kind,
+        RowKind::User { avatar: MessageAvatar::None, sender, sender_bot: None, .. } if sender.thread_id.is_empty()
+    )
 }
 
 /// Makes the rows of an event ready to draw; any other event is handed back as it is.
@@ -798,6 +807,10 @@ impl Transcript {
             {
                 // So it does under the end of a turn's work or a line, which keep the room above it.
                 message.row.under_line = true;
+            } else if let RowKind::User { after_own, .. } = &mut message.row.kind
+                && self.rows.last().is_some_and(|last| is_users_own(&last.row))
+            {
+                *after_own = true;
             }
             self.pending.push(Arc::new(message));
         }

@@ -1581,11 +1581,13 @@ fn user_row(
     let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
+    let after_own = matches!(model.row.kind, RowKind::User { after_own: true, .. });
     div()
-        .pt(px(match (chat, model.row.under_line) {
-            (true, true) => 0.,
-            (true, false) => CHAT_SPEAKER_GAP,
-            (false, _) => 14.,
+        .pt(px(match (chat, model.row.under_line, after_own) {
+            (true, true, _) => 0.,
+            (true, false, true) => CHAT_RUN_GAP,
+            (true, false, false) => CHAT_SPEAKER_GAP,
+            (false, ..) => 14.,
         }))
         .pb(px(if !chat {
             25.

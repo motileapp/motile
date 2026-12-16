@@ -219,12 +219,12 @@ final class RowModel {
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
 
-    init(id: String, itemID: String, kind: Kind, underLine: Bool = false) {
+    init(id: String, itemID: String, kind: Kind, underLine: Bool = false, above: CGFloat = 0) {
         self.id = id
         self.itemID = itemID
         nested = false
         self.kind = kind
-        above = 0
+        self.above = above
         below = 0
         bubble = nil
         self.underLine = underLine
@@ -256,7 +256,7 @@ final class RowModel {
         gapBelow = json.bool("gap_below")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
-        above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)
+        above = bubble.map(\.above) ?? (json.string("kind") == "user" ? UserRowView.chatAbove(json) : Typesetter.spaceAbove(json))
         below = json.bool("work_below") ? ProseRowView.speakerGap : 0
         switch json.string("kind") {
         case "user":
@@ -328,7 +328,8 @@ final class RowModel {
     /// A message on its way to the server, shown as it will be once the server has it: waiting
     /// when sent while the agent works, and `underLine` where the core's row will be.
     static func pending(
-        text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false, underLine: Bool = false
+        text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false, underLine: Bool = false,
+        afterOwn: Bool = false
     ) -> RowModel {
         let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
         SkillChip.set(skills, in: typeset)
@@ -339,7 +340,8 @@ final class RowModel {
         let kind = Kind.user(
             text: typeset, attachments: attachments, at: Date().timeIntervalSince1970, collapsible: collapsible, avatar: .none,
             sender: MessageSender(json: [:]))
-        return RowModel(id: pendingID, itemID: pendingID, kind: kind, underLine: underLine)
+        let above = afterOwn ? ProseRowView.runGap : ProseRowView.speakerGap
+        return RowModel(id: pendingID, itemID: pendingID, kind: kind, underLine: underLine, above: above)
     }
 
     static let pendingID = "pending"
@@ -366,6 +368,12 @@ final class RowModel {
     var isUser: Bool {
         if case .user = kind { return true }
         return false
+    }
+
+    /// A message the user wrote, rather than an agent or a bot.
+    var isUsersOwn: Bool {
+        guard case .user(_, _, _, _, let avatar, let sender) = kind else { return false }
+        return avatar == .none && sender.threadID.isEmpty && sender.bot == nil
     }
 
     var isQueued: Bool {

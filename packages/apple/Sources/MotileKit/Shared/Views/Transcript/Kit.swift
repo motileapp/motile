@@ -301,7 +301,7 @@ final class OverlayButton: FlippedView {
 }
 
 /// The box an image or a video is shown in: empty until the picture is there. A picture smaller
-/// than the box is drawn at its size in the middle of it, and a shown picture lies on a checkerboard.
+/// than the box is drawn at its size in the middle of it, on a checkerboard when it is seen through.
 final class PictureView: LayerView {
     static let radius = Radius.lg
 
@@ -312,7 +312,7 @@ final class PictureView: LayerView {
     /// What fills the box until the picture is there, and its edge.
     var backdrop = Theme.backgroundSecondary { didSet { repaint() } }
     var edge = Theme.border { didSet { repaint() } }
-    /// What lies behind a shown picture: `Pictures.checker(behind:)`.
+    /// What lies behind a shown picture: `Pictures.tile(behind:)`.
     var tile = Theme.backgroundSecondary { didSet { repaint() } }
     /// Only the picture is hidden, its checkerboard and frame left in place: while the viewer's
     /// picture flies out of it or back into it.

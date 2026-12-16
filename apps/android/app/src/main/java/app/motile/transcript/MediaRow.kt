@@ -101,7 +101,8 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
             val drawn = media.drawn(maxWidth.value)?.let { (width, height) -> DpSize(width.dp, height.dp) }
             val viewed = mediaViewed(media, shownIn)
             val box = Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = radius, drawn = drawn, hides = false)
-            PictureBox(picture, box, radius, PictureCache.checker(media.picture, palette), drawn, viewed) {
+            val checker = PictureCache.ink(media.picture)?.let { PictureCache.checker(it, palette) }
+            PictureBox(picture, box, radius, checker, drawn, viewed) {
                 if (media.video) OverlayButton(Symbol.Play, "Play", ControlSize.Large, Modifier.align(Alignment.Center), onClick = open)
                 if (media.video && media.poster == null) {
                     Text(

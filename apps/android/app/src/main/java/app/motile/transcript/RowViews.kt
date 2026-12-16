@@ -362,6 +362,7 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
     val top = when {
         !chat -> 14.dp
         row.underLine -> 0.dp
+        user.afterOwn -> ChatBubble.runGap.dp
         else -> ChatBubble.speakerGap.dp
     }
     val stamp = if (chat) Time.clock(user.at) else null

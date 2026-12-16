@@ -42,7 +42,7 @@ struct MediaContent {
     var picture: String? { video ? poster : id }
 
     /// The box it is shown in, in a column `width` wide: the picture's size, and at least
-    /// `smallestBox`, so that a small picture lies on a checkerboard that can be made out and pressed.
+    /// `smallestBox`, so that a small picture can be made out and pressed.
     func box(width: CGFloat) -> CGSize {
         guard let picture = drawn(width: width) else {
             let boxWidth = min(width, 640)
@@ -119,6 +119,12 @@ enum Pictures {
     static func checker(behind id: String) -> Checker {
         guard let ink = ink(id) else { return .light }
         return contrast(ink, Checker.dark.luminance) > contrast(ink, Checker.light.luminance) ? .dark : .light
+    }
+
+    /// What fills a box around the picture: its checkerboard when it is seen through, so that it
+    /// looks the same in the thread, in the viewer and while it flies between them.
+    static func tile(behind id: String) -> PlatformColor {
+        isSeenThrough(id) ? checker(behind: id).pattern() : Theme.backgroundSecondary
     }
 
     /// Whether enough of the picture is seen through to lie on a checkerboard.
@@ -531,7 +537,7 @@ final class MediaBox: FlippedView {
         describe(media.alt.isEmpty ? media.name : media.alt)
         playButton.isHidden = !media.video
         picture.picture = media.picture.flatMap(Pictures.cached)
-        picture.tile = Pictures.checker(behind: media.picture ?? media.id).pattern()
+        picture.tile = Pictures.tile(behind: media.picture ?? media.id)
         relayout()
         let unpictured = media.video && media.poster == nil
         caption.string = unpictured ? "\(media.name) · \(ByteCountFormatter.string(fromByteCount: media.bytes, countStyle: .file))" : ""
@@ -551,7 +557,7 @@ final class MediaBox: FlippedView {
     private func appearanceChanged() {
         guard let media = content, !media.video, media.id.lowercased().hasSuffix(".svg") else { return }
         picture.picture = Pictures.cached(media.id)
-        picture.tile = Pictures.checker(behind: media.id).pattern()
+        picture.tile = Pictures.tile(behind: media.id)
         guard picture.picture == nil else { return }
         loadPicture(media)
     }
@@ -568,7 +574,7 @@ final class MediaBox: FlippedView {
             Pictures.decode(file, id: pictureID, maxPixels: maxPixels) { image in
                 guard self.content?.id == media.id else { return }
                 self.picture.picture = image
-                self.picture.tile = Pictures.checker(behind: pictureID).pattern()
+                self.picture.tile = Pictures.tile(behind: pictureID)
                 self.state = image == nil && !media.video ? .failed("This image couldn't be shown.") : .shown
             }
         }
