@@ -361,6 +361,8 @@ async fn serve_apart(
     account: Option<&AccountLinks>,
     continues: bool,
 ) -> ((iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>), tokio::runtime::Runtime) {
+    // What the server logs is shown with a test that fails.
+    let _ = tracing_subscriber::fmt().with_test_writer().with_env_filter("motile_server=debug").try_init();
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
     let (dir, variables, account) = (dir.to_path_buf(), variables.clone(), account.cloned());
     let server_key = DeviceKey::from_bytes(server_key.to_bytes());
