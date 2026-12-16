@@ -105,6 +105,9 @@ pub const PULL_REQUEST_WATCH: Duration = Duration::from_secs(30);
 pub const LIMITS_CHECK: Duration = Duration::from_secs(30);
 /// How often the snoozed threads are looked at, for the ones whose time has come.
 pub const SNOOZE_CHECK: Duration = Duration::from_secs(5);
+/// How soon a merged worktree git failed to remove is tried again, doubling up to the second.
+const MERGED_CLEANUP_RETRY: Duration = Duration::from_secs(2);
+const MERGED_CLEANUP_RETRY_AT_MOST: Duration = Duration::from_secs(10 * 60);
 /// How long what the agents last said of their models is taken as current when a client asks.
 const MODELS_FRESH: Duration = Duration::from_secs(60);
 /// How long the skills a project's agents listed are offered before they are asked again.
@@ -4654,21 +4657,32 @@ impl Hub {
     pub fn clean_up_merged_worktrees(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
+            let mut retry = MERGED_CLEANUP_RETRY;
             loop {
-                hub.clean_merged_worktrees().await;
-                hub.merged_cleanups.notified().await;
+                if hub.clean_merged_worktrees().await {
+                    retry = MERGED_CLEANUP_RETRY;
+                    hub.merged_cleanups.notified().await;
+                    continue;
+                }
+                tokio::select! {
+                    () = tokio::time::sleep(retry) => {}
+                    () = hub.merged_cleanups.notified() => {}
+                }
+                retry = (retry * 2).min(MERGED_CLEANUP_RETRY_AT_MOST);
             }
         });
     }
 
-    async fn clean_merged_worktrees(&self) {
+    /// Cleans the merged worktrees that are due, and says whether none is left to try again.
+    async fn clean_merged_worktrees(&self) -> bool {
         let cleanup = self.pull_request_settings().clean_merged_worktrees;
         if cleanup == WorktreeCleanup::Off {
-            return;
+            return true;
         }
         self.look_up_pull_requests_of_archived().await;
         let due =
             self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
+        let mut settled = true;
         for thread_id in due {
             // It may have been brought back meanwhile.
             let Some(live) = self.live(&thread_id).await else { continue };
@@ -4679,10 +4693,11 @@ impl Hub {
             drop(live);
             match cleanup {
                 WorktreeCleanup::BuildFiles => self.clear_build_files(&thread_id, &path).await,
-                WorktreeCleanup::Delete => self.remove_merged_worktree(&path, &project_id).await,
+                WorktreeCleanup::Delete => settled &= self.remove_merged_worktree(&path, &project_id).await,
                 WorktreeCleanup::Off => {}
             }
         }
+        settled
     }
 
     /// Asks GitHub for the branch's pull request in the worktree of each archived thread that has
@@ -4745,13 +4760,18 @@ impl Hub {
     /// committed: on a detached HEAD, when a remote branch holds it. The agents resting there let
     /// go of it first, as Windows removes no folder a process works in. The thread's next turn
     /// makes it again.
-    async fn remove_merged_worktree(&self, path: &str, project_id: &str) {
-        let Some((status, _, _)) = git::status(path, &self.environment).await else { return };
+    /// Removes the merged worktree at `path` unless it holds work, and says whether that is
+    /// settled: false when git failed, which may not fail again.
+    async fn remove_merged_worktree(&self, path: &str, project_id: &str) -> bool {
+        let Some((status, _, _)) = git::status(path, &self.environment).await else {
+            tracing::warn!(path, "couldn't read the merged worktree's status");
+            return false;
+        };
         let pushed = status.upstream || status.branch.is_none();
         if status.changed > 0 || !pushed || status.ahead > 0 {
-            return;
+            return true;
         }
-        let Ok(repository) = self.project_path(project_id).await else { return };
+        let Ok(repository) = self.project_path(project_id).await else { return true };
         let working_there =
             self.each_thread(|live| (live.stored.thread.cwd == path).then(|| live.stored.thread.id.clone())).await;
         for thread_id in working_there {
@@ -4759,10 +4779,11 @@ impl Hub {
         }
         if let Err(error) = git::remove_worktree(&repository, &self.environment, path).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
-            return;
+            return false;
         }
         self.lock_git().remove(path);
         self.announce_projects(&self.projects.lock().await);
+        true
     }
 
     /// Keeps the branch each thread's worktree at `path` is on as the one it was last seen on.
@@ -5969,6 +5990,9 @@ impl Hub {
             None => child.wait().await,
         };
         let exit_code = status.ok().and_then(|status| status.code());
+        // Windows deletes no folder while a process of the group still works in it.
+        #[cfg(windows)]
+        group.end(Duration::from_secs(5)).await;
         drop((group, files));
         let _ = ends.send(true);
         let stderr =

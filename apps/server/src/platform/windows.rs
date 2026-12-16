@@ -132,6 +132,12 @@ impl Group {
         }
         true
     }
+
+    /// Ends whatever of the group still runs and waits until it has, up to `within`.
+    pub async fn end(&self, within: std::time::Duration) {
+        self.job.terminate();
+        self.ended(within).await;
+    }
 }
 
 impl Drop for Group {
