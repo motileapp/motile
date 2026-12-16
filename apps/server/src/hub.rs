@@ -1191,6 +1191,28 @@ impl Hub {
         account_in(&self.agent_accounts(), thread)
     }
 
+    /// When the limit of the thread's account resets, as its limits were last read: the gateway's
+    /// account it is pinned to or that last answered it, or the server's own account.
+    fn known_limit_reset(&self, thread: &Thread) -> Option<f64> {
+        let account = self.account_of(thread);
+        let windows = if account.gateway {
+            let way = self.gateway.get()?;
+            let id = account.pin.clone().or_else(|| way.tunnel.placed(&thread.id))?;
+            let pooled = way.pool().into_iter().find(|pooled| pooled.agent == account.agent && pooled.id == id)?;
+            if let AccountStatus::Resting { until: Some(until) } = pooled.status {
+                return Some(until).filter(|at| *at > now());
+            }
+            pooled.windows
+        } else {
+            let kept = self.limits.try_lock().ok()?;
+            let (_, read) = kept.as_ref()?;
+            let read = read.iter().find(|read| read.agent == account.agent && read.account_name == account.name)?;
+            read.windows.clone()
+        };
+        let windows: Vec<_> = windows.iter().map(|window| (window.used_percent, window.resets_at)).collect();
+        agents::fullest_reset(&windows).filter(|at| *at > now())
+    }
+
     fn continuation(&self, thread: &Thread) -> Continuation {
         continuation_of(thread, &self.agent_accounts(), &self.environment)
     }
@@ -1904,7 +1926,7 @@ impl Hub {
                     return since(*read) && gateway_refilled(&account, pool);
                 }
                 let Some((read, agents)) = &own else { return false };
-                since(Some(*read)) && own_refilled(&account, agents)
+                since(Some(*read)) && own_refilled(&account, agents, resets_at)
             };
             if live.busy() || !(lapsed || refilled()) {
                 return None;
@@ -6038,7 +6060,7 @@ impl Hub {
             }
             AgentEvent::Limited { resets_at } => {
                 let noted = self.gateway.get().and_then(|way| way.tunnel.take_limit_reset(&live.stored.thread.id));
-                let resets_at = resets_at.or(noted);
+                let resets_at = resets_at.or(noted).or_else(|| self.known_limit_reset(&live.stored.thread));
                 let continues = self.continue_settings().after_limits && resets_at.is_some_and(|at| at > now());
                 live.stored.thread.interruption = Some(Interruption::Limit { resets_at, continues });
                 live.limited_at = Some(Instant::now());
@@ -7953,14 +7975,19 @@ fn news(found: &PullRequestDetail, before: &Seen, now: &Seen) -> Option<String> 
     Some(text.join("\n"))
 }
 
-/// Whether the account a thread waits on reads room in every window again.
-fn own_refilled(account: &AgentAccount, agents: &[AgentLimits]) -> bool {
+/// Whether the account a thread waits on reads room in every window again. A limit refuses before
+/// its window says 100%, so the window it waits on, the one resetting at `waits_for`, has room only
+/// once a refill emptied it or began it again.
+fn own_refilled(account: &AgentAccount, agents: &[AgentLimits], waits_for: Option<f64>) -> bool {
     let read = agents.iter().find(|read| read.agent == account.agent && read.account_name == account.name);
-    read.is_some_and(|read| {
-        read.error.is_none()
-            && !read.windows.is_empty()
-            && read.windows.iter().all(|window| window.used_percent < 100.0)
-    })
+    let Some(read) = read.filter(|read| read.error.is_none() && !read.windows.is_empty()) else { return false };
+    let waited_on = |window: &motile_protocol::wire::LimitWindow| {
+        waits_for.zip(window.resets_at).is_some_and(|(at, resets)| (at - resets).abs() < 60.0)
+    };
+    let full = |window: &motile_protocol::wire::LimitWindow| {
+        window.used_percent >= 100.0 || (waited_on(window) && window.used_percent >= 50.0)
+    };
+    !read.windows.iter().any(full)
 }
 
 /// Whether the gateway lists the account a Gateway account's thread waits on as taking requests with
@@ -8069,7 +8096,7 @@ mod tests {
     #[test]
     fn an_own_account_read_with_room_again_ends_the_wait_of_its_threads() {
         let account = agent_accounts::usual_account(Agent::Codex);
-        let read = |used_percent, error: Option<&str>| AgentLimits {
+        let read = |used_percent, resets_at: Option<f64>, error: Option<&str>| AgentLimits {
             agent: Agent::Codex,
             account_name: account.name.clone(),
             account: None,
@@ -8077,7 +8104,7 @@ mod tests {
             windows: vec![motile_protocol::wire::LimitWindow {
                 label: "Weekly".into(),
                 used_percent,
-                resets_at: None,
+                resets_at,
                 window_secs: None,
                 warning: false,
             }],
@@ -8085,9 +8112,13 @@ mod tests {
             error: error.map(String::from),
             next_account: None,
         };
-        assert!(own_refilled(&account, &[read(0.0, None)]));
-        assert!(!own_refilled(&account, &[read(100.0, None)]), "still used up");
-        assert!(!own_refilled(&account, &[read(0.0, Some("Codex didn't answer."))]), "kept from before");
+        assert!(own_refilled(&account, &[read(0.0, None, None)], None));
+        assert!(!own_refilled(&account, &[read(100.0, None, None)], None), "still used up");
+        assert!(!own_refilled(&account, &[read(0.0, None, Some("Codex didn't answer."))], None), "kept from before");
+        let waits_for = Some(1_800_000_000.0);
+        assert!(!own_refilled(&account, &[read(99.0, waits_for, None)], waits_for), "refused before it read 100%");
+        assert!(own_refilled(&account, &[read(0.0, Some(1_800_018_000.0), None)], waits_for), "its window began again");
+        assert!(own_refilled(&account, &[read(0.0, waits_for, None)], waits_for), "its window was emptied");
     }
 
     #[test]

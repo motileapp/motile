@@ -26,6 +26,9 @@ const METHOD_NOT_FOUND: i64 = -32601;
 const STEER: &str = "steer:";
 /// How the id of the command that compacts the thread starts.
 const COMPACT: &str = "compact:";
+/// The id of the question for the account's limits, asked when a limit ended a turn before
+/// Codex said how full they are.
+const LIMITS: &str = "limits";
 
 pub fn arguments() -> Vec<String> {
     vec!["app-server".to_string()]
@@ -247,8 +250,13 @@ pub struct Parser {
     limited: bool,
     /// The account's sign-in stopped working in the turn that runs.
     signed_out: bool,
-    /// When the usage limits that ran out reset, as Codex last said.
-    resets_at: Option<f64>,
+    /// How full the account's usage limits are and when each resets, as Codex last said.
+    windows: Vec<(f64, Option<f64>)>,
+    /// The end of a turn a limit stopped, held until Codex says how full the limits are.
+    held: Option<Vec<AgentEvent>>,
+    /// Codex can say how full its account's limits are: it is signed in itself, not through the
+    /// gateway, which the server asks instead.
+    reads_limits: bool,
     /// How large its own thread's conversation was at its last answer, until it is compacted.
     context_used: Option<u64>,
 }
@@ -313,7 +321,9 @@ impl Parser {
             reasoned: None,
             limited: false,
             signed_out: false,
-            resets_at: None,
+            windows: vec![],
+            held: None,
+            reads_limits: turn.gateway_token.is_none(),
             context_used: None,
         }
     }
@@ -343,6 +353,15 @@ impl Parser {
                 Some(error) => vec![AgentEvent::Failed { message: error.to_string() }],
                 None => vec![AgentEvent::Taken { id: compacted.to_string() }],
             };
+        }
+        if id == LIMITS {
+            let snapshot = match &message["result"]["rateLimitsByLimitId"]["codex"] {
+                Value::Null => &message["result"]["rateLimits"],
+                codex => codex,
+            };
+            self.note_rate_limits(snapshot);
+            let Some(held) = self.held.take() else { return vec![] };
+            return std::iter::once(AgentEvent::Limited { resets_at: self.limit_reset() }).chain(held).collect();
         }
         let Some(id) = id.as_u64() else { return vec![] };
         if let Some(error) = message["error"]["message"].as_str() {
@@ -544,17 +563,21 @@ impl Parser {
         started.working.then(|| AgentEvent::Task { tool_id: started.tool_id.clone(), agent })
     }
 
-    /// Keeps when the limits that ran out reset. Only the account's own limits count, not a
-    /// model's.
+    /// Keeps how full the account's own limits are, not a model's.
     fn note_rate_limits(&mut self, limits: &Value) {
         if limits["limitId"].as_str().is_some_and(|id| id != "codex") {
             return;
         }
-        let windows = [&limits["primary"], &limits["secondary"]];
-        let exhausted =
-            windows.into_iter().filter(|window| window["usedPercent"].as_f64().is_some_and(|used| used >= 100.0));
-        let resets: Vec<Option<f64>> = exhausted.map(|window| window["resetsAt"].as_f64()).collect();
-        self.resets_at = if resets.is_empty() { None } else { super::latest_reset(resets) };
+        let windows = [&limits["primary"], &limits["secondary"]].into_iter();
+        let windows: Vec<_> =
+            windows.filter_map(|window| Some((window["usedPercent"].as_f64()?, window["resetsAt"].as_f64()))).collect();
+        if !windows.is_empty() {
+            self.windows = windows;
+        }
+    }
+
+    fn limit_reset(&self) -> Option<f64> {
+        super::fullest_reset(&self.windows)
     }
 
     fn parse_turn_end(&mut self, turn: &Value) -> Vec<AgentEvent> {
@@ -564,12 +587,17 @@ impl Parser {
         let result_text = turn["error"]["message"].as_str().map(String::from);
         let limited = std::mem::take(&mut self.limited) || is_limit(&turn["error"]["codexErrorInfo"]);
         let signed_out = std::mem::take(&mut self.signed_out) || is_signed_out(&turn["error"]["codexErrorInfo"]);
-        let mut events: Vec<AgentEvent> =
-            (failed && limited).then_some(AgentEvent::Limited { resets_at: self.resets_at }).into_iter().collect();
-        events.extend((failed && signed_out).then_some(AgentEvent::SignedOut));
+        let mut events: Vec<AgentEvent> = (failed && signed_out).then_some(AgentEvent::SignedOut).into_iter().collect();
         events.push(AgentEvent::Completed { summary, result_text, preempted: false });
         events.extend(self.plan_approval());
-        events
+        if !(failed && limited) {
+            return events;
+        }
+        if self.windows.is_empty() && self.reads_limits {
+            self.held = Some(events);
+            return vec![AgentEvent::Write(line(json!({"id": LIMITS, "method": "account/rateLimits/read"})))];
+        }
+        std::iter::once(AgentEvent::Limited { resets_at: self.limit_reset() }).chain(events).collect()
     }
 
     /// Asks what to do with the plan the turn presented.
@@ -1256,6 +1284,75 @@ mod tests {
             AgentEvent::Completed { summary, result_text: Some("Out of credits".to_string()), preempted: false };
         assert_eq!(ended, vec![completed]);
         assert_eq!(parser.parse(started), vec![AgentEvent::Woke, turn, AgentEvent::Thinking { active: true }]);
+    }
+
+    #[test]
+    fn a_limit_codex_refuses_at_before_saying_it_is_full_still_says_when_it_resets() {
+        let mut parser = parser(turn(Access::Full));
+        parser.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+        let limits = r#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex",
+            "primary":{"usedPercent":99,"resetsAt":1800000000},"secondary":{"usedPercent":58,"resetsAt":1800500000}}}}"#;
+        let premium = r#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"premium",
+            "primary":null,"secondary":null}}}"#;
+        let failed = r#"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"failed",
+            "error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#;
+
+        parser.parse(limits);
+        parser.parse(premium);
+        let ended = parser.parse(failed);
+        assert!(
+            matches!(&ended[..], [AgentEvent::Limited { resets_at: Some(at) }, AgentEvent::Completed { .. }] if *at == 1_800_000_000.0)
+        );
+    }
+
+    #[test]
+    fn a_limit_codex_said_nothing_of_is_asked_about_before_the_turn_ends() {
+        let failed = r#"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"failed",
+            "error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#;
+        let mut signed_in = parser(turn(Access::Full));
+        signed_in.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+
+        let asked = written(&signed_in.parse(failed));
+        assert_eq!((&asked[0]["id"], &asked[0]["method"]), (&json!("limits"), &json!("account/rateLimits/read")));
+        let read = r#"{"id":"limits","result":{"rateLimits":{"limitId":"premium"},"rateLimitsByLimitId":{"codex":{
+            "limitId":"codex","primary":{"usedPercent":99,"resetsAt":1800000000},"secondary":{"usedPercent":58,"resetsAt":1800500000}}}}}"#;
+        let ended = signed_in.parse(read);
+        assert!(
+            matches!(&ended[..], [AgentEvent::Limited { resets_at: Some(at) }, AgentEvent::Completed { .. }] if *at == 1_800_000_000.0)
+        );
+
+        let mut unanswered = parser(turn(Access::Full));
+        unanswered.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+        unanswered.parse(failed);
+        let refused = unanswered.parse(r#"{"id":"limits","error":{"message":"not signed in"}}"#);
+        assert!(
+            matches!(&refused[..], [AgentEvent::Limited { resets_at: None }, AgentEvent::Completed { .. }]),
+            "a question Codex can't answer still ends the turn: {refused:?}"
+        );
+
+        let mut gateway = parser(Turn { gateway_token: Some("thread-token"), ..turn(Access::Full) });
+        gateway.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+        let ended = gateway.parse(failed);
+        assert!(
+            matches!(&ended[..], [AgentEvent::Limited { resets_at: None }, AgentEvent::Completed { .. }]),
+            "the server asks the gateway instead: {ended:?}"
+        );
+    }
+
+    #[test]
+    fn a_turn_both_full_limits_end_waits_for_the_later_reset() {
+        let mut parser = parser(turn(Access::Full));
+        parser.parse(r#"{"id":2,"result":{"thread":{"id":"t1"}}}"#);
+        let limits = r#"{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex",
+            "primary":{"usedPercent":100,"resetsAt":1800000000},"secondary":{"usedPercent":100,"resetsAt":1800500000}}}}"#;
+        let failed = r#"{"method":"turn/completed","params":{"threadId":"t1","turn":{"id":"u1","status":"failed",
+            "error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#;
+
+        parser.parse(limits);
+        let ended = parser.parse(failed);
+        assert!(
+            matches!(&ended[..], [AgentEvent::Limited { resets_at: Some(at) }, AgentEvent::Completed { .. }] if *at == 1_800_500_000.0)
+        );
     }
 
     #[test]
