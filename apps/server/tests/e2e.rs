@@ -150,6 +150,16 @@ struct Harness {
     variables: HashMap<String, String>,
     /// The account's servers and links, which the server is given again when it restarts.
     account: Option<AccountLinks>,
+    /// What the server runs on, which ends with it.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for Harness {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 /// The account's servers and links as a test has them, and where each server is.
@@ -214,8 +224,11 @@ impl Harness {
             variables.insert(name.to_string(), value);
         }
         let server_key = DeviceKey::generate();
-        let (endpoint, address, hub, access) = serve(&dir, &server_key, &app_key, &variables, None, None, true).await;
-        Self { dir, server_key, app_key, address, endpoint: Some(endpoint), hub, access, variables, account: None }
+        let (served, runtime) = serve_apart(dir.path(), &server_key, &app_key, &variables, None, None, true).await;
+        let (endpoint, address, hub, access) = served;
+        let endpoint = Some(endpoint);
+        let runtime = Some(runtime);
+        Self { dir, server_key, app_key, address, endpoint, hub, access, variables, account: None, runtime }
     }
 
     /// Stops the server and starts it again on the same data and the same address.
@@ -232,10 +245,17 @@ impl Harness {
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close().await;
         }
+        // Everything the server started ends with it, as it does when a server's process stops.
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
         let port = self.address.direct.map(|address| address.port());
         let account = self.account.as_ref();
-        let (endpoint, address, hub, access) =
-            serve(&self.dir, &self.server_key, &self.app_key, &self.variables, port, account, continues).await;
+        let (served, runtime) =
+            serve_apart(self.dir.path(), &self.server_key, &self.app_key, &self.variables, port, account, continues)
+                .await;
+        let (endpoint, address, hub, access) = served;
+        self.runtime = Some(runtime);
         self.endpoint = Some(endpoint);
         self.address = address;
         self.hub = hub;
@@ -331,8 +351,27 @@ impl Harness {
     }
 }
 
+/// `serve` on a runtime of its own, which a restart shuts down.
+async fn serve_apart(
+    dir: &Path,
+    server_key: &DeviceKey,
+    app_key: &DeviceKey,
+    variables: &HashMap<String, String>,
+    port: Option<u16>,
+    account: Option<&AccountLinks>,
+    continues: bool,
+) -> ((iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>), tokio::runtime::Runtime) {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let (dir, variables, account) = (dir.to_path_buf(), variables.clone(), account.cloned());
+    let server_key = DeviceKey::from_bytes(server_key.to_bytes());
+    let app_key = DeviceKey::from_bytes(app_key.to_bytes());
+    let served = runtime
+        .spawn(async move { serve(&dir, &server_key, &app_key, &variables, port, account.as_ref(), continues).await });
+    (served.await.unwrap(), runtime)
+}
+
 async fn serve(
-    dir: &tempfile::TempDir,
+    dir: &Path,
     server_key: &DeviceKey,
     app_key: &DeviceKey,
     variables: &HashMap<String, String>,
@@ -341,7 +380,7 @@ async fn serve(
     continues: bool,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
     let fake_agent = match cfg!(windows) {
-        true => place_program(&dir.path().join(".bin"), "fake-agent", &repo_file("scripts/fake-agent")),
+        true => place_program(&dir.join(".bin"), "fake-agent", &repo_file("scripts/fake-agent")),
         false => repo_file("scripts/fake-agent"),
     };
     let executables = HashMap::from([
@@ -350,16 +389,16 @@ async fn serve(
         (Agent::Antigravity, fake_agent),
     ]);
     let environment = Environment::fixed(variables.clone(), executables);
-    let store = Store::open(&dir.path().join("motile.sqlite")).unwrap();
+    let store = Store::open(&dir.join("motile.sqlite")).unwrap();
     // SAFETY: every test's server stands in the same screen.
     unsafe { std::env::set_var(motile_server::screen::STAND_IN, screen_folder()) };
     let hub = Hub::new(
         store,
-        dir.path().join("media"),
-        dir.path().join("attachments"),
-        dir.path().join("worktrees"),
-        dir.path().join("no-project"),
-        dir.path().join("computer-use"),
+        dir.join("media"),
+        dir.join("attachments"),
+        dir.join("worktrees"),
+        dir.join("no-project"),
+        dir.join("computer-use"),
         environment,
     )
     .unwrap();
@@ -382,7 +421,7 @@ async fn serve(
     // After a restart the old endpoint may take a moment to let go of the port.
     let options = BindOptions { local_only: true, port, ..BindOptions::default() };
     let mut endpoint = motile_server::serve::bind(server_key, &options).await;
-    for _ in 0..50 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         if endpoint.is_ok() {
             break;
         }
@@ -394,13 +433,13 @@ async fn serve(
     let address = format!("{}@127.0.0.1:{port}", server_key.public()).parse().unwrap();
 
     let access = Access::new(vec![app_key.public()], None);
-    let backup = Backup::new(hub.clone(), access.clone(), server_key.public(), dir.path().join("media"));
+    let backup = Backup::new(hub.clone(), access.clone(), server_key.public(), dir.join("media"));
     let alerts = Alerts::start(hub.clone(), access.clone(), server_key.public()).await;
-    let attachments = dir.path().join("attachments");
+    let attachments = dir.join("attachments");
     if let Some(account) = account {
         join_account(&hub, &access, server_key, &endpoint, account).await;
     }
-    let voice = Voice::with_engine(dir.path().join("voice"), Some(Arc::new(Timing)), true);
+    let voice = Voice::with_engine(dir.join("voice"), Some(Arc::new(Timing)), true);
     let server = Server {
         hub: hub.clone(),
         access: access.clone(),
@@ -2112,8 +2151,8 @@ async fn a_client_watches_the_screen_controls_it_unlocks_it_hears_when_nothing_i
     // the client's own.
     let ours = "copied on the client";
     write_frame(&mut send, &ScreenInput::Clipboard { text: ours.into() }).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(std::fs::read_to_string(folder.join("clipboard")).unwrap(), ours);
+    let copied = || std::fs::read_to_string(folder.join("clipboard")).is_ok_and(|copied| copied == ours);
+    assert!(eventually(copied).await, "the client's copy isn't on the server");
     std::fs::write(folder.join("clipboard"), "copied on the server").unwrap();
     loop {
         match next_packet().await {
@@ -4059,7 +4098,7 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     assert_eq!(git_status(&connection, &project.id, false).await.0.behind, 0);
     // The fetch runs behind the answer.
     let mut behind = 0;
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         behind = git_status(&connection, &project.id, true).await.0.behind;
         if behind == 1 {
             break;
@@ -4112,7 +4151,7 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
     change_pull_request(&bin, json!({"state": "MERGED", "headOid": head}));
     // The pull request is looked up again behind the answer.
     let mut merged = None;
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         let (status, _) = git_status(&connection, &project.id, true).await;
         merged = status.pull_request.map(|merged| (merged.number, merged.merged));
         if merged == Some((7, true)) {
@@ -4159,7 +4198,7 @@ async fn changes_are_committed_pushed_and_opened_as_a_pull_request() {
         .unwrap();
     assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
     let mut number = None;
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         number = git_status(&connection, &project.id, false).await.0.pull_request.map(|found| found.number);
         if number == Some(8) {
             break;
@@ -4792,7 +4831,6 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     harness.restart().await;
     let connection = harness.connect().await;
     assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
-    // The server that stopped may have cleaned it up before this one looked the pull request up.
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     let given = |thread: &Thread| thread.id == thread_id && thread.pull_request.is_some();
@@ -4854,9 +4892,9 @@ async fn archive(connection: &Connection, thread_id: &str) {
     assert_eq!(connection.request(&update).await.unwrap(), Message::Ok);
 }
 
-/// Whether `holds` comes to hold within five seconds.
+/// Whether `holds` comes to hold within `TIMEOUT`.
 async fn eventually(holds: impl Fn() -> bool) -> bool {
-    for _ in 0..50 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         if holds() {
             return true;
         }
@@ -4923,7 +4961,7 @@ async fn the_default_branch_is_pulled_unless_turned_off_and_only_when_nothing_of
 
     // Turning it on pulls at once.
     pulls(true).await;
-    for _ in 0..50 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         if head() == "Second" {
             break;
         }
@@ -4960,7 +4998,7 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
     };
     // A fetch that ended lately stands for the ones asked for after it.
     let fetched = async |done: fn(&str, &Option<String>) -> bool| {
-        for _ in 0..100 {
+        for _ in 0..TIMEOUT.as_millis() / 100 {
             let said = start(true).await;
             if done(&said.0, &said.1) {
                 return said;
@@ -4997,7 +5035,7 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
     assert!(problem.is_some_and(|problem| problem.contains("origin.git")));
     let status = Request::GitStatus { project_id: project.id.clone(), thread_id: None, fetch: true };
     let mut problem = None;
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         let Message::GitStatus { problem: said, .. } = connection.request(&status).await.unwrap() else {
             panic!("expected the status")
         };
@@ -5129,7 +5167,10 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
     assert_eq!(git_says(&repository, &["log", "-1", "--format=%s", "main"]), "Add the greeting");
 
     // A worktree that has gone is made again on its branch for the next turn.
-    harness.hub.let_go_of_folder(&thread_id).await;
+    // Windows deletes no folder a process works in; elsewhere the agent goes on without it.
+    if cfg!(windows) {
+        harness.hub.let_go_of_folder(&thread_id).await;
+    }
     motile_server::platform::remove_tree(Path::new(&worktree)).await.unwrap();
     send(&connection, Some(thread_id.clone()), None, "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
@@ -5299,7 +5340,7 @@ async fn what_a_turn_changed_is_listed_with_the_turn_and_shown_as_a_diff() {
     // The snapshots go with their thread.
     assert!(git_says(&repository, &["for-each-ref", "refs/motile"]).contains(&thread_id));
     connection.request(&Request::Delete { thread_id }).await.unwrap();
-    for _ in 0..50 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         if git_says(&repository, &["for-each-ref", "refs/motile"]).is_empty() {
             break;
         }
@@ -5503,7 +5544,7 @@ async fn a_reply_holds_the_files_it_points_at_where_they_are_and_a_client_reads_
     let thread_id = send(&connection, None, new_thread, "Point at the files").await;
     // The bare name is searched for once the turn has ended.
     let mut reply = None;
-    for _ in 0..50 {
+    for _ in 0..TIMEOUT.as_millis() / 100 {
         let transcript = finished_transcript(&connection, &thread_id).await;
         let found = transcript.items.into_iter().find(|item| matches!(item.kind, ItemKind::Assistant { .. }));
         if found.as_ref().is_some_and(|reply| reply.files.iter().any(|file| file.named == "style.py")) {
@@ -5684,7 +5725,7 @@ async fn spent(connection: &Connection, agent: Agent) -> Vec<UsageBucket> {
 
 /// What writing titles, branch names, commit messages and pull requests took, once some did.
 async fn written(connection: &Connection, agent: Agent) -> Vec<UsageBucket> {
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 50 {
         let written = usage(connection, agent, true).await;
         if !written.is_empty() {
             return written;
@@ -5843,7 +5884,10 @@ async fn a_thread_without_a_project_whose_folder_was_deleted_goes_on_in_it_made_
     let thread_id = send(&connection, None, new_thread_in(&no_project, AgentAccess::Auto), "Look around").await;
     finished_transcript(&connection, &thread_id).await;
     let folder = harness.hub.thread(&thread_id).await.unwrap().cwd;
-    harness.hub.let_go_of_folder(&thread_id).await;
+    // Windows deletes no folder a process works in; elsewhere the agent goes on without it.
+    if cfg!(windows) {
+        harness.hub.let_go_of_folder(&thread_id).await;
+    }
     motile_server::platform::remove_tree(Path::new(&folder)).await.unwrap();
 
     let mut follow = open(&connection, &thread_id, 0).await;
@@ -7169,7 +7213,7 @@ async fn given_until(
     subtype: &str,
     wanted: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 50 {
         let given = harness.recorded_changes().into_iter().rfind(|change| change["subtype"] == subtype);
         if let Some(given) = given.filter(|given| wanted(given)) {
             return given;
@@ -9658,7 +9702,7 @@ async fn each_bot_has_a_screen_of_its_own_with_a_driver_of_its_own() {
     let pointer = ScreenInput::Pointer { x: 0.75, y: 0.25, buttons: 1 };
     write_frame(&mut send, &pointer).await.unwrap();
     let input = screen_folder().join("bots").join(&atlas.id).join("input.jsonl");
-    for _ in 0..100 {
+    for _ in 0..TIMEOUT.as_millis() / 50 {
         let written = std::fs::read_to_string(&input).unwrap_or_default();
         if written.lines().any(|line| serde_json::from_str::<ScreenInput>(line).unwrap() == pointer) {
             return;
@@ -9964,7 +10008,10 @@ async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_t
         ["user: Scout, crash before taking this", "Ledger: Ledger here: all good on my side."]
     );
 
-    harness.hub.let_go_of_folder(&scout.chat_id).await;
+    // Windows deletes no folder a process works in; elsewhere the agent goes on without it.
+    if cfg!(windows) {
+        harness.hub.let_go_of_folder(&scout.chat_id).await;
+    }
     motile_server::platform::remove_tree(Path::new(&scout.home)).await.unwrap();
     send(&connection, Some(group.chat_id.clone()), None, "Still there?").await;
     let after = group_rested_after(&mut list, answered.turn_ended_at).await;
