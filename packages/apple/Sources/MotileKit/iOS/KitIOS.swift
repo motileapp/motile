@@ -124,6 +124,7 @@ class FlippedView: UIView, UIContextMenuInteractionDelegate, UIGestureRecognizer
     /// Called as a sideways drag that starts on the view goes. Up and down stay the scroll's.
     var onDrag: ((DragPhase, CGPoint) -> Void)? {
         didSet {
+            drag?.isEnabled = onDrag != nil
             guard onDrag != nil, drag == nil else { return }
             let recognizer = UIPanGestureRecognizer(target: self, action: #selector(dragged(_:)))
             recognizer.delegate = self
@@ -884,6 +885,12 @@ extension RowTextView: ProgramSelectable {}
 final class SidewaysScrollView: UIScrollView {
     /// Whether it fades out at a side with more past it, which shows there is more.
     var fadesSides = false { didSet { fadeSides() } }
+    /// The content moved sideways.
+    var onScroll: (() -> Void)?
+
+    override var contentOffset: CGPoint {
+        didSet { if contentOffset.x != oldValue.x { onScroll?() } }
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -901,6 +908,8 @@ final class SidewaysScrollView: UIScrollView {
         view.frame = CGRect(origin: .zero, size: size)
         // Only as tall as it is shown, so that it never scrolls up or down.
         contentSize = CGSize(width: size.width, height: 1)
+        let x = min(contentOffset.x, max(0, size.width - bounds.width))
+        if x != contentOffset.x { setContentOffset(CGPoint(x: x, y: 0), animated: false) }
         fadeSides()
     }
 
@@ -911,6 +920,10 @@ final class SidewaysScrollView: UIScrollView {
 
     func rewind() {
         setContentOffset(.zero, animated: false)
+    }
+
+    func scrollToEnd() {
+        setContentOffset(CGPoint(x: max(0, contentSize.width - bounds.width), y: 0), animated: false)
     }
 
     /// The mask lies in the bounds, which move as it scrolls, so it is put where they are.

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -63,6 +64,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 
@@ -181,19 +183,25 @@ private fun Density.pieDotTop(): Int = ((CanvasType.small.lineHeight.toPx() - Le
 /**
  * A canvas scene, laid out at the view's density, on the surface it lies in, with its legend:
  * `canvas.scene`'s size without one, the column's width with one, `sceneHeight` tall. A tap lights
- * the hit under it and shows its tooltip, a sideways drag moves it along, a tap on it again or
- * anywhere else hides it; an upward or downward drag is the transcript's. `current` is the text's
- * colour around it.
+ * the hit under it and shows its tooltip, a sideways drag moves it along where it `scrubs` (in a
+ * scroll that moves it, the drag is the scroll's), a tap on it again, anywhere else or a scroll
+ * hides it; an upward or downward drag is the transcript's. `current` is the text's colour around it.
  */
 @Composable
-fun SceneView(canvas: CanvasScene, modifier: Modifier = Modifier, current: Color = LocalForeground.current) {
+fun SceneView(
+    canvas: CanvasScene,
+    modifier: Modifier = Modifier,
+    current: Color = LocalForeground.current,
+    scrubs: Boolean = true,
+    shown: (() -> IntRange)? = null,
+) {
     val palette = LocalPalette.current
     val colors = SceneColors(palette, LocalDark.current, LocalSurface.current, current.takeOrElse { palette.foreground })
     val scene = canvas.scene
     val described = scene.label?.let { label -> modifier.clearAndSetSemantics { contentDescription = label; role = Role.Image } } ?: modifier
     val legend = scene.legend
     when {
-        legend == null -> ScenePlot(canvas, colors, described)
+        legend == null -> ScenePlot(canvas, colors, described, scrubs, shown)
         legend.isPie && legend.beside -> Row(described.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             ScenePlot(canvas, colors)
             Spacer(Modifier.width(Legend.pieGap))
@@ -211,16 +219,23 @@ fun SceneView(canvas: CanvasScene, modifier: Modifier = Modifier, current: Color
 }
 
 @Composable
-private fun ScenePlot(canvas: CanvasScene, colors: SceneColors, modifier: Modifier = Modifier) {
+private fun ScenePlot(
+    canvas: CanvasScene,
+    colors: SceneColors,
+    modifier: Modifier = Modifier,
+    scrubs: Boolean = true,
+    shown: (() -> IntRange)? = null,
+) {
     val scene = canvas.scene
     var lit by remember(canvas) { mutableStateOf<Int?>(null) }
     var bounds by remember { mutableStateOf(Rect.Zero) }
     LaunchedEffect(canvas) { SceneTaps.taps.collect { if (!bounds.contains(it)) lit = null } }
+    if (shown != null) LaunchedEffect(canvas) { snapshotFlow { shown() }.drop(1).collect { lit = null } }
     Box(modifier.size(scene.width.dp, scene.height.dp).onGloballyPositioned { bounds = it.boundsInRoot() }) {
         Canvas(
             Modifier
                 .size(scene.width.dp, scene.height.dp)
-                .then(if (scene.hits.isEmpty()) Modifier else Modifier.pointerInput(canvas) {
+                .then(if (scene.hits.isEmpty()) Modifier else Modifier.pointerInput(canvas, scrubs) {
                     fun at(position: Offset) = scene.hit(position.x / density, position.y / density)
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
@@ -241,6 +256,7 @@ private fun ScenePlot(canvas: CanvasScene, colors: SceneColors, modifier: Modifi
                             if (change.isConsumed) return@awaitEachGesture
                             moved += change.positionChange()
                             if (abs(moved.x) > slop && abs(moved.x) >= abs(moved.y)) {
+                                if (!scrubs) return@awaitEachGesture
                                 dragging = true
                                 change.consume()
                                 lit = at(change.position) ?: lit
@@ -251,13 +267,18 @@ private fun ScenePlot(canvas: CanvasScene, colors: SceneColors, modifier: Modifi
                     }
                 }),
         ) { paintScene(canvas, colors, lit) }
-        lit?.let { scene.hits.getOrNull(it) }?.let { Tooltip(it.tip, colors, scene) }
+        lit?.let { scene.hits.getOrNull(it) }?.let { Tooltip(it, colors, scene, shown) }
     }
 }
 
-/** A hit's tooltip, in the popover's look, beside what it tells of as [SceneHit.Tip] places it, kept inside the scene, taking no presses. */
+/**
+ * A hit's tooltip, in the popover's look, beside what it tells of as [SceneHit.Tip] places it, kept inside the scene and
+ * the part of it `shown` sideways, in pixels, on the other side of a rectangle's hit where only that side has room;
+ * taking no presses.
+ */
 @Composable
-private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors, scene: Scene) {
+private fun Tooltip(hit: SceneHit, colors: SceneColors, scene: Scene, shown: (() -> IntRange)?) {
+    val tip = hit.tip
     val palette = colors.palette
     DropdownCard(
         Modifier
@@ -265,11 +286,16 @@ private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors, scene: Scene) {
             .layout { measurable, _ ->
                 val placeable = measurable.measure(Constraints())
                 val near = tip.x.dp.roundToPx()
-                val x = if (tip.left) near - placeable.width else near
+                val preferred = if (tip.left) near - placeable.width else near
                 val y = tip.y.dp.roundToPx()
-                val right = scene.width.dp.roundToPx() - placeable.width
+                val sideways = shown?.invoke() ?: 0..scene.width.dp.roundToPx()
+                val fits = { left: Int -> left >= sideways.first && left + placeable.width <= sideways.last }
+                val region = hit.region as? SceneHit.Region.Rect
+                val flipped = region?.let { (2 * (it.x + it.width / 2)).dp.roundToPx() - preferred - placeable.width }
+                val x = if (!fits(preferred) && flipped != null && fits(flipped)) flipped else preferred
+                val right = sideways.last - placeable.width
                 val bottom = scene.height.dp.roundToPx() - placeable.height
-                layout(0, 0) { placeable.place(max(0, min(x, right)), max(0, min(y, bottom))) }
+                layout(0, 0) { placeable.place(max(sideways.first, min(x, right)), max(0, min(y, bottom))) }
             }
             .widthIn(min = 72.dp)
             .width(IntrinsicSize.Max),

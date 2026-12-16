@@ -33,7 +33,7 @@ const LABELLED_BARS: usize = 8;
 const MAX_X_LABELS: usize = 8;
 const BAR_RADIUS: f64 = 4.0;
 /// The surface's colour between touching marks: a stack's segments, a group's bars.
-const SEAM: f64 = 2.0;
+const SEAM: f64 = 1.0;
 const GROUP_GAP: f64 = 3.0;
 const GRID_OPACITY: f32 = 0.12;
 const BASELINE_OPACITY: f32 = 0.3;

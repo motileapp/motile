@@ -4,15 +4,15 @@ import UIKit.UIGestureRecognizerSubclass
 
 extension CanvasView {
     /// A tap shows the tapped hit's tooltip, or hides it on the same hit, away from every hit or
-    /// anywhere else in the window; a sideways drag moves it along, and an upright one stays the
-    /// transcript's scroll.
+    /// anywhere else in the window; a sideways drag moves it along where it `scrubs`, and an upright
+    /// one stays the transcript's scroll.
     func takePointer() {
         onPress = { [weak self] point in
             guard let self else { return }
             let tapped = hit(at: point)
             light(tapped == lit ? nil : tapped)
         }
-        onDrag = { [weak self] _, point in
+        onDrag = !scrubs ? nil : { [weak self] _, point in
             guard let self, let index = hit(at: point) else { return }
             light(index)
         }

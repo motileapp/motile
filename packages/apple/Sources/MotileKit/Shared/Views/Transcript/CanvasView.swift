@@ -19,6 +19,8 @@ final class CanvasView: FlippedView {
     }
     var surface = Surface.background { didSet { show() } }
     var textColor = Theme.foreground { didSet { show() } }
+    /// Whether a sideways drag moves the lit hit along; in a scroll view that moves it, the drag scrolls.
+    var scrubs = true { didSet { if scrubs != oldValue { show() } } }
     /// The hit that is lit, whose tooltip shows.
     private(set) var lit: Int?
     private let tipView = CanvasTipView()
@@ -86,10 +88,27 @@ final class CanvasView: FlippedView {
         let tip = content.tips[lit]
         tipView.show(tip, dots: tip.dots.map { dot($0.frame, $0.color) }, labels: tip.texts.map(label))
         var frame = tip.frame.offsetBy(dx: content.origin.x, dy: content.origin.y)
-        frame.origin.x = max(0, min(frame.minX, bounds.width - frame.width))
+        let shown = shownSideways
+        let fits = { (frame: CGRect) in frame.minX >= shown.minX && frame.maxX <= shown.maxX }
+        if !fits(frame), case .rect(let region) = content.scene.hits[lit].region {
+            var flipped = frame
+            flipped.origin.x = 2 * (region.midX + content.origin.x) - frame.maxX
+            if fits(flipped) { frame = flipped }
+        }
+        frame.origin.x = max(shown.minX, min(frame.minX, shown.maxX - frame.width))
         frame.origin.y = max(0, min(frame.minY, bounds.height - frame.height))
         tipView.frame = frame
         tipView.isHidden = false
+    }
+
+    /// The part of it a scroll view around it shows, sideways, which a tooltip stays inside.
+    private var shownSideways: CGRect {
+        #if os(macOS)
+        let shown = visibleRect
+        #else
+        let shown = superview.map { convert($0.bounds, from: $0).intersection(bounds) } ?? bounds
+        #endif
+        return shown.isEmpty ? bounds : shown
     }
 
     private func dot(_ frame: CGRect, _ color: CanvasColor) -> PlatformView {
