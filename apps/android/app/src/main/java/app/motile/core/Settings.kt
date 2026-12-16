@@ -52,8 +52,10 @@ enum class SettingsSection(val raw: String) {
     }
 }
 
-/** What managing new threads does, said under its switch. */
-const val managesNewThreadsDescription = "Picks the account for each new thread."
+/** What the provider limits' switches do, said under them. */
+const val managesNewThreadsDescription = "Starts each new thread on the account with the most room."
+const val switchesAccountsAtLimitsDescription =
+    "Moves a thread to the account with the most room when its own reaches its limit, and carries on."
 const val workingShelfDescription = "Show working threads on their own shelf."
 const val turnChangesDescription = "Show the files each turn changed at its end."
 
@@ -90,6 +92,7 @@ data class SettingsEntry(
             SettingsEntry("working-shelf", "Working shelf", SettingsSection.General, "sidebar working threads shelf section running monitoring"),
             SettingsEntry("auto-archive", "Archive read threads", SettingsSection.General, "threads auto archive automatically read old quiet inactive days clean up sidebar"),
             SettingsEntry("manage-new-threads", "Manage new threads automatically", SettingsSection.General, "provider limits usage accounts switch quota rate"),
+            SettingsEntry("switch-at-limits", "Switch accounts at usage limits", SettingsSection.General, "provider limits usage accounts move continue quota rate"),
             SettingsEntry("turn-changes", "Turn changes", SettingsSection.General, "transcript diff files changed edits end of turn hide"),
             SettingsEntry("storage", "Images and videos", SettingsSection.General, "storage cache clear media disk"),
             SettingsEntry("log", "Log", SettingsSection.General, "troubleshooting debug problem connecting logs file"),

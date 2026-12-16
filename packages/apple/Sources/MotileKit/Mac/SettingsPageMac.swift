@@ -158,6 +158,13 @@ struct SettingsPage: View {
             } trailing: {
                 Switch(isOn: Bindable(store).managesNewThreads)
             }
+            ThemeDivider()
+            SettingsRow(control: Switch.height) {
+                SettingsLabel("Switch accounts at usage limits", description: switchesAccountsAtLimitsDescription)
+            } trailing: {
+                Switch(isOn: Bindable(store).switchesAccountsAtLimits)
+            }
+            .settingsItem("switch-at-limits")
         }
 
         SettingsGroup("turn-changes", "Transcript", item: true) {

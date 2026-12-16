@@ -950,7 +950,7 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
 /// of a bot that asks with ask_bot, and the bot a notice of its reply is of. 12: the effort an agent
 /// that acts from another thread ran at.
-pub const ITEMS_FORMAT: u32 = 12;
+pub const ITEMS_FORMAT: u32 = 13;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1249,6 +1249,9 @@ pub enum ServerReason {
     Dialog,
     /// The thread moved here at its agent's ask, and it told the agent to go on.
     Moved,
+    /// The usage limit stopped the agent, and it moved the thread to another account with room and
+    /// told the agent to continue there.
+    SwitchedAccounts,
     /// Kept before reasons were, or by a newer server.
     #[default]
     #[serde(other)]
@@ -5077,7 +5080,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (12, "8fb178abf13fbd1b".to_string()),
+            (13, "c7735f9d87c14e46".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

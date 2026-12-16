@@ -392,20 +392,42 @@ impl SettingsPage {
         item_group("auto-archive", "Threads", None, true, rows, cx)
     }
 
-    /// Whether a new thread starts on the account that has used the least of its limits.
+    /// Whether a new thread starts on the account with the most room, and whether a thread moves
+    /// to it when its own reaches its limit.
     fn provider_limits(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = self.store.read(cx).manages_new_threads();
+        let (manages, switches) = {
+            let store = self.store.read(cx);
+            (store.manages_new_threads(), store.switches_accounts_at_limits())
+        };
         let store = self.store.clone();
-        let switch = Switch::new("manage-new-threads", on).on_change(move |on, _, cx| {
+        let manage = Switch::new("manage-new-threads", manages).on_change(move |on, _, cx| {
             store.update(cx, |store, cx| {
                 store.set_manages_new_threads(on);
                 cx.notify();
             })
         });
-        let description = "Picks the account for each new thread.";
-        let leading =
+        let store = self.store.clone();
+        let switch = Switch::new("switch-at-limits", switches).on_change(move |on, _, cx| {
+            store.update(cx, |store, cx| {
+                store.set_switches_accounts_at_limits(on);
+                cx.notify();
+            })
+        });
+        let description = "Starts each new thread on the account with the most room.";
+        let manages =
             found_label("manage-new-threads", "Manage new threads automatically", Some(description.into()), cx);
-        let rows = vec![switch_row(vec![leading], switch).into_any_element()];
+        let description =
+            "Moves a thread to the account with the most room when its own reaches its limit, and carries on.";
+        let switches = found_label("switch-at-limits", "Switch accounts at usage limits", Some(description.into()), cx);
+        let rows = vec![
+            switch_row(vec![manages], manage).into_any_element(),
+            divider_on(Surface::Card, cx).into_any_element(),
+            div()
+                .relative()
+                .child(target("switch-at-limits"))
+                .child(switch_row(vec![switches], switch))
+                .into_any_element(),
+        ];
         item_group("manage-new-threads", "Provider Limits", None, true, rows, cx)
     }
 

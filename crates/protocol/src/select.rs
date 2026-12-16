@@ -2,9 +2,16 @@
 //! without running dry, the one whose spare quota lapses soonest: first to expire, first spent. Quota
 //! only lapses when the account could have spent it: what a session leaves is spent after it resets
 //! when the week runs out first anyway. The gateway ranks its accounts with it, from what it
-//! measures; the clients rank a server's own accounts.
+//! measures; the clients rank a server's own accounts, and a server ranks them for a thread whose
+//! account reached its limit.
 
-use crate::wire::{Agent, LimitWindow};
+use std::collections::HashMap;
+
+use crate::wire::{Agent, AgentAccount, AgentLimits, LimitWindow, ModelInfo};
+
+/// The preference, true or false, that has a server move a thread whose account reached its usage
+/// limit to the account of its agent a new thread would start on, and go on there.
+pub const SWITCH_AT_LIMITS: &str = "providerLimits.switchAtLimits";
 
 /// How far ahead a thread is expected to keep working, until its own length was measured.
 pub const HORIZON: f64 = 2.0 * 3600.0;
@@ -16,6 +23,8 @@ const MARGIN_PRIOR: f64 = 1.5;
 const SAME_LAPSE: f64 = 30.0 * 60.0;
 /// A reading older than this is moved on by what the account spends meanwhile.
 const PROJECT_AFTER: f64 = 120.0;
+/// Points an account needs left in each window to take over a thread another's limit stopped.
+const MIN_ROOM: f64 = 5.0;
 /// A reading older than this says nothing.
 const STALE_AFTER: f64 = 15.0 * 60.0;
 const SESSION: f64 = 5.0 * 3600.0;
@@ -60,6 +69,12 @@ pub fn rank(candidates: &[Candidate], now: f64, horizon: f64) -> Vec<usize> {
         a.iter().zip(b).map(|(a, b)| a.total_cmp(b)).find(|order| order.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
     });
     keyed.into_iter().map(|(_, index)| index).collect()
+}
+
+/// Whether the account's windows were read lately and each has room for a thread to go on.
+fn has_room(candidate: &Candidate, now: f64) -> bool {
+    let Some(read_at) = candidate.read_at.filter(|at| now - at <= STALE_AFTER) else { return false };
+    candidate.windows.iter().all(|window| Live::new(window, now - read_at, now).room >= MIN_ROOM)
 }
 
 /// Feasible accounts by tier, lapse and fit; then those never read; then those a reset credit
@@ -194,6 +209,159 @@ pub fn applies(window: &LimitWindow, model_id: &str, model_name: &str) -> bool {
     let Some((_, only)) = window.label.split_once(" · ") else { return true };
     let only = only.to_lowercase();
     model_name.to_lowercase().contains(&only) || model_id.to_lowercase().contains(&only)
+}
+
+/// A server's agents' accounts and what is known of their limits, for choosing the account a
+/// thread works with.
+pub struct Accounts<'a> {
+    pub accounts: &'a [AgentAccount],
+    pub limits: &'a [AgentLimits],
+    /// When the server read the limits.
+    pub read_at: Option<f64>,
+    /// How many threads work on each account now, by account id.
+    pub working: &'a HashMap<String, u32>,
+}
+
+impl Accounts<'_> {
+    /// For each account and model, the account of the same agent that runs the model too and that
+    /// a new thread is better off on, when it isn't the account itself: by account id, then model id.
+    pub fn roomier(&self, models: &[ModelInfo], now: f64) -> HashMap<String, HashMap<String, String>> {
+        let mut roomier: HashMap<String, HashMap<String, String>> = HashMap::new();
+        for account in self.offered() {
+            for model in models.iter().filter(|model| runs(account, model) && self.counts(account, named(model))) {
+                let others = self.offered().filter(|other| other.id != account.id).filter_map(|other| {
+                    let model = models.iter().find(|listed| listed.id == model.id && runs(other, listed))?;
+                    self.counts(other, named(model)).then_some((other, model))
+                });
+                let candidates: Vec<_> = std::iter::once((account, model)).chain(others).collect();
+                let ranked: Vec<Candidate> = candidates
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, (account, model))| {
+                        Some(self.candidate(account, self.read(account)?, named(model), index == 0, now))
+                    })
+                    .collect();
+                let Some(&first) = rank(&ranked, now, HORIZON).first() else { continue };
+                if first != 0 {
+                    roomier
+                        .entry(account.id.clone())
+                        .or_default()
+                        .insert(model.id.clone(), candidates[first].0.id.clone());
+                }
+            }
+        }
+        roomier
+    }
+
+    /// The accounts' ids, each agent's in the order a new thread would choose them, counting the
+    /// windows of every model. Those whose limits weren't read keep their places after the others.
+    pub fn by_room(&self, now: f64) -> Vec<String> {
+        let mut agents: Vec<Agent> = Vec::new();
+        for account in self.offered() {
+            if !agents.contains(&account.agent) {
+                agents.push(account.agent);
+            }
+        }
+        let mut ordered = Vec::new();
+        for agent in agents {
+            let of_agent = self.offered().filter(|account| account.agent == agent);
+            let (read, unread): (Vec<_>, Vec<_>) = of_agent.partition(|account| self.counts(account, ("", "")));
+            let ranked: Vec<Candidate> = read
+                .iter()
+                .filter_map(|account| Some(self.candidate(account, self.read(account)?, ("", ""), false, now)))
+                .collect();
+            ordered.extend(rank(&ranked, now, HORIZON).into_iter().map(|index| read[index].id.clone()));
+            ordered.extend(unread.into_iter().map(|account| account.id.clone()));
+        }
+        ordered
+    }
+
+    /// The account a thread of `model` that reached the limit of `current` goes on with: of the
+    /// others of its agent with room in every window, the one a new thread would start on. Never a
+    /// Gateway account, whose gateway places its threads itself.
+    pub fn after_limit(&self, current: &AgentAccount, model: Option<&str>, now: f64) -> Option<&AgentAccount> {
+        let model = model.unwrap_or_default();
+        let (others, candidates): (Vec<&AgentAccount>, Vec<Candidate>) = self
+            .accounts
+            .iter()
+            .filter(|other| other.agent == current.agent && other.id != current.id && !other.gateway)
+            .filter(|other| self.counts(other, (model, model)))
+            .filter_map(|other| Some((other, self.candidate(other, self.read(other)?, (model, model), false, now))))
+            .unzip();
+        let first = rank(&candidates, now, HORIZON).into_iter().find(|index| has_room(&candidates[*index], now))?;
+        Some(others[first])
+    }
+
+    /// The accounts a new thread can be put on: all but those pinned to one of the gateway's accounts,
+    /// which only an agent that asks for one uses.
+    fn offered(&self) -> impl Iterator<Item = &AgentAccount> {
+        self.accounts.iter().filter(|account| account.pin.is_none())
+    }
+
+    /// Whether the account's limits were read and have a window that counts for the model.
+    fn counts(&self, account: &AgentAccount, (id, name): (&str, &str)) -> bool {
+        self.read(account).is_some_and(|limits| limits.windows.iter().any(|window| applies(window, id, name)))
+    }
+
+    /// The account as the rule sees it. Each window is spent at the account's own rate since it
+    /// started, which its working threads share; until that says something, a typical thread's.
+    fn candidate(
+        &self,
+        account: &AgentAccount,
+        limits: &AgentLimits,
+        (id, name): (&str, &str),
+        current: bool,
+        now: f64,
+    ) -> Candidate {
+        let working = self.working.get(&account.id).copied().unwrap_or_default().max(1) as f64;
+        let plan = limits.plan.as_deref().or(account.plan.as_deref());
+        let mut measured = true;
+        let windows = limits
+            .windows
+            .iter()
+            .filter(|window| applies(window, id, name))
+            .map(|window| {
+                let length = length(window);
+                let average = average_spend(window, now).filter(|spend| *spend > 0.0);
+                measured &= average.is_some();
+                let thread =
+                    average.map_or_else(|| prior_thread_spend(account.agent, plan, length), |spend| spend / working);
+                Window {
+                    used: window.used_percent.clamp(0.0, 100.0),
+                    resets_at: window.resets_at,
+                    length,
+                    spend: average.unwrap_or_default(),
+                    thread,
+                }
+            })
+            .collect();
+        Candidate {
+            windows,
+            read_at: self.read_at,
+            measured,
+            priority: 0,
+            current,
+            reset_credits: limits.resets.iter().filter(|reset| reset.usable).map(|reset| reset.left).sum(),
+        }
+    }
+
+    fn read(&self, account: &AgentAccount) -> Option<&AgentLimits> {
+        read(account, self.limits)
+    }
+}
+
+fn read<'a>(account: &AgentAccount, limits: &'a [AgentLimits]) -> Option<&'a AgentLimits> {
+    limits
+        .iter()
+        .find(|limits| limits.agent == account.agent && limits.account_name == account.name && limits.error.is_none())
+}
+
+fn named(model: &ModelInfo) -> (&str, &str) {
+    (&model.id, &model.name)
+}
+
+fn runs(account: &AgentAccount, model: &ModelInfo) -> bool {
+    model.agent == account.agent && (model.account.is_empty() || model.account == account.id)
 }
 
 #[cfg(test)]

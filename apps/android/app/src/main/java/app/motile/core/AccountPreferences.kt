@@ -72,6 +72,7 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
 
         const val STEERS = "send.steers"
         const val MANAGES_NEW_THREADS = "providerLimits.manageNewThreads"
+        const val SWITCHES_AT_LIMITS = "providerLimits.switchAtLimits"
         const val WORKING_SHELF = "sidebar.workingShelf"
         const val TURN_CHANGES = "transcript.turnChanges"
         const val AUTO_ARCHIVE_DAYS = "threads.autoArchiveDays"

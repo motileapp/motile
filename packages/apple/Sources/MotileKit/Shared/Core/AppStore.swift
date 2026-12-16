@@ -2155,6 +2155,14 @@ final class AppStore {
     }
     static let managesNewThreadsKey = "providerLimits.manageNewThreads"
 
+    /// Whether the servers move a thread whose account reached its usage limit to the account
+    /// with the most room, and go on there.
+    var switchesAccountsAtLimits: Bool {
+        get { preferences.bool(AppStore.switchesAccountsAtLimitsKey, or: false) }
+        set { preferences.set(AppStore.switchesAccountsAtLimitsKey, newValue) }
+    }
+    static let switchesAccountsAtLimitsKey = "providerLimits.switchAtLimits"
+
     /// Has the next draft start with what was just chosen, and only that.
     private func rememberChoices(of draft: ThreadDraft, changedFrom before: ThreadDraft) {
         if draft.projectID != before.projectID, let project = project(draft.projectID) {

@@ -48,8 +48,10 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// What managing new threads does, said under its switch.
-let managesNewThreadsDescription = "Picks the account for each new thread."
+/// What the provider limits' switches do, said under them.
+let managesNewThreadsDescription = "Starts each new thread on the account with the most room."
+let switchesAccountsAtLimitsDescription =
+    "Moves a thread to the account with the most room when its own reaches its limit, and carries on."
 let workingShelfDescription = "Show working threads on their own shelf."
 let turnChangesDescription = "Show the files each turn changed at its end."
 
@@ -92,6 +94,7 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "working-shelf", title: "Working shelf", section: .general, keywords: "sidebar working threads shelf section running monitoring"),
         SettingsEntry(id: "auto-archive", title: "Archive read threads", section: .general, keywords: "threads auto archive automatically read old quiet inactive days clean up sidebar"),
         SettingsEntry(id: "manage-new-threads", title: "Manage new threads automatically", section: .general, keywords: "provider limits usage accounts switch quota rate"),
+        SettingsEntry(id: "switch-at-limits", title: "Switch accounts at usage limits", section: .general, keywords: "provider limits usage accounts move continue quota rate"),
         SettingsEntry(id: "turn-changes", title: "Turn changes", section: .general, keywords: "transcript diff files changed edits end of turn hide"),
         SettingsEntry(id: "storage", title: "Images and videos", section: .general, keywords: "storage cache clear media disk"),
         SettingsEntry(id: "log", title: "Log", section: .general, keywords: "troubleshooting debug problem connecting logs file"),
