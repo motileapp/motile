@@ -177,7 +177,7 @@ private fun RowOfKind(row: RowModel) {
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         is RowModel.Kind.Routine -> RoutineRow(row, kind.run)
         is RowModel.Kind.Page -> PageCardRow(row, kind.card)
-        is RowModel.Kind.Member -> MemberRow(kind.member, row.underLine)
+        is RowModel.Kind.Member -> MemberRow(kind.member, row.underLine, kind.working)
         is RowModel.Kind.TimeLine -> TimeRow(kind.label)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
@@ -1408,6 +1408,14 @@ private fun MovedRow(row: RowModel, moved: MovedThread) {
 /** Shown under the transcript while the agent is at work or waits for an approval. */
 @Composable
 fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(WorkingLine.height)) {
+        WorkingWords(activity, Modifier.padding(top = WorkingLine.pad))
+    }
+}
+
+/** What the working line says, shining while the agent works. */
+@Composable
+fun WorkingWords(activity: Activity, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     val asking = activity.approvals.firstOrNull()?.ask
     val now = ticking(asking == null)
@@ -1418,12 +1426,9 @@ fun WorkingLine(activity: Activity, modifier: Modifier = Modifier) {
             activity.startedAt?.let { "$verb for ${Time.elapsed(it, now)}" } ?: "$verb…"
         }
     }
-    Box(modifier.fillMaxWidth().height(WorkingLine.height)) {
-        ShimmerText(
-            AnnotatedString(words), Theme.uiDigits(TextSize.Sm), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null,
-            Modifier.padding(top = WorkingLine.pad),
-        )
-    }
+    ShimmerText(
+        AnnotatedString(words), Theme.uiDigits(TextSize.Sm), palette.mutedStrongerForeground, palette.emphasizedForeground, asking == null, modifier,
+    )
 }
 
 object WorkingLine {

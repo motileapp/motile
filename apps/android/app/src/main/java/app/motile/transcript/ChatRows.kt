@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.draw.clipToBounds
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import app.motile.core.Activity
 import app.motile.core.GroupFace
 import app.motile.core.openPage
 import app.motile.platform.Symbol
@@ -58,6 +60,7 @@ import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
+import app.motile.theme.symbolSide
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Text
@@ -320,18 +323,26 @@ fun PageCardRow(row: RowModel, card: PageCard) {
     }
 }
 
-private object MemberRowFace {
+object MemberRowFace {
     /** Smaller than a bubble's, to suit the name alone. */
     val side = scaled(20f).dp
+    val below = scaled(4f).dp
+    /** At work, its name stands a little further from its face's circle, which is bigger than the bare face. */
+    val workingNameGap = scaled(2f).dp
 }
 
-/** Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its place. */
+/**
+ * Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its
+ * name in its colour as high as its first bubble's will be. That bubble takes its place. While the member works before anything
+ * of its turn shows, its face stands in its circle, as tall as a bubble of one line, and the working line follows its name after a dot.
+ */
 @Composable
-fun MemberRow(member: GroupFace, underLine: Boolean) {
+fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, activity: Activity? = null) {
+    if (working) return WorkingMemberRow(member, underLine, activity)
     val palette = LocalPalette.current
     val nameTop = (if (underLine) 0.dp else ChatBubble.speakerGap.dp) + ChatText.room(LocalDensity.current).nameTop
     val column = ChatBubbleView.facesColumn
-    Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = scaled(4f).dp)) {
+    Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = MemberRowFace.below)) {
         Text(member.name, style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
             Box(
@@ -343,6 +354,41 @@ fun MemberRow(member: GroupFace, underLine: Boolean) {
             }
         }
     }
+}
+
+@Composable
+private fun WorkingMemberRow(member: GroupFace, underLine: Boolean, activity: Activity?) {
+    val palette = LocalPalette.current
+    val column = ChatBubbleView.facesColumn
+    val circle = ChatBubbleView.faceCircle
+    Box(Modifier.fillMaxWidth().padding(top = if (underLine) 0.dp else ChatBubble.speakerGap.dp).height(circle), contentAlignment = Alignment.CenterStart) {
+        Box(
+            Modifier.offset { IntOffset(-column.roundToPx(), 0) }.size(circle).border(ChatBubbleView.outline, palette.border, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            BotFace(member.drawing, member.color, symbolSide(ChatBubbleView.face))
+        }
+        Row(Modifier.padding(start = MemberRowFace.workingNameGap)) {
+            Text(
+                member.name, Modifier.weight(1f, fill = false).alignByBaseline(), style = ChatBubbleView.nameStyle,
+                color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+            if (activity != null) {
+                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongestForeground, maxLines = 1)
+                WorkingWords(activity, Modifier.alignByBaseline())
+            }
+        }
+    }
+}
+
+/** The room over a waiting message while the working line stands beside a member's name, which puts the message a speaker's gap under the name's words. */
+@Composable
+fun WorkingBesideNameRoom(queuedUnderLine: Boolean) {
+    val name = rememberTextMeasurer().measure("H", ChatBubbleView.nameStyle)
+    val circle = ChatBubbleView.faceCircle
+    val underWords = with(LocalDensity.current) { (name.firstBaseline - name.size.height / 2f).toDp() } - circle / 2
+    val room = underWords + ChatBubble.speakerGap.dp - (if (queuedUnderLine) 0.dp else QueuedRow.room)
+    Spacer(Modifier.height(room.coerceAtLeast(0.dp)))
 }
 
 /** When a chat's messages go on, small and centred, as a messenger shows it. */

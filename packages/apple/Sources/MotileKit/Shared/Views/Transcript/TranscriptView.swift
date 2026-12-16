@@ -443,6 +443,8 @@ final class TranscriptView: FlippedView, RowOwner {
     /// instead, and so is one whose server is out of reach.
     private var showsWorking: Bool {
         guard activity.running, !activity.outOfReach else { return false }
+        // In a group chat it waits for the line of the member who answers, to stand beside its name.
+        if facesColumn > 0, workingIndex > 0, case .user = rows[workingIndex - 1].kind { return false }
         return activity.agents > 0 || endOfRunningTurn == nil || rows.last?.id != endOfRunningTurn
     }
 
@@ -460,17 +462,29 @@ final class TranscriptView: FlippedView, RowOwner {
     /// would stand, a speaker's gap below the last one, or right under a row that keeps its own.
     private var workingTop: CGFloat {
         guard chat else { return 2 }
+        if let (index, member) = workingBesideName {
+            return MemberRowView.nameBaseline(member, underLine: rows[index].underLine) - working.baseline - heights[index]
+        }
         let above = workingIndex > 0 ? rows[workingIndex - 1] : nil
         let gap = above?.keepsRoomBelow == true ? 0 : ProseRowView.speakerGap
         return (gap - working.capTop).rounded(.up)
     }
+    /// The line of the member at work whose name the working line stands beside, which is right
+    /// above it while nothing of its turn shows.
+    private var workingBesideName: (index: Int, member: MemberLine)? {
+        guard chat, workingIndex > 0, case .member(let member) = rows[workingIndex - 1].kind, member.working else { return nil }
+        return (workingIndex - 1, member)
+    }
+
     private var workingRoom: CGFloat {
         guard showsWorking else { return 0 }
-        guard rows.indices.contains(workingIndex), rows[workingIndex].isQueued else { return Self.workingHeight + workingTop - 2 }
+        guard rows.indices.contains(workingIndex), rows[workingIndex].isQueued else {
+            return workingBesideName == nil ? Self.workingHeight + workingTop - 2 : 0
+        }
         let queued = rows[workingIndex]
         guard chat else { return Self.workingHeight + workingTop - 2 + (queued.underLine ? QueuedRowView.room : 0) }
         // A waiting message stands a speaker's gap under the line's words, as under a fold.
-        return workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : QueuedRowView.room)
+        return max(0, workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : QueuedRowView.room))
     }
     /// The speaker's gap the last row keeps under its words, which the room under the rows takes in.
     private var lastGap: CGFloat { !showsWorking && endLineage == 0 && rows.last?.gapBelow == true ? ProseRowView.speakerGap : 0 }
@@ -1110,6 +1124,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
         working.chat = chat
+        working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
         working.frame = CGRect(x: x, y: topPadding + workingY + workingTop, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         // The lines across reach over the faces' room, as the rows that span it do.

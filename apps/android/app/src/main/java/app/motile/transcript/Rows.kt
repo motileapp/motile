@@ -109,8 +109,8 @@ class RowModel(
         class Routine(val run: RoutineRun) : Kind
         /** A page the bot saved, as a card that opens it. */
         class Page(val card: PageCard) : Kind
-        /** Who of a group chat answers from here, when its turn has no reply to name it. */
-        class Member(val member: GroupFace) : Kind
+        /** A member of a group chat answers from here; [working] while it works and nothing of its turn shows yet. */
+        class Member(val member: GroupFace, val working: Boolean = false) : Kind
         /** When a chat's messages go on after a while or on another day. */
         class TimeLine(val label: String) : Kind
         /** A message the server sent the agent by itself, which opens onto what the agent read. */
@@ -198,7 +198,7 @@ class RowModel(
                 "compaction" -> Kind.Compaction(json.string("label"))
                 "routine" -> Kind.Routine(RoutineRun.of(json))
                 "page" -> Kind.Page(PageCard(json.string("slug"), json.string("title"), json.string("text"), json.optionalString("bot_id")))
-                "member" -> Kind.Member(GroupFace.of(json))
+                "member" -> Kind.Member(GroupFace.of(json), json.bool("working"))
                 "time" -> Kind.TimeLine(json.string("label"))
                 "server_note" -> Kind.ServerNote(ServerNote(json))
                 "show_screen" -> Kind.ShowScreen

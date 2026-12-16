@@ -316,8 +316,8 @@ class RowView: FlippedView {
             return FileRowView.height
         case .page:
             return PageCardRowView.height
-        case .member:
-            return MemberRowView.height(underLine: row.underLine)
+        case .member(let member):
+            return MemberRowView.height(member, underLine: row.underLine)
         case .error(let text, let signIn):
             return estimatedTextHeight(text.length, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .changes(let content):
@@ -2938,6 +2938,11 @@ final class WorkingView: FlippedView {
         didSet { placeText() }
     }
 
+    /// Where its words start instead, beside the name of the member at work.
+    var besideName: CGFloat? {
+        didSet { placeText() }
+    }
+
     override var frame: CGRect {
         didSet { placeText() }
     }
@@ -2948,7 +2953,7 @@ final class WorkingView: FlippedView {
 
     private func placeText() {
         let wordsIn = (text.natural.width - text.attributed.size().width) / 2
-        let inset = chat ? ChatBubble.padding - wordsIn : 0
+        let inset = besideName.map { $0 - wordsIn } ?? (chat ? ChatBubble.padding - wordsIn : 0)
         text.frame = CGRect(x: inset, y: 3, width: bounds.width - inset, height: scaled(18))
         shine.frame = text.frame
     }
