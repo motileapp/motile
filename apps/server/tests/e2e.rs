@@ -5130,7 +5130,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
 
     // A worktree that has gone is made again on its branch for the next turn.
     harness.hub.let_go_of_folder(&thread_id).await;
-    std::fs::remove_dir_all(&worktree).unwrap();
+    motile_server::platform::remove_tree(Path::new(&worktree)).await.unwrap();
     send(&connection, Some(thread_id.clone()), None, "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
     assert_eq!(git_says(&worktree, &["log", "-1", "--format=%s"]), "Take a screenshot");
@@ -5844,7 +5844,7 @@ async fn a_thread_without_a_project_whose_folder_was_deleted_goes_on_in_it_made_
     finished_transcript(&connection, &thread_id).await;
     let folder = harness.hub.thread(&thread_id).await.unwrap().cwd;
     harness.hub.let_go_of_folder(&thread_id).await;
-    std::fs::remove_dir_all(&folder).unwrap();
+    motile_server::platform::remove_tree(Path::new(&folder)).await.unwrap();
 
     let mut follow = open(&connection, &thread_id, 0).await;
     let mut transcript = Transcript::default();
@@ -8517,7 +8517,8 @@ async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across
     let notice = told(&transcript).unwrap();
     assert_eq!((notice.thread_id.as_str(), notice.server), (child.as_str(), Some(workshop.key())));
     assert_eq!(notice.event, motile_protocol::wire::NoticeEvent::Finished);
-    assert!(workshop.hub.store().link_notices().unwrap().is_empty(), "the notice is delivered once");
+    let delivered = || workshop.hub.store().link_notices().unwrap().is_empty();
+    assert!(eventually(delivered).await, "the notice is delivered once");
     assert_eq!(studio.hub.server_info().link_activity[0].agents, 0);
 }
 
@@ -9933,7 +9934,7 @@ async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_t
     );
 
     harness.hub.let_go_of_folder(&scout.chat_id).await;
-    std::fs::remove_dir_all(&scout.home).unwrap();
+    motile_server::platform::remove_tree(Path::new(&scout.home)).await.unwrap();
     send(&connection, Some(group.chat_id.clone()), None, "Still there?").await;
     let after = group_rested_after(&mut list, answered.turn_ended_at).await;
     assert_eq!(after.latest.as_ref().map(|latest| latest.name.as_str()), Some("Ledger"));
