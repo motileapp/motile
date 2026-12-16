@@ -60,8 +60,8 @@ private fun UiScene(node: UiNode, canvas: UiCanvas) {
         val scroll = remember(laid.scene.width, width, fromEnd) { ScrollState(if (fromEnd) Int.MAX_VALUE else 0) }
         // The scene is laid out left to right in every locale, so its scroll is too.
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(Modifier.fillMaxWidth().fadesHiddenSides(scroll).horizontalScroll(scroll)) {
-                SceneView(laid, Modifier.uiNode(node), scrubs = false, shown = { scroll.value..scroll.value + scroll.viewportSize })
+            Box(Modifier.uiNode(node).fillMaxWidth().fadesHiddenSides(scroll).horizontalScroll(scroll)) {
+                SceneView(laid, scrubs = false, shown = { scroll.value..scroll.value + scroll.viewportSize })
             }
         }
     }
