@@ -1530,7 +1530,7 @@ struct ServerErrors: View {
             }
             .textSelection(.enabled)
             .padding(.horizontal, sidebarEdge)
-            .padding(.top, 8)
+            .padding(.top, 4)
             .padding(.bottom, 12)
         }
     }

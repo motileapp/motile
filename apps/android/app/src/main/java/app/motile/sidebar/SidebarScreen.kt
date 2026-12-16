@@ -896,7 +896,7 @@ private fun ServerErrors(servers: List<Server>) {
     val failing = servers.filter { it.state != Server.State.Connected && it.error != null }
     if (failing.isEmpty()) return
     Column(
-        Modifier.fillMaxWidth().padding(start = sidebarEdge + 16.dp, end = sidebarEdge, top = 8.dp, bottom = 10.dp),
+        Modifier.fillMaxWidth().padding(start = sidebarEdge + 16.dp, end = sidebarEdge, top = 4.dp, bottom = 10.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         for (server in failing) {
