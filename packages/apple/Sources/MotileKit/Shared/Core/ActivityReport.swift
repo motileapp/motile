@@ -11,11 +11,12 @@ struct ActivityReport {
         var id: String { label }
     }
 
-    /// Where work came from: a kind of client of the user's, the agents or the servers.
+    /// Where work came from: a kind of client of the user's, the agents or the servers, or a project.
     struct Source: Identifiable {
         let id: String
         let label: String
-        let symbol: Symbol
+        /// None for a project.
+        let symbol: Symbol?
         let color: Int
         let messages: Int
         let turns: Int
@@ -168,6 +169,16 @@ struct ActivityReport {
     let pointedShapes: [String]
     let tiles: [Tile]
     let sources: [Source]
+    /// The same work by project in each measure: the biggest five, then the rest as one.
+    let projectMessages: [Source]
+    let projectTurns: [Source]
+    let projectEngaged: [Source]
+    let projectTime: [Source]
+    /// All the work in each measure, the user's time on several devices at once counted once.
+    let totalMessages: Legend
+    let totalTurns: Legend
+    let totalEngaged: Legend
+    let totalTime: Legend
     /// Where the chart of the user's time, and of the agents', draws its lines.
     let engagedTicks: [Double]
     let secondTicks: [Double]
@@ -193,17 +204,17 @@ struct ActivityReport {
         }
         pointedShapes = Array(Set(pointedLabels.map { String($0.map { $0.isASCII && $0.isNumber ? "0" : $0 }) })).sorted()
         tiles = json.objects("tiles").map { Tile(label: $0.string("label"), value: $0.string("value"), detail: $0.string("detail")) }
-        sources = json.objects("sources").map { source in
-            let points = { (key: String) in (source[key] as? [NSNumber] ?? []).map(\.doubleValue) }
-            return Source(
-                id: source.string("id"), label: source.string("label"), symbol: Self.symbol(source.string("symbol")),
-                color: source.int("color"), messages: source.int("messages"), turns: source.int("turns"),
-                seconds: source.double("seconds"), messagePoints: points("message_points"), turnPoints: points("turn_points"),
-                secondPoints: points("second_points"), engagedSeconds: source.double("engaged_seconds"),
-                engagedPoints: points("engaged_points"), messageLegend: Legend(json: source.object("message_legend") ?? [:]),
-                turnLegend: Legend(json: source.object("turn_legend") ?? [:]), secondLegend: Legend(json: source.object("second_legend") ?? [:]),
-                engagedLegend: Legend(json: source.object("engaged_legend") ?? [:]))
-        }
+        sources = json.objects("sources").map(Self.source)
+        let byProject = json.object("project_sources") ?? [:]
+        projectMessages = byProject.objects("messages").map(Self.source)
+        projectTurns = byProject.objects("turns").map(Self.source)
+        projectEngaged = byProject.objects("engaged").map(Self.source)
+        projectTime = byProject.objects("time").map(Self.source)
+        let totals = json.object("totals") ?? [:]
+        totalMessages = Legend(json: totals.object("messages") ?? [:])
+        totalTurns = Legend(json: totals.object("turns") ?? [:])
+        totalEngaged = Legend(json: totals.object("engaged") ?? [:])
+        totalTime = Legend(json: totals.object("time") ?? [:])
         engagedTicks = (json["engaged_ticks"] as? [NSNumber] ?? []).map(\.doubleValue)
         secondTicks = (json["second_ticks"] as? [NSNumber] ?? []).map(\.doubleValue)
         clients = json.objects("clients").map { client in
@@ -243,6 +254,19 @@ struct ActivityReport {
                 column: group.int("column"))
         }
         agentFeatures = json.objects("agent_features").map(feature)
+    }
+
+    private static func source(_ source: JSON) -> Source {
+        let points = { (key: String) in (source[key] as? [NSNumber] ?? []).map(\.doubleValue) }
+        let symbol = source.string("symbol")
+        return Source(
+            id: source.string("id"), label: source.string("label"), symbol: symbol.isEmpty ? nil : Self.symbol(symbol),
+            color: source.int("color"), messages: source.int("messages"), turns: source.int("turns"),
+            seconds: source.double("seconds"), messagePoints: points("message_points"), turnPoints: points("turn_points"),
+            secondPoints: points("second_points"), engagedSeconds: source.double("engaged_seconds"),
+            engagedPoints: points("engaged_points"), messageLegend: Legend(json: source.object("message_legend") ?? [:]),
+            turnLegend: Legend(json: source.object("turn_legend") ?? [:]), secondLegend: Legend(json: source.object("second_legend") ?? [:]),
+            engagedLegend: Legend(json: source.object("engaged_legend") ?? [:]))
     }
 
     /// The symbol the core names, by its case's name.

@@ -8,8 +8,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -93,13 +95,17 @@ fun ActivityChart(
         for (index in 0 until count) {
             val dimmed = pointed != null && pointed != index
             val left = slot * (index + 0.5f) - bar / 2
+            val filled = series.filter { (_, points) -> heightOf(points.getOrElse(index) { 0.0 }) > 0f }
             var base = bottom
-            for ((color, points) in series) {
+            for ((order, part) in filled.withIndex()) {
+                val (color, points) = part
                 val height = heightOf(points.getOrElse(index) { 0.0 })
-                if (height <= 0f) continue
-                drawRoundRect(
-                    if (dimmed) color.at(Opacity.Disabled, dark) else color, Offset(left, base - height), Size(bar, height), corner,
-                )
+                val upper = order == filled.lastIndex
+                val top = if (upper) corner else CornerRadius.Zero
+                val gap = if (upper) 0f else 1.dp.toPx()
+                val segment =
+                    RoundRect(Rect(left, base - height + gap, left + bar, base), top, top, CornerRadius.Zero, CornerRadius.Zero)
+                drawPath(Path().apply { addRoundRect(segment) }, if (dimmed) color.at(Opacity.Disabled, dark) else color)
                 base -= height
             }
         }

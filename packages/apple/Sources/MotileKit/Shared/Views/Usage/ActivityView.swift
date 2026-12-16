@@ -34,6 +34,15 @@ struct ActivityView: View {
         }
     }
 
+    /// What the chart's bars are split by: where the work came from, or its project.
+    enum Split: String, CaseIterable, Identifiable {
+        case source, project
+
+        var id: Self { self }
+
+        var label: String { self == .source ? "Source" : "Project" }
+    }
+
     private enum Who: String, CaseIterable, Identifiable {
         case you, agents
 
@@ -92,6 +101,7 @@ struct ActivityView: View {
         ActivityStatGrid(
             stats: report.tiles.map { ActivityStat(label: $0.label, value: $0.value, detail: $0.detail) },
             columns: beside ? 4 : 2, valueSize: .xl, loading: report.loading)
+            .padding(.top, beside ? 0 : 8)
     }
 
     // MARK: Clients
@@ -124,8 +134,7 @@ struct ActivityView: View {
                 Segmented(HourMeasure.allCases.map { ($0.label, $0) }, selection: $hourMeasure, fills: !beside)
             }
             ActivityHeatmap(heatmap: report.heatmap, measure: hourMeasure, loading: report.loading)
-                .padding(16)
-                .card()
+                .padding(.top, 2)
         }
     }
 
@@ -152,6 +161,7 @@ struct ActivityView: View {
                 ActivityStatGrid(
                     stats: report.facts.map { ActivityStat(label: $0.label, value: $0.value, detail: $0.detail) },
                     columns: beside ? 4 : 2, valueSize: .lg)
+                    .padding(.top, 8)
             }
         }
     }
@@ -279,10 +289,11 @@ struct ActivityView: View {
     }
 }
 
-/// The work over time by where it came from, with its legend: a view of its own, so that what the
+/// The work over time by where it came from or its project, with its legend: a view of its own, so that what the
 /// chart points at redraws only the chart.
 private struct ActivityOverTime: View {
     typealias Measure = ActivityView.Measure
+    typealias Split = ActivityView.Split
 
     @Environment(\.colorScheme) private var scheme
     @Environment(\.surface) private var surface
@@ -290,6 +301,7 @@ private struct ActivityOverTime: View {
     let period: UsageModel.Period
     let beside: Bool
     @AppStorage("activity.measure") private var measure = Measure.messages
+    @AppStorage("activity.split") private var split = Split.source
     @State private var pointed: Date?
 
     var body: some View {
@@ -299,7 +311,15 @@ private struct ActivityOverTime: View {
     }
 
     private var shownSources: [ActivityReport.Source] {
-        report.sources.filter { total(of: $0) > 0 }
+        let sources: [ActivityReport.Source] =
+            switch (split, measure) {
+            case (.source, _): report.sources
+            case (.project, .messages): report.projectMessages
+            case (.project, .turns): report.projectTurns
+            case (.project, .engaged): report.projectEngaged
+            case (.project, .time): report.projectTime
+            }
+        return sources.filter { total(of: $0) > 0 }
     }
 
     private func points(of source: ActivityReport.Source) -> [Double] {
@@ -347,8 +367,19 @@ private struct ActivityOverTime: View {
 
     private var overTime: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ActivityHeading(title: "Over Time", stacked: true) {
-                Segmented(Measure.allCases.map { ($0.label, $0) }, selection: $measure, fills: !beside)
+            if beside {
+                ActivityHeading(title: "Over Time", stacked: true) {
+                    HStack(spacing: 12) {
+                        measurePicker
+                        Spacer(minLength: 0)
+                        splitPicker
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    ActivityHeading(title: "Over Time", overhangs: false) { splitPicker }
+                    measurePicker
+                }
             }
             if report.loading {
                 Pulsing { RoundedRectangle(cornerRadius: Radius.md, style: .continuous).fill(surface.color(.control)) }
@@ -362,65 +393,141 @@ private struct ActivityOverTime: View {
         }
     }
 
+    private var measurePicker: some View {
+        Segmented(Measure.allCases.map { ($0.label, $0) }, selection: $measure, fills: !beside)
+    }
+
+    private var splitPicker: some View {
+        Segmented(Split.allCases.map { ($0.label, $0) }, selection: $split)
+    }
+
     /// Each source with its total and its share, or those at the time the pointer is over. Every
     /// text holds the room of the widest it can show, so the legend never moves with the pointer.
     private var legend: some View {
         let index = pointedIndex
-        return HStack(alignment: .firstTextBaseline, spacing: 12) {
-            FlowRow(spacing: 14) {
-                ForEach(shownSources) { source in
-                    let line = legendLine(of: source)
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(ActivityView.color(source.color, in: scheme))
-                            .frame(width: 8, height: 8)
-                        Image(source.symbol, size: .xs)
-                            .foregroundStyle(Color.themeMutedForeground)
-                        Text(source.label)
-                            .foregroundStyle(Color.themeForeground)
-                        ZStack(alignment: .leading) {
-                            ForEach(line.shapes, id: \.self) { Text($0).hidden() }
-                            Text(index.flatMap { line.points[safe: $0] } ?? line.total)
-                        }
-                        .foregroundStyle(Color.themeMutedForeground)
-                        .monospacedDigit()
+        let sources = shownSources
+        return Group {
+            if sources.isEmpty {
+                EmptyView()
+            } else if beside {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    FlowRow(spacing: 14, lineSpacing: 6) {
+                        ForEach(sources) { legendItem($0, at: index) }
                     }
-                    .font(.ui(.xs))
-                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    pointedTime(at: index)
                 }
+            } else {
+                VStack(spacing: 0) {
+                    legendTotal(at: index)
+                        .padding(.vertical, 8)
+                    ForEach(sources) { source in
+                        ThemeDivider()
+                        legendItem(source, at: index, apart: true)
+                            .padding(.vertical, 8)
+                    }
+                }
+                .padding(.horizontal, 4)
             }
-            Spacer(minLength: 0)
-            ZStack(alignment: .trailing) {
-                ForEach(report.pointedShapes, id: \.self) { Text($0).hidden() }
-                if let index, let label = report.pointedLabels[safe: index] { Text(label) }
-            }
-            .font(.ui(.xs))
-            .monospacedDigit()
-            .foregroundStyle(Color.themeMutedForeground)
-            .lineLimit(1)
-            .fixedSize()
         }
+    }
+
+    private var totalLine: ActivityReport.Legend {
+        switch measure {
+        case .messages: report.totalMessages
+        case .turns: report.totalTurns
+        case .engaged: report.totalEngaged
+        case .time: report.totalTime
+        }
+    }
+
+    /// The time pointed at, or the whole period, with all the work in it.
+    private func legendTotal(at index: Int?) -> some View {
+        let line = totalLine
+        return HStack(spacing: 6) {
+            Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total")
+            Spacer(minLength: 8)
+            ZStack(alignment: .trailing) {
+                ForEach(line.shapes, id: \.self) { Text($0).hidden() }
+                Text(index.flatMap { line.points[safe: $0] } ?? line.total)
+            }
+            .monospacedDigit()
+            .layoutPriority(1)
+        }
+        .font(.ui(.xs))
+        .foregroundStyle(Color.themeMutedForeground)
+        .lineLimit(1)
+    }
+
+    /// The time pointed at, or the whole period, with all the work in it, in the room of the widest
+    /// it can be.
+    private func pointedTime(at index: Int?) -> some View {
+        let line = totalLine
+        return HStack(spacing: 6) {
+            ZStack(alignment: .trailing) {
+                ForEach(report.pointedShapes + ["Total"], id: \.self) { Text($0).hidden() }
+                Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total")
+            }
+            ZStack(alignment: .trailing) {
+                ForEach(line.shapes, id: \.self) { Text($0).hidden() }
+                Text(index.flatMap { line.points[safe: $0] } ?? line.total)
+            }
+        }
+        .font(.ui(.xs))
+        .monospacedDigit()
+        .foregroundStyle(Color.themeMutedForeground)
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    /// A source with its total, or its amount at `index`, in the room of the widest it can show;
+    /// `apart` puts the amount at the row's end.
+    private func legendItem(_ source: ActivityReport.Source, at index: Int?, apart: Bool = false) -> some View {
+        let line = legendLine(of: source)
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(ActivityView.color(source.color, in: scheme))
+                .frame(width: 8, height: 8)
+            if let symbol = source.symbol {
+                Image(symbol, size: .xs)
+                    .foregroundStyle(Color.themeMutedForeground)
+            }
+            Text(source.label)
+                .foregroundStyle(Color.themeForeground)
+                .truncationMode(.middle)
+            if apart { Spacer(minLength: 8) }
+            ZStack(alignment: apart ? .trailing : .leading) {
+                ForEach(line.shapes, id: \.self) { Text($0).hidden() }
+                Text(index.flatMap { line.points[safe: $0] } ?? line.total)
+            }
+            .foregroundStyle(Color.themeMutedForeground)
+            .monospacedDigit()
+            .layoutPriority(1)
+        }
+        .font(.ui(.xs))
+        .lineLimit(1)
     }
 
     private var chart: some View {
         let sources = shownSources
         let pointedIndex = pointedIndex
         let dimmed = Opacity.disabled.value(for: scheme)
+        let series = sources.map { points(of: $0) }
+        let filled = report.starts.indices.map { index in series.indices.filter { (series[$0][safe: index] ?? 0) > 0 } }
         return Chart {
-            ForEach(sources) { source in
-                let values = points(of: source)
+            ForEach(Array(sources.enumerated()), id: \.element.id) { order, source in
                 ForEach(Array(report.starts.enumerated()), id: \.offset) { index, start in
                     BarMark(
                         x: .value("Time", start, unit: period == .day ? .hour : .day),
-                        y: .value(measure.label, values[safe: index] ?? 0)
+                        y: .value(measure.label, series[order][safe: index] ?? 0)
                     )
-                    .foregroundStyle(by: .value("Source", source.label))
-                    .cornerRadius(2)
+                    .foregroundStyle(by: .value("Source", source.id))
+                    .clipShape(StackSegment(top: filled[index].last == order))
                     .opacity(pointedIndex.map { $0 == index ? 1 : dimmed } ?? 1)
                 }
             }
         }
-        .chartForegroundStyleScale(domain: sources.map(\.label), range: sources.map { ActivityView.color($0.color, in: scheme) })
+        .chartForegroundStyleScale(domain: sources.map(\.id), range: sources.map { ActivityView.color($0.color, in: scheme) })
         .chartLegend(.hidden)
         .chartPointing($pointed, starts: report.starts, marks: .bars)
         .chartXAxis {
@@ -463,7 +570,7 @@ struct ActivityStat: Identifiable {
     var id: String { label }
 }
 
-/// Numbers in cards, `columns` to a row, every card of a row as tall as its tallest.
+/// Numbers `columns` to a row, on the page itself.
 private struct ActivityStatGrid: View {
     let stats: [ActivityStat]
     let columns: Int
@@ -472,17 +579,18 @@ private struct ActivityStatGrid: View {
 
     var body: some View {
         let rows = stride(from: 0, to: stats.count, by: columns).map { Array(stats[$0..<min($0 + columns, stats.count)]) }
-        Grid(horizontalSpacing: 10, verticalSpacing: 10) {
+        Grid(horizontalSpacing: 24, verticalSpacing: 20) {
             ForEach(rows, id: \.first?.id) { row in
                 GridRow(alignment: .top) {
-                    ForEach(row) { stat in card(stat) }
+                    ForEach(row) { stat in cell(stat) }
                     ForEach(row.count..<columns, id: \.self) { _ in Color.clear.gridCellUnsizedAxes([.horizontal, .vertical]) }
                 }
             }
         }
+        .padding(.horizontal, 4)
     }
 
-    private func card(_ stat: ActivityStat) -> some View {
+    private func cell(_ stat: ActivityStat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(stat.label)
                 .font(.ui(.xs))
@@ -506,9 +614,16 @@ private struct ActivityStatGrid: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .card()
+    }
+}
+
+/// A bar's part: the top one rounded on top, the others a point short of the one above.
+private struct StackSegment: Shape {
+    let top: Bool
+
+    func path(in rect: CGRect) -> Path {
+        guard top else { return Path(CGRect(x: rect.minX, y: rect.minY + 1, width: rect.width, height: max(rect.height - 1, 0))) }
+        return UnevenRoundedRectangle(topLeadingRadius: 2, topTrailingRadius: 2, style: .continuous).path(in: rect)
     }
 }
 
@@ -520,6 +635,8 @@ private struct ActivityHeading<Trailing: View>: View {
     /// A bar where the detail will be.
     var loading = false
     var stacked = false
+    /// The control beside the title reaches past the heading rather than make it taller.
+    var overhangs = true
     @ViewBuilder var trailing: Trailing
 
     /// How far a picker beside the title reaches past the heading, which stays as tall as a small one would make it.
@@ -533,11 +650,10 @@ private struct ActivityHeading<Trailing: View>: View {
             }
         } else {
             HStack(alignment: .center, spacing: 12) {
-                words
+                words.padding(.leading, 4)
                 Spacer(minLength: 0)
-                trailing.padding(.vertical, -Self.trailingOverhang)
+                trailing.padding(.vertical, overhangs ? -Self.trailingOverhang : 0)
             }
-            .padding(.horizontal, 4)
         }
     }
 

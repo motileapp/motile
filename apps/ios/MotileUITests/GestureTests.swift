@@ -491,7 +491,7 @@ final class GestureTests: XCTestCase {
         chart.press(forDuration: 0.05, thenDragTo: chart.withOffset(CGVector(dx: app.frame.width * 0.5, dy: 0)), withVelocity: .slow, thenHoldForDuration: 0)
         XCTAssertTrue(pointedDay.waitForExistence(timeout: 3))
         XCTAssertEqual(heading.frame.minY, top, accuracy: 1)
-        chart.press(forDuration: 0.05, thenDragTo: chart.withOffset(CGVector(dx: 0, dy: -200)), withVelocity: .slow, thenHoldForDuration: 0)
+        chart.press(forDuration: 0.05, thenDragTo: chart.withOffset(CGVector(dx: 0, dy: -400)), withVelocity: .slow, thenHoldForDuration: 0)
         XCTAssertLessThan(heading.frame.minY, top - 50)
         let row = app.staticTexts["Wed"]
         XCTAssertTrue(shown(cellSaid))
