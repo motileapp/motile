@@ -21,6 +21,7 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{
     BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
+use motile_protocol::paths;
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
@@ -34,7 +35,6 @@ use motile_protocol::wire::{
     ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck,
     WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
-use motile_protocol::{paths, select};
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
