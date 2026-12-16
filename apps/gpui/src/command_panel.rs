@@ -37,6 +37,9 @@ const DOT_GAP: f32 = 6.;
 /// A row's icon, beside a title and a detail under it.
 const ROW_ICON: IconSize = IconSize::Lg;
 const NOTICE_HEIGHT: f32 = 36.;
+const SECTION_HEIGHT: f32 = 32.;
+/// One section of one row, so that finding nothing takes as much room as finding one thing.
+const MIN_HEIGHT: f32 = SECTION_HEIGHT + ROW_HEIGHT + 10.;
 const MAX_HEIGHT: f32 = 420.;
 /// The layer the card is, which its rows, bars and key caps lie on.
 const SURFACE: Surface = Surface::Popover;
@@ -151,8 +154,8 @@ struct Section {
 
 /// A row of the list.
 enum Entry {
-    /// What is said when nothing was found.
-    Empty(String),
+    /// What is said when nothing was found, in the middle of the height it has.
+    Empty(String, f32),
     Title(usize),
     /// An item, by its section and its place in it.
     Row(usize, usize),
@@ -1633,7 +1636,7 @@ impl CommandPanel {
         }
         let notice = if notice { NOTICE_HEIGHT } else { 0. };
         let rows: f32 = sections.iter().flat_map(|section| &section.items).map(Item::height).sum();
-        (rows + sections.len() as f32 * 32. + 10. + notice).clamp(90., MAX_HEIGHT)
+        (rows + sections.len() as f32 * SECTION_HEIGHT + 10. + notice).clamp(MIN_HEIGHT, MAX_HEIGHT)
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1687,23 +1690,28 @@ impl CommandPanel {
 
     /// The list's rows: the sections' titles and items, what is said when nothing was found, and
     /// what a server refused. The list starts over at the top when they change.
-    fn follow_entries(&mut self, sections: &[Section], notice: Option<String>, cx: &App) {
+    fn follow_entries(&mut self, sections: &[Section], notice: Option<String>, height: f32, cx: &App) {
         let mut entries = Vec::new();
-        if sections.iter().all(|section| section.items.is_empty()) {
-            entries.push(Entry::Empty(self.empty_text(cx)));
+        let empty = sections.iter().all(|section| section.items.is_empty());
+        if empty {
+            let notice = if notice.is_some() { NOTICE_HEIGHT } else { 0. };
+            entries.push(Entry::Empty(self.empty_text(cx), height - notice));
         }
         for (position, section) in sections.iter().enumerate() {
             entries.push(Entry::Title(position));
             entries.extend((0..section.items.len()).map(|item| Entry::Row(position, item)));
         }
         entries.extend(notice.map(Entry::Notice));
-        entries.push(Entry::End);
+        if !empty {
+            entries.push(Entry::End);
+        }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         for entry in &entries {
             match entry {
                 Entry::Row(section, item) => sections[*section].items[*item].id.hash(&mut hasher),
                 Entry::Title(section) => sections[*section].title.hash(&mut hasher),
-                Entry::Empty(text) | Entry::Notice(text) => text.hash(&mut hasher),
+                Entry::Empty(text, height) => (text, height.to_bits()).hash(&mut hasher),
+                Entry::Notice(text) => text.hash(&mut hasher),
                 Entry::End => {}
             }
         }
@@ -1719,10 +1727,13 @@ impl CommandPanel {
         let c = colors(cx);
         let Some(entry) = self.entries.get(index) else { return div().into_any_element() };
         match entry {
-            Entry::Empty(text) => div()
+            Entry::Empty(text, height) => div()
                 .w_full()
+                .h(px(*height))
                 .px(px(24.))
-                .py(px(28.))
+                .flex()
+                .items_center()
+                .justify_center()
                 .text_size(TextSize::Sm)
                 .text_color(c.muted_stronger_foreground)
                 .text_center()
@@ -2043,7 +2054,7 @@ impl Render for CommandPanel {
         let sections = self.current(cx);
         let notice = self.notice(cx);
         let height = self.height(&sections, notice.is_some());
-        self.follow_entries(&sections, notice, cx);
+        self.follow_entries(&sections, notice, height, cx);
         let results =
             list(self.list.clone(), cx.processor(|this, index, _, cx| this.entry(index, cx))).h(px(height)).w_full();
         let above = (-self.list.scroll_px_offset_for_scrollbar().y).max(px(0.));

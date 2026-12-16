@@ -235,6 +235,12 @@ struct CommandPanel: View {
         let sections = self.sections(page)
         let rows = sections.flatMap(\.items).count
         let refused = notice(page)
+        #if os(macOS)
+        let height = height(page, sections, notice: refused)
+        let endPadding: CGFloat = rows == 0 ? 0 : 8
+        #else
+        let endPadding: CGFloat = 32
+        #endif
         return ScrollViewReader { scroller in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
@@ -245,7 +251,11 @@ struct CommandPanel: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.horizontal, 24)
+                            #if os(macOS)
+                            .frame(height: height - (refused == nil ? 0 : Self.noticeHeight))
+                            #else
                             .padding(.vertical, 28)
+                            #endif
                     }
                     ForEach(sections) { section in
                         Text(section.title)
@@ -271,11 +281,11 @@ struct CommandPanel: View {
                             .frame(height: Self.noticeHeight, alignment: .leading)
                     }
                 }
-                .padding(.bottom, Platform.scale > 1 ? 32 : 8)
+                .padding(.bottom, endPadding)
             }
             #if os(macOS)
             .fadesHiddenEdges()
-            .frame(height: height(page, sections, notice: refused))
+            .frame(height: height)
             #else
             .frame(maxHeight: .infinity)
             .scrollDismissesKeyboard(.interactively)
@@ -288,6 +298,9 @@ struct CommandPanel: View {
     }
 
     private static let noticeHeight: CGFloat = 36
+    private static let sectionHeight: CGFloat = 32
+    /// One section of one row, so that finding nothing takes as much room as finding one thing.
+    private static let minHeight = sectionHeight + PanelRow.height + 10
 
     /// The pages that fill as the server answers keep one height, so nothing moves when it does.
     private func height(_ page: PanelPage, _ sections: [PanelSection], notice: String?) -> CGFloat {
@@ -296,7 +309,7 @@ struct CommandPanel: View {
         default:
             let notice = notice == nil ? 0 : Self.noticeHeight
             let rows = sections.flatMap(\.items).map(PanelRow.height).reduce(0, +)
-            return min(420, max(90, rows + CGFloat(sections.count) * 32 + 10 + notice))
+            return min(420, max(Self.minHeight, rows + CGFloat(sections.count) * Self.sectionHeight + 10 + notice))
         }
     }
 
