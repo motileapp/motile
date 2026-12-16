@@ -5,6 +5,7 @@
 //! selection offers to copy it, and to quote it or start a side chat that quotes it where those are
 //! offered.
 
+use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -72,21 +73,50 @@ pub struct RichText {
     order: u64,
 }
 
-/// The transcript row the last press fell in, if it fell in one.
+/// The transcript row the last press fell in, if it fell in one, and what its text keeps, held
+/// here too so that a selection in it lives on while the row is scrolled out of the list or laid
+/// out again under another element.
 #[derive(Default)]
-struct PressedRow(Option<u64>);
+struct PressedRow {
+    row: Option<u64>,
+    held: bool,
+    kept: HashMap<ElementId, Kept>,
+}
 
 impl Global for PressedRow {}
 
 /// Says where a press fell: in a transcript's row, or elsewhere. The window's root says it of
 /// every press before the row does.
 pub fn press_row(row: Option<u64>, cx: &mut App) {
-    cx.default_global::<PressedRow>().0 = row;
+    let pressed = cx.default_global::<PressedRow>();
+    if pressed.row != row {
+        pressed.kept.clear();
+    }
+    pressed.row = row;
+    pressed.held = row.is_some();
+}
+
+/// The transcript row a press fell in while the button is still down after it.
+pub fn held_row(cx: &App) -> Option<u64> {
+    cx.try_global::<PressedRow>().filter(|pressed| pressed.held).and_then(|pressed| pressed.row)
 }
 
 /// The transcript row the last press fell in, if it fell in one.
 pub fn pressed_row(cx: &App) -> Option<u64> {
-    cx.try_global::<PressedRow>().and_then(|pressed| pressed.0)
+    cx.try_global::<PressedRow>().and_then(|pressed| pressed.row)
+}
+
+fn kept_in_pressed_row(row: Option<u64>, id: &ElementId, cx: &App) -> Option<Kept> {
+    let pressed = cx.try_global::<PressedRow>()?;
+    (row.is_some() && pressed.row == row).then(|| pressed.kept.get(id).cloned()).flatten()
+}
+
+fn keep_in_pressed_row(row: Option<u64>, id: &ElementId, kept: &Kept, cx: &mut App) {
+    let Some(pressed) = cx.try_global::<PressedRow>().map(|pressed| pressed.row) else { return };
+    if row.is_none() || pressed != row {
+        return;
+    }
+    cx.global_mut::<PressedRow>().kept.insert(id.clone(), kept.clone());
 }
 
 /// Ends the selection a press started when the button comes up, wherever it does. A control that
@@ -94,6 +124,7 @@ pub fn pressed_row(cx: &App) -> Option<u64> {
 pub fn watch_releases(window: &mut Window) {
     window.on_mouse_event(|event: &MouseUpEvent, phase, window, cx| {
         if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+            cx.default_global::<PressedRow>().held = false;
             TextSelection::end(window, cx);
         }
     });
@@ -130,8 +161,7 @@ fn next_order() -> u64 {
 /// other than the one pressed last, whose text keeps apart in a scope never active.
 fn scope_of(row: Option<u64>, cx: &App) -> TextSelectionScopeId {
     static APART: OnceLock<TextSelectionScopeId> = OnceLock::new();
-    let pressed = cx.try_global::<PressedRow>().and_then(|pressed| pressed.0);
-    match (row, pressed) {
+    match (row, pressed_row(cx)) {
         (Some(row), Some(pressed)) if row != pressed => *APART.get_or_init(TextSelectionScopeId::new),
         _ => TextSelectionScopeId::default(),
     }
@@ -571,7 +601,7 @@ impl Element for RichText {
     ) -> (LayoutId, Self::RequestLayoutState) {
         let (kept, changed) =
             window.with_element_state(global_id.expect("RichText has an id"), |kept: Option<Kept>, window| {
-                let kept = kept.unwrap_or_else(|| {
+                let kept = kept.or_else(|| kept_in_pressed_row(self.row, &self.id, cx)).unwrap_or_else(|| {
                     let handle = TextSelectionHandle::new(self.text.clone(), cx);
                     // Selecting takes the keys from a field, as a text view of the Mac's becomes the
                     // first responder, so that ⌘C copies the selection.
@@ -596,6 +626,7 @@ impl Element for RichText {
         if changed {
             kept.handle.set_fallback_copy_text(self.text.to_string(), cx);
         }
+        keep_in_pressed_row(self.row, &self.id, &kept, cx);
         {
             let mut copied = kept.copied.borrow_mut();
             copied.text = self.text.clone();
@@ -1411,6 +1442,96 @@ mod tests {
         draw(&mut cx, window);
         let starts = [15, 20, 25];
         assert!(first_line_below(7, px(11.)).is_some_and(|offset| starts.contains(&offset)));
+    }
+
+    /// Rows of a line each in a list as tall as the window, as a transcript lays its rows out, which
+    /// keeps a held row in sight as the transcript does, or doesn't.
+    struct Listed {
+        list: ListState,
+        keeps_held_row: bool,
+    }
+
+    impl Render for Listed {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let held = self.keeps_held_row.then(|| {
+                crate::transcript::view::keep_held_row_in_sight(self.list.clone(), 0., 0., |row| Some(row as usize))
+            });
+            let rows = list(self.list.clone(), |index, _, _| {
+                div()
+                    .id(("row", index))
+                    .capture_any_mouse_down(move |_, _, cx| press_row(Some(index as u64), cx))
+                    .child(RichText::new(("words", index), format!("row {index} has some words")).row(index as u64))
+                    .into_any_element()
+            });
+            div()
+                .size_full()
+                .font_family(crate::theme::UI_FONT)
+                .child(gpui_kit::base::TextSelectionLayer)
+                .children(held)
+                .child(rows.size_full())
+                .child(canvas(|_, _, _| {}, |_, _, window, _| watch_releases(window)).absolute().size_0())
+        }
+    }
+
+    fn listed(keeps_held_row: bool) -> Option<(HeadlessAppContext, WindowHandle<Listed>, ListState)> {
+        let list = ListState::new(40, ListAlignment::Top, px(100.));
+        let state = list.clone();
+        let (mut cx, window) = headless_window(move |_| Listed { list: state, keeps_held_row })?;
+        draw(&mut cx, window);
+        let (from, to) = (point(px(1.), px(8.)), point(px(300.), px(60.)));
+        let drag = vec![
+            PlatformInput::MouseMove(MouseMoveEvent { position: from, ..Default::default() }),
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: from,
+                button: MouseButton::Left,
+                click_count: 1,
+                ..Default::default()
+            }),
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                ..Default::default()
+            }),
+        ];
+        send(&mut cx, window, drag);
+        draw(&mut cx, window);
+        Some((cx, window, list))
+    }
+
+    fn wheel(cx: &mut HeadlessAppContext, window: WindowHandle<Listed>, times: usize, moved: f32) {
+        for _ in 0..times {
+            let delta = ScrollDelta::Pixels(point(px(0.), px(moved)));
+            let event = ScrollWheelEvent { position: point(px(300.), px(60.)), delta, ..Default::default() };
+            send(cx, window, vec![PlatformInput::ScrollWheel(event)]);
+            draw(cx, window);
+        }
+    }
+
+    fn selected(cx: &mut HeadlessAppContext, window: WindowHandle<Listed>) -> String {
+        cx.update_window(window.into(), |_, window, cx| TextSelection::selected_text(window, cx))
+            .expect("the selection")
+    }
+
+    #[test]
+    fn a_selection_lives_on_while_its_row_is_scrolled_away_and_back() {
+        let Some((mut cx, window, list)) = listed(false) else { return };
+        assert_eq!(selected(&mut cx, window), "row 0 has some words");
+        wheel(&mut cx, window, 6, -20.);
+        assert!(list.logical_scroll_top().item_ix > 1);
+        wheel(&mut cx, window, 7, 20.);
+        assert_eq!(selected(&mut cx, window), "row 0 has some words");
+    }
+
+    #[test]
+    fn a_dragged_selection_keeps_its_row_in_sight_until_the_button_comes_up() {
+        let Some((mut cx, window, list)) = listed(true) else { return };
+        wheel(&mut cx, window, 6, -20.);
+        assert_eq!(list.logical_scroll_top().item_ix, 0);
+        assert_eq!(selected(&mut cx, window), "row 0 has some words");
+        let up = MouseUpEvent { position: point(px(300.), px(60.)), button: MouseButton::Left, ..Default::default() };
+        send(&mut cx, window, vec![PlatformInput::MouseUp(up)]);
+        wheel(&mut cx, window, 6, -20.);
+        assert!(list.logical_scroll_top().item_ix > 1);
     }
 }
 
