@@ -5,13 +5,14 @@ struct BotPageContent: View {
     @Environment(AppStore.self) private var store
     let page: OpenPage
     var topInset: CGFloat = 0
+    var bottomInset: CGFloat = 0
 
     var body: some View {
         if page.page == nil {
             Spinner(size: ControlSize.large.symbol)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
-            TranscriptRepresentable(store: store, page: page, topInset: topInset, bottomInset: TranscriptView.composerGap)
+            TranscriptRepresentable(store: store, page: page, topInset: topInset, bottomInset: bottomInset + TranscriptView.composerGap)
                 .id(page.slug)
         }
     }
@@ -71,29 +72,34 @@ struct BotPageRoute: View {
 }
 #else
 /// The page over the whole screen, which closes back to where it was opened from: the panel's Pages
-/// or the chat stay as they were under it.
+/// or the chat stay as they were under it. It runs under the top bar and the home indicator, as a
+/// thread does.
 struct BotPageScreen: View {
     @Environment(AppStore.self) private var store
     let page: OpenPage
 
     var body: some View {
         NavigationStack {
-            BotPageContent(page: page)
-                .background(Color.themeBackground)
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) {
-                        BotPageTitle(page: page, alignment: .center)
-                    }
-                    GlassToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            store.closePage()
-                        } label: {
-                            Image(.x, size: .lg)
-                        }
-                        .accessibilityLabel("Close")
-                    }
+            GeometryReader { safe in
+                BotPageContent(page: page, topInset: safe.safeAreaInsets.top, bottomInset: safe.safeAreaInsets.bottom)
+                    .ignoresSafeArea(.all, edges: .vertical)
+            }
+            .background(Color.themeBackground.ignoresSafeArea())
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    BotPageTitle(page: page, alignment: .center)
                 }
+                GlassToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        store.closePage()
+                    } label: {
+                        Image(.x, size: .lg)
+                    }
+                    .accessibilityLabel("Close")
+                }
+            }
         }
         .expandedPageCover(over: true)
     }
