@@ -392,6 +392,22 @@ struct UsageContent: View {
     }
 }
 
+/// A line for each connected server older than the protocol `below`, which keeps none of what a
+/// tab shows. A view of its own, as the servers change every few seconds with their round trips.
+struct UsageOutdated: View {
+    @Environment(AppStore.self) private var store
+    let below: Int
+    let line: (String) -> String
+
+    var body: some View {
+        ForEach(store.servers.filter { $0.state == .connected && $0.protocolVersion < below }) { server in
+            Text(line(server.shortName))
+                .font(.ui(.xxs))
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+    }
+}
+
 /// Why a tab has nothing to show.
 struct UsageNote: View {
     let text: String

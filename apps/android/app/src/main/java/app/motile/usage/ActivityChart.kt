@@ -48,11 +48,15 @@ fun ActivityChart(
     val measurer = rememberTextMeasurer()
     val labelStyle = Theme.uiDigits(TextSize.Xs).copy(color = palette.mutedForeground)
     val count = starts.size
-    val highest = (0 until count).maxOfOrNull { index -> series.sumOf { (_, points) -> points.getOrElse(index) { 0.0 } } } ?: 0.0
+    val highest = remember(series, count) {
+        (0 until count).maxOfOrNull { index -> series.sumOf { (_, points) -> points.getOrElse(index) { 0.0 } } } ?: 0.0
+    }
     val ticks = remember(highest, lines) { lines?.takeIf { it.size > 1 } ?: niceTicks(highest, 4) }
-    val yLabels = ticks.map { measurer.measure(amount(it), labelStyle) }
+    val yLabels = remember(ticks, amount, labelStyle, measurer) { ticks.map { measurer.measure(amount(it), labelStyle) } }
     val xIndices = remember(count) { timeTicks(count, 5) }
-    val xLabels = xIndices.map { measurer.measure(axisTime(starts[it], period), labelStyle) }
+    val xLabels = remember(xIndices, starts, period, labelStyle, measurer) {
+        xIndices.map { measurer.measure(axisTime(starts[it], period), labelStyle) }
+    }
     val labelWidth = yLabels.maxOfOrNull { it.size.width } ?: 0
     val gap = with(density) { labelGap.toPx() }
     val slotOf = { width: Float -> (width - labelWidth - gap) / max(count, 1) }

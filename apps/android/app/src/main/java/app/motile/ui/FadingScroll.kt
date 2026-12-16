@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -20,7 +21,7 @@ import androidx.compose.ui.unit.dp
  * behind it. With `anchor` at the bottom it starts at the end and stays there while it grows, as an
  * output that streams does. `padding` insets the content inside the scrolling edges, and the fade
  * stays within it. It scrolls to its end whenever `endOn` changes, as the answer written into a
- * question's last row does.
+ * question's last row does. Given `fill`, the opaque colour under it, the fade is that colour drawn over the edges.
  */
 @Composable
 fun FadingScroll(
@@ -29,6 +30,7 @@ fun FadingScroll(
     anchor: Alignment.Vertical = Alignment.Top,
     padding: Dp = 0.dp,
     endOn: Any? = null,
+    fill: Color? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val scroll = rememberScrollState()
@@ -50,7 +52,7 @@ fun FadingScroll(
     Box(
         modifier
             .heightIn(max = maxHeight)
-            .fadesHiddenEdges(scroll, if (padding > 0.dp) padding else EdgeFade.length)
+            .fadesHiddenEdges(scroll, if (padding > 0.dp) padding else EdgeFade.length, fill)
             .verticalScroll(scroll)
             .padding(padding),
         content = content,

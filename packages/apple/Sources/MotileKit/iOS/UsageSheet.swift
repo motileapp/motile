@@ -10,8 +10,6 @@ struct UsageSheet: View {
     @Environment(AppStore.self) private var store
     private var model: UsageModel { store.usage }
 
-    private var picksServers: Bool { store.usageServers.count > 1 }
-
     var body: some View {
         TabView(selection: Bindable(model).tab) {
             ForEach(UsageModel.Tab.allCases) { tab in
@@ -46,6 +44,23 @@ struct UsageSheet: View {
             .background(Color.themeBackground.ignoresSafeArea())
             .navigationTitle("Usage")
             .navigationBarTitleDisplayMode(.inline)
+            .modifier(UsageSheetBar(model: model, tab: tab))
+        }
+    }
+}
+
+/// The sheet's bar: the period, the servers counted once there are several, and the way to read
+/// it again. A modifier of its own, as the servers change every few seconds with their round
+/// trips, which then leaves the page under it alone.
+private struct UsageSheetBar: ViewModifier {
+    @Environment(AppStore.self) private var store
+    let model: UsageModel
+    let tab: UsageModel.Tab
+
+    private var picksServers: Bool { store.usageServers.count > 1 }
+
+    func body(content: Content) -> some View {
+        content
             .serversSubtitle(picksServers ? model.serversLabel(among: store.usageServers) : nil)
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
@@ -55,7 +70,6 @@ struct UsageSheet: View {
                     RefreshGlassButton(pending: model.refreshing) { model.refresh() }
                 }
             }
-        }
     }
 
     private var period: some View {

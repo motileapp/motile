@@ -73,8 +73,14 @@ private fun Modifier.sideFade(before: () -> Float, after: () -> Float, length: D
         drawContext.canvas.restore()
     }
 
-/** Fades the content out at its top and bottom by how much is hidden past each, in pixels, read as it draws. */
-fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeFade.length): Modifier =
+/**
+ * Fades the content out at its top and bottom by how much is hidden past each, in pixels, read as it draws. Given `fill`, the
+ * opaque colour under it, it draws that over the edges instead, which needs no layer of its own.
+ */
+fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeFade.length, fill: Color? = null): Modifier =
+    if (fill != null) edgeVeil(above, below, length, fill) else edgeMask(above, below, length)
+
+private fun Modifier.edgeMask(above: () -> Float, below: () -> Float, length: Dp): Modifier =
     graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         .drawWithContent {
             drawContent()
@@ -92,9 +98,30 @@ fun Modifier.edgeFade(above: () -> Float, below: () -> Float, length: Dp = EdgeF
             drawRect(mask, blendMode = BlendMode.DstIn)
         }
 
+private fun Modifier.edgeVeil(above: () -> Float, below: () -> Float, length: Dp, fill: Color): Modifier =
+    drawWithContent {
+        drawContent()
+        if (size.height <= 0f) return@drawWithContent
+        val fade = length.toPx()
+        val band = min(fade, size.height / 2)
+        val clear = fill.copy(alpha = 0f)
+        val top = min(1f, above() / fade)
+        if (top > 0f) {
+            drawRect(Brush.verticalGradient(0f to fill.copy(alpha = top), 1f to clear, endY = band), size = Size(size.width, band))
+        }
+        val bottom = min(1f, below() / fade)
+        if (bottom <= 0f) return@drawWithContent
+        val from = size.height - band
+        drawRect(
+            Brush.verticalGradient(0f to clear, 1f to fill.copy(alpha = bottom), startY = from, endY = size.height),
+            topLeft = Offset(0f, from),
+            size = Size(size.width, band),
+        )
+    }
+
 /** Fades a scrolling column out at an edge with more behind it. Put it before the `verticalScroll` of the same state. */
-fun Modifier.fadesHiddenEdges(state: ScrollState, length: Dp = EdgeFade.length): Modifier =
-    edgeFade(above = { state.value.toFloat() }, below = { (state.maxValue - state.value).toFloat() }, length)
+fun Modifier.fadesHiddenEdges(state: ScrollState, length: Dp = EdgeFade.length, fill: Color? = null): Modifier =
+    edgeFade(above = { state.value.toFloat() }, below = { (state.maxValue - state.value).toFloat() }, length, fill)
 
 /** Fades a lazy list out at an edge with more behind it. */
 fun Modifier.fadesHiddenEdges(state: LazyListState): Modifier = edgeFade(

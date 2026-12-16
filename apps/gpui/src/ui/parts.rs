@@ -572,12 +572,11 @@ pub fn hidden_edges(handle: &ScrollHandle) -> (Pixels, Pixels) {
 /// Lays an `edge_fade` over each edge of `scroll` that hides some of its content, into `fill`,
 /// and draws them again as it scrolls. `scroll` is what holds the scroll, positioned.
 pub fn with_edge_fades(scroll: Div, hidden: (Pixels, Pixels), fill: Hsla) -> Div {
-    with_edge_fades_of(scroll, hidden, EDGE_FADE, fill)
+    with_edge_fades_of(scroll.on_scroll_wheel(|_, window, _| window.refresh()), hidden, EDGE_FADE, fill)
 }
 
 fn with_edge_fades_of(scroll: Div, (above, below): (Pixels, Pixels), length: f32, fill: Hsla) -> Div {
     scroll
-        .on_scroll_wheel(|_, window, _| window.refresh())
         .when(above > px(0.), |scroll| scroll.child(edge_fade(true, f32::from(above), length, fill)))
         .when(below > px(0.), |scroll| scroll.child(edge_fade(false, f32::from(below), length, fill)))
 }
@@ -664,6 +663,9 @@ impl RenderOnce for FadingScroll {
         }
         let fill = self.fill.unwrap_or(colors(cx).background);
         let (above, below) = hidden_edges(&handle);
+        let length = if self.padding > 0. { self.padding } else { EDGE_FADE };
+        let faded = move |(above, below): (Pixels, Pixels)| (above.min(px(length)), below.min(px(length)));
+        let scrolled = handle.clone();
         let scroll = div()
             .relative()
             .w_full()
@@ -678,6 +680,9 @@ impl RenderOnce for FadingScroll {
                 if scrolls && delta != px(0.) && (!event.delta.precise() || !at_end) {
                     cx.stop_propagation();
                 }
+                if faded(hidden_edges(&scrolled)) != faded((above, below)) {
+                    window.refresh();
+                }
             })
             .child(
                 div()
@@ -689,7 +694,6 @@ impl RenderOnce for FadingScroll {
                     .p(px(self.padding))
                     .children(self.children),
             );
-        let length = if self.padding > 0. { self.padding } else { EDGE_FADE };
         with_edge_fades_of(scroll, (above, below), length, fill)
     }
 }

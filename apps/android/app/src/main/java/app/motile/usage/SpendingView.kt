@@ -32,9 +32,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.motile.LocalStore
 import app.motile.core.Preferences
-import app.motile.core.Server
 import app.motile.core.UsageModel
 import app.motile.core.UsageReport
 import app.motile.core.abbreviated
@@ -102,10 +100,7 @@ fun count(value: Long): String = value.abbreviated
  */
 @Composable
 fun SpendingView(report: UsageReport, measure: Measure, onMeasure: (Measure) -> Unit, period: UsageModel.Period) {
-    val store = LocalStore.current
-    val palette = LocalPalette.current
     var pointed by remember(period, LocalLetGo.current.intValue) { mutableStateOf<Int?>(null) }
-    val outdated = store.servers.filter { it.state == Server.State.Connected && it.protocolVersion < 10 }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = maxWidth
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -138,7 +133,7 @@ fun SpendingView(report: UsageReport, measure: Measure, onMeasure: (Measure) -> 
                 }
                 Lines(report, measure, stacked = width < stackWidth)
             }
-            for (server in outdated) Text("Update ${server.shortName} to see what its agents spend.", size = TextSize.Xs, color = palette.mutedForeground)
+            OutdatedServers(10, TextSize.Xs) { "Update $it to see what its agents spend." }
         }
     }
 }

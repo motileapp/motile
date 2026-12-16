@@ -2,6 +2,8 @@
 //! next time, and what was last read for them. It shows what the core kept at once, and reads it
 //! again.
 
+use std::sync::Arc;
+
 use motile_core::api::Command;
 use motile_core::limits;
 use motile_protocol::wire::Agent;
@@ -499,7 +501,7 @@ const SERVERS_KEY: &str = "usage.servers";
 pub struct Usage {
     pub limits: Loaded<LimitsReport>,
     pub spending: Loaded<UsageReport>,
-    pub activity: Loaded<ActivityReport>,
+    pub activity: Loaded<Arc<ActivityReport>>,
     pub refreshing: bool,
     /// The accounts a limit reset is being used of, by their resets' target.
     using_resets: std::collections::HashSet<String>,
@@ -668,7 +670,7 @@ impl Store {
                     return;
                 }
                 if let Ok(report) = kept {
-                    store.usage.activity = Loaded::Ready(report);
+                    store.usage.activity = Loaded::Ready(Arc::new(report));
                 }
                 store.load_activity(period, false, servers, move |store, result| {
                     if store.usage.asked != number {
@@ -679,7 +681,7 @@ impl Store {
                         Loaded::Ready(report) if report.loading => Loaded::Loading,
                         shown => shown,
                     };
-                    store.usage.activity = loaded(result, shown);
+                    store.usage.activity = loaded(result.map(Arc::new), shown);
                 });
             });
             return;

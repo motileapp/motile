@@ -41,8 +41,9 @@ fun UsageModel.serverChecks(all: List<Server>): List<Check> =
 fun UsageContent(model: UsageModel, modifier: Modifier = Modifier, margin: Dp = 24.dp, top: Dp = 20.dp) {
     val scroll = rememberScrollState()
     val letGo = remember { mutableIntStateOf(0) }
+    val under = LocalPalette.current.background
     Box(
-        modifier.fillMaxSize().edgeFade(above = { scroll.value.toFloat() }, below = { 0f }).lettingGo(letGo).verticalScroll(scroll),
+        modifier.fillMaxSize().edgeFade(above = { scroll.value.toFloat() }, below = { 0f }, fill = under).lettingGo(letGo).verticalScroll(scroll),
         contentAlignment = Alignment.TopCenter,
     ) {
         CompositionLocalProvider(LocalLetGo provides letGo) {
@@ -67,6 +68,14 @@ fun UsageContent(model: UsageModel, modifier: Modifier = Modifier, margin: Dp = 
             }
         }
     }
+}
+
+/** A line for each connected server older than `version`, apart from the page, as the servers change every few seconds. */
+@Composable
+internal fun OutdatedServers(version: Int, size: TextSize, line: (String) -> String) {
+    val outdated = LocalStore.current.servers.filter { it.state == Server.State.Connected && it.protocolVersion < version }
+    val color = LocalPalette.current.mutedForeground
+    for (server in outdated) Text(line(server.shortName), size = size, color = color)
 }
 
 /** Keeps the core following the account's gateway while the view shows, so that its accounts are known. */

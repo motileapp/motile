@@ -1,15 +1,34 @@
 import SwiftUI
 
 /// A card: a box of its own with its edge around it, like a group of settings, a table or a
-/// note. What is inside lies on the card.
+/// note. What is inside lies on the card. `coversCorners` paints over what is inside past its
+/// rounded corners in the colour the card lies on, as a list that scrolls in it, with no clip.
 private struct Card: ViewModifier {
     let radius: CGFloat
+    let coversCorners: Bool
+    @Environment(\.surface) private var outside
 
     func body(content: Content) -> some View {
         content
             .environment(\.surface, .card)
             .background(Color.themeCard, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+            .overlay {
+                if coversCorners {
+                    PastCorners(radius: radius).fill(outside.color, style: FillStyle(eoFill: true)).allowsHitTesting(false)
+                }
+            }
             .overlay { RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(Color.themeBorderCard, lineWidth: 1) }
+    }
+}
+
+/// What of a rectangle lies past its rounded corners.
+private struct PastCorners: Shape {
+    let radius: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        path.addPath(RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect))
+        return path
     }
 }
 
@@ -38,8 +57,8 @@ private struct CardSlice: ViewModifier {
 }
 
 extension View {
-    func card(radius: CGFloat = Radius.lg) -> some View {
-        modifier(Card(radius: radius))
+    func card(radius: CGFloat = Radius.lg, coversCorners: Bool = false) -> some View {
+        modifier(Card(radius: radius, coversCorners: coversCorners))
     }
 
     func cardSlice(top: Bool, bottom: Bool, radius: CGFloat = Radius.lg) -> some View {
