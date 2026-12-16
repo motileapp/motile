@@ -82,11 +82,15 @@ final class TranscriptView: FlippedView, RowOwner {
             guard !keepsRows, bottomInset != shownBottomInset else { return }
             let old = shownBottomInset
             shownBottomInset = bottomInset
-            // More room under the rows, as for the keyboard, is glided to, from near the end too.
-            if bottomInset > old, !userScrolling, endY - scroller.offsetY < Self.nearEnd { pinned = true }
-            facesGlide = true
-            updateVisible(follows: false)
-            land()
+            if opening {
+                updateVisible(glides: false)
+            } else {
+                // More room under the rows, as for the keyboard, is glided to, from near the end too.
+                if bottomInset > old, !userScrolling, endY - scroller.offsetY < Self.nearEnd { pinned = true }
+                facesGlide = true
+                updateVisible(follows: false)
+                land()
+            }
             jumpButton.frame.origin.y = jumpButtonY
             layoutFade()
         }
@@ -210,6 +214,9 @@ final class TranscriptView: FlippedView, RowOwner {
     /// The rows of the thread that was open before stay, with the room under them and the way
     /// back to its parent, until the next thread's rows replace them all in one pass.
     private var keepsRows = false
+    /// The rows of a thread just opened, in the pass that opened it: its composer's room comes
+    /// after them and is taken at once, not glided to.
+    private var opening = false
 
     private var topLineage: CGFloat { (shownStartedBy != nil || contextFrom != nil) && !hasEarlier ? LineageView.height : 0 }
     private var endLineage: CGFloat { shownStartedBy == nil ? 0 : LineageView.height }
@@ -679,7 +686,11 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     func reset(rows new: [RowModel], at place: TranscriptPlace? = nil) {
-        if keepsRows { showKept() }
+        if keepsRows {
+            showKept()
+            opening = true
+            DispatchQueue.main.async { [weak self] in self?.opening = false }
+        }
         hideSelectionBar()
         for id in Array(views.keys) { recycle(id) }
         rows = new
