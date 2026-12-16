@@ -36,6 +36,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -152,6 +153,8 @@ fun PictureBox(
     viewed: ViewedMedia? = null,
     /** What it is filled and edged like until the picture is there. */
     surface: Surface = Surface.Secondary,
+    /** Its picture is at opacity lit-picture, under a pointer or a finger. */
+    lit: Boolean = false,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
@@ -159,7 +162,8 @@ fun PictureBox(
     val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(surface.color(palette), shape)
     Box(modifier.clip(shape).then(behind).border(1.dp, surface.border(palette), shape)) {
         val fill = drawn?.let { Modifier.align(Alignment.Center).sizeIn(maxWidth = it.width, maxHeight = it.height).fillMaxSize() } ?: Modifier.fillMaxSize()
-        if (picture != null) Image(picture, null, fill.hiddenUnderViewer(viewed), contentScale = ContentScale.Fit)
+        val shown = if (lit) Opacity.LitPicture.value(LocalDark.current) else 1f
+        if (picture != null) Image(picture, null, fill.hiddenUnderViewer(viewed).alpha(shown), contentScale = ContentScale.Fit)
         content()
     }
 }

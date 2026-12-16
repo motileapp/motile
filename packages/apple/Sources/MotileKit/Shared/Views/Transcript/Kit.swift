@@ -316,13 +316,15 @@ final class PictureView: LayerView {
     /// Only the picture is hidden, its checkerboard and frame left in place: while the viewer's
     /// picture flies out of it or back into it.
     var hidesPicture = false { didSet { image.isHidden = hidesPicture } }
+    /// The picture is at opacity lit-picture, under the pointer or a finger.
+    var lit = false { didSet { repaint() } }
 
     private let image = CALayer()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         image.contentsGravity = .resizeAspect
-        image.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+        image.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "opacity": NSNull()]
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -347,6 +349,7 @@ final class PictureView: LayerView {
     override func paint(_ layer: CALayer) {
         if image.superlayer !== layer { layer.addSublayer(image) }
         image.contents = picture
+        image.opacity = Float(lit ? (Platform.isDark ? Opacity.litPicture.dark : Opacity.litPicture.light) : 1)
         layer.backgroundColor = resolved(picture == nil ? backdrop : tile)
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
