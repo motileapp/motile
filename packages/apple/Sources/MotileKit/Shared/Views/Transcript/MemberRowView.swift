@@ -262,12 +262,15 @@ final class BubbleChrome: FlippedView {
 /// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
 /// place at once.
 final class MemberRowView: RowView {
-    private static let nameY = ProseRowView.speakerGap + ChatBubble.nameTop
+    /// Under a row that keeps the speaker's gap, the name keeps none of its own, as its bubble won't.
+    private static func nameY(underLine: Bool) -> CGFloat { (underLine ? 0 : ProseRowView.speakerGap) + ChatBubble.nameTop }
     /// The middle of the name's letters, which the face is centred on, as `levelWithFirstLine`
     /// centres an icon.
-    private static let middle = nameY + (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
+    private static func middle(underLine: Bool) -> CGFloat {
+        nameY(underLine: underLine) + (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
+    }
 
-    static let height = (middle + scaled(11) + 2).rounded()
+    static func height(underLine: Bool) -> CGFloat { (middle(underLine: underLine) + scaled(11) + 2).rounded() }
     /// Smaller than a bubble's, to suit the name alone.
     private static let faceSide = scaled(20)
 
@@ -293,9 +296,9 @@ final class MemberRowView: RowView {
     override func layout(width: CGFloat) -> CGFloat {
         let side = Self.faceSide
         let x = -ChatBubble.facesColumn + ((ChatBubble.faceSide - side) / 2).rounded()
-        face.frame = CGRect(x: x, y: (Self.middle - side / 2).rounded(), width: side, height: side)
-        name.frame = CGRect(x: 0, y: Self.nameY, width: width, height: ChatBubble.nameHeight)
-        return Self.height
+        face.frame = CGRect(x: x, y: (Self.middle(underLine: underLine) - side / 2).rounded(), width: side, height: side)
+        name.frame = CGRect(x: 0, y: Self.nameY(underLine: underLine), width: width, height: ChatBubble.nameHeight)
+        return Self.height(underLine: underLine)
     }
 }
 

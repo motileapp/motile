@@ -204,6 +204,17 @@ final class RowModel {
     let underLine: Bool
     /// In a chat, the work of the open fold under an answer, which starts where the fold's words do.
     let inFold: Bool
+    /// In a chat, the end of a turn's work, which keeps the speaker's gap under its words itself.
+    let gapBelow: Bool
+    /// In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or
+    /// the end of a turn's work.
+    var keepsRoomBelow: Bool {
+        switch kind {
+        case .time, .compaction, .routine, .serverNote: true
+        default: gapBelow
+        }
+    }
+
     /// How tall the row is in a column of that width. It is set while the row is decoded, and
     /// after that only on the main thread.
     var measured: (width: CGFloat, height: CGFloat)?
@@ -218,6 +229,7 @@ final class RowModel {
         bubble = nil
         self.underLine = underLine
         inFold = false
+        gapBelow = false
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -230,6 +242,7 @@ final class RowModel {
         bubble = row.bubble
         underLine = row.underLine
         inFold = row.inFold
+        gapBelow = row.gapBelow
         self.kind = kind
         self.measured = measured
     }
@@ -240,6 +253,7 @@ final class RowModel {
         nested = json.bool("nested")
         underLine = json.bool("under_line")
         inFold = json.bool("in_fold")
+        gapBelow = json.bool("gap_below")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
         above = bubble.map(\.above) ?? Typesetter.spaceAbove(json)
@@ -311,10 +325,8 @@ final class RowModel {
         measured = (width, RowView.height(self, width: width))
     }
 
-    /// A user message shown the moment it is sent, before the server has it.
-    /// A message on its way to the server. One sent while the agent works will wait for it, so
-    /// it shows as it will once the server has it.
-    /// The message on its way; `underLine` when it shows under the time, as the core's row will.
+    /// A message on its way to the server, shown as it will be once the server has it: waiting
+    /// when sent while the agent works, and `underLine` where the core's row will be.
     static func pending(
         text: String, attachments: [AttachedFile], queued: Bool, skills: [SkillSpan] = [], collapsible: Bool = false, underLine: Bool = false
     ) -> RowModel {
@@ -322,7 +334,7 @@ final class RowModel {
         SkillChip.set(skills, in: typeset)
         guard !queued else {
             let content = QueuedContent(text: typeset, attachments: attachments, status: "Queued")
-            return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content))
+            return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content), underLine: underLine)
         }
         let kind = Kind.user(
             text: typeset, attachments: attachments, at: Date().timeIntervalSince1970, collapsible: collapsible, avatar: .none,

@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -136,6 +137,7 @@ import app.motile.ui.edgeFade
 import app.motile.ui.proxied
 import app.motile.ui.symbol
 import kotlin.math.ceil
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import androidx.compose.ui.layout.onPlaced
@@ -175,7 +177,7 @@ private fun RowOfKind(row: RowModel) {
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         is RowModel.Kind.Routine -> RoutineRow(row, kind.run)
         is RowModel.Kind.Page -> PageCardRow(row, kind.card)
-        is RowModel.Kind.Member -> MemberRow(kind.member)
+        is RowModel.Kind.Member -> MemberRow(kind.member, row.underLine)
         is RowModel.Kind.TimeLine -> TimeRow(kind.label)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}
@@ -507,6 +509,11 @@ private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable 
     }
 }
 
+object QueuedRow {
+    /** The room above and below a waiting message; under a row that keeps the gap above it, none above. */
+    val room = 14.dp
+}
+
 /**
  * A message that waits for the agent: what it says, how it waits, and the buttons that steer the
  * turn with it or take it back into the composer. It stands where the user's messages do, dotted
@@ -520,7 +527,8 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val hasText = text.isNotEmpty()
     val hasFiles = queued.attachments.isNotEmpty()
     val waiting = row.id == RowModel.pendingID
-    Box(Modifier.fillMaxWidth().padding(vertical = 14.dp), contentAlignment = Alignment.TopEnd) {
+    val room = QueuedRow.room
+    Box(Modifier.fillMaxWidth().padding(top = if (row.underLine) 0.dp else room, bottom = room), contentAlignment = Alignment.TopEnd) {
         Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
@@ -577,7 +585,15 @@ private fun ProseRow(row: RowModel, prose: ProseContent) {
                 for (block in blocks) ProseBlockView(block, marks, prose.source::written) { _, window -> actions.currentMatch(row.id, window) }
             }
             val (above, below) = boxRoom(row.room(actions.chat))
-            Column(Modifier.fillMaxWidth().padding(top = above, bottom = below)) { content() }
+            // Ending a turn's work in a chat, it keeps the speaker's gap under its last baseline, and
+            // never less than its gap under what ends it without one, as a rule, code or a table.
+            val room = if (row.gapBelow && actions.chat) Modifier.padding(top = above).layout { measurable, constraints ->
+                val placeable = measurable.measure(constraints)
+                val baseline = placeable[LastBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
+                val height = maxOf(baseline + ChatBubble.speakerGap.dp.roundToPx(), placeable.height + below.roundToPx())
+                layout(placeable.width, height) { placeable.place(0, 0) }
+            } else Modifier.padding(top = above, bottom = below)
+            Column(Modifier.fillMaxWidth().then(room)) { content() }
         }
     }
 }
@@ -796,22 +812,29 @@ private fun ToolRow(row: RowModel) {
         }
         if (tool?.asked.isNullOrEmpty()) toolTitle(words, target, failed, running, palette) else questionsTitle(words, target, failed, palette)
     }
-    val underBubble = fold != null && actions.chat
+    val chatFold = fold != null && actions.chat
     // The rows of an open group stand in from the group's own, and a chat's fold starts its words where its answer's bubble's text does.
     val inset = when {
         row.nested -> 24.dp
-        underBubble -> ChatBubbleView.padding
+        chatFold -> ChatBubbleView.padding
         else -> 0.dp
     }
     val line = ToolRow.height - 2.dp
     val bleed = (line - 16.dp) / 2
-    val top = if (underBubble) Modifier.padding(top = ToolRow.underBubble - 1.dp) else Modifier.padding(top = row.above.dp)
-    // A closed fold under a chat's bubble lets its light reach into the gap under it, so that the next bubble isn't further off than the line's words.
-    val reach = if (underBubble && open != true) Modifier.layout { measurable, constraints ->
+    // A chat's fold stands its words as far below its answer's bubble as the working line's are, and right under a line
+    // where a bubble would. The end of a turn's work keeps the gap under its words, as far as the next speaker's bubble
+    // stands from one above it.
+    val gapBelow = row.gapBelow && actions.chat
+    val placed = if (chatFold || gapBelow) Modifier.layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
-        layout(placeable.width, (placeable.height - bleed.roundToPx()).coerceAtLeast(0)) { placeable.place(0, 0) }
-    } else Modifier
-    Column(Modifier.fillMaxWidth().then(top).then(reach)) {
+        val baseline = placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
+        val gap = if (row.underLine) 0f else ChatBubble.speakerGap.dp.toPx()
+        val above = if (chatFold) max(0, ceil(gap - baseline + ToolRow.capHeight(this)).roundToInt()) else row.above.dp.roundToPx()
+        val height = if (gapBelow && !expanded) baseline + ChatBubble.speakerGap.dp.roundToPx() else placeable.height
+        layout(placeable.width, above + height) { placeable.place(0, above) }
+    } else Modifier.padding(top = row.above.dp)
+    val detailBottom = if (gapBelow) ChatBubble.speakerGap.dp else 9.dp
+    Column(Modifier.fillMaxWidth().then(placed)) {
         Box(Modifier.height(ToolRow.height).padding(start = inset).offset(x = -bleed), contentAlignment = Alignment.CenterStart) {
             HighlightButton(
                 onClick = {
@@ -844,18 +867,18 @@ private fun ToolRow(row: RowModel) {
                 }
             }
         }
-        if (fold != null && !underBubble) {
+        if (fold != null && !chatFold) {
             Box(Modifier.padding(vertical = ToolRow.ruleGap).fillMaxWidth().height(1.dp).background(palette.border))
         }
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
-            Answers(tool, Modifier.padding(start = inset + 30.dp, top = 3.dp, bottom = 9.dp))
+            Answers(tool, Modifier.padding(start = inset + 30.dp, top = 3.dp, bottom = detailBottom))
         } else if (expanded) {
             val detail = remember(row, palette) { tool?.detail?.get(palette) ?: AnnotatedString(thought.orEmpty(), SpanStyle(color = palette.mutedForeground)) }
             val shape = RoundedCornerShape(Radius.md)
             val images = tool?.images.orEmpty()
             Column(
                 Modifier
-                    .padding(start = inset + 30.dp, top = 3.dp, bottom = 9.dp)
+                    .padding(start = inset + 30.dp, top = 3.dp, bottom = detailBottom)
                     .fillMaxWidth()
                     .clip(shape)
                     .background(palette.backgroundSecondary, shape)
@@ -874,8 +897,12 @@ object ToolRow {
     val height = 36.dp
     /** The room between a fold's line and the rule under it, and between the rule and the row after. */
     val ruleGap = 4.dp
-    /** The room between the bubble of a chat's answer and the light of its fold under it, which is a point into the row. */
-    val underBubble = 4.dp
+
+    /** How tall the capitals of its words are. */
+    fun capHeight(density: Density): Float = with(density) {
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
+        -android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }.top.toFloat()
+    }
 }
 
 /** The questions muted and their answers in the text's own colour, which stand out. */
@@ -1403,11 +1430,24 @@ object WorkingLine {
     val height = MessageMeta.height + 10.dp
     val pad = 5.dp
 
-    /** How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble would be. */
-    fun chatTop(density: Density): Dp = with(density) {
+    /**
+     * How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble
+     * would be, or right under a row that keeps its own room. A waiting message under it, whose room above is given up
+     * when [queuedUnderLine], stands a speaker's gap under its words, as under a fold.
+     */
+    fun chatTop(underRoom: Boolean, queuedUnderLine: Boolean?): Modifier = Modifier.layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
         val cap = android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }
-        val capTop = pad.toPx() - paint.fontMetricsInt.ascent + cap.top
-        ceil(ChatBubble.speakerGap.dp.toPx() - capTop).roundToInt().toDp()
+        val baseline = pad.toPx() - paint.fontMetricsInt.ascent
+        val speakerGap = ChatBubble.speakerGap.dp.toPx()
+        val gap = if (underRoom) 0f else speakerGap
+        val top = ceil(gap - (baseline + cap.top)).roundToInt()
+        val height = when (queuedUnderLine) {
+            null -> placeable.height + top
+            true -> (top + baseline + speakerGap).roundToInt()
+            false -> (top + baseline + speakerGap - QueuedRow.room.toPx()).roundToInt()
+        }
+        layout(placeable.width, max(0, height)) { placeable.place(0, top) }
     }
 }

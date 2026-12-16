@@ -522,12 +522,13 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "fill your context" (a bot) | Answers with its context nearly full, which has the server save its memory and start a new session |
 | "… every morning at 9" (a bot) | Makes the routine "Check the deploys", daily at 9:00, with `create_routine` |
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
+| "ask a background agent" (a bot) | Starts an agent in the background and ends its turn; once the agent reports, wakes by itself with no message of the user's, runs a command and says what it found; "and check again" has it start another agent first |
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
 | "make a page", "make a diagram page", "make a heatmap page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
-| "look into it" (a bot) | Says what it does between reading its `AGENTS.md` and running a command, then answers, all of it under the fold of what it did |
+| "look into it" (a bot) | Says what it does between reading its `AGENTS.md` and running a command, then answers, all of it under the fold of what it did; "slowly" has it wait a few seconds before the command |
 | "how the deploys are going" (a bot) | Says all three deploys went out fine |
 | "where are your instructions" (a bot) | Answers with links to its `AGENTS.md` and `MEMORY.md`, which show as file chips; in a group chat each member links its own `AGENTS.md` |
 | "look it up" (a bot) | Reads its `AGENTS.md`, then answers in one line, under the fold of what it did |
@@ -535,10 +536,11 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the ui <name>" (a bot) | Answers with the program `fixtures/openui/<name>.oui` |
 | "delete the page" (a bot) | Deletes the page changed longest ago with `delete_page` |
 | "use the screen" (a bot) | Clicks through the computer use driver and says what the screen said; "for a while" keeps it on three seconds longer |
-| A routine's run (a bot) | Calls `nothing_new` when the routine's prompt says "nothing", fails when it says "fail", updates the "CI health" page when it says "page", runs greet.py when it says "greet.py" (asking first under supervised access), and otherwise reports that the deploys went out fine |
+| A routine's run (a bot) | Calls `nothing_new` when the routine's prompt says "nothing", fails when it says "fail", updates the "CI health" page when it says "page", runs greet.py when it says "greet.py" (asking first under supervised access), tails the deploy log for a few seconds when it says "deploy log", and otherwise reports that the deploys went out fine |
 | Anything else (a bot) | Answers with a short reply; "which color" asks as above |
 | A member's turn in a group chat (a bot) | Answers in one line that names it, "Scout here: …"; "at length", in a few lines |
-| "hand over" (a group chat's member, from the user) | @mentions the first other member, who answers after it |
+| "look it up" (a group chat's member) | Reads its `AGENTS.md`, then answers in one line that names it, so that its turn folds |
+| "hand over" (a group chat's member, from the user) | @mentions the first other member, who answers after it; "slowly" has both read their `AGENTS.md` first, the other for a few seconds |
 | "only <another member>" (a group chat's member) | Calls `nothing_new`, which the chat leaves out |
 
 As `claude auth login` and `agy acp --login` it takes any code without "wrong" in it.

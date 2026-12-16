@@ -261,6 +261,10 @@ enum DemoDriver {
                   })
             else { return }
             store.core.send("toggle_row", ["thread_id": threadID, "row_id": row.id])
+        case "run":
+            // Runs one of the bot's routines now, as its Run Now does: "run Watch the deploy log".
+            guard let bot = store.selectedBot, let routine = bot.routines.first(where: { $0.name == rest }) else { return }
+            store.runRoutine(routine, of: bot)
         case "group":
             guard let threadID = store.transcript.threadID,
                   let row = store.transcript.rows.first(where: { if case .agents = $0.kind { true } else { false } })

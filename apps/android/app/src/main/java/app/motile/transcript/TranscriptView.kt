@@ -710,7 +710,8 @@ fun TranscriptView(
                     start = start,
                     end = side + contentPadding.calculateEndPadding(direction),
                     top = top + topFade + findCover,
-                    bottom = bottom,
+                    // The speaker's gap the last row keeps under its words is part of this room.
+                    bottom = if ((entries.lastOrNull() as? RowModel)?.gapBelow == true) (bottom - ChatBubble.speakerGap.dp).coerceAtLeast(0.dp) else bottom,
                 ),
             ) {
                 items(
@@ -750,7 +751,14 @@ fun TranscriptView(
                                 entry is StartedBy && parent != null -> StartedByLine { store.openStartedThread(parent) }
                                 entry is ContextFrom -> ContextFromLine(entry.title)
                                 // In a chat it starts where a bubble's text does, as a finished turn's fold.
-                                actions.chat -> WorkingLine(model.activity, Modifier.padding(start = ChatBubbleView.padding, top = WorkingLine.chatTop(LocalDensity.current)))
+                                actions.chat -> {
+                                    val under = (entries.getOrNull(index - 1) as? RowModel)?.keepsRoomBelow == true
+                                    val queued = (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }
+                                    WorkingLine(
+                                        model.activity,
+                                        Modifier.padding(start = ChatBubbleView.padding).then(WorkingLine.chatTop(under, queued?.underLine)),
+                                    )
+                                }
                                 else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))
                             }
                         }

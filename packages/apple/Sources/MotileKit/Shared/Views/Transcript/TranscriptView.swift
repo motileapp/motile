@@ -456,13 +456,27 @@ final class TranscriptView: FlippedView, RowOwner {
         return index == end ? rows.count : index
     }
 
-    /// How far below the rows the working line stands: in a chat, its words as far below the last
-    /// bubble as the next bubble would be.
-    private var workingTop: CGFloat { chat ? (ProseRowView.speakerGap - working.capTop).rounded(.up) : 2 }
-    private var workingRoom: CGFloat { showsWorking ? Self.workingHeight + workingTop - 2 : 0 }
+    /// How far below the rows the working line stands: in a chat, its words where the next bubble
+    /// would stand, a speaker's gap below the last one, or right under a row that keeps its own.
+    private var workingTop: CGFloat {
+        guard chat else { return 2 }
+        let above = workingIndex > 0 ? rows[workingIndex - 1] : nil
+        let gap = above?.keepsRoomBelow == true ? 0 : ProseRowView.speakerGap
+        return (gap - working.capTop).rounded(.up)
+    }
+    private var workingRoom: CGFloat {
+        guard showsWorking else { return 0 }
+        guard rows.indices.contains(workingIndex), rows[workingIndex].isQueued else { return Self.workingHeight + workingTop - 2 }
+        let queued = rows[workingIndex]
+        guard chat else { return Self.workingHeight + workingTop - 2 + (queued.underLine ? QueuedRowView.room : 0) }
+        // A waiting message stands a speaker's gap under the line's words, as under a fold.
+        return workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : QueuedRowView.room)
+    }
+    /// The speaker's gap the last row keeps under its words, which the room under the rows takes in.
+    private var lastGap: CGFloat { !showsWorking && endLineage == 0 && rows.last?.gapBelow == true ? ProseRowView.speakerGap : 0 }
 
     private var contentHeight: CGFloat {
-        topPadding + (offsets.last ?? 0) + workingRoom + endLineage + shownBottomInset
+        topPadding + (offsets.last ?? 0) + workingRoom + endLineage + shownBottomInset - lastGap
     }
 
     private func layoutFade() {

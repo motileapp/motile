@@ -19,6 +19,7 @@ import app.motile.core.json
 import app.motile.core.openQuote
 import app.motile.core.quote
 import app.motile.core.reply
+import app.motile.core.runRoutine
 import app.motile.core.PanelPage
 import app.motile.core.Selection
 import app.motile.core.SettingsEntry
@@ -368,6 +369,11 @@ object DemoDriver {
                 for (buttons in listOf(1, 0)) {
                     store.screen.input(screenID, mapOf("type" to "pointer", "x" to place[0], "y" to place[1], "buttons" to buttons))
                 }
+            }
+            // Runs one of the bot's routines now, as its Run Now does: "run Watch the deploy log".
+            "run" -> {
+                val bot = store.selectedBot ?: return
+                store.runRoutine(bot.routines.firstOrNull { it.name == rest } ?: return, bot)
             }
             "note" -> {
                 val threadID = store.transcript.threadID ?: return

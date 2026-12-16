@@ -252,7 +252,9 @@ class TranscriptModel {
             // In a chat it comes under the time as it will once the server has it, so that the time
             // doesn't push it up then. A queued message waits under the work, without one.
             val timed = !queued && timeAfter?.let { now >= it } == true
-            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = timed)
+            // In a chat, under the end of a turn's work or a line it keeps no gap of its own either, as the core's row won't.
+            val underLine = timed || (timeAfter != null && rows.lastOrNull()?.keepsRoomBelow == true)
+            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = underLine)
             if (timed) listOf(RowModel.pendingTime(now), message) else listOf(message)
         } ?: emptyList()
     }

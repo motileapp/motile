@@ -84,6 +84,7 @@ impl RowModel {
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         })
     }
 
@@ -99,6 +100,7 @@ impl RowModel {
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         })
     }
 
@@ -250,10 +252,13 @@ pub enum Item {
 enum Key {
     Top,
     Row(String),
-    Working,
+    /// Whether the row above keeps the room above the line, and whether a waiting message under it
+    /// gave its room up, if one is there: the line's height follows both.
+    Working(bool, Option<bool>),
     Pending(usize),
     StartedBy(bool),
-    Bottom,
+    /// Whether the last row keeps a speaker's gap under it, which the room under it takes in.
+    Bottom(bool),
 }
 
 /// How long a row that streams in takes to fade in.
@@ -430,6 +435,14 @@ impl Transcript {
         self.sync_with(changed, false);
     }
 
+    fn model_of(&self, item: &Item) -> Option<&Arc<RowModel>> {
+        match item {
+            Item::Row(index) => self.rows.get(*index),
+            Item::Pending(index) => self.pending.get(*index),
+            _ => None,
+        }
+    }
+
     fn sync_with(&mut self, changed: &HashSet<String>, pending_changed: bool) {
         let working = self.shows_working().then(|| self.working_index());
         let mut items = vec![Item::Top];
@@ -443,7 +456,7 @@ impl Transcript {
         for (index, row) in self.rows.iter().enumerate() {
             if working == Some(index) {
                 items.push(Item::Working);
-                keys.push(Key::Working);
+                keys.push(Key::Working(false, None));
             }
             items.push(Item::Row(index));
             keys.push(Key::Row(row.row.id.clone()));
@@ -451,21 +464,30 @@ impl Transcript {
         for index in 0..self.pending.len() {
             if working == Some(self.rows.len() + index) {
                 items.push(Item::Working);
-                keys.push(Key::Working);
+                keys.push(Key::Working(false, None));
             }
             items.push(Item::Pending(index));
             keys.push(Key::Pending(index));
         }
         if working == Some(self.rows.len() + self.pending.len()) {
             items.push(Item::Working);
-            keys.push(Key::Working);
+            keys.push(Key::Working(false, None));
         }
         if self.started_by.is_some() {
             items.push(Item::StartedBy(true));
             keys.push(Key::StartedBy(true));
         }
+        for index in (0..items.len()).filter(|index| matches!(items[*index], Item::Working)) {
+            let above = index.checked_sub(1).and_then(|above| self.model_of(&items[above]));
+            let below = items.get(index + 1).and_then(|item| self.model_of(item));
+            keys[index] = Key::Working(
+                above.is_some_and(|model| super::rows::keeps_room_below(&model.row)),
+                below.filter(|model| model.is_queued()).map(|model| model.row.under_line),
+            );
+        }
+        let last_gap = matches!(items.last(), Some(Item::Row(index)) if self.rows[*index].row.gap_below);
         items.push(Item::Bottom);
-        keys.push(Key::Bottom);
+        keys.push(Key::Bottom(last_gap));
         let same = |old: &Key, new: &Key| {
             old == new
                 && !matches!(new, Key::Row(id) if changed.contains(id))
@@ -769,6 +791,12 @@ impl Transcript {
             if message.is_user() && self.time_after.is_some_and(|after| now >= after) {
                 self.pending.push(Arc::new(RowModel::pending_time(now)));
                 // Right under the time, it keeps no gap above it, as the core's row won't.
+                message.row.under_line = true;
+            } else if (message.is_user() || message.is_queued())
+                && self.time_after.is_some()
+                && self.rows.last().is_some_and(|last| super::rows::keeps_room_below(&last.row))
+            {
+                // So it does under the end of a turn's work or a line, which keep the room above it.
                 message.row.under_line = true;
             }
             self.pending.push(Arc::new(message));

@@ -118,6 +118,8 @@ class RowView: FlippedView {
     /// In a chat it is right under the time or a line, which keeps the room above it.
     private(set) var underLine = false
     private var inFold = false
+    /// In a chat it ends a turn's work and keeps the speaker's gap under its words itself.
+    private(set) var gapBelow = false
 
     func configure(_ row: RowModel) {
         rowID = row.id
@@ -126,6 +128,7 @@ class RowView: FlippedView {
         chatBubble = row.bubble
         underLine = row.underLine
         inFold = row.inFold
+        gapBelow = row.gapBelow
         chrome?.isHidden = chatBubble == nil
         guard let bubble = chatBubble else { return }
         let chrome = chrome ?? {
@@ -249,7 +252,7 @@ class RowView: FlippedView {
             let tops = collapsible ? TextMeasure.lineTops(of: text, count: UserRowView.linesCounted, width: fit.textWidth) : []
             return UserRowView.height(fit, shown: UserRowView.Shown(textHeight: textHeight, lineTops: tops, open: false)) + row.below
         case .prose(let text, _):
-            return TextMeasure.height(of: text, width: width) + ProseRowView.gap + row.above
+            return TextMeasure.height(of: text, width: width) + ProseRowView.room(gapBelow: row.gapBelow) + row.above
         case .error(let text, let signIn):
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
@@ -291,7 +294,9 @@ class RowView: FlippedView {
             let shown = collapsible ? min(full, UserRowView.cutHeight + UserRowView.moreHeight) : full
             return shown + 34 + UserRowView.footHeight + AttachedFilesView.height(attachments, width: width)
         case .prose(let text, _):
-            guard let bubble = row.bubble else { return estimatedTextHeight(text.length, width: width) + ProseRowView.gap + row.above }
+            guard let bubble = row.bubble else {
+                return estimatedTextHeight(text.length, width: width) + ProseRowView.room(gapBelow: row.gapBelow) + row.above
+            }
             return estimatedTextHeight(text.length, width: ChatBubble.widest(width)) + bubble.above + bubble.top + bubble.bottom
         case .time:
             return TimeRowView.height
@@ -312,7 +317,7 @@ class RowView: FlippedView {
         case .page:
             return PageCardRowView.height
         case .member:
-            return MemberRowView.height
+            return MemberRowView.height(underLine: row.underLine)
         case .error(let text, let signIn):
             return estimatedTextHeight(text.length, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .changes(let content):
@@ -337,7 +342,8 @@ class RowView: FlippedView {
             return GapRowView.height
         case .queued(let content):
             let attachments = AttachedFilesView.height(content.attachments, width: width)
-            return estimatedTextHeight(content.text.length, width: width * 0.75) + 48 + QueuedRowView.footHeight + attachments
+            let room = row.underLine ? 48 - QueuedRowView.room : 48
+            return estimatedTextHeight(content.text.length, width: width * 0.75) + room + QueuedRowView.footHeight + attachments
         case .unknown:
             return 0
         }
@@ -807,6 +813,8 @@ final class MessageAvatarView: FlippedView {
 /// the turn with it or take it back into the composer. It stands where the user's messages do,
 /// dotted around instead of filled.
 final class QueuedRowView: RowView {
+    /// The room above and below the bubble; under a row that keeps the gap above it, none above.
+    static let room: CGFloat = 14
     /// The strip under the message, down to the bubble's edge, that holds the status and the buttons.
     static let footHeight: CGFloat = buttonGap + RowButton.metrics.height + buttonMargin
     private static let radius = Radius.xl
@@ -900,7 +908,8 @@ final class QueuedRowView: RowView {
         let textHeight = hasText ? text.height(forWidth: fit.textWidth) : 0
         let footY = top + files.height + between + textHeight
         let bubbleSize = CGSize(width: innerWidth + padding * 2, height: footY + Self.footHeight)
-        bubble.frame = CGRect(x: width - bubbleSize.width, y: 14, width: bubbleSize.width, height: bubbleSize.height)
+        let above = underLine ? 0 : Self.room
+        bubble.frame = CGRect(x: width - bubbleSize.width, y: above, width: bubbleSize.width, height: bubbleSize.height)
         attachments.frame = CGRect(x: padding, y: top, width: innerWidth, height: files.height)
         attachments.layout(width: innerWidth)
         text.place(CGRect(x: padding, y: top + files.height + between, width: fit.textWidth, height: textHeight))
@@ -917,7 +926,7 @@ final class QueuedRowView: RowView {
         clock.frame = CGRect(x: padding, y: lineY, width: clockSide, height: lineHeight)
         let statusX = clock.frame.maxX + 4
         status.frame = CGRect(x: statusX, y: lineY, width: max(0, statusEnd - statusX), height: lineHeight)
-        return bubbleSize.height + 14 + 14
+        return bubbleSize.height + above + Self.room
     }
 
     override func clearSelection() { text.clearSelection() }
@@ -1027,8 +1036,17 @@ final class ProseRowView: RowView {
             text.fadeIn(below: before.height)
         }
         fadesGrowth = false
-        return height + Self.gap + above
+        return height + above + Self.room(gapBelow: gapBelow)
     }
+
+    /// The room under prose: a gap to the next row, or the speaker's gap under its last baseline
+    /// when it ends the work above a message.
+    static func room(gapBelow: Bool) -> CGFloat {
+        gapBelow ? 3 + speakerGap - underLastBaseline : gap
+    }
+
+    /// How far the last line of prose reaches under its baseline: its room is trimmed to the font's.
+    private static let underLastBaseline = -Theme.proseFont.descender
 
     /// A chat's reply: its text inside its part of the bubble, which the row draws around it.
     private func layoutInBubble(width: CGFloat) -> CGFloat {
@@ -1250,15 +1268,27 @@ final class ToolRowView: RowView {
     private var folds = false
 
     static func height(_ row: RowModel) -> CGFloat {
+        guard !row.gapBelow else { return chatAbove(row) + titleBaseline + ProseRowView.speakerGap }
         guard case .fold = row.kind else { return rowHeight + row.above }
         return rowHeight + row.above + ruleGap * 2 + 1
+    }
+
+    /// Where the title's baseline stands in the row, under the room above it.
+    private static let titleBaseline: CGFloat = {
+        let box = scaled(18)
+        return (1 + (line - box) / 2).rounded() + (box - (titleFont.ascender - titleFont.descender)) / 2 + titleFont.ascender
+    }()
+
+    /// The room above a row in a chat: a fold's words stand where a bubble would, the others keep their own.
+    private static func chatAbove(_ row: RowModel) -> CGFloat {
+        guard case .fold = row.kind else { return row.above }
+        let gap = row.underLine ? 0 : ProseRowView.speakerGap
+        return max(0, (gap - titleBaseline + titleFont.capHeight).rounded(.up))
     }
 
     /// The header reaches past the row's sides by as much room as its icon has above it, so
     /// that what it lights up stands out while the icon lines up with the text.
     private static let line = rowHeight - 2
-    /// In a chat a fold's light, a point into its header, stands 4 points clear of the bubble of its answer.
-    private static let underBubble: CGFloat = 4 - 1
     private static let bleed = (line - iconSide) / 2
     private static let iconSize = IconSize.md
     private static let iconSide = PlatformImage.symbolSide(iconSize)
@@ -1445,23 +1475,28 @@ final class ToolRowView: RowView {
         // answer's bubble says when it was sent.
         rule.isHidden = !folds || chat
         stamp.isHidden = !folds || !Platform.hoverReveals || chat
-        above = folds && chat ? Self.underBubble : rowAbove
+        let chatFold = folds && chat
         let expanded = open == nil && hasDetail && (owner?.isExpanded(id: rowID) ?? false)
         // The rows of an open group stand in from the group's own.
         // A chat's fold under an answer starts its words where the bubble's text does; the Mac's
         // field draws them a little in from its side.
         let wordsIn = (title.natural.width - title.attributed.size().width) / 2
-        let inset: CGFloat = nested ? 24 : folds && chat ? ChatBubble.padding - wordsIn : 0
+        let inset: CGFloat = nested ? 24 : chatFold ? ChatBubble.padding - wordsIn : 0
         let width = width - inset
         let bleed = Self.bleed
         let middle = { (height: CGFloat) in (1 + (Self.line - height) / 2).rounded() }
-        header.frame = CGRect(x: inset - bleed, y: above, width: header.frame.width, height: Self.rowHeight)
-        icon.frame = CGRect(x: bleed, y: middle(Self.iconSide), width: Self.iconSide, height: Self.iconSide)
         let timeWidth: CGFloat = startedAt == nil ? 0 : scaled(58)
         let titleWidth = min(title.naturalWidth + 4, width - 60 - timeWidth)
         // A fold heads its turn, so its words start where the icons of the turn's work do.
         title.frame = CGRect(x: folds ? bleed : bleed + Self.iconSide + 8, y: middle(scaled(18)), width: titleWidth, height: scaled(18))
         shine.frame = title.frame
+        let baseline = title.frame.minY + title.baselineFromTop
+        // In a chat a fold's words stand as far below its answer's bubble as the working line's do,
+        // and right under a line, where a bubble would.
+        let chatAbove = (underLine ? 0 : ProseRowView.speakerGap) - baseline + Self.titleFont.capHeight
+        above = chatFold ? max(0, chatAbove.rounded(.up)) : rowAbove
+        header.frame = CGRect(x: inset - bleed, y: above, width: header.frame.width, height: Self.rowHeight)
+        icon.frame = CGRect(x: bleed, y: middle(Self.iconSide), width: Self.iconSide, height: Self.iconSide)
         chevron.isHidden = !hasDetail
         chevron.show(open ?? expanded ? .chevronDown : .chevronRight, size: .xs)
         chevron.frame = CGRect(x: title.frame.maxX + 2, y: middle(Self.chevronSide), width: Self.chevronSide, height: Self.chevronSide)
@@ -1473,10 +1508,11 @@ final class ToolRowView: RowView {
         let stampWidth = stamp.natural.width
         let stampX = max(width - stampWidth, header.frame.maxX + Self.stampGap)
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
-        // A closed fold under a chat's answer lets its light reach into the gap under it, so that
-        // the next message stands as far from its words as from a bubble.
-        let chatFold = folds && chat && open != true ? Self.bleed : 0
-        guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) - chatFold }
+        // The end of a turn's work in a chat keeps the gap under its words, as far as the next
+        // speaker's bubble stands from one above it.
+        let gap = gapBelow ? ProseRowView.speakerGap : 0
+        guard !gapBelow || expanded else { return above + baseline + gap }
+        guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
             showImages()
@@ -1495,7 +1531,7 @@ final class ToolRowView: RowView {
         }
         let detailHeight = bottom - padding
         detailSurface.frame = CGRect(x: inset + 30, y: Self.rowHeight + above + 3, width: width - 30, height: detailHeight + 2 * padding)
-        return Self.rowHeight + above + detailHeight + 2 * padding + 9
+        return Self.rowHeight + above + 3 + detailHeight + 2 * padding + (gapBelow ? gap : 6)
     }
 
     override func clearSelection() { detail.clearSelection() }
@@ -2899,8 +2935,9 @@ final class WorkingView: FlippedView {
         didSet { placeText() }
     }
 
-    /// Where its words' capitals start, from its top.
-    var capTop: CGFloat { text.frame.minY + text.baselineFromTop - Self.font.capHeight }
+    /// Where its words' baseline and capitals are, from its top.
+    var baseline: CGFloat { text.frame.minY + text.baselineFromTop }
+    var capTop: CGFloat { baseline - Self.font.capHeight }
 
     private func placeText() {
         let wordsIn = (text.natural.width - text.attributed.size().width) / 2

@@ -1021,7 +1021,14 @@ impl Render for TranscriptView {
             let key = |model: &RowModel| Some(rows::row_key(&model.row.id));
             let (element, pressed) = match &item {
                 Item::Top => return div().h(px(top)).into_any_element(),
-                Item::Bottom => return div().h(px(bottom)).into_any_element(),
+                Item::Bottom => {
+                    let last = match index.checked_sub(1).and_then(|above| items.get(above)) {
+                        Some(Item::Row(row)) => rows.get(*row),
+                        _ => None,
+                    };
+                    let room = bottom - rows::gap_below(last.map(|model| &model.row));
+                    return div().h(px(room.max(0.))).into_any_element();
+                }
                 Item::Row(row) => match rows.get(*row) {
                     Some(model) => {
                         let mut shown = drawn.borrow_mut();
@@ -1070,7 +1077,24 @@ impl Render for TranscriptView {
                     div()
                         .pl(px(rows::chat_face_room(&ctx, cx)
                             + if rows::is_chat(&ctx, cx) { rows::BUBBLE_PADDING } else { 0. }))
-                        .when(rows::is_chat(&ctx, cx), |line| line.pt(px(rows::chat_working_top(cx))))
+                        .when(rows::is_chat(&ctx, cx), |line| {
+                            let under = match index.checked_sub(1).and_then(|above| items.get(above)) {
+                                Some(Item::Row(row)) => rows.get(*row),
+                                Some(Item::Pending(row)) => pending.get(*row),
+                                _ => None,
+                            };
+                            let next = match items.get(index + 1) {
+                                Some(Item::Row(row)) => rows.get(*row),
+                                Some(Item::Pending(row)) => pending.get(*row),
+                                _ => None,
+                            };
+                            let under = under.map(|model| &model.row);
+                            let line = line.pt(px(rows::chat_working_top(under, cx)));
+                            match next.filter(|model| model.is_queued()) {
+                                Some(queued) => line.h(px(rows::chat_working_over_queued(under, &queued.row, cx))),
+                                None => line,
+                            }
+                        })
                         .child(rows::working_line(&activity, cx))
                         .into_any_element(),
                     None,
