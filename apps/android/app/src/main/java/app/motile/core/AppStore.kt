@@ -1916,6 +1916,13 @@ class AppStore(private val context: Context) {
         return server.label(offer, account)
     }
 
+    /** The effort a model runs at, the model's own when it is given none, where the model takes one; the one it was given while the server's models are not known. */
+    fun effort(effort: String?, model: String?, account: String, agent: Agent, serverID: String): String? {
+        val offered = server(serverID)?.models?.filter { it.agent == agent }.orEmpty()
+        val offer = Server.model(model, account, among = offered) ?: return effort?.takeIf { it.isNotEmpty() }
+        return if (offer.efforts.isEmpty()) null else botEffort(effort ?: "", offer)
+    }
+
     /** One account with its agent's models, as the composer's model menu lists them. */
     data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>)
 

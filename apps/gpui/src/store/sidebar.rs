@@ -266,11 +266,33 @@ impl Store {
         server.label(offer, account)
     }
 
-    /// The gateway's mark after the thread's model: it runs through the gateway, pinned or not.
-    pub fn model_gateway_mark(&self, thread: &ThreadInfo) -> GatewayMark {
-        self.gateway_mark_of(&thread.agent_account, thread.agent, &thread.server_id)
+    /// The effort a model runs at, the model's own when it is given none, where the model takes one;
+    /// the one it was given while the server's models are not known.
+    pub fn effort_of(
+        &self,
+        effort: Option<&str>,
+        model: Option<&str>,
+        account: &str,
+        agent: Agent,
+        server_id: &str,
+    ) -> Option<String> {
+        let given = effort.filter(|effort| !effort.is_empty()).map(str::to_string);
+        let offered: Vec<_> = self
+            .server(Some(server_id))
+            .map(|server| server.models.iter().filter(|offer| offer.agent == agent).cloned().collect())
+            .unwrap_or_default();
+        let account = Some(account).filter(|account| !account.is_empty());
+        let Some(offer) = Server::model(model, account, &offered) else { return given };
+        if offer.efforts.is_empty() {
+            return None;
+        }
+        match given {
+            Some(effort) if offer.effort_choices().contains(&effort) => Some(effort),
+            _ => Some(offer.default_effort.clone().unwrap_or_default()),
+        }
     }
 
+    /// The gateway's mark after a model: it runs through the gateway, pinned or not.
     pub fn gateway_mark_of(&self, account: &str, agent: Agent, server_id: &str) -> GatewayMark {
         let account = Some(account).filter(|account| !account.is_empty());
         let Some(server) = self.server(Some(server_id)) else { return GatewayMark::Hidden };

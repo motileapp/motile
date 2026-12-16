@@ -28,9 +28,6 @@ const CARD_LINE: f32 = 16.;
 const MEMBER_BELOW: f32 = 13.;
 /// A member's face beside its name alone, bare; its bubble's circle comes around it.
 const MEMBER_FACE: f32 = AVATAR_FACE.side();
-/// The time belongs to the message under it: it stands further from what is above it.
-const TIME_ABOVE: f32 = 20.;
-const TIME_BELOW: f32 = 8.;
 
 /// "Check the deploys · 9:00 · 1m 40s": its name, when it started, and how it went.
 pub fn routine_label(name: &str, at: f64, outcome: Option<RunOutcome>, detail: &str) -> String {
@@ -56,10 +53,15 @@ pub fn routine_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
 }
 
 /// A page the bot saved, as a card with its title and what it is for, which opens the page.
-pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+pub fn page_card_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut App) -> AnyElement {
     let RowKind::Page { slug, title, text, bot_id } = &model.row.kind else { return div().into_any_element() };
     let c = colors(cx);
-    let group = SharedString::from(format!("page-card-{}", model.row.id));
+    let card_id = ElementId::Name(SharedString::from(format!("{}-card", model.row.id)));
+    let button_id = ElementId::Name(SharedString::from(format!("{}-open-room", model.row.id)));
+    let (card_hover, button_hover) =
+        (crate::ui::hover_state(&card_id, window, cx), crate::ui::hover_state(&button_id, window, cx));
+    // Over its button only the button lights, as a file card's does.
+    let lit = *card_hover.read(cx) && !*button_hover.read(cx);
     let open = {
         let (store, chat_id, bot_id, slug) = (ctx.store.clone(), ctx.thread_id.clone(), bot_id.clone(), slug.clone());
         move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -71,8 +73,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
         .flex_none()
         .size(px(TILE_SIDE))
         .rounded(px(Radius::MD))
-        .bg(c.background_secondary_accent)
-        .group_hover(group.clone(), |tile| tile.bg(c.background_secondary_accent_stronger))
+        .bg(if lit { c.background_secondary_accent_stronger } else { c.background_secondary_accent })
         .flex()
         .items_center()
         .justify_center()
@@ -112,8 +113,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
             }
         });
     let card = div()
-        .id(SharedString::from(format!("{}-card", model.row.id)))
-        .group(group)
+        .id(card_id)
         .w_full()
         .max_w(px(CARD_WIDEST))
         .h(px(CARD_HEIGHT))
@@ -125,12 +125,12 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
         .rounded(px(Radius::LG))
         .border_1()
         .border_color(c.border)
-        .bg(c.background_secondary)
-        .hover(|card| card.bg(c.background_secondary_accent))
+        .bg(if lit { c.background_secondary_accent } else { c.background_secondary })
         .cursor_pointer()
+        .on_hover(crate::ui::track_hover(&card_hover))
         .child(tile)
         .child(words)
-        .child(div().ml(px(TILE_INSET - 4.)).child(button))
+        .child(div().id(button_id).ml(px(TILE_INSET - 4.)).on_hover(crate::ui::track_hover(&button_hover)).child(button))
         .on_click(open);
     let (above, below) = super::rows::box_margins(CARD_GAP, CARD_GAP, ctx, cx);
     let above = if model.row.under_line { 0. } else { above };
@@ -224,12 +224,12 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
 }
 
 /// When a chat's messages go on after a while or on another day, as a messenger's small line
-/// between them: "Today 9:41".
+/// between them: "Today 9:41". It is as tall as a line across the chat.
 pub fn time_row(label: &str, cx: &App) -> AnyElement {
     div()
-        .pt(px(TIME_ABOVE))
-        .pb(px(TIME_BELOW))
+        .h(px(super::rows::CHAT_LINE_HEIGHT))
         .flex()
+        .items_center()
         .justify_center()
         .text_size(TextSize::Xs)
         .text_color(colors(cx).muted_foreground)

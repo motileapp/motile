@@ -1963,6 +1963,16 @@ final class AppStore {
         return server.label(of: offer, account: account)
     }
 
+    /// The effort a model runs at, the model's own when it is given none, where the model takes one;
+    /// the one it was given while the server's models are not known.
+    func effort(_ effort: String?, of model: String?, account: String, of agent: Agent, on serverID: String) -> String? {
+        let offered = server(serverID)?.models.filter { $0.agent == agent } ?? []
+        guard let offer = Server.model(model, account: account, among: offered) else {
+            return effort.flatMap { $0.isEmpty ? nil : $0 }
+        }
+        return offer.efforts.isEmpty ? nil : BotSettingsDraft.effort(effort ?? "", of: offer)
+    }
+
     /// What the composer's model menu lists: each account with its agent's models, titled with
     /// its agent's name, and named when its agent has more than one.
     /// The Gateway account goes unnamed, as the gateway's symbol follows its title.

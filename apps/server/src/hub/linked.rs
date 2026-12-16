@@ -362,6 +362,7 @@ impl Hub {
             agent: own.agent,
             account: own.agent_account.clone(),
             model: own.model.clone().unwrap_or_default(),
+            effort: Some(own.effort.clone().unwrap_or_default()),
             access: own.access,
             origin: self.project_origin(&own.project_id).await,
             routine,

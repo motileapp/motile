@@ -64,10 +64,13 @@ class RowModel(
     val inFold: Boolean = false,
     /** In a chat it ends a turn's work and keeps the speaker's gap under its words itself. */
     val gapBelow: Boolean = false,
+    /** In a chat it is a line across, which stands further apart from the rows around it. */
+    val apart: Boolean = false,
 ) {
-    /** A message the user wrote, rather than an agent or a bot. */
+    /** A message the user wrote, rather than an agent or a bot, sent or queued. */
     val isUsersOwn: Boolean
         get() {
+            if (kind is Kind.Queued) return true
             val user = kind as? Kind.User ?: return false
             return user.avatar == MessageAvatar.None && user.sender.threadID.isEmpty() && user.senderBot == null
         }
@@ -205,13 +208,13 @@ class RowModel(
                 "note_end" -> Kind.NoteEnd
                 "agent" -> Kind.Agent(AgentContent(json))
                 "agents" -> Kind.Agents(AgentsContent(json))
-                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true, botID = bubble?.member?.botID), attached(json), json.string("status")))
+                "queued" -> Kind.Queued(QueuedContent(MessageText(json, muted = true, botID = bubble?.member?.botID), attached(json), json.string("status"), json.bool("after_own")))
                 "moved" -> MovedThread.of(json)?.let(Kind::Moved) ?: Kind.Unknown
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
             val above = bubble?.above ?: Typesetter.spaceAbove(json)
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"), json.bool("gap_below"))
+            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"), json.bool("gap_below"), json.bool("apart"))
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
@@ -223,7 +226,7 @@ class RowModel(
         ): RowModel {
             val message = MessageText(text, emptyList(), skills, muted = queued)
             val kind = if (queued) {
-                Kind.Queued(QueuedContent(message, attachments, "Queued"))
+                Kind.Queued(QueuedContent(message, attachments, "Queued", afterOwn))
             } else {
                 Kind.User(message, attachments, at, collapsible, afterOwn = afterOwn)
             }
@@ -246,13 +249,16 @@ enum class MessageAvatar(val raw: String?, val agent: Agent?) {
 
 /** Who sent a message the user didn't write, as the card its avatar opens says: the thread whose agent sent it, with the account and model it ran on then. */
 class MessageSender(
-    val threadID: String = "", val account: String = "", val model: String? = null, val note: String = "",
+    val threadID: String = "", val account: String = "", val model: String? = null,
+    /** "" for the model's default; null where it wasn't recorded. */
+    val effort: String? = null,
+    val note: String = "",
     /** The other server the sending agent's thread is on, and its name, for an agent of another server. */
     val serverID: String = "",
     val server: String = "",
 ) {
     constructor(json: JSON?) : this(
-        json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"),
+        json?.string("thread_id") ?: "", json?.string("account") ?: "", json?.optionalString("model"), json?.optionalString("effort"),
         json?.string("note") ?: "", json?.string("server_id") ?: "", json?.string("server") ?: "",
     )
 }
@@ -624,6 +630,8 @@ class QueuedContent(
     val attachments: List<AttachedFile>,
     /** How it waits: queued or held. */
     val status: String,
+    /** In a chat it is right under another message of the user's, and keeps a run's gap above it. */
+    val afterOwn: Boolean = false,
 )
 
 class TurnEndContent(json: JSON) {

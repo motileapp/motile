@@ -13,8 +13,6 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.bot.BotFacts
 import app.motile.core.BotInfo
-import app.motile.core.Server
-import app.motile.core.botEffort
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
 import app.motile.theme.TextSize
@@ -53,7 +51,7 @@ fun BotCard(botID: String, modifier: Modifier = Modifier) {
                 CardLine(store.modelLabel(bot.chat), proxied = store.modelProxied(bot.chat), pinned = store.modelPinned(bot.chat)) {
                     AgentIcon(bot.chat.agent, size = ThreadCard.iconSize)
                 }
-                bot.effort(server)?.let { effort -> CardLine(effortLabel(effort)) { Icon(effortSymbol(effort), ThreadCard.iconSize) } }
+                store.effort(bot.chat.effort, bot.chat.model, bot.chat.agentAccount, bot.chat.agent, bot.serverID)?.let { effort -> CardLine(effortLabel(effort)) { Icon(effortSymbol(effort), ThreadCard.iconSize) } }
                 CardLine(bot.chat.access.label) { Icon(bot.chat.access.symbol, ThreadCard.iconSize) }
                 server?.let { CardLine(it.shortName) { Icon(it.icon.symbol, ThreadCard.iconSize) } }
             }
@@ -62,16 +60,6 @@ fun BotCard(botID: String, modifier: Modifier = Modifier) {
             CardLine(routine) { Icon(Symbol.Repeat, ThreadCard.iconSize) }
         }
     }
-}
-
-/**
- * The effort it runs at, the model's own when it has none, where the model its label names takes one; the one it was given
- * while its server's models are not known.
- */
-private fun BotInfo.effort(server: Server?): String? {
-    val offered = server?.models?.filter { it.agent == chat.agent }.orEmpty()
-    val model = Server.model(chat.model, chat.agentAccount, among = offered) ?: return chat.effort?.takeIf { it.isNotEmpty() }
-    return if (model.efforts.isEmpty()) null else botEffort(chat.effort ?: "", model)
 }
 
 /** "Running Daily digest" while a routine runs, else the one that runs next. */

@@ -380,6 +380,8 @@ fun TranscriptView(
     contextFrom: String? = null,
     /** It shows in the panel, closer to the sides and the top, as the panel's composer is. */
     inPanel: Boolean = false,
+    /** It opens at its first row, as a bot's page does, instead of following the end. */
+    startsAtTop: Boolean = false,
 ) {
     val store = LocalStore.current
     val palette = LocalPalette.current
@@ -412,7 +414,7 @@ fun TranscriptView(
         }
     }
     val placed = remember(model, resets) { model.place?.let { entries.shownAt(it, density) } }
-    val follower = remember(model, resets) { Follower().apply { pinned = placed == null } }
+    val follower = remember(model, resets) { Follower().apply { pinned = placed == null && !startsAtTop } }
     val outlined = model.litReply
     val outline = remember(outlined?.serial) { Animatable(1f) }
     LaunchedEffect(outlined?.serial) {
@@ -421,7 +423,8 @@ fun TranscriptView(
         outline.animateTo(0f, tween(LitReply.FADES))
     }
     val state = remember(model, resets) {
-        placed?.let { (index, offset) -> LazyListState(index, offset) } ?: LazyListState(firstVisibleItemIndex = max(0, entries.size - 1))
+        placed?.let { (index, offset) -> LazyListState(index, offset) }
+            ?: LazyListState(firstVisibleItemIndex = if (startsAtTop) 0 else max(0, entries.size - 1))
     }
     val place by rememberUpdatedState {
         val pinned = if (follower.hold != null) follower.wasPinned else follower.pinned
@@ -757,7 +760,7 @@ fun TranscriptView(
                                 actions.chat && faces > 0.dp && (entries.getOrNull(index - 1) as? RowModel)?.kind is RowModel.Kind.User -> {}
                                 // Beside the name of the member at work, its line draws it.
                                 actions.chat && ((entries.getOrNull(index - 1) as? RowModel)?.kind as? RowModel.Kind.Member)?.working == true -> {
-                                    (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }?.let { WorkingBesideNameRoom(it.underLine) }
+                                    (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }?.let { WorkingBesideNameRoom(QueuedRow.above(it, chat = true)) }
                                 }
                                 // In a chat it starts where a bubble's text does, as a finished turn's fold.
                                 actions.chat -> {
@@ -765,7 +768,7 @@ fun TranscriptView(
                                     val queued = (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }
                                     WorkingLine(
                                         model.activity,
-                                        Modifier.padding(start = ChatBubbleView.padding).then(WorkingLine.chatTop(under, queued?.underLine)),
+                                        Modifier.padding(start = ChatBubbleView.padding).then(WorkingLine.chatTop(under, queued?.let { QueuedRow.above(it, chat = true) })),
                                     )
                                 }
                                 else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))

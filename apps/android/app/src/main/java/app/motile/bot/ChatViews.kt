@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -171,7 +172,12 @@ fun BotPageScreen(page: OpenPage) {
             if (info == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(ControlSize.Large.symbol) }
             } else {
-                key(page.slug) { TranscriptView(page.transcript, Modifier.fillMaxSize().navigationBarsPadding()) }
+                key(page.slug) { TranscriptView(
+                        page.transcript,
+                        Modifier.fillMaxSize().navigationBarsPadding(),
+                        contentPadding = PaddingValues(bottom = TranscriptView.composerGap),
+                        startsAtTop = true,
+                    ) }
             }
         }
     }

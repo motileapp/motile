@@ -63,6 +63,8 @@ struct MessageSender {
     let account: String
     /// Nil for the agent's default.
     let model: String?
+    /// "" for the model's default; nil where it wasn't recorded.
+    let effort: String?
     let note: String
     /// The server the sending thread is on, when it is another one, by id, and its name.
     let serverID: String?
@@ -74,6 +76,7 @@ struct MessageSender {
         threadID = json.string("thread_id")
         account = json.string("account")
         model = json.optionalString("model")
+        effort = json.optionalString("effort")
         note = json.string("note")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
@@ -206,6 +209,8 @@ final class RowModel {
     let inFold: Bool
     /// In a chat, the end of a turn's work, which keeps the speaker's gap under its words itself.
     let gapBelow: Bool
+    /// In a chat, a line across, which stands further apart from the rows around it.
+    let apart: Bool
     /// In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or
     /// the end of a turn's work.
     var keepsRoomBelow: Bool {
@@ -230,6 +235,7 @@ final class RowModel {
         self.underLine = underLine
         inFold = false
         gapBelow = false
+        apart = false
     }
 
     /// The row with what it shows changed, measured for the column's width as a decoded row is.
@@ -243,6 +249,7 @@ final class RowModel {
         underLine = row.underLine
         inFold = row.inFold
         gapBelow = row.gapBelow
+        apart = row.apart
         self.kind = kind
         self.measured = measured
     }
@@ -254,9 +261,10 @@ final class RowModel {
         underLine = json.bool("under_line")
         inFold = json.bool("in_fold")
         gapBelow = json.bool("gap_below")
+        apart = json.bool("apart")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
-        above = bubble.map(\.above) ?? (json.string("kind") == "user" ? UserRowView.chatAbove(json) : Typesetter.spaceAbove(json))
+        above = bubble.map(\.above) ?? (["user", "queued"].contains(json.string("kind")) ? UserRowView.chatAbove(json) : Typesetter.spaceAbove(json))
         below = json.bool("work_below") ? ProseRowView.speakerGap : 0
         switch json.string("kind") {
         case "user":
@@ -333,14 +341,14 @@ final class RowModel {
     ) -> RowModel {
         let typeset = NSMutableAttributedString(attributedString: Typesetter.chat(text, color: queued ? Theme.mutedForeground : Theme.foreground))
         SkillChip.set(skills, in: typeset)
+        let above = afterOwn ? ProseRowView.runGap : ProseRowView.speakerGap
         guard !queued else {
             let content = QueuedContent(text: typeset, attachments: attachments, status: "Queued")
-            return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content), underLine: underLine)
+            return RowModel(id: pendingID, itemID: pendingID, kind: .queued(content), underLine: underLine, above: above)
         }
         let kind = Kind.user(
             text: typeset, attachments: attachments, at: Date().timeIntervalSince1970, collapsible: collapsible, avatar: .none,
             sender: MessageSender(json: [:]))
-        let above = afterOwn ? ProseRowView.runGap : ProseRowView.speakerGap
         return RowModel(id: pendingID, itemID: pendingID, kind: kind, underLine: underLine, above: above)
     }
 
@@ -370,8 +378,9 @@ final class RowModel {
         return false
     }
 
-    /// A message the user wrote, rather than an agent or a bot.
+    /// A message the user wrote, rather than an agent or a bot, sent or queued.
     var isUsersOwn: Bool {
+        if case .queued = kind { return true }
         guard case .user(_, _, _, _, let avatar, let sender) = kind else { return false }
         return avatar == .none && sender.threadID.isEmpty && sender.bot == nil
     }

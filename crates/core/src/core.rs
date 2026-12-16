@@ -5168,6 +5168,7 @@ impl Core {
             agent: thread.agent,
             account: thread.agent_account.clone(),
             model: thread.model.clone().unwrap_or_default(),
+            effort: Some(thread.effort.clone().unwrap_or_default()),
             server: None,
         }
     }
@@ -8481,6 +8482,7 @@ impl Core {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }];
         let saved = |_: &str, _: u32| Some(state.clone()).filter(|state| !state.is_null());
         let outs = open.programs.dress(&mut rows, &saved);
@@ -9450,6 +9452,7 @@ mod tests {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         };
         let rows: Vec<Row> = (0..500).map(row).collect();
         let ids = |rows: &[Row]| rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
