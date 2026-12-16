@@ -141,7 +141,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
 pub fn member_row(model: &RowModel, cx: &App) -> AnyElement {
     let RowKind::Member { name, drawing, color, .. } = &model.row.kind else { return div().into_any_element() };
     let color = face_color(color, cx);
-    let top = first_name_top(cx);
+    let top = first_name_top(model.row.under_line, cx);
     div()
         .pt(px(top))
         .pb(px(MEMBER_BELOW - NAME_LINE / 2.))

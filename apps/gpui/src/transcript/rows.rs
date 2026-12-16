@@ -11,8 +11,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
-    AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind,
-    StateCount, Tool,
+    AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, Row,
+    RowKind, StateCount, Tool,
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
@@ -63,8 +63,6 @@ const CHAT_SPEAKER_GAP: f32 = 18.;
 /// What a bot's bubble, and a box of code or a program in a chat, leave of the column beside them,
 /// so that a long reply still reads as one side's.
 const CHAT_BESIDE: f32 = 48.;
-/// The room between the bubble of a chat's answer and the light of its fold under it.
-const CHAT_FOLD_GAP: f32 = 4.;
 const CODE_HEADER: f32 = META_HEIGHT + 8.;
 const CODE_BOTTOM: f32 = 12.;
 /// The room under a box of code in a reply's prose.
@@ -785,7 +783,20 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
     if chat {
         return column.into_any_element();
     }
-    div().pt(px(PROSE_ABOVE + above)).pb(px(PROSE_GAP)).child(column).into_any_element()
+    let below =
+        if model.row.gap_below && is_chat(ctx, cx) { CHAT_SPEAKER_GAP - under_prose_baseline(cx) } else { PROSE_GAP };
+    div().pt(px(PROSE_ABOVE + above)).pb(px(below)).child(column).into_any_element()
+}
+
+/// How far the last line of prose reaches under its baseline, its box pulled in as the Mac's.
+fn under_prose_baseline(cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+    let size = px(theme::PROSE_SIZE.points());
+    let ascent = f32::from(system.ascent(id, size));
+    let descent = f32::from(system.descent(id, size)).abs();
+    let line = theme::PROSE_LINE_HEIGHT;
+    line - (line - ascent - descent) / 2. - ascent - trim(theme::PROSE_SIZE, line).round()
 }
 
 /// The part of a chat message's bubble a row is.
@@ -818,8 +829,8 @@ fn face_top(rise: f32, top: f32, bottom: f32, line: f32) -> f32 {
 }
 
 /// Where a group chat's first bubble of a speaker puts its name's line, from the row's top.
-pub(super) fn first_name_top(cx: &App) -> f32 {
-    CHAT_SPEAKER_GAP + ChatText::of(cx).name_top
+pub(super) fn first_name_top(under_line: bool, cx: &App) -> f32 {
+    (if under_line { 0. } else { CHAT_SPEAKER_GAP }) + ChatText::of(cx).name_top
 }
 
 /// Whether the rows are a bot's or a group chat's, which read as a messenger's.
@@ -1621,6 +1632,9 @@ fn user_row(
 /// A message that waits for the agent: what it says, how it waits, and the buttons that steer
 /// the turn with it or take it back into the composer. It stands where the user's messages do,
 /// dotted around instead of filled.
+/// The room above and below a waiting message; under a row that keeps the gap above it, none above.
+pub(super) const QUEUED_ROOM: f32 = 14.;
+
 fn queued_row(
     model: &RowModel,
     shown: Message,
@@ -1705,7 +1719,8 @@ fn queued_row(
                 }),
         );
     div()
-        .py(px(14.))
+        .pt(px(if model.row.under_line { 0. } else { QUEUED_ROOM }))
+        .pb(px(QUEUED_ROOM))
         .flex()
         .justify_end()
         .child(
@@ -2008,6 +2023,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
     };
     let chevron_open = if toggles_in_core { line.open } else { expanded_here };
     let above = model.above();
+    let gap_below = model.row.gap_below && is_chat(ctx, cx);
 
     let gap = if line.asks { "  " } else { " " };
     let mut text = if line.target.is_empty() { line.verb.clone() } else { format!("{}{gap}", line.verb) };
@@ -2055,10 +2071,14 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .flex_none()
         .max_w_full()
         .ml(px(inset - bleed))
-        .mt(px(if chat_fold { CHAT_FOLD_GAP } else { 1. + above }))
-        // A closed fold under a chat's answer lets its light reach into the gap under it, so that
-        // the next message stands as far from its words as from a bubble.
-        .mb(px(if chat_fold && !chevron_open { 1. - bleed } else { 1. }))
+        .mt(px(if chat_fold { chat_fold_top(model.row.under_line, cx) } else { 1. + above }))
+        // The end of a turn's work in a chat keeps the gap under its words, as far as the next
+        // speaker's bubble stands from one above it.
+        .mb(px(if gap_below && detail.is_none() {
+            tool_baseline(cx) + CHAT_SPEAKER_GAP - (TOOL_ROW_HEIGHT - 2.)
+        } else {
+            1.
+        }))
         .h(px(TOOL_ROW_HEIGHT - 2.))
         .pl(px(bleed))
         .pr(px(end))
@@ -2115,6 +2135,7 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         });
 
     let Some(started) = started else {
+        let detail = detail.map(|detail| if gap_below { detail.mb(px(CHAT_SPEAKER_GAP)) } else { detail });
         return div().flex().flex_col().child(header.self_start()).children(detail).into_any_element();
     };
     // A fold heads its turn: when the turn started is at its right while the pointer is over it,
@@ -2763,20 +2784,68 @@ pub fn started_by(end: bool, parent: &str, ctx: &RowContext, cx: &App) -> AnyEle
         .into_any_element()
 }
 
+/// Where a tool call's words have their baseline, from the top of its light, in whose middle they stand.
+fn tool_baseline(cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+    let size = px(TextSize::Sm.points());
+    let ascent = f32::from(system.ascent(id, size));
+    let descent = f32::from(system.descent(id, size)).abs();
+    (TOOL_ROW_HEIGHT - 2. - ascent - descent) / 2. + ascent
+}
+
+/// How far below a chat's answer its fold's light starts, which puts its words as far below the
+/// bubble as the working line's are, and right under a line where a bubble would stand.
+fn chat_fold_top(under_line: bool, cx: &App) -> f32 {
+    let system = cx.text_system();
+    let id = system.resolve_font(&font(theme::UI_FONT, FontWeight::NORMAL, false));
+    let cap = f32::from(system.cap_height(id, px(TextSize::Sm.points())));
+    let gap = if under_line { 0. } else { CHAT_SPEAKER_GAP };
+    (gap - tool_baseline(cx) + cap).ceil().max(0.)
+}
+
+/// The speaker's gap a chat's row keeps under its words, which the room under the last row takes in.
+pub(super) fn gap_below(row: Option<&Row>) -> f32 {
+    if row.is_some_and(|row| row.gap_below) { CHAT_SPEAKER_GAP } else { 0. }
+}
+
+/// In a chat, whether what comes under the row keeps no gap of its own: the time, a line across,
+/// or the end of a turn's work.
+pub(super) fn keeps_room_below(row: &Row) -> bool {
+    row.gap_below
+        || matches!(
+            row.kind,
+            RowKind::Time { .. } | RowKind::Compaction { .. } | RowKind::ServerNote { .. } | RowKind::Routine { .. }
+        )
+}
+
 const WORKING_PAD: f32 = 5.;
 const WORKING_LINE: f32 = 18.;
 
 /// How far below a chat's last bubble the working line stands, which puts its words as far below
-/// it as the next speaker's bubble would be.
-pub(super) fn chat_working_top(cx: &App) -> f32 {
+/// it as the next speaker's bubble would be, or right under a row that keeps its own room.
+pub(super) fn chat_working_top(under: Option<&Row>, cx: &App) -> f32 {
+    let (baseline, cap) = working_words(cx);
+    let gap = if under.is_some_and(keeps_room_below) { 0. } else { CHAT_SPEAKER_GAP };
+    (gap - (baseline - cap)).ceil()
+}
+
+/// How tall the working line stands over a waiting message in a chat, which puts the message a
+/// speaker's gap under its words, as under a fold.
+pub(super) fn chat_working_over_queued(under: Option<&Row>, queued: &Row, cx: &App) -> f32 {
+    let room = if queued.under_line { 0. } else { QUEUED_ROOM };
+    chat_working_top(under, cx) + working_words(cx).0 + CHAT_SPEAKER_GAP - room
+}
+
+/// The working line's baseline from its top, and its words' cap height.
+fn working_words(cx: &App) -> (f32, f32) {
     let system = cx.text_system();
     let id = system.resolve_font(&digits_font(FontWeight::NORMAL));
     let size = px(TextSize::Sm.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
     let cap = f32::from(system.cap_height(id, size));
-    let cap_top = WORKING_PAD + (WORKING_LINE - ascent - descent) / 2. + ascent - cap;
-    (CHAT_SPEAKER_GAP - cap_top).ceil()
+    (WORKING_PAD + (WORKING_LINE - ascent - descent) / 2. + ascent, cap)
 }
 
 /// Shown under the transcript while the agent is at work or waits for an approval.

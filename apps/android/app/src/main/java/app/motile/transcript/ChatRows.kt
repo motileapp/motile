@@ -327,9 +327,9 @@ private object MemberRowFace {
 
 /** Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its place. */
 @Composable
-fun MemberRow(member: GroupFace) {
+fun MemberRow(member: GroupFace, underLine: Boolean) {
     val palette = LocalPalette.current
-    val nameTop = ChatBubble.speakerGap.dp + ChatText.room(LocalDensity.current).nameTop
+    val nameTop = (if (underLine) 0.dp else ChatBubble.speakerGap.dp) + ChatText.room(LocalDensity.current).nameTop
     val column = ChatBubbleView.facesColumn
     Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = scaled(4f).dp)) {
         Text(member.name, style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)

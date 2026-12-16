@@ -62,6 +62,10 @@ pub struct Row {
     /// words do.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub in_fold: bool,
+    /// In a chat it ends its turn's work and keeps the speaker's gap under its words itself, so
+    /// that the row under it keeps none of its own.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub gap_below: bool,
 }
 
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
@@ -1336,6 +1340,7 @@ impl Transcript {
                 bubble: None,
                 under_line: false,
                 in_fold: false,
+                gap_below: false,
             }));
         }
         name_servers(&mut shown, &self.places);
@@ -1494,6 +1499,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         bubble: None,
         under_line: false,
         in_fold: false,
+        gap_below: false,
     };
     queued.map(row).collect()
 }
@@ -1523,6 +1529,7 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         }),
     );
 }
@@ -1585,6 +1592,7 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
                 bubble: None,
                 under_line: false,
                 in_fold: false,
+                gap_below: false,
             }),
         );
     }
@@ -1754,6 +1762,7 @@ fn present_turn<'a>(
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         }));
         if !open {
             if !part.chat {
@@ -1825,6 +1834,7 @@ fn present_turn<'a>(
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -1877,6 +1887,7 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         bubble: None,
         under_line: false,
         in_fold: false,
+        gap_below: false,
     })
 }
 
@@ -2025,6 +2036,7 @@ fn present_agents<'a>(
         bubble: None,
         under_line: false,
         in_fold: false,
+        gap_below: false,
     }));
     if !open {
         return;
@@ -2224,6 +2236,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         bubble: None,
         under_line: false,
         in_fold: false,
+        gap_below: false,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2415,6 +2428,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         }));
     }
     if !open {
@@ -2430,6 +2444,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         bubble: None,
         under_line: false,
         in_fold: false,
+        gap_below: false,
     }));
 }
 
@@ -2804,6 +2819,8 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
             && speakers[index - 1].is_some()
             && items_of[index - 1] == items_of[index]
     };
+    // A fold, and what an open one shows, ends its turn: a message after it is the next turn's.
+    let folded = |row: &Row| matches!(row.kind, RowKind::Fold { .. }) || in_folds.get(&row.id) == Some(&true);
     let mut start = 0;
     while start < shown.len() {
         if speakers[start].is_none() {
@@ -2814,6 +2831,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
         let wide = end - start > 1 || !matches!(shown[start].kind, RowKind::Prose { .. });
         let after_work = start > 0
             && work[start - 1]
+            && !folded(&shown[start - 1])
             && messages_before[start - 1] == messages_before[start]
             && turn_of(&shown[start - 1]) == turn_of(&shown[start]);
         let member = speakers[start]
@@ -2844,6 +2862,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     }
     for index in 1..shown.len() {
         if work[index]
+            && !matches!(shown[index].kind, RowKind::Fold { .. })
             && let RowKind::User { work_below, .. } = &mut shown[index - 1].to_mut().kind
         {
             *work_below = true;
@@ -2861,6 +2880,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     }
     let time_after = put_times(shown, &by_id, &in_folds);
     mark_runs(shown);
+    mark_gaps_below(shown);
     mark_under_lines(shown);
     time_after
 }
@@ -2900,7 +2920,8 @@ fn mark_runs(shown: &mut [Cow<'_, Row>]) {
     let mut run: Option<(Option<String>, usize)> = None;
     let mut ends = Vec::new();
     for (index, row) in shown.iter_mut().enumerate() {
-        let breaks = matches!(row.kind, RowKind::User { .. } | RowKind::Queued { .. }) || across(&row.kind);
+        let breaks = matches!(row.kind, RowKind::User { .. } | RowKind::Queued { .. } | RowKind::Fold { .. })
+            || across(&row.kind);
         let Some(who) = speaker(row) else {
             if breaks && let Some((_, last)) = run.take() {
                 ends.push(last);
@@ -2927,11 +2948,30 @@ fn mark_runs(shown: &mut [Cow<'_, Row>]) {
     }
 }
 
-/// A row right under the time or a line, as a bot's "Updated description", keeps no gap of its own
-/// above it, so that the line stands as far from the rows under it as it means to.
+/// A closed fold, or the last call an open one shows, keeps the gap under its words, unless the
+/// time or a line comes next, which keeps its own room.
+fn mark_gaps_below(shown: &mut [Cow<'_, Row>]) {
+    for index in 0..shown.len() {
+        let ends_work = match shown[index].kind {
+            RowKind::Fold { open, .. } => !open,
+            RowKind::Tool { .. } | RowKind::Group { .. } | RowKind::Thinking { .. } | RowKind::Prose { .. } => {
+                shown[index].in_fold && shown.get(index + 1).is_none_or(|next| !next.in_fold)
+            }
+            _ => false,
+        };
+        if ends_work && shown.get(index + 1).is_none_or(|next| !across(&next.kind)) {
+            shown[index].to_mut().gap_below = true;
+        }
+    }
+}
+
+/// A row right under the time, a line, as a bot's "Updated description", or the work that keeps
+/// the gap under it keeps no gap of its own above it, so that what is above stands as far from it
+/// as it means to. A waiting message gives its room to the working line while one stands above it.
 fn mark_under_lines(shown: &mut [Cow<'_, Row>]) {
     for index in 1..shown.len() {
-        if !across(&shown[index - 1].kind) {
+        let above = &shown[index - 1];
+        if !across(&above.kind) && !above.gap_below {
             continue;
         }
         shown[index].to_mut().under_line = true;
@@ -3015,6 +3055,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>, in_fol
                 bubble: None,
                 under_line: false,
                 in_fold: false,
+                gap_below: false,
             };
             shown.insert(index, Cow::Owned(time));
             index += 1;
@@ -3096,6 +3137,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
             bubble: None,
             under_line: false,
             in_fold: false,
+            gap_below: false,
         });
     }
     rows
@@ -5206,6 +5248,87 @@ mod tests {
             })
             .collect();
         assert_eq!(gaps, [("user", true), ("agent", false), ("bubble", true), ("user", false), ("bubble", false)]);
+    }
+
+    #[test]
+    fn a_bot_s_message_after_its_turn_s_fold_starts_a_run_of_its_own() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Ask an agent in the background")),
+            call("t1", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded),
+            assistant("a", 2, "An agent is on it."),
+            item("e1", 3, ItemKind::TurnEnd { summary: summary() }),
+            call("t2", 4, "Read", serde_json::json!({"file_path": "b.rs"}), ToolStatus::Succeeded),
+            assistant("b", 5, "It found nothing."),
+            item("e2", 6, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        let bubbles = |chat: &Transcript| -> Vec<(bool, bool, bool)> {
+            let bubbles = chat.rows().iter().filter_map(|row| row.bubble.as_ref());
+            bubbles.map(|bubble| (bubble.first, bubble.last, bubble.after_work)).collect()
+        };
+        let gaps = |chat: &Transcript| -> Vec<(bool, bool)> {
+            chat.rows().iter().skip(2).map(|row| (row.gap_below, row.under_line)).collect()
+        };
+        assert_eq!(outline(&chat), ["time", "user", "An agent is on it.", "fold", "It found nothing.", "fold"]);
+        assert_eq!(bubbles(&chat), [(true, true, false), (true, true, false)]);
+        assert_eq!(
+            gaps(&chat),
+            [(false, false), (true, false), (false, true), (true, false)],
+            "a fold keeps the gap under it, and the message under it keeps none"
+        );
+        chat.toggle(&chat.rows()[3].id.clone());
+        assert_eq!(
+            outline(&chat),
+            ["time", "user", "An agent is on it.", "fold open", "Read a.rs", "It found nothing.", "fold"]
+        );
+        assert_eq!(bubbles(&chat), [(true, true, false), (true, true, false)], "nor after what an open fold shows");
+        assert_eq!(
+            gaps(&chat),
+            [(false, false), (false, false), (true, false), (false, true), (true, false)],
+            "an open fold's last call keeps it"
+        );
+    }
+
+    #[test]
+    fn a_fold_under_a_message_keeps_the_only_gap_between_them() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Look into it")),
+            call("t1", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded),
+            item("u2", 2, said("And the tests")),
+            assistant("a", 3, "Both look fine."),
+            item("e", 4, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        let users: Vec<(bool, bool)> = chat
+            .rows()
+            .iter()
+            .filter_map(|row| match row.kind {
+                RowKind::User { work_below, .. } => Some((work_below, row.under_line)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outline(&chat)[1..3], ["user", "fold"]);
+        assert_eq!(users, [(false, true), (false, true)], "the first under the time, the second under the fold");
+
+        let fold = chat.rows()[2].id.clone();
+        chat.load(vec![
+            item("u", 0, said("Look into it")),
+            call("t1", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded),
+            assistant("p", 2, "The tests are next."),
+            item("u2", 3, said("And the docs")),
+            assistant("a", 4, "Both look fine."),
+            item("e", 5, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        chat.toggle(&fold);
+        let gaps: Vec<(bool, bool)> = chat.rows()[3..6].iter().map(|row| (row.gap_below, row.under_line)).collect();
+        assert_eq!(outline(&chat)[3..6], ["Read a.rs", "The tests are next.", "user"]);
+        assert_eq!(
+            gaps,
+            [(false, false), (true, false), (false, true)],
+            "what it said before the steer ends the open fold"
+        );
     }
 
     #[test]

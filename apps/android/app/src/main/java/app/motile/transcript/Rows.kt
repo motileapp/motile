@@ -62,7 +62,13 @@ class RowModel(
     val underLine: Boolean = false,
     /** In a chat it is the work of the open fold under an answer, and starts where the fold's words do. */
     val inFold: Boolean = false,
+    /** In a chat it ends a turn's work and keeps the speaker's gap under its words itself. */
+    val gapBelow: Boolean = false,
 ) {
+    /** In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or the end of a turn's work. */
+    val keepsRoomBelow: Boolean
+        get() = gapBelow || kind is Kind.TimeLine || kind is Kind.Compaction || kind is Kind.Routine || kind is Kind.ServerNote
+
     sealed interface Kind {
         /** `collapsible` when it is long enough to be shown cut, with a button that shows the rest. */
         class User(
@@ -195,7 +201,7 @@ class RowModel(
                 else -> Kind.Unknown
             }
             val above = bubble?.above ?: Typesetter.spaceAbove(json)
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"))
+            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"), json.bool("gap_below"))
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
