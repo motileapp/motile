@@ -247,7 +247,7 @@ impl Harness {
         }
         // Everything the server started ends with it, as it does when a server's process stops.
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+            tokio::task::spawn_blocking(move || runtime.shutdown_timeout(TIMEOUT)).await.unwrap();
         }
         let port = self.address.direct.map(|address| address.port());
         let account = self.account.as_ref();
@@ -858,13 +858,20 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
     let project_id = new_thread.project_id.clone();
     connection.request(&Request::Skills { project_id: project_id.clone() }).await.unwrap();
     let mut follow = connection.follow(&Request::WatchSkills).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
 
+    // The client isn't told when the server starts sending, so the skill is written until it is sent.
     let skill = Path::new(&harness.folder("project")).join(".claude/skills/deploy");
     std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(skill.join("SKILL.md"), "---\nname: deploy\ndescription: Deploy the app\n---\n").unwrap();
+    let writing = tokio::spawn(async move {
+        for edit in 0..TIMEOUT.as_millis() / 500 {
+            let text = format!("---\nname: deploy\ndescription: Deploy the app {edit}\n---\n");
+            std::fs::write(skill.join("SKILL.md"), text).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+    });
 
-    let pushed = tokio::time::timeout(Duration::from_secs(20), follow.next()).await.expect("the skills are sent");
+    let pushed = tokio::time::timeout(TIMEOUT, follow.next()).await.expect("the skills are sent");
+    writing.abort();
     let Ok(Some(Message::ProjectSkills { project_id: pushed_project, accounts })) = pushed else {
         panic!("skills sent: {pushed:?}")
     };
