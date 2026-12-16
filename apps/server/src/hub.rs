@@ -22,14 +22,14 @@ use motile_protocol::file_links;
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
 use motile_protocol::voice::VoiceWord;
 use motile_protocol::wire::{
-    AccountSkills, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo, AgentLimits, AgentNotice,
-    AgentUpdate, AllServers, Approval, BackupState, BranchInstructions, CONTINUE_PROMPT, ChangedFile, ContextUsed,
-    ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage, GitStatus, HandoffEnd,
-    Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread, NoticeEvent,
-    OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest, PullRequestAction,
-    QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason, ServerUpdate, Skill,
-    SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome,
-    TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
+    AccountSkills, AccountSwitching, ActionRecord, Activity, Actor, ActorKind, Agent, AgentAccount, AgentInfo,
+    AgentLimits, AgentNotice, AgentUpdate, AllServers, Approval, BackupState, BranchInstructions, CONTINUE_PROMPT,
+    ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage,
+    GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread,
+    NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest,
+    PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason,
+    ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges,
+    TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
 };
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
@@ -120,6 +120,8 @@ const MODELS: &str = "models";
 const BRANCH_INSTRUCTIONS: &str = "branch_instructions";
 const CONTINUE_AFTER_LIMITS: &str = "continue_after_limits";
 const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
+const PICK_ACCOUNT_FOR_NEW_THREADS: &str = "pick_account_for_new_threads";
+const SWITCH_ACCOUNTS_AT_LIMITS: &str = "switch_accounts_at_limits";
 const COMPUTER_USE: &str = "computer_use";
 const ALL_SERVERS: &str = "all_servers";
 const PREFERENCES: &str = "preferences";
@@ -239,6 +241,7 @@ pub struct Hub {
     /// id, with when they were archived then.
     pull_requests_looked_up: std::sync::Mutex<HashMap<String, u64>>,
     continue_settings: std::sync::Mutex<ContinueSettings>,
+    account_switching: std::sync::Mutex<AccountSwitching>,
     /// The threads whose agents the last restart cut off that go on once the server serves.
     to_continue: std::sync::Mutex<Vec<String>>,
     /// The server is about to stop: its agents are let go, and nothing new starts.
@@ -720,6 +723,7 @@ impl Hub {
             merged_cleanups: tokio::sync::Notify::new(),
             pull_requests_looked_up: std::sync::Mutex::default(),
             continue_settings: std::sync::Mutex::new(continue_settings),
+            account_switching: std::sync::Mutex::new(kept_account_switching(&store)),
             to_continue: std::sync::Mutex::new(to_continue),
             closing: AtomicBool::new(false),
             update: std::sync::Mutex::default(),
@@ -1140,6 +1144,7 @@ impl Hub {
             branch_instructions: self.branch_instructions(),
             pull_request_settings: self.pull_request_settings(),
             continue_settings: self.continue_settings(),
+            account_switching: self.account_switching(),
             update: *self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
@@ -1592,6 +1597,24 @@ impl Hub {
         Ok(())
     }
 
+    fn account_switching(&self) -> AccountSwitching {
+        *self.account_switching.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub fn set_account_switching(&self, new_threads: Option<bool>, at_limits: Option<bool>) -> anyhow::Result<()> {
+        let mut settings = self.account_switching();
+        if let Some(on) = new_threads {
+            self.store.set_setting(PICK_ACCOUNT_FOR_NEW_THREADS, Some(if on { "true" } else { "false" }))?;
+            settings.new_threads = on;
+        }
+        if let Some(on) = at_limits {
+            self.store.set_setting(SWITCH_ACCOUNTS_AT_LIMITS, Some(if on { "true" } else { "false" }))?;
+            settings.at_limits = on;
+        }
+        *self.account_switching.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        Ok(())
+    }
+
     /// Runs the computer use driver while it is on, and tells every client how it stands.
     pub fn keep_computer_use_running(self: &Arc<Self>) {
         self.computer_use.keep_running();
@@ -1912,11 +1935,9 @@ impl Hub {
     }
 
     /// Moves the threads the limit of one of the server's own accounts stopped to another account of
-    /// their agent with room, when the preference asks for it, and says which moved, to continue
-    /// there.
+    /// their agent with room, when the settings ask for it, and says which moved, to continue there.
     async fn switch_accounts_at_limits(&self) -> Vec<String> {
-        let switches = self.preferences().get(select::SWITCH_AT_LIMITS).is_some_and(|kept| kept.value == true);
-        if !switches {
+        if !self.account_switching().at_limits {
             return vec![];
         }
         let Some((read, limits)) = self.limits.lock().await.clone() else { return vec![] };
@@ -8025,6 +8046,21 @@ fn news(found: &PullRequestDetail, before: &Seen, now: &Seen) -> Option<String> 
     Some(text.join("\n"))
 }
 
+/// Which account the server's threads take by themselves. A setting the server never kept starts from
+/// the account's preference the clients kept before the server did.
+fn kept_account_switching(store: &Store) -> AccountSwitching {
+    let preferences: Preferences =
+        store.setting(PREFERENCES).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default();
+    let kept = |setting: &str, preference: &str| match store.setting(setting) {
+        Some(value) => value == "true",
+        None => preferences.get(preference).is_some_and(|kept| kept.value == true),
+    };
+    AccountSwitching {
+        new_threads: kept(PICK_ACCOUNT_FOR_NEW_THREADS, "providerLimits.manageNewThreads"),
+        at_limits: kept(SWITCH_ACCOUNTS_AT_LIMITS, "providerLimits.switchAtLimits"),
+    }
+}
+
 /// Whether the account a thread waits on reads room in every window again. A limit refuses before
 /// its window says 100%, so the window it waits on, the one resetting at `waits_for`, has room only
 /// once a refill emptied it or began it again.
@@ -8106,6 +8142,25 @@ async fn refuse_terminal<W: tokio::io::AsyncWrite + Unpin>(send: &mut W, message
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn account_switching_starts_from_the_preferences_until_the_server_keeps_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        assert_eq!(kept_account_switching(&store), AccountSwitching::default());
+
+        let preference = |value: bool| motile_protocol::wire::Preference { value: value.into(), changed_at: 1.0 };
+        let preferences = Preferences::from([
+            ("providerLimits.manageNewThreads".to_string(), preference(true)),
+            ("providerLimits.switchAtLimits".to_string(), preference(false)),
+        ]);
+        store.set_setting(PREFERENCES, Some(&serde_json::to_string(&preferences).unwrap())).unwrap();
+        assert_eq!(kept_account_switching(&store), AccountSwitching { new_threads: true, at_limits: false });
+
+        store.set_setting(PICK_ACCOUNT_FOR_NEW_THREADS, Some("false")).unwrap();
+        store.set_setting(SWITCH_ACCOUNTS_AT_LIMITS, Some("true")).unwrap();
+        assert_eq!(kept_account_switching(&store), AccountSwitching { new_threads: false, at_limits: true });
+    }
 
     #[test]
     fn a_gateway_account_refilled_before_its_reset_ends_the_wait_of_its_threads() {

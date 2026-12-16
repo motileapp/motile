@@ -26,10 +26,10 @@ use motile_protocol::screen::{Packet, ScreenInput, ScreenUpdate};
 use motile_protocol::terminal::TerminalInput;
 use motile_protocol::voice::{ModelAction, VoiceEngine, VoiceWord};
 use motile_protocol::wire::{
-    Access, AccountSkills, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket, ComputerUse,
-    ComputerUseState, ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt, Message,
-    NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap, Skill,
-    Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
+    Access, AccountSkills, AccountSwitching, Activity, Actor, Agent, AgentLimits, AllServers, Bot, BotFile, Bucket,
+    ComputerUse, ComputerUseState, ContinueSettings, FileKind, GroupChat, Item, ItemKind, MachineStats, Media, MediaAt,
+    Message, NewThread, PageAt, Preference, Preferences, Project, PullRequestSettings, Request, ServerInfo, ServerMap,
+    Skill, Thread, ThreadChange, ThreadMatch, ToolStatus, Worktree, WorktreeCleanup, WriterPick, WriterPurpose,
     bot_of_project, bot_project_id, group_of_project,
 };
 use serde_json::{Value, json};
@@ -255,6 +255,11 @@ enum Input {
     ContinueSettingsSet {
         server_id: String,
         settings: ContinueSettings,
+    },
+    /// The server took which account its threads take by themselves.
+    AccountSwitchingSet {
+        server_id: String,
+        settings: AccountSwitching,
     },
     /// The agents of an open thread changed since they were last sent, and may be sent again.
     AgentsDue {
@@ -1477,6 +1482,14 @@ impl Core {
                 let Some(server) = self.server_mut(&server_id) else { return };
                 let Some(info) = &mut server.info else { return };
                 info.continue_settings = settings;
+                let info = info.clone();
+                self.cache.set_server_info(&server_id, &info);
+                self.emit_servers();
+            }
+            Input::AccountSwitchingSet { server_id, settings } => {
+                let Some(server) = self.server_mut(&server_id) else { return };
+                let Some(info) = &mut server.info else { return };
+                info.account_switching = settings;
                 let info = info.clone();
                 self.cache.set_server_info(&server_id, &info);
                 self.emit_servers();
@@ -6394,10 +6407,37 @@ impl Core {
                     reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
             }
-            Command::SetAllServers { continue_after_limits, continue_after_restarts, computer_use, auto_update } => {
+            Command::SetAccountSwitching { server_id, settings } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let request = Request::SetAccountSwitching {
+                        new_threads: Some(settings.new_threads),
+                        at_limits: Some(settings.at_limits),
+                    };
+                    let set = link.request(&request).await;
+                    if set.is_ok() {
+                        let _ = inputs.send(Input::AccountSwitchingSet { server_id, settings });
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::SetAllServers {
+                continue_after_limits,
+                continue_after_restarts,
+                pick_account_for_new_threads,
+                switch_accounts_at_limits,
+                computer_use,
+                auto_update,
+            } => {
                 let settings = AllServers {
                     continue_after_limits,
                     continue_after_restarts,
+                    pick_account_for_new_threads,
+                    switch_accounts_at_limits,
                     computer_use,
                     auto_update,
                     changed_at: now(),

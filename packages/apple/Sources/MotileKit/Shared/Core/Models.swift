@@ -259,6 +259,8 @@ struct AllServers: Equatable {
     var available = false
     var continueAfterLimits = false
     var continueAfterRestarts = false
+    var pickAccountForNewThreads = false
+    var switchAccountsAtLimits = false
     var computerUse = false
     var autoUpdate = false
 
@@ -268,6 +270,8 @@ struct AllServers: Equatable {
         available = json.bool("available")
         continueAfterLimits = json.bool("continue_after_limits")
         continueAfterRestarts = json.bool("continue_after_restarts")
+        pickAccountForNewThreads = json.bool("pick_account_for_new_threads")
+        switchAccountsAtLimits = json.bool("switch_accounts_at_limits")
         computerUse = json.bool("computer_use")
         autoUpdate = json.bool("auto_update")
     }
@@ -488,6 +492,10 @@ struct Server: Equatable, Identifiable {
     /// It installs each new release by itself; nil for a server too old to.
     let autoUpdate: Bool?
     let continueAfterRestarts: Bool
+    /// Which account of its agent its threads take by themselves: a new thread the one with the
+    /// most room, and a thread whose account reached its usage limit too.
+    let picksAccountForNewThreads: Bool
+    let switchesAccountsAtLimits: Bool
     /// How the writer there is told to name branches, and what that is until it is changed.
     let branchInstructions: String
     let defaultBranchInstructions: String
@@ -577,6 +585,9 @@ struct Server: Equatable, Identifiable {
         continueAfterLimits = continues?.bool("after_limits") ?? false
         autoUpdate = info?["auto_update"] as? Bool
         continueAfterRestarts = continues?.bool("after_restarts") ?? false
+        let switching = info?.object("account_switching")
+        picksAccountForNewThreads = switching?.bool("new_threads") ?? false
+        switchesAccountsAtLimits = switching?.bool("at_limits") ?? false
         let naming = info?.object("branch_instructions")
         branchInstructions = naming?.string("text") ?? ""
         defaultBranchInstructions = naming?.string("default") ?? ""
@@ -602,6 +613,9 @@ struct Server: Equatable, Identifiable {
 
     /// Whether threads there can move between accounts and agents.
     var switchesAccounts: Bool { protocolVersion >= 19 }
+
+    /// Whether it picks the account for new threads and switches accounts at usage limits itself.
+    var keepsAccountSwitching: Bool { protocolVersion >= 61 }
 
     /// Whether it signs its agents' accounts in for the client.
     var signsInAccounts: Bool { protocolVersion >= 31 }

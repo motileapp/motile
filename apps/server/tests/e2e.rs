@@ -21,7 +21,6 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{
     BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
-use motile_protocol::select;
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
@@ -2456,9 +2455,8 @@ async fn a_thread_stops_waiting_once_its_account_reads_room_again_before_the_res
 async fn a_thread_at_its_accounts_limit_goes_on_with_another_account_that_has_room_when_asked_to() {
     let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_RESET", "600")]).await;
     let connection = harness.connect().await;
-    let switches = Preference { value: json!(true), changed_at: 1.0 };
-    let preferences = Preferences::from([(select::SWITCH_AT_LIMITS.to_string(), switches)]);
-    assert_eq!(connection.request(&Request::SetPreferences { preferences }).await.unwrap(), Message::Ok);
+    let switches = Request::SetAccountSwitching { new_threads: None, at_limits: Some(true) };
+    assert_eq!(connection.request(&switches).await.unwrap(), Message::Ok);
     let work_limit = harness.dir.path().join("limited-work").to_string_lossy().into_owned();
     let work = AgentAccount {
         id: String::new(),
@@ -7154,6 +7152,8 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
     let all = |changed_at| AllServers {
         continue_after_limits: true,
         continue_after_restarts: false,
+        pick_account_for_new_threads: true,
+        switch_accounts_at_limits: false,
         computer_use: true,
         auto_update: true,
         changed_at,

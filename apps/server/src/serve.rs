@@ -635,6 +635,9 @@ impl Server {
             Request::SetContinueSettings { after_limits, after_restarts } => {
                 hub.set_continue_settings(after_limits, after_restarts).map(|_| Message::Ok)
             }
+            Request::SetAccountSwitching { new_threads, at_limits } => {
+                hub.set_account_switching(new_threads, at_limits).map(|_| Message::Ok)
+            }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
             Request::OpenPrivacySettings { pane } => {
                 crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)

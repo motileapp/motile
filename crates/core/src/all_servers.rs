@@ -1,6 +1,7 @@
 //! The settings every server of the account has on, those linked later too. Each server keeps a
 //! copy, the newest is the account's, and the client turns them on wherever they are off.
 
+use motile_protocol::ACCOUNT_SWITCHING_PROTOCOL;
 use motile_protocol::wire::{AllServers, ComputerUse, ComputerUseState, Request, ServerInfo};
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +14,8 @@ pub struct AllServersView {
     pub available: bool,
     pub continue_after_limits: bool,
     pub continue_after_restarts: bool,
+    pub pick_account_for_new_threads: bool,
+    pub switch_accounts_at_limits: bool,
     pub computer_use: bool,
     pub auto_update: bool,
 }
@@ -28,6 +31,8 @@ pub fn view<'a>(infos: impl Iterator<Item = &'a ServerInfo>) -> AllServersView {
         available: true,
         continue_after_limits: all.continue_after_limits,
         continue_after_restarts: all.continue_after_restarts,
+        pick_account_for_new_threads: all.pick_account_for_new_threads,
+        switch_accounts_at_limits: all.switch_accounts_at_limits,
         computer_use: all.computer_use,
         auto_update: all.auto_update,
     }
@@ -45,6 +50,17 @@ pub fn catch_up(info: &mut ServerInfo, all: &AllServers) -> Vec<Request> {
         requests.push(Request::SetContinueSettings {
             after_limits: after_limits.then_some(true),
             after_restarts: after_restarts.then_some(true),
+        });
+    }
+    let switching = &mut info.account_switching;
+    let new_threads = all.pick_account_for_new_threads && !switching.new_threads;
+    let at_limits = all.switch_accounts_at_limits && !switching.at_limits;
+    if info.protocol >= ACCOUNT_SWITCHING_PROTOCOL && (new_threads || at_limits) {
+        switching.new_threads |= new_threads;
+        switching.at_limits |= at_limits;
+        requests.push(Request::SetAccountSwitching {
+            new_threads: new_threads.then_some(true),
+            at_limits: at_limits.then_some(true),
         });
     }
     if let Some(computer_use) =
@@ -67,7 +83,7 @@ pub fn catch_up(info: &mut ServerInfo, all: &AllServers) -> Vec<Request> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use motile_protocol::wire::ContinueSettings;
+    use motile_protocol::wire::{AccountSwitching, ContinueSettings};
 
     fn info(protocol: u32, all_servers: Option<AllServers>) -> ServerInfo {
         serde_json::from_value(serde_json::json!({
@@ -89,6 +105,8 @@ mod tests {
         AllServers {
             continue_after_limits: true,
             continue_after_restarts: false,
+            pick_account_for_new_threads: true,
+            switch_accounts_at_limits: false,
             computer_use: true,
             auto_update: true,
             changed_at,
@@ -105,15 +123,17 @@ mod tests {
 
     #[test]
     fn a_server_with_the_settings_off_has_them_turned_on_and_keeps_the_newer_copy() {
-        let mut server = info(42, Some(AllServers::default()));
+        let mut server = info(ACCOUNT_SWITCHING_PROTOCOL, Some(AllServers::default()));
         let requests = catch_up(&mut server, &all(9.0));
-        assert_eq!(requests.len(), 4);
+        assert_eq!(requests.len(), 5);
         assert!(matches!(requests[0], Request::SetContinueSettings { after_limits: Some(true), after_restarts: None }));
-        assert!(matches!(requests[1], Request::SetComputerUse { enabled: true }));
-        assert!(matches!(requests[2], Request::SetAutoUpdate { enabled: true }));
-        assert!(matches!(requests[3], Request::SetAllServers { settings } if settings == all(9.0)));
+        assert!(matches!(requests[1], Request::SetAccountSwitching { new_threads: Some(true), at_limits: None }));
+        assert!(matches!(requests[2], Request::SetComputerUse { enabled: true }));
+        assert!(matches!(requests[3], Request::SetAutoUpdate { enabled: true }));
+        assert!(matches!(requests[4], Request::SetAllServers { settings } if settings == all(9.0)));
         assert_eq!(server.auto_update, Some(true));
         assert_eq!(server.continue_settings, ContinueSettings { after_limits: true, after_restarts: false });
+        assert_eq!(server.account_switching, AccountSwitching { new_threads: true, at_limits: false });
         assert!(server.computer_use.as_ref().unwrap().enabled);
         assert!(catch_up(&mut server, &all(9.0)).is_empty());
     }
@@ -127,12 +147,22 @@ mod tests {
     }
 
     #[test]
+    fn a_server_too_old_to_switch_accounts_is_not_asked_to() {
+        let mut server = info(ACCOUNT_SWITCHING_PROTOCOL - 1, Some(AllServers::default()));
+        let requests = catch_up(&mut server, &all(9.0));
+        assert!(!requests.iter().any(|request| matches!(request, Request::SetAccountSwitching { .. })));
+        assert_eq!(server.account_switching, AccountSwitching::default());
+    }
+
+    #[test]
     fn settings_turned_off_for_all_servers_are_left_as_each_server_has_them() {
         let mut server = info(42, Some(all(5.0)));
         server.continue_settings.after_limits = true;
+        server.account_switching.at_limits = true;
         let off = AllServers { changed_at: 9.0, ..AllServers::default() };
         let requests = catch_up(&mut server, &off);
         assert!(matches!(requests[..], [Request::SetAllServers { .. }]));
         assert!(server.continue_settings.after_limits);
+        assert!(server.account_switching.at_limits);
     }
 }

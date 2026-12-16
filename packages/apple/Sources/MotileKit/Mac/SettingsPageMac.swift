@@ -152,21 +152,6 @@ struct SettingsPage: View {
             }
         }
 
-        SettingsGroup("manage-new-threads", "Provider Limits", item: true) {
-            SettingsRow(control: Switch.height) {
-                SettingsLabel("Manage new threads automatically", description: managesNewThreadsDescription)
-            } trailing: {
-                Switch(isOn: Bindable(store).managesNewThreads)
-            }
-            ThemeDivider()
-            SettingsRow(control: Switch.height) {
-                SettingsLabel("Switch accounts at usage limits", description: switchesAccountsAtLimitsDescription)
-            } trailing: {
-                Switch(isOn: Bindable(store).switchesAccountsAtLimits)
-            }
-            .settingsItem("switch-at-limits")
-        }
-
         SettingsGroup("turn-changes", "Transcript", item: true) {
             SettingsRow(control: Switch.height) {
                 SettingsLabel("Turn changes", description: turnChangesDescription)
@@ -265,6 +250,7 @@ struct SettingsPage: View {
         relay
         autoUpdating
         continuing
+        accountSwitching
         computerUse
         fullDiskAccess
         removedServers
@@ -392,7 +378,7 @@ struct SettingsPage: View {
     @ViewBuilder private var continuing: some View {
         let servers = store.servers.filter { $0.state == .connected && store.canChooseRestart($0) }
         if !servers.isEmpty {
-            SettingsGroup("continue-limits", "Continue After Usage Limits", caption: "A thread whose agent reached its usage limit goes on once the limit resets") {
+            SettingsGroup("continue-limits", "Continue After Usage Limits", caption: "A thread whose agent reached its usage limit goes on once the limit resets.") {
                 allServersRow(\.continueAfterLimits)
                 ForEach(servers) { server in
                     SettingsRow(control: Switch.height) {
@@ -416,6 +402,42 @@ struct SettingsPage: View {
                             store.setContinueSettings(afterLimits: server.continueAfterLimits, afterRestarts: $0, on: server)
                         })
                         .disabled(store.allServers.continueAfterRestarts)
+                    }
+                    if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+        }
+    }
+
+    /// Which account of its agent each server's threads take by themselves: new threads, and
+    /// threads whose account reached its usage limit.
+    @ViewBuilder private var accountSwitching: some View {
+        let servers = store.servers.filter { $0.state == .connected && $0.keepsAccountSwitching }
+        if !servers.isEmpty {
+            SettingsGroup("pick-account", "Pick the Account for New Threads", caption: "New threads start on the account with the most room.") {
+                allServersRow(\.pickAccountForNewThreads)
+                ForEach(servers) { server in
+                    SettingsRow(control: Switch.height) {
+                        serverName(server)
+                    } trailing: {
+                        Switch(isOn: Binding { store.allServers.pickAccountForNewThreads || server.picksAccountForNewThreads } set: {
+                            store.setAccountSwitching(newThreads: $0, atLimits: server.switchesAccountsAtLimits, on: server)
+                        })
+                        .disabled(store.allServers.pickAccountForNewThreads)
+                    }
+                    if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+            SettingsGroup("switch-accounts", "Switch Accounts at Usage Limits", caption: "A thread whose account reaches its limit goes on with the account with the most room.") {
+                allServersRow(\.switchAccountsAtLimits)
+                ForEach(servers) { server in
+                    SettingsRow(control: Switch.height) {
+                        serverName(server)
+                    } trailing: {
+                        Switch(isOn: Binding { store.allServers.switchAccountsAtLimits || server.switchesAccountsAtLimits } set: {
+                            store.setAccountSwitching(newThreads: server.picksAccountForNewThreads, atLimits: $0, on: server)
+                        })
+                        .disabled(store.allServers.switchAccountsAtLimits)
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
                 }

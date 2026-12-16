@@ -2142,26 +2142,10 @@ final class AppStore {
     /// Starts the draft on the account of its agent that has used the least of its limits and
     /// runs its model, where the settings say so.
     private func moveToRoomierAccount(_ draft: inout ThreadDraft, on server: Server) {
-        guard managesNewThreads, let roomier = server.roomier(than: draft.agentAccount, model: draft.model) else { return }
+        guard server.picksAccountForNewThreads, let roomier = server.roomier(than: draft.agentAccount, model: draft.model) else { return }
         draft.agentAccount = roomier.account
         if !(server.models.first { $0.id == roomier.model }?.named(draft.model) ?? false) { draft.model = roomier.model }
     }
-
-    /// Whether a new thread starts on the account of its agent that has used the least of its
-    /// limits, rather than the one last chosen.
-    var managesNewThreads: Bool {
-        get { preferences.bool(AppStore.managesNewThreadsKey, or: false) }
-        set { preferences.set(AppStore.managesNewThreadsKey, newValue) }
-    }
-    static let managesNewThreadsKey = "providerLimits.manageNewThreads"
-
-    /// Whether the servers move a thread whose account reached its usage limit to the account
-    /// with the most room, and go on there.
-    var switchesAccountsAtLimits: Bool {
-        get { preferences.bool(AppStore.switchesAccountsAtLimitsKey, or: false) }
-        set { preferences.set(AppStore.switchesAccountsAtLimitsKey, newValue) }
-    }
-    static let switchesAccountsAtLimitsKey = "providerLimits.switchAtLimits"
 
     /// Has the next draft start with what was just chosen, and only that.
     private func rememberChoices(of draft: ThreadDraft, changedFrom before: ThreadDraft) {
@@ -2529,6 +2513,13 @@ final class AppStore {
         }
     }
 
+    func setAccountSwitching(newThreads: Bool, atLimits: Bool, on server: Server) {
+        let settings: JSON = ["new_threads": newThreads, "at_limits": atLimits]
+        core.send("set_account_switching", ["server_id": server.id, "settings": settings]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     func setSometimesOff(_ sometimesOff: Bool, on server: Server) {
         core.send("set_sometimes_off", ["server_id": server.id, "sometimes_off": sometimesOff]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
@@ -2566,6 +2557,8 @@ final class AppStore {
         let json: JSON = [
             "continue_after_limits": settings.continueAfterLimits,
             "continue_after_restarts": settings.continueAfterRestarts,
+            "pick_account_for_new_threads": settings.pickAccountForNewThreads,
+            "switch_accounts_at_limits": settings.switchAccountsAtLimits,
             "computer_use": settings.computerUse,
             "auto_update": settings.autoUpdate,
         ]

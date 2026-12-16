@@ -1387,16 +1387,6 @@ class AppStore(private val context: Context) {
 
     fun changeSteers(on: Boolean) = preferences.set(AccountPreferences.STEERS, on)
 
-    /** Whether a new thread starts on the account of its agent that has used the least of its limits, rather than the one last chosen. */
-    val managesNewThreads: Boolean get() = preferences.bool(AccountPreferences.MANAGES_NEW_THREADS, false)
-
-    fun changeManagesNewThreads(on: Boolean) = preferences.set(AccountPreferences.MANAGES_NEW_THREADS, on)
-
-    /** Whether the servers move a thread whose account reached its usage limit to the account with the most room, and go on there. */
-    val switchesAccountsAtLimits: Boolean get() = preferences.bool(AccountPreferences.SWITCHES_AT_LIMITS, false)
-
-    fun changeSwitchesAccountsAtLimits(on: Boolean) = preferences.set(AccountPreferences.SWITCHES_AT_LIMITS, on)
-
     private fun applyPreferences(values: Map<String, JsonElement>) {
         val shelf = workingShelf
         preferences.received(values)
@@ -2089,7 +2079,7 @@ class AppStore(private val context: Context) {
 
     /** The draft on the account of its agent that has used the least of its limits and runs its model, where the settings say so. */
     private fun movedToRoomierAccount(draft: ThreadDraft, server: Server): ThreadDraft {
-        if (!managesNewThreads) return draft
+        if (!server.picksAccountForNewThreads) return draft
         val (account, model) = server.roomier(than = draft.agentAccount, model = draft.model) ?: return draft
         val keepsContext = server.models.firstOrNull { it.id == model }?.named(draft.model) ?: false
         return draft.copy(agentAccount = account, model = if (keepsContext) draft.model else model)
@@ -2436,6 +2426,8 @@ class AppStore(private val context: Context) {
         val json = mapOf(
             "continue_after_limits" to settings.continueAfterLimits,
             "continue_after_restarts" to settings.continueAfterRestarts,
+            "pick_account_for_new_threads" to settings.pickAccountForNewThreads,
+            "switch_accounts_at_limits" to settings.switchAccountsAtLimits,
             "computer_use" to settings.computerUse,
             "auto_update" to settings.autoUpdate,
         )
@@ -2542,6 +2534,11 @@ class AppStore(private val context: Context) {
     fun setContinueSettings(afterLimits: Boolean, afterRestarts: Boolean, server: Server) {
         val settings = mapOf("after_limits" to afterLimits, "after_restarts" to afterRestarts)
         core.send("set_continue_settings", mapOf("server_id" to server.id, "settings" to settings)) { alert(it) }
+    }
+
+    fun setAccountSwitching(newThreads: Boolean, atLimits: Boolean, server: Server) {
+        val settings = mapOf("new_threads" to newThreads, "at_limits" to atLimits)
+        core.send("set_account_switching", mapOf("server_id" to server.id, "settings" to settings)) { alert(it) }
     }
 
     /** Backs every server up to the bucket once one of them could write to it; null turns the backup off. `done` gets the error, or null. */

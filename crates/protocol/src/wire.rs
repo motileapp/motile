@@ -2326,6 +2326,14 @@ pub enum Request {
         #[serde(default)]
         after_restarts: Option<bool>,
     },
+    /// Which account of its agent the server's threads take by themselves; `None` leaves a setting
+    /// as it is.
+    SetAccountSwitching {
+        #[serde(default)]
+        new_threads: Option<bool>,
+        #[serde(default)]
+        at_limits: Option<bool>,
+    },
     /// Lets the agents see and use the apps on the server's screen, from each agent's next start.
     SetComputerUse {
         enabled: bool,
@@ -3641,12 +3649,25 @@ pub struct ContinueSettings {
     pub after_restarts: bool,
 }
 
+/// Which account of its agent the server's threads take by themselves.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct AccountSwitching {
+    /// A new thread starts on the account with the most room.
+    pub new_threads: bool,
+    /// A thread whose account reaches its usage limit goes on with the account with the most room.
+    pub at_limits: bool,
+}
+
 /// The settings every server of the account has on, those linked later too. Each server keeps a
 /// copy for the clients, and the one changed last is the account's.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug, Default)]
 pub struct AllServers {
     pub continue_after_limits: bool,
     pub continue_after_restarts: bool,
+    #[serde(default)]
+    pub pick_account_for_new_threads: bool,
+    #[serde(default)]
+    pub switch_accounts_at_limits: bool,
     pub computer_use: bool,
     #[serde(default)]
     pub auto_update: bool,
@@ -4356,6 +4377,9 @@ pub struct ServerInfo {
     pub pull_request_settings: PullRequestSettings,
     #[serde(default)]
     pub continue_settings: ContinueSettings,
+    /// Off from a server older than `ACCOUNT_SWITCHING_PROTOCOL`, which can't.
+    #[serde(default)]
+    pub account_switching: AccountSwitching,
     /// The update the server is putting in place, until it restarts.
     #[serde(default)]
     pub update: Option<ServerUpdate>,

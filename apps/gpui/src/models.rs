@@ -17,8 +17,9 @@ use motile_core::server_stats::MachineView;
 use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
 use motile_protocol::wire::{
-    Access, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption, ModelContext, ModelInfo,
-    PullRequest, PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick, WriterPurpose,
+    Access, AccountSwitching, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption,
+    ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick,
+    WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +97,8 @@ pub struct Server {
     /// What the server goes on with by itself: threads whose usage limit reset, and threads whose
     /// agents worked when it restarted.
     pub continue_settings: ContinueSettings,
+    /// Which account of its agent its threads take by themselves.
+    pub account_switching: AccountSwitching,
     /// It installs each new release by itself; None for a server too old to.
     pub auto_update: Option<bool>,
     /// The agents installed on the server, with their versions.
@@ -201,6 +204,7 @@ impl From<ServerView> for Server {
                 .unwrap_or_default(),
             pull_request_settings: info.as_ref().map(|info| info.pull_request_settings).unwrap_or_default(),
             continue_settings: info.as_ref().map(|info| info.continue_settings).unwrap_or_default(),
+            account_switching: info.as_ref().map(|info| info.account_switching).unwrap_or_default(),
             auto_update: info.as_ref().and_then(|info| info.auto_update),
             agents: agent_releases
                 .iter()
@@ -565,6 +569,11 @@ impl Server {
     /// Whether threads there can move between accounts and agents.
     pub fn switches_accounts(&self) -> bool {
         self.protocol_version >= 19
+    }
+
+    /// Whether it picks the account for new threads and switches accounts at usage limits itself.
+    pub fn keeps_account_switching(&self) -> bool {
+        self.protocol_version >= motile_protocol::ACCOUNT_SWITCHING_PROTOCOL
     }
 
     /// Whether it signs its agents' accounts in for the client.

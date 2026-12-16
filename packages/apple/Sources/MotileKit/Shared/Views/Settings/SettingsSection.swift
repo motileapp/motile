@@ -48,10 +48,6 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     }
 }
 
-/// What the provider limits' switches do, said under them.
-let managesNewThreadsDescription = "Starts each new thread on the account with the most room."
-let switchesAccountsAtLimitsDescription =
-    "Moves a thread to the account with the most room when its own reaches its limit, and carries on."
 let workingShelfDescription = "Show working threads on their own shelf."
 let turnChangesDescription = "Show the files each turn changed at its end."
 
@@ -93,8 +89,6 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "messages", title: "Sent while the agent works", section: .general, keywords: "messages queue steer interrupt"),
         SettingsEntry(id: "working-shelf", title: "Working shelf", section: .general, keywords: "sidebar working threads shelf section running monitoring"),
         SettingsEntry(id: "auto-archive", title: "Archive read threads", section: .general, keywords: "threads auto archive automatically read old quiet inactive days clean up sidebar"),
-        SettingsEntry(id: "manage-new-threads", title: "Manage new threads automatically", section: .general, keywords: "provider limits usage accounts switch quota rate"),
-        SettingsEntry(id: "switch-at-limits", title: "Switch accounts at usage limits", section: .general, keywords: "provider limits usage accounts move continue quota rate"),
         SettingsEntry(id: "turn-changes", title: "Turn changes", section: .general, keywords: "transcript diff files changed edits end of turn hide"),
         SettingsEntry(id: "storage", title: "Images and videos", section: .general, keywords: "storage cache clear media disk"),
         SettingsEntry(id: "log", title: "Log", section: .general, keywords: "troubleshooting debug problem connecting logs file"),
@@ -118,6 +112,8 @@ struct SettingsEntry: Identifiable, Hashable {
         SettingsEntry(id: "auto-update", title: "Update Automatically", section: .servers, keywords: "auto update upgrade new version release install"),
         SettingsEntry(id: "continue-limits", title: "Continue After Usage Limits", section: .servers, keywords: "rate limit reset resume quota wait"),
         SettingsEntry(id: "continue-restarts", title: "Continue After Restarts", section: .servers, keywords: "restart update crash resume interrupted"),
+        SettingsEntry(id: "pick-account", title: "Pick the Account for New Threads", section: .servers, keywords: "provider limits usage accounts manage automatically switch quota rate room"),
+        SettingsEntry(id: "switch-accounts", title: "Switch Accounts at Usage Limits", section: .servers, keywords: "provider limits usage accounts move continue quota rate room"),
         SettingsEntry(id: "computer-use", title: "Computer Use", section: .servers, keywords: "screen apps desktop click type screenshot accessibility cua"),
         SettingsEntry(id: "gateway", title: "Gateway", section: .agentGateway, keywords: "add remove replace enroll docker unbind image volume code connected"),
         SettingsEntry(id: "gateway-accounts", title: "Accounts", section: .agentGateway, keywords: "claude codex sign in priority accounts pool limits next"),

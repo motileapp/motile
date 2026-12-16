@@ -251,6 +251,9 @@ data class Server(
     /** It installs each new release by itself; null for a server too old to. */
     val autoUpdate: Boolean? = null,
     val continueAfterRestarts: Boolean,
+    /** Which account of its agent its threads take by themselves: a new thread the one with the most room, and a thread whose account reached its usage limit too. */
+    val picksAccountForNewThreads: Boolean = false,
+    val switchesAccountsAtLimits: Boolean = false,
     /** How the writer there is told to name branches, and what that is until it is changed. */
     val branchInstructions: String,
     val defaultBranchInstructions: String,
@@ -360,6 +363,9 @@ data class Server(
     /** Whether the server asks its agents for their models when asked to. */
     val refreshesModels: Boolean get() = protocolVersion >= 23
 
+    /** Whether it picks the account for new threads and switches accounts at usage limits itself. */
+    val keepsAccountSwitching: Boolean get() = protocolVersion >= 61
+
     /** Whether the server can keep its projects' folders pulled on their default branch. */
     val pullsDefaultBranch: Boolean get() = protocolVersion >= 25
 
@@ -465,6 +471,8 @@ data class Server(
                 continueAfterLimits = continues?.bool("after_limits") ?: false,
                 autoUpdate = info?.optionalBool("auto_update"),
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
+                picksAccountForNewThreads = info?.obj("account_switching")?.bool("new_threads") ?: false,
+                switchesAccountsAtLimits = info?.obj("account_switching")?.bool("at_limits") ?: false,
                 branchInstructions = naming?.string("text") ?: "",
                 defaultBranchInstructions = naming?.string("default") ?: "",
                 agents = releases.mapNotNull { release -> release.version?.let { release.agent to it } }.toMap(),
@@ -629,6 +637,8 @@ data class AllServers(
     val available: Boolean = false,
     val continueAfterLimits: Boolean = false,
     val continueAfterRestarts: Boolean = false,
+    val pickAccountForNewThreads: Boolean = false,
+    val switchAccountsAtLimits: Boolean = false,
     val computerUse: Boolean = false,
     val autoUpdate: Boolean = false,
 ) {
@@ -636,6 +646,8 @@ data class AllServers(
         json.bool("available"),
         json.bool("continue_after_limits"),
         json.bool("continue_after_restarts"),
+        json.bool("pick_account_for_new_threads"),
+        json.bool("switch_accounts_at_limits"),
         json.bool("computer_use"),
         json.bool("auto_update"),
     )

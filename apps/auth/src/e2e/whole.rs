@@ -1170,6 +1170,8 @@ async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: 
             let all = Command::SetAllServers {
                 continue_after_limits: true,
                 continue_after_restarts: true,
+                pick_account_for_new_threads: true,
+                switch_accounts_at_limits: true,
                 computer_use: false,
                 auto_update: true,
             };
@@ -1194,6 +1196,7 @@ async fn a_server_linked_later_has_the_settings_every_server_has_on_at_once(db: 
     let deadline = Instant::now() + Duration::from_secs(5);
     let caught_up = || {
         store.setting("auto_update").as_deref() == Some("true")
+            && store.setting("switch_accounts_at_limits").as_deref() == Some("true")
             && store.setting("all_servers").is_some_and(|kept| kept.contains("\"auto_update\":true"))
     };
     while !caught_up() {
