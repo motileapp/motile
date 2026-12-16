@@ -31,7 +31,7 @@ use motile_protocol::wire::{
     SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges, TurnOutcome,
     TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
 };
-use motile_protocol::{error_text, now};
+use motile_protocol::{error_text, now, select};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
@@ -1885,6 +1885,11 @@ impl Hub {
                 if hub.waits_on_own_account().await {
                     hub.read_limits(every * 2).await;
                 }
+                for thread_id in hub.switch_accounts_at_limits().await {
+                    if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::SwitchedAccounts)).await {
+                        tracing::warn!(thread_id, "couldn't continue a thread on another account: {error:#}");
+                    }
+                }
                 for thread_id in hub.limits_reset().await {
                     if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Limit)).await {
                         tracing::warn!(thread_id, "couldn't continue a thread after its usage limit: {error:#}");
@@ -1904,6 +1909,51 @@ impl Hub {
             })
             .await;
         !waiting.is_empty()
+    }
+
+    /// Moves the threads the limit of one of the server's own accounts stopped to another account of
+    /// their agent with room, when the preference asks for it, and says which moved, to continue
+    /// there.
+    async fn switch_accounts_at_limits(&self) -> Vec<String> {
+        let switches = self.preferences().get(select::SWITCH_AT_LIMITS).is_some_and(|kept| kept.value == true);
+        if !switches {
+            return vec![];
+        }
+        let Some((read, limits)) = self.limits.lock().await.clone() else { return vec![] };
+        let mut working: HashMap<String, u32> = HashMap::new();
+        for account in self.each_thread(|live| live.busy().then(|| live.stored.thread.agent_account.clone())).await {
+            *working.entry(account).or_default() += 1;
+        }
+        let accounts = self.agent_accounts();
+        let now = now();
+        let ranked = select::Accounts {
+            accounts: &accounts,
+            limits: &limits,
+            read_at: Some(now - read.elapsed().as_secs_f64()),
+            working: &working,
+        };
+        self.each_thread(|live| {
+            let stored = &live.stored;
+            let limited = matches!(stored.thread.interruption, Some(Interruption::Limit { .. }));
+            let chat = stored.bot_id.is_some() || stored.group_id.is_some();
+            if !limited || chat || live.busy() || stored.thread.archived_at.is_some() {
+                return None;
+            }
+            let current = account_in(&accounts, &stored.thread);
+            if current.gateway {
+                return None;
+            }
+            let to = ranked.after_limit(&current, stored.thread.model.as_deref(), now)?.id.clone();
+            if let Err(error) = self.move_to_account(live, &to) {
+                tracing::warn!(thread_id = live.stored.thread.id, "couldn't move a thread at its limit: {error:#}");
+                return None;
+            }
+            tracing::info!(thread_id = live.stored.thread.id, from = current.id, to, "moved a thread at its limit");
+            live.moved_by = Actor::Server { reason: ServerReason::SwitchedAccounts };
+            self.stop_waiting(live);
+            Some(live.stored.thread.id.clone())
+        })
+        .await
     }
 
     /// The threads that wait to continue once their usage limit resets, and whose limit has, or whose

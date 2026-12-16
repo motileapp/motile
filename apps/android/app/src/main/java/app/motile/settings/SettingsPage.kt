@@ -44,6 +44,7 @@ import app.motile.core.logDescription
 import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
 import app.motile.core.managesNewThreadsDescription
+import app.motile.core.switchesAccountsAtLimitsDescription
 import app.motile.core.turnChangesDescription
 import app.motile.core.workingShelfDescription
 import app.motile.core.autoArchiveChoices
@@ -142,6 +143,12 @@ private fun SettingsGroups.general(store: AppStore) {
             SettingsRow {
                 SettingsItem("Manage new threads automatically", managesNewThreadsDescription, lines = Int.MAX_VALUE)
                 Switch(store.managesNewThreads, store::changeManagesNewThreads)
+            }
+        }
+        row("switch-at-limits") {
+            SettingsRow {
+                SettingsItem("Switch accounts at usage limits", switchesAccountsAtLimitsDescription, lines = Int.MAX_VALUE)
+                Switch(store.switchesAccountsAtLimits, store::changeSwitchesAccountsAtLimits)
             }
         }
     }

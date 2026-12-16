@@ -2440,6 +2440,7 @@ fn server_note(text: &str, reason: ServerReason) -> (String, &'static str, NoteT
         ServerReason::PullRequest => ("Pull request changed", "pull_request", NoteTone::Muted),
         ServerReason::Dialog => ("A dialog popped up", "dialog", NoteTone::Warning),
         ServerReason::Moved => ("Told to continue", "continue", NoteTone::Success),
+        ServerReason::SwitchedAccounts => ("Switched accounts at the usage limit", "limit", NoteTone::Success),
         _ if is_pull_request_news(text) => ("Pull request changed", "pull_request", NoteTone::Muted),
         _ if text == CONTINUE_PROMPT => ("Told to continue", "continue", NoteTone::Success),
         _ => ("Server note", "server", NoteTone::Muted),
@@ -3602,6 +3603,8 @@ mod tests {
             sent("d", 6, CONTINUE_PROMPT, server(ServerReason::Unknown)),
             item("t4", 7, ItemKind::TurnEnd { summary: summary() }),
             sent("e", 8, moved, server(ServerReason::Moved)),
+            item("t5", 9, ItemKind::TurnEnd { summary: summary() }),
+            sent("f", 10, CONTINUE_PROMPT, server(ServerReason::SwitchedAccounts)),
         ]);
         let notes = |transcript: &Transcript| -> Vec<(String, String, NoteTone, bool)> {
             let notes = transcript.rows().iter().filter_map(|row| match &row.kind {
@@ -3621,6 +3624,7 @@ mod tests {
                 note("A dialog popped up", "dialog", NoteTone::Warning, false),
                 note("Told to continue", "continue", NoteTone::Success, false),
                 note("Told to continue", "continue", NoteTone::Success, false),
+                note("Switched accounts at the usage limit", "limit", NoteTone::Success, false),
             ]
         );
         assert!(!transcript.rows().iter().any(|row| matches!(row.kind, RowKind::User { .. } | RowKind::Prose { .. })));

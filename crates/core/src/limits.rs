@@ -1,15 +1,13 @@
 //! How much of their plans the agents' accounts have used, from every server, for the Limits tab
 //! of the usage view: a section for each account and each of the gateway's accounts, with a row
-//! for each of its windows and the limit resets it holds. And which account a new thread is better
-//! off starting on.
+//! for each of its windows and the limit resets it holds.
 
 use std::collections::HashMap;
 
 use motile_protocol::gateway_wire::{AccountStatus, GatewayAccount};
-use motile_protocol::select::{self, Candidate, HORIZON, ON_PACE, Window};
-use motile_protocol::wire::{
-    Agent, AgentAccount, AgentLimits, ContextUsed, LimitReset, LimitWindow, ModelInfo, ResetKind,
-};
+pub use motile_protocol::select::Accounts;
+use motile_protocol::select::ON_PACE;
+use motile_protocol::wire::{Agent, AgentAccount, AgentLimits, ContextUsed, LimitReset, LimitWindow, ResetKind};
 use serde::{Deserialize, Serialize};
 
 use crate::core::short_name;
@@ -430,131 +428,6 @@ pub(crate) fn duration(seconds: f64) -> String {
     }
 }
 
-/// A server's agents' accounts and what is known of their limits, for choosing the account a new
-/// thread starts on with `motile_protocol::select`.
-pub struct Accounts<'a> {
-    pub accounts: &'a [AgentAccount],
-    pub limits: &'a [AgentLimits],
-    /// When the server read the limits.
-    pub read_at: Option<f64>,
-    /// How many threads work on each account now, by account id.
-    pub working: &'a HashMap<String, u32>,
-}
-
-impl Accounts<'_> {
-    /// For each account and model, the account of the same agent that runs the model too and that
-    /// a new thread is better off on, when it isn't the account itself: by account id, then model id.
-    pub fn roomier(&self, models: &[ModelInfo], now: f64) -> HashMap<String, HashMap<String, String>> {
-        let mut roomier: HashMap<String, HashMap<String, String>> = HashMap::new();
-        for account in self.offered() {
-            for model in models.iter().filter(|model| runs(account, model) && self.counts(account, Some(model))) {
-                let others = self.offered().filter(|other| other.id != account.id).filter_map(|other| {
-                    let model = models.iter().find(|listed| listed.id == model.id && runs(other, listed))?;
-                    self.counts(other, Some(model)).then_some((other, model))
-                });
-                let candidates: Vec<_> = std::iter::once((account, model)).chain(others).collect();
-                let ranked: Vec<Candidate> = candidates
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, (account, model))| {
-                        Some(self.candidate(account, self.read(account)?, Some(model), index == 0, now))
-                    })
-                    .collect();
-                let Some(&first) = select::rank(&ranked, now, HORIZON).first() else { continue };
-                if first != 0 {
-                    roomier
-                        .entry(account.id.clone())
-                        .or_default()
-                        .insert(model.id.clone(), candidates[first].0.id.clone());
-                }
-            }
-        }
-        roomier
-    }
-
-    /// The accounts' ids, each agent's in the order a new thread would choose them, counting the
-    /// windows of every model. Those whose limits weren't read keep their places after the others.
-    pub fn by_room(&self, now: f64) -> Vec<String> {
-        let mut agents: Vec<Agent> = Vec::new();
-        for account in self.offered() {
-            if !agents.contains(&account.agent) {
-                agents.push(account.agent);
-            }
-        }
-        let mut ordered = Vec::new();
-        for agent in agents {
-            let of_agent = self.offered().filter(|account| account.agent == agent);
-            let (read, unread): (Vec<_>, Vec<_>) = of_agent.partition(|account| self.counts(account, None));
-            let ranked: Vec<Candidate> = read
-                .iter()
-                .filter_map(|account| Some(self.candidate(account, self.read(account)?, None, false, now)))
-                .collect();
-            ordered.extend(select::rank(&ranked, now, HORIZON).into_iter().map(|index| read[index].id.clone()));
-            ordered.extend(unread.into_iter().map(|account| account.id.clone()));
-        }
-        ordered
-    }
-
-    /// The accounts a new thread can be put on: all but those pinned to one of the gateway's accounts,
-    /// which only an agent that asks for one uses.
-    fn offered(&self) -> impl Iterator<Item = &AgentAccount> {
-        self.accounts.iter().filter(|account| account.pin.is_none())
-    }
-
-    /// Whether the account's limits were read and have a window that counts for the model.
-    fn counts(&self, account: &AgentAccount, model: Option<&ModelInfo>) -> bool {
-        let (id, name) = model.map_or(("", ""), |model| (model.id.as_str(), model.name.as_str()));
-        self.read(account).is_some_and(|limits| limits.windows.iter().any(|window| select::applies(window, id, name)))
-    }
-
-    /// The account as the rule sees it. Each window is spent at the account's own rate since it
-    /// started, which its working threads share; until that says something, a typical thread's.
-    fn candidate(
-        &self,
-        account: &AgentAccount,
-        limits: &AgentLimits,
-        model: Option<&ModelInfo>,
-        current: bool,
-        now: f64,
-    ) -> Candidate {
-        let (id, name) = model.map_or(("", ""), |model| (model.id.as_str(), model.name.as_str()));
-        let working = self.working.get(&account.id).copied().unwrap_or_default().max(1) as f64;
-        let plan = limits.plan.as_deref().or(account.plan.as_deref());
-        let mut measured = true;
-        let windows = limits
-            .windows
-            .iter()
-            .filter(|window| select::applies(window, id, name))
-            .map(|window| {
-                let length = select::length(window);
-                let average = select::average_spend(window, now).filter(|spend| *spend > 0.0);
-                measured &= average.is_some();
-                let thread = average
-                    .map_or_else(|| select::prior_thread_spend(account.agent, plan, length), |spend| spend / working);
-                Window {
-                    used: window.used_percent.clamp(0.0, 100.0),
-                    resets_at: window.resets_at,
-                    length,
-                    spend: average.unwrap_or_default(),
-                    thread,
-                }
-            })
-            .collect();
-        Candidate {
-            windows,
-            read_at: self.read_at,
-            measured,
-            priority: 0,
-            current,
-            reset_credits: limits.resets.iter().filter(|reset| reset.usable).map(|reset| reset.left).sum(),
-        }
-    }
-
-    fn read(&self, account: &AgentAccount) -> Option<&AgentLimits> {
-        read(account, self.limits)
-    }
-}
-
 /// The windows of each account of a server, by account id, for the model picker.
 pub fn by_account(accounts: &[AgentAccount], limits: &[AgentLimits], now: f64) -> HashMap<String, Vec<Row>> {
     accounts
@@ -602,12 +475,10 @@ fn read<'a>(account: &AgentAccount, limits: &'a [AgentLimits]) -> Option<&'a Age
         .find(|limits| limits.agent == account.agent && limits.account_name == account.name && limits.error.is_none())
 }
 
-fn runs(account: &AgentAccount, model: &ModelInfo) -> bool {
-    model.agent == account.agent && (model.account.is_empty() || model.account == account.id)
-}
-
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::ModelInfo;
+
     use super::*;
 
     #[test]
@@ -987,6 +858,36 @@ mod tests {
             ["work", "yekta", "spent", "unread", "spare", "codex"],
             "an account pinned to one of the gateway's is never chosen"
         );
+    }
+
+    #[test]
+    fn a_thread_at_its_limit_goes_on_with_another_account_of_its_agent_that_has_room() {
+        let mut accounts = claude(&["yekta", "spent", "work"]);
+        accounts.push(account("codex", Agent::Codex));
+        accounts.push(AgentAccount { gateway: true, ..account("gateway", Agent::Claude) });
+        let fable = |used| window("Weekly · Fable", used, 3.0 * DAY, 604800);
+        let mut limits = vec![
+            used_by("yekta", Agent::Claude, vec![session(100.0, 2.0 * HOUR)]),
+            used_by("spent", Agent::Claude, vec![session(97.0, 4.0 * HOUR)]),
+            used_by("work", Agent::Claude, vec![session(60.0, 3.5 * HOUR), weekly(40.0, 5.0 * DAY), fable(99.0)]),
+            used_by("codex", Agent::Codex, vec![session(0.0, 4.0 * HOUR)]),
+            used_by("gateway", Agent::Claude, vec![session(0.0, 4.0 * HOUR)]),
+        ];
+        let working = HashMap::new();
+        let after_limit = |limits: &[AgentLimits], model: Option<&str>, read_at: f64| {
+            let ranked = Accounts { accounts: &accounts, limits, read_at: Some(read_at), working: &working };
+            ranked.after_limit(&accounts[0], model, 1000.0).map(|account| account.id.clone())
+        };
+        assert_eq!(
+            after_limit(&limits, None, 1000.0).as_deref(),
+            Some("work"),
+            "it has room though it may not last the hours ahead"
+        );
+        assert_eq!(after_limit(&limits, Some("claude-opus-5-5"), 1000.0).as_deref(), Some("work"));
+        assert_eq!(after_limit(&limits, Some("claude-fable-5-2"), 1000.0), None, "Fable's own week ran out");
+        assert_eq!(after_limit(&limits, None, 1000.0 - HOUR), None, "limits read too long ago say nothing");
+        limits[2].error = Some("It didn't answer in time.".into());
+        assert_eq!(after_limit(&limits, None, 1000.0), None);
     }
 
     fn gateway_account(name: &str, agent: Agent, email: &str, windows: Vec<LimitWindow>) -> GatewayAccount {

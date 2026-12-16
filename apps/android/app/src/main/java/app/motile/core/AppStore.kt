@@ -1392,6 +1392,11 @@ class AppStore(private val context: Context) {
 
     fun changeManagesNewThreads(on: Boolean) = preferences.set(AccountPreferences.MANAGES_NEW_THREADS, on)
 
+    /** Whether the servers move a thread whose account reached its usage limit to the account with the most room, and go on there. */
+    val switchesAccountsAtLimits: Boolean get() = preferences.bool(AccountPreferences.SWITCHES_AT_LIMITS, false)
+
+    fun changeSwitchesAccountsAtLimits(on: Boolean) = preferences.set(AccountPreferences.SWITCHES_AT_LIMITS, on)
+
     private fun applyPreferences(values: Map<String, JsonElement>) {
         val shelf = workingShelf
         preferences.received(values)

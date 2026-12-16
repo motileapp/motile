@@ -12,6 +12,7 @@ use super::Store;
 
 pub const STEERS: &str = "send.steers";
 pub const MANAGE_NEW_THREADS: &str = "providerLimits.manageNewThreads";
+pub const SWITCH_AT_LIMITS: &str = motile_protocol::select::SWITCH_AT_LIMITS;
 pub const WORKING_SHELF: &str = "sidebar.workingShelf";
 pub const TURN_CHANGES: &str = "transcript.turnChanges";
 pub const AUTO_ARCHIVE_DAYS: &str = "threads.autoArchiveDays";

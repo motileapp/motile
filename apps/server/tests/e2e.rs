@@ -21,6 +21,7 @@ use motile_protocol::identity::DeviceKey;
 use motile_protocol::link::{
     BOTH_WAYS, DIRECTION, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
+use motile_protocol::select;
 use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, VoiceWord};
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
@@ -2449,6 +2450,47 @@ async fn a_thread_stops_waiting_once_its_account_reads_room_again_before_the_res
     thread_where(&mut list, cleared).await;
     let transcript = finished_transcript(&connection, &thread_id).await;
     assert_eq!(transcript.user_texts(), vec!["Hit the limit"], "it was to wait, so it doesn't continue");
+}
+
+#[tokio::test]
+async fn a_thread_at_its_accounts_limit_goes_on_with_another_account_that_has_room_when_asked_to() {
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_RESET", "600")]).await;
+    let connection = harness.connect().await;
+    let switches = Preference { value: json!(true), changed_at: 1.0 };
+    let preferences = Preferences::from([(select::SWITCH_AT_LIMITS.to_string(), switches)]);
+    assert_eq!(connection.request(&Request::SetPreferences { preferences }).await.unwrap(), Message::Ok);
+    let work_limit = harness.dir.path().join("limited-work").to_string_lossy().into_owned();
+    let work = AgentAccount {
+        id: String::new(),
+        agent: Agent::Claude,
+        name: "Work".into(),
+        folder: "~/.claude-work".into(),
+        shares_sessions: false,
+        variables: vec![Variable { name: "FAKE_AGENT_LIMIT_FILE".into(), value: work_limit, sensitive: false }],
+        email: None,
+        plan: None,
+        gateway: false,
+        pin: None,
+    };
+    assert_eq!(connection.request(&Request::SaveAgentAccount { account: work }).await.unwrap(), Message::Ok);
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let work_id = server.agent_accounts.iter().find(|account| account.name == "Work").unwrap().id.clone();
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let thread_id = send(&connection, None, new_thread, "Hit the limit").await;
+
+    let limited = thread_where(&mut list, |thread| thread.id == thread_id && thread.interruption.is_some()).await;
+    assert_eq!(limited.agent_account, "claude");
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.running && thread.agent_account == work_id).await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    let switched = Actor::Server { reason: ServerReason::SwitchedAccounts };
+    assert_eq!(transcript.user_texts(), vec!["Hit the limit", CONTINUE_PROMPT]);
+    assert_eq!(transcript.senders().last(), Some(&&switched));
+    let handoff = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Handoff { from, to, by } => Some((from.account.as_deref(), to.account.as_deref(), by.clone())),
+        _ => None,
+    });
+    assert_eq!(handoff, Some((Some("Default"), Some("Work"), switched)));
 }
 
 #[tokio::test]

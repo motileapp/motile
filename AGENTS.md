@@ -52,7 +52,8 @@ What the programs agree on.
   user), what its agents do, and sealing a push to a phone's own device key, converted to X25519, so
   that the auth server that delivers it never reads it.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
-- `select.rs`: which account a new thread starts on.
+- `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
+  account reaches its limit.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
 - `file_links.rs`: the files a reply names, by a link or as a path in code. The server finds each
   (`apps/server/src/reply_files.rs`) and the clients show those it found as chips that open them.

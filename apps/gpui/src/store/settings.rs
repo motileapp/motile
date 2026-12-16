@@ -102,7 +102,7 @@ pub struct SettingsEntry {
 pub const THREAD_ALERTS: &str = "Threads";
 pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 45] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -124,6 +124,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 45] = [
         "Manage new threads automatically",
         SettingsSection::General,
         "provider limits usage accounts switch quota rate",
+    ),
+    (
+        "switch-at-limits",
+        "Switch accounts at usage limits",
+        SettingsSection::General,
+        "provider limits usage accounts move continue quota rate",
     ),
     ("turn-changes", "Turn changes", SettingsSection::General, "transcript diff files changed edits end of turn hide"),
     ("storage", "Images and videos", SettingsSection::General, "storage cache clear media disk"),
@@ -413,6 +419,16 @@ impl Store {
 
     pub fn set_manages_new_threads(&mut self, on: bool) {
         self.set_preference(preferences::MANAGE_NEW_THREADS, on);
+    }
+
+    /// Whether the servers move a thread whose account reached its usage limit to the account
+    /// with the most room, and go on there.
+    pub fn switches_accounts_at_limits(&self) -> bool {
+        self.preferences.bool_or(preferences::SWITCH_AT_LIMITS, false)
+    }
+
+    pub fn set_switches_accounts_at_limits(&mut self, on: bool) {
+        self.set_preference(preferences::SWITCH_AT_LIMITS, on);
     }
 
     /// Whether working threads have a shelf of their own, or stay among the active ones.

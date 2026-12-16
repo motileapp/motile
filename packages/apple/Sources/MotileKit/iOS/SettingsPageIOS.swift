@@ -215,6 +215,14 @@ struct SettingsPage: View {
         }
 
         Section {
+            Toggle(isOn: Bindable(store).switchesAccountsAtLimits) { SettingsItemTitle("Switch accounts at usage limits") }
+                .settingsItem("switch-at-limits")
+        } footer: {
+            Text(switchesAccountsAtLimitsDescription)
+                .foregroundStyle(Color.themeMutedForeground)
+        }
+
+        Section {
             Toggle(isOn: Bindable(store).showsTurnChanges) { SettingsItemTitle("Turn changes") }
                 .settingsItem("turn-changes")
         } header: {
