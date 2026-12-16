@@ -471,7 +471,8 @@ impl Parser {
         let limit = self.limited_workflows.get(task_id);
         let result = limit.cloned().or_else(|| text(&object["summary"]));
         let status = if limit.is_some() { ToolStatus::Failed } else { status };
-        let agent = Subagent { result, limited: limit.is_some(), ..subagent(status, object) };
+        let stopped = limit.is_none() && object["status"] == "stopped";
+        let agent = Subagent { result, stopped, limited: limit.is_some(), ..subagent(status, object) };
         vec![AgentEvent::Task { tool_id: tool_id.clone(), agent }]
     }
 
@@ -1189,6 +1190,15 @@ mod tests {
         };
         assert_eq!(parser.parse(ended), task(done));
         assert_eq!(parser.parse(progress), vec![]);
+
+        parser.parse(started);
+        let stopped = r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"stopped"}"#;
+        let ended_by_its_agent = Subagent { stopped: true, ..agent(ToolStatus::Failed) };
+        assert_eq!(parser.parse(stopped), task(ended_by_its_agent));
+        parser.parse(started);
+        let failed = r#"{"type":"system","subtype":"task_notification","task_id":"a1","status":"failed"}"#;
+        let crashed = agent(ToolStatus::Failed);
+        assert_eq!(parser.parse(failed), task(crashed));
     }
 
     #[test]

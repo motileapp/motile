@@ -448,18 +448,19 @@ impl Parser {
         let Some(started) = self.agents.get_mut(thread_id) else { return vec![] };
         started.working = method != "turn/completed" && (started.working || method == "turn/started");
         let (parent, tokens) = (started.tool_id.clone(), started.tokens);
+        let stopped = params["turn"]["status"] == "interrupted";
         let task = |status, result: Option<String>| {
             let duration_ms = params["turn"]["durationMs"].as_u64();
             let limited = is_limit(&params["turn"]["error"]["codexErrorInfo"]);
             let result = result.or_else(|| params["turn"]["error"]["message"].as_str().map(String::from));
-            let agent = Subagent { result, tokens, duration_ms, limited, ..subagent(status) };
+            let agent = Subagent { result, tokens, duration_ms, stopped, limited, ..subagent(status) };
             vec![AgentEvent::Task { tool_id: parent.clone(), agent }]
         };
         match method {
             "turn/started" => task(ToolStatus::Running, None),
             "turn/completed" => {
-                let failed = params["turn"]["status"] == "failed";
-                let status = if failed { ToolStatus::Failed } else { ToolStatus::Succeeded };
+                let ended_early = stopped || params["turn"]["status"] == "failed";
+                let status = if ended_early { ToolStatus::Failed } else { ToolStatus::Succeeded };
                 task(status, self.reports.remove(thread_id))
             }
             "item/started" | "item/completed" => {
@@ -908,6 +909,12 @@ mod tests {
             "status":"failed","error":{"message":"You've hit your usage limit.","codexErrorInfo":"usageLimitExceeded"}}}}"#);
         assert!(matches!(&limited[..], [AgentEvent::Task { agent, .. }]
             if agent.status == ToolStatus::Failed && agent.limited));
+
+        parser.parse(r#"{"method":"turn/started","params":{"threadId":"t2","turn":{"id":"again"}}}"#);
+        let interrupted =
+            parser.parse(r#"{"method":"turn/completed","params":{"threadId":"t2","turn":{"status":"interrupted"}}}"#);
+        assert!(matches!(&interrupted[..], [AgentEvent::Task { agent, .. }]
+            if agent.status == ToolStatus::Failed && agent.stopped && !agent.limited));
 
         let stranger = r#"{"method":"turn/completed","params":{"threadId":"t9","turn":{"status":"completed"}}}"#;
         assert_eq!(parser.parse(stranger), vec![]);
