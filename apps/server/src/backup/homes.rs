@@ -417,7 +417,10 @@ fn is_link(error: &std::io::Error) -> bool {
     #[cfg(unix)]
     return error.raw_os_error() == Some(libc::ELOOP);
     #[cfg(not(unix))]
-    return false;
+    {
+        let _ = error;
+        false
+    }
 }
 
 /// Whether `home` and every folder between it and its file at `relative` are still folders, not
