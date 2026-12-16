@@ -5,7 +5,12 @@ export type Project = { name: string; color: string }
 /** A server's icon: Lucide's laptop or cloud, or the Mac Studio the apps draw. */
 export type ServerKind = "laptop" | "cloud" | "mac-studio"
 
-export type Server = { name: string; path: string; ms: number; icon: ServerKind }
+export type Server = {
+  name: string
+  path: string
+  ms: number
+  icon: ServerKind
+}
 
 export function shortName(server: Server) {
   return server.name.slice(0, 8).trimEnd()
@@ -14,7 +19,7 @@ export function shortName(server: Server) {
 export type Tool = "search" | "read" | "edit" | "run" | "check"
 
 export type Item =
-  | { kind: "user"; text: string }
+  | { kind: "user"; text: string; oneLine?: boolean }
   | { kind: "text"; text: string }
   | { kind: "code"; lang: string; code: string }
   /** An OpenUI program the reply shows: the savings calculator of `program.tsx`. */
@@ -262,6 +267,7 @@ src/middleware.ts
       {
         kind: "user",
         text: "Deploy main to staging and keep an eye on it until the health checks are green.",
+        oneLine: true,
       },
       {
         kind: "tool",
@@ -301,6 +307,7 @@ src/middleware.ts
       {
         kind: "user",
         text: "Which tests have been flaky on CI this week?",
+        oneLine: true,
       },
       {
         kind: "tool",
@@ -321,6 +328,7 @@ src/middleware.ts
       {
         kind: "user",
         text: "checkout.spec.ts fails about one run in five on CI. Find out why and fix it.",
+        oneLine: true,
       },
       {
         kind: "tool",

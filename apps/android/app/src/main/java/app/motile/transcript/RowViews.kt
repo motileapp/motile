@@ -75,6 +75,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
@@ -198,7 +199,10 @@ fun ticking(running: Boolean): Double {
 }
 
 internal object Bubble {
-    const val PADDING = 14f
+    /** From a bubble's sides to what it shows. */
+    const val PADDING = 16f
+    /** From a bubble's top and bottom to what it shows: a box, or the text's first and last lines. */
+    const val PADDING_Y = 14f
     val avatarGap = 8.dp
 }
 
@@ -234,7 +238,7 @@ fun avatarSide(): Dp {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val line = remember(measurer, density) { measurer.measure("M", messageStyle).size.height }
-    val room = ChatText.room(density)
+    val room = ChatText.room(density, oneLine = true)
     return room.top + room.bottom + with(density) { line.toDp() }
 }
 
@@ -366,62 +370,82 @@ private fun UserBubble(row: RowModel, user: RowModel.Kind.User, text: AnnotatedS
         else -> ChatBubble.speakerGap.dp
     }
     val stamp = if (chat) Time.clock(user.at) else null
-    val room = ChatText.room(LocalDensity.current)
     val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val avatarRoom = bubbleRoom()
     val stampWidth = with(density) { remember(stamp, density) { stamp?.let { BubbleStamp.ink(it, density).width } ?: 0 }.toDp() }
-    Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
-        val shape = RoundedCornerShape(bubbleRadius())
-        WithAvatar(user, beside) {
-            Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
-                Column(
-                    Modifier
-                        .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)
-                        .padding(
-                            start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
-                            top = if (hasFiles) Bubble.PADDING.dp else room.top,
-                            bottom = when {
-                                more -> 0.dp
-                                hasText -> room.bottom
-                                stamp != null -> Bubble.PADDING.dp + room.stampBelowBox
-                                else -> Bubble.PADDING.dp
-                            },
-                        ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CompositionLocalProvider(LocalSurface provides Surface.Bubble) {
-                        if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
-                        if (hasText) {
-                            MessageWithMore(more, stamp) {
-                                val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
-                                val found = user.text.found(actions.model.marks(row.id))
-                                val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
-                                MessageSelection(shown, quotes = row.id.takeUnless { pending }) {
-                                    MessageParagraphs(text, found, onCurrent = { local, window ->
-                                        actions.currentMatch(row.id, window)
-                                        if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
-                                    }, sent = user.text::sentOffset, stamp = stamp.takeIf { !more })
-                                }
-                                if (more) {
-                                    ActionButton(
-                                        if (open) "Show Less" else "Show More", variant = ButtonVariant.Ghost, prose = true, expanded = open,
-                                        padding = Bubble.PADDING.dp - Cut.inset, stretches = true,
-                                        margin = PaddingValues(start = Cut.inset, top = Cut.gap, bottom = Cut.below),
-                                    ) { actions.toggleExpansion(row.id) }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val oneLine = remember(text, stamp, hasFiles, more, maxWidth, density) {
+            !hasFiles && !more && with(density) {
+                val inside = bubbleWidest(maxWidth.roundToPx(), avatarRoom) - (Bubble.PADDING.dp * 2).roundToPx()
+                isOneLine(measurer, text, inside, stamp, this)
+            }
+        }
+        val room = ChatText.room(density, oneLine)
+        Column(Modifier.fillMaxWidth().padding(top = top, bottom = bottom), horizontalAlignment = Alignment.End) {
+            val shape = RoundedCornerShape(bubbleRadius())
+            WithAvatar(user, beside) {
+                Box(Modifier.bubbleWidth(bubbleRoom()).opacity(Opacity.Disabled, on = pending && slowSend(user.at)).clip(shape).background(palette.bubble, shape)) {
+                    Column(
+                        Modifier
+                            .widthIn(min = if (stamp != null && !hasText) stampWidth + Bubble.PADDING.dp * 2 else 0.dp)
+                            .padding(
+                                start = Bubble.PADDING.dp, end = Bubble.PADDING.dp,
+                                top = if (hasFiles) Bubble.PADDING_Y.dp else room.top,
+                                bottom = when {
+                                    more -> 0.dp
+                                    hasText -> room.bottom
+                                    stamp != null -> Bubble.PADDING_Y.dp + room.stampBelowBox
+                                    else -> Bubble.PADDING_Y.dp
+                                },
+                            ),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        CompositionLocalProvider(LocalSurface provides Surface.Bubble) {
+                            if (hasFiles) AttachedFiles(user.attachments, shownIn = if (pending) null else ShownIn(row.itemID, row.id))
+                            if (hasText) {
+                                MessageWithMore(more, stamp) {
+                                    val shown = if (cut) Modifier.heightIn(max = cutHeight).clipToBounds().edgeFade(above = { 0f }, below = { Float.MAX_VALUE }, length = cutFade) else Modifier
+                                    val found = user.text.found(actions.model.marks(row.id))
+                                    val cutPx = with(LocalDensity.current) { cutHeight.toPx() }
+                                    MessageSelection(shown, quotes = row.id.takeUnless { pending }) {
+                                        MessageParagraphs(text, found, onCurrent = { local, window ->
+                                            actions.currentMatch(row.id, window)
+                                            if (cut && actions.revealing == row.id && local.bottom > cutPx) actions.toggleExpansion(row.id)
+                                        }, sent = user.text::sentOffset, stamp = stamp.takeIf { !more })
+                                    }
+                                    if (more) {
+                                        ActionButton(
+                                            if (open) "Show Less" else "Show More", variant = ButtonVariant.Ghost, prose = true, expanded = open,
+                                            padding = Bubble.PADDING.dp - Cut.inset, stretches = true,
+                                            margin = PaddingValues(start = Cut.inset, top = Cut.gap, bottom = Cut.below),
+                                        ) { actions.toggleExpansion(row.id) }
+                                    }
                                 }
                             }
                         }
                     }
+                    if (stamp != null && !more) BubbleTime(stamp, Bubble.PADDING.dp, oneLine)
                 }
-                if (stamp != null && !more) BubbleTime(stamp, Bubble.PADDING.dp)
             }
-        }
-        if (!chat) {
-            val reply = if (actions.ofThread && !pending) ({ actions.reply(row.id) }) else null
-            MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp), reply = reply) {
-                Platform.copy(user.text.text)
+            if (!chat) {
+                val reply = if (actions.ofThread && !pending) ({ actions.reply(row.id) }) else null
+                MessageMeta(Time.stamp(user.at), trailing = true, help = "Copy message", Modifier.padding(top = 4.dp, bottom = 25.dp), reply = reply) {
+                    Platform.copy(user.text.text)
+                }
             }
         }
     }
+}
+
+/** Whether a message's `text` is one line in a bubble's inside `width` pixels wide, its time beside it. */
+private fun isOneLine(measurer: TextMeasurer, text: AnnotatedString, width: Int, stamp: String?, density: Density): Boolean {
+    if (text.isEmpty() || width <= 0) return false
+    val laid = measurer.measure(text, messageStyle, constraints = Constraints(maxWidth = width), density = density)
+    if (laid.lineCount != 1) return false
+    if (stamp == null) return true
+    val needs = kotlin.math.ceil(laid.getLineRight(0)).toInt() + with(density) { BubbleStamp.gap.roundToPx() } + BubbleStamp.ink(stamp, density).width
+    return needs <= width
 }
 
 /** A message's bubble, with the avatar of who sent it at its left, level with its top, when it has one. */
@@ -541,7 +565,7 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
         Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
-                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING.dp else ChatText.room(LocalDensity.current).top),
+                    Modifier.padding(start = Bubble.PADDING.dp, end = Bubble.PADDING.dp, top = if (hasFiles) Bubble.PADDING_Y.dp else ChatText.room(LocalDensity.current).top),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (hasFiles) AttachedFiles(queued.attachments)

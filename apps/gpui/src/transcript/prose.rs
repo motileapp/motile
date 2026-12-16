@@ -129,7 +129,7 @@ pub fn spacing_after(style: &ParaStyle) -> f32 {
 pub const BLOCK_GAP: f32 = 12.;
 pub const HEADING_GAP: f32 = 14.;
 /// The room between a paragraph's lines, which the Mac keeps under its last line too.
-pub const LINE_SPACING: f32 = 7.;
+pub const LINE_SPACING: f32 = 5.;
 
 /// Turns a stretch of the core's text, in UTF-16 units, into a string of its own, and says
 /// where each of its units is in that string.

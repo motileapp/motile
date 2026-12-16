@@ -158,12 +158,13 @@ class RowView: FlippedView {
         }
         let inner = bubbleWidth(ChatBubble.widest(width), bubble: bubble)
         let padding = ChatBubble.padding
-        let top = bubble.above + bubble.top
+        let oneLine = isOneLine(bubble)
+        let top = bubble.above + bubble.top(oneLine: oneLine)
         shift(to: CGPoint(x: -padding, y: -top))
-        let height = top + layout(width: inner) + bubble.bottom + stampBelow(bubble)
+        let height = top + layout(width: inner) + bubble.bottom(oneLine: oneLine) + stampBelow(bubble)
         let row = CGRect(x: -padding, y: -top, width: width, height: height)
         let box = CGRect(x: -padding, y: bubble.above - top, width: inner + padding * 2, height: height - bubble.above)
-        chrome?.layout(bubble, box: box, row: row)
+        chrome?.layout(bubble, box: box, row: row, oneLine: oneLine)
         return height
     }
 
@@ -173,6 +174,9 @@ class RowView: FlippedView {
 
     /// The room the message's time adds under what the row shows, in its bubble's last part.
     func stampBelow(_ bubble: ChatBubble) -> CGFloat { bubble.joinsBelow ? 0 : bubble.stampBelowBox }
+
+    /// Whether its bubble is one line of text, its time beside it.
+    func isOneLine(_ bubble: ChatBubble) -> Bool { false }
 
     /// Moves what the row shows by its bounds' origin, so that it lies inside its bubble: at an
     /// origin of (-10, -20) a view at (0, 0) shows 10 right of the row's edge and 20 under its top.
@@ -272,7 +276,7 @@ class RowView: FlippedView {
         let widest = ChatBubble.widest(width)
         if case .prose(let text, _) = row.kind {
             let fit = ChatBubble.Fit(bubble, text: text, widest: widest)
-            return bubble.above + bubble.top + TextMeasure.height(of: text, width: fit.textWidth) + bubble.bottom + fit.stampBelow
+            return bubble.above + bubble.top(oneLine: fit.oneLine) + TextMeasure.height(of: text, width: fit.textWidth) + bubble.bottom(oneLine: fit.oneLine) + fit.stampBelow
         }
         let stampBelow = bubble.joinsBelow ? 0 : bubble.stampBelowBox
         let shown: CGFloat = switch row.kind {
@@ -287,7 +291,7 @@ class RowView: FlippedView {
         default:
             estimateInColumn(row, width: widest)
         }
-        return bubble.above + bubble.top + shown + bubble.bottom + stampBelow
+        return bubble.above + bubble.top(oneLine: false) + shown + bubble.bottom(oneLine: false) + stampBelow
     }
 
     private class func estimateInColumn(_ row: RowModel, width: CGFloat) -> CGFloat {
@@ -300,7 +304,7 @@ class RowView: FlippedView {
             guard let bubble = row.bubble else {
                 return estimatedTextHeight(text.length, width: width) + ProseRowView.room(gapBelow: row.gapBelow) + row.above
             }
-            return estimatedTextHeight(text.length, width: ChatBubble.widest(width)) + bubble.above + bubble.top + bubble.bottom
+            return estimatedTextHeight(text.length, width: ChatBubble.widest(width)) + bubble.above + bubble.top(oneLine: false) + bubble.bottom(oneLine: false)
         case .time:
             return TimeRowView.height
         case .code(let content):
@@ -428,7 +432,10 @@ class RowView: FlippedView {
 /// How a message fits its bubble in a column `width` wide. The bubble is as wide as its text, up
 /// to the widest it may be, and the files stand above the text with their own room around them.
 struct BubbleFit {
-    static let padding: CGFloat = 14
+    /// From the bubble's sides to what it shows.
+    static let padding: CGFloat = 16
+    /// From the bubble's top and bottom to a box it shows.
+    static let verticalPadding: CGFloat = 14
 
     let hasText: Bool
     let files: CGSize
@@ -440,6 +447,8 @@ struct BubbleFit {
     let between: CGFloat
     /// The room a chat's message's time adds under it, unless the button of a cut message has room for it.
     let stampBelow: CGFloat
+    /// Whether the bubble is one line of text, its time beside it, which keeps less room around it.
+    let oneLine: Bool
 
     /// The widest a message's bubble may be in a column `width` wide: all of it but an avatar's
     /// room at its left, up to most of the widest column.
@@ -449,33 +458,35 @@ struct BubbleFit {
 
     /// A `collapsible` message is at least as wide as the button that shows the rest of it, and
     /// one with a `stamp` shows it at its bottom end.
-    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, stamp: BubbleStamp? = nil) {
+    init(text: NSAttributedString, attachments: [AttachedFile], width: CGFloat, least: CGFloat = 12, collapsible: Bool = false, stamp: BubbleStamp? = nil, footed: Bool = false) {
         let widest = Self.widest(width) - Self.padding * 2
         let natural = TextMeasure.widths(of: text, wrappingAt: widest)
         hasText = text.length > 0
         files = AttachedFilesView.size(attachments, width: widest)
         let buttonWidth = collapsible ? UserRowView.moreWidth : 0
         let inner = min(widest, max(hasText ? natural.ink : 0, files.width, buttonWidth, least))
-        top = files.height > 0 ? Self.padding : ChatText.top
         between = files.height > 0 && hasText ? 8 : 0
-        guard let stamp else {
-            innerWidth = inner
-            textWidth = max(inner, natural.advance)
-            stampBelow = 0
-            return
-        }
-        guard hasText else {
+        if let stamp, !hasText {
             innerWidth = min(widest, max(inner, stamp.width))
             textWidth = innerWidth
             stampBelow = BubbleStamp.belowBox
-            return
+        } else if let stamp {
+            let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, natural.advance))
+            let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: true)
+            innerWidth = fit.inner
+            textWidth = max(fit.inner, natural.advance)
+            stampBelow = fit.below
+        } else {
+            innerWidth = inner
+            textWidth = max(inner, natural.advance)
+            stampBelow = 0
         }
-        let lastLineEnd = TextMeasure.lastLineEnd(of: text, wrappingAt: max(inner, natural.advance))
-        let fit = stamp.fit(lastLineEnd: lastLineEnd, inner: inner, widest: widest, grows: true)
-        innerWidth = fit.inner
-        textWidth = max(fit.inner, natural.advance)
-        stampBelow = fit.below
+        oneLine = hasText && !footed && files.height == 0 && stampBelow == 0 && ChatText.isOneLine(text, width: textWidth)
+        top = files.height > 0 ? Self.verticalPadding : ChatText.top(oneLine: oneLine)
     }
+
+    /// From the text's last line to the bubble's bottom.
+    var textBottom: CGFloat { ChatText.bottom(oneLine: oneLine) }
 }
 
 final class UserRowView: RowView {
@@ -645,7 +656,7 @@ final class UserRowView: RowView {
 
     private static func bubbleHeight(_ fit: BubbleFit, shown: Shown) -> CGFloat {
         let more = shown.more ? moreHeight : 0
-        let bottom: CGFloat = if shown.more { ExpandButton.below } else if fit.hasText { ChatText.bottom } else { BubbleFit.padding }
+        let bottom: CGFloat = if shown.more { ExpandButton.below } else if fit.hasText { fit.textBottom } else { BubbleFit.verticalPadding }
         let stampBelow = shown.more ? 0 : fit.stampBelow
         return fit.top + fit.files.height + fit.between + shown.textHeight + more + bottom + stampBelow
     }
@@ -678,7 +689,7 @@ final class UserRowView: RowView {
     static let moreWidth = ExpandButton.litWidth - 2 * (BubbleFit.padding - moreInset)
 
     /// The avatar beside a message the user didn't write is a circle as tall as a message of one line.
-    static let avatarSide = ChatText.top + ChatText.bottom + linesHeight(1)
+    static let avatarSide = ChatText.top(oneLine: true) + ChatText.bottom(oneLine: true) + linesHeight(1)
     static let avatarGap = scaled(4)
 
     private static func linesHeight(_ count: Int) -> CGFloat {
@@ -707,18 +718,18 @@ final class UserRowView: RowView {
         clip.frame = CGRect(x: padding - RowTextView.overhang, y: fit.top + fit.files.height + fit.between, width: fit.textWidth + 2 * RowTextView.overhang, height: shown.textHeight)
         text.place(CGRect(x: RowTextView.overhang, y: 0, width: fit.textWidth, height: textHeight))
         layoutMore(shown, open: open)
-        layoutStamp(sent, shown: shown)
+        layoutStamp(sent, shown: shown, oneLine: fit.oneLine)
         meta.frame = CGRect(x: 0, y: bubble.frame.maxY + Self.metaGap, width: width, height: MessageMeta.height)
         return Self.height(fit, shown: shown, chatAbove: chatAbove) + below
     }
 
     /// The time at the bubble's bottom end, on the line of a cut message's button when it has one.
-    private func layoutStamp(_ sent: BubbleStamp?, shown: Shown) {
+    private func layoutStamp(_ sent: BubbleStamp?, shown: Shown, oneLine: Bool) {
         stamp.isHidden = sent == nil
         guard let sent else { return }
         stamp.string = sent.words
         let height = bubble.frame.height
-        let baseline = shown.more ? height - ExpandButton.below - ExpandButton.size.height + ExpandButton.baseline : height - BubbleStamp.baselineAbove
+        let baseline = shown.more ? height - ExpandButton.below - ExpandButton.size.height + ExpandButton.baseline : height - BubbleStamp.baselineAbove(oneLine: oneLine)
         sent.place(stamp, end: bubble.frame.width - BubbleFit.padding, baseline: baseline)
     }
 
@@ -916,7 +927,7 @@ final class QueuedRowView: RowView {
         let buttonsWidth = sendButton.width + cancelButton.width
         let statusWidth = 18 + ceil(status.string.size(withAttributes: [.font: Theme.smallFont]).width) + 8
         let footWidth = statusWidth + 10 + buttonsWidth - padding
-        let fit = BubbleFit(text: text.content, attachments: attached, width: width, least: max(footWidth, 12))
+        let fit = BubbleFit(text: text.content, attachments: attached, width: width, least: max(footWidth, 12), footed: true)
         let (innerWidth, top, between, files) = (fit.innerWidth, fit.top, fit.between, fit.files)
         let textHeight = hasText ? text.height(forWidth: fit.textWidth) : 0
         let footY = top + files.height + between + textHeight
@@ -960,6 +971,7 @@ final class ProseRowView: RowView {
     private var textWidth: CGFloat?
     /// The room the message's time adds under the text in its bubble.
     private var stampRoom: CGFloat = 0
+    private var oneLine = false
     private var headers: [CodeHeader] = []
     #if os(iOS)
     private var tables: [TableView] = []
@@ -1032,10 +1044,13 @@ final class ProseRowView: RowView {
         let fit = ChatBubble.Fit(bubble, text: text.content, widest: widest)
         textWidth = fit.textWidth
         stampRoom = fit.stampBelow
+        oneLine = fit.oneLine
         return fit.innerWidth
     }
 
     override func stampBelow(_ bubble: ChatBubble) -> CGFloat { stampRoom }
+
+    override func isOneLine(_ bubble: ChatBubble) -> Bool { oneLine }
 
     override func layout(width: CGFloat) -> CGFloat {
         if chatBubble != nil { return layoutInBubble(width: textWidth ?? width) }

@@ -889,7 +889,8 @@ extension NSAttributedString.Key {
 /// Turns the core's rows into attributed strings. Safe to call from any thread.
 /// The text of the bubbles, the user's and the bots' alike. Its lines and paragraphs are as far
 /// apart as a reply's, and its bubble has as much room above the first line's tallest letters as
-/// below the last line's baseline.
+/// below the last line's baseline: a little less in a bubble of one line, which is then a pill as
+/// tall as the faces beside the bubbles.
 enum ChatText {
     static let font = Theme.proseFont
     /// A line's baseline and how far it reaches below it, on the screen's pixels, which `RowLayout`
@@ -905,12 +906,13 @@ enum ChatText {
     #else
     static let textKitLineHeight = font.lineHeight
     #endif
-    static let inkPadding = scaled(13)
+    static func inkPadding(oneLine: Bool) -> CGFloat { scaled(oneLine ? 13 : 14) }
     /// From the bubble's top to the text's, and from the text's bottom to the bubble's. The top
     /// rounds down, so that a line that can't sit right in the middle sits a little high, which
     /// the eye takes for the middle, and not low.
-    static let top = onPixels(inkPadding - (ascent - inkHeight(font)), .down)
-    static let bottom = inkPadding - descent
+    static func top(oneLine: Bool) -> CGFloat { onPixels(inkPadding(oneLine: oneLine) - (ascent - tallest), .down) }
+    static func bottom(oneLine: Bool) -> CGFloat { inkPadding(oneLine: oneLine) - descent }
+    private static let tallest = inkHeight(font)
     /// From the baseline down to the next line's top.
     static let belowBaseline = descent + lineSpacing
 
@@ -935,6 +937,11 @@ enum ChatText {
         var glyph: CGGlyph = 0
         CTFontGetGlyphsForCharacters(font as CTFont, &letter, &glyph, 1)
         return CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, &glyph, nil, 1).maxY
+    }
+
+    /// Whether `text` laid out `width` wide is one line.
+    static func isOneLine(_ text: NSAttributedString, width: CGFloat) -> Bool {
+        TextMeasure.lineTops(of: text, count: 2, width: width).count == 1
     }
 }
 
@@ -961,7 +968,7 @@ enum Typesetter {
     private static let blockGap: CGFloat = 12
     private static let headingGap: CGFloat = 14
 
-    static let proseLineSpacing: CGFloat = 7
+    static let proseLineSpacing: CGFloat = 5
     /// From a paragraph's last line to the next one's first.
     static let paragraphGap = proseLineSpacing + blockGap
 
