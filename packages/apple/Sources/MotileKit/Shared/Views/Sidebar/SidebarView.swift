@@ -1469,6 +1469,7 @@ struct ShelfTint: ViewModifier {
 /// Every server in one line, which opens into a line for each: the worst of their states, how
 /// they are reached and the slowest round trip.
 struct AllServersLine: View {
+    @Environment(AppStore.self) private var store
     let servers: [Server]
     let expanded: Bool
 
@@ -1477,7 +1478,7 @@ struct AllServersLine: View {
             ShelfLineMark { StateRing(tint: servers.worstTint) }
             ShelfTitle("Servers", expanded: expanded)
             Spacer(minLength: 4)
-            Text(servers.reach)
+            Text(servers.reach(store.roundTrips))
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedStrongerForeground)
                 .monospacedDigit()
@@ -1498,11 +1499,11 @@ extension [Server] {
     }
 
     /// How the connected ones are reached, "Mixed" if not all alike, and their slowest round trip.
-    var reach: String {
+    func reach(_ roundTrips: [String: Int]) -> String {
         let connected = filter { $0.state == .connected }
         let paths = Set(connected.compactMap(\.path))
         let path = paths.count > 1 ? "Mixed" : paths.first?.capitalized
-        let slowest = connected.compactMap(\.rttMs).max().map { "\($0) ms" }
+        let slowest = connected.compactMap { roundTrips[$0.id] }.max().map { "\($0) ms" }
         return [path, slowest].compactMap { $0 }.joined(separator: " · ")
     }
 }
@@ -1536,6 +1537,7 @@ struct ServerErrors: View {
 
 /// A server and how the client reaches it.
 struct ServerLine: View {
+    @Environment(AppStore.self) private var store
     let server: Server
 
     var body: some View {
@@ -1566,7 +1568,7 @@ struct ServerLine: View {
         switch server.state {
         case .connected:
             let path = server.path?.capitalized ?? "Connected"
-            return server.rttMs.map { "\(path) · \($0) ms" } ?? path
+            return store.roundTrips[server.id].map { "\(path) · \($0) ms" } ?? path
         case .connecting: return "Connecting"
         case .disconnected: return "Offline"
         case .refused: return "Refused"

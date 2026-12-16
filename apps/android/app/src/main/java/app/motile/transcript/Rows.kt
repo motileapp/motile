@@ -65,6 +65,13 @@ class RowModel(
     /** In a chat it ends a turn's work and keeps the speaker's gap under its words itself. */
     val gapBelow: Boolean = false,
 ) {
+    /** A message the user wrote, rather than an agent or a bot. */
+    val isUsersOwn: Boolean
+        get() {
+            val user = kind as? Kind.User ?: return false
+            return user.avatar == MessageAvatar.None && user.sender.threadID.isEmpty() && user.senderBot == null
+        }
+
     /** In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or the end of a turn's work. */
     val keepsRoomBelow: Boolean
         get() = gapBelow || kind is Kind.TimeLine || kind is Kind.Compaction || kind is Kind.Routine || kind is Kind.ServerNote
@@ -78,6 +85,8 @@ class RowModel(
             val senderBot: GroupFace? = null,
             /** In a chat the reply under it starts with work, which keeps no room above it, so the message keeps a speaker's gap under it. */
             val workBelow: Boolean = false,
+            /** In a chat it is right under another message of its sender's, and keeps a run's gap above it. */
+            val afterOwn: Boolean = false,
         ) : Kind
         class Prose(val content: ProseContent) : Kind
         class Code(val content: CodeContent) : Kind
@@ -100,8 +109,8 @@ class RowModel(
         class Routine(val run: RoutineRun) : Kind
         /** A page the bot saved, as a card that opens it. */
         class Page(val card: PageCard) : Kind
-        /** Who of a group chat answers from here, when its turn has no reply to name it. */
-        class Member(val member: GroupFace) : Kind
+        /** A member of a group chat answers from here; [working] while it works and nothing of its turn shows yet. */
+        class Member(val member: GroupFace, val working: Boolean = false) : Kind
         /** When a chat's messages go on after a while or on another day. */
         class TimeLine(val label: String) : Kind
         /** A message the server sent the agent by itself, which opens onto what the agent read. */
@@ -171,6 +180,7 @@ class RowModel(
                     MessageText(json, muted = false, botID = bubble?.member?.botID), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
                     MessageSender(json.obj("sender")), json.obj("sender_bot")?.let(GroupFace::of), json.bool("work_below"),
+                    json.bool("after_own"),
                 )
                 "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null, botID = bubble?.member?.botID))
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
@@ -188,7 +198,7 @@ class RowModel(
                 "compaction" -> Kind.Compaction(json.string("label"))
                 "routine" -> Kind.Routine(RoutineRun.of(json))
                 "page" -> Kind.Page(PageCard(json.string("slug"), json.string("title"), json.string("text"), json.optionalString("bot_id")))
-                "member" -> Kind.Member(GroupFace.of(json))
+                "member" -> Kind.Member(GroupFace.of(json), json.bool("working"))
                 "time" -> Kind.TimeLine(json.string("label"))
                 "server_note" -> Kind.ServerNote(ServerNote(json))
                 "show_screen" -> Kind.ShowScreen
@@ -209,10 +219,14 @@ class RowModel(
         /** A message on its way to the server. One sent while the agent works will wait for it, so it shows as it will once the server has it. */
         fun pending(
             text: String, attachments: List<AttachedFile>, queued: Boolean, skills: List<SkillSpan> = emptyList(), collapsible: Boolean = false,
-            at: Double = Time.now(), underLine: Boolean = false,
+            at: Double = Time.now(), underLine: Boolean = false, afterOwn: Boolean = false,
         ): RowModel {
             val message = MessageText(text, emptyList(), skills, muted = queued)
-            val kind = if (queued) Kind.Queued(QueuedContent(message, attachments, "Queued")) else Kind.User(message, attachments, at, collapsible)
+            val kind = if (queued) {
+                Kind.Queued(QueuedContent(message, attachments, "Queued"))
+            } else {
+                Kind.User(message, attachments, at, collapsible, afterOwn = afterOwn)
+            }
             return RowModel(pendingID, pendingID, false, kind, underLine = underLine)
         }
 

@@ -34,6 +34,8 @@ const MAX_X_LABELS: usize = 8;
 const BAR_RADIUS: f64 = 4.0;
 /// The surface's colour between touching marks: a stack's segments, a group's bars.
 const SEAM: f64 = 1.0;
+/// A stack's segment shorter than this is left out, so that the one under it takes the stack's rounded end.
+const MIN_SEGMENT: f64 = 1.0;
 const GROUP_GAP: f64 = 3.0;
 const GRID_OPACITY: f32 = 0.12;
 const BASELINE_OPACITY: f32 = 0.3;
@@ -607,7 +609,8 @@ fn cartesian(spec: &Spec, width: f64) -> Scene {
         for (i, row) in rows.iter().enumerate() {
             if stacked {
                 let base_of = |si: usize| if si == 0 { 0.0 } else { tops[i][si - 1] };
-                let shown: Vec<usize> = (0..series.len()).filter(|&si| tops[i][si] > base_of(si)).collect();
+                let shown: Vec<usize> =
+                    (0..series.len()).filter(|&si| y(base_of(si)) - y(tops[i][si]) >= MIN_SEGMENT).collect();
                 for (k, &si) in shown.iter().enumerate() {
                     let (top, base) = seamed(y(tops[i][si]), y(base_of(si)), k + 1 < shown.len(), k > 0);
                     let end = (k + 1 == shown.len()).then_some(End::Top);
@@ -859,10 +862,10 @@ fn across(spec: &Spec, width: f64) -> Scene {
         }));
         let mut ends = Vec::new();
         if stacked {
-            let mut base = 0.0;
-            let shown: Vec<usize> = (0..series.len()).filter(|&si| num(row.get(&series[si])) > 0.0).collect();
+            let value = |si: usize| num(row.get(&series[si])).max(0.0);
+            let shown: Vec<usize> = (0..series.len()).filter(|&si| x(value(si)) - x(0.0) >= MIN_SEGMENT).collect();
             for (k, &si) in shown.iter().enumerate() {
-                let v = num(row.get(&series[si]));
+                let (base, v) = ((0..si).map(value).sum::<f64>(), value(si));
                 let (from, to) = seamed(x(base), x(base + v), k > 0, k + 1 < shown.len());
                 let end = (k + 1 == shown.len()).then_some(End::Right);
                 items.extend(bar(
@@ -874,9 +877,8 @@ fn across(spec: &Spec, width: f64) -> Scene {
                     end,
                     series_color(si),
                 ));
-                base += v;
             }
-            ends.push((x(base), middle, totals[i]));
+            ends.push((x(totals[i]), middle, totals[i]));
         } else {
             let k = series.len() as f64;
             let block = thickness * k + 2.0 * (k - 1.0);

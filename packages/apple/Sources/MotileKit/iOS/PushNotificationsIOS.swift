@@ -71,8 +71,11 @@ final class PushNotifications: NSObject {
         update()
     }
 
+    /// The system answers every request for the token, so only a new one goes on.
     func receivedDeviceToken(_ token: Data) {
-        deviceToken = token.hex
+        let token = token.hex
+        guard token != deviceToken else { return }
+        deviceToken = token
         register()
     }
 
@@ -126,14 +129,17 @@ final class PushNotifications: NSObject {
         }
     }
 
-    /// A new sign-in comes with a new key, which the extensions must not open pushes with the old one of.
+    /// A new sign-in comes with a new key, which the extensions must not open pushes with the old one of,
+    /// and sends its registration again.
     private func forgetSecret() {
+        sent = nil
         guard keptSecret else { return }
         keptSecret = false
         PushSecret.remove()
     }
 
-    /// Registers with the auth server for what the settings want, and only when that changed.
+    /// Registers with the auth server for what the settings want, and only when that changed. The
+    /// core sends it again until the auth server takes it.
     private func register() {
         guard let store, store.ready, store.account.signedIn else { return }
         let settings = store.notificationSettings

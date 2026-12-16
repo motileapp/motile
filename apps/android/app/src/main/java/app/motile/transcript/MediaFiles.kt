@@ -80,9 +80,6 @@ object PictureCache {
     /** The own size of the SVG kept under `key`. */
     fun svgSize(key: String): Pair<Float, Float>? = svgSizes.get(key)
 
-    /** The checkerboard behind the picture kept under `key`: `checker(ink)` of what it draws. */
-    fun checker(key: String?, palette: Palette): Checker = checker(ink(key), palette)
-
     /**
      * The checkerboard behind a picture: the dark one under what draws in light colours, `ink`, the
      * light one under anything else.

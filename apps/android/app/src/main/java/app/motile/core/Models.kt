@@ -232,7 +232,6 @@ data class Server(
     val error: String?,
     /** "relay" or "direct". */
     val path: String?,
-    val rttMs: Int?,
     /** Since when this client has lost its connection to it, in seconds since 1970; none for one it hasn't reached since it started. */
     val offlineSince: Double? = null,
     val home: String,
@@ -452,7 +451,6 @@ data class Server(
                 state = State.of(json.string("state")),
                 error = json.optionalString("error"),
                 path = json.optionalString("path"),
-                rttMs = json.optionalInt("rtt_ms"),
                 offlineSince = json.optionalDouble("offline_since"),
                 home = info?.string("home") ?: "",
                 version = version,

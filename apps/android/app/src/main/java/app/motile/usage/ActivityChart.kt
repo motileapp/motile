@@ -24,6 +24,7 @@ import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.at
 import kotlin.math.max
+import kotlin.math.min
 
 internal val activityChartHeight = 190.dp
 private val labelGap = 6.dp
@@ -79,7 +80,7 @@ fun ActivityChart(
         val bar = max(1f, slot * 0.7f)
         val ceiling = ticks.last().takeIf { it > 0 } ?: 1.0
         val heightOf = { value: Double -> ((bottom - top) * (value / ceiling)).toFloat() }
-        val corner = CornerRadius(2.dp.toPx())
+        val corner = 2.dp.toPx()
 
         ticks.forEachIndexed { index, tick ->
             val y = bottom - heightOf(tick)
@@ -95,18 +96,20 @@ fun ActivityChart(
         for (index in 0 until count) {
             val dimmed = pointed != null && pointed != index
             val left = slot * (index + 0.5f) - bar / 2
-            val filled = series.filter { (_, points) -> heightOf(points.getOrElse(index) { 0.0 }) > 0f }
+            val parts = series.map { (color, points) -> color to heightOf(points.getOrElse(index) { 0.0 }) }
+            val shown = parts.indices.filter { parts[it].second >= 1.dp.toPx() }
             var base = bottom
-            for ((order, part) in filled.withIndex()) {
-                val (color, points) = part
-                val height = heightOf(points.getOrElse(index) { 0.0 })
-                val upper = order == filled.lastIndex
-                val top = if (upper) corner else CornerRadius.Zero
+            for ((order, part) in parts.withIndex()) {
+                val (color, height) = part
+                base -= height
+                if (order !in shown) continue
+                val upper = order == shown.last()
+                val round = if (upper) min(corner, min(bar / 2, height)) else 0f
+                val top = CornerRadius(round)
                 val gap = if (upper) 0f else 1.dp.toPx()
                 val segment =
-                    RoundRect(Rect(left, base - height + gap, left + bar, base), top, top, CornerRadius.Zero, CornerRadius.Zero)
+                    RoundRect(Rect(left, base + gap, left + bar, base + height), top, top, CornerRadius.Zero, CornerRadius.Zero)
                 drawPath(Path().apply { addRoundRect(segment) }, if (dimmed) color.at(Opacity.Disabled, dark) else color)
-                base -= height
             }
         }
     }

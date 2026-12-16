@@ -59,7 +59,7 @@ pub(super) const CHAT_FACE_GAP: f32 = AVATAR_GAP;
 /// The room between what one speaker of a chat says in a run, its bubbles, code, cards, pictures
 /// and programs alike, and above where another speaker starts.
 const CHAT_RUN_GAP: f32 = 6.;
-const CHAT_SPEAKER_GAP: f32 = 18.;
+pub(super) const CHAT_SPEAKER_GAP: f32 = 18.;
 /// What a bot's bubble, and a box of code or a program in a chat, leave of the column beside them,
 /// so that a long reply still reads as one side's.
 const CHAT_BESIDE: f32 = 48.;
@@ -1581,11 +1581,13 @@ fn user_row(
     let least = sent.as_ref().map_or(0., |sent| sent.width.min(widest - BUBBLE_PADDING * 2.)).max(12.);
     // In a chat a reply that starts with work keeps no room above it, so the message keeps it.
     let work_below = matches!(model.row.kind, RowKind::User { work_below: true, .. });
+    let after_own = matches!(model.row.kind, RowKind::User { after_own: true, .. });
     div()
-        .pt(px(match (chat, model.row.under_line) {
-            (true, true) => 0.,
-            (true, false) => CHAT_SPEAKER_GAP,
-            (false, _) => 14.,
+        .pt(px(match (chat, model.row.under_line, after_own) {
+            (true, true, _) => 0.,
+            (true, false, true) => CHAT_RUN_GAP,
+            (true, false, false) => CHAT_SPEAKER_GAP,
+            (false, ..) => 14.,
         }))
         .pb(px(if !chat {
             25.
@@ -2837,6 +2839,15 @@ pub(super) fn chat_working_over_queued(under: Option<&Row>, queued: &Row, cx: &A
     chat_working_top(under, cx) + working_words(cx).0 + CHAT_SPEAKER_GAP - room
 }
 
+/// How tall the room is over a waiting message in a chat while the working line stands beside the
+/// name of the member at work, which puts the message a speaker's gap under the name's words.
+pub(super) fn chat_working_beside_name_over_queued(under: Option<&Row>, queued: &Row, cx: &App) -> f32 {
+    let Some(member) = under else { return 0. };
+    let room = if queued.under_line { 0. } else { QUEUED_ROOM };
+    let baseline = super::bot_rows::member_name_baseline(member.under_line, true, cx);
+    (baseline + CHAT_SPEAKER_GAP - room - super::bot_rows::member_height(member.under_line, true, cx)).max(0.)
+}
+
 /// The working line's baseline from its top, and its words' cap height.
 fn working_words(cx: &App) -> (f32, f32) {
     let system = cx.text_system();
@@ -2850,6 +2861,15 @@ fn working_words(cx: &App) -> (f32, f32) {
 
 /// Shown under the transcript while the agent is at work or waits for an approval.
 pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement {
+    working_words_in(div().h(px(TURN_END_HEIGHT)).pt(px(WORKING_PAD)).line_height(px(WORKING_LINE)), activity, cx)
+}
+
+/// The working line beside the name of the member at work, on the name's line.
+pub fn working_beside_name(activity: &crate::models::Activity, cx: &App) -> AnyElement {
+    working_words_in(div().flex_none().line_height(px(NAME_LINE)), activity, cx)
+}
+
+fn working_words_in(line: Div, activity: &crate::models::Activity, cx: &App) -> AnyElement {
     let c = colors(cx);
     let asking = activity.approvals.first().map(|waiting| waiting.ask);
     let waiting = asking.is_some();
@@ -2874,11 +2894,7 @@ pub fn working_line(activity: &crate::models::Activity, cx: &App) -> AnyElement 
         }
     };
     let digits = digits_font(FontWeight::NORMAL);
-    div()
-        .h(px(TURN_END_HEIGHT))
-        .pt(px(WORKING_PAD))
-        .text_size(TextSize::Sm)
-        .line_height(px(WORKING_LINE))
+    line.text_size(TextSize::Sm)
         .text_color(c.muted_stronger_foreground)
         .font(digits.clone())
         .child(if waiting {
@@ -3227,7 +3243,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
         RowKind::Routine { .. } => super::bot_rows::routine_row(model, ctx, cx),
         RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, cx),
-        RowKind::Member { .. } => super::bot_rows::member_row(model, cx),
+        RowKind::Member { .. } => super::bot_rows::member_row(model, None, cx),
         RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
         RowKind::ShowScreen => show_screen_row(model, ctx, cx),

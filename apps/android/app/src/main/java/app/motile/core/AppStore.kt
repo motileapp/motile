@@ -403,6 +403,9 @@ class AppStore(private val context: Context) {
     /** The servers removed from the account, whose threads stay to read from the copies. */
     var removedServers by mutableStateOf(emptyList<Server>())
         private set
+    /** Each server's last round trip in milliseconds, apart from `servers`: it changes every few seconds, and only the servers' lines show it. */
+    var roundTrips by mutableStateOf(emptyMap<String, Int>())
+        private set
     /** The account's S3 bucket, which every server backs up to and syncs through. */
     var backup by mutableStateOf(Backup())
     /** The settings every server has on, those linked later too. */
@@ -857,8 +860,13 @@ class AppStore(private val context: Context) {
                 keepWidgetBots()
             }
             "servers" -> {
-                val servers = event.objects("servers").map { Server(it) }
-                return { apply(servers) }
+                val objects = event.objects("servers")
+                val servers = objects.map { Server(it) }
+                val roundTrips = objects.mapNotNull { server -> server.optionalInt("rtt_ms")?.let { server.string("id") to it } }.toMap()
+                return {
+                    if (this.roundTrips != roundTrips) this.roundTrips = roundTrips
+                    apply(servers)
+                }
             }
             "preferences" -> {
                 val values = event.obj("preferences") ?: EmptyJSON
@@ -3462,7 +3470,7 @@ class AppStore(private val context: Context) {
     /**
      * Has the auth server push to this phone while the system lets it notify and the user wants
      * alerts or the ongoing activity, and stops it otherwise. The core sends the registration again
-     * whenever the settings change.
+     * whenever the settings change, and until the auth server takes it.
      */
     fun syncPush() {
         val token = Pushes.token

@@ -44,7 +44,7 @@ fun UsageSheet() {
     }
 }
 
-/** The sheet's bar, apart from the page, as the servers it reads change every few seconds. */
+/** The sheet's bar, apart from the page, so that a change of the servers leaves the page alone. */
 @Composable
 private fun UsageBar(model: UsageModel) {
     val servers = LocalStore.current.usageServers
