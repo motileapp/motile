@@ -284,6 +284,14 @@ fn latest_reset(resets: impl IntoIterator<Item = Option<f64>>) -> Option<f64> {
     resets?.into_iter().reduce(f64::max)
 }
 
+/// When the limit that ran out resets, of an account's windows as `(percent used, reset)`: the
+/// fullest one's, or the last to reset of those as full, as a limit refuses before it says 100%.
+pub fn fullest_reset(windows: &[(f64, Option<f64>)]) -> Option<f64> {
+    let fullest = windows.iter().map(|(used, _)| *used).reduce(f64::max)?;
+    let full = windows.iter().filter(|(used, _)| *used >= fullest.min(100.0));
+    latest_reset(full.map(|(_, reset)| *reset))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelUsage {
     pub model: String,
