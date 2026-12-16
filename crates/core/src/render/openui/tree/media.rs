@@ -12,8 +12,10 @@ use super::resolve::{Cx, Part, Pass, block_radius, flag, items, number, radius, 
 use super::text;
 use super::*;
 
-static NUMERIC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[-+−]?[$€£¥₹]?\s?\d[\d,]*(\.\d+)?\s?(%|[kKmMbB]|bn)?$").expect("a valid pattern"));
+static NUMERIC: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?!\d{3}0s$)[-+−]?[$€£¥₹]?\s?(\d+(:\d\d)+|\d[\d,]*(\.\d+)?)\s?(%|[kKmMbB]|bn|ms|s)?$")
+        .expect("a valid pattern")
+});
 static EMPTY_CELL: LazyLock<Regex> =
     LazyLock::new(|| Regex::with_flags("^(n/a|\u{2014}|\u{2013}|-)$", "i").expect("a valid pattern"));
 static YOUTUBE: LazyLock<Regex> = LazyLock::new(|| {
@@ -209,16 +211,30 @@ impl Pass<'_, '_> {
     }
 
     pub(super) fn html_view(&mut self, element: &Element, cx: Cx) -> UiKind {
+        let height =
+            number(element, "height").filter(|height| *height > 0.0).map(|height| height.clamp(80.0, 2400.0) as f32);
+        let html = string(element, "html");
+        let flow = match str_of(element, "mode") {
+            Some("app") => false,
+            Some("flow") => true,
+            _ => height.is_none() && !runs_on_its_own(&html),
+        };
         UiKind::HtmlView {
-            html: string(element, "html"),
-            height: number(element, "height")
-                .filter(|height| *height > 0.0)
-                .map(|height| height.clamp(80.0, 2400.0) as f32),
+            html,
+            height: height.filter(|_| !flow),
             title: str_of(element, "title").filter(|title| !title.is_empty()).unwrap_or("Interactive view").to_owned(),
             streaming: self.ctx.streaming,
             radius: block_radius(cx, Radius::LG),
+            flow,
         }
     }
+}
+
+/// A page written before `mode` that is an app: it loops, or fills the viewport.
+fn runs_on_its_own(html: &str) -> bool {
+    ["requestAnimationFrame", "setAnimationLoop", "setInterval(", "100vh", "100dvh", "100svh"]
+        .iter()
+        .any(|sign| html.contains(sign))
 }
 
 /// `String(value ?? "")`.

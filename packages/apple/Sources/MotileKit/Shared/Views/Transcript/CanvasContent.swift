@@ -53,13 +53,14 @@ struct CanvasContent {
             return
         }
         let left = legend.beside ? scene.width + Legend.pieGap : 0
-        let columnWidth = max(0, width - left)
+        let columnWidth = min(Legend.pieColumn, max(0, width - left))
         let column = Self.pieLegend(legend, width: columnWidth)
         guard legend.beside else {
             let top = scene.height + Legend.pieGap
-            self.legend = column.marks.map { $0.moved(by: CGPoint(x: 0, y: top)) }
+            let columnLeft = ((width - columnWidth) / 2).rounded()
+            self.legend = column.marks.map { $0.moved(by: CGPoint(x: columnLeft, y: top)) }
             size = CGSize(width: width, height: ceil(top + column.height))
-            origin = .zero
+            origin = CGPoint(x: ((width - scene.width) / 2).rounded(), y: 0)
             return
         }
         let height = max(scene.height, column.height)
@@ -90,6 +91,7 @@ struct CanvasContent {
         static let rowGap: CGFloat = 9
         static let pieDotGap: CGFloat = 8
         static let shareGap: CGFloat = 8
+        static let pieColumn: CGFloat = 240
     }
 
     private static func chartLegend(_ legend: CanvasLegend, width: CGFloat, top: CGFloat) -> [Mark] {
@@ -132,9 +134,9 @@ struct CanvasContent {
     // MARK: Tooltips
 
     private enum TipMetrics {
-        static let vertical: CGFloat = 10
-        static let horizontal: CGFloat = 12
-        static let least: CGFloat = 110
+        static let vertical: CGFloat = 8
+        static let horizontal: CGFloat = 10
+        static let least: CGFloat = 72
         static let rowGap: CGFloat = 3
         static let dot: CGFloat = 8
         static let dotGap: CGFloat = 6
@@ -169,7 +171,8 @@ struct CanvasContent {
             }
             if let name = row.name { texts.append((name, CGRect(x: x, y: y, width: ControlText.width(name), height: lineHeight))) }
             let valueWidth = ControlText.width(row.value)
-            texts.append((row.value, CGRect(x: width - TipMetrics.horizontal - valueWidth, y: y, width: valueWidth, height: lineHeight)))
+            let valueX = row.name == nil ? x : width - TipMetrics.horizontal - valueWidth
+            texts.append((row.value, CGRect(x: valueX, y: y, width: valueWidth, height: lineHeight)))
             y += lineHeight
         }
         let height = y + TipMetrics.vertical

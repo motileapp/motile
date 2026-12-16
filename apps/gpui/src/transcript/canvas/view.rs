@@ -11,19 +11,18 @@ use super::hit::hit;
 use super::legend::{Arrangement, arrange, paint_legend};
 use super::paint::{Palette, Prepared, paint_scene};
 use crate::theme::{Radius, Surface, TextSize, UI_FONT, colors};
+use crate::transcript::rows::font;
 use crate::ui::{popover_card, tabular_numbers};
 
-const TIP_PADDING_X: f32 = 12.;
-const TIP_PADDING_Y: f32 = 10.;
-const TIP_MIN_WIDTH: f32 = 110.;
+const TIP_PADDING_X: f32 = 10.;
+const TIP_PADDING_Y: f32 = 8.;
+const TIP_MIN_WIDTH: f32 = 72.;
 const TIP_ROW_GAP: f32 = 3.;
 const TIP_DOT: f32 = 8.;
 const TIP_DOT_GAP: f32 = 6.;
 const TIP_VALUE_GAP: f32 = 8.;
 const TIP_TEXT: TextSize = TextSize::Xs;
 const TIP_LINE: f32 = 18.;
-/// The room beside its edge the tooltip lies in, wider than any.
-const TIP_ROOM: f32 = 600.;
 
 /// A scene as a component shows it, `width` wide (the column's, for a chart): with its legend,
 /// lighting the hit under the pointer and showing its tooltip. It lies on `surface` (the
@@ -115,7 +114,10 @@ impl RenderOnce for SceneView {
             .child(painted)
             .on_mouse_move(moved)
             .on_hover(left)
-            .when_some(tip, |view, tip| view.child(deferred(tooltip(&tip, scene_at, &palette, cx)).with_priority(1)))
+            .when_some(tip, |view, tip| {
+                let bounds = size(arrangement.width, arrangement.height);
+                view.child(deferred(tooltip(&tip, scene_at, bounds, &palette, cx)).with_priority(1))
+            })
     }
 }
 
@@ -145,8 +147,9 @@ fn arranged(
 }
 
 /// The tooltip beside what it tells of, its near edge at the tip's x and its top at its y, in the
-/// scene's points from where the scene lies in the view. It takes no input, so the pointer still moves over the scene under it.
-fn tooltip(tip: &Tip, scene_at: Point<Pixels>, palette: &Palette, cx: &App) -> Div {
+/// scene's points from where the scene lies in the view, kept inside the view's `bounds`. It takes
+/// no input, so the pointer still moves over the scene under it.
+fn tooltip(tip: &Tip, scene_at: Point<Pixels>, bounds: Size<f32>, palette: &Palette, cx: &App) -> Div {
     let c = palette.colors;
     let title = div().font_weight(FontWeight::SEMIBOLD).text_color(c.foreground).child(tip.title.clone());
     let rows = tip.rows.iter().map(|row| {
@@ -157,10 +160,11 @@ fn tooltip(tip: &Tip, scene_at: Point<Pixels>, palette: &Palette, cx: &App) -> D
                 let dot = div().flex_none().size(px(TIP_DOT)).rounded_full().bg(palette.resolve(color, 1.));
                 line.child(dot.mr(px(TIP_DOT_GAP)))
             })
-            .child(div().flex_1().text_color(c.muted_foreground).child(row.name.clone()))
+            .when(!row.name.is_empty(), |line| {
+                line.child(div().flex_1().pr(px(TIP_VALUE_GAP)).text_color(c.muted_foreground).child(row.name.clone()))
+            })
             .child(
                 div()
-                    .pl(px(TIP_VALUE_GAP))
                     .font_weight(FontWeight::MEDIUM)
                     .font_features(tabular_numbers())
                     .text_color(c.foreground)
@@ -180,14 +184,36 @@ fn tooltip(tip: &Tip, scene_at: Point<Pixels>, palette: &Palette, cx: &App) -> D
         .whitespace_nowrap()
         .child(title)
         .children(rows);
-    let room_left = if tip.left { tip.x - TIP_ROOM } else { tip.x };
-    div()
-        .absolute()
-        .left(scene_at.x + px(room_left))
-        .top(scene_at.y + px(tip.y))
-        .w(px(TIP_ROOM))
-        .flex()
-        .when(tip.left, |room| room.justify_end())
-        .items_start()
-        .child(card)
+    let tip_size = tip_size(tip, cx);
+    let left = f32::from(scene_at.x) + if tip.left { tip.x - tip_size.width } else { tip.x };
+    let top = f32::from(scene_at.y) + tip.y;
+    let left = left.min(bounds.width - tip_size.width).max(0.);
+    let top = top.min(bounds.height - tip_size.height).max(0.);
+    card.absolute().left(px(left)).top(px(top))
+}
+
+/// How large the tooltip is: its widest line with its padding, at least `TIP_MIN_WIDTH`, and its
+/// lines with their gaps.
+fn tip_size(tip: &Tip, cx: &App) -> Size<f32> {
+    let text = cx.text_system();
+    let width = |line: &str, weight: FontWeight, tabular: bool| {
+        let font = Font {
+            features: if tabular { tabular_numbers() } else { FontFeatures::default() },
+            ..font(UI_FONT, weight, false)
+        };
+        let id = text.resolve_font(&font);
+        line.chars()
+            .filter_map(|c| text.advance(id, TIP_TEXT.into(), c).ok())
+            .map(|size| f32::from(size.width))
+            .sum::<f32>()
+    };
+    let rows = tip.rows.iter().map(|row| {
+        let dot = if row.color.is_some() { TIP_DOT + TIP_DOT_GAP } else { 0. };
+        let name = if row.name.is_empty() { 0. } else { width(&row.name, FontWeight::NORMAL, false) + TIP_VALUE_GAP };
+        dot + name + width(&row.value, FontWeight::MEDIUM, true)
+    });
+    let widest = rows.fold(width(&tip.title, FontWeight::SEMIBOLD, false), f32::max);
+    let lines = 1 + tip.rows.len();
+    let height = lines as f32 * TIP_LINE + (lines - 1) as f32 * TIP_ROW_GAP + 2. * TIP_PADDING_Y;
+    size((widest + 2. * TIP_PADDING_X).ceil().max(TIP_MIN_WIDTH), height)
 }

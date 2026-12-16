@@ -1,0 +1,1386 @@
+{
+  "id": "",
+  "component": "Col",
+  "children": [
+    {
+      "id": "children/0",
+      "component": "Row",
+      "children": [
+        {
+          "id": "children/0/children/0",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/0/children/0/children/0",
+              "a11y": {
+                "role": "heading",
+                "level": 2
+              },
+              "component": "Title",
+              "text": {
+                "text": "Store sales",
+                "runs": [],
+                "links": []
+              },
+              "style": "title_lg",
+              "color": "foreground"
+            },
+            {
+              "id": "children/0/children/0/children/1",
+              "a11y": {
+                "role": "text"
+              },
+              "component": "Caption",
+              "text": {
+                "text": "Last 30d · sample data",
+                "runs": [],
+                "links": []
+              },
+              "style": "caption",
+              "color": "muted-foreground"
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0,
+            4.0
+          ]
+        },
+        {
+          "id": "children/0/children/1",
+          "a11y": {
+            "role": "hidden"
+          },
+          "component": "Spacer"
+        },
+        {
+          "id": "children/0/children/2",
+          "a11y": {
+            "role": "radio_group"
+          },
+          "component": "SegmentedControl",
+          "value": "30d",
+          "options": [
+            {
+              "value": "7d",
+              "label": "7d",
+              "description": null
+            },
+            {
+              "value": "30d",
+              "label": "30d",
+              "description": null
+            }
+          ],
+          "selected": 1,
+          "block": false,
+          "disabled": null
+        }
+      ],
+      "gap": 12.0,
+      "align": "center",
+      "justify": "start",
+      "wrap": true,
+      "sizing": [
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": true
+        },
+        {
+          "basis": "zero",
+          "length": null,
+          "grow": 1.0,
+          "shrink": false
+        },
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": true
+        }
+      ]
+    },
+    {
+      "id": "children/1",
+      "component": "Grid",
+      "children": [
+        {
+          "id": "children/1/children/0",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/1/children/0/children/0",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/1/children/0/children/0/children/0",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "Revenue",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/1/children/0/children/0/children/1",
+                  "a11y": {
+                    "role": "heading",
+                    "level": 2
+                  },
+                  "component": "Title",
+                  "text": {
+                    "text": "$182K",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "title2xl",
+                  "color": "foreground"
+                },
+                {
+                  "id": "children/1/children/0/children/0/children/2",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/1/children/0/children/0/children/2/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "￼ +27.9%",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [
+                        {
+                          "id": "children/1/children/0/children/0/children/2/children/0/text/0",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Icon",
+                          "icon": {
+                            "name": "arrow-up-right",
+                            "glyph": ""
+                          },
+                          "size": 14.0,
+                          "color": "success"
+                        }
+                      ],
+                      "style": "small",
+                      "color": "success",
+                      "weight": "medium",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/0/children/0/children/2/children/1",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Caption",
+                      "text": {
+                        "text": "vs the 30d before",
+                        "runs": [],
+                        "links": []
+                      },
+                      "style": "caption",
+                      "color": "muted-foreground"
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": true,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                4.0,
+                4.0
+              ]
+            },
+            {
+              "id": "children/1/children/0/children/1",
+              "a11y": {
+                "role": "image",
+                "label": "sparkline chart of Revenue"
+              },
+              "component": "Chart",
+              "canvas": {
+                "kind": "Chart",
+                "props": {
+                  "type": "sparkline",
+                  "data": [
+                    {
+                      "i": 0,
+                      "Revenue": 5220
+                    },
+                    {
+                      "i": 1,
+                      "Revenue": 5195
+                    },
+                    {
+                      "i": 2,
+                      "Revenue": 5310
+                    },
+                    {
+                      "i": 3,
+                      "Revenue": 5565
+                    },
+                    {
+                      "i": 4,
+                      "Revenue": 5960
+                    },
+                    {
+                      "i": 5,
+                      "Revenue": 6005
+                    },
+                    {
+                      "i": 6,
+                      "Revenue": 5700
+                    },
+                    {
+                      "i": 7,
+                      "Revenue": 5535
+                    },
+                    {
+                      "i": 8,
+                      "Revenue": 5510
+                    },
+                    {
+                      "i": 9,
+                      "Revenue": 5625
+                    },
+                    {
+                      "i": 10,
+                      "Revenue": 5880
+                    },
+                    {
+                      "i": 11,
+                      "Revenue": 6275
+                    },
+                    {
+                      "i": 12,
+                      "Revenue": 6320
+                    },
+                    {
+                      "i": 13,
+                      "Revenue": 6015
+                    },
+                    {
+                      "i": 14,
+                      "Revenue": 5850
+                    },
+                    {
+                      "i": 15,
+                      "Revenue": 5825
+                    },
+                    {
+                      "i": 16,
+                      "Revenue": 5940
+                    },
+                    {
+                      "i": 17,
+                      "Revenue": 6195
+                    },
+                    {
+                      "i": 18,
+                      "Revenue": 6590
+                    },
+                    {
+                      "i": 19,
+                      "Revenue": 6635
+                    },
+                    {
+                      "i": 20,
+                      "Revenue": 6330
+                    },
+                    {
+                      "i": 21,
+                      "Revenue": 6165
+                    },
+                    {
+                      "i": 22,
+                      "Revenue": 6140
+                    },
+                    {
+                      "i": 23,
+                      "Revenue": 6255
+                    },
+                    {
+                      "i": 24,
+                      "Revenue": 6510
+                    },
+                    {
+                      "i": 25,
+                      "Revenue": 6905
+                    },
+                    {
+                      "i": 26,
+                      "Revenue": 6950
+                    },
+                    {
+                      "i": 27,
+                      "Revenue": 6645
+                    },
+                    {
+                      "i": 28,
+                      "Revenue": 6480
+                    },
+                    {
+                      "i": 29,
+                      "Revenue": 6455
+                    }
+                  ],
+                  "x": "i",
+                  "series": [
+                    "Revenue"
+                  ],
+                  "quiet": true
+                }
+              }
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0,
+            12.0
+          ]
+        },
+        {
+          "id": "children/1/children/1",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/1/children/1/children/0",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/1/children/1/children/0/children/0",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "Orders",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/1/children/1/children/0/children/1",
+                  "a11y": {
+                    "role": "heading",
+                    "level": 2
+                  },
+                  "component": "Title",
+                  "text": {
+                    "text": "1,698",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "title2xl",
+                  "color": "foreground"
+                },
+                {
+                  "id": "children/1/children/1/children/0/children/2",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/1/children/1/children/0/children/2/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "￼ +20.4%",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [
+                        {
+                          "id": "children/1/children/1/children/0/children/2/children/0/text/0",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Icon",
+                          "icon": {
+                            "name": "arrow-up-right",
+                            "glyph": ""
+                          },
+                          "size": 14.0,
+                          "color": "success"
+                        }
+                      ],
+                      "style": "small",
+                      "color": "success",
+                      "weight": "medium",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/1/children/0/children/2/children/1",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Caption",
+                      "text": {
+                        "text": "vs the 30d before",
+                        "runs": [],
+                        "links": []
+                      },
+                      "style": "caption",
+                      "color": "muted-foreground"
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": true,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                4.0,
+                4.0
+              ]
+            },
+            {
+              "id": "children/1/children/1/children/1",
+              "a11y": {
+                "role": "image",
+                "label": "sparkline chart of Orders"
+              },
+              "component": "Chart",
+              "canvas": {
+                "kind": "Chart",
+                "props": {
+                  "type": "sparkline",
+                  "data": [
+                    {
+                      "i": 0,
+                      "Orders": 49
+                    },
+                    {
+                      "i": 1,
+                      "Orders": 48
+                    },
+                    {
+                      "i": 2,
+                      "Orders": 50
+                    },
+                    {
+                      "i": 3,
+                      "Orders": 53
+                    },
+                    {
+                      "i": 4,
+                      "Orders": 58
+                    },
+                    {
+                      "i": 5,
+                      "Orders": 59
+                    },
+                    {
+                      "i": 6,
+                      "Orders": 54
+                    },
+                    {
+                      "i": 7,
+                      "Orders": 51
+                    },
+                    {
+                      "i": 8,
+                      "Orders": 51
+                    },
+                    {
+                      "i": 9,
+                      "Orders": 52
+                    },
+                    {
+                      "i": 10,
+                      "Orders": 55
+                    },
+                    {
+                      "i": 11,
+                      "Orders": 61
+                    },
+                    {
+                      "i": 12,
+                      "Orders": 61
+                    },
+                    {
+                      "i": 13,
+                      "Orders": 56
+                    },
+                    {
+                      "i": 14,
+                      "Orders": 54
+                    },
+                    {
+                      "i": 15,
+                      "Orders": 53
+                    },
+                    {
+                      "i": 16,
+                      "Orders": 54
+                    },
+                    {
+                      "i": 17,
+                      "Orders": 58
+                    },
+                    {
+                      "i": 18,
+                      "Orders": 63
+                    },
+                    {
+                      "i": 19,
+                      "Orders": 63
+                    },
+                    {
+                      "i": 20,
+                      "Orders": 59
+                    },
+                    {
+                      "i": 21,
+                      "Orders": 56
+                    },
+                    {
+                      "i": 22,
+                      "Orders": 55
+                    },
+                    {
+                      "i": 23,
+                      "Orders": 57
+                    },
+                    {
+                      "i": 24,
+                      "Orders": 60
+                    },
+                    {
+                      "i": 25,
+                      "Orders": 65
+                    },
+                    {
+                      "i": 26,
+                      "Orders": 66
+                    },
+                    {
+                      "i": 27,
+                      "Orders": 61
+                    },
+                    {
+                      "i": 28,
+                      "Orders": 58
+                    },
+                    {
+                      "i": 29,
+                      "Orders": 58
+                    }
+                  ],
+                  "x": "i",
+                  "series": [
+                    "Orders"
+                  ],
+                  "quiet": true
+                }
+              }
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0,
+            12.0
+          ]
+        },
+        {
+          "id": "children/1/children/2",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/1/children/2/children/0",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/1/children/2/children/0/children/0",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "Refunds",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/1/children/2/children/0/children/1",
+                  "a11y": {
+                    "role": "heading",
+                    "level": 2
+                  },
+                  "component": "Title",
+                  "text": {
+                    "text": "1.8%",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "title2xl",
+                  "color": "foreground"
+                },
+                {
+                  "id": "children/1/children/2/children/0/children/2",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/1/children/2/children/0/children/2/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "￼ −0.4 pts",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [
+                        {
+                          "id": "children/1/children/2/children/0/children/2/children/0/text/0",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Icon",
+                          "icon": {
+                            "name": "arrow-down-right",
+                            "glyph": ""
+                          },
+                          "size": 14.0,
+                          "color": "success"
+                        }
+                      ],
+                      "style": "small",
+                      "color": "success",
+                      "weight": "medium",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/2/children/0/children/2/children/1",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Caption",
+                      "text": {
+                        "text": "vs the 30d before",
+                        "runs": [],
+                        "links": []
+                      },
+                      "style": "caption",
+                      "color": "muted-foreground"
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": true,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                4.0,
+                4.0
+              ]
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0
+          ]
+        }
+      ],
+      "columns": 3,
+      "min_child_width": 150.0,
+      "gap": 24.0
+    },
+    {
+      "id": "children/2",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/2/children/0",
+          "a11y": {
+            "role": "heading",
+            "level": 4
+          },
+          "component": "Title",
+          "text": {
+            "text": "Revenue by day",
+            "runs": [],
+            "links": []
+          },
+          "style": "title_sm",
+          "color": "foreground"
+        },
+        {
+          "id": "children/2/children/1",
+          "a11y": {
+            "role": "image",
+            "label": "area chart of revenue by day"
+          },
+          "component": "Chart",
+          "canvas": {
+            "kind": "Chart",
+            "props": {
+              "type": "area",
+              "data": [
+                {
+                  "day": "Dec 3",
+                  "revenue": 5220,
+                  "orders": 49
+                },
+                {
+                  "day": "Dec 4",
+                  "revenue": 5195,
+                  "orders": 48
+                },
+                {
+                  "day": "Dec 5",
+                  "revenue": 5310,
+                  "orders": 50
+                },
+                {
+                  "day": "Dec 6",
+                  "revenue": 5565,
+                  "orders": 53
+                },
+                {
+                  "day": "Dec 7",
+                  "revenue": 5960,
+                  "orders": 58
+                },
+                {
+                  "day": "Dec 8",
+                  "revenue": 6005,
+                  "orders": 59
+                },
+                {
+                  "day": "Dec 9",
+                  "revenue": 5700,
+                  "orders": 54
+                },
+                {
+                  "day": "Dec 10",
+                  "revenue": 5535,
+                  "orders": 51
+                },
+                {
+                  "day": "Dec 11",
+                  "revenue": 5510,
+                  "orders": 51
+                },
+                {
+                  "day": "Dec 12",
+                  "revenue": 5625,
+                  "orders": 52
+                },
+                {
+                  "day": "Dec 13",
+                  "revenue": 5880,
+                  "orders": 55
+                },
+                {
+                  "day": "Dec 14",
+                  "revenue": 6275,
+                  "orders": 61
+                },
+                {
+                  "day": "Dec 15",
+                  "revenue": 6320,
+                  "orders": 61
+                },
+                {
+                  "day": "Dec 16",
+                  "revenue": 6015,
+                  "orders": 56
+                },
+                {
+                  "day": "Dec 17",
+                  "revenue": 5850,
+                  "orders": 54
+                },
+                {
+                  "day": "Dec 18",
+                  "revenue": 5825,
+                  "orders": 53
+                },
+                {
+                  "day": "Dec 19",
+                  "revenue": 5940,
+                  "orders": 54
+                },
+                {
+                  "day": "Dec 20",
+                  "revenue": 6195,
+                  "orders": 58
+                },
+                {
+                  "day": "Dec 21",
+                  "revenue": 6590,
+                  "orders": 63
+                },
+                {
+                  "day": "Dec 22",
+                  "revenue": 6635,
+                  "orders": 63
+                },
+                {
+                  "day": "Dec 23",
+                  "revenue": 6330,
+                  "orders": 59
+                },
+                {
+                  "day": "Dec 24",
+                  "revenue": 6165,
+                  "orders": 56
+                },
+                {
+                  "day": "Dec 25",
+                  "revenue": 6140,
+                  "orders": 55
+                },
+                {
+                  "day": "Dec 26",
+                  "revenue": 6255,
+                  "orders": 57
+                },
+                {
+                  "day": "Dec 27",
+                  "revenue": 6510,
+                  "orders": 60
+                },
+                {
+                  "day": "Dec 28",
+                  "revenue": 6905,
+                  "orders": 65
+                },
+                {
+                  "day": "Dec 29",
+                  "revenue": 6950,
+                  "orders": 66
+                },
+                {
+                  "day": "Dec 30",
+                  "revenue": 6645,
+                  "orders": 61
+                },
+                {
+                  "day": "Dec 31",
+                  "revenue": 6480,
+                  "orders": 58
+                },
+                {
+                  "day": "Jan 1",
+                  "revenue": 6455,
+                  "orders": 58
+                }
+              ],
+              "x": "day",
+              "series": [
+                "revenue"
+              ],
+              "format": "currency"
+            }
+          }
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        8.0
+      ]
+    },
+    {
+      "id": "children/3",
+      "component": "Grid",
+      "children": [
+        {
+          "id": "children/3/children/0",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/3/children/0/children/0",
+              "a11y": {
+                "role": "heading",
+                "level": 4
+              },
+              "component": "Title",
+              "text": {
+                "text": "Units sold by product, last 30d",
+                "runs": [],
+                "links": []
+              },
+              "style": "title_sm",
+              "color": "foreground"
+            },
+            {
+              "id": "children/3/children/0/children/1",
+              "a11y": {
+                "role": "image",
+                "label": "hbar chart of units by product"
+              },
+              "component": "Chart",
+              "canvas": {
+                "kind": "Chart",
+                "props": {
+                  "type": "hbar",
+                  "data": [
+                    {
+                      "product": "Trail runner",
+                      "units": 412
+                    },
+                    {
+                      "product": "Rain shell",
+                      "units": 288
+                    },
+                    {
+                      "product": "Merino tee",
+                      "units": 241
+                    },
+                    {
+                      "product": "Day pack",
+                      "units": 160
+                    }
+                  ],
+                  "x": "product",
+                  "series": [
+                    "units"
+                  ]
+                }
+              }
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0,
+            8.0
+          ]
+        },
+        {
+          "id": "children/3/children/1",
+          "component": "Col",
+          "children": [
+            {
+              "id": "children/3/children/1/children/0",
+              "a11y": {
+                "role": "heading",
+                "level": 4
+              },
+              "component": "Title",
+              "text": {
+                "text": "30-day goals",
+                "runs": [],
+                "links": []
+              },
+              "style": "title_sm",
+              "color": "foreground"
+            },
+            {
+              "id": "children/3/children/1/children/1",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/3/children/1/children/1/children/0",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/3/children/1/children/1/children/0/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "Revenue",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/3/children/1/children/1/children/0/children/1",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "Spacer"
+                    },
+                    {
+                      "id": "children/3/children/1/children/1/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "$182K of $200K",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "muted-foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "zero",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                },
+                {
+                  "id": "children/3/children/1/children/1/children/1",
+                  "a11y": {
+                    "role": "image",
+                    "label": "Revenue, 91%"
+                  },
+                  "component": "Chart",
+                  "canvas": {
+                    "kind": "Chart",
+                    "props": {
+                      "type": "meter",
+                      "value": 181985,
+                      "max": 200000,
+                      "label": "Revenue"
+                    }
+                  }
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                8.0
+              ]
+            },
+            {
+              "id": "children/3/children/1/children/2",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/3/children/1/children/2/children/0",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/3/children/1/children/2/children/0/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "New customers",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/3/children/1/children/2/children/0/children/1",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "Spacer"
+                    },
+                    {
+                      "id": "children/3/children/1/children/2/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "68%",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "muted-foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "zero",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                },
+                {
+                  "id": "children/3/children/1/children/2/children/1",
+                  "a11y": {
+                    "role": "image",
+                    "label": "New customers, 68%"
+                  },
+                  "component": "Chart",
+                  "canvas": {
+                    "kind": "Chart",
+                    "props": {
+                      "type": "meter",
+                      "value": 68,
+                      "max": 100,
+                      "label": "New customers"
+                    }
+                  }
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                8.0
+              ]
+            },
+            {
+              "id": "children/3/children/1/children/3",
+              "component": "Col",
+              "children": [
+                {
+                  "id": "children/3/children/1/children/3/children/0",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/3/children/1/children/3/children/0/children/0",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "Launches shipped",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/3/children/1/children/3/children/0/children/1",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "Spacer"
+                    },
+                    {
+                      "id": "children/3/children/1/children/3/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "3 of 8",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "muted-foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": true,
+                      "max_lines": null
+                    }
+                  ],
+                  "gap": 8.0,
+                  "align": "center",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    },
+                    {
+                      "basis": "zero",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": true
+                    }
+                  ]
+                },
+                {
+                  "id": "children/3/children/1/children/3/children/1",
+                  "a11y": {
+                    "role": "image",
+                    "label": "Launches shipped, 38%"
+                  },
+                  "component": "Chart",
+                  "canvas": {
+                    "kind": "Chart",
+                    "props": {
+                      "type": "meter",
+                      "value": 3,
+                      "max": 8,
+                      "label": "Launches shipped"
+                    }
+                  }
+                }
+              ],
+              "align": "stretch",
+              "spacing": [
+                0.0,
+                8.0
+              ]
+            }
+          ],
+          "align": "stretch",
+          "spacing": [
+            0.0,
+            12.0,
+            12.0,
+            12.0
+          ]
+        }
+      ],
+      "columns": 2,
+      "min_child_width": 280.0,
+      "gap": 24.0
+    }
+  ],
+  "align": "stretch",
+  "spacing": [
+    0.0,
+    24.0,
+    24.0,
+    24.0
+  ]
+}

@@ -1102,6 +1102,11 @@ sealed interface UiKind {
         /** The spinner shows in its place. */
         val streaming: Boolean,
         val radius: UiRadius,
+        /**
+         * A document: flush on the page and as tall as its content, which the transcript scrolls
+         * past. Otherwise an app: framed, at most a share of the window, its gestures its own.
+         */
+        val flow: Boolean,
     ) : UiKind {
         companion object {
             fun from(json: JSON): HtmlView {
@@ -1111,6 +1116,7 @@ sealed interface UiKind {
                     title = json["title"].uiOptString() ?: "",
                     streaming = json["streaming"].uiOptBool() ?: false,
                     radius = UiRadius.from(json["radius"].uiObject() ?: EmptyJSON),
+                    flow = json["flow"].uiOptBool() ?: false,
                 )
             }
         }

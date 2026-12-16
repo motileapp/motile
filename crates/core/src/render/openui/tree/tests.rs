@@ -254,6 +254,14 @@ fn numeric_columns_align_to_the_end() {
 }
 
 #[test]
+fn decades_are_words_and_durations_are_numbers() {
+    let program =
+        r#"root = Col([Table(["Era", "Wait", "Track"], [["1990s", "30s", "3:31"], ["2020s", "1.5 s", "12:04"]])])"#;
+    let UiKind::Table { columns, .. } = kind(program, "children/0") else { panic!() };
+    assert_eq!(columns.iter().map(|column| column.numeric).collect::<Vec<_>>(), [false, true, true]);
+}
+
+#[test]
 fn table_cells_format_numbers_and_hold_components() {
     let program = r#"root = Col([Table(["A", "B"], [[1234.5678, Badge("ok")], "not a row", ["**x**"]])])"#;
     let tree = tree(program);
@@ -347,7 +355,7 @@ fn a_cards_first_small_title_and_its_subtitle_are_the_cards() {
     };
     assert_eq!(style("children/0/children/0"), TextStyle::CardTitle);
     assert_eq!(style("children/0/children/1"), TextStyle::CardSubtitle);
-    assert_eq!(style("children/0/children/2"), TextStyle::CardHeading);
+    assert_eq!(style("children/0/children/2"), TextStyle::Title2xl);
     assert_eq!(style("children/0/children/3"), TextStyle::BodyCard);
     let UiKind::Text { color, .. } = &at(&tree, "children/0/children/1").kind else { panic!() };
     assert_eq!(color, &token("muted-foreground"));
@@ -366,7 +374,7 @@ fn grid_cells_and_carousel_items_that_flow_take_card_typography() {
         UiKind::Title { style, .. } | UiKind::Text { style, .. } => *style,
         other => panic!("{other:?}"),
     };
-    assert_eq!(style("children/0/children/0/children/0"), TextStyle::CardHeading);
+    assert_eq!(style("children/0/children/0/children/0"), TextStyle::TitleXl);
     assert_eq!(style("children/0/children/0/children/1"), TextStyle::BodyCard);
     assert_eq!(style("children/0/children/1/children/0"), TextStyle::TitleXl);
     assert_eq!(style("children/1/children/0/children/0"), TextStyle::BodyCard);
@@ -660,11 +668,60 @@ fn every_component_resolves_to_its_own_kind() {
         .iter()
         .map(|node| serde_json::to_value(node).unwrap()["component"].as_str().unwrap().to_owned())
         .collect();
-    let expected: Vec<String> = library.components().map(|component| component.name.clone()).collect();
+    let written_out = ["Stat", "Progress"];
+    let expected: Vec<String> = library
+        .components()
+        .map(|component| component.name.clone())
+        .filter(|name| !written_out.contains(&name.as_str()))
+        .collect();
     assert_eq!(names.len(), 57);
     let mut sorted_names = names.clone();
     let mut sorted_expected = expected;
     sorted_names.sort();
     sorted_expected.sort();
     assert_eq!(sorted_names, sorted_expected);
+}
+
+#[test]
+fn a_stat_shows_its_change_in_the_colour_of_whether_it_is_good() {
+    let program = r#"root = Col([Stat("Latency", "120 ms", -8, "vs last week", [3, 2, 1], "down"), Stat("Sales", "$4K", "-3%"), Progress(3, 8, "Shipped", "3 of 8"), Progress(45), Stat("Errors", "0", 0.02)])"#;
+    let tree = tree(program);
+    let words = |id: &str| match &at(&tree, id).kind {
+        UiKind::Text { text, color, .. } => (text.text.clone(), color.clone()),
+        UiKind::Title { text, color, .. } | UiKind::Caption { text, color, .. } => (text.text.clone(), color.clone()),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(words("children/0/children/0/children/1").0, "120 ms");
+    let (fall, good) = words("children/0/children/0/children/2/children/0");
+    assert!(fall.ends_with("−8%"), "{fall}");
+    assert_eq!(good, token("success"));
+    assert!(matches!(at(&tree, "children/0/children/1").kind, UiKind::Chart { .. }));
+    assert_eq!(words("children/1/children/0/children/2/children/0").1, token("destructive"));
+    assert_eq!(words("children/2/children/0/children/2").0, "3 of 8");
+    let meter = |id: &str| match &at(&tree, id).kind {
+        UiKind::Chart { canvas } => {
+            ["type", "value", "max"].map(|name| canvas.props.get(name).map(motile_openui::js::to_string))
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(meter("children/2/children/1"), [Some("meter".into()), Some("3".into()), Some("8".into())]);
+    assert_eq!(meter("children/3/children/0"), [Some("meter".into()), Some("45".into()), Some("100".into())]);
+    let (flat, muted) = words("children/4/children/0/children/2/children/0");
+    assert!(!flat.contains('+') && flat.ends_with("0%"), "a change that rounds to nothing goes nowhere: {flat}");
+    assert_eq!(muted, token("muted-foreground"));
+}
+
+#[test]
+fn an_html_view_is_a_document_unless_it_is_an_app() {
+    let program = r#"root = Col([HtmlView("<svg></svg>"), HtmlView("<p>", 300), HtmlView("<canvas>", null, null, "app"), HtmlView("<p>", 300, null, "flow"), HtmlView("<script>requestAnimationFrame(f)</script>")])"#;
+    let tree = tree(program);
+    let flow = |id: &str| match &at(&tree, id).kind {
+        UiKind::HtmlView { flow, height, .. } => (*flow, *height),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(flow("children/0"), (true, None));
+    assert_eq!(flow("children/1"), (false, Some(300.0)), "a height is an app's");
+    assert_eq!(flow("children/2"), (false, None));
+    assert_eq!(flow("children/3"), (true, None), "a document is as tall as its content");
+    assert_eq!(flow("children/4"), (false, None), "a page from before modes that loops is an app");
 }

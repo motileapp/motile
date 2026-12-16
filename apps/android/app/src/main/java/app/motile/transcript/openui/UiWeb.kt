@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
@@ -163,10 +164,12 @@ private object UiWebHeights {
 }
 
 /**
- * The program's page in a sandboxed web view: its height `height`, else what the page reports, 360
- * until it does, leaving room above and below it in the window to scroll the transcript past it.
- * While the program streams, the spinner in its place. Under it, centred, the pill that opens it
- * over the window, where it goes on as it was; the row keeps its place, empty, meanwhile.
+ * The program's page in a sandboxed web view. An app: its height `height`, else what the page
+ * reports, 360 until it does, leaving room above and below it in the window to scroll the transcript
+ * past it, and under it, centred, the pill that opens it over the window, where it goes on as it was;
+ * the row keeps its place, empty, meanwhile. A document (`flow`): as tall as the page reports, 240
+ * until it does, flush on the page with no frame or pill. While the program streams, the spinner in
+ * its place.
  */
 @Composable
 fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
@@ -174,7 +177,7 @@ fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
     val palette = LocalPalette.current
     val surface = LocalSurface.current
     val dark = LocalDark.current
-    val shape = RoundedCornerShape(UiStyle.radius(kind.radius))
+    val shape = if (kind.flow) RectangleShape else RoundedCornerShape(UiStyle.radius(kind.radius))
     val key = "${LocalUiHost.current?.rowID}/${node.id}"
     val foreground = palette.foreground
     val background = surface.color
@@ -198,17 +201,22 @@ fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
     var gone by remember(key) { mutableStateOf(false) }
     val shown = remember(key) { Shown() }
     val window = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp().value }
-    val height = minOf(kind.height ?: reported.takeIf { it > 0f } ?: page?.start ?: START_HEIGHT, UiPage.maxHeight(window))
+    val height = if (kind.flow) {
+        (reported.takeIf { it > 0f } ?: DOCUMENT_START_HEIGHT).coerceIn(80f, 2400f)
+    } else {
+        minOf(kind.height ?: reported.takeIf { it > 0f } ?: page?.start ?: START_HEIGHT, UiPage.maxHeight(window))
+    }
+    val frame = if (kind.flow) Modifier else Modifier.border(1.dp, surface.border, shape)
     Column(Modifier.uiNode(node).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(CHIP_GAP)) {
         Box(
-            Modifier.fillMaxWidth().height(height.dp).clip(shape).background(background, shape).border(1.dp, surface.border, shape),
+            Modifier.fillMaxWidth().height(height.dp).clip(shape).background(background, shape).then(frame),
             contentAlignment = Alignment.Center,
         ) {
             val loaded = page
             when {
                 kind.streaming -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Spinner(ControlSize.Small.symbol, color = palette.mutedForeground)
-                    Text("Preparing the interactive view", style = UiStyle.text(UiTextStyle.Small), color = palette.mutedForeground)
+                    Text(if (kind.flow) "Preparing the view" else "Preparing the interactive view", style = UiStyle.text(UiTextStyle.Small), color = palette.mutedForeground)
                 }
                 gone -> Still(kind.title, "Interactive view") { gone = false }
                 loaded != null -> PageView(
@@ -223,6 +231,7 @@ fun UiHtmlView(node: UiNode, kind: UiKind.HtmlView) {
                 }
             }
         }
+        if (kind.flow) return@Column
         ActionButton(
             FULL_SCREEN, Symbol.Maximize2, Modifier.uiControl(FULL_SCREEN), variant = ButtonVariant.Outline, size = CHIP_SIZE,
             symbolSize = CHIP_SIZE.smallSymbol, round = true, disabled = kind.streaming,
@@ -502,6 +511,10 @@ private fun css(color: Color): String {
 }
 
 private const val START_HEIGHT = 360f
+
+/** A document's height until it reports its own, about a chart's. */
+private const val DOCUMENT_START_HEIGHT = 240f
+
 private const val FULL_SCREEN = "Full Screen"
 private val CHIP_SIZE = ControlSize.Small
 private val CHIP_GAP = 6.dp

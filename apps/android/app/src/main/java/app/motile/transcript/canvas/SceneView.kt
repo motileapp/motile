@@ -59,6 +59,7 @@ import app.motile.ui.Text
 import app.motile.ui.lined
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -116,6 +117,7 @@ private object Legend {
     val pieRowGap = 9.dp
     val pieDotGap = 8.dp
     val pieShareGap = 8.dp
+    val pieColumn = 240.dp
 }
 
 /**
@@ -127,9 +129,9 @@ fun sceneHeight(scene: Scene, width: Float, text: CanvasText): Float = with(text
     val widthPx = (width * density).roundToInt()
     when {
         !legend.isPie -> scene.height + (Legend.chartTop.roundToPx() + chartLegendHeight(legend, widthPx, text)) / density
-        !legend.beside -> scene.height + (Legend.pieGap.roundToPx() + pieLegendHeight(legend, widthPx, text)) / density
+        !legend.beside -> scene.height + (Legend.pieGap.roundToPx() + pieLegendHeight(legend, pieColumn(widthPx), text)) / density
         else -> {
-            val column = widthPx - scene.width.dp.roundToPx() - Legend.pieGap.roundToPx()
+            val column = pieColumn(widthPx - scene.width.dp.roundToPx() - Legend.pieGap.roundToPx())
             max(scene.height, pieLegendHeight(legend, column, text) / density)
         }
     }
@@ -170,6 +172,9 @@ private fun pieLegendHeight(legend: SceneLegend, width: Int, text: CanvasText): 
     rows.sum() + (rows.size - 1).coerceAtLeast(0) * Legend.pieRowGap.roundToPx()
 }
 
+/** A pie legend's column in `room` pixels: at most [Legend.pieColumn] wide. */
+private fun Density.pieColumn(room: Int): Int = min(room.coerceAtLeast(0), Legend.pieColumn.roundToPx())
+
 /** A pie legend's dot stands centred on the first line of its label. */
 private fun Density.pieDotTop(): Int = ((CanvasType.small.lineHeight.toPx() - Legend.dot.roundToPx()) / 2f).roundToInt()
 
@@ -192,11 +197,11 @@ fun SceneView(canvas: CanvasScene, modifier: Modifier = Modifier, current: Color
         legend.isPie && legend.beside -> Row(described.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             ScenePlot(canvas, colors)
             Spacer(Modifier.width(Legend.pieGap))
-            PieLegend(legend, colors, Modifier.weight(1f))
+            PieLegend(legend, colors, Modifier.weight(1f).widthIn(max = Legend.pieColumn))
         }
-        legend.isPie -> Column(described.fillMaxWidth()) {
+        legend.isPie -> Column(described.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             ScenePlot(canvas, colors)
-            PieLegend(legend, colors, Modifier.fillMaxWidth().padding(top = Legend.pieGap))
+            PieLegend(legend, colors, Modifier.padding(top = Legend.pieGap).widthIn(max = Legend.pieColumn).fillMaxWidth())
         }
         else -> Column(described.fillMaxWidth()) {
             ScenePlot(canvas, colors)
@@ -246,27 +251,31 @@ private fun ScenePlot(canvas: CanvasScene, colors: SceneColors, modifier: Modifi
                     }
                 }),
         ) { paintScene(canvas, colors, lit) }
-        lit?.let { scene.hits.getOrNull(it) }?.let { Tooltip(it.tip, colors) }
+        lit?.let { scene.hits.getOrNull(it) }?.let { Tooltip(it.tip, colors, scene) }
     }
 }
 
-/** A hit's tooltip, in the popover's look, beside what it tells of as [SceneHit.Tip] places it, over the scene and beyond it, taking no presses. */
+/** A hit's tooltip, in the popover's look, beside what it tells of as [SceneHit.Tip] places it, kept inside the scene, taking no presses. */
 @Composable
-private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors) {
+private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors, scene: Scene) {
     val palette = colors.palette
     DropdownCard(
         Modifier
             .zIndex(1f)
             .layout { measurable, _ ->
                 val placeable = measurable.measure(Constraints())
-                val x = tip.x.dp.roundToPx()
-                layout(0, 0) { placeable.place(if (tip.left) x - placeable.width else x, tip.y.dp.roundToPx()) }
+                val near = tip.x.dp.roundToPx()
+                val x = if (tip.left) near - placeable.width else near
+                val y = tip.y.dp.roundToPx()
+                val right = scene.width.dp.roundToPx() - placeable.width
+                val bottom = scene.height.dp.roundToPx() - placeable.height
+                layout(0, 0) { placeable.place(max(0, min(x, right)), max(0, min(y, bottom))) }
             }
-            .widthIn(min = 110.dp)
+            .widthIn(min = 72.dp)
             .width(IntrinsicSize.Max),
         radius = Radius.lg,
     ) {
-        Column(Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 8.dp, horizontal = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(tip.title, style = CanvasType.captionTitle, color = palette.foreground)
             for (row in tip.rows) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -274,8 +283,10 @@ private fun Tooltip(tip: SceneHit.Tip, colors: SceneColors) {
                         Dot(colors.of(color))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(row.name, style = CanvasType.caption, color = palette.mutedForeground)
-                    Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                    if (row.name.isNotEmpty()) {
+                        Text(row.name, style = CanvasType.caption, color = palette.mutedForeground)
+                        Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+                    }
                     Text(row.value, style = CanvasType.readout, color = palette.foreground)
                 }
             }

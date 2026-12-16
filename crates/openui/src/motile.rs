@@ -10,14 +10,27 @@ use crate::library::{ActionDef, ComponentDef, Library, LibraryDef};
 use crate::prompt::{self, PromptOptions, Tool, ToolSpec};
 use crate::schema::Schema;
 
-/// open-intelligent-ui's library with Motile's own components, Diagram and Heatmap, beside Chart.
+/// open-intelligent-ui's library with Motile's own components beside Chart: Stat, Progress,
+/// Diagram and Heatmap; and Motile's Chart, which draws more types.
 pub fn library() -> Library {
     let mut groups = components::groups();
     if let Some(data) = groups.iter_mut().find(|group| group.name == "Media and data") {
         let at = data.components.iter().position(|name| name == "Chart").map_or(data.components.len(), |at| at + 1);
-        data.components.splice(at..at, [DIAGRAM.to_owned(), HEATMAP.to_owned()]);
+        data.components.splice(at..at, [STAT.to_owned(), PROGRESS.to_owned(), DIAGRAM.to_owned(), HEATMAP.to_owned()]);
+        data.components.push("HtmlView".to_owned());
     }
-    let components = components::components().into_iter().chain([diagram(), heatmap()]).collect();
+    if let Some(drawing) = groups.iter_mut().find(|group| group.name == "Drawing") {
+        drawing.components.retain(|name| name != "HtmlView");
+    }
+    let components = components::components()
+        .into_iter()
+        .map(|component| match component.name.as_str() {
+            "Chart" => chart(),
+            "HtmlView" => html_view(),
+            _ => component,
+        })
+        .chain([stat(), progress(), diagram(), heatmap()])
+        .collect();
     Library::new(LibraryDef { components, groups, ..open_intelligent_ui_def() }).expect("Motile's library is valid")
 }
 
@@ -38,7 +51,72 @@ fn open_intelligent_ui_def() -> LibraryDef {
     }
 }
 
+pub const STAT: &str = "Stat";
+pub const PROGRESS: &str = "Progress";
 pub const DIAGRAM: &str = "Diagram";
+
+/// open-intelligent-ui's Chart with Motile's types: hbar, sparkline.
+fn chart() -> ComponentDef {
+    ComponentDef::new(
+        "Chart",
+        "Rows of data; x is the category key (a number key for scatter), series the value keys (default: every number key). bar compares a few categories or time buckets; hbar compares many or long-named categories, ranked; line and area show a trend over time; pie and donut show parts of one whole (2 to 6 slices); scatter relates two numbers; sparkline is a small axis-free trend. percent values are like 45; currency is a code like \"EUR\". Leave height unset.",
+        [
+            Schema::enumeration(["bar", "hbar", "line", "area", "pie", "donut", "scatter", "sparkline"]).field("type"),
+            Schema::array(Schema::record(Schema::union([Schema::String, Schema::Number]))).field("data"),
+            Schema::String.field("x").optional(),
+            Schema::array(Schema::String).field("series").optional(),
+            Schema::enumeration(["number", "currency", "percent"]).field("format").optional(),
+            Schema::String.field("currency").optional(),
+            Schema::Boolean.field("stacked").optional(),
+            Schema::Number.field("height").optional(),
+        ],
+    )
+}
+
+/// open-intelligent-ui's HtmlView, as a document on the page or an app in a frame.
+fn html_view() -> ComponentDef {
+    ComponentDef::new(
+        "HtmlView",
+        "A sandboxed web page of HTML, SVG, CSS and inline JS. It loads scripts and styles from jsdelivr, unpkg, cdnjs and esm.sh, fonts from Google Fonts and images from any https address, and nothing else. mode \"flow\": a document, flush and as tall as its content. mode \"app\": framed, height (or a share of the window) tall, its gestures its own, with a Full screen button. Without a mode, a page with a height, an animation loop or a 100vh layout is an app and any other a document. It may fetch from those four CDNs and start workers from blobs. It reads Motile's theme as CSS variables: --background, --foreground, --muted, --muted-foreground, --border, --card, --primary, --success, --warning, --destructive, --chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
+        [
+            Schema::String.field("html"),
+            Schema::Number.field("height").optional(),
+            Schema::String.field("title").optional(),
+            Schema::enumeration(["flow", "app"]).field("mode").optional(),
+        ],
+    )
+}
+
+/// A headline number: its label, value, change and trend.
+fn stat() -> ComponentDef {
+    ComponentDef::new(
+        STAT,
+        "A KPI: a small label over a big value (format it with @Format), the change since before in green or red with an arrow (a number is a percent change, or text like \"+12 ms\"), a short note like \"vs last week\", and a sparkline of recent values. better is \"down\" when a fall is good (latency, cost). Set Stats side by side in a Grid, without Cards.",
+        [
+            Schema::String.field("label"),
+            Schema::union([Schema::String, Schema::Number]).field("value"),
+            Schema::union([Schema::String, Schema::Number]).field("delta").optional(),
+            Schema::String.field("note").optional(),
+            Schema::array(Schema::Number).field("trend").optional(),
+            Schema::enumeration(["up", "down"]).field("better").optional(),
+        ],
+    )
+}
+
+/// A thin bar filled to a value.
+fn progress() -> ComponentDef {
+    ComponentDef::new(
+        PROGRESS,
+        "A thin bar filled to value of max (default 100), with its label and the percent (or detail, like \"3 of 8\") above it: a goal, a quota, a budget, one row of a ranking.",
+        [
+            Schema::Number.field("value"),
+            Schema::Number.field("max").optional(),
+            Schema::String.field("label").optional(),
+            Schema::String.field("detail").optional(),
+            Schema::String.named("Color").field("color").optional(),
+        ],
+    )
+}
 pub const HEATMAP: &str = "Heatmap";
 
 /// Boxes joined by arrows, laid out in layers by the client.
@@ -105,13 +183,18 @@ pub fn prompt_options(tools: Vec<ToolSpec>) -> PromptOptions {
         .iter()
         .enumerate()
         .map(|(index, rule)| match index {
+            0 => PAGE_RULE.to_owned(),
             5 => WORKING_TOOL_RULE.to_owned(),
             11 => MEDIUM_RULE.to_owned(),
             15 => CHANGE_RULE.to_owned(),
             17 => MARKDOWN_RULE.to_owned(),
-            _ => rule.replace("the app ", "Motile ").replace("The app ", "Motile "),
+            _ => rule.replace("the app ", "Motile ").replace("The app ", "Motile ").replace(
+                "Set a gap only on a Row or Grid.",
+                "Set a gap only on a Row, a Grid or a Col that groups a title with its block.",
+            ),
         })
         .collect();
+    additional_rules.push(DATA_RULE.to_owned());
     additional_rules.push(PATCH_RULE.to_owned());
     if !tools.is_empty() {
         additional_rules.push(DASHBOARD_RULE.to_owned());
@@ -121,7 +204,7 @@ pub fn prompt_options(tools: Vec<ToolSpec>) -> PromptOptions {
         preamble: Some(PREAMBLE.to_owned()),
         bindings: Some(true),
         tools: tools.into_iter().map(Tool::Spec).collect(),
-        examples: EXAMPLES.iter().map(fenced).chain([PATCH_EXAMPLE.to_owned()]).collect(),
+        examples: MOTILE_EXAMPLES.iter().map(fenced).chain([PATCH_EXAMPLE.to_owned()]).collect(),
         additional_rules,
         data_workflow: Some(DATA_WORKFLOW.to_owned()),
         any_root: true,
@@ -200,18 +283,50 @@ const WORKING_TOOL_RULE: &str = "When you answer with a program and the request 
                                  in $variables, compute everything shown from them with expressions and @functions, \
                                  and change them with @Set. The page must work on its own, without another message.";
 
-const MEDIUM_RULE: &str = "Pick the medium that shows the idea: Chart for numbers across time or categories; \
-                           Diagram for how steps, services or people connect; Heatmap for a value across the days of \
-                           a year or across a grid; Svg drawings for shapes, parts and movement; Map with MapMarker for places and routes; Table \
-                           for comparisons; Flashcard and Celebration for learning and games; HtmlView for a game or \
-                           animation that needs a loop, and for what no component draws, like a 3D model (STL, OBJ \
-                           or glTF, inline, in three.js) to rotate and zoom. An HtmlView page starts on the \
-                           thread's own background and text color, light or dark as the user's Motile is: a page \
-                           that paints its own reads them with getComputedStyle (the root's background and \
-                           color-scheme, the body's color), so that it sits in the thread. The user can open an \
-                           HtmlView full screen, at any size and shape: lay its main area out to fill the viewport \
-                           (100vw and 100vh, flex), not at a fixed width or height, unless what it draws needs a \
-                           fixed aspect ratio.";
+const MEDIUM_RULE: &str = "Pick the medium for each part of the answer, and mix them in one program. Native \
+                           components come first: they stream as you write, patch cheaply, read $variables and \
+                           Query rows, and match Motile. Chart for numbers across time or categories; Stat for a \
+                           headline number and its change; Progress for how far along a goal is; Diagram for how \
+                           steps, services or people connect; Heatmap for a value across the days of a year or across \
+                           a grid; Svg drawings for shapes, parts, how-tos and movement; Map with MapMarker for places \
+                           and routes; Table for comparisons; Flashcard and Celebration for learning and games. Use an \
+                           HtmlView when no component would show it well: a chart Chart doesn't draw (sankey, treemap, \
+                           candlestick, box plot, radar, funnel, gantt, a function plot, a log scale, an annotated \
+                           timeline), an illustration that needs gradients, filters or animation, a simulation, a \
+                           game, or a 3D model (STL, OBJ or glTF in three.js). An HtmlView is drawn from fixed data: \
+                           keep a dashboard over $variables or Query rows native, and put the controls of an \
+                           HtmlView's chart inside its page. Keep the page's Title, Caption and Stats native around \
+                           it, give each HtmlView its own statement, and always set its mode. A \"flow\" HtmlView is \
+                           a document: it sits flush on the page and is as tall as its content, so give its chart a \
+                           fixed height in px or an SVG viewBox, never vh, and no outer padding, background or card. \
+                           An \"app\" HtmlView is framed with a Full screen button and keeps its gestures: lay its \
+                           main area out to fill the viewport (100vw and 100vh, flex), for games, simulations and 3D. \
+                           Color a page only with Motile's CSS variables, like var(--foreground), \
+                           var(--muted-foreground), var(--border), var(--primary), var(--success), \
+                           var(--destructive) and var(--chart-1) to var(--chart-6), never fixed colors, so that it \
+                           matches the thread in light and dark. Never put a $variable inside an HtmlView's html: \
+                           every change reloads the page.";
+
+const PAGE_RULE: &str = "Compose the answer like a page, not a form letter: a Title, a short Text, then a mix of \
+                         blocks that show the content. SearchImage for every place, dish, product or thing that has a \
+                         look (Motile finds the photo, so never say you cannot show photos); Row, Grid and Carousel \
+                         to set things side by side; Badge rows for quick facts; Popover for an aside. The page sits \
+                         on the thread itself: never wrap the whole answer in a Card, and never put a Card around a \
+                         single Chart, Table, Stat or Progress. A Card groups a few blocks that belong together, like \
+                         one option among several in a Grid, a form or a step viewer, and is never inside another \
+                         Card.";
+
+const DATA_RULE: &str = "Show numbers as a dashboard does, open on the page: a Title with a Caption for the source or \
+                         period, a Grid of 2 to 4 Stats, then each Chart, Table or list of Progress bars under its own \
+                         Title \"sm\", side by side in a Grid of 2 when they are short. Pick a Chart's type by the \
+                         question: bar for a few categories or time buckets, hbar for a ranking or long names, \
+                         sorted, at most 12 bars (fold the rest into \"Other\" only when the values add up, like \
+                         counts or revenue; else show the top 12 and say how many are left out), line or area for a \
+                         trend over many points, donut for the parts of one whole with up to 6 slices, scatter for \
+                         two measures of the same things. One measure and one unit per chart; at most 4 \
+                         series. Leave a chart's colors and height unset: Motile colors the series, sizes the chart \
+                         and adds the axes, legend and tooltips. When Chart can't show what matters, draw that one \
+                         chart in a \"flow\" HtmlView instead of bending the data to fit.";
 
 const CHANGE_RULE: &str = "To change a program from an earlier answer, write a patch with the statements that \
                            change, keeping its statement and $variable names. When you write a new program instead, \
@@ -231,7 +346,7 @@ const DASHBOARD_RULE: &str = "Fetch rows with Query and compute every number, gr
                               library's Select or SegmentedControl) applied with @Filter; select dates and ranges with \
                               @Between, since @Filter's < and > compare numbers only.";
 
-const PATCH_EXAMPLE: &str = "Example 4: A later reply that adds basil to Example 1's list, as a patch with no root \
+const PATCH_EXAMPLE: &str = "Example 6: A later reply that adds basil to Example 1's list, as a patch with no root \
                              statement, merged over that program:
 
 ```openui-lang
@@ -259,6 +374,47 @@ const RULES: [&str; 18] = [
     "Read a number input for a count or amount through @Default and @Clamp with a sensible minimum, e.g. @Clamp(@Default($people, 1), 1, 50), so 0, empty or negative cannot divide by zero or zero out the page.",
     "Answer a plain knowledge or safety question with Markdown text, adding a SearchImage or a Quote only where it helps.",
 ];
+
+/// Motile's examples: open-intelligent-ui's, the first on the page rather than in a Card, and a
+/// dashboard.
+const MOTILE_EXAMPLES: [(&str, &str); 5] = [
+    (EXAMPLES[0].0, MOTILE_FIRST_EXAMPLE),
+    EXAMPLES[1],
+    EXAMPLES[2],
+    (
+        "Example 4: Numbers as a dashboard: Stats, a trend, a ranking and goals, with no Cards:",
+        r#"root = Col([head, kpis, trend, Grid([ranks, goals], 2, 280, 6)])
+$range = "30d"
+head = Row([Col([Title("Store sales", "lg"), Caption("Last " + $range + " · sample data")], 1), Spacer(), SegmentedControl($range, ["7d", "30d"])], 3, null, null, true)
+all = @Each(@Range(0, 60), "i", {day: @FormatDate(@AddDays(@Today(), i - 59), "short"), revenue: 3800 + 45 * i + 70 * (i % 7 - 3) * (i % 7 - 3), orders: 38 + @Round(i / 3) + (i % 7 - 3) * (i % 7 - 3)})
+n = $range == "7d" ? 7 : 30
+days = @Take(all, -n)
+before = @Slice(all, -2 * n, -n)
+month = @Take(all, -30)
+kpis = Grid([Stat("Revenue", "$" + @Format(@Sum(days.revenue), "compact", 1), @Change(@Sum(days.revenue), @Sum(before.revenue)), "vs the " + $range + " before", days.revenue), Stat("Orders", @Format(@Sum(days.orders)), @Change(@Sum(days.orders), @Sum(before.orders)), "vs the " + $range + " before", days.orders), Stat("Refunds", "1.8%", "−0.4 pts", "vs the " + $range + " before", null, "down")], 3, 150, 6)
+trend = Col([Title("Revenue by day", "sm"), Chart("area", days, "day", ["revenue"], "currency")], 2)
+ranks = Col([Title("Units sold by product, last 30d", "sm"), Chart("hbar", [{product: "Trail runner", units: 412}, {product: "Rain shell", units: 288}, {product: "Merino tee", units: 241}, {product: "Day pack", units: 160}], "product", ["units"])], 2)
+goals = Col([Title("30-day goals", "sm"), Progress(@Sum(month.revenue), 200000, "Revenue", "$" + @Format(@Sum(month.revenue), "compact", 1) + " of $200K"), Progress(68, 100, "New customers"), Progress(3, 8, "Launches shipped", "3 of 8")], 3)"#,
+    ),
+    (
+        "Example 5: A chart Chart doesn't draw, as a flow HtmlView between native blocks, colored with Motile's CSS variables:",
+        r#"root = Col([head, kpis, candles])
+head = Col([Title("ACME stock, last 30 sessions", "lg"), Caption("Sample data · daily open, high, low and close")], 1)
+kpis = Grid([Stat("Close", "$179.11", -0.5, "vs 30 sessions ago"), Stat("Range", "$171–$187"), Stat("Up days", "12 of 30")], 3, 150, 6)
+candles = Col([Title("Daily candles", "sm"), candleChart], 2)
+candleChart = HtmlView("<svg id='c' width='100%' height='240'></svg><script>const d=[];let p=180;for(let i=0;i<30;i++){const o=p,c=o+Math.sin(i*1.7)*4+(i%5-2)*1.3,h=Math.max(o,c)+1.5+(i%3),l=Math.min(o,c)-1.5-(i%4)*.8;d.push([o,h,l,c]);p=c}function draw(){const s=document.getElementById('c'),w=s.clientWidth,H=240,L=40,lo=Math.min(...d.map(x=>x[2])),hi=Math.max(...d.map(x=>x[1])),y=v=>8+(H-36)*(hi-v)/(hi-lo),b=(w-L)/d.length;let o='';for(let k=0;k<4;k++){const v=lo+(hi-lo)*k/3,Y=y(v).toFixed(1);o+=`<line x1='${L}' x2='${w}' y1='${Y}' y2='${Y}' stroke='var(--border)'/><text x='${L-8}' y='${+Y+4}' text-anchor='end' font-size='11' fill='var(--muted-foreground)'>$${v.toFixed(0)}</text>`}d.forEach((c,i)=>{const x=L+b*i+b/2,col=c[3]>=c[0]?'var(--success)':'var(--destructive)',t=y(Math.max(c[0],c[3]));o+=`<line x1='${x}' x2='${x}' y1='${y(c[1])}' y2='${y(c[2])}' stroke='${col}' stroke-width='1.5'/><rect x='${x-b*.3}' width='${b*.6}' y='${t}' height='${Math.max(1.5,y(Math.min(c[0],c[3]))-t)}' rx='1.5' fill='${col}'><title>Day ${i+1}: ${c[3].toFixed(2)}</title></rect>`;if(i%5==0)o+=`<text x='${x}' y='${H-8}' text-anchor='middle' font-size='11' fill='var(--muted-foreground)'>Day ${i+1}</text>`});s.innerHTML=o}draw();addEventListener('resize',draw)</script>", null, "Candlestick chart of ACME's daily prices", "flow")"#,
+    ),
+];
+
+const MOTILE_FIRST_EXAMPLE: &str = r#"root = Col([title, stepper, list, copy])
+$guests = 4
+$got = []
+title = Title("Pasta night for " + @Plural($guests, "guest"), "lg")
+stepper = Row([IconButton("minus", @Set($guests, @Clamp($guests - 1, 1, 20)), "Fewer"), Text($guests + "", "lg", null, "semibold"), IconButton("plus", @Set($guests, @Clamp($guests + 1, 1, 20)), "More")], 3)
+lines = @Each(base, "i", {name: i.name, qty: @Round(i.qty * $guests / 4) + i.unit})
+list = Col(@Each(lines, "l", Pressable([Row([Icon(@Includes($got, l.name) ? "check-circle" : "circle", "sm"), Text(l.qty + " " + l.name, "sm", null, null, false, @Includes($got, l.name))], 2)], @Set($got, @Toggle($got, l.name)), @Includes($got, l.name), 2)), 1)
+copy = Button("Copy list", @CopyToClipboard(@Join(@Each(lines, "l", l.qty + " " + l.name), "\n")), "outline", null, "sm", "copy")
+base = [{name: "spaghetti", qty: 400, unit: " g"}, {name: "tomatoes", qty: 6, unit: ""}, {name: "parmesan", qty: 80, unit: " g"}]"#;
 
 /// open-intelligent-ui's three examples, their titles and programs.
 const EXAMPLES: [(&str, &str); 3] = [

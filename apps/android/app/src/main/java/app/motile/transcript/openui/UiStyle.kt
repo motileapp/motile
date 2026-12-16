@@ -60,7 +60,7 @@ val LocalUiTextAlign = compositionLocalOf<TextAlign?> { null }
 object UiStyle {
     const val NARROW_BELOW = 640f
 
-    fun cardPadding(narrow: Boolean): Float = if (narrow) 16f else 20f
+    const val CARD_PADDING = 16f
 
     /** A text style of LAYOUT.md's type table, its line height fixed. */
     fun text(style: UiTextStyle): TextStyle = when (style) {

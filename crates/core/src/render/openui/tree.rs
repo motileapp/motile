@@ -18,6 +18,7 @@ mod controls;
 pub(crate) mod icons;
 mod lucide;
 mod media;
+mod metrics;
 mod resolve;
 #[cfg(test)]
 mod tests;
@@ -409,6 +410,10 @@ pub enum UiKind {
         /// The spinner shows in its place.
         streaming: bool,
         radius: Radius,
+        /// A document: flush on the page and as tall as its content, which the transcript scrolls
+        /// past. Otherwise an app: framed, at most a share of the window, its gestures its own.
+        #[serde(default)]
+        flow: bool,
     },
 }
 

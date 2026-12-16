@@ -16,15 +16,15 @@ final class CanvasGeometryTests: XCTestCase {
 
     func testADonutsSectorHoldsItsRingOnly() throws {
         let scene = try XCTUnwrap(Fixtures.scene("chart-donut-720"))
-        let center = CGPoint(x: 100, y: 100)
+        let center = CGPoint(x: 80, y: 80)
         func at(angle: CGFloat, distance: CGFloat) -> CGPoint {
             CGPoint(x: center.x + cos(angle) * distance, y: center.y + sin(angle) * distance)
         }
-        XCTAssertEqual(scene.hit(at: at(angle: 0, distance: 80)), 0)
-        XCTAssertEqual(scene.hit(at: at(angle: 2.2, distance: 80)), 1)
-        XCTAssertEqual(scene.hit(at: at(angle: -2, distance: 80)), 3, "up and to the left is past π, where the last slice ends")
+        XCTAssertEqual(scene.hit(at: at(angle: 0, distance: 68)), 0)
+        XCTAssertEqual(scene.hit(at: at(angle: 2.2, distance: 68)), 1)
+        XCTAssertEqual(scene.hit(at: at(angle: -2, distance: 68)), 3, "up and to the left is past π, where the last slice ends")
         XCTAssertNil(scene.hit(at: at(angle: 0, distance: 40)), "the hole")
-        XCTAssertNil(scene.hit(at: at(angle: 0, distance: 101)))
+        XCTAssertNil(scene.hit(at: at(angle: 0, distance: 81)))
     }
 
     func testASectorPastAFullTurnHoldsTheAnglesItWrapsTo() {
@@ -58,14 +58,14 @@ final class CanvasGeometryTests: XCTestCase {
         let scene = try XCTUnwrap(Fixtures.scene("chart-pie-720"))
         let column = 4 * scaled(20) + 3 * 9
         let beside = CanvasContent(scene: scene, width: 720)
-        XCTAssertEqual(beside.size, CGSize(width: 720, height: 200))
-        XCTAssertEqual(beside.legend.first?.dot.minX, 224)
-        XCTAssertEqual(beside.legend.first?.dot.minY, ((200 - column) / 2).rounded() + ((scaled(20) - 8) / 2).rounded())
+        XCTAssertEqual(beside.size, CGSize(width: 720, height: 160))
+        XCTAssertEqual(beside.legend.first?.dot.minX, 184)
+        XCTAssertEqual(beside.legend.first?.dot.minY, ((160 - column) / 2).rounded() + ((scaled(20) - 8) / 2).rounded())
         let legend = try XCTUnwrap(scene.legend)
         let under = CanvasScene(
             width: scene.width, height: scene.height, baseline: nil, label: scene.label, items: scene.items, hits: scene.hits,
             legend: CanvasLegend(beside: false, entries: legend.entries), motion: nil)
-        XCTAssertEqual(CanvasContent.height(under, width: 390), 200 + 24 + column)
+        XCTAssertEqual(CanvasContent.height(under, width: 390), 160 + 24 + column)
     }
 
     func testTheFlipSquashesTheFaceToNothingWhereTheFacesSwap() throws {

@@ -256,9 +256,9 @@ fn the_pointer_lights_a_band_and_shows_its_tooltip() {
         rgb(color).iter().zip(got).all(|(want, got)| (want - got as i32).abs() <= 2)
     };
     let c = &*theme::LIGHT;
-    let (band, card) = ((380, 150), (320, 14));
+    let (band, card) = ((380, 150), (330, 40));
     assert!(near(&plain, band, c.background) && near(&plain, card, c.background));
-    assert!(near(&hovered, band, c.background_accent_larger), "the band is lit");
+    assert!(near(&hovered, band, c.background.blend(c.foreground.opacity(0.05))), "the band is lit");
     assert!(near(&hovered, card, c.popover), "the tooltip shows");
     assert!(near(&left, band, c.background) && near(&left, card, c.background));
 }
@@ -341,7 +341,7 @@ fn a_chart_legend_wraps_under_the_plot() {
 }
 
 #[test]
-fn a_pie_legend_lies_beside_its_disc_or_under_it() {
+fn a_pie_legend_lies_beside_its_disc_or_centred_under_it() {
     let entries =
         [("Rent", Some("52.3%")), ("Food", Some("18.8%")), ("Travel", Some("0%")), ("Savings", Some("28.9%"))];
     let beside = arrange(&legend_scene(200., 200., true, &entries), 500., &Even);
@@ -349,6 +349,7 @@ fn a_pie_legend_lies_beside_its_disc_or_under_it() {
     assert_eq!((beside.dots[0].x, beside.labels[0].top), (224., 46.5));
     let under = arrange(&legend_scene(200., 200., false, &entries), 300., &Even);
     assert_eq!(under.height, 331.);
+    assert_eq!((under.scene_x, under.dots[0].x, under.labels[1].x), (50., 30., 270.));
     let wrapped = arrange(&legend_scene(200., 200., false, &[("A very long label here", Some("52.3%"))]), 120., &Even);
     assert_eq!(wrapped.height, 284.);
     assert_eq!(wrapped.labels.last().map(|share| (share.x, share.top, share.end)), Some((120., 244., true)));

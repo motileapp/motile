@@ -491,14 +491,23 @@ enum ProgramLayout {
         for start in stride(from: 0, to: grid.children.count, by: count) {
             if start > 0 { y += gap }
             let cells = Array(grid.children[start..<min(start + count, grid.children.count)])
-            let tallest = cells.map { layout($0, width: cell, env: childEnv).size.height }.max() ?? 0
+            let first = cells.map { layout($0, width: cell, env: childEnv) }
+            let tallest = first.map(\.size.height).max() ?? 0
             for (column, child) in cells.enumerated() {
-                boxes.append(layout(child, width: cell, height: tallest, env: childEnv).stretched(to: tallest))
+                boxes.append(stretches(child) ? layout(child, width: cell, height: tallest, env: childEnv).stretched(to: tallest) : first[column])
                 origins.append(CGPoint(x: CGFloat(column) * (cell + gap), y: y))
             }
             y += tallest
         }
         return ProgramBox(node, size: CGSize(width: width, height: max(y, height ?? 0)), children: boxes, origins: origins, surface: env.surface)
+    }
+
+    /// Only a grid's framed cells grow to the row's tallest; the others keep their height at its top.
+    private static func stretches(_ node: UiNode) -> Bool {
+        switch node.kind {
+        case .card, .pressable: true
+        default: false
+        }
     }
 
     /// How many columns of a grid fit the width.
@@ -514,7 +523,7 @@ enum ProgramLayout {
     }
 
     private static func card(_ node: UiNode, _ card: UiKind.Card, width: CGFloat, height: CGFloat?, env: ProgramEnv) -> ProgramBox {
-        let padding = card.padding.map { CGFloat($0) } ?? (card.nested ? ProgramStyle.nestedCardPadding : ProgramStyle.cardPadding(narrow: env.narrow))
+        let padding = card.padding.map { CGFloat($0) } ?? ProgramStyle.cardPadding
         let inner: Surface = card.soft ? env.surface.inBox : .card
         return column(
             node, card.children, spacing: card.spacing, align: .stretch, width: width, fill: true, height: height, padding: padding, env: env,

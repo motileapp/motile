@@ -10,11 +10,11 @@ use motile_core::render::openui::tree::{
     Fit, PhotoState, Photos, Radius, TableCell, TableColumn, TextStyle, UiKind, UiNode,
 };
 
-use super::style::{self, BODY, LABEL, Look, SMALL, Type};
+use super::style::{self, BODY, CAPTION, Look, SMALL, Type};
 use super::text::{link_arrow, rich};
 use super::{UiCx, framed, node};
 use crate::media::pictures::{Picture, Pictures};
-use crate::theme::{Layer, Surface, colors};
+use crate::theme::{Layer, colors};
 use crate::transcript::kit::{ShimmerBox, Sideways};
 
 const FADE_IN: Duration = Duration::from_millis(300);
@@ -37,7 +37,7 @@ pub fn media(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> St
                 element.child(svg().path(crate::ui::icons::path(&icon.name)).size(px(*size)).text_color(color))
             })
         }
-        UiKind::Table { columns, rows, radius } => table(element, &node.id, columns, rows, radius, cx, window, app),
+        UiKind::Table { columns, rows, .. } => table(element, &node.id, columns, rows, cx, window, app),
         UiKind::YouTube { url: Some(url), title, radius } => {
             super::web::youtube(element, &node.id, url, title, style::radius(radius), cx, window, app)
         }
@@ -218,25 +218,38 @@ fn web_picture(
     Picture::Loading
 }
 
-/// A table's padding: vertical and horizontal, for its header and its cells.
+/// A table's padding: its header's and its cells' ends, and the sides of its columns, which are
+/// left off before the first and after the last so that the table lines up with the text around it.
 struct Padding {
-    header: (f32, f32),
-    cell: (f32, f32),
+    header: f32,
+    cell: f32,
+    side: f32,
+    count: usize,
 }
 
 impl Padding {
-    fn of(narrow: bool) -> Self {
-        match narrow {
-            true => Self { header: (8., 10.), cell: (8., 10.) },
-            false => Self { header: (8., 12.), cell: (10., 12.) },
-        }
+    fn of(narrow: bool, count: usize) -> Self {
+        let (cell, side) = if narrow { (6., 10.) } else { (7., 12.) };
+        Self { header: 8., cell, side, count }
+    }
+
+    fn lead(&self, column: usize) -> f32 {
+        if column == 0 { 0. } else { self.side }
+    }
+
+    fn trail(&self, column: usize) -> f32 {
+        if column + 1 == self.count { 0. } else { self.side }
+    }
+
+    fn sides(&self, column: usize) -> f32 {
+        self.lead(column) + self.trail(column)
     }
 }
 
 /// The table's column widths, as the automatic table layout shares `width` out: each column at
 /// least its widest word and at most its widest cell on one line, with their padding. When even the
-/// least don't fit, the table scrolls and each column gets its widest cell up to `cap`.
-fn column_widths(least: &[f32], most: &[f32], width: f32, cap: f32) -> Vec<f32> {
+/// least don't fit, the table scrolls and each column gets its widest cell up to its `caps`.
+fn column_widths(least: &[f32], most: &[f32], width: f32, caps: &[f32]) -> Vec<f32> {
     let (sum_least, sum_most) = (least.iter().sum::<f32>(), most.iter().sum::<f32>());
     if sum_most <= width && sum_most > 0. {
         return most.iter().map(|most| most + (width - sum_most) * most / sum_most).collect();
@@ -253,30 +266,28 @@ fn column_widths(least: &[f32], most: &[f32], width: f32, cap: f32) -> Vec<f32> 
             })
             .collect();
     }
-    least.iter().zip(most).map(|(least, most)| most.min(cap).max(*least)).collect()
+    least.iter().zip(most).zip(caps).map(|((least, most), cap)| most.min(*cap).max(*least)).collect()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn table(
     element: Stateful<Div>,
     id: &str,
     columns: &[TableColumn],
     rows: &[Vec<TableCell>],
-    radius: &Radius,
     cx: &UiCx,
     window: &mut Window,
     app: &mut App,
 ) -> Stateful<Div> {
     let c = colors(app);
-    let padding = Padding::of(cx.narrow());
-    let header_type = LABEL;
+    let padding = Padding::of(cx.narrow(), columns.len());
+    let header_type = CAPTION;
     let cell_type = |numeric: bool| Type { digits: numeric, ..SMALL };
-    let inner = cx.width - 2.;
     let mut least = Vec::with_capacity(columns.len());
     let mut most = Vec::with_capacity(columns.len());
     for (index, column) in columns.iter().enumerate() {
+        let sides = padding.sides(index);
         // A header is one line: all of it is as unbreakable as a word.
-        let header = header_type.width(&column.title, window) + 2. * padding.header.1;
+        let header = header_type.width(&column.title, window) + sides;
         let (mut low, mut high) = (header, header);
         for row in rows {
             let (word, line) = match row.get(index) {
@@ -292,35 +303,40 @@ fn table(
                 },
                 None => (0., 0.),
             };
-            low = low.max(word + 2. * padding.cell.1);
-            high = high.max(line + 2. * padding.cell.1);
+            low = low.max(word + sides);
+            high = high.max(line + sides);
         }
         least.push(low.ceil());
         most.push(high.max(low).ceil());
     }
-    let widths = column_widths(&least, &most, inner, SCROLLING_COLUMN + 2. * padding.cell.1);
+    let caps: Vec<f32> = (0..columns.len()).map(|index| SCROLLING_COLUMN + padding.sides(index)).collect();
+    let widths = column_widths(&least, &most, cx.width, &caps);
     let total: f32 = widths.iter().sum();
-    let card_cx = cx.on(Surface::Card);
-    // The lines lie inside the rows and the card, as they do on the Mac, taking no room.
-    let line =
-        |last: bool| {
-            div().relative().flex().flex_row().items_stretch().when(!last, |row| {
-                row.child(div().absolute().bottom_0().left_0().right_0().h(px(1.)).bg(c.border_card))
-            })
-        };
-    let header = line(rows.is_empty()).children(columns.iter().zip(&widths).map(|(column, width)| {
-        header_type
-            .text_box()
-            .w(px(*width))
-            .flex_none()
-            .py(px(padding.header.0))
-            .px(px(padding.header.1))
-            .text_color(c.foreground)
-            .whitespace_nowrap()
-            .overflow_hidden()
-            .when(column.numeric, |cell| cell.text_right())
-            .child(column.title.clone())
-    }));
+    let border = cx.surface.border(c);
+    // The lines lie inside the rows, as they do on the Mac, taking no room.
+    let line = |last: bool| {
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .when(!last, |row| row.child(div().absolute().bottom_0().left_0().right_0().h(px(1.)).bg(border)))
+    };
+    let header =
+        line(rows.is_empty()).children(columns.iter().zip(&widths).enumerate().map(|(index, (column, width))| {
+            header_type
+                .text_box()
+                .w(px(*width))
+                .flex_none()
+                .py(px(padding.header))
+                .pl(px(padding.lead(index)))
+                .pr(px(padding.trail(index)))
+                .text_color(c.muted_foreground)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .when(column.numeric, |cell| cell.text_right())
+                .child(column.title.clone())
+        }));
     let count = rows.len();
     let body: Vec<Div> = rows
         .iter()
@@ -331,8 +347,9 @@ fn table(
                     let cell = div()
                         .w(px(*width))
                         .flex_none()
-                        .py(px(padding.cell.0))
-                        .px(px(padding.cell.1))
+                        .py(px(padding.cell))
+                        .pl(px(padding.lead(index)))
+                        .pr(px(padding.trail(index)))
                         .flex()
                         .flex_col()
                         .justify_center()
@@ -340,12 +357,11 @@ fn table(
                     match row.get(index) {
                         Some(TableCell::Text { text }) => {
                             let look = Look::new(cell_type(column.numeric), c.foreground);
-                            let words =
-                                rich(cx.id(id, &format!("cell-{row_index}-{index}")), text, look, &card_cx, app);
+                            let words = rich(cx.id(id, &format!("cell-{row_index}-{index}")), text, look, cx, app);
                             cell.child(words.when(column.numeric, |words| words.whitespace_nowrap()))
                         }
                         Some(TableCell::Node { node: child }) => {
-                            let inner_cx = card_cx.within(width - 2. * padding.cell.1);
+                            let inner_cx = cx.within(width - padding.sides(index));
                             let laid = node(child, &inner_cx, window, app)
                                 .max_w_full()
                                 .when(!column.numeric && super::layout::keeps_width(&child.kind), |laid| {
@@ -360,19 +376,8 @@ fn table(
         })
         .collect();
     let grid = div().w(px(total)).flex().flex_col().child(header).children(body);
-    let radius = style::radius(radius);
-    let header_height = header_type.line + 2. * padding.header.0;
-    let header_fill =
-        div().absolute().top_0().left_0().right_0().h(px(header_height)).rounded_t(px(radius)).bg(c.card_accent);
-    element
-        .w_full()
-        .relative()
-        .rounded(px(radius))
-        .bg(c.card)
-        .overflow_hidden()
-        .child(header_fill)
-        .child(Sideways::new(cx.id(id, "scroll"), grid).fades(c.card).over_band(header_height, c.card_accent))
-        .child(div().absolute().inset_0().rounded(px(radius)).border_1().border_color(c.border_card))
+    let ground = cx.ground.unwrap_or_else(|| cx.surface.color(c));
+    element.w_full().child(Sideways::new(cx.id(id, "scroll"), grid).fades(ground))
 }
 
 fn widest_word(text: &str, ty: Type, window: &Window) -> f32 {
@@ -422,9 +427,10 @@ mod tests {
 
     #[test]
     fn columns_share_the_room_as_an_automatic_table_does() {
-        assert_eq!(column_widths(&[20., 20.], &[100., 50.], 300., 264.), vec![200., 100.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 120., 264.), vec![80., 40.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 50., 264.), vec![100., 50.]);
-        assert_eq!(column_widths(&[40., 300.], &[600., 400.], 200., 264.), vec![264., 300.]);
+        let caps = [252., 252.];
+        assert_eq!(column_widths(&[20., 20.], &[100., 50.], 300., &caps), vec![200., 100.]);
+        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 120., &caps), vec![80., 40.]);
+        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 50., &caps), vec![100., 50.]);
+        assert_eq!(column_widths(&[40., 300.], &[600., 400.], 200., &caps), vec![252., 300.]);
     }
 }

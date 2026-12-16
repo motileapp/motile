@@ -234,23 +234,16 @@ final class ProgramIconView: ProgramNodeView {
     }
 }
 
-/// A Table: a card of its header and rows, which moves sideways when its columns are wider. The
-/// header's band stays across the card, so that only the cells fade at a side with more past it.
+/// A Table: its header and rows open on the page, with a line between rows; it moves sideways
+/// when its columns are wider.
 final class ProgramTableView: ProgramNodeView {
-    private let face = SurfaceView()
     private let scroll = SidewaysScrollView()
     private let content = FlippedView()
-    private let header = SurfaceView()
     private var lines: [SurfaceView] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        face.fill = Theme.card
-        face.stroke = Theme.borderCard
-        header.fill = Theme.cardAccent
         scroll.fadesSides = true
-        addSubview(face)
-        addSubview(header)
         addSubview(scroll)
     }
 
@@ -260,19 +253,16 @@ final class ProgramTableView: ProgramNodeView {
     override var textHolder: PlatformView { content }
 
     override func configure(_ box: ProgramBox) {
-        guard let layout = box.extra as? ProgramTable.Layout, case .table(let node) = box.node.kind else { return }
-        face.radius = ProgramStyle.radius(node.radius, side: min(box.size.width, box.size.height))
-        clip(radius: face.radius)
+        guard let layout = box.extra as? ProgramTable.Layout else { return }
         let rows = layout.rows
-        header.frame = CGRect(x: 0, y: 0, width: box.size.width, height: rows.first?.height ?? 0)
         let edges = rows.dropLast().map { $0.y + $0.height }
         while lines.count < edges.count {
             let line = SurfaceView()
-            line.fill = Theme.borderCard
             content.addSubview(line)
             lines.append(line)
         }
         for (index, line) in lines.enumerated() {
+            line.fill = box.surface.platformBorder
             line.isHidden = index >= edges.count
             guard index < edges.count else { continue }
             line.frame = CGRect(x: 0, y: edges[index] - 1, width: layout.contentWidth, height: 1)
@@ -282,8 +272,6 @@ final class ProgramTableView: ProgramNodeView {
     }
 
     override func layoutNow() {
-        face.frame = bounds
-        header.frame.size.width = bounds.width
         scroll.frame = bounds
     }
 

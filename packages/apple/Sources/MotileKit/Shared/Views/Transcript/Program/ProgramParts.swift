@@ -335,7 +335,7 @@ enum ProgramFields {
     }
 }
 
-/// A table: a card of a header row and rows of cells, its columns as wide as the automatic table
+/// A table: a header row and rows of cells open on the page, its columns as wide as the automatic table
 /// layout makes them. One that scrolls sideways gives each column its widest cell up to
 /// `scrollingColumn`, as a reply's table does, so that a column is never squeezed to its widest word.
 enum ProgramTable {
@@ -347,7 +347,7 @@ enum ProgramTable {
         let contentWidth: CGFloat
     }
 
-    static func padding(narrow: Bool) -> (ends: CGFloat, sides: CGFloat) { narrow ? (8, 10) : (10, 12) }
+    static func padding(narrow: Bool) -> (ends: CGFloat, sides: CGFloat) { narrow ? (6, 10) : (7, 12) }
     static let headerEnds: CGFloat = 8
     static let unknownLeast: CGFloat = 120
     static let unknownMost: CGFloat = 240
@@ -356,15 +356,17 @@ enum ProgramTable {
 
     static func layout(_ node: UiNode, _ table: UiKind.Table, width: CGFloat, env: ProgramEnv) -> ProgramBox {
         let pad = padding(narrow: env.narrow)
-        let header = ProgramStyle.look(.label)
+        let header = ProgramStyle.look(.caption)
         let body = ProgramStyle.look(.small)
-        let cellEnv = env.on(.card).inner
+        let cellEnv = env.inner
         let count = max(table.columns.count, table.rows.map(\.count).max() ?? 0)
-        guard count > 0 else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface, inner: .card) }
+        guard count > 0 else { return ProgramBox(node, size: CGSize(width: width, height: 0), surface: env.surface) }
+        let lead = { (column: Int) in column == 0 ? 0 : pad.sides }
+        let sides = { (column: Int) in lead(column) + (column == count - 1 ? 0 : pad.sides) }
         let numeric = (0..<count).map { $0 < table.columns.count && table.columns[$0].numeric }
         let headers = (0..<count).map { column -> NSAttributedString in
             let title = column < table.columns.count ? table.columns[column].title : ""
-            return ProgramText.plain(title, look: header, color: Theme.foreground, options: .init(alignment: numeric[column] ? .right : .natural, oneLine: true))
+            return ProgramText.plain(title, look: header, color: Theme.mutedForeground, options: .init(alignment: numeric[column] ? .right : .natural, oneLine: true))
         }
         let cells: [[NSAttributedString?]] = table.rows.map { row in
             (0..<count).map { column in
@@ -390,8 +392,8 @@ enum ProgramTable {
                     most[column] = max(most[column], natural.isFinite ? natural : unknownMost)
                 }
             }
-            least[column] += 2 * pad.sides
-            most[column] += 2 * pad.sides
+            least[column] += sides(column)
+            most[column] += sides(column)
         }
         let sumMost = most.reduce(0, +)
         let sumLeast = least.reduce(0, +)
@@ -402,7 +404,7 @@ enum ProgramTable {
             let spread = zip(most, least).map { $0 - $1 }.reduce(0, +)
             widths = (0..<count).map { least[$0] + (width - sumLeast) * (spread > 0 ? (most[$0] - least[$0]) / spread : 1 / CGFloat(count)) }
         } else {
-            widths = (0..<count).map { max(least[$0], min(most[$0], scrollingColumn + 2 * pad.sides)) }
+            widths = (0..<count).map { max(least[$0], min(most[$0], scrollingColumn + sides($0))) }
         }
         var columns: [(x: CGFloat, width: CGFloat)] = []
         var x: CGFloat = 0
@@ -418,7 +420,7 @@ enum ProgramTable {
         var rows: [(y: CGFloat, height: CGFloat)] = []
         let headerHeight = header.lineHeight + 2 * headerEnds
         for column in 0..<count {
-            let frame = CGRect(x: columns[column].x + pad.sides, y: headerEnds, width: max(0, columns[column].width - 2 * pad.sides), height: header.lineHeight)
+            let frame = CGRect(x: columns[column].x + lead(column), y: headerEnds, width: max(0, columns[column].width - sides(column)), height: header.lineHeight)
             texts["h\(column)"] = ProgramTextPart(text: headers[column], frame: frame, lift: ControlText.lift(header.font, lineHeight: header.lineHeight), oneLine: true)
         }
         rows.append((0, headerHeight))
@@ -427,7 +429,7 @@ enum ProgramTable {
             var heights: [CGFloat] = []
             var laid: [(Int, ProgramBox)] = []
             for column in 0..<count {
-                let room = max(0, columns[column].width - 2 * pad.sides)
+                let room = max(0, columns[column].width - sides(column))
                 if let text = cells[index][column] {
                     heights.append(ProgramText.height(text, width: room, lineHeight: body.lineHeight))
                 } else if column < row.count, case .node(let cell) = row[column] {
@@ -439,15 +441,15 @@ enum ProgramTable {
             let rowHeight = (heights.max() ?? body.lineHeight) + 2 * pad.ends
             for column in 0..<count {
                 guard let text = cells[index][column] else { continue }
-                let room = max(0, columns[column].width - 2 * pad.sides)
+                let room = max(0, columns[column].width - sides(column))
                 let height = ProgramText.height(text, width: room, lineHeight: body.lineHeight)
-                let frame = CGRect(x: columns[column].x + pad.sides, y: y + ((rowHeight - height) / 2).rounded(), width: room, height: height)
+                let frame = CGRect(x: columns[column].x + lead(column), y: y + ((rowHeight - height) / 2).rounded(), width: room, height: height)
                 texts["c\(index)_\(column)"] = ProgramTextPart(
                     text: text, frame: frame, lift: ControlText.lift(body.font, lineHeight: body.lineHeight), oneLine: numeric[column])
             }
             for (column, box) in laid {
-                let room = max(0, columns[column].width - 2 * pad.sides)
-                let x = numeric[column] ? columns[column].x + pad.sides + room - box.size.width : columns[column].x + pad.sides
+                let room = max(0, columns[column].width - sides(column))
+                let x = numeric[column] ? columns[column].x + lead(column) + room - box.size.width : columns[column].x + lead(column)
                 boxes.append(box)
                 origins.append(CGPoint(x: x, y: y + ((rowHeight - box.size.height) / 2).rounded()))
             }
@@ -455,7 +457,7 @@ enum ProgramTable {
             y += rowHeight
         }
         return ProgramBox(
-            node, size: CGSize(width: width, height: y), children: boxes, origins: origins, surface: env.surface, inner: .card, texts: texts,
+            node, size: CGSize(width: width, height: y), children: boxes, origins: origins, surface: env.surface, texts: texts,
             extra: Layout(columns: columns, rows: rows, contentWidth: contentWidth))
     }
 

@@ -16,8 +16,7 @@ use super::{UiCx, framed, node};
 use crate::theme::{Layer, Surface, colors};
 use crate::ui::GlassButton;
 
-const CARD_PADDING: f32 = 20.;
-const NARROW_CARD_PADDING: f32 = 16.;
+const CARD_PADDING: f32 = 16.;
 const CAROUSEL_SHARE: f32 = 0.85;
 const CAROUSEL_BLEED: f32 = 4.;
 const CAROUSEL_BUTTON_INSET: f32 = 8.;
@@ -39,7 +38,7 @@ pub fn layout(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> S
         }
         UiKind::Card { children, soft, padding, spacing, radius, .. } => {
             let c = colors(app);
-            let padding = padding.unwrap_or(if cx.narrow() { NARROW_CARD_PADDING } else { CARD_PADDING });
+            let padding = padding.unwrap_or(CARD_PADDING);
             let radius = style::radius(radius);
             let (inner, border) = match soft {
                 true => (cx.surface.in_box(), 0.),
@@ -286,14 +285,20 @@ fn grid(
     let lines: Vec<Div> = children
         .chunks(count)
         .map(|cells| {
-            let line = div().flex().flex_row().items_stretch().gap(px(gap));
-            let laid = cells
-                .iter()
-                .map(|child| framed(&child.id, node(child, &cell_cx, window, app).w(px(cell)).flex_none().min_w_0()));
+            let line = div().flex().flex_row().items_start().gap(px(gap));
+            let laid = cells.iter().map(|child| {
+                let laid = node(child, &cell_cx, window, app).w(px(cell)).flex_none().min_w_0();
+                framed(&child.id, laid.when(stretches(&child.kind), |laid| laid.self_stretch()))
+            });
             line.children(laid)
         })
         .collect();
     element.flex().flex_col().gap(px(gap)).children(lines)
+}
+
+/// Only a grid's framed cells grow to the row's tallest; the others keep their height at its top.
+fn stretches(kind: &UiKind) -> bool {
+    matches!(kind, UiKind::Card { .. } | UiKind::Pressable { .. })
 }
 
 /// Where a carousel's track is, and the paging under way.

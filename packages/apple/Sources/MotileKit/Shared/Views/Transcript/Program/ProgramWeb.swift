@@ -9,8 +9,11 @@ import UIKit
 /// HtmlView's and YouTube's geometry, as LAYOUT.md gives it.
 enum ProgramWeb {
     static let startHeight: CGFloat = 360
+    /// A document's height until it reports its own, about a chart's.
+    static let documentStartHeight: CGFloat = 240
     static let spinnerGap: CGFloat = 8
     static let waiting = "Preparing the interactive view"
+    static let waitingDocument = "Preparing the view"
     /// The chip under a page that opens it over the window.
     static let fullScreen = "Full Screen"
     static let chipSize = ControlSize.small
@@ -33,19 +36,26 @@ enum ProgramWeb {
         return ProgramBox(node, size: CGSize(width: width, height: height), surface: env.surface)
     }
 
-    /// The page: its own height, else the one it reported in this row, else the start, leaving
-    /// room above and below it in the window to scroll the transcript past it. Under it, centred,
-    /// the chip that opens it over the window.
+    /// An app's page: its own height, else the one it reported in this row, else the start, leaving
+    /// room above and below it in the window to scroll the transcript past it, with the chip that
+    /// opens it over the window centred under it. A document's: as tall as it reported, no chip.
     static func htmlView(_ node: UiNode, _ view: UiKind.HtmlView, width: CGFloat, env: ProgramEnv) -> ProgramBox {
-        let wanted = view.height.map { CGFloat($0) } ?? WebHeights.height(row: env.row, node: node.id) ?? startHeight
-        let height = min(wanted, maxHeight(window: env.window.height))
-        let chipWidth = min(width, ControlView.width(title: fullScreen, symbol: true, size: chipSize, symbolSize: chipSymbol, round: true))
-        let chip = CGRect(x: ((width - chipWidth) / 2).rounded(), y: height + chipGap, width: chipWidth, height: chipSize.height)
-        let size = CGSize(width: width, height: chip.maxY)
-        let rects = ["page": CGRect(x: 0, y: 0, width: width, height: height), "chip": chip]
+        let reported = WebHeights.height(row: env.row, node: node.id)
+        let height: CGFloat
+        var rects: [String: CGRect]
+        if view.flow {
+            height = min(max(reported ?? documentStartHeight, 80), 2400)
+            rects = ["page": CGRect(x: 0, y: 0, width: width, height: height)]
+        } else {
+            height = min(view.height.map { CGFloat($0) } ?? reported ?? startHeight, maxHeight(window: env.window.height))
+            let chipWidth = min(width, ControlView.width(title: fullScreen, symbol: true, size: chipSize, symbolSize: chipSymbol, round: true))
+            let chip = CGRect(x: ((width - chipWidth) / 2).rounded(), y: height + chipGap, width: chipWidth, height: chipSize.height)
+            rects = ["page": CGRect(x: 0, y: 0, width: width, height: height), "chip": chip]
+        }
+        let size = CGSize(width: width, height: rects.values.map(\.maxY).max() ?? height)
         guard view.streaming else { return ProgramBox(node, size: size, surface: env.surface, rects: rects) }
         let look = ProgramStyle.look(.small)
-        let text = ProgramText.plain(waiting, look: look, color: Theme.mutedForeground)
+        let text = ProgramText.plain(view.flow ? waitingDocument : waiting, look: look, color: Theme.mutedForeground)
         let side = ControlSize.small.symbolSide
         let textWidth = min(ProgramText.width(text).rounded(.up), max(0, width - side - spinnerGap))
         let x = ((width - side - spinnerGap - textWidth) / 2).rounded()
@@ -120,7 +130,7 @@ final class ProgramWebView: ProgramNodeView {
             face.radius = ProgramStyle.radius(node.radius, side: side)
         case .htmlView(let node):
             face.fill = box.surface.platform
-            face.radius = ProgramStyle.radius(node.radius, side: side)
+            face.radius = node.flow ? 0 : ProgramStyle.radius(node.radius, side: side)
             chip.surface = box.surface
             chip.enabled = !node.streaming
         default:
@@ -149,7 +159,7 @@ final class ProgramWebView: ProgramNodeView {
     /// A program's page has its border over it, as the card layer's own, which lies over what is inside.
     private func paintEdge() {
         guard let box else { return }
-        let edge: PlatformColor? = if case .htmlView = box.node.kind { box.surface.platformBorder } else { nil }
+        let edge: PlatformColor? = if case .htmlView(let node) = box.node.kind, !node.flow { box.surface.platformBorder } else { nil }
         #if os(macOS)
         card.wantsLayer = true
         var color = edge?.cgColor
