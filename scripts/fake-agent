@@ -41,9 +41,9 @@ reply made up on the spot instead:
   pictures, "show the ui <name>" with that program,
   "use the screen" clicks through the computer use driver the server passes on and says what it
   answered ("for a while" keeps the screen three seconds more),
-  "make a page", "make a diagram page" and "make a heatmap page" save a page with `save_page`, "make
-  a broken page" saves one Motile can't draw and then fixes it, "delete the page" deletes the one
-  changed longest ago, a routine's run ("The routine "…"
+  "make a page", "make a diagram page", "make a heatmap page" and "make a shopping page" save a
+  page with `save_page`, "make a broken page" saves one Motile can't draw and then fixes it,
+  "delete the page" deletes the one changed longest ago, a routine's run ("The routine "…"
   runs now") calls `nothing_new` when it says "nothing", fails when it says "fail", runs greet.py,
   asking first under supervised access, when it says "greet.py", updates the CI health page when it
   says "page" and reports otherwise, and anything else gets a short reply.
@@ -2761,12 +2761,16 @@ PAGES = {
                             'days = [' + ", ".join(
                                 f'{{date: "{datetime.date(2026, 9, 7) + datetime.timedelta(days=day)}", value: {(day * 7) % 5}}}'
                                 for day in range(84)) + ']'),
+    "make a shopping page": ("shopping-list", "Random shopping list", "Shuffle for a new list", None),
 }
 
 
 def save_page(turn, said):
     """Saves the page the message asks for with `save_page`, and says so."""
     slug, title, description, program = next(page for asked, page in PAGES.items() if asked in said)
+    if program is None:
+        with open(os.path.join(OPENUI, f"{slug}.oui")) as file:
+            program = file.read()
     saved = call_motile(turn, "save_page", {"slug": slug, "title": title, "description": description,
                                             "program": program})
     turn.text(f"I made the page “{saved.get('title', title)}”.")

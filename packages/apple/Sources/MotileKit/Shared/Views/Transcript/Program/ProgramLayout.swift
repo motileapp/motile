@@ -184,7 +184,7 @@ enum ProgramLayout {
             return self.code(node, code, width: width, env: env)
         case .button(let button):
             let size = ProgramStyle.controlSize(button.size)
-            let own = ControlView.width(title: button.label, symbol: button.icon != nil, size: size)
+            let own = ControlView.width(title: button.label, symbol: button.icon != nil, size: size, symbolSize: ProgramStyle.symbolSize(size))
             return ProgramBox(node, size: CGSize(width: button.block ? width : min(own, width), height: size.height), surface: surface)
         case .iconButton:
             let side = ControlSize.regular.height
@@ -270,7 +270,8 @@ enum ProgramLayout {
         case .badge(let badge):
             return ProgramBadge.size(badge).width
         case .button(let button):
-            return ControlView.width(title: button.label, symbol: button.icon != nil, size: ProgramStyle.controlSize(button.size))
+            let size = ProgramStyle.controlSize(button.size)
+            return ControlView.width(title: button.label, symbol: button.icon != nil, size: size, symbolSize: ProgramStyle.symbolSize(size))
         case .iconButton:
             return ControlSize.regular.height
         case .segmentedControl(let control):
@@ -286,16 +287,27 @@ enum ProgramLayout {
 
     static func column(
         _ node: UiNode, _ children: [UiNode], spacing: [Double], align: UiAlign, width: CGFloat, fill: Bool, height: CGFloat?,
-        padding: CGFloat = 0, env: ProgramEnv, inner: Surface? = nil, rects: [String: CGRect] = [:], justify: UiJustify = .start
+        padding: CGFloat = 0, env: ProgramEnv, inner: Surface? = nil, rects: [String: CGRect] = [:], justify: UiJustify = .start,
+        grows: Bool = false
     ) -> ProgramBox {
         var childEnv = env.on(inner ?? env.surface).inner
         childEnv.align = align == .center ? .center : align == .end ? .right : align == .start ? .natural : env.align == .center ? .natural : env.align
         if align == .stretch { childEnv.align = .natural }
         let room = max(0, width - 2 * padding)
-        let boxes = children.map { child in
-            let stretches = align == .stretch && !keepsWidth(child)
-            return layout(child, width: room, fill: stretches, env: childEnv)
+        let weights = children.map { grows && height != nil ? flex(of: $0) : 0 }
+        func lay(_ child: UiNode, height: CGFloat? = nil) -> ProgramBox {
+            layout(child, width: room, fill: align == .stretch && !keepsWidth(child), height: height, env: childEnv)
         }
+        var laid = zip(children, weights).map { child, weight in weight > 0 ? nil : lay(child) }
+        if let height, weights.contains(where: { $0 > 0 }) {
+            let spaces = spacing.prefix(children.count).reduce(0, +)
+            let free = max(0, height - 2 * padding - CGFloat(spaces) - laid.compactMap { $0?.size.height }.reduce(0, +))
+            let total = weights.reduce(0, +)
+            for (index, weight) in weights.enumerated() where weight > 0 {
+                laid[index] = lay(children[index], height: (free * weight / total).rounded())
+            }
+        }
+        let boxes = laid.compactMap { $0 }
         let content = fill ? room : min(room, boxes.map(\.size.width).max() ?? 0)
         var y = padding
         var origins: [CGPoint] = []
@@ -321,6 +333,12 @@ enum ProgramLayout {
         return ProgramBox(
             node, size: CGSize(width: content + 2 * padding, height: total), children: boxes, origins: origins, surface: env.surface,
             inner: inner ?? env.surface, rects: rects)
+    }
+
+    /// The share of a fixed height a child takes: its `flex`, if it is a Box with one.
+    private static func flex(of child: UiNode) -> CGFloat {
+        guard case .box(let box) = child.kind, let flex = box.flex, flex > 0 else { return 0 }
+        return CGFloat(flex)
     }
 
     private static func justified(_ origins: [CGPoint], boxes: [ProgramBox], free: CGFloat, justify: UiJustify) -> [CGPoint] {
@@ -475,8 +493,9 @@ enum ProgramLayout {
                 height: fixed, padding: padding, env: childEnv, inner: inner)
             : column(
                 node, box.children, spacing: box.spacing, align: box.align, width: outer, fill: true, height: fixed, padding: padding, env: childEnv,
-                inner: inner, justify: box.justify)
-        let size = CGSize(width: outer, height: box.height == nil ? laid.size.height : max(fixed ?? laid.size.height, height ?? 0))
+                inner: inner, justify: box.justify, grows: true)
+        let clipped = box.height != nil && box.radius != nil
+        let size = CGSize(width: outer, height: clipped ? fixed ?? laid.size.height : laid.size.height)
         return ProgramBox(node, size: size, children: laid.children, origins: laid.origins, surface: env.surface, inner: inner)
     }
 

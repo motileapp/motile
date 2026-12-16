@@ -478,6 +478,8 @@ class AppStore(private val context: Context) {
     var deletingBot by mutableStateOf<BotInfo?>(null)
     /** The bot's page that is open, over its chat. */
     var openPage by mutableStateOf<OpenPage?>(null)
+    /** The page each bot's chat was left on, by bot, which it opens on again. */
+    internal val leftPages = mutableMapOf<String, String>()
     /** Every server's group chats, by id, listed beside the bots. */
     var groups by mutableStateOf(mapOf<String, GroupInfo>())
         internal set
@@ -1454,7 +1456,8 @@ class AppStore(private val context: Context) {
         if (selectedBot != bot) selectedBot = bot
         val group = groupOfChat(selected?.id)
         if (selectedGroup != group) selectedGroup = group
-        openPage?.let { if (it.botID != bot?.id) closePage() }
+        openPage?.let { if (it.botID != bot?.id) leavePage(it) }
+        if (openPage == null && bot != null) leftPages.remove(bot.id)?.takeIf { slug -> bot.pages.any { it.slug == slug } }?.let { openPage(it, bot) }
         val parent = selected?.parentID?.let { anyThread(it) }
         if (parentThread != parent) parentThread = parent
     }
@@ -2260,6 +2263,8 @@ class AppStore(private val context: Context) {
         threadDrafts = emptyList()
         Preferences.remove("drafts")
         botMemories.clear()
+        closePage()
+        leftPages.clear()
         openEmptyDraft()
         core.send("sign_out")
     }
@@ -3399,7 +3404,8 @@ class AppStore(private val context: Context) {
             return
         }
         selectionAsked = false
-        if (openPage != null) closePage()
+        openPage?.let { leavePage(it) }
+        botOfChat(link.threadID)?.let { leftPages.remove(it.id) }
         editingBotID = null
         if (Platform.panelCoversThread || rightPanel.isMaximized) rightPanel.isOpen = false
         reveal(link.threadID)

@@ -64,7 +64,12 @@ impl Store {
             return;
         };
         let held = !thread.dialogs.is_empty();
-        match thread.side_chat_of().map(str::to_string) {
+        let parent = thread.side_chat_of().map(str::to_string);
+        self.leave_page();
+        if let Some(bot_id) = self.bot_of_chat(thread_id).map(|bot| bot.bot.id.clone()) {
+            self.pages.left.remove(&bot_id);
+        }
+        match parent {
             Some(parent) => {
                 self.reveal_thread(parent, cx);
                 self.open_side_chat(thread_id.to_string(), cx);

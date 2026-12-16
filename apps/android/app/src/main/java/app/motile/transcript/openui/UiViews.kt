@@ -212,6 +212,9 @@ fun keepsWidth(node: UiNode): Boolean = when (val kind = node.kind) {
     else -> false
 }
 
+/** The share of a fixed height a child of a column takes: its `flex`, if it is a Box with one. */
+private fun flexOf(node: UiNode): Float = (node.kind as? UiKind.Box)?.flex?.coerceAtLeast(0f) ?: 0f
+
 /** Only a grid's framed cells grow to the row's tallest. */
 private fun stretchesInGrid(node: UiNode): Boolean = node.kind is UiKind.Card || node.kind is UiKind.Pressable
 
@@ -265,7 +268,7 @@ private fun UiBox(node: UiNode, kind: UiKind.Box) {
             app.motile.core.UiLengthUnit.Window -> extent.window * height.value
         }
     }
-    var box = Modifier.uiNode(node).uiSize(kind.width, kind.height, extent, around)
+    var box = Modifier.uiNode(node).uiSize(kind.width, kind.height, extent, around, clips = kind.radius != null)
     if (kind.radius != null) box = box.clip(shape)
     kind.background?.let { box = box.background(it.color(), shape) }
     if (kind.border) box = box.border(1.dp, surface.border, shape)
@@ -275,7 +278,7 @@ private fun UiBox(node: UiNode, kind: UiKind.Box) {
         if (kind.direction == app.motile.core.UiDirection.Row) {
             UiRowLayout(kind.gap, kind.align, kind.justify, kind.wrap, kind.sizing, extent, box) { kind.children.forEach { UiNodeView(it) } }
         } else {
-            UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), box, kind.sizing.map { it.grow }, kind.justify) {
+            UiColumnLayout(kind.spacing, kind.align, kind.children.map(::keepsWidth), box, kind.children.map(::flexOf), kind.justify) {
                 Aligned(kind.align) { kind.children.forEach { UiNodeView(it) } }
             }
         }

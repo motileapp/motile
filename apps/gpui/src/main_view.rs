@@ -331,8 +331,10 @@ impl Render for MainView {
             let store = self.store.clone();
             cx.defer(move |cx| {
                 store.update(cx, |store, cx| {
-                    store.close_page();
-                    cx.notify();
+                    if store.shown_page().is_none() {
+                        store.leave_page();
+                        cx.notify();
+                    }
                 })
             });
         }

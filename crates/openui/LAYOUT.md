@@ -186,7 +186,8 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   | Spacer | 0 | weight 1 | no |
   | Box with a width in points | that width | no | no |
   | Button, IconButton, Badge, Icon | its own width | no | no |
-  | Card, Input, TextArea, Select, DatePicker | the row's width | no | yes |
+  | Card, Input, TextArea, Select, DatePicker, Slider | the row's width | no | yes |
+  | Box without a width or `flex` that holds one of those | the row's width | no | yes |
   | Box with a width in % | that share of the row | no | yes |
   | Anything else | its widest single-line width | no | yes |
 
@@ -213,8 +214,9 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
 `padding` in steps; `background` per the colour table (a raw colour makes what lies on it take core's
 inks); `border` 1 in the surface's border, inside its edge and within its padding (the content is
 `padding` from the edge); `radius` rounds it and clips its content (without a
-radius nothing is clipped); `width`, `height` per Length. Its content lies on the box's inner surface
-when it has a token background.
+radius nothing is clipped); `width`, `height` per Length. A `height` is the least it is: what it
+holds makes it taller, unless its `radius` clips it, so nothing hangs out of a box over what follows.
+Its content lies on the box's inner surface when it has a token background.
 
 ### Grid
 
@@ -354,8 +356,8 @@ actions.
 
 | Component | Geometry and behaviour | Accessibility |
 | --- | --- | --- |
-| Button | `ActionButton`. `variant`: solid → `.primary` (with `color`: danger → `.danger`, success → `.success`, the new variant: `success` fill, `success-foreground` text); outline → `.outline`; soft → `.secondary`; ghost → `.ghost`; with a `color` these take it as their `tint` (`destructive`, `success`). `size`: sm → `.small`, md → `.regular`, lg → `.large`. `icon` → its symbol. `block` → fills the width. Otherwise at its own width: at the start in a column, centred vertically in a Row; never wraps or shrinks. `disabled` → `.opacity(.disabled)`, no press. | button, its label |
-| IconButton | `ActionButton` with only a symbol, `.regular` (square), the symbol at the size's own. outline → `.outline`, ghost → `.ghost`, solid → `.primary`. `label` is its tooltip (pointer) and its name. | button, `label` or the icon's name |
+| Button | `ActionButton`. `variant`: solid → `.primary` (with `color`: danger → `.danger`, success → `.success`, the new variant: `success` fill, `success-foreground` text); outline → `.outline`; soft → `.secondary`; ghost → `.ghost`; with a `color` these take it as their `tint` (`destructive`, `success`). `size`: sm → `.small`, md → `.regular`, lg → `.large`. `icon` → its symbol, `.small`'s at `smallSymbol` (12) so that it stands as far from the button's edges as the words do; for a moment after a press that copies (`@CopyToClipboard`), core gives Lucide `check` instead. `block` → fills the width. Otherwise at its own width: at the start in a column, centred vertically in a Row; never wraps or shrinks. `disabled` → `.opacity(.disabled)`, no press. | button, its label |
+| IconButton | `ActionButton` with only a symbol, `.regular` (square), the symbol at the size's own. outline → `.outline`, ghost → `.ghost`, solid → `.primary`. `label` is its tooltip (pointer) and its name. Shows Lucide `check` for a moment after a press that copies, as a Button does. | button, `label` or the icon's name |
 | Pressable | See below. | button, pressed state when `selected` is given |
 | Input | `InputField` (`.filled`, `.regular`), the column's width. `type: number`: the decimal keypad; what is typed stays while it doesn't parse yet (the client's draft), a number when it does, commas dropped, nothing when empty. `placeholder` in the field's placeholder colour. | text field, `label` or `placeholder` |
 | TextArea | Motile's `TextArea`, `rows` lines (2–20, default 3): `rows` × 18 + 19 tall (a line of its xs 12 text and 3 between lines, its insets and padding; 73 for 3), scrolling past that. Return is a line break. | text field |
@@ -414,7 +416,7 @@ control, the pair a column.
 - A box: 1 in the surface's border, `Radius.lg`, padding 12 vertical, 16 horizontal; its read and
   its buttons at either end, wrapping under each other when they don't fit, 12 apart, centred.
 - Read: the `label` (`label` style), 2 above the time (`timer` style; `success` once done).
-- Buttons 8 apart, `.small`: `.primary` with Lucide `play` / `pause` ("Start", "Pause", "Resume");
+- Buttons 8 apart, `.small` (their symbols as a small Button's): `.primary` with Lucide `play` / `pause` ("Start", "Pause", "Resume");
   `.ghost` with `rotate-ccw` ("Reset"). Their labels and whether they are disabled are core's; core
   counts the seconds.
 

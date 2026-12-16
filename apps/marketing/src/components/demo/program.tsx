@@ -247,7 +247,7 @@ function GhostButton({
       onClick={onClick}
       className="flex h-6 shrink-0 items-center gap-[5px] rounded-sm px-2 text-(length:--type-xs) font-medium text-muted-foreground hover:bg-card-accent hover:text-foreground"
     >
-      <Icon className="size-4" />
+      <Icon className="size-3" />
       {children}
     </button>
   )

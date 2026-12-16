@@ -106,12 +106,14 @@ impl Pass<'_, '_> {
             "lg" => ControlSize::Large,
             _ => ControlSize::Regular,
         };
+        let copied = self.widgets().copied;
+        let icon = str_of(element, "icon").filter(|icon| !icon.is_empty()).and_then(glyph);
         UiKind::Button {
             label: string(element, "label"),
             variant,
             tint: tone.filter(|_| !solid).map(str::to_owned),
             size,
-            icon: str_of(element, "icon").filter(|icon| !icon.is_empty()).and_then(glyph),
+            icon: icon.and_then(|icon| if copied { glyph("check") } else { Some(icon) }),
             block: flag(element, "block"),
             disabled: self.disabled(element, flag(element, "disabled")),
         }
@@ -124,8 +126,9 @@ impl Pass<'_, '_> {
             "solid" => ButtonVariant::Primary,
             _ => ButtonVariant::Outline,
         };
+        let copied = self.widgets().copied;
         UiKind::IconButton {
-            icon: glyph(&string(element, "icon")),
+            icon: if copied { glyph("check") } else { glyph(&string(element, "icon")) },
             label: tooltip.clone().unwrap_or_else(|| string(element, "icon")),
             tooltip,
             variant,

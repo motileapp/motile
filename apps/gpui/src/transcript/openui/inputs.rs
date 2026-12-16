@@ -40,6 +40,16 @@ const CARD_CHOICE: f32 = 200.;
 const PICKED_MARK_INSET: f32 = 8.;
 const TIMER_LABEL_GAP: f32 = 2.;
 
+/// The button in its size; a small one's symbol smaller than its words', so that it stands as far
+/// from its edges as they do, as the sidebar's small buttons have it.
+fn sized(button: ActionButton, size: ControlSize) -> ActionButton {
+    let button = button.size(size);
+    match size {
+        ControlSize::Small => button.symbol_size(size.small_symbol()),
+        _ => button,
+    }
+}
+
 pub fn input(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
     let element = div().id(cx.id(&node.id, "node"));
     let id = node.id.as_str();
@@ -48,9 +58,8 @@ pub fn input(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> St
             let c = colors(app);
             let tint = tint.as_deref().and_then(|tint| c.named(tint));
             let (sender, node_id) = (cx.clone(), id.to_string());
-            let button = ActionButton::new(cx.id(id, "button"), label.clone())
+            let button = sized(ActionButton::new(cx.id(id, "button"), label.clone()), size_of(*size))
                 .variant(variant_of(*variant))
-                .size(size_of(*size))
                 .surface(cx.surface)
                 .tint(tint)
                 .when_some(icon.as_ref(), |button, icon| button.symbol(icon.name.clone()))
@@ -183,7 +192,7 @@ pub fn input(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> St
             timer(element, id, label.as_deref(), time, *done, *running, toggle, reset, style::radius(radius), cx, app)
         }
         UiKind::Form { children, spacing } => {
-            column(element, children, Align::Stretch, spacing, false, cx, window, app)
+            column(element, children, Align::Stretch, spacing, false, false, cx, window, app)
         }
         _ => element,
     }
@@ -538,13 +547,15 @@ fn timer(
         .child(clock.text_box().text_color(if done { c.success } else { c.foreground }).child(time.to_string()));
     let button = |button: &TimerButton, primary: bool, event: UiEvent| {
         let (sender, node_id) = (cx.clone(), id.to_string());
-        ActionButton::new(cx.id(id, if primary { "toggle" } else { "reset" }), button.label.clone())
-            .size(ControlSize::Small)
-            .variant(if primary { Variant::Primary } else { Variant::Ghost })
-            .surface(cx.surface)
-            .when_some(button.icon.as_ref(), |action, icon| action.symbol(icon.name.clone()))
-            .disabled(button.disabled.is_some())
-            .on_click(move |_, _, cx| sender.send(&node_id, event.clone(), cx))
+        sized(
+            ActionButton::new(cx.id(id, if primary { "toggle" } else { "reset" }), button.label.clone()),
+            ControlSize::Small,
+        )
+        .variant(if primary { Variant::Primary } else { Variant::Ghost })
+        .surface(cx.surface)
+        .when_some(button.icon.as_ref(), |action, icon| action.symbol(icon.name.clone()))
+        .disabled(button.disabled.is_some())
+        .on_click(move |_, _, cx| sender.send(&node_id, event.clone(), cx))
     };
     let toggle_event = if running { UiEvent::Pause } else { UiEvent::Start };
     element

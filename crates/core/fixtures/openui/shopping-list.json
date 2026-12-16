@@ -1,0 +1,1615 @@
+{
+  "id": "",
+  "component": "Col",
+  "children": [
+    {
+      "id": "children/0",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/0/children/0",
+          "a11y": {
+            "role": "heading",
+            "level": 2
+          },
+          "component": "Title",
+          "text": {
+            "text": "Random shopping list",
+            "runs": [],
+            "links": []
+          },
+          "style": "title_xl",
+          "color": "foreground"
+        },
+        {
+          "id": "children/0/children/1",
+          "a11y": {
+            "role": "text"
+          },
+          "component": "Caption",
+          "text": {
+            "text": "Shuffle for a new list, tap an item when it's in the cart",
+            "runs": [],
+            "links": []
+          },
+          "style": "caption",
+          "color": "muted-foreground"
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        4.0
+      ]
+    },
+    {
+      "id": "children/1",
+      "component": "Row",
+      "children": [
+        {
+          "id": "children/1/children/0",
+          "component": "Box",
+          "children": [
+            {
+              "id": "children/1/children/0/children/0",
+              "a11y": {
+                "role": "adjustable",
+                "label": "Items",
+                "value": "10"
+              },
+              "component": "Slider",
+              "value": 10.0,
+              "min": 5.0,
+              "max": 20.0,
+              "step": 1.0,
+              "at": 0.3333333333333333,
+              "label": "Items",
+              "readout": "10",
+              "head": true,
+              "marks": [],
+              "disabled": null
+            }
+          ],
+          "direction": "col",
+          "gap": 0.0,
+          "spacing": [
+            0.0
+          ],
+          "sizing": [],
+          "padding": 0.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": null,
+          "border": false,
+          "width": null,
+          "height": {
+            "unit": "points",
+            "value": 1.0
+          },
+          "flex": null,
+          "align": "stretch",
+          "justify": "start",
+          "wrap": false
+        },
+        {
+          "id": "children/1/children/1",
+          "a11y": {
+            "role": "button",
+            "label": "Shuffle"
+          },
+          "component": "Button",
+          "label": "Shuffle",
+          "variant": "primary",
+          "tint": null,
+          "size": "regular",
+          "icon": {
+            "name": "shuffle",
+            "glyph": ""
+          },
+          "block": false,
+          "disabled": null
+        }
+      ],
+      "gap": 16.0,
+      "align": "end",
+      "justify": "start",
+      "wrap": false,
+      "sizing": [
+        {
+          "basis": "row",
+          "length": null,
+          "grow": 0.0,
+          "shrink": true
+        },
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": false
+        }
+      ]
+    },
+    {
+      "id": "children/2",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/2/children/0",
+          "component": "Row",
+          "children": [
+            {
+              "id": "children/2/children/0/children/0",
+              "a11y": {
+                "role": "text"
+              },
+              "component": "Text",
+              "text": {
+                "text": "In the cart",
+                "runs": [],
+                "links": []
+              },
+              "inlines": [],
+              "style": "small",
+              "color": "foreground",
+              "weight": "regular",
+              "italic": false,
+              "strike": false,
+              "digits": false,
+              "max_lines": null
+            },
+            {
+              "id": "children/2/children/0/children/1",
+              "a11y": {
+                "role": "hidden"
+              },
+              "component": "Spacer"
+            },
+            {
+              "id": "children/2/children/0/children/2",
+              "a11y": {
+                "role": "text"
+              },
+              "component": "Text",
+              "text": {
+                "text": "0 of 10",
+                "runs": [],
+                "links": []
+              },
+              "inlines": [],
+              "style": "small",
+              "color": "muted-foreground",
+              "weight": "regular",
+              "italic": false,
+              "strike": false,
+              "digits": true,
+              "max_lines": null
+            }
+          ],
+          "gap": 8.0,
+          "align": "center",
+          "justify": "start",
+          "wrap": false,
+          "sizing": [
+            {
+              "basis": "content",
+              "length": null,
+              "grow": 0.0,
+              "shrink": true
+            },
+            {
+              "basis": "zero",
+              "length": null,
+              "grow": 1.0,
+              "shrink": false
+            },
+            {
+              "basis": "content",
+              "length": null,
+              "grow": 0.0,
+              "shrink": true
+            }
+          ]
+        },
+        {
+          "id": "children/2/children/1",
+          "a11y": {
+            "role": "image",
+            "label": "In the cart, 0%"
+          },
+          "component": "Chart",
+          "canvas": {
+            "kind": "Chart",
+            "props": {
+              "type": "meter",
+              "value": 0,
+              "max": 10,
+              "label": "In the cart"
+            }
+          }
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        8.0
+      ]
+    },
+    {
+      "id": "children/3",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/3/children/0",
+          "a11y": {
+            "role": "button",
+            "label": "🍞 Sourdough bread 1 loaf Bakery",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/0/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/0/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/0/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍞 Sourdough bread",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/0/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/0/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 loaf",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/0/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Bakery",
+                  "tone": "warning",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/1",
+          "a11y": {
+            "role": "button",
+            "label": "🥣 Greek yogurt 500 g Dairy",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/1/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/1/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/1/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🥣 Greek yogurt",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/1/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/1/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "500 g",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/1/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Dairy",
+                  "tone": null,
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/2",
+          "a11y": {
+            "role": "button",
+            "label": "🥚 Eggs 12 Dairy",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/2/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/2/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/2/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🥚 Eggs",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/2/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/2/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "12",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/2/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Dairy",
+                  "tone": null,
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/3",
+          "a11y": {
+            "role": "button",
+            "label": "🍗 Chicken thighs 600 g Meat & fish",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/3/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/3/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/3/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍗 Chicken thighs",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/3/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/3/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "600 g",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/3/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Meat & fish",
+                  "tone": "destructive",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/4",
+          "a11y": {
+            "role": "button",
+            "label": "🍚 Basmati rice 1 kg Pantry",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/4/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/4/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/4/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍚 Basmati rice",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/4/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/4/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 kg",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/4/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Pantry",
+                  "tone": null,
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/5",
+          "a11y": {
+            "role": "button",
+            "label": "🧴 Olive oil 1 bottle Pantry",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/5/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/5/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/5/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🧴 Olive oil",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/5/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/5/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 bottle",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/5/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Pantry",
+                  "tone": null,
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/6",
+          "a11y": {
+            "role": "button",
+            "label": "🍌 Bananas 1 bunch Produce",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/6/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/6/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/6/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍌 Bananas",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/6/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/6/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 bunch",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/6/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Produce",
+                  "tone": "success",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/7",
+          "a11y": {
+            "role": "button",
+            "label": "🍅 Cherry tomatoes 250 g Produce",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/7/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/7/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/7/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍅 Cherry tomatoes",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/7/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/7/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "250 g",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/7/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Produce",
+                  "tone": "success",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/8",
+          "a11y": {
+            "role": "button",
+            "label": "🥬 Spinach 1 bag Produce",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/8/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/8/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/8/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🥬 Spinach",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/8/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/8/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 bag",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/8/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Produce",
+                  "tone": "success",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        },
+        {
+          "id": "children/3/children/9",
+          "a11y": {
+            "role": "button",
+            "label": "🍫 Dark chocolate 1 bar Snacks",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/3/children/9/children/0",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/3/children/9/children/0/children/0",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Icon",
+                  "icon": {
+                    "name": "circle",
+                    "glyph": ""
+                  },
+                  "size": 14.0,
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/9/children/0/children/1",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Text",
+                  "text": {
+                    "text": "🍫 Dark chocolate",
+                    "runs": [],
+                    "links": []
+                  },
+                  "inlines": [],
+                  "style": "body",
+                  "color": "foreground",
+                  "weight": "regular",
+                  "italic": false,
+                  "strike": false,
+                  "digits": false,
+                  "max_lines": null
+                },
+                {
+                  "id": "children/3/children/9/children/0/children/2",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "Spacer"
+                },
+                {
+                  "id": "children/3/children/9/children/0/children/3",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Caption",
+                  "text": {
+                    "text": "1 bar",
+                    "runs": [],
+                    "links": []
+                  },
+                  "style": "caption",
+                  "color": "muted-foreground"
+                },
+                {
+                  "id": "children/3/children/9/children/0/children/4",
+                  "a11y": {
+                    "role": "text"
+                  },
+                  "component": "Badge",
+                  "text": "Snacks",
+                  "tone": "pink",
+                  "icon": null
+                }
+              ],
+              "gap": 8.0,
+              "align": "center",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "zero",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": true
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                }
+              ]
+            }
+          ],
+          "padding": 8.0,
+          "background": null,
+          "inner_surface": false,
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "ring": false,
+          "disabled": null
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0,
+        4.0
+      ]
+    },
+    {
+      "id": "children/4",
+      "component": "Row",
+      "children": [
+        {
+          "id": "children/4/children/0",
+          "a11y": {
+            "role": "button",
+            "label": "Copy list"
+          },
+          "component": "Button",
+          "label": "Copy list",
+          "variant": "outline",
+          "tint": null,
+          "size": "small",
+          "icon": {
+            "name": "copy",
+            "glyph": ""
+          },
+          "block": false,
+          "disabled": null
+        },
+        {
+          "id": "children/4/children/1",
+          "a11y": {
+            "role": "button",
+            "label": "Clear checks"
+          },
+          "component": "Button",
+          "label": "Clear checks",
+          "variant": "ghost",
+          "tint": null,
+          "size": "small",
+          "icon": {
+            "name": "rotate-ccw",
+            "glyph": ""
+          },
+          "block": false,
+          "disabled": "program"
+        },
+        {
+          "id": "children/4/children/2",
+          "a11y": {
+            "role": "hidden"
+          },
+          "component": "Celebration",
+          "burst": 0,
+          "canvas": {
+            "kind": "Celebration",
+            "props": {
+              "when": false
+            }
+          }
+        }
+      ],
+      "gap": 8.0,
+      "align": "center",
+      "justify": "start",
+      "wrap": false,
+      "sizing": [
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": false
+        },
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": false
+        },
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": true
+        }
+      ]
+    }
+  ],
+  "align": "stretch",
+  "spacing": [
+    0.0,
+    24.0,
+    24.0,
+    24.0,
+    24.0
+  ]
+}
