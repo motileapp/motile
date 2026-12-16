@@ -393,7 +393,7 @@ struct UsageContent: View {
 }
 
 /// A line for each connected server older than the protocol `below`, which keeps none of what a
-/// tab shows. A view of its own, as the servers change every few seconds with their round trips.
+/// tab shows. A view of its own, so that a change of the servers leaves the page alone.
 struct UsageOutdated: View {
     @Environment(AppStore.self) private var store
     let below: Int

@@ -466,7 +466,6 @@ struct Server: Equatable, Identifiable {
     let error: String?
     /// "relay" or "direct".
     let path: String?
-    let rttMs: Int?
     let home: String
     /// Where new projects and clones go. Older servers don't say, and put them in `~/projects`.
     let projectsFolder: String?
@@ -544,7 +543,6 @@ struct Server: Equatable, Identifiable {
         state = State(rawValue: json.string("state")) ?? .connecting
         error = json.optionalString("error")
         path = json.optionalString("path")
-        rttMs = (json["rtt_ms"] as? NSNumber)?.intValue
         roomierAccounts = json["roomier_accounts"] as? [String: [String: String]] ?? [:]
         accountLimits = (json["account_limits"] as? [String: [JSON]] ?? [:]).mapValues { $0.map(LimitsReport.Window.init(json:)) }
         nextAccounts = json["next_accounts"] as? [String: String] ?? [:]

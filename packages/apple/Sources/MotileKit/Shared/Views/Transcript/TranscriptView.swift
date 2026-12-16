@@ -636,7 +636,25 @@ final class TranscriptView: FlippedView, RowOwner {
         updateVisible(anchor: anchor)
     }
 
-    private var reducesMotion: Bool { Platform.reducesMotion }
+    /// Under a sheet that hides it, it jumps rather than move a frame at a time.
+    private var reducesMotion: Bool { Platform.reducesMotion || isCovered }
+
+    /// Something presented over it hides most of it, as a sheet at its full height on a phone does.
+    private var isCovered: Bool {
+        #if os(iOS)
+        let own = convert(bounds, to: nil)
+        var presented = window?.rootViewController?.presentedViewController
+        while let controller = presented {
+            presented = controller.presentedViewController
+            guard let shown = controller.viewIfLoaded, !isDescendant(of: shown) else { continue }
+            let hidden = shown.convert(shown.bounds, to: nil).intersection(own)
+            if !hidden.isNull, hidden.width * hidden.height >= 0.75 * own.width * own.height { return true }
+        }
+        return false
+        #else
+        false
+        #endif
+    }
 
     private var animates: Bool { activity.running && live && !reducesMotion }
 
@@ -1322,6 +1340,10 @@ final class TranscriptView: FlippedView, RowOwner {
         guard pinned, !userScrolling, remaining > 0.5 else {
             stopGlide()
             return
+        }
+        guard !isCovered else {
+            stopGlide()
+            return updateVisible()
         }
         let sixtieths = max(0.25, (link.targetTimestamp - link.timestamp) * 60)
         let step = max(2 * sixtieths, remaining * (1 - pow(0.78, sixtieths)))

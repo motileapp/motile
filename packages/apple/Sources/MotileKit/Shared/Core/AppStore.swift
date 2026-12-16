@@ -421,6 +421,9 @@ final class AppStore {
     private(set) var servers: [Server] = []
     /// The servers removed from the account, whose threads stay to read from the copies.
     private(set) var removedServers: [Server] = []
+    /// Each server's last round trip in milliseconds, apart from `servers`: it changes every
+    /// few seconds, and only the servers' lines show it.
+    private(set) var roundTrips: [String: Int] = [:]
     /// The account's S3 bucket, which every server backs up to and syncs through.
     private(set) var backup = Backup()
     /// The settings every server has on, those linked later too.
@@ -937,8 +940,16 @@ final class AppStore {
                 self?.errorMessage = error
             }
         case "servers":
-            let servers = event.objects("servers").map { Server(json: $0) }
-            return { [weak self] in self?.apply(servers: servers) }
+            let objects = event.objects("servers")
+            let servers = objects.map { Server(json: $0) }
+            let roundTrips = Dictionary(
+                objects.compactMap { server in (server["rtt_ms"] as? NSNumber).map { (server.string("id"), $0.intValue) } },
+                uniquingKeysWith: { first, _ in first })
+            return { [weak self] in
+                guard let self else { return }
+                if self.roundTrips != roundTrips { self.roundTrips = roundTrips }
+                self.apply(servers: servers)
+            }
         case "backup":
             let backup = Backup(json: event.object("backup") ?? [:])
             return { [weak self] in
