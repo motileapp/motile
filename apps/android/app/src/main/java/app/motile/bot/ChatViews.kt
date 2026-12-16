@@ -59,7 +59,8 @@ import androidx.core.view.WindowCompat
 import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.ui.SheetBar
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.navigationBars
 
 /** What an empty chat shows in its middle: who is in it and how to start, until its first message. */
 @Composable
@@ -172,10 +173,11 @@ fun BotPageScreen(page: OpenPage) {
             if (info == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Spinner(ControlSize.Large.symbol) }
             } else {
+                val navigationBar = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                 key(page.slug) { TranscriptView(
                         page.transcript,
-                        Modifier.fillMaxSize().navigationBarsPadding(),
-                        contentPadding = PaddingValues(bottom = TranscriptView.composerGap),
+                        Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = navigationBar + TranscriptView.composerGap),
                         startsAtTop = true,
                     ) }
             }
