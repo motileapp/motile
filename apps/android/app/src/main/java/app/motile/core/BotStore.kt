@@ -621,17 +621,6 @@ fun AppStore.toggleChatAsleep(): Boolean {
     return false
 }
 
-/** The members whose names fit the `@word` that ends `beforeCursor`, as the composer's menu. */
-fun AppStore.mentionMenu(beforeCursor: String, group: GroupInfo): SkillMenu? {
-    val at = beforeCursor.lastIndexOf('@')
-    if (at < 0) return null
-    val typed = beforeCursor.substring(at)
-    if (typed.any { it.isWhitespace() } || (at > 0 && !beforeCursor[at - 1].isWhitespace())) return null
-    val word = typed.drop(1).lowercase()
-    val rows = group.faces.filter { word.isEmpty() || it.name.lowercase().startsWith(word) }.map { SkillRow.of(it, bots[it.botID]?.description ?: "") }
-    return rows.takeIf { it.isNotEmpty() }?.let { SkillMenu(typed, it) }
-}
-
 // Pages
 
 /** Opens the bot's page over its chat; it takes the place of whichever of its pages was open. */
@@ -687,6 +676,9 @@ fun AppStore.pageGone(botID: String, slug: String, message: String) {
     openPage = null
     if (message.isNotEmpty()) show(Toast(title = message, failed = true))
 }
+
+/** Opens the bot's chat by its link on `serverID`, as for the bot that answered an agent. */
+fun AppStore.openBotChat(botID: String, serverID: String) = openLinkedThread("${ChatLink.Kind.Bot.scheme}$serverID/$botID")
 
 /** A link to a bot or a group chat as a link to its chat, which is what opens. One not known here keeps its id, which opens nothing. */
 fun AppStore.chatLink(url: String): ThreadLink? {

@@ -6,6 +6,8 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use motile_core::render::rows::ChipMember;
+use motile_protocol::bot_mentions;
 use motile_protocol::model_mentions::written;
 use motile_protocol::server_mentions::SCHEME as SERVER_SCHEME;
 use motile_protocol::thread_links::bot_url;
@@ -58,6 +60,22 @@ pub fn member_url(bot_id: &str) -> String {
     format!("{MEMBER_SCHEME}{bot_id}")
 }
 
+/// The address a message's chip of `member` opens its bot's card by. A bot named by its link keeps
+/// its server, which a copy of the text writes the link with.
+pub fn chip_url(member: &ChipMember) -> String {
+    let link = member.written.as_deref().and_then(|written| bot_mentions::mentions(written).into_iter().next());
+    match link {
+        Some(link) => format!("{MEMBER_SCHEME}{}/{}", member.bot_id, link.server),
+        None => member_url(&member.bot_id),
+    }
+}
+
+/// The bot a member's chip's address names, and its server when its link named it.
+pub fn member_of(url: &str) -> Option<(&str, Option<&str>)> {
+    let rest = url.strip_prefix(MEMBER_SCHEME)?;
+    Some(rest.split_once('/').map_or((rest, None), |(bot_id, server)| (bot_id, Some(server))))
+}
+
 pub fn is_member(url: &str) -> bool {
     url.starts_with(MEMBER_SCHEME)
 }
@@ -76,6 +94,11 @@ fn server_of(url: &str) -> Option<&str> {
 /// open. A server's follows what its machine does while it is open.
 pub fn toggle(url: &str, window: &mut Window, cx: &mut App) {
     let Some((owner, chip)) = super::thread_links::pointed(url, cx) else { return };
+    toggle_at(owner, chip, url, window, cx);
+}
+
+/// Opens the card of `url` under `chip` of `owner`, or closes it when it is open.
+pub fn toggle_at(owner: ElementId, chip: Bounds<Pixels>, url: &str, window: &mut Window, cx: &mut App) {
     let was_open = holds(&owner, url, cx);
     close(cx);
     if was_open {
@@ -138,9 +161,9 @@ fn parse(url: &str) -> Option<(Agent, &str)> {
 /// closes.
 pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyElement> {
     let open = cx.try_global::<MentionCards>()?.open.as_ref()?;
-    let member = open.url.strip_prefix(MEMBER_SCHEME);
+    let member = member_of(&open.url);
     let card = match (member, server_of(&open.url)) {
-        (Some(bot_id), _) => {
+        (Some((bot_id, _)), _) => {
             let state = store.read(cx);
             member_details(state, state.bot(bot_id)?, cx)
         }
@@ -396,7 +419,9 @@ fn member_state(bot: &motile_core::bots::BotView, cx: &App) -> (String, Hsla) {
 mod tests {
     use motile_protocol::wire::Agent;
 
-    use super::{parse, server_of};
+    use motile_core::render::rows::ChipMember;
+
+    use super::{chip_url, member_of, member_url, parse, server_of};
 
     #[test]
     fn a_chip_s_address_names_the_agent_and_the_model() {
@@ -404,6 +429,21 @@ mod tests {
         assert_eq!(parse("motile://model/antigravity/gemini-4-neon"), Some((Agent::Antigravity, "gemini-4-neon")));
         assert_eq!(parse("motile://model/nobody/x"), None);
         assert_eq!(parse("motile://thread/s1/t1"), None);
+    }
+
+    #[test]
+    fn a_bot_s_chip_s_address_keeps_the_server_its_link_names() {
+        let member = |written: Option<&str>| ChipMember {
+            bot_id: "b1".into(),
+            name: "Scout".into(),
+            drawing: Box::new(motile_core::bots::drawing(motile_protocol::wire::BotFace::default().shape)),
+            color: "bot-blue".into(),
+            written: written.map(str::to_string),
+        };
+        assert_eq!(member_of(&chip_url(&member(Some("[Scout](motile://bot/s1/b1)")))), Some(("b1", Some("s1"))));
+        assert_eq!(member_of(&chip_url(&member(None))), Some(("b1", None)));
+        assert_eq!(member_of(&member_url("b1")), Some(("b1", None)));
+        assert_eq!(member_of("motile://bot/s1/b1"), None);
     }
 
     #[test]

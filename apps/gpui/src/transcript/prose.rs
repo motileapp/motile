@@ -59,9 +59,7 @@ impl Chip {
             .or_else(|| chip.quote.as_ref().map(crate::transcript::quotes::address))
             .or_else(|| chip.thread.as_ref().map(|thread| thread.url.clone()))
             .or_else(|| chip.file.as_ref().map(crate::transcript::file_links::address))
-            .or_else(|| {
-                chip.member.as_ref().map(|member| crate::transcript::mention_cards::member_url(&member.bot_id))
-            });
+            .or_else(|| chip.member.as_ref().map(crate::transcript::mention_cards::chip_url));
         Self { range, label: chip.label.clone(), kind, url, member: chip.member.clone() }
     }
 }

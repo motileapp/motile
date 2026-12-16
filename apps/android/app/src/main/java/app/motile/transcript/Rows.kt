@@ -68,6 +68,8 @@ class RowModel(
         class User(
             val text: MessageText, val attachments: List<AttachedFile>, val at: Double, val collapsible: Boolean,
             val avatar: MessageAvatar = MessageAvatar.None, val sender: MessageSender = MessageSender(),
+            /** The bot that asked it of the thread's bot, whose face is its avatar and opens its card. */
+            val senderBot: GroupFace? = null,
             /** In a chat the reply under it starts with work, which keeps no room above it, so the message keeps a speaker's gap under it. */
             val workBelow: Boolean = false,
         ) : Kind
@@ -162,7 +164,7 @@ class RowModel(
                 "user" -> Kind.User(
                     MessageText(json, muted = false, botID = bubble?.member?.botID), attached(json), json.double("at"),
                     json.bool("collapsible"), MessageAvatar.of(json.optionalString("avatar")),
-                    MessageSender(json.obj("sender")), json.bool("work_below"),
+                    MessageSender(json.obj("sender")), json.obj("sender_bot")?.let(GroupFace::of), json.bool("work_below"),
                 )
                 "prose" -> Kind.Prose(ProseContent(json, bubbled = bubble != null, botID = bubble?.member?.botID))
                 "code" -> Kind.Code(CodeContent(json.string("language"), json.string("code"), json.optionalInts("spans")))
@@ -661,6 +663,10 @@ data class AgentContent(
     val card: Card?,
     /** The name of the other server its thread is on. */
     val server: String? = null,
+    /** The other server its thread is on. */
+    val serverID: String? = null,
+    /** The bot that answered what it was asked, whose face it shows and whose chat it opens. */
+    val bot: GroupFace? = null,
 ) {
     enum class Card { First, Middle, Last }
 
@@ -682,6 +688,8 @@ data class AgentContent(
         opens = json.bool("opens"),
         card = Card.entries.firstOrNull { it.name.lowercase() == json.optionalString("card") },
         server = json.optionalString("server"),
+        serverID = json.optionalString("server_id"),
+        bot = json.obj("bot")?.let(GroupFace::of),
     )
 
     /** What the second line says after what it runs on: what it does or said. */

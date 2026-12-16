@@ -11,11 +11,6 @@ struct SkillMenu: Equatable {
         typed = json.string("typed")
         rows = json.objects("rows").map(SkillRow.init(json:))
     }
-
-    init(typed: String, rows: [SkillRow]) {
-        self.typed = typed
-        self.rows = rows
-    }
 }
 
 struct SkillRow: Equatable, Identifiable {
@@ -29,25 +24,13 @@ struct SkillRow: Equatable, Identifiable {
     let symbol: Symbol
     /// The link of the thread it is, which picking it writes in place of what was typed.
     let link: String?
-    /// The model, the server or the group chat's member it is, whose mention picking it writes in
-    /// place of what was typed.
+    /// The model, the server or the bot it is, whose mention picking it writes in place of what
+    /// was typed.
     let mention: ChipMention?
-    /// The member of a group chat it @mentions, whose face it shows.
-    var member: GroupFace?
+    /// The bot it is, whose face it shows.
+    let member: GroupFace?
 
     var id: String { name }
-
-    init(member: GroupFace, about: String) {
-        name = member.name
-        label = member.name
-        description = about
-        source = ""
-        sourceSymbol = ""
-        symbol = .bot
-        link = nil
-        mention = .member(MemberMention(botID: member.botID, name: member.name, color: member.color))
-        self.member = member
-    }
 
     init(json: JSON) {
         name = json.string("name")
@@ -58,6 +41,7 @@ struct SkillRow: Equatable, Identifiable {
         symbol = Symbol(lucide: json.string("symbol")) ?? .box
         link = json.optionalString("link")
         mention = ChipMention(json: json)
+        member = json.object("member").map(GroupFace.init(json:))
     }
 }
 
@@ -90,8 +74,11 @@ struct SkillSpan {
     let file: FileLink?
     /// The reply a quote's or an answer's chip brings into sight.
     let quote: QuoteLink?
-    /// The model or the server the chip names.
+    /// The model, the server or the bot the chip names.
     let mention: ChipMention?
+
+    /// A link's chip, which is one as soon as the link is whole.
+    var isLink: Bool { kind.isLink || mention?.isLink == true }
 
     /// The chip of the composer that stands at `range` of its written text.
     init(range: NSRange, chip: SkillChipAttachment) {
@@ -127,10 +114,10 @@ struct SkillSpan {
     }
 
     /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a
-    /// quote's or an answer's, or a model's or a server's mention.
+    /// quote's or an answer's, or a model's, a server's or a bot's mention.
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("$") || text.contains("@") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
-            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/")
+            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://bot/")
     }
 }
 
@@ -217,7 +204,7 @@ extension AppStore {
                 }
             },
             spans: { [weak self] text, then in
-                self?.readSkillSpans(in: text, thread: scope == .main ? self?.selectedThread?.id : nil, then: then)
+                self?.readSkillSpans(in: text, thread: scope == .main ? self?.composerThreadID : nil, then: then)
             },
             known: { [weak self] text in
                 self?.chippedDraft.flatMap { $0.text == text ? $0.spans : nil }
@@ -236,6 +223,10 @@ extension AppStore {
         if let bot = selectedBot { return (bot.serverID, "", "") }
         return selectedGroup.map { ($0.serverID, "", "") }
     }
+
+    /// The thread the main composer writes in: the open thread, or the open bot's or group's chat,
+    /// whose bots its menu leaves out and whose members it offers first.
+    private var composerThreadID: String? { selectedBot?.chatID ?? selectedGroup?.chatID ?? selectedThread?.id }
 
     /// The menu is open, or asked for and on its way.
     var skillMenuTakesKeys: Bool { skillMenu != nil || skillMenuAsking }
@@ -262,16 +253,6 @@ extension AppStore {
             skillMenuDismissed = nil
             return closeSkillMenu()
         }
-        if scope == .main, let group = selectedGroup, Self.lastWord(of: beforeCursor).hasPrefix("@") {
-            let menu = mentionMenu(beforeCursor: beforeCursor, in: group)
-            if menu?.typed != skillMenuDismissed { skillMenuDismissed = nil }
-            let shown = skillMenu?.rows.map(\.name)
-            closeSkillMenu()
-            guard skillMenuDismissed == nil, let menu else { return }
-            if menu.rows.map(\.name) != shown { skillHighlight.key(0) }
-            skillMenu = menu
-            return
-        }
         guard let place = composerMenuPlace else { return closeSkillMenu() }
         skillMenusAsked += 1
         skillMenuAsking = true
@@ -281,7 +262,7 @@ extension AppStore {
             "server_id": place.server, "project_id": place.project, "account": place.account,
             "before_cursor": String(beforeCursor.suffix(200)),
         ]
-        if scope == .main, let thread = selectedThread { fields["thread_id"] = thread.id }
+        if scope == .main, let thread = composerThreadID { fields["thread_id"] = thread }
         core.send("skill_menu", fields) { [weak self] result in
             guard let self, asked == skillMenusAsked else { return }
             skillMenusAnswered = asked
@@ -304,10 +285,6 @@ extension AppStore {
             guard let self, asked == skillMenusAsked, skillMenusAnswered < asked, skillMenu == nil, skillMenuDismissed == nil else { return }
             skillMenuLoading = true
         }
-    }
-
-    private static func lastWord(of text: String) -> String {
-        String(text.reversed().prefix { !$0.isWhitespace }.reversed())
     }
 
     /// How long the menu's skills may take before the menu says they are loading.

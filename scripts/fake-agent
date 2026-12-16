@@ -125,6 +125,8 @@ reply made up on the spot instead:
   prop. Told of its errors, it replies with a patch that fixes them.
 - A side chat's first turn (Claude Code) reads its main thread with `read_thread` and answers about it;
   a message that links to a thread, a side chat or any other, reads it and says what it will do.
+- A message that names a bot: asks it with `ask_bot` when it starts with "ask", and reads its chat
+  otherwise; told what the bot replied, says it.
 - "link a thread": lists the threads with `list_threads` and answers with the link of the first
   other one, which the clients show as its chip (Claude Code).
 - "look over": a turn that reads greet.py and runs the tests, a step every FAKE_AGENT_CHILD_STEP
@@ -1168,6 +1170,34 @@ def read_the_linked_thread():
     turn = Turn("00000000-0000-4000-8000-00000051dec5")
     call_motile(turn, "read_thread", json.loads(told.group(2)))
     turn.text(f"I read “{told.group(1)}”. I'll switch `greet` to an f-string and add a test for an empty name.")
+    turn.done()
+
+
+def point_at_the_bot():
+    """A message that names a bot: asks it what the message says when it starts with "ask", and reads
+    its chat otherwise, as it was told to."""
+    said = message_of(prompt_now[0])
+    told = re.search(r'points you at the bot "(.*?)"\. Read its chat with read_thread (\{.*?\})'
+                     r'(?: as far .*? ask it with ask_bot (\{.*?\})\.)?', said)
+    name = told.group(1)
+    turn = Turn(BOT_TURN if BOT_NAME else "00000000-0000-4000-8000-00000000b075")
+    if said.lower().startswith("ask ") and told.group(3):
+        question = re.sub(r"\[(.*?)\]\(motile://bot/[^)]*\)", r"\1", said.splitlines()[0])
+        call_motile(turn, "ask_bot", {**json.loads(told.group(3)), "question": question})
+        turn.text(f"I asked {name}. I'll tell you what it says.")
+    else:
+        read = call_motile(turn, "read_thread", json.loads(told.group(2)))
+        turn.text(f"I read {name}'s chat, {len(read.get('items', []))} messages. It's watching the deploys.")
+    turn.done()
+
+
+def hear_from_a_bot():
+    """Told what a bot it asked replied."""
+    said = message_of(prompt_now[0])
+    named = re.match(r"The bot (.*?) \(", said)
+    reply = said.split("replied:\n\n", 1)[-1].split("\n\nIt works on ")[0]
+    turn = Turn(BOT_TURN if BOT_NAME else "00000000-0000-4000-8000-00000000b076")
+    turn.text(f"{named.group(1) if named else 'The bot'} says: {reply}")
     turn.done()
 
 
@@ -2626,6 +2656,7 @@ SCRIPTED = {
     "ask a pinned agent": ask_a_pinned_agent,
     "ask an agent which color": ask_an_agent_which_color,
     "ask an agent to change the settings": ask_an_agent_to_change_the_settings,
+    ") replied:\n\n": hear_from_a_bot,
     "finished. its reply:": hear_from_an_agent,
     ") failed: ": hear_from_an_agent,
     "was stopped before it finished": hear_from_an_agent,
@@ -2928,6 +2959,8 @@ def answer_as_bot(message):
         save_page(turn, said)
     elif "use the screen" in said:
         use_the_screen(turn, said)
+    elif "how the deploys are going" in said:
+        turn.text("All three deploys went out fine this morning, the last one at 9:02.")
     elif "work for a while" in said:
         time.sleep(2)
         turn.text("Done working.")
@@ -3012,12 +3045,18 @@ def answer(prompt):
         return refused_signed_out()
     if prompt.strip() == "/compact":
         return compact()
+    # Who wrote with ask_bot or message_agent comes as the message's context, which is no form's.
+    prompt = prompt_now[0] = re.sub(r'\ncontext and form values = \{[^\n]*"your_reply"[^\n]*\}', "", prompt)
     said = message_of(prompt).lower()
     names = [command["name"] for command in claude_commands() if not command.get("builtin")]
     started = re.search(r"(?:\A|\n\n)/([\w:-]+)[ \t]*(.*)\Z", message_of(prompt), re.S)
     if started and started.group(1) in names:
         # A group chat's member is told what to do after the message, which isn't the skill's.
         return follow_skill(started.group(1), started.group(2).split("\n\nAnswer the group")[0].strip())
+    if BOT_NAME and "points you at the bot" in said:
+        return point_at_the_bot()
+    if BOT_NAME and ") replied:\n\n" in said:
+        return hear_from_a_bot()
     if BOT_NAME and "which color" not in said:
         return answer_as_bot(message_of(prompt))
     scripted = next((turn for words, turn in SCRIPTED.items() if words in said), replay_fixture)
@@ -3025,6 +3064,8 @@ def answer(prompt):
         scripted = answer_on_the_side
     if "points you at the thread" in said:
         scripted = read_the_linked_thread
+    if "points you at the bot" in said:
+        scripted = point_at_the_bot
     try:
         scripted()
     except Preempted as preempted:

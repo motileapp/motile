@@ -1,7 +1,8 @@
 //! The skills the composer offers while a word starts with `$` or `/`: those of the composer's
 //! agent's account in its project, best match first, and the chips a message's `$name`s become.
 //! While a word starts with `@`, the account's other servers, the models of its server and the
-//! threads its agent can read, whose mentions and links become chips too.
+//! bots and threads its agent can read, whose mentions and links become chips too; in a group chat
+//! its members first.
 //! In a bot's chat a skill of its home folder is the bot's, and a group chat offers its members'.
 //! Every client shows the same.
 
@@ -12,9 +13,11 @@ use motile_protocol::skills::{Answering, answering, is_name_character, member_sk
 use motile_protocol::wire::{Skill, SkillMention, SkillSource, members_title};
 use serde::Serialize;
 
+use crate::bot_mentions::{self, KnownBot};
+use crate::bots::groups::MemberView;
 use crate::model_mentions::{self, KnownModel, MenuModel};
 use crate::render::markdown::utf16_len;
-use crate::render::rows::{SkillChip, skill_chips};
+use crate::render::rows::{ChipMember, SkillChip, skill_chips};
 use crate::server_mentions::{self, KnownServer, MenuServer};
 use crate::usage::agent_name;
 
@@ -46,13 +49,31 @@ pub struct MenuRow {
     /// The server the row is, whose mention choosing it writes in place of what was typed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<MenuServer>,
+    /// The bot the row is, whose face it shows: a group chat's member, which choosing writes `@`
+    /// and its name for, or another bot, whose link it writes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub member: Option<ChipMember>,
 }
 
-/// The models and the servers a message's chips are named by.
+/// The models, the servers and the bots a message's chips are named by.
 #[derive(Default)]
 pub struct Named {
     pub models: Vec<KnownModel>,
     pub servers: Vec<KnownServer>,
+    pub bots: Vec<KnownBot>,
+}
+
+/// What the `@` menu may offer: a group chat's members, and the bots, servers, models and threads
+/// the composer's agent reaches.
+#[derive(Clone, Copy)]
+pub struct Mentionable<'a> {
+    pub members: &'a [MemberView],
+    /// Every bot the account has, which says what each member is for.
+    pub about: &'a [KnownBot],
+    pub bots: &'a [KnownBot],
+    pub servers: &'a [KnownServer],
+    pub models: &'a [KnownModel],
+    pub threads: &'a [ThreadChoice],
 }
 
 /// A thread the `@` menu may offer.
@@ -208,6 +229,7 @@ pub fn menu(before_cursor: &str, offered: &[Offered], side_chats: bool) -> Optio
             link: None,
             model: None,
             server: None,
+            member: None,
         });
     let mut ranked: Vec<(u32, &Offered)> =
         offered.iter().filter_map(|offer| Some((score(&offer.skill, &query)?, offer))).collect();
@@ -224,6 +246,7 @@ pub fn menu(before_cursor: &str, offered: &[Offered], side_chats: bool) -> Optio
             link: None,
             model: None,
             server: None,
+            member: None,
         }
     });
     let rows: Vec<MenuRow> = commands.chain(rows).collect();
@@ -240,19 +263,16 @@ fn offer_source(offer: &Offered) -> (Cow<'static, str>, &'static str) {
     }
 }
 
-/// The menu while the word that ends `before_cursor` starts with `@`: the servers and the models
-/// whose names fit what follows it, then the threads whose titles do, the open thread's side chats
-/// first, then the most recent. `None` when no word starts with `@`.
-pub fn mention_menu(
-    before_cursor: &str,
-    threads: &[ThreadChoice],
-    models: &[KnownModel],
-    servers: &[KnownServer],
-) -> Option<Menu> {
+/// The menu while the word that ends `before_cursor` starts with `@`: in a group chat its members
+/// whose names start with what follows it; the servers and the models whose names fit it; the bots
+/// whose names do; then the threads whose titles do, the open thread's side chats first, then the
+/// most recent. `None` when no word starts with `@`.
+pub fn mention_menu(before_cursor: &str, offered: Mentionable<'_>) -> Option<Menu> {
     let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
     let typed = &before_cursor[start..];
     let query = typed.strip_prefix('@')?.to_lowercase();
-    let mut ranked: Vec<(u32, &ThreadChoice)> = threads
+    let mut ranked: Vec<(u32, &ThreadChoice)> = offered
+        .threads
         .iter()
         .filter_map(|thread| {
             let score = if query.is_empty() { Some(0) } else { fit(&thread.title.to_lowercase(), &query) };
@@ -264,7 +284,7 @@ pub fn mention_menu(
             .cmp(&(!other.side_chat, other_score))
             .then(other.updated_at.total_cmp(&one.updated_at))
     });
-    let rows = ranked.into_iter().take(THREADS_LISTED).map(|(_, thread)| {
+    let threads = ranked.into_iter().take(THREADS_LISTED).map(|(_, thread)| {
         let (source, symbol): (Cow<'static, str>, _) = match thread.side_chat {
             true => ("Side chat".into(), SIDE_CHAT_SYMBOL),
             false => ("Thread".into(), THREAD_SYMBOL),
@@ -279,9 +299,10 @@ pub fn mention_menu(
             link: Some(thread.link.clone()),
             model: None,
             server: None,
+            member: None,
         }
     });
-    let models = model_mentions::fitting(&query, models).into_iter().map(|model| {
+    let models = model_mentions::fitting(&query, offered.models).into_iter().map(|model| {
         let written = motile_protocol::model_mentions::written(model.agent, &model.id);
         MenuRow {
             name: written.clone(),
@@ -293,9 +314,10 @@ pub fn mention_menu(
             link: None,
             model: Some(MenuModel { agent: model.agent, id: model.id.clone(), written }),
             server: None,
+            member: None,
         }
     });
-    let servers = server_mentions::fitting(&query, servers).into_iter().map(|server| {
+    let servers = server_mentions::fitting(&query, offered.servers).into_iter().map(|server| {
         let written = motile_protocol::server_mentions::written(&server.id, &server.name);
         MenuRow {
             name: server.id.clone(),
@@ -307,9 +329,45 @@ pub fn mention_menu(
             link: None,
             model: None,
             server: Some(MenuServer { id: server.id.clone(), icon: server.icon.clone(), written }),
+            member: None,
         }
     });
-    Some(Menu { typed: typed.to_string(), rows: servers.chain(models).chain(rows).collect() })
+    let members = offered.members.iter().filter(|member| member.name.to_lowercase().starts_with(&query));
+    let members = members.map(|member| {
+        let description = offered.about.iter().find(|bot| bot.id == member.bot_id).map(|bot| bot.description.clone());
+        MenuRow {
+            name: member.name.clone(),
+            label: member.name.clone(),
+            description: description.unwrap_or_default(),
+            source: "".into(),
+            source_symbol: "",
+            symbol: BOT_SYMBOL,
+            link: None,
+            model: None,
+            server: None,
+            member: Some(ChipMember {
+                bot_id: member.bot_id.clone(),
+                name: member.name.clone(),
+                drawing: Box::new(member.drawing.clone()),
+                color: member.color.to_string(),
+                written: None,
+            }),
+        }
+    });
+    let bots = bot_mentions::fitting(&query, offered.bots).into_iter().map(|bot| MenuRow {
+        name: bot.id.clone(),
+        label: bot.name.clone(),
+        description: bot.description.clone(),
+        source: "Bot".into(),
+        source_symbol: BOT_SYMBOL,
+        symbol: BOT_SYMBOL,
+        link: None,
+        model: None,
+        server: None,
+        member: Some(bot_mentions::offered(bot)),
+    });
+    let rows = members.chain(servers).chain(models).chain(bots).chain(threads).collect();
+    Some(Menu { typed: typed.to_string(), rows })
 }
 
 /// How well `skill` fits `query`, lower first: its name or label as typed, starting with it, a
@@ -380,6 +438,7 @@ pub fn chips(text: &str, skills: &[Skill], named: &Named, side_chats: bool) -> V
     let mut chips = skill_chips(text, &mentions);
     model_mentions::name(&mut chips, &named.models);
     server_mentions::name(&mut chips, &named.servers);
+    bot_mentions::name(&mut chips, &named.bots);
     let Some((range, name)) = side_command(text).filter(|_| side_chats) else { return chips };
     let start = utf16_len(&text[..range.start]);
     chips.retain(|chip| chip.start != start);
@@ -526,6 +585,14 @@ mod tests {
         assert_eq!(chips("ask /btw", true), []);
     }
 
+    fn mentionable<'a>(
+        threads: &'a [ThreadChoice],
+        models: &'a [KnownModel],
+        servers: &'a [KnownServer],
+    ) -> Mentionable<'a> {
+        Mentionable { members: &[], about: &[], bots: &[], servers, models, threads }
+    }
+
     #[test]
     fn an_at_lists_the_threads_whose_titles_fit_side_chats_first_then_the_latest() {
         let choice = |id: &str, title: &str, side_chat: bool, updated_at: f64| ThreadChoice {
@@ -542,16 +609,21 @@ mod tests {
             choice("t2", "Test names", false, 2.0),
         ];
         let ids = |before_cursor: &str| -> Vec<String> {
-            mention_menu(before_cursor, &threads, &[], &[]).unwrap().rows.into_iter().map(|row| row.name).collect()
+            mention_menu(before_cursor, mentionable(&threads, &[], &[]))
+                .unwrap()
+                .rows
+                .into_iter()
+                .map(|row| row.name)
+                .collect()
         };
         assert_eq!(ids("go on with @"), ["s1", "t1", "t2"]);
         assert_eq!(ids("@cl"), ["s1", "t1"]);
         assert_eq!(ids("@test"), ["t2"]);
-        let menu = mention_menu("see @cl", &threads, &[], &[]).unwrap();
+        let menu = mention_menu("see @cl", mentionable(&threads, &[], &[])).unwrap();
         assert_eq!(menu.typed, "@cl");
         assert_eq!(menu.rows[0].link.as_deref(), Some("[Why clamp](motile://thread/s/s1)"));
         assert_eq!((menu.rows[1].source.as_ref(), menu.rows[1].symbol), ("Thread", "message-square"));
-        assert!(mention_menu("go on", &threads, &[], &[]).is_none());
+        assert!(mention_menu("go on", mentionable(&threads, &[], &[])).is_none());
     }
 
     #[test]
@@ -570,7 +642,7 @@ mod tests {
             name: "Claude Opus 5.5".into(),
             contexts: Vec::new(),
         }];
-        let menu = mention_menu("have @op", &threads, &models, &[]).unwrap();
+        let menu = mention_menu("have @op", mentionable(&threads, &models, &[])).unwrap();
         let names: Vec<&str> = menu.rows.iter().map(|row| row.name.as_str()).collect();
         assert_eq!(names, ["model:claude-code/claude-opus-5-5", "t1"]);
         assert_eq!(
@@ -578,8 +650,12 @@ mod tests {
             ("Claude Opus 5.5", "Claude Code")
         );
         assert_eq!(menu.rows[0].model.as_ref().unwrap().written, "model:claude-code/claude-opus-5-5");
-        let threads_only: Vec<String> =
-            mention_menu("have @", &threads, &models, &[]).unwrap().rows.into_iter().map(|row| row.name).collect();
+        let threads_only: Vec<String> = mention_menu("have @", mentionable(&threads, &models, &[]))
+            .unwrap()
+            .rows
+            .into_iter()
+            .map(|row| row.name)
+            .collect();
         assert_eq!(threads_only, ["t1"]);
     }
 
@@ -591,7 +667,7 @@ mod tests {
             icon: "mac-studio".into(),
             os: "macOS 27.2".into(),
         }];
-        let menu = mention_menu("run it on @stu", &[], &[], &servers).unwrap();
+        let menu = mention_menu("run it on @stu", mentionable(&[], &[], &servers)).unwrap();
         assert_eq!(menu.typed, "@stu");
         let server = menu.rows[0].server.as_ref().unwrap();
         assert_eq!(
@@ -599,6 +675,51 @@ mod tests {
             ("studio", "macOS 27.2", "mac-studio")
         );
         assert_eq!(server.written, "[studio](motile://server/ab12)");
-        assert!(mention_menu("@", &[], &[], &servers).unwrap().rows.is_empty());
+        assert!(mention_menu("@", mentionable(&[], &[], &servers)).unwrap().rows.is_empty());
+    }
+
+    #[test]
+    fn an_at_in_a_group_chat_lists_its_members_first_then_the_bots_and_threads_others_reach() {
+        use motile_protocol::wire::{BotColor, BotFace, BotShape};
+        let face = BotFace { shape: BotShape::Ghost, color: BotColor::default() };
+        let bot = |id: &str, name: &str| KnownBot {
+            server_id: "s1".into(),
+            id: id.into(),
+            name: name.into(),
+            description: format!("{name} does things"),
+            face,
+            resting: false,
+        };
+        let member = MemberView {
+            bot_id: "b1".into(),
+            name: "Scout".into(),
+            drawing: crate::bots::drawing(BotShape::Ghost),
+            color: "bot-blue",
+        };
+        let threads = [ThreadChoice {
+            id: "t1".into(),
+            title: "Scout's notes".into(),
+            link: "[Scout's notes](motile://thread/s1/t1)".into(),
+            description: "motile".into(),
+            side_chat: false,
+            updated_at: 1.0,
+        }];
+        let about = [bot("b1", "Scout"), bot("b2", "Ledger")];
+        let others = [bot("b2", "Ledger")];
+        let offered = Mentionable {
+            members: &[member],
+            about: &about,
+            bots: &others,
+            threads: &threads,
+            ..mentionable(&[], &[], &[])
+        };
+        let menu = mention_menu("ask @", offered).unwrap();
+        let rows: Vec<(&str, &str)> = menu.rows.iter().map(|row| (row.label.as_str(), row.source.as_ref())).collect();
+        assert_eq!(rows, [("Scout", ""), ("Ledger", "Bot"), ("Scout's notes", "Thread")]);
+        let (scout, ledger) = (menu.rows[0].member.as_ref().unwrap(), menu.rows[1].member.as_ref().unwrap());
+        assert_eq!((menu.rows[0].description.as_str(), scout.written.as_deref()), ("Scout does things", None));
+        assert_eq!(ledger.written.as_deref(), Some("[Ledger](motile://bot/s1/b2)"));
+        let named: Vec<String> = mention_menu("@sc", offered).unwrap().rows.into_iter().map(|row| row.label).collect();
+        assert_eq!(named, ["Scout", "Scout's notes"]);
     }
 }

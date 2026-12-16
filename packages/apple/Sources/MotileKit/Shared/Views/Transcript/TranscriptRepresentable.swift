@@ -65,6 +65,7 @@ struct TranscriptRepresentable {
         }
         view.onOpenThread = { threadID in store.openStartedThread(threadID) }
         view.onOpenThreadOn = { threadID, serverID in store.openThread(threadID, on: serverID) }
+        view.onOpenBot = { botID in store.bot(botID).map(store.openChat(of:)) }
         view.onOpenThreadLink = { link in store.openLinked(link) }
         view.onOpenPage = { slug, botID in store.openPage(slug, ofChat: model.threadID, botID: botID) }
         view.onOpenQuoteLink = { quote in store.openQuote(quote) }

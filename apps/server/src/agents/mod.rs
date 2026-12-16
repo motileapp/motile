@@ -120,7 +120,8 @@ fn starting_agents(bot: bool) -> String {
          one's context is; compact_agent frees it. The same tools reach the server's other threads (approve_agent \
          only those you started and theirs), and create_thread, list_threads, update_thread, thread_queue, \
          list_projects, add_project, read_pull_request, link_pull_request and git_status start, find and change \
-         threads, projects and pull requests when the user asks.{projects} Given `server`, they do it on another of \
+         threads, projects and pull requests when the user asks. read_thread reads a bot's chat by the bot's id or \
+         name, and ask_bot asks the bot something when the user wants you to: you are told its reply.{projects} Given `server`, they do it on another of \
          the user's servers, which list_servers lists{moving}. To point the user at a thread, write the `link` \
          these tools give it, a Markdown link to motile://thread/…, which the user's clients show as a chip that \
          opens the thread. A motile tool that isn't listed may load only when first used: look it up with your tool \

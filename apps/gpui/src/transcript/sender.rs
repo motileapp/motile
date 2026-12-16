@@ -1,23 +1,28 @@
 //! The avatar beside a message the user didn't write: a button that drops a card of who sent it
 //! and what it did, in the look of the sidebar's thread card, as the Mac's `MessageAvatarView`
-//! and `SenderCard.swift` have it.
+//! and `SenderCard.swift` have it. A bot that asked with ask_bot shows its face, which drops its
+//! card.
 
 use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::render::rows::{MessageAvatar, MessageSender};
+use motile_core::render::rows::{ChipMember, MessageAvatar, MessageSender};
 use motile_protocol::wire::Agent;
 
 use crate::models::{agent_name, last_component};
 use crate::store::Store;
 use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
+use crate::transcript::mention_cards;
+use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
 use crate::ui::{ActionButton, GatewayMark, dropdown_card, icons, logos, overlay_opened, proxied_dotted, tooltip};
 
 const MAX_WIDTH: f32 = 320.;
+/// The logo or the face in the avatar's circle.
+pub const AVATAR_FACE: IconSize = IconSize::Lg;
 const ICON: IconSize = IconSize::Sm;
 /// Each line's height, which its icon stands level with when its words go on to more lines.
 const LINE: f32 = 16.;
@@ -76,7 +81,7 @@ impl RenderOnce for SenderAvatar {
             }
             window.refresh();
         });
-        let icon = logos::agent_icon(self.agent, IconSize::Lg, cx);
+        let icon = logos::agent_icon(self.agent, AVATAR_FACE, cx);
         let tip = format!("Sent by {}", agent_name(self.agent));
         let dropdown = open.then(|| {
             let close = show.clone();
@@ -117,6 +122,52 @@ impl RenderOnce for SenderAvatar {
             .child(anchor.track())
             .child(icon)
             .children(dropdown)
+    }
+}
+
+/// The face of the bot that asked a message, in its colour, which drops the bot's card.
+#[derive(IntoElement)]
+pub struct BotAvatar {
+    id: ElementId,
+    bot: ChipMember,
+    side: f32,
+}
+
+impl BotAvatar {
+    pub fn new(id: impl Into<ElementId>, bot: ChipMember, side: f32) -> Self {
+        Self { id: id.into(), bot, side }
+    }
+}
+
+impl RenderOnce for BotAvatar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let c = colors(cx);
+        let key = ElementId::NamedChild(Arc::new(self.id.clone()), "bot".into());
+        let anchor = window.use_keyed_state(key, cx, |_, _| Anchor::default()).read(cx).clone();
+        let url = mention_cards::member_url(&self.bot.bot_id);
+        let open = mention_cards::holds(&self.id, &url, cx);
+        let lit = Surface::Bubble.layer(Layer::Control, c);
+        let face = bot_face(&self.bot.drawing, face_color(&self.bot.color, cx), AVATAR_FACE.side());
+        let tip = format!("Asked by {}", self.bot.name);
+        let (owner, placed) = (self.id.clone(), anchor.clone());
+        div()
+            .id(self.id)
+            .relative()
+            .flex_none()
+            .size(px(self.side))
+            .rounded_full()
+            .bg(if open { lit } else { Surface::Bubble.color(c) })
+            .hover(move |style| style.bg(lit))
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(!open, |avatar| avatar.tooltip(tooltip(tip)))
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                mention_cards::toggle_at(owner.clone(), placed.bounds(), &url, window, cx);
+            })
+            .child(anchor.track())
+            .child(face)
     }
 }
 

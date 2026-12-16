@@ -166,6 +166,9 @@ pub struct AgentView {
     pub server_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// The bot it is, which answered what it was asked: its face shows it, and it opens the bot.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<crate::render::rows::ChipMember>,
 }
 
 /// How many of `count` agents stand side by side as avatars: all of four or fewer, else three
@@ -263,6 +266,7 @@ pub fn starting(item: &Item, call: &ToolCall, threads: &HashMap<String, ThreadSt
         pinned: runs_on.is_some_and(|on| on.pinned),
         server_id: runs_on.and_then(|on| on.server.clone()),
         server: None,
+        bot: None,
     })
 }
 
@@ -337,6 +341,13 @@ pub fn noticed(item: &Item, notice: &AgentNotice) -> AgentView {
         pinned: false,
         server_id: notice.server.clone(),
         server: None,
+        bot: notice.bot.as_ref().map(|bot| crate::render::rows::ChipMember {
+            bot_id: bot.id.clone(),
+            name: notice.title.clone(),
+            drawing: Box::new(crate::bots::drawing(bot.face.shape)),
+            color: bot.face.color.token().to_string(),
+            written: None,
+        }),
     }
 }
 
@@ -636,6 +647,8 @@ mod tests {
             repair,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
 
         let repair = noticed(&item, &notice(NoticeEvent::Failed, true));

@@ -850,12 +850,17 @@ const GROUP_PROJECT_PREFIX: &str = "group:";
 
 /// The members a message @mentions, by their names, in the order it first names each. A name is
 /// matched whole and in any case, the longest that fits: "@Scout" names Scout, "@Scouting" no one.
+/// An `@` inside a link to a thread, a bot or a server names no one.
 pub fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> Vec<&'a str> {
     let lower = text.to_lowercase();
     let names: Vec<(&str, String)> =
         members.iter().map(|(bot_id, name)| (bot_id.as_str(), name.to_lowercase())).collect();
+    let links = crate::thread_links::scheme_links(&lower, "motile://");
     let mut found: Vec<&'a str> = Vec::new();
     for (at, _) in lower.match_indices('@') {
+        if links.iter().any(|(range, _, _)| range.contains(&at)) {
+            continue;
+        }
         let rest = &lower[at + 1..];
         let whole = |name: &String| {
             !name.is_empty()
@@ -931,8 +936,9 @@ pub fn is_pull_request_news(text: &str) -> bool {
 /// action. 2: compactions. 3: what each agent spent. 4: the account an error has to sign in. 5: the
 /// side chats a message points at. 6: the server of an agent that acts from or runs on another one.
 /// 7: a dialog the server told the agent of. 8: the files of the thread's folder a reply points at.
-/// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes.
-pub const ITEMS_FORMAT: u32 = 10;
+/// 9: the home and the ghost shapes of a bot's face. 10: the scroll and the spool shapes. 11: the face
+/// of a bot that asks with ask_bot, and the bot a notice of its reply is of.
+pub const ITEMS_FORMAT: u32 = 11;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct Item {
@@ -1122,6 +1128,20 @@ pub struct AgentNotice {
     /// Only for the journal of the bot whose chat started the agent: its agent isn't told.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub journal_only: bool,
+    /// The bot whose chat `thread_id` is, which answered what it was asked with ask_bot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<NoticeBot>,
+    /// The threads the question it answers came through, as `<server>/<thread>`, which the agent
+    /// it wakes doesn't ask again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chain: Vec<String>,
+}
+
+/// The bot a notice is of, as the clients show it: its face, and the bot it opens.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct NoticeBot {
+    pub id: String,
+    pub face: BotFace,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
@@ -1168,10 +1188,13 @@ pub enum Actor {
         #[serde(default)]
         reason: ServerReason,
     },
-    /// A bot of the server, as a member of a group chat, by its name then.
+    /// A bot of the server, as a member of a group chat or asking another bot with ask_bot, by its
+    /// name then, and its face when it asked.
     Bot {
         bot_id: String,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        face: Option<BotFace>,
     },
     /// Kept before actors were, or by a newer server.
     #[default]
@@ -5028,7 +5051,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (10, "dd87237777df0c74".to_string()),
+            (11, "f639e705ec55bf01".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
@@ -5059,6 +5082,7 @@ mod tests {
         assert_eq!(mentioned("@ledger, then @Scout: and @scout again", &members), ["ledger", "scout"]);
         assert_eq!(mentioned("ask @Scout Two", &members), ["big"]);
         assert!(mentioned("@Scouting, ledger and a@ b", &members).is_empty());
+        assert!(mentioned("Read [Fix @Scout's bug](motile://thread/s1/t1)", &members).is_empty());
         assert_eq!(members_title(&["Scout".into(), "Ledger".into()]), "Scout & Ledger");
         assert_eq!(members_title(&["Scout".into(), "Ledger".into(), "Nap".into()]), "Scout, Ledger & Nap");
     }
@@ -5164,6 +5188,8 @@ mod tests {
             repair: true,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
 
         let json = serde_json::to_value(&notice).unwrap();

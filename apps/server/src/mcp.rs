@@ -42,12 +42,13 @@ use crate::ui;
 
 pub const SERVER_NAME: &str = "motile";
 /// The tools as the agents name them.
-pub const TOOLS: [&str; 23] = [
+pub const TOOLS: [&str; 24] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
     "mcp__motile__agent_status",
     "mcp__motile__message_agent",
+    "mcp__motile__ask_bot",
     "mcp__motile__answer_agent",
     "mcp__motile__approve_agent",
     "mcp__motile__stop_agent",
@@ -68,12 +69,13 @@ pub const TOOLS: [&str; 23] = [
     "mcp__motile__send_to_user",
 ];
 /// The tools a bot's agent has, as it names them: the threads' but `move_thread`, and its own.
-pub const BOT_TOOLS: [&str; 32] = [
+pub const BOT_TOOLS: [&str; 33] = [
     "mcp__motile__read_thread",
     "mcp__motile__list_accounts",
     "mcp__motile__start_agent",
     "mcp__motile__agent_status",
     "mcp__motile__message_agent",
+    "mcp__motile__ask_bot",
     "mcp__motile__answer_agent",
     "mcp__motile__approve_agent",
     "mcp__motile__stop_agent",
@@ -424,15 +426,37 @@ impl Tools {
     }
 
     /// Gives an agent you started, or any thread of your server with no more access than you, another
-    /// message. It starts the agent's next turn, or reaches it at once while it works. You are told
-    /// when that turn ends of an agent you started.
+    /// message. It starts the agent's next turn, or reaches an agent you started at once while it
+    /// works; another thread takes it after the turn it works on. You are told when that turn ends.
     #[tool(name = "message_agent", annotations(title = "Message an agent"))]
     async fn message_agent(
         &self,
         Extension(parts): Extension<Parts>,
-        Parameters(request): Parameters<MessageAgent>,
+        Parameters(mut request): Parameters<MessageAgent>,
     ) -> CallToolResult {
-        answered(self.call(&parts, "message_agent", request.server.clone(), &request).await)
+        let sent = async {
+            request.chain = self.hub()?.ask_chain(&caller(&parts)?).await;
+            self.call(&parts, "message_agent", request.server.clone(), &request).await
+        };
+        answered(sent.await)
+    }
+
+    /// Asks one of your server's bots something, as a message in its chat from you. It answers in
+    /// its own time, after the turn it works on, and you are told its reply when its turn ends. Ask
+    /// only when the user wants you to: naming a bot only points you at it, and read_thread reads
+    /// its chat.
+    #[tool(name = "ask_bot", annotations(title = "Ask a bot"))]
+    async fn ask_bot(
+        &self,
+        Extension(parts): Extension<Parts>,
+        Parameters(mut request): Parameters<AskBot>,
+    ) -> CallToolResult {
+        let asked = async {
+            let hub = self.hub()?;
+            request.chain = hub.ask_chain(&caller(&parts)?).await;
+            self.call(&parts, "ask_bot", request.server.clone(), &request).await
+        };
+        answered(asked.await)
     }
 
     /// Answers the questions an agent you started asks, or the agent of any thread of your server
@@ -1050,6 +1074,25 @@ pub struct MessageAgent {
     /// The thread's id, or its first 8 characters or more.
     pub id: String,
     pub text: String,
+    /// The threads the message came through, which the server fills in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(skip)]
+    pub chain: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct AskBot {
+    /// Another server of your account, by its name or key from list_servers, to do this there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// The bot's id or name.
+    pub bot: String,
+    /// What you ask it, with what it needs to know: it sees nothing of your conversation.
+    pub question: String,
+    /// The threads the question came through, which the server fills in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(skip)]
+    pub chain: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
@@ -1258,7 +1301,8 @@ pub struct ReadThread {
     /// Another server of your account, by its name or key from list_servers, to do this there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
-    /// The thread's id, or its first 8 characters or more. A bot leaves it empty for its own chat.
+    /// The thread's id, or its first 8 characters or more, or a bot's id or name for its chat. A bot
+    /// leaves it empty for its own chat.
     #[serde(default)]
     pub thread_id: String,
     /// `messages` for what the user and the agents said and the plans they made, `activity` for

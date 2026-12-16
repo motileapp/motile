@@ -71,7 +71,7 @@ fun AgentBar(agent: AgentInfo, modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AgentAvatar(agent.agent, agent.state)
+        AgentAvatar(agent.agent, agent.state, bot = agent.bot)
         val title = @Composable { modifier: Modifier ->
             Text(agent.title, modifier, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
         }

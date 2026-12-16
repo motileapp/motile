@@ -57,7 +57,7 @@ enum MessageAvatar: String {
 }
 
 /// What the card an avatar opens says of who sent the message: the thread whose agent sent it
-/// and the account it ran on then, and what it did.
+/// and the account it ran on then, and what it did, or the bot that asked it.
 struct MessageSender {
     let threadID: String
     let account: String
@@ -67,14 +67,17 @@ struct MessageSender {
     /// The server the sending thread is on, when it is another one, by id, and its name.
     let serverID: String?
     let server: String?
+    /// The bot that asked it with ask_bot, whose face is its avatar and opens its card.
+    let bot: GroupFace?
 
-    init(json: JSON) {
+    init(json: JSON, bot: JSON? = nil) {
         threadID = json.string("thread_id")
         account = json.string("account")
         model = json.optionalString("model")
         note = json.string("note")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
+        self.bot = bot.map(GroupFace.init(json:))
     }
 }
 
@@ -245,7 +248,7 @@ final class RowModel {
         case "user":
             let attachments = json.objects("attachments").map(AttachedFile.init(json:))
             let avatar = MessageAvatar(rawValue: json.string("avatar")) ?? .none
-            let sender = MessageSender(json: json.object("sender") ?? [:])
+            let sender = MessageSender(json: json.object("sender") ?? [:], bot: json.object("sender_bot"))
             kind = .user(text: Typesetter.message(json), attachments: attachments, at: json.double("at"), collapsible: json.bool("collapsible"), avatar: avatar, sender: sender)
         case "prose":
             let uncoloured = json.objects("paras").contains { $0.string("kind") == "pre" && $0["spans"] as? [NSNumber] == nil }
@@ -730,6 +733,8 @@ struct AgentContent {
     /// The other server `thread` is on, by id, and its name.
     let serverID: String?
     let server: String?
+    /// The bot that answered what it was asked, whose face it shows and whose chat it opens.
+    let bot: GroupFace?
     let card: Card?
 
     init(json: JSON) {
@@ -750,6 +755,7 @@ struct AgentContent {
         opens = json.bool("opens")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
+        bot = json.object("bot").map(GroupFace.init(json:))
         card = json.optionalString("card").flatMap(Card.init(rawValue:))
     }
 

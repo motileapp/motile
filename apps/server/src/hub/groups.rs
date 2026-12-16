@@ -192,7 +192,7 @@ impl Hub {
     }
 
     /// Deletes the group chat and its chat. Its bots stay as they are.
-    pub async fn delete_group(&self, group_id: &str) -> anyhow::Result<()> {
+    pub async fn delete_group(self: &Arc<Self>, group_id: &str) -> anyhow::Result<()> {
         let chat_id = self.lock_groups().get(group_id).map(|state| state.record.chat_id.clone());
         let Some(chat_id) = chat_id else { return Ok(()) };
         self.delete_one(&chat_id).await?;
@@ -499,7 +499,8 @@ impl Hub {
         live.tally.get_or_insert_with(|| Tally::new(TurnStarter::Server, None, now()));
         live.save(&self.store, item)?;
         self.set_going(group_id, true, Some(bot.id.clone()));
-        self.start_turn(live, groups::turn_prompt(&bot.name, &answer.from, &answer.text))
+        let told = crate::thread_links::told_in_group(answer.text.clone());
+        self.start_turn(live, groups::turn_prompt(&bot.name, &answer.from, &told))
     }
 
     /// Ends the round of the members' turns, as a turn that had no agent ends.
@@ -587,7 +588,7 @@ impl Live {
     /// Who the items of the turn that runs are by: the member of the group chat whose turn it is.
     pub(super) fn actor(&self) -> Actor {
         match self.members.as_ref().and_then(|speaking| speaking.turn.as_ref()) {
-            Some(turn) => Actor::Bot { bot_id: turn.bot_id.clone(), name: turn.name.clone() },
+            Some(turn) => Actor::Bot { bot_id: turn.bot_id.clone(), name: turn.name.clone(), face: None },
             None => Actor::Unknown,
         }
     }

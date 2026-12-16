@@ -31,7 +31,7 @@ pub const LONGEST_WAIT: Duration = Duration::from_secs(3600);
 const LINK_WITHIN: Duration = Duration::from_secs(3);
 const LINK_EVERY: Duration = Duration::from_millis(50);
 /// How much of a reply a notice or an answer carries; `read_thread` reads the rest.
-const NOTICE_REPLY_CHARS: usize = 6000;
+pub(super) const NOTICE_REPLY_CHARS: usize = 6000;
 const STATE_REPLY_CHARS: usize = 20_000;
 /// How much of a tool call's input an approval shows.
 const APPROVAL_INPUT_CHARS: usize = 4000;
@@ -202,7 +202,7 @@ impl Hub {
         if self.in_routine(caller).await && !self.started_under(thread_id, caller) {
             bail!("While a routine runs, you only drive the threads you started.");
         }
-        if self.descends_from_caller(thread_id, caller) {
+        if self.started_under(thread_id, caller) {
             return Ok(());
         }
         if caller.remote.is_none() && thread_id == caller.thread_id {
@@ -216,21 +216,16 @@ impl Hub {
         Ok(())
     }
 
-    /// Whether the caller's agent started the thread, or started one that did, at any depth.
-    pub(super) fn descends_from_caller(&self, thread_id: &str, caller: &Caller) -> bool {
-        let threads = self.lock_threads();
-        let mut seen = HashSet::new();
-        let mut parent = threads.get(thread_id).and_then(Slot::reports_to);
-        while let Some(found) = parent {
-            if found.thread_id == caller.thread_id && found.server.as_deref() == caller.server() {
-                return true;
-            }
-            if found.server.is_some() || !seen.insert(found.thread_id.clone()) {
-                return false;
-            }
-            parent = threads.get(&found.thread_id).and_then(Slot::reports_to);
-        }
-        false
+    /// Whether the caller's agent started the thread itself and hears of its turns, so that it steers it.
+    fn drives(&self, thread_id: &str, caller: &Caller) -> bool {
+        self.reports_to_caller(thread_id, caller) && self.started_under(thread_id, caller)
+    }
+
+    /// Whether the caller's agent is the one told of the thread's turns.
+    fn reports_to_caller(&self, thread_id: &str, caller: &Caller) -> bool {
+        let reports = self.lock_threads().get(thread_id).and_then(Slot::reports_to);
+        reports
+            .is_some_and(|parent| parent.thread_id == caller.thread_id && parent.server.as_deref() == caller.server())
     }
 
     /// Whether the caller's agent started the thread, with start_agent or create_thread, or
@@ -629,7 +624,7 @@ impl Hub {
             bail!("Name the threads by their ids.");
         }
         let (own, others): (Vec<String>, Vec<String>) =
-            ids.iter().cloned().partition(|id| self.descends_from_caller(id, caller));
+            ids.iter().cloned().partition(|id| self.reports_to_caller(id, caller));
         let deadline = wait.map(|wait| Instant::now() + wait);
         let _waiting = Waiting::new(self, &own);
         let mut told = self.children_told.subscribe();
@@ -688,14 +683,30 @@ impl Hub {
         caller: &Caller,
         id: &str,
         text: String,
+        chain: Vec<String>,
     ) -> anyhow::Result<ChildState> {
         self.reach(caller, id).await?;
-        if self.descends_from_caller(id, caller) {
+        // A routine waits on no reply.
+        if !self.drives(id, caller) && !self.in_routine(caller).await {
+            self.message_peer(caller, id, text, chain).await?;
+            return Ok(self.child_states(caller, &[id.to_string()], None).await?.remove(0));
+        }
+        self.steer_child(caller, id, text).await
+    }
+
+    /// Compacts a thread's context, at once, without waiting on a reply.
+    pub async fn compact_child(self: &Arc<Self>, caller: &Caller, id: &str) -> anyhow::Result<ChildState> {
+        self.reach(caller, id).await?;
+        self.steer_child(caller, id, crate::agents::COMPACT.to_string()).await
+    }
+
+    async fn steer_child(self: &Arc<Self>, caller: &Caller, id: &str, text: String) -> anyhow::Result<ChildState> {
+        self.wake(id).await;
+        if self.drives(id, caller) {
             let mut live = self.live_or(id, "That agent's thread is gone.").await?;
             live.stored.reports = true;
             self.store.save_thread(&live.stored)?;
         }
-        self.wake(id).await;
         let by = self.agent_actor(caller).await;
         self.send(Some(id.to_string()), None, NewMessage { now: true, ..NewMessage::text(text, by) }).await?;
         Ok(self.child_states(caller, &[id.to_string()], None).await?.remove(0))
@@ -757,7 +768,7 @@ impl Hub {
     /// Stops a thread's agent, and the agents it started.
     pub async fn stop_child(self: &Arc<Self>, caller: &Caller, id: &str) -> anyhow::Result<ChildState> {
         self.reach(caller, id).await?;
-        if self.descends_from_caller(id, caller) {
+        if self.reports_to_caller(id, caller) {
             let mut live = self.live_or(id, "That agent's thread is gone.").await?;
             live.stored.reports = false;
             self.store.save_thread(&live.stored)?;
@@ -1044,6 +1055,8 @@ impl Hub {
                         repair: false,
                         server: None,
                         journal_only: true,
+                        bot: None,
+                        chain: Vec::new(),
                     };
                     // Said only by a server from before `journal_only`, which tells it.
                     let text = format!("Agent \"{}\" ({}) {}.", thread.title, thread.id, outcome.to_lowercase());
@@ -1177,6 +1190,8 @@ impl Hub {
             repair: false,
             server: None,
             journal_only: false,
+            bot: None,
+            chain: Vec::new(),
         };
         Ok(Some((notice, text)))
     }
@@ -1346,7 +1361,7 @@ fn doing(call: &ToolCall, cwd: &str) -> String {
 }
 
 /// The start of a text, on one line, without Markdown's marks of code and emphasis.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let plain = text.replace("**", "").replace('`', "");
     let line = plain.split_whitespace().collect::<Vec<_>>().join(" ");
     match line.char_indices().nth(PROGRESS_CHARS * 2) {
@@ -1372,7 +1387,7 @@ fn questions_text(questions: Option<&Value>) -> String {
 }
 
 /// The reply, cut to `chars` with where to read the rest.
-fn cut(reply: &str, chars: usize, thread_id: &str) -> String {
+pub(super) fn cut(reply: &str, chars: usize, thread_id: &str) -> String {
     match reply.char_indices().nth(chars) {
         Some((end, _)) => {
             format!("{}\n\n[Cut short. read_thread with thread_id {thread_id} reads all of it.]", &reply[..end])
@@ -1512,7 +1527,12 @@ pub(super) struct Ended {
 
 /// How the thread's last turn ended, as its items say.
 pub(super) fn ended(store: &crate::store::Store, thread_id: &str) -> rusqlite::Result<Ended> {
-    let items = store.last_turn(thread_id)?;
+    ended_before(store, thread_id, &[])
+}
+
+/// How the thread's last turn ended, leaving out the messages `later` that start the next one.
+pub(super) fn ended_before(store: &crate::store::Store, thread_id: &str, later: &[String]) -> rusqlite::Result<Ended> {
+    let items = store.last_turn(thread_id, later)?;
     let summary = items.iter().rev().find_map(|item| match &item.kind {
         ItemKind::TurnEnd { summary } => Some(summary.clone()),
         _ => None,

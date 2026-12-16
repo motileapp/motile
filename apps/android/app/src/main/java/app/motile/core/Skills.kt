@@ -2,7 +2,7 @@ package app.motile.core
 
 import app.motile.platform.Symbol
 
-/** The skills that fit the word being typed before the composer's cursor, or the servers, the models and the threads after an `@`, as the core ranks them, and the word they would replace. */
+/** The skills that fit the word being typed before the composer's cursor, or the bots, the servers, the models and the threads after an `@`, as the core ranks them, and the word they would replace. */
 data class SkillMenu(val typed: String, val rows: List<SkillRow>) {
     constructor(json: JSON) : this(json.string("typed"), json.objects("rows").map(::SkillRow))
 }
@@ -17,12 +17,12 @@ data class SkillRow(
     val symbol: Symbol,
     /** The link to the thread it is, which picking it writes in place of the word typed. */
     val link: String? = null,
-    /** The model, the server or the group chat's member it is, whose mention picking it writes in place of the word typed. */
+    /** The model, the server or the bot it is, whose mention picking it writes in place of the word typed. */
     val mention: ChipMention? = null,
 ) {
     val id: String get() = name
 
-    /** The member of a group chat it @mentions. */
+    /** The bot it names: a group chat's member, or a bot by its link. */
     val member: GroupFace? get() = (mention as? MemberMention)?.face
 
     /** One of Motile's own commands, like `/side`, whose chip is the primary colour's. */
@@ -32,10 +32,6 @@ data class SkillRow(
         json.string("name"), json.string("label"), json.string("description"), json.string("source"), json.string("source_symbol"),
         Symbol.lucide(json.string("symbol")) ?: Symbol.Box, json.optionalString("link"), ChipMention.of(json),
     )
-
-    companion object {
-        fun of(member: GroupFace, about: String) = SkillRow(member.name, member.name, about, "", "", Symbol.BotFace, mention = MemberMention(member))
-    }
 }
 
 /** Who answers what is typed in a group chat, when a skill it names changes that, or why not every skill it names runs, as the core says it. */
@@ -50,7 +46,7 @@ data class GroupAnswering(
 
 /**
  * What a chip stands for: a skill by its `$name`, Motile's own command, a thread a link names, a reply a link quotes or answers, a file
- * of the thread's folder a reply points at, a model or a server a message names, or a group chat's member an @mention names.
+ * of the thread's folder a reply points at, a model or a server a message names, or a bot an @mention or its link names.
  */
 enum class ChipKind {
     Skill, Command, Thread, Quote, Reply, File, Model, Server, Member;
@@ -95,14 +91,17 @@ data class SkillSpan(
 
     val end: Int get() = start + length
 
-    /** The member of a group chat it @mentions. */
+    /** The bot it names: a group chat's member, or a bot by its link. */
     val member: GroupFace? get() = (mention as? MemberMention)?.face
 
+    /** A link's chip, a bot's link too, which is one as soon as the link is whole. */
+    val isLink: Boolean get() = kind.isLink || (mention as? MemberMention)?.link != null
+
     companion object {
-        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a member's mention. */
+        /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a bot's mention. */
         fun mayBeIn(text: String): Boolean =
             text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
-                text.contains("model:") || text.contains("](motile://server/")
+                text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://bot/")
     }
 }
 
@@ -140,17 +139,20 @@ private fun AppStore.composerMenuPlace(scope: ComposerScope): MenuPlace? {
     return MenuPlace(server, "", "")
 }
 
+/** The thread the composer writes in, for the core to leave out of its menu: in the main composer the open bot's or group's chat, or the open thread. */
+private fun AppStore.composerThreadID(scope: ComposerScope): String? {
+    if (scope != ComposerScope.Main) return null
+    return selectedBot?.chatID ?: selectedGroup?.chatID ?: selectedThread?.id
+}
+
 /** Asks the core which skills fit the word that ends `beforeCursor`, the composer's text up to its cursor. Only the last answer counts, for the composer last typed in. */
 fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = ComposerScope.Main) {
     if (skillMenuScope != scope && beforeCursor.isEmpty()) return
     skillMenuScope = scope
-    val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
     if (!beforeCursor.contains('$') && !beforeCursor.contains('/') && !beforeCursor.contains('@')) {
         skillMenuDismissed = null
         return closeSkillMenu()
     }
-    val group = selectedGroup?.takeIf { scope == ComposerScope.Main }
-    if (group != null && beforeCursor.takeLastWhile { !it.isWhitespace() }.startsWith('@')) return showMentionMenu(beforeCursor, group)
     val place = composerMenuPlace(scope) ?: return closeSkillMenu()
     skillMenusAsked += 1
     skillMenuAsking = true
@@ -158,7 +160,7 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
     val asked = skillMenusAsked
     val fields = mapOf(
         "server_id" to place.server, "project_id" to place.project, "account" to place.account,
-        "before_cursor" to beforeCursor.takeLast(200), "thread_id" to thread?.id,
+        "before_cursor" to beforeCursor.takeLast(200), "thread_id" to composerThreadID(scope),
     )
     core.send("skill_menu", fields) { result ->
         if (asked != skillMenusAsked) return@send
@@ -176,17 +178,6 @@ fun AppStore.readSkillMenu(beforeCursor: String, scope: ComposerScope = Composer
         skillMenu = menu
         if (waiting != null) pickSkill()
     }
-}
-
-/** The group chat's members that fit the `@word` typed, which the client finds itself. */
-private fun AppStore.showMentionMenu(beforeCursor: String, group: GroupInfo) {
-    val menu = mentionMenu(beforeCursor, group)
-    if (menu?.typed != skillMenuDismissed) skillMenuDismissed = null
-    val shown = skillMenu?.rows?.map { it.name }
-    closeSkillMenu()
-    if (skillMenuDismissed != null || menu == null) return
-    if (menu.rows.map { it.name } != shown) skillHighlight = 0
-    skillMenu = menu
 }
 
 /** Asks for the menu again once the skills of its composer's project changed, while a word is typed that it offers them for. */
@@ -264,9 +255,8 @@ fun AppStore.skillKey(key: SkillMenuKey, orElse: (() -> Unit)? = null) = when (k
 fun AppStore.readSkillSpans(text: String, scope: ComposerScope = ComposerScope.Main, then: (List<SkillSpan>) -> Unit) {
     if (!SkillSpan.mayBeIn(text)) return then(emptyList())
     val place = composerMenuPlace(scope) ?: return then(emptyList())
-    val thread = selectedThread?.takeIf { scope == ComposerScope.Main }
     val fields = mapOf(
-        "server_id" to place.server, "project_id" to place.project, "account" to place.account, "text" to text, "thread_id" to thread?.id,
+        "server_id" to place.server, "project_id" to place.project, "account" to place.account, "text" to text, "thread_id" to composerThreadID(scope),
     )
     core.send("skill_chips", fields) { result ->
         val answer = result.getOrNull() ?: return@send then(emptyList())

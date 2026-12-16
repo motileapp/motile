@@ -39,7 +39,7 @@ use motile_server::agents::environment::Environment;
 use motile_server::alerts::Alerts;
 use motile_server::backup::Backup;
 use motile_server::gateway;
-use motile_server::hub::Hub;
+use motile_server::hub::{Caller, Hub};
 use motile_server::links::Links;
 use motile_server::mcp;
 use motile_server::serve::{BindOptions, Server};
@@ -8015,6 +8015,7 @@ fn remote_caller(access: AgentAccess, origin: Option<String>) -> RemoteCaller {
         access,
         origin,
         routine: false,
+        bot: None,
     }
 }
 
@@ -8092,6 +8093,143 @@ async fn a_bot_starts_an_agent_in_a_fresh_folder_on_a_server_its_server_controls
     let child = workshop.hub.thread(started["id"].as_str().unwrap()).await.unwrap();
     let no_project = workshop.dir.path().join("no-project");
     assert_eq!(Path::new(&child.cwd).parent(), Some(no_project.as_path()), "{}", child.cwd);
+}
+
+#[tokio::test]
+async fn a_message_that_names_a_bot_of_a_linked_server_has_its_agent_ask_it_and_hear_its_reply() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let on_workshop = workshop.connect().await;
+    let mut bots = on_workshop.follow(&Request::Subscribe).await.unwrap();
+    let bot = create_bot(&on_workshop, "Juniper").await;
+    bot_rested_after(&mut bots, None).await;
+
+    let named = motile_protocol::bot_mentions::written(&workshop.key(), &bot.id, "Juniper");
+    let asking = format!("Ask {named} how the deploys are going");
+    let thread = send(&connection, None, new_thread_in(&project, AgentAccess::Full), &asking).await;
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let transcript = loop {
+        let transcript = finished_transcript(&connection, &thread).await;
+        if transcript.texts().last().is_some_and(|text| text.starts_with("Juniper says")) {
+            break transcript;
+        }
+        assert!(std::time::Instant::now() < deadline, "{:?}", transcript.texts());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(
+        transcript.texts(),
+        [
+            "I asked Juniper. I'll tell you what it says.",
+            "Juniper says: All three deploys went out fine this morning, the last one at 9:02."
+        ]
+    );
+    let heard = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Notice { notice, .. } => Some(notice.clone()),
+        _ => None,
+    });
+    let heard = heard.expect("the reply comes back as a notice");
+    assert_eq!(
+        (heard.bot.map(|bot| bot.id), heard.server, heard.title),
+        (Some(bot.id.clone()), Some(workshop.key()), "Juniper".to_string())
+    );
+
+    let chat = finished_transcript(&on_workshop, &bot.chat_id).await;
+    let asked = chat.items.iter().find_map(|item| match &item.kind {
+        ItemKind::User { text, by: Actor::Agent { thread_id, server, .. }, .. } => {
+            Some((text.clone(), thread_id.clone(), server.clone()))
+        }
+        _ => None,
+    });
+    assert_eq!(asked, Some(("Ask Juniper how the deploys are going".to_string(), thread.clone(), Some(studio.key()))));
+
+    let read = json!({"thread_id": "juniper"});
+    let read = studio.hub.forward_tool(&thread, &workshop.key(), "read_thread", read).await.unwrap();
+    assert!(read.to_string().contains("the last one at 9:02"), "a bot's chat is read by its name: {read}");
+    let sleep = Request::SleepBot { bot_id: bot.id.clone() };
+    assert_eq!(on_workshop.request(&sleep).await.unwrap(), Message::Ok);
+    let ask = json!({"bot": bot.id, "question": "Still fine?"});
+    let refused = studio.hub.forward_tool(&thread, &workshop.key(), "ask_bot", ask).await.unwrap_err();
+    assert!(format!("{refused:#}").contains("Juniper is resting"), "{refused:#}");
+    let own = json!({"bot": "Juniper", "question": "Who are you?"});
+    let refused = workshop.hub.run_tool(&Caller::local(bot.chat_id.clone()), "ask_bot", own).await.unwrap_err();
+    assert!(format!("{refused:#}").contains("That bot is you"), "{refused:#}");
+}
+
+#[tokio::test]
+async fn questions_that_wait_for_a_busy_bot_are_each_answered_by_the_turn_that_took_them() {
+    let harness = Harness::start(fixture(Agent::Claude), "0").await;
+    let connection = harness.connect().await;
+    let mut bots = connection.follow(&Request::Subscribe).await.unwrap();
+    let bot = create_bot(&connection, "Juniper").await;
+    let greeted = bot_rested_after(&mut bots, None).await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let new_thread = new_thread.map(|thread| NewThread { access: AgentAccess::Full, ..thread });
+    let mut askers = Vec::new();
+    for _ in 0..2 {
+        let asker = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+        finished_transcript(&connection, &asker).await;
+        askers.push(asker);
+    }
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Work for a while").await;
+    bot_where(&mut bots, |bot| bot.running).await;
+    for (asker, question) in askers.iter().zip(["How the deploys are going?", "Look it up, please."]) {
+        let ask = json!({"bot": "Juniper", "question": question});
+        let asked = harness.hub.run_tool(&Caller::local(asker.clone()), "ask_bot", ask).await.unwrap();
+        assert_eq!(asked["status"], "queued");
+    }
+    bot_rested_after(&mut bots, greeted.turn_ended_at).await;
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let mut heard = Vec::new();
+    for asker in &askers {
+        let told = loop {
+            let transcript = finished_transcript(&connection, asker).await;
+            let told = transcript.items.iter().find_map(|item| match &item.kind {
+                ItemKind::Notice { text, .. } => Some(text.clone()),
+                _ => None,
+            });
+            if let Some(told) = told {
+                break told;
+            }
+            assert!(std::time::Instant::now() < deadline, "{asker} heard nothing");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        heard.push(told);
+    }
+    assert!(heard[0].contains("the last one at 9:02") && !heard[0].contains("I looked it up"), "{}", heard[0]);
+    assert!(heard[1].contains("I looked it up") && !heard[1].contains("9:02"), "{}", heard[1]);
+}
+
+#[tokio::test]
+async fn a_thread_messaged_by_an_agent_that_didnt_start_it_replies_to_it() {
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("FAKE_AGENT_PROMPTS_FILE", "prompts.txt")]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let new_thread = new_thread.map(|thread| NewThread { access: AgentAccess::Full, ..thread });
+    let asker = send(&connection, None, new_thread.clone(), "What does the note say?").await;
+    finished_transcript(&connection, &asker).await;
+    let other = send(&connection, None, new_thread, "What does the note say?").await;
+    finished_transcript(&connection, &other).await;
+
+    let message = json!({"id": other, "text": "Say hello."});
+    harness.hub.run_tool(&Caller::local(asker.clone()), "message_agent", message).await.unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let notice = loop {
+        let transcript = finished_transcript(&connection, &asker).await;
+        let notice = transcript.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Notice { notice, text } => Some((notice.thread_id.clone(), text.clone())),
+            _ => None,
+        });
+        if let Some(notice) = notice {
+            break notice;
+        }
+        assert!(std::time::Instant::now() < deadline, "{:?}", transcript.texts());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(notice.0, other);
+    assert!(notice.1.contains(") replied:\n\n"), "{}", notice.1);
+    let prompt = harness.recorded_prompts().into_iter().find(|prompt| prompt.contains("Say hello.")).unwrap();
+    assert!(prompt.contains(r#""with":"message_agent""#) && prompt.contains("Your reply goes back"), "{prompt}");
 }
 
 #[tokio::test]

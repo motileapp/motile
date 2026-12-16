@@ -43,6 +43,7 @@ use crate::api::{
 };
 use crate::away::{Away, STALE_AFTER};
 use crate::backup::{self, BACKUP_PROTOCOL};
+use crate::bot_mentions::KnownBot;
 use crate::bots::groups::{self, GroupView, MemberView};
 use crate::bots::{self, BotView, pages};
 use crate::browse;
@@ -1139,13 +1140,8 @@ impl Core {
     /// server and of the servers it links to that the user started and keeps, and the side chats
     /// of the thread it writes in, but not that thread.
     fn thread_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<skills::ThreadChoice> {
-        let links = self.current_links();
-        let reached = self.servers.iter().filter(|server| {
-            let key = server.device.public_key.as_str();
-            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
-        });
         let mut choices = Vec::new();
-        for server in reached {
+        for server in self.reached(server_id) {
             let key = server.device.public_key.as_str();
             let projects: HashMap<String, String> =
                 self.cache.projects(key).into_iter().map(|project| (project.id, project.name)).collect();
@@ -3474,9 +3470,59 @@ impl Core {
         self.servers.iter().map(Server::known).collect()
     }
 
-    /// The models and the servers the chips of a message are named by.
+    /// The account's bots, which name the chips of the bots the messages name.
+    fn known_bots(&self) -> Vec<KnownBot> {
+        let bots = self.servers.iter().flat_map(|server| server.bots.values().map(move |bot| (server, bot)));
+        let mut known: Vec<KnownBot> = bots
+            .map(|(server, bot)| KnownBot {
+                server_id: server.device.public_key.clone(),
+                id: bot.id.clone(),
+                name: bot.name.clone(),
+                description: bot.description.clone(),
+                face: bot.face,
+                resting: bot.asleep_at.is_some(),
+            })
+            .collect();
+        known.sort_by_key(|bot| bot.name.to_lowercase());
+        known
+    }
+
+    /// The models, the servers and the bots the chips of a message are named by.
     fn named(&self) -> Named {
-        Named { models: self.known_models(None), servers: self.known_servers() }
+        Named { models: self.known_models(None), servers: self.known_servers(), bots: self.known_bots() }
+    }
+
+    /// The servers a composer's agent on `server_id` reaches: its own and those it links to.
+    fn reached(&self, server_id: &str) -> Vec<&Server> {
+        let links = self.current_links();
+        let reached = self.servers.iter().filter(|server| {
+            let key = server.device.public_key.as_str();
+            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
+        });
+        reached.collect()
+    }
+
+    /// The bots the agent of a composer on the server can read and ask, for its `@` menu: those of
+    /// the servers it reaches that aren't resting, but not the bot it writes to or a member of the
+    /// group chat it writes in.
+    fn bot_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<KnownBot> {
+        let reached: Vec<&str> =
+            self.reached(server_id).iter().map(|server| server.device.public_key.as_str()).collect();
+        let members = writing_in.and_then(|thread| self.chat_of(thread)).unwrap_or_default();
+        let writes_to = |bot: &KnownBot| {
+            let server = self.servers.iter().find(|server| server.device.public_key == bot.server_id);
+            server
+                .and_then(|server| server.bots.get(&bot.id))
+                .is_some_and(|known| Some(known.chat_id.as_str()) == writing_in)
+        };
+        let mut bots = self.known_bots();
+        bots.retain(|bot| {
+            reached.contains(&bot.server_id.as_str())
+                && !bot.resting
+                && !writes_to(bot)
+                && !members.iter().any(|member| member.bot_id == bot.id)
+        });
+        bots
     }
 
     /// The account's servers' names, by id.
@@ -3492,8 +3538,8 @@ impl Core {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let thread = server.and_then(|server| server.threads.get(thread_id));
         let cwd = thread.map(|thread| thread.cwd.clone()).unwrap_or_default();
-        let Named { models, servers } = self.named();
-        let places = Places { models, servers, ..Places::of(&server_id, thread, self.server_names()) };
+        let Named { models, servers, bots } = self.named();
+        let places = Places { models, servers, bots, ..Places::of(&server_id, thread, self.server_names()) };
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let splices = [open.transcript.set_cwd(&cwd), open.transcript.set_places(places)];
         for splice in splices.into_iter().flatten() {
@@ -6001,8 +6047,12 @@ impl Core {
                 self.project_image(id, server_id, project_id, path)
             }
             Command::SkillMenu { server_id, project_id, account, before_cursor, thread_id } => {
+                let members = thread_id.as_deref().and_then(|thread| self.chat_of(thread)).unwrap_or_default();
+                let group = !members.is_empty();
                 let threads = || self.thread_choices(&server_id, thread_id.as_deref());
-                let models = || self.known_models(Some(&server_id));
+                let bots = || self.bot_choices(&server_id, thread_id.as_deref());
+                // A group chat's members start no agents and work on no other server.
+                let models = || if group { Vec::new() } else { self.known_models(Some(&server_id)) };
                 // A bot's chat names only the servers its server controls, where it can start agents.
                 let bot_chat = thread_id.as_deref().is_some_and(|thread| self.is_bot_chat(thread));
                 let links = self.current_links();
@@ -6010,12 +6060,21 @@ impl Core {
                     let others = self.servers.iter().filter(|server| {
                         let key = server.device.public_key.as_str();
                         !server.removed
+                            && !group
                             && key != server_id
                             && (!bot_chat || server_links::linked(links, &server_id, key))
                     });
                     others.map(Server::known).collect::<Vec<_>>()
                 };
-                if let Some(menu) = skills::mention_menu(&before_cursor, &threads(), &models(), &servers()) {
+                let offered = skills::Mentionable {
+                    members: &members,
+                    about: &if group { self.known_bots() } else { Vec::new() },
+                    bots: &bots(),
+                    servers: &servers(),
+                    models: &models(),
+                    threads: &threads(),
+                };
+                if let Some(menu) = skills::mention_menu(&before_cursor, offered) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));
                 }
                 let of = self.skills_of(&server_id, project_id, account, thread_id.as_deref());
@@ -7883,8 +7942,8 @@ impl Core {
         let since = self.cache.synced_rev(thread_id);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
-        let Named { models, servers } = self.named();
-        let places = Places { models, servers, ..Places::of(server_id, thread.as_ref(), self.server_names()) };
+        let Named { models, servers, bots } = self.named();
+        let places = Places { models, servers, bots, ..Places::of(server_id, thread.as_ref(), self.server_names()) };
         let mut transcript = Transcript::new(&cwd);
         transcript.hide_changes(self.changes_hidden);
         transcript.set_places(places);
@@ -8107,10 +8166,16 @@ impl Core {
         let (bot_id, chat_id) = (bot.id.clone(), chat.id.clone());
         // A new bot's instructions are read ahead, and again after a turn, which may have rewritten them.
         let read = server.bots.get(&bot_id).is_none_or(|old| old.turn_ended_at != bot.turn_ended_at);
+        // The chips that name it, in whichever thread is open, show its name and face.
+        let renamed = server.bots.get(&bot_id).is_none_or(|old| old.name != bot.name || old.face != bot.face);
         server.threads.insert(chat_id.clone(), chat);
         server.bots.insert(bot_id.clone(), bot);
         if read {
             self.read_instructions(server_id, &bot_id);
+        }
+        if renamed {
+            let open: Vec<String> = self.open.keys().cloned().collect();
+            open.iter().for_each(|thread_id| self.refresh_places(thread_id));
         }
         self.keep_bots(server_id);
         self.emit_bot(server_id, &bot_id);

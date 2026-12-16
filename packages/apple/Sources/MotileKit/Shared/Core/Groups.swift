@@ -301,17 +301,6 @@ extension AppStore {
         let settings = RowAction(title: "Settings") { self.openGroupSettings(group) }
         return [[sleep, mute, settings], [RowAction(title: "Delete", destructive: true) { self.deletingGroup = group }]]
     }
-
-    /// The members whose names fit the `@word` that ends `beforeCursor`, as the composer's menu.
-    func mentionMenu(beforeCursor: String, in group: GroupInfo) -> SkillMenu? {
-        guard let at = beforeCursor.lastIndex(of: "@") else { return nil }
-        let typed = String(beforeCursor[at...])
-        let word = typed.dropFirst().lowercased()
-        guard !typed.contains(where: \.isWhitespace), at == beforeCursor.startIndex || beforeCursor[beforeCursor.index(before: at)].isWhitespace else { return nil }
-        let rows = group.faces.filter { word.isEmpty || $0.name.lowercased().hasPrefix(word) }.map { SkillRow(member: $0, about: bots[$0.botID]?.description ?? "") }
-        guard !rows.isEmpty else { return nil }
-        return SkillMenu(typed: typed, rows: rows)
-    }
 }
 
 extension GroupInfo {

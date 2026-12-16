@@ -1748,6 +1748,8 @@ struct AgentInfo: Equatable, Identifiable {
     /// The other server its thread is on, by id, and its name.
     let serverID: String?
     let server: String?
+    /// The bot that answered what it was asked, whose face it shows and whose chat it opens.
+    let bot: GroupFace?
 
     init(json: JSON) {
         let number = { (key: String) in (json[key] as? NSNumber)?.intValue }
@@ -1772,6 +1774,7 @@ struct AgentInfo: Equatable, Identifiable {
         pinned = json.bool("pinned")
         serverID = json.optionalString("server_id")
         server = json.optionalString("server")
+        bot = json.object("bot").map(GroupFace.init(json:))
     }
 
     var working: Bool { status == .running }

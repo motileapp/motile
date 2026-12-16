@@ -14,12 +14,13 @@ extension AgentState {
     var color: Color { Color(platform: platformColor) }
 }
 
-/// An agent's logo in a ring, with a dot on its corner in the colour of how it is doing, cut out
-/// of the ring.
+/// An agent's logo in a ring, or the face of the bot it is, with a dot on its corner in the colour
+/// of how it is doing, cut out of the ring.
 struct AgentAvatar: View {
     let agent: Agent?
     var state: AgentState?
     var side: CGFloat = AgentAvatarDrawing.side
+    var bot: GroupFace?
 
     var body: some View {
         let dot = AgentAvatarDrawing.dot
@@ -29,8 +30,12 @@ struct AgentAvatar: View {
         ZStack {
             Circle().fill(Color(platform: Theme.backgroundAccent))
             Circle().strokeBorder(Color(platform: Theme.borderAccent), lineWidth: 1)
-            Image(agent?.symbol ?? .bot, side: circle * AgentAvatarDrawing.mark)
-                .foregroundStyle(agent?.color ?? .themeMutedForeground)
+            if let bot {
+                BotFace(drawing: bot.drawing, color: bot.color, side: circle * AgentAvatarDrawing.mark)
+            } else {
+                Image(agent?.symbol ?? .bot, side: circle * AgentAvatarDrawing.mark)
+                    .foregroundStyle(agent?.color ?? .themeMutedForeground)
+            }
         }
         .frame(width: circle, height: circle)
         .frame(width: side, height: side, alignment: .topLeading)
@@ -110,6 +115,8 @@ private struct MoreAvatar: View {
 final class AgentAvatarView: FlippedView {
     var agent: Agent? { didSet { if agent != oldValue { redraw() } } }
     var state: AgentState? { didSet { if state != oldValue { redraw() } } }
+    /// The bot it is, whose face it shows instead of the agent's logo.
+    var bot: GroupFace? { didSet { if bot != oldValue { redraw() } } }
     /// The avatar before it lies over it, which is cut out of it with a ring around it.
     var cut = false { didSet { if cut != oldValue { redraw() } } }
     /// It stands for the agents there is no room for.
@@ -131,7 +138,7 @@ final class AgentAvatarView: FlippedView {
     #endif
 
     override func draw(_ dirtyRect: CGRect) {
-        AgentAvatarDrawing.draw(agent: agent, state: state, cut: cut, more: more, in: bounds)
+        AgentAvatarDrawing.draw(agent: agent, state: state, bot: bot, cut: cut, more: more, in: bounds)
     }
 }
 
@@ -162,7 +169,7 @@ enum AgentAvatarDrawing {
 
     /// Draws the avatar in `rect`, a square, in the current context, with the one before it cut
     /// out where it lies over it.
-    static func draw(agent: Agent?, state: AgentState?, cut under: Bool = false, more: Bool = false, in rect: CGRect) {
+    static func draw(agent: Agent?, state: AgentState?, bot: GroupFace? = nil, cut under: Bool = false, more: Bool = false, in rect: CGRect) {
         let box = min(rect.width, rect.height)
         // The circle leaves the box's corner to the dot, which sits on its edge.
         let side = state == nil ? box : box - cut
@@ -174,6 +181,9 @@ enum AgentAvatarDrawing {
         RoundedBox.stroke(circle, radius: side / 2)
         if more {
             TintedSymbol.draw(.ellipsis, side: circle.width * ellipsis, color: Theme.mutedForeground, in: circle)
+        } else if let bot {
+            let face = circle.width * mark
+            bot.drawing.draw(in: CGRect(x: circle.midX - face / 2, y: circle.midY - face / 2, width: face, height: face), color: bot.color)
         } else {
             TintedSymbol.draw(agent?.symbol ?? .bot, side: circle.width * mark, color: agent?.platformColor ?? Theme.mutedForeground, in: circle)
         }

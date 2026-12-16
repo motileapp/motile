@@ -10,6 +10,7 @@ use motile_protocol::wire::RunOutcome;
 use super::kit::RowButton;
 use super::model::RowModel;
 use super::rows::{CHAT_FACE, CHAT_FACE_GAP, NAME_LINE, NAME_SIZE, RowContext, first_name_top, note_line};
+use super::sender::AVATAR_FACE;
 use crate::theme::{ControlSize, Radius, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::icons;
@@ -23,8 +24,8 @@ const BUTTON_MARGIN: f32 = (CARD_HEIGHT - ControlSize::Regular.height()) / 2.;
 const CARD_LINE: f32 = 16.;
 /// The room under the middle of a member's name.
 const MEMBER_BELOW: f32 = 13.;
-/// A member's face beside its name alone, smaller than a bubble's; it grows to that as the bubble comes.
-const MEMBER_FACE: f32 = 20.;
+/// A member's face beside its name alone, bare; its bubble's circle comes around it.
+const MEMBER_FACE: f32 = AVATAR_FACE.side();
 /// The time belongs to the message under it: it stands further from what is above it.
 const TIME_ABOVE: f32 = 20.;
 const TIME_BELOW: f32 = 8.;
@@ -134,7 +135,7 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement
     div().pt(px(above)).pb(px(below)).child(card).into_any_element()
 }
 
-/// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
+/// Who of a group chat answers from here: its face, without its circle, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be.
 /// That bubble takes its place.
 pub fn member_row(model: &RowModel, cx: &App) -> AnyElement {

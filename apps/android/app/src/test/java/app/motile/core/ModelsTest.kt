@@ -7,6 +7,7 @@ import app.motile.settings.failureWarning
 import app.motile.settings.settingsDescription
 import app.motile.settings.versionText
 import app.motile.transcript.AgentContent
+import app.motile.transcript.MessageAvatar
 import app.motile.transcript.ProseSource
 import app.motile.transcript.RowModel
 import app.motile.transcript.TextMarks
@@ -468,6 +469,28 @@ class ModelsTest {
         assertEquals(TextMarks.server, TextMarks.of(span.kind))
         assertTrue(SkillSpan.mayBeIn("Run it on $link"))
         assertEquals(server, SkillRow(json("name" to "ab12", "label" to "studio", "server" to chip["server"])).mention)
+    }
+
+    @Test
+    fun aBotAMessageLinksIsAChipWithItsFaceThatKeepsItsLink() {
+        val link = "[Scout](motile://bot/s1/b1)"
+        val member = mapOf("bot_id" to "b1", "name" to "Scout", "color" to "bot-blue", "written" to link)
+        val chip = mapOf("start" to 4, "len" to link.length, "name" to "b1", "label" to "Scout", "member" to member)
+        val asker = mapOf("bot_id" to "b2", "name" to "Ledger", "color" to "bot-green")
+        val user = RowModel.parse(
+            json("id" to "u", "item" to "u", "kind" to "user", "text" to "Ask $link", "skills" to listOf(chip), "avatar" to "none", "sender_bot" to asker),
+        )?.kind as? RowModel.Kind.User
+        val span = user?.text?.skills.orEmpty().single()
+        val mention = span.mention as MemberMention
+        assertEquals(ChipKind.Member, span.kind)
+        assertEquals(link, mention.written)
+        assertEquals(link, span.written)
+        assertTrue(span.isLink)
+        assertEquals(mention, ChipMention.ofMark(mention.mark))
+        assertTrue(SkillSpan.mayBeIn("Ask $link"))
+        assertEquals(mention, SkillRow(json("name" to "b1", "label" to "Scout", "member" to member)).mention)
+        assertEquals("b2", user?.senderBot?.botID)
+        assertEquals(MessageAvatar.None, user?.avatar)
     }
 
     @Test

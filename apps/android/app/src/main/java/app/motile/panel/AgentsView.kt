@@ -39,6 +39,8 @@ import app.motile.core.AgentState
 import app.motile.core.ThreadInfo
 import app.motile.core.Time
 import app.motile.core.ToolStatus
+import app.motile.core.bot
+import app.motile.core.openBotChat
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
@@ -189,7 +191,13 @@ private fun AgentRow(agent: AgentInfo) {
     val hovering by hover.collectIsHoveredAsState()
     val open = {
         store.rightPanel.visit(agent.id)
-        if (threadID != null) store.openStartedThread(threadID) else store.rightPanel.showAgent(agent.id)
+        val bot = agent.bot
+        val server = agent.serverID ?: store.selectedThread?.serverID ?: bot?.let { store.bot(it.botID)?.serverID }
+        when {
+            bot != null && server != null -> store.openBotChat(bot.botID, server)
+            threadID != null -> store.openStartedThread(threadID)
+            else -> store.rightPanel.showAgent(agent.id)
+        }
     }
     // "6.1-Sol · work · on workshop · 21K context · $4.2", as far as each is known, with the gateway's symbol after the model of one that runs through the gateway.
     val runsOn = listOfNotNull(agent.model, agent.account).joinToString(" · ")
@@ -212,7 +220,7 @@ private fun AgentRow(agent: AgentInfo) {
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AgentAvatar(agent.agent, agent.state)
+                AgentAvatar(agent.agent, agent.state, bot = agent.bot)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         // The kind gives way to the title and its word.
@@ -247,7 +255,12 @@ private fun AgentRow(agent: AgentInfo) {
             Box(Modifier.matchParentSize().padding(panelRowMargin).dashedBorder(color, Radius.md, dash = 4.dp, gap = 3.dp))
         }
         MenuPopup(menu) {
-            item(if (threadID == null) "Show What It Did" else "Open Thread", Symbol.ArrowRight, run = open)
+            val opens = when {
+                agent.bot != null -> "Open Chat"
+                threadID != null -> "Open Thread"
+                else -> "Show What It Did"
+            }
+            item(opens, Symbol.ArrowRight, run = open)
             if (agent.working && threadID != null) item("Stop Agent", Symbol.CircleStop, destructive = true) { store.stop(threadID) }
         }
     }

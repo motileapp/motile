@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::bots::FaceDrawing;
 use motile_core::render::agents::AgentState;
 use motile_core::render::rows::{
     AgentRow, Bubble, CardPlace, ChangeEntry, HandoffLabel, MessageAvatar, MessageSender, Moved, NoteTone, RowKind,
@@ -21,7 +20,7 @@ use super::find::{self, Marks};
 use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outline};
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
-use super::sender::{SenderAvatar, agent_of};
+use super::sender::{BotAvatar, SenderAvatar, agent_of};
 use super::view::TranscriptView;
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
@@ -53,9 +52,10 @@ const BUBBLE_RADIUS: f32 = AVATAR_SIDE / 2.;
 const AVATAR_SIDE: f32 = 36.;
 const AVATAR_GAP: f32 = 8.;
 const QUEUED_RADIUS: f32 = Radius::XL;
-/// A group chat member's face beside the last bubble of its run.
-pub(super) const CHAT_FACE: f32 = 26.;
-pub(super) const CHAT_FACE_GAP: f32 = 6.;
+/// A group chat member's face beside the last bubble of its run, in an outlined circle as large as
+/// the avatar and as far from the bubble.
+pub(super) const CHAT_FACE: f32 = AVATAR_SIDE;
+pub(super) const CHAT_FACE_GAP: f32 = AVATAR_GAP;
 /// The room between what one speaker of a chat says in a run, its bubbles, code, cards, pictures
 /// and programs alike, and above where another speaker starts.
 const CHAT_RUN_GAP: f32 = 6.;
@@ -806,11 +806,11 @@ pub(super) fn bubble_above(bubble: &Bubble, under_line: bool) -> f32 {
     }
 }
 
-/// Where a group chat member's face beside the last bubble of its run stands, as Telegram's
-/// avatars do: its ink on the `line` over the composer, held between its run's `top` and
-/// `bottom`.
-pub(super) fn chat_face_top(drawing: &FaceDrawing, top: f32, bottom: f32, line: f32) -> f32 {
-    face_top(CHAT_FACE - crate::ui::bot_face::ink_below(drawing, CHAT_FACE), top, bottom, line)
+/// Where the circle of a group chat member's face beside the last bubble of its run stands, as
+/// Telegram's avatars do: its bottom on the `line` over the composer, held between its run's `top`
+/// and `bottom`.
+pub(super) fn chat_face_top(top: f32, bottom: f32, line: f32) -> f32 {
+    face_top(CHAT_FACE, top, bottom, line)
 }
 
 fn face_top(rise: f32, top: f32, bottom: f32, line: f32) -> f32 {
@@ -1432,16 +1432,20 @@ fn bubble_widest(width: f32) -> f32 {
 }
 
 /// The circle beside a message the user didn't write, in the bubble's colour, with the logo of
-/// the agent that sent it in the agent's colour.
+/// the agent that sent it in the agent's colour, or the face of the bot that asked it.
 fn message_avatar(
     model: &RowModel,
     avatar: MessageAvatar,
     sender: &MessageSender,
     ctx: &RowContext,
-) -> Option<SenderAvatar> {
-    let agent = agent_of(avatar)?;
+) -> Option<AnyElement> {
     let id = format!("{}-avatar", model.row.id);
-    Some(SenderAvatar::new(id, agent, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone()))
+    if let RowKind::User { sender_bot: Some(bot), .. } = &model.row.kind {
+        return Some(BotAvatar::new(id, bot.clone(), AVATAR_SIDE).into_any_element());
+    }
+    let agent = agent_of(avatar)?;
+    let avatar = SenderAvatar::new(id, agent, sender.clone(), AVATAR_SIDE, ctx.store.clone(), ctx.thread_id.clone());
+    Some(avatar.into_any_element())
 }
 
 /// What covers the end of a cut message: the bubble's colour, coming in to its bottom.
@@ -2254,7 +2258,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let side = if place.is_some() { CARD_LIGHT } else { -AGENT_BLEED };
     let light = Highlight::new().radius(Radius::MD).inset(edges(above + LIGHT_GAP, side, below + LIGHT_GAP, side));
     let light = if place.is_some() { light.fill(c.card_accent) } else { light };
-    let avatar = crate::ui::AgentAvatar::new(agent.agent).state(agent.state);
+    let avatar = crate::ui::AgentAvatar::new(agent.agent).state(agent.state).bot(agent.bot.clone());
     let label_color =
         if agent.state.flagged() { crate::ui::agent_avatar::state_color(agent.state, c) } else { c.muted_foreground };
     let title = div()
@@ -2289,6 +2293,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
     let line = agent_line(agent).text_color(if failed { c.destructive } else { c.muted_foreground });
     let (store, item, thread) = (ctx.store.clone(), model.row.item.clone(), agent.thread.clone());
     let (side_chat, server_id) = (ctx.side_chat.clone(), agent.server_id.clone());
+    let bot = agent.bot.as_ref().map(|bot| bot.bot_id.clone());
     div()
         .id(group.clone())
         .group(group.clone())
@@ -2304,6 +2309,7 @@ fn agent_row(model: &RowModel, agent: &AgentRow, ctx: &RowContext, cx: &App) -> 
             row.on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
                     match (&thread, &side_chat) {
+                        _ if let Some(bot_id) = &bot => store.open_bot_of_agent(server_id.as_deref(), bot_id, cx),
                         (Some(thread), _) => match &server_id {
                             Some(server_id) => store.open_thread_on(server_id, thread, cx),
                             None => store.open_started_thread(thread, cx),

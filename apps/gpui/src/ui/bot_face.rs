@@ -45,35 +45,6 @@ pub fn backed_face(drawing: &FaceDrawing, color: Hsla, side: f32, backdrop: Hsla
     )
 }
 
-/// How far the face's lowest ink stays above its bottom, `side` points square.
-pub fn ink_below(drawing: &FaceDrawing, side: f32) -> f32 {
-    let lowest = |from: f64, ys: &[f64]| -> f64 {
-        (0..=32).map(|step| bezier(from, ys, step as f64 / 32.)).fold(f64::MIN, f64::max)
-    };
-    let mut at = 0.;
-    let mut low = drawing.eyes.iter().map(|eye| eye.bottom).fold(f64::MIN, f64::max);
-    for segment in &drawing.body {
-        let (end, curve) = match *segment {
-            Segment::Move { y, .. } | Segment::Line { y, .. } => (y, lowest(at, &[y])),
-            Segment::Quad { y1, y, .. } => (y, lowest(at, &[y1, y])),
-            Segment::Cubic { y1, y2, y, .. } => (y, lowest(at, &[y1, y2, y])),
-            Segment::Close => (at, at),
-        };
-        (at, low) = (end, low.max(curve));
-    }
-    let scale = side as f64 / drawing.size;
-    (side as f64 - (low + drawing.stroke / 2.) * scale).max(0.) as f32
-}
-
-/// A Bézier curve's coordinate `t` along it, from `from` through `rest`.
-fn bezier(from: f64, rest: &[f64], t: f64) -> f64 {
-    let mut points: Vec<f64> = std::iter::once(from).chain(rest.iter().copied()).collect();
-    while points.len() > 1 {
-        points = points.windows(2).map(|pair| pair[0] + (pair[1] - pair[0]) * t).collect();
-    }
-    points[0]
-}
-
 /// How a bot is, as its eyes show it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood {

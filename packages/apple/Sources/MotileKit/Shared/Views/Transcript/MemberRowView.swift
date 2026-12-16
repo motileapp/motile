@@ -88,10 +88,11 @@ struct ChatBubble {
     /// The room the time adds under a part that isn't text, to stand clear of what it shows.
     var stampBelowBox: CGFloat { stamp == nil ? 0 : BubbleStamp.belowBox }
 
-    /// The room left of a group chat's bubbles, where the faces stand.
+    /// The room left of a group chat's bubbles, where the faces stand in circles as tall as a
+    /// bubble of one line.
     static let facesColumn = faceSide + faceGap
-    static let faceSide = scaled(26)
-    static let faceGap = scaled(6)
+    static let faceSide = UserRowView.avatarSide
+    static let faceGap = UserRowView.avatarGap
     /// What a bubble leaves of the column beside it, so that a long reply still reads as one side's.
     #if os(iOS)
     static let besides: CGFloat = 0
@@ -358,12 +359,6 @@ final class BotFaceView: LayerView {
         repaint()
     }
 
-    /// How far its drawing's lowest line stays above its bottom, at `side`.
-    func inkBelow(side: CGFloat) -> CGFloat {
-        let lineWidth = CGFloat(drawing.stroke) * side / CGFloat(drawing.size)
-        return max(0, side - drawing.path(side: side).cgPath.boundingBoxOfPath.maxY - lineWidth / 2)
-    }
-
     override func paint(_ layer: CALayer) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -376,6 +371,43 @@ final class BotFaceView: LayerView {
     }
 
     override func layoutNow() {
+        repaint()
+    }
+}
+
+/// A member's face beside its run of bubbles, in a circle outlined as its bubbles are.
+final class RunFaceView: LayerView {
+    private let face = BotFaceView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(face)
+        #if os(iOS)
+        isUserInteractionEnabled = false
+        face.isUserInteractionEnabled = false
+        #endif
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    #endif
+
+    func show(_ drawing: FaceDrawing, color: BotColor) {
+        face.show(drawing, color: color)
+    }
+
+    override func paint(_ layer: CALayer) {
+        layer.cornerRadius = bounds.width / 2
+        layer.cornerCurve = .circular
+        layer.borderColor = resolved(Theme.border)
+        layer.borderWidth = 1
+    }
+
+    override func layoutNow() {
+        let side = PlatformImage.symbolSide(.lg)
+        face.frame = CGRect(x: ((bounds.width - side) / 2).rounded(), y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
         repaint()
     }
 }

@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.motile.core.Agent
 import app.motile.core.AgentState
+import app.motile.core.GroupFace
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.LocalPalette
@@ -59,9 +60,9 @@ object AgentAvatar {
     fun ring(side: Dp): Dp = max(1f, floor(side.value / 12)).dp
 }
 
-/** An agent's logo in a ring, with a dot on its corner in the colour of how it is doing, cut out of the ring. */
+/** An agent's logo in a ring, or the face of the bot it is, with a dot on its corner in the colour of how it is doing, cut out of the ring. */
 @Composable
-fun AgentAvatar(agent: Agent?, state: AgentState?, modifier: Modifier = Modifier, side: Dp = AgentAvatar.side) {
+fun AgentAvatar(agent: Agent?, state: AgentState?, modifier: Modifier = Modifier, side: Dp = AgentAvatar.side, bot: GroupFace? = null) {
     val palette = LocalPalette.current
     // The circle leaves the box's corner to the dot, which sits on its edge.
     val circle = if (state == null) side else side - AgentAvatar.cut
@@ -74,7 +75,9 @@ fun AgentAvatar(agent: Agent?, state: AgentState?, modifier: Modifier = Modifier
     }
     Box(modifier.size(side).then(dotted)) {
         AvatarCircle(circle) {
-            Icon(agent?.symbol ?: Symbol.Bot, (circle * AgentAvatar.MARK).rounded(), color = agent?.color(palette) ?: palette.mutedForeground)
+            val mark = (circle * AgentAvatar.MARK).rounded()
+            if (bot != null) return@AvatarCircle BotFace(bot.drawing, bot.color, mark)
+            Icon(agent?.symbol ?: Symbol.Bot, mark, color = agent?.color(palette) ?: palette.mutedForeground)
         }
     }
 }

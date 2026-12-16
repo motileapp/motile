@@ -334,7 +334,7 @@ impl Hub {
         self.lock_groups().get(group_id).is_some_and(|state| state.record.asleep_at.is_some())
     }
 
-    pub async fn delete_bot(&self, bot_id: &str) -> anyhow::Result<()> {
+    pub async fn delete_bot(self: &Arc<Self>, bot_id: &str) -> anyhow::Result<()> {
         let chat_id = self.lock_bots().get(bot_id).map(|state| state.record.chat_id.clone());
         let Some(chat_id) = chat_id else { return Ok(()) };
         for agent in self.descendants(&chat_id) {

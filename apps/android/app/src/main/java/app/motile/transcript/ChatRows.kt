@@ -51,6 +51,7 @@ import app.motile.core.openPage
 import app.motile.platform.Symbol
 import app.motile.platform.scaled
 import app.motile.theme.ControlSize
+import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.LocalSurface
 import app.motile.theme.Radius
@@ -69,9 +70,12 @@ import androidx.compose.ui.text.TextLayoutResult
 
 object ChatBubbleView {
     val padding = 14.dp
-    val faceSide = scaled(26f).dp
-    val faceGap = scaled(6f).dp
-    val facesColumn = faceSide + faceGap
+    /** The line around a member's bubbles, and around the circle its face stands in. */
+    val outline = 1.dp
+    /** A member's face stands in a circle as big as a message's avatar, as far from its bubble, the face as big as the avatar's. */
+    val faceCircle: Dp @Composable get() = avatarSide()
+    val face = IconSize.Lg
+    val facesColumn: Dp @Composable get() = faceCircle + Bubble.avatarGap
     val nameStyle: TextStyle get() = Theme.ui(TextSize.Sm, FontWeight.SemiBold)
     /** Above a box that goes on from what is above it in the bubble. */
     val between = padding
@@ -79,8 +83,8 @@ object ChatBubbleView {
     val nameToBox = scaled(6f).dp
 
     /**
-     * Where a member's face, `rise` from its top to its ink's bottom, stands beside its run of bubbles from `top` to `bottom`: as
-     * Telegram does its avatars, on the `line` over the composer, held between the run's top and bottom.
+     * Where a member's face, `rise` tall, stands beside its run of bubbles from `top` to `bottom`: as Telegram does its avatars, on
+     * the `line` over the composer, held between the run's top and bottom.
      */
     fun faceTop(top: Float, bottom: Float, line: Float, rise: Float): Float = min(bottom - rise, max(top, min(bottom, line) - rise))
 }
@@ -146,7 +150,7 @@ fun ChatBubbleView(row: RowModel, bubble: ChatBubble, content: @Composable () ->
                 Box(
                     Modifier.fillMaxSize()
                         .reach(if (bubble.joinsAbove) radius + 1.dp else 0.dp, if (bubble.joinsBelow) radius + 1.dp else 0.dp)
-                        .border(1.dp, palette.border, RoundedCornerShape(radius)),
+                        .border(ChatBubbleView.outline, palette.border, RoundedCornerShape(radius)),
                 )
             }
             Column(
@@ -326,12 +330,13 @@ private object MemberRowFace {
 fun MemberRow(member: GroupFace) {
     val palette = LocalPalette.current
     val nameTop = ChatBubble.speakerGap.dp + ChatText.room(LocalDensity.current).nameTop
+    val column = ChatBubbleView.facesColumn
     Box(Modifier.fillMaxWidth().padding(top = nameTop, bottom = scaled(4f).dp)) {
         Text(member.name, style = ChatBubbleView.nameStyle, color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.matchParentSize(), contentAlignment = Alignment.CenterStart) {
             Box(
-                Modifier.width(ChatBubbleView.faceSide).wrapContentHeight(unbounded = true)
-                    .offset { IntOffset(-ChatBubbleView.facesColumn.roundToPx(), 0) },
+                Modifier.width(ChatBubbleView.faceCircle).wrapContentHeight(unbounded = true)
+                    .offset { IntOffset(-column.roundToPx(), 0) },
                 contentAlignment = Alignment.Center,
             ) {
                 BotFace(member.drawing, member.color, MemberRowFace.side)
