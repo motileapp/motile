@@ -8150,8 +8150,8 @@ async fn a_message_that_names_a_bot_of_a_linked_server_has_its_agent_ask_it_and_
     let sleep = Request::SleepBot { bot_id: bot.id.clone() };
     assert_eq!(on_workshop.request(&sleep).await.unwrap(), Message::Ok);
     let ask = json!({"bot": bot.id, "question": "Still fine?"});
-    let refused = studio.hub.forward_tool(&thread, &workshop.key(), "ask_bot", ask).await.unwrap_err();
-    assert!(format!("{refused:#}").contains("Juniper is resting"), "{refused:#}");
+    let asked = studio.hub.forward_tool(&thread, &workshop.key(), "ask_bot", ask).await.unwrap();
+    assert_eq!(asked["status"], "asked", "a resting bot is asked as any other: {asked}");
     let own = json!({"bot": "Juniper", "question": "Who are you?"});
     let refused = workshop.hub.run_tool(&Caller::local(bot.chat_id.clone()), "ask_bot", own).await.unwrap_err();
     assert!(format!("{refused:#}").contains("That bot is you"), "{refused:#}");

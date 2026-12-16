@@ -3534,8 +3534,8 @@ impl Core {
     }
 
     /// The bots the agent of a composer on the server can read and ask, for its `@` menu: those of
-    /// the servers it reaches that aren't resting, but not the bot it writes to or a member of the
-    /// group chat it writes in.
+    /// the servers it reaches, the resting ones last, but not the bot it writes to or a member of
+    /// the group chat it writes in.
     fn bot_choices(&self, server_id: &str, writing_in: Option<&str>) -> Vec<KnownBot> {
         let reached: Vec<&str> =
             self.reached(server_id).iter().map(|server| server.device.public_key.as_str()).collect();
@@ -3549,10 +3549,10 @@ impl Core {
         let mut bots = self.known_bots();
         bots.retain(|bot| {
             reached.contains(&bot.server_id.as_str())
-                && !bot.resting
                 && !writes_to(bot)
                 && !members.iter().any(|member| member.bot_id == bot.id)
         });
+        bots.sort_by_key(|bot| bot.resting);
         bots
     }
 
@@ -6104,6 +6104,7 @@ impl Core {
                     servers: &servers(),
                     models: &models(),
                     threads: &threads(),
+                    bots_first: group || bot_chat,
                 };
                 if let Some(menu) = skills::mention_menu(&before_cursor, offered) {
                     return self.reply(id, Ok(serde_json::to_value(menu).unwrap_or_default()));

@@ -74,6 +74,8 @@ pub struct Mentionable<'a> {
     pub servers: &'a [KnownServer],
     pub models: &'a [KnownModel],
     pub threads: &'a [ThreadChoice],
+    /// In a bot's chat or a group chat, the bots come first; elsewhere last.
+    pub bots_first: bool,
 }
 
 /// A thread the `@` menu may offer.
@@ -264,9 +266,9 @@ fn offer_source(offer: &Offered) -> (Cow<'static, str>, &'static str) {
 }
 
 /// The menu while the word that ends `before_cursor` starts with `@`: in a group chat its members
-/// whose names start with what follows it; the servers and the models whose names fit it; the bots
-/// whose names do; then the threads whose titles do, the open thread's side chats first, then the
-/// most recent. `None` when no word starts with `@`.
+/// whose names start with what follows it; the servers and the models whose names fit it; the
+/// threads whose titles do, the open thread's side chats first, then the most recent; and the bots
+/// whose names do, first in a chat and last elsewhere. `None` when no word starts with `@`.
 pub fn mention_menu(before_cursor: &str, offered: Mentionable<'_>) -> Option<Menu> {
     let start = before_cursor.rfind(char::is_whitespace).map_or(0, |at| at + 1);
     let typed = &before_cursor[start..];
@@ -366,7 +368,10 @@ pub fn mention_menu(before_cursor: &str, offered: Mentionable<'_>) -> Option<Men
         server: None,
         member: Some(bot_mentions::offered(bot)),
     });
-    let rows = members.chain(servers).chain(models).chain(bots).chain(threads).collect();
+    let rows = match offered.bots_first {
+        true => members.chain(bots).chain(servers).chain(models).chain(threads).collect(),
+        false => members.chain(servers).chain(models).chain(threads).chain(bots).collect(),
+    };
     Some(Menu { typed: typed.to_string(), rows })
 }
 
@@ -590,7 +595,7 @@ mod tests {
         models: &'a [KnownModel],
         servers: &'a [KnownServer],
     ) -> Mentionable<'a> {
-        Mentionable { members: &[], about: &[], bots: &[], servers, models, threads }
+        Mentionable { members: &[], about: &[], bots: &[], servers, models, threads, bots_first: false }
     }
 
     #[test]
@@ -711,6 +716,7 @@ mod tests {
             about: &about,
             bots: &others,
             threads: &threads,
+            bots_first: true,
             ..mentionable(&[], &[], &[])
         };
         let menu = mention_menu("ask @", offered).unwrap();
@@ -721,5 +727,33 @@ mod tests {
         assert_eq!(ledger.written.as_deref(), Some("[Ledger](motile://bot/s1/b2)"));
         let named: Vec<String> = mention_menu("@sc", offered).unwrap().rows.into_iter().map(|row| row.label).collect();
         assert_eq!(named, ["Scout", "Scout's notes"]);
+    }
+
+    #[test]
+    fn an_at_in_a_thread_lists_the_bots_after_the_threads() {
+        use motile_protocol::wire::{BotColor, BotFace, BotShape};
+        let face = BotFace { shape: BotShape::Ghost, color: BotColor::default() };
+        let bots = [KnownBot {
+            server_id: "s1".into(),
+            id: "b1".into(),
+            name: "Scout".into(),
+            description: String::new(),
+            face,
+            resting: false,
+        }];
+        let threads = [ThreadChoice {
+            id: "t1".into(),
+            title: "Fix the build".into(),
+            link: "[Fix the build](motile://thread/s1/t1)".into(),
+            description: "motile".into(),
+            side_chat: false,
+            updated_at: 1.0,
+        }];
+        let offered = Mentionable { bots: &bots, ..mentionable(&threads, &[], &[]) };
+        let labels = |offered| -> Vec<String> {
+            mention_menu("@", offered).unwrap().rows.into_iter().map(|row| row.label).collect()
+        };
+        assert_eq!(labels(offered), ["Fix the build", "Scout"]);
+        assert_eq!(labels(Mentionable { bots_first: true, ..offered }), ["Scout", "Fix the build"]);
     }
 }

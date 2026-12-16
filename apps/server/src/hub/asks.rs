@@ -144,9 +144,6 @@ impl Hub {
         if caller.remote.is_none() && caller.thread_id == bot.chat_id {
             bail!("That bot is you.");
         }
-        if bot.asleep_at.is_some() {
-            bail!("{} is resting. Only the user brings it back.", bot.name);
-        }
         if self.in_routine(caller).await {
             bail!("While a routine runs, you don't ask bots.");
         }
@@ -175,9 +172,6 @@ impl Hub {
             bail!("That is a group chat, which answers the user. Read it with read_thread instead.");
         }
         let bot = self.bot_named(thread_id).ok();
-        if let Some(bot) = bot.as_ref().filter(|bot| bot.asleep_at.is_some()) {
-            bail!("{} is resting. Only the user brings it back.", bot.name);
-        }
         let title = self.thread(thread_id).await.map(|thread| thread.title).unwrap_or_default();
         let name = bot.map_or_else(|| format!("\"{title}\""), |bot| bot.name);
         let chain = self.may_wait(caller, chain, thread_id, &name).await?;
