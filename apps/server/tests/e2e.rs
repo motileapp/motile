@@ -1932,7 +1932,11 @@ async fn a_terminal_runs_a_shell_in_the_thread_folder_until_it_is_closed() {
 
     // The shell is the login shell, and PowerShell on Windows.
     let (sums, runs, program) = if cfg!(windows) {
-        ("\"motile-$(6*7)\"; (Get-Location).Path\n", "cmd /c \"echo started& ping -n 30 127.0.0.1 >nul\"\n", "PING")
+        (
+            "\"motile-$(6*7)\"; (Get-Location).Path\n",
+            "cmd /c \"echo started& %SystemRoot%\\System32\\PING.EXE -n 30 127.0.0.1 >nul\"\n",
+            "PING",
+        )
     } else {
         ("echo motile-$((6*7)) && pwd\n", "sh -c 'echo started; exec sleep 30'\n", "sleep")
     };

@@ -2104,7 +2104,7 @@ def open_and_merge_the_pull_request():
         if os.name == "nt":
             # Claude Code runs its Bash tool in Git Bash on Windows.
             bash = os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or "bash"
-            done = subprocess.run([bash, "-c", command], cwd=os.getcwd(), capture_output=True, text=True)
+            done = subprocess.run([bash, "-c", command], cwd=os.getcwd(), stdin=subprocess.DEVNULL, capture_output=True, text=True)
         else:
             done = subprocess.run(command, shell=True, cwd=os.getcwd(), capture_output=True, text=True)
         turn.tool("Bash", {"command": command}, done.stdout + done.stderr, is_error=done.returncode != 0)
