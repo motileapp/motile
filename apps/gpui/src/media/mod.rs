@@ -35,8 +35,7 @@ const GAP: f32 = 6.;
 const STACK_GAP: f32 = 10.;
 const LINE_HEIGHT: f32 = 16.;
 const TILE: f32 = 96.;
-/// The smallest box a picture is shown in, so that a small one lies on a checkerboard that can be
-/// made out and pressed.
+/// The smallest box a picture is shown in, so that a small one can be made out and pressed.
 const SMALLEST_BOX: f32 = 96.;
 const TILE_GAP: f32 = 6.;
 const PLAYED_HERE: [&str; 3] = ["mp4", "mov", "m4v"];
@@ -504,7 +503,7 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
     let c = colors(cx);
     let row_id = key.to_string();
     let (shown, checker) = match &picture {
-        Some(Picture::Ready(shown)) => (Some(shown.image.clone()), Some(shown.checker(c))),
+        Some(Picture::Ready(shown)) => (Some(shown.image.clone()), shown.ink.is_some().then(|| shown.checker(c))),
         _ => (None, None),
     };
     let failure = match &picture {
