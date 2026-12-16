@@ -534,17 +534,17 @@ pub enum BotShape {
 impl BotShape {
     pub const ALL: [Self; 12] = [
         Self::Circle,
-        Self::Blob,
         Self::Square,
-        Self::Pill,
         Self::Triangle,
-        Self::Home,
         Self::Hexagon,
-        Self::Cloud,
-        Self::Drop,
+        Self::Home,
+        Self::Pill,
+        Self::Spool,
+        Self::Blob,
         Self::Ghost,
         Self::Scroll,
-        Self::Spool,
+        Self::Cloud,
+        Self::Drop,
     ];
 }
 

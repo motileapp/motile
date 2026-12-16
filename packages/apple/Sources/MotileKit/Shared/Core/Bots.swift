@@ -6,7 +6,7 @@ import WidgetKit
 
 /// The shapes a bot's face can have, in the New Bot page's order.
 enum BotShape: String, CaseIterable, Identifiable {
-    case circle, blob, square, pill, triangle, home, hexagon, cloud, drop, ghost, scroll, spool
+    case circle, square, triangle, hexagon, home, pill, spool, blob, ghost, scroll, cloud, drop
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
