@@ -254,7 +254,8 @@ class TranscriptModel {
             val timed = !queued && timeAfter?.let { now >= it } == true
             // In a chat, under the end of a turn's work or a line it keeps no gap of its own either, as the core's row won't.
             val underLine = timed || (timeAfter != null && rows.lastOrNull()?.keepsRoomBelow == true)
-            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = underLine)
+            val afterOwn = !timed && rows.lastOrNull()?.isUsersOwn == true
+            val message = RowModel.pending(text, attachments, queued, skills, collapsible, at = now, underLine = underLine, afterOwn = afterOwn)
             if (timed) listOf(RowModel.pendingTime(now), message) else listOf(message)
         } ?: emptyList()
     }

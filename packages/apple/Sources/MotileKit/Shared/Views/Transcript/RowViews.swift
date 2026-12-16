@@ -569,6 +569,7 @@ final class UserRowView: RowView {
     override func configure(_ row: RowModel) {
         super.configure(row)
         guard case .user(let content, let files, let at, let collapsible, let avatar, let sender) = row.kind else { return }
+        above = row.above
         below = row.below
         meta.show(Time.stamp(at))
         sentAt = at
@@ -620,11 +621,17 @@ final class UserRowView: RowView {
     }
 
     private static let margin: CGFloat = 14
+    /// The room it keeps above it in a chat: a run's under another message of its sender's.
+    private var above: CGFloat = 0
     /// The room it keeps under it in a chat, over a reply that starts with work.
     private var below: CGFloat = 0
     /// The room under the bubble for when the message was sent and the button that copies it.
     static let footHeight = metaGap + MessageMeta.height + 25
     private static let metaGap: CGFloat = 4
+
+    static func chatAbove(_ json: JSON) -> CGFloat {
+        json.bool("after_own") ? ProseRowView.runGap : ProseRowView.speakerGap
+    }
 
     /// In a chat a message sits as close to the others as a reply's bubble, with no foot: the times
     /// stand between the messages.
@@ -686,7 +693,7 @@ final class UserRowView: RowView {
         let tops = collapsible && fit.hasText ? text.lineTops(Self.linesCounted, forWidth: fit.textWidth) : []
         let shown = Shown(textHeight: textHeight, lineTops: tops, open: open)
         let bubbleSize = CGSize(width: fit.innerWidth + padding * 2, height: Self.bubbleHeight(fit, shown: shown))
-        let chatAbove = chat ? (underLine ? 0 : ProseRowView.speakerGap) : nil
+        let chatAbove = chat ? (underLine ? 0 : above) : nil
         let top = chatAbove ?? Self.margin
         bubble.frame = CGRect(x: width - bubbleSize.width, y: top, width: bubbleSize.width, height: bubbleSize.height)
         let side = Self.avatarSide

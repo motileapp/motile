@@ -220,8 +220,10 @@ final class TranscriptModel {
             let collapsible = !queued && CoreBridge.collapses(text)
             // In a chat, under the end of a turn's work or a line it keeps no gap of its own either, as the core's row won't.
             let underLine = timed || (timeAfter != nil && rows.last?.keepsRoomBelow == true)
+            let afterOwn = !timed && rows.last?.isUsersOwn == true
             let message = RowModel.pending(
-                text: text, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible, underLine: underLine
+                text: text, attachments: attachments, queued: queued, skills: skills, collapsible: collapsible, underLine: underLine,
+                afterOwn: afterOwn
             )
             guard timed else { return [message] }
             return [RowModel(id: RowModel.pendingID + "/time", itemID: RowModel.pendingID, kind: .time("Today \(Time.clock(now))")), message]
