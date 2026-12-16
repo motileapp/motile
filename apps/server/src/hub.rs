@@ -4719,8 +4719,9 @@ impl Hub {
     }
 
     /// Removes the worktree of a thread whose pull request merged, when all it has is pushed and
-    /// committed: on a detached HEAD, when a remote branch holds it. The thread's next turn makes
-    /// it again.
+    /// committed: on a detached HEAD, when a remote branch holds it. The agents resting there let
+    /// go of it first, as Windows removes no folder a process works in. The thread's next turn
+    /// makes it again.
     async fn remove_merged_worktree(&self, path: &str, project_id: &str) {
         let Some((status, _, _)) = git::status(path, &self.environment).await else { return };
         let pushed = status.upstream || status.branch.is_none();
@@ -4728,6 +4729,11 @@ impl Hub {
             return;
         }
         let Ok(repository) = self.project_path(project_id).await else { return };
+        let working_there =
+            self.each_thread(|live| (live.stored.thread.cwd == path).then(|| live.stored.thread.id.clone())).await;
+        for thread_id in working_there {
+            self.let_go_of_folder(&thread_id).await;
+        }
         if let Err(error) = git::remove_worktree(&repository, &self.environment, path).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
             return;
