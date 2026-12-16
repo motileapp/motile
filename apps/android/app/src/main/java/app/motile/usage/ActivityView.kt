@@ -101,6 +101,21 @@ private enum class ActivityMeasure(val raw: String, val label: String) {
         Time -> source.secondLegend
     }
 
+    fun projects(report: ActivityReport): List<ActivityReport.Source> = when (this) {
+        Messages -> report.projectMessages
+        Turns -> report.projectTurns
+        Yours -> report.projectEngaged
+        Time -> report.projectTime
+    }
+
+    /** All the work in this measure, with what is in each point. */
+    fun total(report: ActivityReport): ActivityReport.Legend = when (this) {
+        Messages -> report.totalMessages
+        Turns -> report.totalTurns
+        Yours -> report.totalEngaged
+        Time -> report.totalTime
+    }
+
     /** The lines of a chart of durations, where people count time; null leaves a count's to the chart. */
     fun ticks(report: ActivityReport): List<Double>? = when (this) {
         Yours -> report.engagedTicks
@@ -114,6 +129,9 @@ private enum class ActivityMeasure(val raw: String, val label: String) {
     }
 }
 
+/** What the chart's work is split by. */
+private enum class Split(val raw: String, val label: String) { Source("source", "Source"), Project("project", "Project") }
+
 private enum class TurnBreakdown(val raw: String, val label: String) {
     Agents("agents", "Agents"), Models("models", "Models"), Projects("projects", "Projects")
 }
@@ -124,12 +142,14 @@ private enum class Who(val raw: String, val label: String) { You("you", "You"), 
 private enum class HourMeasure(val raw: String, val label: String) { Time("time", "Time Spent"), Messages("messages", "Messages Sent") }
 
 private const val MEASURE_KEY = "activity.measure"
+private const val SPLIT_KEY = "activity.split"
 private const val BREAKDOWN_KEY = "activity.breakdown"
 private const val WHO_KEY = "activity.who"
 private const val HOURS_KEY = "activity.hours"
 
 private val measureChoices = ActivityMeasure.entries.map { it.label to it }
 private val hourChoices = HourMeasure.entries.map { it.label to it }
+private val splitChoices = Split.entries.map { it.label to it }
 
 /** The most a long list shows before it scrolls: half the screen. */
 @Composable
@@ -145,7 +165,7 @@ private fun Hours(report: ActivityReport, beside: Boolean) {
             Preferences.set(HOURS_KEY, it.raw)
         }, fills = !beside)
     }) {
-        Card(Modifier.fillMaxWidth()) { Heatmap(report.heatmap, measure, report.loading, Modifier.padding(16.dp)) }
+        Heatmap(report.heatmap, measure, report.loading, Modifier.padding(top = 2.dp))
     }
 }
 
@@ -167,7 +187,7 @@ fun ActivityView(report: ActivityReport, period: UsageModel.Period) {
             if (report.empty) {
                 UsageNote("Nothing was done in this time. Servers keep what is done from the version that shows this on.")
             } else {
-                StatGrid(tiles, if (beside) 4 else 2, TextSize.Xl, report.loading)
+                StatGrid(tiles, if (beside) 4 else 2, TextSize.Xl, report.loading, Modifier.padding(top = if (beside) 0.dp else 8.dp))
                 OverTime(report, period, beside)
                 Hours(report, beside)
                 if (report.clients.isNotEmpty()) Clients(report, beside)
@@ -191,6 +211,8 @@ private fun Section(
     loading: Boolean = false,
     stacked: Boolean = false,
     trailing: @Composable () -> Unit = {},
+    /** Across the row under the title's: the control beside the title then makes the heading as tall as it, rather than reach past it. */
+    under: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -211,27 +233,33 @@ private fun Section(
                 trailing()
             }
         } else {
-            val overhang = (ControlSize.Regular.height - ControlSize.Small.height) / 2
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                words(Modifier.weight(1f))
-                Box(Modifier.reaching(top = overhang, bottom = overhang)) { trailing() }
+            val overhang = if (under == null) (ControlSize.Regular.height - ControlSize.Small.height) / 2 else 0.dp
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    words(Modifier.weight(1f).padding(start = 4.dp))
+                    Box(Modifier.reaching(top = overhang, bottom = overhang)) { trailing() }
+                }
+                under?.invoke()
             }
         }
         content()
     }
 }
 
-/** The items in rows of `columns`, each as wide as the others, the last row's gaps left empty. With `even`, every item of a row is as tall as its tallest. */
+/** The items in rows of `columns`, each as wide as the others, the last row's gaps left empty. */
 @Composable
-private fun <T> Grid(items: List<T>, columns: Int, spacing: Dp, even: Boolean = false, content: @Composable (T, Modifier) -> Unit) {
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(spacing)) {
+private fun <T> Grid(
+    items: List<T>,
+    columns: Int,
+    spacing: Dp,
+    modifier: Modifier = Modifier,
+    rowSpacing: Dp = spacing,
+    content: @Composable (T, Modifier) -> Unit,
+) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(rowSpacing)) {
         for (row in items.chunked(columns)) {
-            Row(
-                Modifier.fillMaxWidth().then(if (even) Modifier.height(IntrinsicSize.Min) else Modifier),
-                horizontalArrangement = Arrangement.spacedBy(spacing),
-                verticalAlignment = Alignment.Top,
-            ) {
-                for (item in row) content(item, if (even) Modifier.weight(1f).fillMaxHeight() else Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(spacing), verticalAlignment = Alignment.Top) {
+                for (item in row) content(item, Modifier.weight(1f))
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -240,21 +268,19 @@ private fun <T> Grid(items: List<T>, columns: Int, spacing: Dp, even: Boolean = 
 
 private data class Stat(val label: String, val value: String, val detail: String)
 
-/** Numbers in cards, `columns` to a row, every card of a row as tall as its tallest. */
+/** Numbers on the page, `columns` to a row. */
 @Composable
-private fun StatGrid(stats: List<Stat>, columns: Int, valueSize: TextSize, loading: Boolean = false) {
+private fun StatGrid(stats: List<Stat>, columns: Int, valueSize: TextSize, loading: Boolean = false, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    Grid(stats, columns, 10.dp, even = true) { stat, modifier ->
-        Card(modifier) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stat.label, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
-                if (loading) {
-                    PlaceholderBar(72.dp, Theme.uiDigits(valueSize, FontWeight.SemiBold))
-                    PlaceholderBar(120.dp, Theme.uiDigits(TextSize.Xxs))
-                } else {
-                    Text(stat.value, style = Theme.uiDigits(valueSize, FontWeight.SemiBold), color = palette.foreground, maxLines = 1)
-                    Text(stat.detail, style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground)
-                }
+    Grid(stats, columns, 24.dp, modifier.padding(horizontal = 4.dp), rowSpacing = 20.dp) { stat, cell ->
+        Column(cell, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(stat.label, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+            if (loading) {
+                PlaceholderBar(72.dp, Theme.uiDigits(valueSize, FontWeight.SemiBold))
+                PlaceholderBar(120.dp, Theme.uiDigits(TextSize.Xxs))
+            } else {
+                Text(stat.value, style = Theme.uiDigits(valueSize, FontWeight.SemiBold), color = palette.foreground, maxLines = 1)
+                Text(stat.detail, style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground)
             }
         }
     }
@@ -267,15 +293,26 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
     val dark = LocalDark.current
     var pointed by remember(period, LocalLetGo.current.intValue) { mutableStateOf<Int?>(null) }
     var measure by remember { mutableStateOf(ActivityMeasure.entries.firstOrNull { it.raw == Preferences.string(MEASURE_KEY) } ?: ActivityMeasure.Messages) }
-    val shown = remember(report.sources, measure) { report.sources.filter { measure.total(it) > 0 } }
+    var split by remember { mutableStateOf(Split.entries.firstOrNull { it.raw == Preferences.string(SPLIT_KEY) } ?: Split.Source) }
+    val shown = remember(report, measure, split) {
+        (if (split == Split.Source) report.sources else measure.projects(report)).filter { measure.total(it) > 0 }
+    }
     val series = remember(shown, measure, palette, dark) { shown.map { palette.chart(it.color, dark) to measure.points(it) } }
     val index = pointed?.takeIf { it in report.starts.indices }
-    Section("Over Time", stacked = true, trailing = {
+    val total = measure.total(report)
+    val measurePicker = @Composable {
         Segmented(measureChoices, measure, {
             measure = it
             Preferences.set(MEASURE_KEY, it.raw)
         }, fills = !beside)
-    }) {
+    }
+    val splitPicker = @Composable {
+        Segmented(splitChoices, split, {
+            split = it
+            Preferences.set(SPLIT_KEY, it.raw)
+        })
+    }
+    val chart = @Composable {
         Column(Modifier.fillMaxWidth().padding(top = 2.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (report.loading) {
                 Box(
@@ -285,27 +322,64 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                 PlaceholderBar(180.dp, Theme.ui(TextSize.Xs))
             } else {
                 ActivityChart(report.starts, series, measure.ticks(report), period, index, measure::amount) { pointed = it }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
-                    FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for (source in shown) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Dot(palette.chart(source.color))
-                                Icon(source.symbol, IconSize.Xs, color = palette.mutedForeground)
-                                Text(source.label, size = TextSize.Xs, color = palette.foreground, maxLines = 1)
-                                val legend = measure.legend(source)
-                                Holding(legend.shapes, index?.let { legend.points.getOrNull(it) } ?: legend.total, Alignment.TopStart)
-                            }
+                val pointedLabels = remember(report.starts, period) { report.starts.map { pointedTime(it, period) } }
+                val totalLabel = index?.let { pointedLabels.getOrNull(it) } ?: "Total"
+                val totalValue = index?.let { total.points.getOrNull(it) } ?: total.total
+                when {
+                    shown.isEmpty() -> {}
+                    beside -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            for (source in shown) LegendItem(source, measure, index, apart = false)
+                        }
+                        val pointedShapes = remember(pointedLabels) {
+                            val digit = Regex("\\d")
+                            pointedLabels.map { it.replace(digit, "0") }.distinct() + "Total"
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Holding(pointedShapes, totalLabel, Alignment.TopEnd)
+                            Holding(total.shapes, totalValue, Alignment.TopEnd)
                         }
                     }
-                    val pointedLabels = remember(report.starts, period) { report.starts.map { pointedTime(it, period) } }
-                    val pointedShapes = remember(pointedLabels) {
-                        val digit = Regex("\\d")
-                        pointedLabels.map { it.replace(digit, "0") }.distinct()
+                    else -> Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(totalLabel, Modifier.weight(1f).padding(end = 8.dp), size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+                            Holding(total.shapes, totalValue, Alignment.TopEnd)
+                        }
+                        for (source in shown) {
+                            ThemeDivider()
+                            LegendItem(source, measure, index, apart = true, Modifier.padding(vertical = 8.dp))
+                        }
                     }
-                    Holding(pointedShapes, index?.let { pointedLabels.getOrNull(it) }, Alignment.TopEnd)
                 }
             }
         }
+    }
+    if (beside) {
+        Section("Over Time", stacked = true, trailing = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                measurePicker()
+                Spacer(Modifier.weight(1f))
+                splitPicker()
+            }
+        }) { chart() }
+    } else {
+        Section("Over Time", trailing = { splitPicker() }, under = { measurePicker() }) { chart() }
+    }
+}
+
+/** A source with its total, or its amount at `index`, in the room of the widest it can show; `apart` puts the amount at the row's end. */
+@Composable
+private fun LegendItem(source: ActivityReport.Source, measure: ActivityMeasure, index: Int?, apart: Boolean, modifier: Modifier = Modifier) {
+    val palette = LocalPalette.current
+    val legend = measure.legend(source)
+    Row(if (apart) modifier.fillMaxWidth() else modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Dot(palette.chart(source.color))
+        source.symbol?.let { Icon(it, IconSize.Xs, color = palette.mutedForeground) }
+        Text(
+            source.label, if (apart) Modifier.weight(1f).padding(end = 8.dp) else Modifier, size = TextSize.Xs, color = palette.foreground,
+            maxLines = 1, overflow = TextOverflow.MiddleEllipsis,
+        )
+        Holding(legend.shapes, index?.let { legend.points.getOrNull(it) } ?: legend.total, if (apart) Alignment.TopEnd else Alignment.TopStart)
     }
 }
 
@@ -386,7 +460,7 @@ private fun Turns(report: ActivityReport, beside: Boolean) {
                 Outcomes(report, Modifier.fillMaxWidth())
                 Breakdown(report, Modifier.fillMaxWidth())
             }
-            if (facts.isNotEmpty()) StatGrid(facts, if (beside) 4 else 2, TextSize.Lg)
+            if (facts.isNotEmpty()) StatGrid(facts, if (beside) 4 else 2, TextSize.Lg, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

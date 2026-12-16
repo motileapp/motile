@@ -26,7 +26,7 @@ use crate::ui::control::dotted;
 use crate::ui::menu::Anchor;
 use crate::ui::motion::pulsing;
 use crate::ui::{
-    Chip, FadingScroll, Segmented, card_default, divider_on, icons, logos, middle_truncated, tabular_numbers,
+    Chip, FadingScroll, Segmented, card_default, divider, divider_on, icons, logos, middle_truncated, tabular_numbers,
     tabular_text_width, text_width,
 };
 
@@ -36,11 +36,11 @@ const BESIDE_WIDTH: f32 = 640.;
 const BAR_FILL: f32 = 0.7;
 const BADGE: f32 = 32.;
 const FEATURE_BAR_WIDTH: f32 = 56.;
-const HEATMAP_PADDING: f32 = 16.;
 const HEATMAP_GAP: f32 = 3.;
 const HEATMAP_CELL_HEIGHT: f32 = 18.;
 const SAID_PLACEHOLDER_WIDTH: f32 = 220.;
 const MEASURE_KEY: &str = "activity.measure";
+const SPLIT_KEY: &str = "activity.split";
 const BREAKDOWN_KEY: &str = "activity.breakdown";
 const WHO_KEY: &str = "activity.who";
 const HOURS_KEY: &str = "activity.hours";
@@ -100,6 +100,58 @@ impl Measure {
             Measure::Engaged | Measure::Time => duration(value),
         }
     }
+
+    fn projects(self, report: &ActivityReport) -> &[ActivitySource] {
+        let projects = &report.project_sources;
+        match self {
+            Measure::Messages => &projects.messages,
+            Measure::Turns => &projects.turns,
+            Measure::Engaged => &projects.engaged,
+            Measure::Time => &projects.time,
+        }
+    }
+
+    /// All the work in this measure, with what is in each bucket.
+    fn totals(self, report: &ActivityReport) -> &ActivityLegend {
+        let totals = &report.totals;
+        match self {
+            Measure::Messages => &totals.messages,
+            Measure::Turns => &totals.turns,
+            Measure::Engaged => &totals.engaged,
+            Measure::Time => &totals.time,
+        }
+    }
+}
+
+/// What the chart's work is split by.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Split {
+    #[default]
+    Source,
+    Project,
+}
+
+impl Split {
+    const ALL: [Split; 2] = [Split::Source, Split::Project];
+
+    fn label(self) -> &'static str {
+        match self {
+            Split::Source => "Source",
+            Split::Project => "Project",
+        }
+    }
+}
+
+/// How a section's heading places the control beside its title.
+#[derive(Clone, Copy, PartialEq)]
+enum Trailing {
+    /// On the title's row, reaching past the heading rather than make it taller.
+    Beside,
+    /// On the title's row, the heading as tall as it.
+    Flush,
+    /// Across the row under the title, where a narrow page has no room beside it.
+    Under,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -303,19 +355,29 @@ impl ActivityView {
     }
 
     fn tiles(&self, report: &ActivityReport, cx: &App) -> AnyElement {
-        stat_grid(&report.tiles, self.columns(), TextSize::Xl, report.loading, cx).into_any_element()
+        stat_grid(&report.tiles, self.columns(), TextSize::Xl, report.loading, cx)
+            .when(!self.beside(), |grid| grid.pt(px(8.)))
+            .into_any_element()
     }
 
     fn over_time(&self, report: &ActivityReport, prepared: &Prepared, cx: &mut Context<Self>) -> AnyElement {
         let measure: Measure = self.pref(MEASURE_KEY, cx);
-        let picker = self.picker(MEASURE_KEY, Measure::ALL.to_vec(), measure, Measure::label).fills(!self.beside());
-        let section = div().flex().flex_col().gap(px(12.)).child(heading(
-            "Over Time",
-            None,
-            Some(picker.into_any_element()),
-            true,
-            cx,
-        ));
+        let split: Split = self.pref(SPLIT_KEY, cx);
+        let measures = self.picker(MEASURE_KEY, Measure::ALL.to_vec(), measure, Measure::label).fills(!self.beside());
+        let splits = self.picker(SPLIT_KEY, Split::ALL.to_vec(), split, Split::label);
+        let header = if self.beside() {
+            let pickers =
+                div().w_full().flex().items_center().gap(px(12.)).child(measures).child(div().flex_1()).child(splits);
+            heading("Over Time", None, Some(pickers.into_any_element()), Trailing::Under, cx)
+        } else {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(heading("Over Time", None, Some(splits.into_any_element()), Trailing::Flush, cx))
+                .child(measures)
+        };
+        let section = div().flex().flex_col().gap(px(12.)).child(header);
         if report.loading {
             let block = div()
                 .w_full()
@@ -328,48 +390,74 @@ impl ActivityView {
                 .into_any_element();
         }
         section
-            .child(div().pt(px(2.)).child(self.chart(report, prepared, measure, cx)))
-            .child(self.legend(report, prepared, measure, cx))
+            .child(div().pt(px(2.)).child(self.chart(report, prepared, measure, split, cx)))
+            .when(shown_sources(report, measure, split).next().is_some(), |section| {
+                section.child(self.legend(report, prepared, measure, split, cx))
+            })
             .into_any_element()
     }
 
-    /// Each source with its total and its share, or those in the bucket the pointer is over, whose date ends the
-    /// line. Every text holds the room of the widest it can show, so the legend never moves with the pointer.
-    fn legend(&self, report: &ActivityReport, prepared: &Prepared, measure: Measure, cx: &App) -> AnyElement {
+    /// Each source with its total and its share, or those in the bucket the pointer is over, with all the work
+    /// in the period or in that bucket: at the line's end, or over a list where the page is narrow. Every text
+    /// holds the room of the widest it can show, so the legend never moves with the pointer.
+    fn legend(
+        &self,
+        report: &ActivityReport,
+        prepared: &Prepared,
+        measure: Measure,
+        split: Split,
+        cx: &App,
+    ) -> AnyElement {
         let c = colors(cx);
         let index = self.pointed.filter(|index| *index < report.starts.len());
+        let totals = measure.totals(report);
+        let label = index.and_then(|index| prepared.pointed.get(index)).cloned().unwrap_or_else(|| "Total".into());
+        let total = index.and_then(|index| totals.points.get(index)).unwrap_or(&totals.total).clone();
+        let sum = holding(&totals.shapes, Some(total)).items_end().flex_shrink_0().font_features(tabular_numbers());
+        if !self.beside() {
+            let head = div()
+                .py(px(8.))
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(label))
+                .child(sum);
+            let rows = shown_sources(report, measure, split).flat_map(|source| {
+                [
+                    divider(cx).into_any_element(),
+                    legend_item(source, measure, index, true, cx).py(px(8.)).into_any_element(),
+                ]
+            });
+            return div()
+                .px(px(4.))
+                .flex()
+                .flex_col()
+                .text_size(TextSize::Xs)
+                .text_color(c.muted_foreground)
+                .whitespace_nowrap()
+                .child(head)
+                .children(rows)
+                .into_any_element();
+        }
+        let mut labels = prepared.pointed_shapes.clone();
+        labels.push("Total".into());
         div()
             .flex()
             .items_start()
             .gap(px(12.))
             .text_size(TextSize::Xs)
-            .child(div().flex_1().min_w_0().flex().flex_wrap().gap_x(px(14.)).gap_y(px(8.)).children(
-                shown_sources(report, measure).map(|source| {
-                    let legend = measure.legend(source);
-                    let shown = index.and_then(|index| legend.points.get(index)).unwrap_or(&legend.total).clone();
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .whitespace_nowrap()
-                        .child(dot(chart_color(source.color, c)))
-                        .child(icons::symbol(symbol_name(&source.symbol), IconSize::Xs).text_color(c.muted_foreground))
-                        .child(div().text_color(c.foreground).child(source.label.clone()))
-                        .child(
-                            holding(&legend.shapes, Some(shown))
-                                .items_start()
-                                .text_color(c.muted_foreground)
-                                .font_features(tabular_numbers()),
-                        )
-                }),
+            .child(div().flex_1().min_w_0().flex().flex_wrap().gap_x(px(14.)).gap_y(px(6.)).children(
+                shown_sources(report, measure, split).map(|source| legend_item(source, measure, index, false, cx)),
             ))
             .child(
-                holding(&prepared.pointed_shapes, index.and_then(|index| prepared.pointed.get(index)).cloned())
-                    .items_end()
+                div()
                     .flex_shrink_0()
+                    .flex()
+                    .gap(px(6.))
                     .whitespace_nowrap()
                     .text_color(c.muted_foreground)
-                    .font_features(tabular_numbers()),
+                    .child(holding(&labels, Some(label)).items_end().font_features(tabular_numbers()))
+                    .child(sum),
             )
             .into_any_element()
     }
@@ -380,11 +468,12 @@ impl ActivityView {
         report: &ActivityReport,
         prepared: &Prepared,
         measure: Measure,
+        split: Split,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let c = colors(cx);
         let count = report.starts.len();
-        let series: Vec<(Hsla, Vec<f64>)> = shown_sources(report, measure)
+        let series: Vec<(Hsla, Vec<f64>)> = shown_sources(report, measure, split)
             .map(|source| (chart_color(source.color, c), (0..count).map(|index| measure.at(source, index)).collect()))
             .collect();
         let max =
@@ -468,7 +557,7 @@ impl ActivityView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading("Clients", Some(detail("Where you worked from", cx)), None, false, cx))
+            .child(heading("Clients", Some(detail("Where you worked from", cx)), None, Trailing::Beside, cx))
             .child(card_default(div().flex().flex_col(), cx).child(list))
             .into_any_element()
     }
@@ -585,14 +674,8 @@ impl ActivityView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading("When You Work", busiest, Some(picker.into_any_element()), true, cx))
-            .child(card_default(div().p(px(HEATMAP_PADDING)), cx).child(self.heatmap(
-                &report.heatmap,
-                prepared,
-                measure,
-                report.loading,
-                cx,
-            )))
+            .child(heading("When You Work", busiest, Some(picker.into_any_element()), Trailing::Under, cx))
+            .child(div().pt(px(2.)).child(self.heatmap(&report.heatmap, prepared, measure, report.loading, cx)))
             .into_any_element()
     }
 
@@ -611,7 +694,7 @@ impl ActivityView {
         let c = colors(cx);
         let of = heatmap.shape();
         let shown = self.shown(heatmap);
-        let inner = self.width - 2. * HEATMAP_PADDING - 2.;
+        let inner = self.width;
         let labels = prepared.row_labels;
         let beside_labels = if heatmap.rows.is_empty() { 0. } else { labels + 8. };
         let width = (inner - beside_labels).max(0.);
@@ -743,9 +826,13 @@ impl ActivityView {
         };
         let fits = said_width + 8. + prepared.key <= room;
         let said = match loading {
-            true => {
-                placeholder_bar("activity-said-placeholder", SAID_PLACEHOLDER_WIDTH, TextSize::Xxs, Surface::Card, cx)
-            }
+            true => placeholder_bar(
+                "activity-said-placeholder",
+                SAID_PLACEHOLDER_WIDTH,
+                TextSize::Xxs,
+                Surface::Background,
+                cx,
+            ),
             false => {
                 div().min_w_0().overflow_hidden().text_ellipsis().text_color(c.muted_foreground).child(dotted(said, c))
             }
@@ -779,10 +866,10 @@ impl ActivityView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading("Turns", None, None, false, cx))
+            .child(heading("Turns", None, None, Trailing::Beside, cx))
             .child(cards)
             .when(!report.facts.is_empty(), |turns| {
-                turns.child(stat_grid(&report.facts, self.columns(), TextSize::Lg, false, cx))
+                turns.child(stat_grid(&report.facts, self.columns(), TextSize::Lg, false, cx).pt(px(8.)))
             })
             .into_any_element()
     }
@@ -875,7 +962,7 @@ impl ActivityView {
             .flex()
             .flex_col()
             .gap(px(12.))
-            .child(heading("Features", None, picker, stacked, cx))
+            .child(heading("Features", None, picker, if stacked { Trailing::Under } else { Trailing::Beside }, cx))
             .child(shown)
             .into_any_element()
     }
@@ -974,9 +1061,8 @@ fn detail(text: impl Into<SharedString>, cx: &App) -> AnyElement {
     div().text_size(TextSize::Xs).text_color(colors(cx).muted_foreground).child(text.into()).into_any_element()
 }
 
-/// A section's title, with what it says under it and a control on its right, or `stacked` across
-/// the row under it, where a narrow page has no room beside the title.
-fn heading(title: &str, detail: Option<AnyElement>, trailing: Option<AnyElement>, stacked: bool, cx: &App) -> Div {
+/// A section's title, with what it says under it and a control placed as `place` says.
+fn heading(title: &str, detail: Option<AnyElement>, trailing: Option<AnyElement>, place: Trailing, cx: &App) -> Div {
     let c = colors(cx);
     let words = div()
         .flex()
@@ -990,16 +1076,18 @@ fn heading(title: &str, detail: Option<AnyElement>, trailing: Option<AnyElement>
                 .child(title.to_string()),
         )
         .children(detail);
-    if stacked {
-        return div().flex().flex_col().gap(px(10.)).child(words.px(px(4.))).children(trailing);
+    if place == Trailing::Under {
+        return div().flex().flex_col().items_start().gap(px(10.)).child(words.px(px(4.))).children(trailing);
     }
-    let overhang = (ControlSize::Regular.height() - ControlSize::Small.height()) / 2.;
+    let overhang = match place {
+        Trailing::Beside => (ControlSize::Regular.height() - ControlSize::Small.height()) / 2.,
+        _ => 0.,
+    };
     div()
-        .px(px(4.))
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(words.flex_1().min_w_0())
+        .child(words.pl(px(4.)).flex_1().min_w_0())
         .children(trailing.map(|trailing| div().my(px(-overhang)).child(trailing)))
 }
 
@@ -1043,36 +1131,34 @@ fn line_row(line: &ActivityLine, tint: Option<Hsla>, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-/// Numbers in cards, `columns` to a row, every card of a row as tall as its tallest. While
-/// `loading`, bars stand where the numbers will be.
+/// Numbers on the page, `columns` to a row. While `loading`, bars stand where the numbers will be.
 fn stat_grid(stats: &[ActivityFact], columns: usize, value_size: TextSize, loading: bool, cx: &App) -> Div {
     let c = colors(cx);
-    let cards = stats
+    let cells = stats
         .iter()
         .enumerate()
         .map(|(index, stat)| {
-            let card = card_default(div(), cx)
-                .px(px(14.))
-                .py(px(12.))
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .font_features(tabular_numbers())
-                .child(
-                    div()
-                        .text_size(TextSize::Xs)
-                        .text_color(c.muted_foreground)
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .text_ellipsis()
-                        .child(stat.label.clone()),
-                );
+            let cell = div().flex().flex_col().gap(px(4.)).font_features(tabular_numbers()).child(
+                div()
+                    .text_size(TextSize::Xs)
+                    .text_color(c.muted_foreground)
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(stat.label.clone()),
+            );
             if loading {
-                return card
-                    .child(placeholder_bar(("activity-tile-value", index), 72., value_size, Surface::Card, cx))
-                    .child(placeholder_bar(("activity-tile-detail", index), 120., TextSize::Xxs, Surface::Card, cx));
+                return cell
+                    .child(placeholder_bar(("activity-tile-value", index), 72., value_size, Surface::Background, cx))
+                    .child(placeholder_bar(
+                        ("activity-tile-detail", index),
+                        120.,
+                        TextSize::Xxs,
+                        Surface::Background,
+                        cx,
+                    ));
             }
-            card.child(
+            cell.child(
                 div()
                     .text_size(value_size)
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1085,7 +1171,7 @@ fn stat_grid(stats: &[ActivityFact], columns: usize, value_size: TextSize, loadi
             .child(div().text_size(TextSize::Xxs).text_color(c.muted_stronger_foreground).child(stat.detail.clone()))
         })
         .collect();
-    grid(cards, columns, 10., true)
+    grid(cells, columns, 24., 20.).px(px(4.))
 }
 
 /// A feature: its name with its variant under it, and how often it was used.
@@ -1138,9 +1224,9 @@ fn separated(rows: Vec<AnyElement>, cx: &App) -> Vec<AnyElement> {
         .collect()
 }
 
-/// The cells in rows of `columns`, each as wide as the others, and as tall as its row's tallest
-/// when `equal_heights`.
-fn grid(cells: Vec<Div>, columns: usize, spacing: f32, equal_heights: bool) -> Div {
+/// The cells in rows of `columns`, `spacing` apart and the rows `row_spacing`, each as wide as the
+/// others.
+fn grid(cells: Vec<Div>, columns: usize, spacing: f32, row_spacing: f32) -> Div {
     let columns = columns.max(1);
     let mut cells = cells.into_iter().peekable();
     let mut rows = Vec::new();
@@ -1150,7 +1236,7 @@ fn grid(cells: Vec<Div>, columns: usize, spacing: f32, equal_heights: bool) -> D
         rows.push(
             div()
                 .flex()
-                .when(!equal_heights, |row| row.items_start())
+                .items_start()
                 .gap(px(spacing))
                 .children(
                     row.into_iter().map(|cell| div().flex_1().min_w_0().flex().flex_col().child(cell.flex_grow(1.))),
@@ -1158,7 +1244,7 @@ fn grid(cells: Vec<Div>, columns: usize, spacing: f32, equal_heights: bool) -> D
                 .children((0..empty).map(|_| div().flex_1().min_w_0())),
         );
     }
-    div().flex().flex_col().gap(px(spacing)).children(rows)
+    div().flex().flex_col().gap(px(row_spacing)).children(rows)
 }
 
 /// A part of the whole as a thin bar across what it is given.
@@ -1172,8 +1258,37 @@ fn share_bar(share: f64, color: Hsla, c: &Colors) -> Div {
         .child(div().w(relative(share)).min_w(px(if share > 0. { 4. } else { 0. })).h_full().rounded_full().bg(color))
 }
 
-fn shown_sources(report: &ActivityReport, measure: Measure) -> impl Iterator<Item = &ActivitySource> {
-    report.sources.iter().filter(move |source| measure.total(source) > 0.)
+fn shown_sources(report: &ActivityReport, measure: Measure, split: Split) -> impl Iterator<Item = &ActivitySource> {
+    let sources = match split {
+        Split::Source => &report.sources[..],
+        Split::Project => measure.projects(report),
+    };
+    sources.iter().filter(move |source| measure.total(source) > 0.)
+}
+
+/// A source with its total, or its amount in the bucket `index`, in the room of the widest it can show; `apart`
+/// puts the amount at the row's end.
+fn legend_item(source: &ActivitySource, measure: Measure, index: Option<usize>, apart: bool, cx: &App) -> Div {
+    let c = colors(cx);
+    let legend = measure.legend(source);
+    let shown = index.and_then(|index| legend.points.get(index)).unwrap_or(&legend.total).clone();
+    let amount = holding(&legend.shapes, Some(shown))
+        .flex_shrink_0()
+        .text_color(c.muted_foreground)
+        .font_features(tabular_numbers());
+    let amount = if apart { amount.items_end() } else { amount.items_start() };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .whitespace_nowrap()
+        .child(dot(chart_color(source.color, c)))
+        .when(!source.symbol.is_empty(), |item| {
+            item.child(icons::symbol(symbol_name(&source.symbol), IconSize::Xs).text_color(c.muted_foreground))
+        })
+        .child(middle_truncated(source.label.clone()).flex_shrink(1.).text_color(c.foreground))
+        .when(apart, |item| item.child(div().flex_1().min_w(px(8.))))
+        .child(amount)
 }
 
 /// Each bucket's sources stacked from the first, the bucket the pointer is over in full and the
@@ -1196,14 +1311,18 @@ fn paint_bars(
     for index in 0..count {
         let alpha = pointed.map_or(1., |pointed| if pointed == index { 1. } else { dimmed });
         let x = bounds.origin.x + px(band * index as f32 + (band - bar) / 2.);
+        let filled: Vec<usize> = (0..series.len()).filter(|order| series[*order].1[index] > 0.).collect();
         let mut base = height;
-        for (color, values) in series {
+        for &order in &filled {
+            let (color, values) = &series[order];
             let tall = height * (values[index] / top) as f32;
-            if tall <= 0. {
-                continue;
-            }
-            let segment = Bounds::new(point(x, bounds.origin.y + px(base - tall)), size(px(bar), px(tall)));
-            window.paint_quad(fill(segment, color.opacity(alpha)).corner_radii(px(2.)));
+            let upper = filled.last() == Some(&order);
+            let gap = if upper { 0. } else { 1. };
+            let segment =
+                Bounds::new(point(x, bounds.origin.y + px(base - tall + gap)), size(px(bar), px((tall - gap).max(0.))));
+            let round = px(if upper { 2. } else { 0. });
+            let corners = Corners { top_left: round, top_right: round, ..Default::default() };
+            window.paint_quad(fill(segment, color.opacity(alpha)).corner_radii(corners));
             base -= tall;
         }
     }
@@ -1234,7 +1353,7 @@ fn outcome_color(name: &str, c: &Colors) -> Hsla {
 
 fn level_fill(level: u8, c: &Colors) -> Hsla {
     match level {
-        0 => Surface::Card.layer(Layer::Control, c),
+        0 => Surface::Background.layer(Layer::Control, c),
         1 => c.at(c.chart_1, Opacity::ColorTintChart),
         2 => c.at(c.chart_1, Opacity::ColorTintChartStronger),
         3 => c.at(c.chart_1, Opacity::ColorTintChartStrongest),

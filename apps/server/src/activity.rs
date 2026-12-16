@@ -511,9 +511,10 @@ impl Store {
         let action_buckets = {
             let mut statement = connection.prepare(&format!(
                 "SELECT CAST((at + ?3) / ?4 AS INTEGER) AS bucket, actor, device, feature, variant, COUNT(*),
-                        SUM(path = 'direct'), SUM(path = 'relay'), COALESCE(SUM(rtt_ms), 0), COUNT(rtt_ms)
+                        SUM(path = 'direct'), SUM(path = 'relay'), COALESCE(SUM(rtt_ms), 0), COUNT(rtt_ms),
+                        CASE WHEN feature = 'message' THEN COALESCE(project_id, '') ELSE '' END AS project
                  FROM {actions} WHERE at >= ?1 AND at < ?2
-                 GROUP BY bucket, actor, device, feature, variant ORDER BY bucket"
+                 GROUP BY bucket, actor, device, feature, variant, project ORDER BY bucket"
             ))?;
             let rows = statement.query_map(params![since, until, offset, size, origin], |row| {
                 Ok(ActionBucket {
@@ -527,6 +528,7 @@ impl Store {
                     relay: row.get::<_, Option<u32>>(7)?.unwrap_or_default(),
                     rtt_ms: row.get::<_, i64>(8)? as u64,
                     timed: row.get(9)?,
+                    project_id: row.get(10)?,
                 })
             })?;
             rows.collect::<rusqlite::Result<Vec<_>>>()?

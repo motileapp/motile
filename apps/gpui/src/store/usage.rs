@@ -106,6 +106,12 @@ pub struct ActivityReport {
     pub starts: Vec<f64>,
     pub tiles: Vec<ActivityFact>,
     pub sources: Vec<ActivitySource>,
+    /// The same work by project in each measure: the biggest five, then the rest as one.
+    #[serde(default)]
+    pub project_sources: ActivityProjectSources,
+    /// All the work in each measure, the user's time on several devices at once counted once.
+    #[serde(default)]
+    pub totals: ActivityTotals,
     /// Where the chart of the user's time, and of the agents', draws its lines.
     pub engaged_ticks: Vec<f64>,
     pub second_ticks: Vec<f64>,
@@ -130,12 +136,30 @@ pub struct ActivityFact {
     pub detail: String,
 }
 
-/// Where work came from: a kind of client of the user's, the agents or the servers.
+#[derive(Clone, PartialEq, Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct ActivityProjectSources {
+    pub messages: Vec<ActivitySource>,
+    pub turns: Vec<ActivitySource>,
+    pub engaged: Vec<ActivitySource>,
+    pub time: Vec<ActivitySource>,
+}
+
+#[derive(Clone, PartialEq, Debug, Deserialize, Default)]
+#[serde(default)]
+pub struct ActivityTotals {
+    pub messages: ActivityLegend,
+    pub turns: ActivityLegend,
+    pub engaged: ActivityLegend,
+    pub time: ActivityLegend,
+}
+
+/// Where work came from: a kind of client of the user's, the agents or the servers; or a project.
 #[derive(Clone, PartialEq, Debug, Deserialize)]
 pub struct ActivitySource {
     pub id: String,
     pub label: String,
-    /// The symbol's name in `Symbol.swift`.
+    /// The symbol's name in `Symbol.swift`; empty for a project.
     pub symbol: String,
     /// Which of the six chart colours, from 1.
     pub color: u8,

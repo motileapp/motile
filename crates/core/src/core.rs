@@ -6822,7 +6822,7 @@ impl Core {
                     let Some(link) = server.link.clone() else { continue };
                     let server_id = server.device.public_key.clone();
                     for (id, name) in
-                        self.cache.projects(&server_id).into_iter().map(|p| (p.id, p.name)).chain(bot_names(server))
+                        self.cache.projects(&server_id).into_iter().map(|p| (p.id, p.name)).chain(chat_names(server))
                     {
                         project_names.insert((server_id.clone(), id), name);
                     }
@@ -6887,7 +6887,10 @@ impl Core {
                 });
             }
             Command::Activity { bucket_secs, buckets, utc_offset_secs, servers, kept } => {
-                let key = format!("activity:{}", &usage_key(bucket_secs, buckets, servers.as_ref())["usage:".len()..]);
+                let key = format!(
+                    "activity.projects:{}",
+                    &usage_key(bucket_secs, buckets, servers.as_ref())["usage:".len()..]
+                );
                 let window = usage::Window::ending(now(), bucket_secs, buckets, utc_offset_secs);
                 let grid = activity::Grid::of(&window, now());
                 if kept {
@@ -6895,25 +6898,21 @@ impl Core {
                     let shown = last.map_or_else(|| serde_json::to_value(activity::loading(&window, &grid)), Ok);
                     return self.reply(id, shown.map_err(|error| error.to_string()));
                 }
-                let mut names = activity::Names {
-                    this_device: self.key.public(),
-                    devices: self
-                        .me
-                        .devices
-                        .iter()
-                        .map(|device| (device.public_key.clone(), (device.name.clone(), device.platform.clone())))
-                        .collect(),
-                    ..activity::Names::default()
-                };
+                let mut names = activity::Names::default();
+                names.this_device = self.key.public();
+                names.devices = self
+                    .me
+                    .devices
+                    .iter()
+                    .map(|device| (device.public_key.clone(), (device.name.clone(), device.platform.clone())))
+                    .collect();
                 let (removed, holder) = self.removed_and_holder();
                 let removed: Vec<String> = removed
                     .into_iter()
                     .filter(|origin| servers.as_ref().is_none_or(|ids| ids.contains(origin)))
                     .collect();
                 for origin in &removed {
-                    for project in self.cache.projects(origin) {
-                        names.projects.insert((origin.clone(), project.id), project.name);
-                    }
+                    names.add_projects(origin, &self.cache.projects(origin));
                     let name = self.servers.iter().find(|server| &server.device.public_key == origin);
                     names
                         .servers
@@ -6930,9 +6929,8 @@ impl Core {
                 for server in asked {
                     let Some(link) = server.link.clone() else { continue };
                     let server_id = server.device.public_key.clone();
-                    for (id, name) in
-                        self.cache.projects(&server_id).into_iter().map(|p| (p.id, p.name)).chain(bot_names(server))
-                    {
+                    names.add_projects(&server_id, &self.cache.projects(&server_id));
+                    for (id, name) in chat_names(server) {
                         names.projects.insert((server_id.clone(), id), name);
                     }
                     names.servers.insert(server_id.clone(), server.device.name.clone());
@@ -8816,11 +8814,12 @@ fn view_of(
     }
 }
 
-/// A turn ended after the user last looked, and nothing works on. A thread never opened here
-/// doesn't nag.
-/// The server's bots' names by the projects their turns are counted under.
-fn bot_names(server: &Server) -> impl Iterator<Item = (String, String)> + '_ {
-    server.bots.values().map(|bot| (motile_protocol::wire::bot_project_id(&bot.id), bot.name.clone()))
+/// The names of the server's bots and group chats by the projects their turns are counted under.
+fn chat_names(server: &Server) -> impl Iterator<Item = (String, String)> + '_ {
+    let bots = server.bots.values().map(|bot| (motile_protocol::wire::bot_project_id(&bot.id), bot.name.clone()));
+    let groups =
+        server.groups.values().map(|group| (motile_protocol::wire::group_project_id(&group.id), group.title.clone()));
+    bots.chain(groups)
 }
 
 /// A bot's chat, which is never listed as a thread.

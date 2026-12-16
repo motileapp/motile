@@ -3,7 +3,7 @@
 //! week, how turns ended, and the features used, all ready to draw. The user's time is counted
 //! once however many devices they used at once.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use motile_protocol::activity as features;
 use motile_protocol::wire::{
@@ -19,6 +19,8 @@ const WEEKDAYS: [&str; 7] = ["Mondays", "Tuesdays", "Wednesdays", "Thursdays", "
 const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const HOUR: f64 = 3_600.0;
 const DAY: f64 = 86_400.0;
+/// The projects the chart names, before the rest go together.
+const PROJECTS_SHOWN: usize = 5;
 
 /// What a server said was done: its own, or its copy of a removed server's.
 pub struct Done {
@@ -31,11 +33,63 @@ pub struct Done {
 pub struct Names {
     /// The projects' names by server and project.
     pub projects: HashMap<(String, String), String>,
+    /// The projects' repositories by server and project, which name each alike on every server.
+    repositories: HashMap<(String, String), Repository>,
+    /// The origins a server has more than one clone of, whose clones are told apart by their folders.
+    cloned: HashSet<String>,
     pub servers: HashMap<String, String>,
     /// The account's devices' names and platforms by key.
     pub devices: HashMap<String, (String, String)>,
     /// This client's own device key.
     pub this_device: String,
+}
+
+struct Repository {
+    origin: Option<String>,
+    folder: String,
+    no_project: bool,
+}
+
+impl Names {
+    pub fn add_projects(&mut self, server_id: &str, projects: &[motile_protocol::wire::Project]) {
+        let mut folders: HashMap<(&String, &String), usize> = HashMap::new();
+        for project in projects {
+            let Some(origin) = project.origin.as_ref() else { continue };
+            *folders.entry((origin, &project.name)).or_default() += 1;
+        }
+        let mut origins: HashSet<&String> = HashSet::new();
+        for project in projects {
+            let key = (server_id.to_string(), project.id.clone());
+            let origin = project.origin.as_ref().filter(|origin| folders[&(*origin, &project.name)] == 1);
+            let repository =
+                Repository { origin: origin.cloned(), folder: project.name.clone(), no_project: project.no_project };
+            self.repositories.insert(key.clone(), repository);
+            self.projects.insert(key, project.name.clone());
+            if let Some(origin) = project.origin.as_ref().filter(|origin| !origins.insert(origin)) {
+                self.cloned.insert(origin.clone());
+            }
+        }
+    }
+
+    /// Names the project alike on every server that has it: by its repository's origin, and its
+    /// folder's name too where any server has more than one clone of it. Clones one server can't
+    /// tell apart by their folders stay its own.
+    fn project_key(&self, server_id: &str, project_id: &str) -> String {
+        let key = (server_id.to_string(), project_id.to_string());
+        match self.repositories.get(&key) {
+            Some(Repository { no_project: true, .. }) => "no-project".into(),
+            Some(Repository { origin: Some(origin), folder, .. }) if self.cloned.contains(origin) => {
+                format!("{origin}#{folder}")
+            }
+            Some(Repository { origin: Some(origin), .. }) => origin.clone(),
+            _ => format!("{server_id}/{project_id}"),
+        }
+    }
+
+    fn project_name(&self, server_id: &str, project_id: &str) -> String {
+        let key = (server_id.to_string(), project_id.to_string());
+        self.projects.get(&key).cloned().unwrap_or_else(|| crate::usage::removed_name(project_id).into())
+    }
 }
 
 #[derive(Serialize, Debug, Default, PartialEq)]
@@ -49,6 +103,11 @@ pub struct View {
     /// Each with a point for each of `starts`: the user's messages by the kind of client they came
     /// from, then the turns of the agents and of the subagents, the agents that agents started.
     pub sources: Vec<Source>,
+    /// The same work by project, for each measure.
+    pub project_sources: ProjectSources,
+    /// All the work in each measure, with no shares, where the user's time at once on several
+    /// devices counts once, as its tile does.
+    pub totals: Totals,
     /// Where the chart of the user's time, and of the agents', draws its lines, from 0.
     pub engaged_ticks: Vec<f64>,
     pub second_ticks: Vec<f64>,
@@ -76,14 +135,15 @@ pub struct Tile {
     pub detail: String,
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Source {
     pub id: String,
     pub label: String,
-    /// One of the clients' symbols, by its name in `Symbol.swift`.
+    /// One of the clients' symbols, by its name in `Symbol.swift`; empty for a project.
     pub symbol: &'static str,
     /// Which of the six chart colours, from 1, always the same for a kind of device; 0 is the muted
-    /// colour of clients that didn't say which they are, 7 the agents' colour and 8 its tint.
+    /// colour of clients that didn't say which they are and of the projects put together, 7 the
+    /// agents' colour and 8 its tint.
     pub color: u8,
     pub messages: u32,
     pub turns: u32,
@@ -100,8 +160,26 @@ pub struct Source {
     pub engaged_legend: Legend,
 }
 
+/// The chart's sources by project in each measure: the biggest five with the rest put together
+/// as "Other", which also holds the user's time on no project, or all of them when they are six.
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct ProjectSources {
+    pub messages: Vec<Source>,
+    pub turns: Vec<Source>,
+    pub engaged: Vec<Source>,
+    pub time: Vec<Source>,
+}
+
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct Totals {
+    pub messages: Legend,
+    pub turns: Legend,
+    pub engaged: Legend,
+    pub time: Legend,
+}
+
 /// What the chart's legend says of a source in one measure.
-#[derive(Serialize, Debug, PartialEq, Default)]
+#[derive(Serialize, Debug, Clone, PartialEq, Default)]
 pub struct Legend {
     /// "3h 24m (5%)": its total and its share of all the sources', in whole percentages that add
     /// up to 100.
@@ -517,11 +595,13 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
         .collect();
     let actions: Vec<&ActionBucket> =
         done.iter().flat_map(|done| &done.report.actions).filter(|bucket| bucket.start >= window.since).collect();
-    let messages: Vec<&&ActionBucket> = actions
+    let messages: Vec<(&str, &ActionBucket)> = done
         .iter()
-        .filter(|bucket| bucket.actor == ActorKind::User && bucket.feature == features::MESSAGE)
+        .flat_map(|done| done.report.actions.iter().map(move |bucket| (done.server_id.as_str(), bucket)))
+        .filter(|(_, bucket)| bucket.start >= window.since)
+        .filter(|(_, bucket)| bucket.actor == ActorKind::User && bucket.feature == features::MESSAGE)
         .collect();
-    let message_count: u32 = messages.iter().map(|bucket| bucket.count).sum();
+    let message_count: u32 = messages.iter().map(|(_, bucket)| bucket.count).sum();
     let turn_count: u32 = turns.iter().map(|(_, bucket)| bucket.turns).sum();
     let asked_spans = spans(done, asked, window.until, names, local, every_server);
     let spans: Vec<Span> = asked_spans
@@ -534,7 +614,7 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
     }
 
     let mut sources: Vec<(From, Source)> = Vec::new();
-    for bucket in &messages {
+    for (_, bucket) in &messages {
         let index = source_of(&mut sources, From::of_device(bucket.device.as_deref(), &clients), starts.len());
         let entry = &mut sources[index].1;
         entry.messages += bucket.count;
@@ -573,32 +653,8 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
         a.rank().cmp(&b.rank()).then((y.messages + y.turns).cmp(&(x.messages + x.turns))).then(x.label.cmp(&y.label))
     });
     let mut sources: Vec<Source> = sources.into_iter().map(|(_, source)| source).collect();
-    let count = |value: f64| number(value.max(0.0).round() as u32);
-    let counts = |points: &[u32]| points.iter().map(|point| f64::from(*point)).collect();
-    write_legends(
-        &mut sources,
-        |source| (f64::from(source.messages), counts(&source.message_points)),
-        count,
-        |source, legend| source.message_legend = legend,
-    );
-    write_legends(
-        &mut sources,
-        |source| (f64::from(source.turns), counts(&source.turn_points)),
-        count,
-        |source, legend| source.turn_legend = legend,
-    );
-    write_legends(
-        &mut sources,
-        |source| (source.seconds, source.second_points.clone()),
-        duration,
-        |source, legend| source.second_legend = legend,
-    );
-    write_legends(
-        &mut sources,
-        |source| (source.engaged_seconds, source.engaged_points.clone()),
-        duration,
-        |source, legend| source.engaged_legend = legend,
-    );
+    write_all_legends(&mut sources);
+    let project_sources = project_sources(&messages, &turns, &spans, names, &window, point, starts.len());
 
     let seconds: f64 = turns.iter().map(|(_, bucket)| bucket.seconds).sum();
     let waited: f64 = turns.iter().map(|(_, bucket)| bucket.waited_secs).sum();
@@ -606,6 +662,7 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
     let together_asked = together(&asked_spans);
     let together = together(&spans);
     let yours: f64 = together.iter().map(|(start, end)| end - start).sum();
+    let totals = totals(&sources, &together, yours, &window, starts.len());
     let threads: u32 = actions.iter().filter(|bucket| bucket.feature == "thread.new").map(|bucket| bucket.count).sum();
     let measured_since = done
         .iter()
@@ -682,6 +739,8 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
         starts,
         tiles,
         sources,
+        project_sources,
+        totals,
         engaged_ticks,
         second_ticks,
         clients: client_rows,
@@ -842,33 +901,49 @@ fn day(at: f64, utc_offset_secs: i32) -> String {
         .unwrap_or_default()
 }
 
-/// The projects, each with the user's time on it and how long the agents worked on it.
+/// A project on every server that has it.
+struct ProjectTotal {
+    key: String,
+    name: String,
+    servers: Vec<String>,
+    sums: Sums,
+    yours: f64,
+}
+
+/// The projects, each with the user's time on it and how long the agents worked on it, the same
+/// project on several servers once.
 fn projects(turns: &[(&str, &TurnBucket)], spans: &[Span], names: &Names, turn_count: u32) -> Vec<Line> {
     fn entry<'a>(
-        found: &'a mut Vec<((String, String), Sums, f64)>,
+        found: &'a mut Vec<ProjectTotal>,
+        names: &Names,
         server_id: &str,
         project_id: &str,
-    ) -> &'a mut ((String, String), Sums, f64) {
-        let key = (server_id.to_string(), project_id.to_string());
-        let index = found.iter().position(|(known, _, _)| *known == key).unwrap_or_else(|| {
-            found.push((key, Sums::default(), 0.0));
+    ) -> &'a mut ProjectTotal {
+        let key = names.project_key(server_id, project_id);
+        let index = found.iter().position(|known| known.key == key).unwrap_or_else(|| {
+            let name = names.project_name(server_id, project_id);
+            found.push(ProjectTotal { key, name, servers: Vec::new(), sums: Sums::default(), yours: 0.0 });
             found.len() - 1
         });
-        &mut found[index]
+        let total = &mut found[index];
+        if !total.servers.iter().any(|known| known == server_id) {
+            total.servers.push(server_id.to_string());
+        }
+        total
     }
     let mut found = Vec::new();
     for (server_id, bucket) in turns {
-        entry(&mut found, server_id, &bucket.project_id).1.add(bucket);
+        entry(&mut found, names, server_id, &bucket.project_id).sums.add(bucket);
     }
     for span in spans.iter().filter(|span| !span.project_id.is_empty()) {
-        entry(&mut found, &span.server_id, &span.project_id).2 += span.end - span.start;
+        entry(&mut found, names, &span.server_id, &span.project_id).yours += span.end - span.start;
     }
-    let several_servers = found.iter().any(|((server, _), _, _)| *server != found[0].0.0);
+    let several_servers = found.iter().flat_map(|total| &total.servers).any(|server| *server != found[0].servers[0]);
     let mut lines: Vec<(f64, Line)> = found
         .into_iter()
-        .map(|((server_id, project_id), sums, yours)| {
-            let name = names.projects.get(&(server_id.clone(), project_id.clone())).cloned();
-            let server = several_servers
+        .map(|ProjectTotal { name, servers, sums, yours, .. }| {
+            let server_id = servers[0].clone();
+            let server = (several_servers && servers.len() == 1)
                 .then(|| names.servers.get(&server_id).cloned().unwrap_or_else(|| "Unknown server".into()));
             let mut detail = Vec::new();
             if yours >= 60.0 {
@@ -878,7 +953,7 @@ fn projects(turns: &[(&str, &TurnBucket)], spans: &[Span], names: &Names, turn_c
                 detail.push(format!("Agents {}", duration(sums.seconds)));
             }
             let line = Line {
-                name: name.unwrap_or_else(|| crate::usage::removed_name(&project_id).into()),
+                name,
                 agent: None,
                 server_id: Some(server_id),
                 server,
@@ -899,11 +974,17 @@ fn source_of(sources: &mut Vec<(From, Source)>, from: From, points: usize) -> us
     if let Some(index) = sources.iter().position(|(known, _)| *known == from) {
         return index;
     }
-    let source = Source {
-        id: from.id(),
-        label: from.label(),
-        symbol: from.symbol(),
-        color: from.color(),
+    let source = blank_source(from.id(), from.label(), from.symbol(), from.color(), points);
+    sources.push((from, source));
+    sources.len() - 1
+}
+
+fn blank_source(id: String, label: String, symbol: &'static str, color: u8, points: usize) -> Source {
+    Source {
+        id,
+        label,
+        symbol,
+        color,
         messages: 0,
         turns: 0,
         seconds: 0.0,
@@ -916,9 +997,199 @@ fn source_of(sources: &mut Vec<(From, Source)>, from: From, points: usize) -> us
         turn_legend: Legend::default(),
         second_legend: Legend::default(),
         engaged_legend: Legend::default(),
+    }
+}
+
+/// The work by project, with what was on no project under the empty id.
+fn project_sources(
+    messages: &[(&str, &ActionBucket)],
+    turns: &[(&str, &TurnBucket)],
+    spans: &[Span],
+    names: &Names,
+    window: &Window,
+    point: impl Fn(f64) -> Option<usize>,
+    points: usize,
+) -> ProjectSources {
+    let mut found: Vec<Source> = Vec::new();
+    for (server_id, bucket) in messages {
+        let entry = project_entry(&mut found, names, server_id, &bucket.project_id, points);
+        entry.messages += bucket.count;
+        if let Some(point) = point(bucket.start) {
+            entry.message_points[point] += bucket.count;
+        }
+    }
+    for (server_id, bucket) in turns {
+        let entry = project_entry(&mut found, names, server_id, &bucket.project_id, points);
+        entry.turns += bucket.turns;
+        entry.seconds += bucket.seconds;
+        if let Some(point) = point(bucket.start) {
+            entry.turn_points[point] += bucket.turns;
+            entry.second_points[point] += bucket.seconds;
+        }
+    }
+    for span in spans {
+        let entry = project_entry(&mut found, names, &span.server_id, &span.project_id, points);
+        entry.engaged_seconds += span.end - span.start;
+        split(span.start, span.end, window.since, f64::from(window.bucket_secs), |point, seconds| {
+            if let Some(point) = usize::try_from(point).ok().and_then(|point| entry.engaged_points.get_mut(point)) {
+                *point += seconds;
+            }
+        });
+    }
+    let measures: [fn(&Source) -> f64; 4] = [
+        |source| f64::from(source.messages),
+        |source| f64::from(source.turns),
+        |source| source.engaged_seconds,
+        |source| source.seconds,
+    ];
+    let colors = project_colors(&found, &measures);
+    let [messages, turns, engaged, time] = measures.map(|total| biggest(&found, total, &colors, points));
+    ProjectSources { messages, turns, engaged, time }
+}
+
+/// The chart colours of the six projects with the biggest part of the work in all the measures
+/// together, so that each keeps its colour from one measure to the next.
+fn project_colors(found: &[Source], measures: &[fn(&Source) -> f64]) -> HashMap<String, u8> {
+    let whole: Vec<f64> = measures.iter().map(|total| found.iter().map(total).sum::<f64>().max(1.0)).collect();
+    let part = |source: &Source| measures.iter().zip(&whole).map(|(total, whole)| total(source) / whole).sum::<f64>();
+    let mut named: Vec<&Source> = found.iter().filter(|source| !source.id.is_empty()).collect();
+    named.sort_by(|a, b| part(b).total_cmp(&part(a)).then(a.label.cmp(&b.label)));
+    named
+        .iter()
+        .take(PROJECTS_SHOWN + 1)
+        .enumerate()
+        .map(|(index, source)| (source.id.clone(), index as u8 + 1))
+        .collect()
+}
+
+/// A project's source among `found`, by the key that names it alike on every server; the work on
+/// no project has the empty one.
+fn project_entry<'a>(
+    found: &'a mut Vec<Source>,
+    names: &Names,
+    server_id: &str,
+    project_id: &str,
+    points: usize,
+) -> &'a mut Source {
+    let key = if project_id.is_empty() { String::new() } else { names.project_key(server_id, project_id) };
+    let index = found.iter().position(|known| known.id == key).unwrap_or_else(|| {
+        let label = if key.is_empty() { String::new() } else { names.project_name(server_id, project_id) };
+        found.push(blank_source(key, label, "", 0, points));
+        found.len() - 1
+    });
+    &mut found[index]
+}
+
+/// The projects with any of the measure `total` gives, the biggest first, and the rest together as
+/// "Other" once there are more than one more than are named. Each takes its colour of `colors`, or
+/// one none of the others shown has.
+fn biggest(found: &[Source], total: fn(&Source) -> f64, colors: &HashMap<String, u8>, points: usize) -> Vec<Source> {
+    let mut named: Vec<&Source> = found.iter().filter(|source| !source.id.is_empty() && total(source) > 0.0).collect();
+    named.sort_by(|a, b| total(b).total_cmp(&total(a)).then(a.label.cmp(&b.label)));
+    let nowhere = found.iter().find(|source| source.id.is_empty() && total(source) > 0.0);
+    let shown = if named.len() <= PROJECTS_SHOWN + 1 && nowhere.is_none() { named.len() } else { PROJECTS_SHOWN };
+    let mut sources: Vec<Source> = named.iter().take(shown).map(|source| (*source).clone()).collect();
+    let mut taken: Vec<u8> = sources.iter().filter_map(|source| colors.get(&source.id).copied()).collect();
+    for source in &mut sources {
+        source.color = colors.get(&source.id).copied().unwrap_or_else(|| {
+            let free = (1..=6).find(|color| !taken.contains(color)).unwrap_or(0);
+            taken.push(free);
+            free
+        });
+    }
+    let rest: Vec<&Source> = named.iter().skip(shown).copied().chain(nowhere).collect();
+    if !rest.is_empty() {
+        let mut other = blank_source("other".into(), "Other".into(), "", 0, points);
+        for source in rest {
+            other.messages += source.messages;
+            other.turns += source.turns;
+            other.seconds += source.seconds;
+            other.engaged_seconds += source.engaged_seconds;
+            add_points(&mut other.message_points, &source.message_points);
+            add_points(&mut other.turn_points, &source.turn_points);
+            add_points(&mut other.second_points, &source.second_points);
+            add_points(&mut other.engaged_points, &source.engaged_points);
+        }
+        sources.push(other);
+    }
+    write_all_legends(&mut sources);
+    sources
+}
+
+fn add_points<T: Copy + std::ops::AddAssign>(into: &mut [T], from: &[T]) {
+    into.iter_mut().zip(from).for_each(|(into, from)| *into += *from);
+}
+
+fn totals(sources: &[Source], together: &[(f64, f64)], yours: f64, window: &Window, points: usize) -> Totals {
+    let count = |value: f64| number(value.max(0.0).round() as u32);
+    let sum = |of: fn(&Source) -> (f64, Vec<f64>)| {
+        sources.iter().map(of).fold((0.0, vec![0.0; points]), |(total, mut points), (more, at)| {
+            add_points(&mut points, &at);
+            (total + more, points)
+        })
     };
-    sources.push((from, source));
-    sources.len() - 1
+    let (messages, message_points) = sum(|source| (f64::from(source.messages), counts(&source.message_points)));
+    let (turns, turn_points) = sum(|source| (f64::from(source.turns), counts(&source.turn_points)));
+    let (seconds, second_points) = sum(|source| (source.seconds, source.second_points.clone()));
+    let mut engaged_points = vec![0.0; points];
+    for (start, end) in together {
+        split(*start, *end, window.since, f64::from(window.bucket_secs), |point, seconds| {
+            if let Some(point) = usize::try_from(point).ok().and_then(|point| engaged_points.get_mut(point)) {
+                *point += seconds;
+            }
+        });
+    }
+    Totals {
+        messages: total_legend(messages, message_points, count),
+        turns: total_legend(turns, turn_points, count),
+        engaged: total_legend(yours, engaged_points, duration),
+        time: total_legend(seconds, second_points, duration),
+    }
+}
+
+fn total_legend(total: f64, points: Vec<f64>, amount: impl Fn(f64) -> String) -> Legend {
+    let total = amount(total);
+    let points: Vec<String> = points.into_iter().map(&amount).collect();
+    let mut shapes: Vec<String> = std::iter::once(&total).chain(&points).map(|text| zeroed(text)).collect();
+    shapes.sort();
+    shapes.dedup();
+    Legend { total, points, shapes }
+}
+
+fn counts(points: &[u32]) -> Vec<f64> {
+    points.iter().map(|point| f64::from(*point)).collect()
+}
+
+fn zeroed(text: &str) -> String {
+    text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()
+}
+
+fn write_all_legends(sources: &mut [Source]) {
+    let count = |value: f64| number(value.max(0.0).round() as u32);
+    write_legends(
+        sources,
+        |source| (f64::from(source.messages), counts(&source.message_points)),
+        count,
+        |source, legend| source.message_legend = legend,
+    );
+    write_legends(
+        sources,
+        |source| (f64::from(source.turns), counts(&source.turn_points)),
+        count,
+        |source, legend| source.turn_legend = legend,
+    );
+    write_legends(
+        sources,
+        |source| (source.seconds, source.second_points.clone()),
+        duration,
+        |source, legend| source.second_legend = legend,
+    );
+    write_legends(
+        sources,
+        |source| (source.engaged_seconds, source.engaged_points.clone()),
+        duration,
+        |source, legend| source.engaged_legend = legend,
+    );
 }
 
 /// Writes each source's legend of the measure `of` gives the total and the points of.
@@ -939,10 +1210,7 @@ fn write_legends(
         let total = shown(*total, totals[row]);
         let points: Vec<String> =
             values.iter().zip(&at).map(|(value, percents)| shown(*value, percents[row])).collect();
-        let mut shapes: Vec<String> = std::iter::once(&total)
-            .chain(&points)
-            .map(|text| text.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect())
-            .collect();
+        let mut shapes: Vec<String> = std::iter::once(&total).chain(&points).map(|text| zeroed(text)).collect();
         shapes.sort();
         shapes.dedup();
         set(source, Legend { total, points, shapes });
@@ -950,7 +1218,7 @@ fn write_legends(
 }
 
 fn client_rows(
-    messages: &[&&ActionBucket],
+    messages: &[(&str, &ActionBucket)],
     turns: &[(&str, &TurnBucket)],
     spans: &[Span],
     clients: &HashMap<String, ClientRecord>,
@@ -971,7 +1239,7 @@ fn client_rows(
         seen.entry(span.device.clone()).or_default().engaged += span.end - span.start;
     }
     let engaged_total: f64 = seen.values().map(|seen| seen.engaged).sum();
-    for bucket in messages {
+    for (_, bucket) in messages {
         let Some(device) = &bucket.device else { continue };
         let entry = seen.entry(device.clone()).or_default();
         entry.messages += bucket.count;
@@ -1175,7 +1443,7 @@ fn busiest(when: &[(String, Tally)], weight: fn(&Tally) -> f64, what: &str) -> O
     Some(format!("{what} {phrase}"))
 }
 
-fn facts(turns: &[(&str, &TurnBucket)], messages: &[&&ActionBucket], turn_count: u32) -> Vec<Fact> {
+fn facts(turns: &[(&str, &TurnBucket)], messages: &[(&str, &ActionBucket)], turn_count: u32) -> Vec<Fact> {
     let sum = |value: fn(&TurnBucket) -> u64| -> u64 { turns.iter().map(|(_, bucket)| value(bucket)).sum() };
     let tools = sum(|bucket| u64::from(bucket.tools));
     let steers = sum(|bucket| u64::from(bucket.steers));
@@ -1184,10 +1452,10 @@ fn facts(turns: &[(&str, &TurnBucket)], messages: &[&&ActionBucket], turn_count:
     let output = sum(|bucket| bucket.output_tokens);
     let reasoning = sum(|bucket| bucket.reasoning_tokens);
     let fast: u32 = turns.iter().filter(|(_, bucket)| bucket.fast).map(|(_, bucket)| bucket.turns).sum();
-    let reached: u32 = messages.iter().map(|bucket| bucket.direct + bucket.relay).sum();
-    let direct: u32 = messages.iter().map(|bucket| bucket.direct).sum();
-    let timed: u32 = messages.iter().map(|bucket| bucket.timed).sum();
-    let rtt: u64 = messages.iter().map(|bucket| bucket.rtt_ms).sum();
+    let reached: u32 = messages.iter().map(|(_, bucket)| bucket.direct + bucket.relay).sum();
+    let direct: u32 = messages.iter().map(|(_, bucket)| bucket.direct).sum();
+    let timed: u32 = messages.iter().map(|(_, bucket)| bucket.timed).sum();
+    let rtt: u64 = messages.iter().map(|(_, bucket)| bucket.rtt_ms).sum();
     let per_turn = |value: u64| format!("{:.1} a turn", value as f64 / f64::from(turn_count.max(1)));
     let mut facts = vec![Fact { label: "Tool calls".into(), value: number(tools as u32), detail: per_turn(tools) }];
     facts.push(Fact {
@@ -1477,12 +1745,15 @@ mod tests {
             relay: 0,
             rtt_ms: if device.is_some() { 20 * u64::from(count) } else { 0 },
             timed: if device.is_some() { count } else { 0 },
+            project_id: if feature == features::MESSAGE { "p".into() } else { String::new() },
         }
     }
 
     fn names() -> Names {
         Names {
             projects: HashMap::from([(("studio".into(), "p".into()), "Motile".into())]),
+            repositories: HashMap::new(),
+            cloned: HashSet::new(),
             servers: HashMap::from([("studio".into(), "Studio".into())]),
             devices: HashMap::from([
                 ("mac".into(), ("Studio Mac".into(), "macos".into())),
@@ -1571,6 +1842,84 @@ mod tests {
         assert_eq!(view.features[0].features[0].label, "Messages sent");
         assert_eq!(view.features[0].features[0].detail, "3 replies · 1 new threads");
         assert_eq!(view.agent_features[0].label, "Agents started");
+    }
+
+    #[test]
+    fn the_chart_by_project_counts_a_project_once_on_every_server_and_puts_the_smallest_together() {
+        let window = Window { since: 0.0, until: DAY, bucket_secs: 86_400, utc_offset_secs: 0 };
+        let worked = |project: &str, turns: u32| TurnBucket {
+            project_id: project.into(),
+            ..turn(0.0, TurnStarter::User, Some("mac"), TurnOutcome::Done, turns, 60.0 * f64::from(turns))
+        };
+        let sent = |project: &str, count: u32| ActionBucket {
+            project_id: project.into(),
+            ..action(0.0, ActorKind::User, Some("mac"), "message", "reply", count)
+        };
+        let studio = ActivityReport {
+            turns: ["a", "b", "c", "d", "e", "f", "g"]
+                .iter()
+                .zip([9, 8, 7, 6, 5, 4, 3])
+                .map(|(project, turns)| worked(project, turns))
+                .collect(),
+            actions: vec![sent("a", 2), sent("b", 1)],
+            ..ActivityReport::default()
+        };
+        let mini = ActivityReport {
+            turns: vec![worked("g-clone", 7)],
+            actions: vec![sent("g-clone", 4)],
+            ..ActivityReport::default()
+        };
+        let project = |id: &str, name: &str, origin: Option<&str>| motile_protocol::wire::Project {
+            id: id.into(),
+            path: format!("/code/{name}"),
+            name: name.into(),
+            branch: None,
+            git: None,
+            icon: None,
+            worktrees: Vec::new(),
+            setup: None,
+            no_project: false,
+            origin: origin.map(str::to_string),
+            created_at: 0.0,
+            voice_words: Vec::new(),
+        };
+        let motile = Some("github.com/motileapp/motile");
+        let site = Some("github.com/motileapp/site");
+        let mut names = names();
+        let mut on_studio: Vec<_> =
+            ["a", "b", "c", "d", "e", "f"].iter().map(|id| project(id, &id.to_uppercase(), None)).collect();
+        on_studio.extend([project("g", "Motile", motile), project("g2", "Motile 2", motile)]);
+        names.add_projects("studio", &on_studio);
+        names.add_projects(
+            "mini",
+            &[project("g-clone", "Motile", motile), project("h", "Site", site), project("h2", "Site", site)],
+        );
+        assert_ne!(names.project_key("mini", "h"), names.project_key("mini", "h2"));
+        let done =
+            [Done { server_id: "studio".into(), report: studio }, Done { server_id: "mini".into(), report: mini }];
+        let view = view(&done, window, grid(&window), &names, &[], true);
+
+        let shown = |sources: &[Source], total: fn(&Source) -> u32| {
+            sources.iter().map(|source| (source.label.clone(), source.color, total(source))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(&view.project_sources.turns, |source| source.turns),
+            [
+                ("Motile".into(), 1, 10),
+                ("A".into(), 2, 9),
+                ("B".into(), 3, 8),
+                ("C".into(), 4, 7),
+                ("D".into(), 5, 6),
+                ("Other".into(), 0, 9),
+            ]
+        );
+        assert_eq!(
+            shown(&view.project_sources.messages, |source| source.messages),
+            [("Motile".into(), 1, 4), ("A".into(), 2, 2), ("B".into(), 3, 1)]
+        );
+        assert_eq!(view.project_sources.messages[0].message_legend.total, "4 (57%)");
+        let motile: Vec<_> = view.projects.iter().filter(|line| line.name == "Motile").collect();
+        assert_eq!((motile.len(), motile[0].turns, motile[0].server.as_deref()), (1, 10, None));
     }
 
     #[test]
@@ -1796,6 +2145,10 @@ mod tests {
 
         let shown = view(&done, window, grid(&window), &names(), &local, true);
         assert_eq!(shown.tiles[0].value, "1h 40m");
+        assert_eq!(
+            (shown.totals.engaged.total.as_str(), shown.totals.engaged.points[1].as_str()),
+            ("1h 40m", "1h 40m")
+        );
         assert_eq!(shown.tiles[0].detail, "Since Jan 2 · Agents: 6×");
         assert_eq!(shown.engaged_ticks, [0.0, 3_600.0, 7_200.0, 10_800.0]);
         let mac = shown.sources.iter().find(|source| source.label == "Mac").unwrap();

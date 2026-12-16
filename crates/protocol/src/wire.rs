@@ -2874,6 +2874,9 @@ pub struct ActionBucket {
     /// The round-trip times added up, of the `timed` uses that knew theirs.
     pub rtt_ms: u64,
     pub timed: u32,
+    /// The project of a message; empty for every other feature, and from a server from before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub project_id: String,
 }
 
 /// What happened in an hour on the asking clock.

@@ -13,6 +13,16 @@ data class ActivityReport(
     val starts: List<Double>,
     val tiles: List<Tile>,
     val sources: List<Source>,
+    /** The same work by project in each measure: the biggest five, then the rest as one. */
+    val projectMessages: List<Source>,
+    val projectTurns: List<Source>,
+    val projectEngaged: List<Source>,
+    val projectTime: List<Source>,
+    /** All the work in each measure, the user's time on several devices at once counted once. */
+    val totalMessages: Legend,
+    val totalTurns: Legend,
+    val totalEngaged: Legend,
+    val totalTime: Legend,
     /** Where the chart of the user's time, and of the agents', draws its lines. */
     val engagedTicks: List<Double>,
     val secondTicks: List<Double>,
@@ -30,11 +40,11 @@ data class ActivityReport(
 ) {
     data class Tile(val label: String, val value: String, val detail: String)
 
-    /** Where work came from: a kind of client of the user's, the agents or the servers. */
+    /** Where work came from: a kind of client of the user's, the agents or the servers; or a project, which has no symbol. */
     data class Source(
         val id: String,
         val label: String,
-        val symbol: Symbol,
+        val symbol: Symbol?,
         val color: Int,
         val messages: Int,
         val turns: Int,
@@ -137,21 +147,30 @@ data class ActivityReport(
                 )
             }
             fun legend(json: JSON?) = Legend(json?.string("total") ?: "", json?.strings("points") ?: emptyList(), json?.strings("shapes") ?: emptyList())
+            fun source(source: JSON) = Source(
+                source.string("id"), source.string("label"), source.string("symbol").takeIf { it.isNotEmpty() }?.let(::symbol), source.int("color"),
+                source.int("messages"), source.int("turns"), source.double("seconds"), source.numbers("message_points"),
+                source.numbers("turn_points"), source.numbers("second_points"), source.double("engaged_seconds"),
+                source.numbers("engaged_points"), legend(source.obj("message_legend")), legend(source.obj("turn_legend")),
+                legend(source.obj("second_legend")), legend(source.obj("engaged_legend")),
+            )
+            val byProject = json.obj("project_sources")
+            val totals = json.obj("totals")
             fun feature(line: JSON) = Feature(line.string("id"), line.string("label"), line.int("count"), line.double("share"), line.string("detail"))
             return ActivityReport(
                 empty = json.bool("empty"),
                 loading = json.bool("loading"),
                 starts = json.numbers("starts"),
                 tiles = json.objects("tiles").map { Tile(it.string("label"), it.string("value"), it.string("detail")) },
-                sources = json.objects("sources").map { source ->
-                    Source(
-                        source.string("id"), source.string("label"), symbol(source.string("symbol")), source.int("color"),
-                        source.int("messages"), source.int("turns"), source.double("seconds"), source.numbers("message_points"),
-                        source.numbers("turn_points"), source.numbers("second_points"), source.double("engaged_seconds"),
-                        source.numbers("engaged_points"), legend(source.obj("message_legend")), legend(source.obj("turn_legend")),
-                        legend(source.obj("second_legend")), legend(source.obj("engaged_legend")),
-                    )
-                },
+                sources = json.objects("sources").map(::source),
+                projectMessages = byProject?.objects("messages")?.map(::source) ?: emptyList(),
+                projectTurns = byProject?.objects("turns")?.map(::source) ?: emptyList(),
+                projectEngaged = byProject?.objects("engaged")?.map(::source) ?: emptyList(),
+                projectTime = byProject?.objects("time")?.map(::source) ?: emptyList(),
+                totalMessages = legend(totals?.obj("messages")),
+                totalTurns = legend(totals?.obj("turns")),
+                totalEngaged = legend(totals?.obj("engaged")),
+                totalTime = legend(totals?.obj("time")),
                 engagedTicks = json.numbers("engaged_ticks"),
                 secondTicks = json.numbers("second_ticks"),
                 clients = json.objects("clients").map { client ->
