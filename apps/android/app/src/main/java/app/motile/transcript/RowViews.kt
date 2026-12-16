@@ -513,12 +513,20 @@ private fun MessageWithMore(more: Boolean, stamp: String?, content: @Composable 
 object QueuedRow {
     /** The room above and below a waiting message; under a row that keeps the gap above it, none above. */
     val room = 14.dp
+
+    /** The room above a waiting message: in a chat a user's message's, none under a row that keeps it. */
+    fun above(row: RowModel, chat: Boolean): Dp = when {
+        row.underLine -> 0.dp
+        !chat -> room
+        (row.kind as? RowModel.Kind.Queued)?.content?.afterOwn == true -> ChatBubble.runGap.dp
+        else -> ChatBubble.speakerGap.dp
+    }
 }
 
 /**
  * A message that waits for the agent: what it says, how it waits, and the buttons that steer the
  * turn with it or take it back into the composer. It stands where the user's messages do, dotted
- * around instead of filled.
+ * around instead of filled, and as close to the others in a chat.
  */
 @Composable
 private fun QueuedRow(row: RowModel, queued: QueuedContent) {
@@ -528,8 +536,8 @@ private fun QueuedRow(row: RowModel, queued: QueuedContent) {
     val hasText = text.isNotEmpty()
     val hasFiles = queued.attachments.isNotEmpty()
     val waiting = row.id == RowModel.pendingID
-    val room = QueuedRow.room
-    Box(Modifier.fillMaxWidth().padding(top = if (row.underLine) 0.dp else room, bottom = room), contentAlignment = Alignment.TopEnd) {
+    val bottom = if (actions.chat) 0.dp else QueuedRow.room
+    Box(Modifier.fillMaxWidth().padding(top = QueuedRow.above(row, actions.chat), bottom = bottom), contentAlignment = Alignment.TopEnd) {
         Column(Modifier.bubbleWidth(bubbleRoom()).dashedBorder(palette.border, Radius.xl)) {
             if (hasText || hasFiles) {
                 Column(
@@ -1296,6 +1304,12 @@ private fun GapRow(row: RowModel) {
 /** The height of every line across the transcript, with room above and below to set it apart. */
 private val lineRowHeight = ControlSize.Large.height + scaled(8f).dp
 
+/** The height of a line across a chat, 4pt further apart from the rows above and below it. */
+internal val chatLineHeight = lineRowHeight + scaled(4f).dp * 2
+
+/** The height of the row's line across: more where it stands apart in a chat. */
+private val RowModel.lineHeight: Dp get() = if (apart) chatLineHeight else lineRowHeight
+
 /** Where the agent summarized its conversation: a line across, broken by a symbol and what it shrank its context from and to. */
 @Composable
 private fun CompactionRow(row: RowModel, label: String) {
@@ -1303,7 +1317,7 @@ private fun CompactionRow(row: RowModel, label: String) {
     val actions = LocalTranscript.current
     val found = actions.model.marks(row.id).within(0, label.length)
     val lineGap = ControlSize.Regular.padding
-    Row(Modifier.fillMaxWidth().height(lineRowHeight), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(row.lineHeight), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).height(1.dp).background(palette.border))
         Spacer(Modifier.width(lineGap))
         Icon(Symbol.ScrollText, ControlSize.Regular.symbol, color = palette.mutedStrongerForeground)
@@ -1344,7 +1358,7 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
     val light = ToolRow.height - 2.dp
     val bleed = (light - symbolSide(symbol)) / 2
     val shape = RoundedCornerShape(Radius.sm)
-    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = lineRowHeight), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = row.lineHeight), contentAlignment = Alignment.Center) {
         val room = maxWidth - (shortestNoteLine + lineGap) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
@@ -1438,10 +1452,10 @@ object WorkingLine {
 
     /**
      * How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble
-     * would be, or right under a row that keeps its own room. A waiting message under it, whose room above is given up
-     * when [queuedUnderLine], stands a speaker's gap under its words, as under a fold.
+     * would be, or right under a row that keeps its own room. A waiting message under it, which keeps [queuedAbove] above
+     * it, stands a speaker's gap under its words, as under a fold.
      */
-    fun chatTop(underRoom: Boolean, queuedUnderLine: Boolean?): Modifier = Modifier.layout { measurable, constraints ->
+    fun chatTop(underRoom: Boolean, queuedAbove: Dp?): Modifier = Modifier.layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
         val cap = android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }
@@ -1449,10 +1463,9 @@ object WorkingLine {
         val speakerGap = ChatBubble.speakerGap.dp.toPx()
         val gap = if (underRoom) 0f else speakerGap
         val top = ceil(gap - (baseline + cap.top)).roundToInt()
-        val height = when (queuedUnderLine) {
+        val height = when (queuedAbove) {
             null -> placeable.height + top
-            true -> (top + baseline + speakerGap).roundToInt()
-            false -> (top + baseline + speakerGap - QueuedRow.room.toPx()).roundToInt()
+            else -> (top + baseline + speakerGap - queuedAbove.toPx()).roundToInt()
         }
         layout(placeable.width, max(0, height)) { placeable.place(0, top) }
     }

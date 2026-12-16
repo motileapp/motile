@@ -169,6 +169,11 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Its column takes the whole width, as a bot's page does, not a reading column's.
     var wide = false
 
+    /// It opens at its first row, as a bot's page does, instead of following the end.
+    var startsAtTop = false {
+        didSet { pinned = !startsAtTop }
+    }
+
     /// A bot's or a group's chat, whose messages sit as close as a messenger's, in a narrower column.
     var chat = false {
         didSet {
@@ -484,7 +489,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let queued = rows[workingIndex]
         guard chat else { return Self.workingHeight + workingTop - 2 + (queued.underLine ? QueuedRowView.room : 0) }
         // A waiting message stands a speaker's gap under the line's words, as under a fold.
-        return max(0, workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : QueuedRowView.room))
+        return max(0, workingTop + working.baseline + ProseRowView.speakerGap - (queued.underLine ? 0 : queued.above))
     }
     /// The speaker's gap the last row keeps under its words, which the room under the rows takes in.
     private var lastGap: CGFloat { !showsWorking && endLineage == 0 && rows.last?.gapBelow == true ? ProseRowView.speakerGap : 0 }
@@ -702,6 +707,7 @@ final class TranscriptView: FlippedView, RowOwner {
         retireLeaving()
         stopGlide()
         pin()
+        if startsAtTop { pinned = false }
         if let place, new.contains(where: { $0.id == place.rowID }) {
             pinned = false
             placed = Anchor(id: place.rowID, delta: place.delta)

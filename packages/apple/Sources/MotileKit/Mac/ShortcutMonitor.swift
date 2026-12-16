@@ -184,6 +184,8 @@ extension AppStore {
         case "rightPanel.close":
             if settings != nil || showsUsage {
                 closeRoute()
+            } else if shownPage != nil {
+                closePage()
             } else if !rightPanel.closeActive() {
                 NSApp.keyWindow?.performClose(nil)
             }

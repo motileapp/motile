@@ -66,6 +66,9 @@ pub struct Row {
     /// that the row under it keeps none of its own.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub gap_below: bool,
+    /// In a chat it is a line across, which stands further apart from the rows around it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub apart: bool,
 }
 
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
@@ -395,6 +398,9 @@ pub enum RowKind {
         attachments: Vec<Attached>,
         /// How it waits: queued or held.
         status: &'static str,
+        /// In a chat it is right under another message of the user's, and keeps a run's gap above it.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        after_own: bool,
     },
 }
 
@@ -1361,6 +1367,7 @@ impl Transcript {
                 under_line: false,
                 in_fold: false,
                 gap_below: false,
+                apart: false,
             }));
         }
         name_servers(&mut shown, &self.places);
@@ -1514,6 +1521,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
                 skills,
                 attachments: attached(&message.attachments, &message.media),
                 status: status(message),
+                after_own: false,
             }
         },
         after: None,
@@ -1521,6 +1529,7 @@ fn queued_rows(queued: &[Queued]) -> Vec<Row> {
         under_line: false,
         in_fold: false,
         gap_below: false,
+        apart: false,
     };
     queued.map(row).collect()
 }
@@ -1551,6 +1560,7 @@ fn put_moved_from(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], moved: Option<&(
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }),
     );
 }
@@ -1614,6 +1624,7 @@ fn put_gaps(rows: &mut Vec<Cow<'_, Row>>, items: &[Item], gaps: &[Range<u64>]) {
                 under_line: false,
                 in_fold: false,
                 gap_below: false,
+                apart: false,
             }),
         );
     }
@@ -1784,6 +1795,7 @@ fn present_turn<'a>(
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }));
         if !open {
             if !part.chat {
@@ -1856,6 +1868,7 @@ fn present_turn<'a>(
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }));
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
@@ -1909,6 +1922,7 @@ fn changes_row(item: &Item, opened: &HashSet<String>) -> Option<Row> {
         under_line: false,
         in_fold: false,
         gap_below: false,
+        apart: false,
     })
 }
 
@@ -2058,6 +2072,7 @@ fn present_agents<'a>(
         under_line: false,
         in_fold: false,
         gap_below: false,
+        apart: false,
     }));
     if !open {
         return;
@@ -2258,6 +2273,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
         under_line: false,
         in_fold: false,
         gap_below: false,
+        apart: false,
     };
     if let ItemKind::Tool { call } = &item.kind
         && let Some(message) = call.sent_to_user()
@@ -2452,6 +2468,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         }));
     }
     if !open {
@@ -2468,6 +2485,7 @@ fn present_message<'a>(rows: &'a [Row], opened: &HashSet<String>, shown: &mut Ve
         under_line: false,
         in_fold: false,
         gap_below: false,
+        apart: false,
     }));
 }
 
@@ -2923,6 +2941,7 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     mark_runs(shown);
     mark_gaps_below(shown);
     mark_under_lines(shown);
+    mark_apart(shown);
     time_after
 }
 
@@ -2961,13 +2980,14 @@ fn in_open_folds(shown: &[Cow<'_, Row>]) -> HashMap<String, bool> {
     inside
 }
 
-/// Marks each message of the user's, or of another sender's, that is right under one of the
-/// same sender's.
+/// Marks each message of the user's, queued ones too, or of another sender's, that is right under
+/// one of the same sender's.
 fn mark_own_runs(shown: &mut [Cow<'_, Row>]) {
     let sender = |row: &Row| match &row.kind {
         RowKind::User { avatar, sender, sender_bot, .. } => {
             Some((*avatar, sender.thread_id.clone(), sender_bot.as_ref().map(|bot| bot.bot_id.clone())))
         }
+        RowKind::Queued { .. } => Some((MessageAvatar::None, String::new(), None)),
         _ => None,
     };
     for index in 1..shown.len() {
@@ -2975,7 +2995,7 @@ fn mark_own_runs(shown: &mut [Cow<'_, Row>]) {
         if sender(&shown[index]) != Some(above) {
             continue;
         }
-        if let RowKind::User { after_own, .. } = &mut shown[index].to_mut().kind {
+        if let RowKind::User { after_own, .. } | RowKind::Queued { after_own, .. } = &mut shown[index].to_mut().kind {
             *after_own = true;
         }
     }
@@ -3044,6 +3064,19 @@ fn mark_under_lines(shown: &mut [Cow<'_, Row>]) {
             continue;
         }
         shown[index].to_mut().under_line = true;
+    }
+}
+
+/// Marks the lines across a chat, which stand further apart.
+fn mark_apart(shown: &mut [Cow<'_, Row>]) {
+    for row in shown.iter_mut() {
+        let line = matches!(
+            row.kind,
+            RowKind::Compaction { .. } | RowKind::ServerNote { .. } | RowKind::Routine { .. } | RowKind::Moved { .. }
+        );
+        if line {
+            row.to_mut().apart = true;
+        }
     }
 }
 
@@ -3125,6 +3158,7 @@ fn put_times(shown: &mut Vec<Cow<'_, Row>>, by_id: &HashMap<&str, &Item>, in_fol
                 under_line: false,
                 in_fold: false,
                 gap_below: false,
+                apart: false,
             };
             shown.insert(index, Cow::Owned(time));
             index += 1;
@@ -3207,6 +3241,7 @@ fn render_markdown(item: &Item, text: &str, mut streaming: Option<&mut HashMap<S
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         });
     }
     rows
@@ -4396,6 +4431,8 @@ mod tests {
             quiet.rows()[4..].iter().all(|row| row.bubble.is_none() && !row.in_fold),
             "its answer is part of the fold, not a message, and it starts where the line does"
         );
+        let routine = quiet.rows().iter().find(|row| matches!(row.kind, RowKind::Routine { .. }));
+        assert!(routine.is_some_and(|row| row.apart), "in a chat its line stands apart, chevron or not");
     }
 
     #[test]
@@ -5423,6 +5460,43 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_s_queued_message_keeps_a_run_s_gap_under_another_of_the_user_s() {
+        let message = |id: &str| Queued {
+            id: id.into(),
+            text: "Also this".into(),
+            attachments: Vec::new(),
+            media: Vec::new(),
+            skills: Vec::new(),
+            held: false,
+            sending: false,
+            notice: None,
+            by: Actor::Unknown,
+            context: None,
+            programs: Vec::new(),
+            side_chats: Vec::new(),
+        };
+        let runs = |chat: &Transcript| {
+            let rows = chat.rows().iter().filter_map(|row| match row.kind {
+                RowKind::User { after_own, .. } => Some(("user", after_own)),
+                RowKind::Queued { after_own, .. } => Some(("queued", after_own)),
+                _ => None,
+            });
+            rows.collect::<Vec<_>>()
+        };
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![item("u", 0, said("Make the images")), assistant("a", 1, "On it.")]);
+        chat.set_queued(vec![message("m1"), message("m2"), message("m3")]);
+        assert_eq!(runs(&chat), [("user", false), ("queued", false), ("queued", true), ("queued", true)]);
+
+        chat.upsert(item("u2", 2, said("Not too fast")), true);
+        assert_eq!(
+            runs(&chat),
+            [("user", false), ("user", false), ("queued", true), ("queued", true), ("queued", true)]
+        );
+    }
+
+    #[test]
     fn a_bot_s_message_after_its_turn_s_fold_starts_a_run_of_its_own() {
         let mut chat = Transcript::new("");
         chat.set_chat(Some(Vec::new()));
@@ -5605,6 +5679,8 @@ mod tests {
             })
             .collect();
         assert_eq!(under_line, [true, false], "a bubble under the routine's line keeps no gap of its own above it");
+        let apart: Vec<bool> = transcript.rows().iter().map(|row| row.apart).collect();
+        assert_eq!(apart, [false, false, true, false, false, false, false], "a line across the chat stands apart");
 
         let mut bot = Transcript::new("");
         bot.set_chat(Some(Vec::new()));

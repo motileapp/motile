@@ -199,6 +199,10 @@ fn close(store: &Entity<Store>, window: AnyWindowHandle, cx: &mut App) {
                 store.close_route();
                 return true;
             }
+            if store.shown_page().is_some() {
+                store.close_page();
+                return true;
+            }
             store.close_active_tab()
         });
         if !closed {

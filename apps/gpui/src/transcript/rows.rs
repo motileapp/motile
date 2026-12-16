@@ -1631,12 +1631,22 @@ fn user_row(
         .into_any_element()
 }
 
+/// The room above and below a waiting message; under a row that keeps the gap above it, none above.
+const QUEUED_ROOM: f32 = 14.;
+
+/// The room above a waiting message: in a chat a user's message's, none under a row that keeps it.
+fn queued_above(row: &Row, chat: bool) -> f32 {
+    match (row.under_line, chat, &row.kind) {
+        (true, ..) => 0.,
+        (false, false, _) => QUEUED_ROOM,
+        (false, true, RowKind::Queued { after_own: true, .. }) => CHAT_RUN_GAP,
+        (false, true, _) => CHAT_SPEAKER_GAP,
+    }
+}
+
 /// A message that waits for the agent: what it says, how it waits, and the buttons that steer
 /// the turn with it or take it back into the composer. It stands where the user's messages do,
-/// dotted around instead of filled.
-/// The room above and below a waiting message; under a row that keeps the gap above it, none above.
-pub(super) const QUEUED_ROOM: f32 = 14.;
-
+/// dotted around instead of filled, and as close to the others in a chat.
 fn queued_row(
     model: &RowModel,
     shown: Message,
@@ -1647,6 +1657,7 @@ fn queued_row(
     cx: &mut App,
 ) -> AnyElement {
     let c = colors(cx);
+    let chat = is_chat(ctx, cx);
     // The buttons are this far from the bubble's right and bottom, this far from the message,
     // and a click this far above them still presses them.
     let (margin, gap, reach) = (10., 18., 4.);
@@ -1721,8 +1732,8 @@ fn queued_row(
                 }),
         );
     div()
-        .pt(px(if model.row.under_line { 0. } else { QUEUED_ROOM }))
-        .pb(px(QUEUED_ROOM))
+        .pt(px(queued_above(&model.row, chat)))
+        .pb(px(if chat { 0. } else { QUEUED_ROOM }))
         .flex()
         .justify_end()
         .child(
@@ -2835,15 +2846,14 @@ pub(super) fn chat_working_top(under: Option<&Row>, cx: &App) -> f32 {
 /// How tall the working line stands over a waiting message in a chat, which puts the message a
 /// speaker's gap under its words, as under a fold.
 pub(super) fn chat_working_over_queued(under: Option<&Row>, queued: &Row, cx: &App) -> f32 {
-    let room = if queued.under_line { 0. } else { QUEUED_ROOM };
-    chat_working_top(under, cx) + working_words(cx).0 + CHAT_SPEAKER_GAP - room
+    chat_working_top(under, cx) + working_words(cx).0 + CHAT_SPEAKER_GAP - queued_above(queued, true)
 }
 
 /// How tall the room is over a waiting message in a chat while the working line stands beside the
 /// name of the member at work, which puts the message a speaker's gap under the name's words.
 pub(super) fn chat_working_beside_name_over_queued(under: Option<&Row>, queued: &Row, cx: &App) -> f32 {
     let Some(member) = under else { return 0. };
-    let room = if queued.under_line { 0. } else { QUEUED_ROOM };
+    let room = queued_above(queued, true);
     let baseline = super::bot_rows::member_name_baseline(member.under_line, true, cx);
     (baseline + CHAT_SPEAKER_GAP - room - super::bot_rows::member_height(member.under_line, true, cx)).max(0.)
 }
@@ -3007,6 +3017,13 @@ fn gap_row(model: &RowModel, ctx: &RowContext, cx: &mut App) -> AnyElement {
 
 /// The height of every line across the transcript, with room above and below to set it apart.
 const LINE_ROW_HEIGHT: f32 = ControlSize::Large.height() + 8.;
+/// The height of a line across a chat, 4pt further apart from the rows above and below it.
+pub(super) const CHAT_LINE_HEIGHT: f32 = LINE_ROW_HEIGHT + 4. * 2.;
+
+/// The height of the row's line across: more where it stands apart in a chat.
+fn line_row_height(row: &Row) -> f32 {
+    if row.apart { CHAT_LINE_HEIGHT } else { LINE_ROW_HEIGHT }
+}
 
 /// Where the agent summarized its conversation: a line across, broken by a symbol and what it came to.
 fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> AnyElement {
@@ -3016,7 +3033,7 @@ fn compaction_row(model: &RowModel, label: &str, ctx: &RowContext, cx: &App) -> 
     let text = marked(format!("{}-label", model.row.id), label, plain, c.muted_stronger_foreground, found, cx);
     let rule = || div().flex_1().h(px(1.)).bg(c.border);
     div()
-        .h(px(LINE_ROW_HEIGHT))
+        .h(px(line_row_height(&model.row)))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding()))
@@ -3101,7 +3118,7 @@ pub(super) fn note_line(
         false => header,
     };
     div()
-        .min_h(px(LINE_ROW_HEIGHT))
+        .min_h(px(line_row_height(&model.row)))
         .flex()
         .items_center()
         .gap(px(ControlSize::Regular.padding() - bleed))
@@ -3242,7 +3259,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Handoff { from, to } => handoff_row(model, from, to, ctx, window, cx),
         RowKind::Compaction { label } => compaction_row(model, label, ctx, cx),
         RowKind::Routine { .. } => super::bot_rows::routine_row(model, ctx, cx),
-        RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, cx),
+        RowKind::Page { .. } => super::bot_rows::page_card_row(model, ctx, window, cx),
         RowKind::Member { .. } => super::bot_rows::member_row(model, None, cx),
         RowKind::Time { label, .. } => super::bot_rows::time_row(label, cx),
         RowKind::ServerNote { .. } => server_note_row(model, ctx, cx),
@@ -3250,7 +3267,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::NoteEnd => div().h(px(NOTE_END_HEIGHT)).into_any_element(),
         RowKind::Gap => gap_row(model, ctx, cx),
         RowKind::Moved { moved } => moved_row(model, moved, ctx, cx),
-        RowKind::Queued { text, skills, attachments, status } => {
+        RowKind::Queued { text, skills, attachments, status, .. } => {
             let files: Vec<AttachedFile> = attachments.iter().map(AttachedFile::from).collect();
             let message = Message { text, links: Vec::new(), skills: prose::skill_ranges(text, skills) };
             queued_row(model, message, &files, status, ctx, window, cx)

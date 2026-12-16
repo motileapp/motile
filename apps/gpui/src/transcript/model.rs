@@ -60,7 +60,7 @@ impl RowModel {
         skills.extend(shown);
         skills.sort_by_key(|chip| chip.start);
         let kind = if queued {
-            RowKind::Queued { text, skills, attachments, status: "Queued" }
+            RowKind::Queued { text, skills, attachments, status: "Queued", after_own: false }
         } else {
             RowKind::User {
                 collapsible: motile_core::render::rows::collapses(&text, &skills),
@@ -86,6 +86,7 @@ impl RowModel {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         })
     }
 
@@ -102,6 +103,7 @@ impl RowModel {
             under_line: false,
             in_fold: false,
             gap_below: false,
+            apart: false,
         })
     }
 
@@ -195,12 +197,13 @@ pub enum Prepared {
     },
 }
 
-/// A message the user wrote, rather than an agent or a bot.
+/// A message the user wrote, rather than an agent or a bot, sent or queued.
 fn is_users_own(row: &Row) -> bool {
-    matches!(
-        &row.kind,
-        RowKind::User { avatar: MessageAvatar::None, sender, sender_bot: None, .. } if sender.thread_id.is_empty()
-    )
+    match &row.kind {
+        RowKind::User { avatar: MessageAvatar::None, sender, sender_bot: None, .. } => sender.thread_id.is_empty(),
+        RowKind::Queued { .. } => true,
+        _ => false,
+    }
 }
 
 /// Makes the rows of an event ready to draw; any other event is handed back as it is.
@@ -807,7 +810,7 @@ impl Transcript {
             {
                 // So it does under the end of a turn's work or a line, which keep the room above it.
                 message.row.under_line = true;
-            } else if let RowKind::User { after_own, .. } = &mut message.row.kind
+            } else if let RowKind::User { after_own, .. } | RowKind::Queued { after_own, .. } = &mut message.row.kind
                 && self.rows.last().is_some_and(|last| is_users_own(&last.row))
             {
                 *after_own = true;

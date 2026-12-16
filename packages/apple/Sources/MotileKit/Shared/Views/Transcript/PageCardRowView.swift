@@ -18,6 +18,7 @@ final class PageCardRowView: RowView {
 
     static var height: CGFloat { cardHeight + gap * 2 }
 
+    private let holder = PageCardHolder()
     private let card = SurfaceView()
     private let tile = SurfaceView()
     private let icon = SymbolView(.layoutDashboard, size: ControlSize.large.symbol, tint: Theme.mutedForeground)
@@ -32,7 +33,8 @@ final class PageCardRowView: RowView {
         card.fill = Theme.backgroundSecondary
         card.stroke = Theme.border
         card.radius = Radius.lg
-        addSubview(card)
+        addSubview(holder)
+        holder.addSubview(card)
         tile.radius = Radius.md
         tile.fill = Theme.backgroundSecondaryAccent
         card.addSubview(tile)
@@ -50,13 +52,15 @@ final class PageCardRowView: RowView {
         ) { [weak self] in self?.open() }
         openButton.takesFirstClick = true
         card.addSubview(openButton)
-        card.pointer = .hand
-        card.takesFirstClick = true
-        card.onPress = { [weak self] _ in self?.open() }
-        card.onHover = { [weak self] point in
+        holder.button = openButton
+        holder.pointer = .hand
+        holder.takesFirstClick = true
+        holder.onPress = { [weak self] _ in self?.open() }
+        holder.onHover = { [weak self] point in
             guard let self else { return }
-            self.card.fill = point != nil ? Theme.backgroundSecondaryAccent : Theme.backgroundSecondary
-            self.tile.fill = point != nil ? Theme.backgroundSecondaryAccentStronger : Theme.backgroundSecondaryAccent
+            let lit = point.map { self.holder.takesPress(at: $0) } ?? false
+            self.card.fill = lit ? Theme.backgroundSecondaryAccent : Theme.backgroundSecondary
+            self.tile.fill = lit ? Theme.backgroundSecondaryAccentStronger : Theme.backgroundSecondaryAccent
         }
     }
 
@@ -69,7 +73,7 @@ final class PageCardRowView: RowView {
         botID = page.botID
         title.string = page.title
         detail.string = page.text
-        card.describe("\(page.title), \(page.text)", button: true)
+        holder.describe("\(page.title), \(page.text)", button: true)
         openButton.dim()
     }
 
@@ -79,7 +83,8 @@ final class PageCardRowView: RowView {
 
     override func layout(width: CGFloat) -> CGFloat {
         let room = margins(above: Self.gap, below: Self.gap)
-        card.frame = CGRect(x: 0, y: room.above, width: min(width, FileCard.widest), height: Self.cardHeight)
+        holder.frame = CGRect(x: 0, y: room.above, width: min(width, FileCard.widest), height: Self.cardHeight)
+        card.frame = holder.bounds
         let bounds = card.bounds
         tile.frame = CGRect(x: Self.inset, y: Self.inset, width: Self.tileSide, height: Self.tileSide)
         icon.frame = tile.bounds
@@ -93,5 +98,16 @@ final class PageCardRowView: RowView {
         title.frame = CGRect(x: x, y: top, width: max(0, end - x), height: Self.lineHeight)
         detail.frame = CGRect(x: x, y: top + Self.lineHeight + 2, width: max(0, end - x), height: Self.lineHeight)
         return room.above + Self.cardHeight + room.below
+    }
+}
+
+/// The card's press and hover, which leave its button to itself, as a file card's do.
+private final class PageCardHolder: FlippedView {
+    weak var button: PlatformView?
+
+    override func takesPress(at point: CGPoint) -> Bool {
+        guard bounds.contains(point) else { return false }
+        guard let button, !button.isHidden else { return true }
+        return !button.frame.contains(point)
     }
 }
