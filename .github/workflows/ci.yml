@@ -145,7 +145,7 @@ jobs:
         with:
           tool: cargo-nextest
       - run: cargo clippy -p motile-server -p motile-protocol -p motile-core --all-targets -- -D warnings
-      - run: cargo nextest run -p motile-server -p motile-protocol -p motile-core --no-fail-fast --slow-timeout 120s
+      - run: cargo nextest run -p motile-server -p motile-protocol -p motile-core --no-fail-fast
 
   # The GPUI app is a Cargo workspace of its own, built against crates/core, for Linux and Windows.
   # Its tests run on Linux, its pictures on Mesa's software Vulkan; Windows is only linted, which

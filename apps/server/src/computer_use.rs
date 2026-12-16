@@ -452,7 +452,7 @@ pub async fn open_privacy_settings(pane: PrivacyPane) -> anyhow::Result<()> {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 fn stand_in() -> bool {
     std::env::var_os(STAND_IN).is_some_and(|path| !path.is_empty())
 }
