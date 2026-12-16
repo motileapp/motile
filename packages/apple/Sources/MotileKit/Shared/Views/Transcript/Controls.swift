@@ -952,7 +952,6 @@ final class GlassButtonView: FlippedView {
         addSubview(glass)
         for view in [light, mark, words, chevron] as [PlatformView] { glass.content.addSubview(view) }
         focusable = true
-        pointer = .hand
         onPress = { [weak self] _ in self?.press() }
         onHover = { [weak self] point in self?.lightUp(point != nil) }
         showSymbol()

@@ -560,7 +560,6 @@ fn file_card(
         .border_1()
         .border_color(surface.border(c))
         .bg(if lit_card { surface.layer(Layer::Control, c) } else { surface.color(c) })
-        .when(!gone, |card| card.cursor_pointer())
         .child(content)
         .child(tile)
         .when_some(tip, |card, tip| card.tooltip(crate::ui::tooltip(tip)))

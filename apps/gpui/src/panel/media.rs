@@ -200,7 +200,6 @@ fn square(
         .flex_none()
         .size(px(side))
         .p(px(GAP / 2.))
-        .cursor_pointer()
         .child(
             div()
                 .relative()

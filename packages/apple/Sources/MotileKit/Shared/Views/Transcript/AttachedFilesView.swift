@@ -129,7 +129,6 @@ final class AttachedFilesView: FlippedView {
             addSubview(picture)
             playButton = OverlayButton(.play, size: .regular, tooltip: "Play") { [weak self] in self?.onPress?(.zero) }
             addSubview(playButton)
-            pointer = .hand
         }
 
         required init?(coder: NSCoder) { fatalError("not used") }

@@ -443,8 +443,6 @@ struct MainView: View {
     /// How far the top bar's content starts from the window's left edge while the sidebar is
     /// hidden: past the window's buttons and the sidebar's.
     private static let pastWindowButtons = 136.0
-    /// How wide the bot's chat may be dragged beside its page.
-    private static let chatBesidePage: ClosedRange<Double> = 340...560
 
     @Environment(AppStore.self) private var store
     @AppStorage(MainView.sidebarHiddenKey) private var sidebarHidden = false
@@ -452,8 +450,6 @@ struct MainView: View {
     @AppStorage("panel.width") private var panelWidth = 460.0
     @State private var sidebarDrag: Double?
     @State private var panelDrag: Double?
-    @AppStorage("page.chatWidth") private var chatWidth = 400.0
-    @State private var chatDrag: Double?
 
     /// A bot's or a group chat's settings are open, as a page in place of the chat.
     private var chatSettingsOpen: Bool { store.bot(store.editingBotID) != nil || store.group(store.editingGroupID) != nil }
@@ -467,11 +463,12 @@ struct MainView: View {
             let maximized = store.rightPanel.isMaximized
             let fits = panelOpen && rest - 1 - Self.threadBesidePanel >= RightPanel.widths.lowerBound
             let beside = fits && !maximized
-            let panelWidths = RightPanel.widths.lowerBound...max(RightPanel.widths.lowerBound, fits ? rest - 1 - Self.threadBesidePanel : rest - 1)
-            let shownPanel = min(panelWidths.upperBound, max(panelWidths.lowerBound, panelDrag ?? panelWidth))
-            // A bot's open page takes the main area, with the bot's chat in a column beside it.
+            // A bot's open page takes the main area, with the bot's chat in the panel beside it,
+            // which never lies over the page unless it is maximized.
             let page = store.shownPage
-            let shownChat = min(Self.chatBesidePage.upperBound, max(Self.chatBesidePage.lowerBound, chatDrag ?? chatWidth))
+            let panelWidths = RightPanel.widths.lowerBound...max(RightPanel.widths.lowerBound, fits || page != nil ? rest - 1 - Self.threadBesidePanel : rest - 1)
+            let shownPanel = min(panelWidths.upperBound, max(panelWidths.lowerBound, panelDrag ?? panelWidth))
+            let chatInPanel = page != nil && panelOpen && store.rightPanel.tabs.active == .chat
             HStack(spacing: 0) {
                 SidebarView()
                     .frame(width: shownWidth)
@@ -484,22 +481,27 @@ struct MainView: View {
                 if let page {
                     BotPageRoute(page: page, titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset)
                         .frame(maxWidth: .infinity)
-                    PaneDivider(width: $chatWidth, dragging: $chatDrag, widths: Self.chatBesidePage, growsLeft: true)
-                        .zIndex(1)
+                        .putAway(maximized)
+                    if panelOpen && !maximized {
+                        PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
+                            .zIndex(1)
+                    }
                 }
                 ThreadPane(
                     titleInset: sidebarHidden && page == nil ? Self.pastWindowButtons : ThreadPane.besideSidebarInset,
-                    besidePanel: beside || page != nil
+                    besidePanel: beside || page != nil,
+                    inPanel: page != nil
                 )
                     // Behind the maximized panel the thread keeps the width it has beside it,
-                    // so the transcript isn't laid out again for a width nobody sees.
-                    .frame(width: page != nil ? shownChat : fits ? rest - 1 - shownPanel : nil)
+                    // so the transcript isn't laid out again for a width nobody sees. Beside a
+                    // page it is the panel's Chat tab, as wide as the panel.
+                    .frame(width: page != nil ? (panelOpen ? (maximized ? rest : shownPanel) : 0) : fits ? rest - 1 - shownPanel : nil)
                     .frame(maxWidth: page != nil ? nil : .infinity, alignment: .leading)
-                    .putAway(maximized)
+                    .putAway(page != nil ? !chatInPanel : maximized)
                     .overlay(alignment: .trailing) {
                         // One panel for all the places it has, so that it is the same one in each.
                         HStack(spacing: 0) {
-                            if !maximized {
+                            if !maximized && page == nil {
                                 PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
                                     .zIndex(1)
                             }
@@ -507,7 +509,7 @@ struct MainView: View {
                                 .frame(width: maximized ? rest : shownPanel)
                         }
                         .background {
-                            if panelOpen && !fits && !maximized {
+                            if panelOpen && !fits && !maximized && page == nil {
                                 ZStack {
                                     Color.themeBackground
                                         .ignoresSafeArea()
@@ -519,7 +521,7 @@ struct MainView: View {
                             }
                         }
                         .environment(\.panelInView, panelOpen)
-                        .putAway(!panelOpen || page != nil)
+                        .putAway(!panelOpen)
                     }
                     .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen)
                     .overlay {
@@ -543,7 +545,7 @@ struct MainView: View {
                     .frame(height: window.safeAreaInsets.top)
                     .offset(y: -window.safeAreaInsets.top)
                     .padding(.trailing, panelButtonsInset)
-                    .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen || page != nil)
+                    .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen)
             }
             .toolbar {
                 if store.settings == nil {

@@ -400,7 +400,6 @@ final class ProgramFlashcardView: ProgramNodeView {
         addSubview(card)
         card.addSubview(face)
         focusable = true
-        pointer = .hand
         onPress = { [weak self] _ in
             guard let self else { return }
             host?.send(nodeID, ["type": "flip"])

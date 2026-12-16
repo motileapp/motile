@@ -48,6 +48,8 @@ pub struct TranscriptView {
     agent: bool,
     /// This transcript is the one of a side chat, shown in the right panel beside its parent.
     side_chat: bool,
+    /// It shows in the right panel: a side chat, or a bot's chat beside its page.
+    in_panel: bool,
     /// The tool calls opened here, to show their input and output.
     expanded: HashSet<String>,
     /// The gap rows and cut tool calls asked for, each once.
@@ -139,6 +141,7 @@ impl TranscriptView {
             model,
             agent,
             side_chat: false,
+            in_panel: false,
             expanded: HashSet::new(),
             fetched: HashSet::new(),
             requested_highlight: HashSet::new(),
@@ -236,13 +239,24 @@ impl TranscriptView {
     /// Room above the first row, which the transcript fades out in: less in the panel, as its
     /// composer has.
     fn top_padding(&self) -> f32 {
-        if self.side_chat { theme::PANEL_COMPOSER_PADDING } else { TOP_PADDING }
+        if self.side_chat || self.in_panel { theme::PANEL_COMPOSER_PADDING } else { TOP_PADDING }
     }
 
     /// How far the rows keep from the sides: in the panel, as far in from its composer as the
     /// thread's are.
     fn side_padding(&self) -> f32 {
-        if self.side_chat { theme::PANEL_COMPOSER_PADDING + theme::COMPOSER_REACH } else { theme::CONTENT_PADDING }
+        if self.side_chat || self.in_panel {
+            theme::PANEL_COMPOSER_PADDING + theme::COMPOSER_REACH
+        } else {
+            theme::CONTENT_PADDING
+        }
+    }
+
+    pub fn set_in_panel(&mut self, in_panel: bool, cx: &mut Context<Self>) {
+        if self.in_panel != in_panel {
+            self.in_panel = in_panel;
+            cx.notify();
+        }
     }
 
     /// The transcript of a side chat, which no find bar covers and no way back leads from.

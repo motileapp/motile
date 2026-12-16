@@ -283,7 +283,6 @@ final class OverlayButton: FlippedView {
         light(false)
         tip = tooltip
         describe(tooltip, button: true)
-        pointer = .hand
         onPress = { _ in action() }
         onHover = { [weak self] point in self?.light(point != nil) }
     }

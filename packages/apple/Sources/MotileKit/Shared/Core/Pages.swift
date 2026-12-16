@@ -67,13 +67,24 @@ extension AppStore {
         core.send("open_page", ["server_id": bot.serverID, "bot_id": bot.id, "slug": slug])
     }
 
-    /// Opens a page of the chat's bot, or of the group chat's member that saved it.
+    /// Opens a page of the chat's bot, or of the group chat's member that saved it, from the
+    /// chat, which goes on beside it in the panel.
     func openPage(_ slug: String, ofChat chatID: String?, botID: String? = nil) {
         guard let bot = bot(botID) ?? bot(ofChat: chatID) else { return }
         openPage(slug, of: bot)
+        #if os(macOS)
+        rightPanel.showChat()
+        #endif
     }
 
+    /// Closes the page. The chat the panel showed beside it takes the window back, without the panel.
     func closePage() {
+        let chatBeside = shownPage != nil && rightPanel.isOpen && rightPanel.tabs.active == .chat
+        endPage()
+        if chatBeside { rightPanel.isOpen = false }
+    }
+
+    private func endPage() {
         guard let open = openPage else { return }
         openPage = nil
         core.send("close_page", ["bot_id": open.botID])
@@ -82,7 +93,7 @@ extension AppStore {
     /// Closes the page as its bot's chat is left, to open it again when the chat is back.
     func leavePage(_ open: OpenPage) {
         leftPages[open.botID] = open.slug
-        closePage()
+        endPage()
     }
 
     /// The open page, while its bot's chat is the open thread.

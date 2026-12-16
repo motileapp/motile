@@ -126,7 +126,6 @@ pub fn page_card_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx
         .border_1()
         .border_color(c.border)
         .bg(if lit { c.background_secondary_accent } else { c.background_secondary })
-        .cursor_pointer()
         .on_hover(crate::ui::track_hover(&card_hover))
         .child(tile)
         .child(words)

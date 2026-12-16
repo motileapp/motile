@@ -625,7 +625,6 @@ fn pressable(element: Stateful<Div>, item: &UiNode, cx: &UiCx, window: &mut Wind
         .when(!enabled, |element| element.opacity(c.opacity(Opacity::Disabled)))
         .when(enabled, |element| {
             element
-                .cursor_pointer()
                 .when(!wash, |element| element.hover(move |style| style.bg(lit)).active(move |style| style.bg(pressed)))
                 .track_focus(&focus)
                 .on_click(move |_, _, cx| sender.send(&node_id, UiEvent::Press, cx))

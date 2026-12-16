@@ -53,7 +53,6 @@ final class PageCardRowView: RowView {
         openButton.takesFirstClick = true
         card.addSubview(openButton)
         holder.button = openButton
-        holder.pointer = .hand
         holder.takesFirstClick = true
         holder.onPress = { [weak self] _ in self?.open() }
         holder.onHover = { [weak self] point in

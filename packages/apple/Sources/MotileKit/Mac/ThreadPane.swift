@@ -12,6 +12,9 @@ struct ThreadPane: View {
     static let besideSidebarInset: CGFloat = 20
     /// The right panel is beside the pane, so the window's last button isn't over it.
     var besidePanel = false
+    /// It is the right panel's Chat tab, beside the bot's page: the panel's tabs are over it, and
+    /// it keeps as close to the sides as the panel's side chats.
+    var inPanel = false
     @State private var renaming: ThreadInfo?
     @State private var deleting: ThreadInfo?
 
@@ -61,19 +64,21 @@ struct ThreadPane: View {
                     .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
             } else {
                 ComposerView()
-                    .padding(.horizontal, Theme.composerPadding)
+                    .padding(.horizontal, inPanel ? Theme.panelComposerPadding : Theme.composerPadding)
                     .padding(.top, TranscriptView.overlayGap)
-                    .padding(.bottom, Self.composerBottomGap)
+                    .padding(.bottom, inPanel ? Theme.panelComposerPadding : Self.composerBottomGap)
                     .frame(maxWidth: .infinity)
                     .transformAnchorPreference(key: ComposerPlace.self, value: .bounds) { $0.room = $1 }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .coordinateSpace(.named(ComposerView.roomSpace))
-        .transcriptBehind(of: store, ofAgent: agent != nil, shown: !isStart, under: [])
+        .transcriptBehind(of: store, ofAgent: agent != nil, inPanel: inPanel, shown: !isStart, under: [])
         .floatingScreen(store)
         .takingDroppedFiles()
-        .overlay(alignment: .topLeading) { topBar }
+        .overlay(alignment: .topLeading) {
+            if !inPanel { topBar }
+        }
         .navigationTitle(store.selectedThread?.title ?? "New Thread")
         .modal(item: $store.committingProject) { project in
             CommitSheet(project: project)

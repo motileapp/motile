@@ -367,7 +367,6 @@ pub fn attached_files(
                         .bg(surface.color(c))
                         .border_1()
                         .border_color(surface.border(c))
-                        .cursor_pointer()
                         .when_some(file.picture().cloned(), |tile, picture| {
                             tile.child(
                                 MediaImage::new(store.clone(), picture)

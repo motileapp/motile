@@ -331,7 +331,6 @@ final class FileCard: FlippedView {
         self.kept = kept
         describe("\(file.name), \(file.detail)", button: kept)
         name.string = file.name
-        pointer = kept ? .hand : .arrow
         onPress = kept ? { [weak self] point in self?.press(at: point) } : nil
         menuActions = kept ? { [weak self] in self?.actions() ?? [] } : nil
         revealButton.dim()

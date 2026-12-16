@@ -3309,8 +3309,8 @@ final class AppStore {
         showsUsage = true
     }
 
-    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, closes a
-    /// bot's page, restores the maximized right panel, or hides a right panel that only has its blank tab. Nothing while
+    /// What Esc does when the focused view claims nothing: drops a dictation, leaves a route, restores
+    /// the maximized right panel, closes a bot's page, or hides a right panel that only has its blank tab. Nothing while
     /// the command panel, the viewer or the branches have it.
     var escapes: (() -> Void)? {
         guard panel == nil, viewing == nil, expandedPage == nil, !showsBranches else { return nil }
@@ -3322,8 +3322,8 @@ final class AppStore {
         #endif
         if let code = codeFindWithKeys, code.shown { return { code.close() } }
         if find.active { return { [self] in closeFind() } }
-        if shownPage != nil { return { [self] in closePage() } }
         if rightPanel.isMaximized { return { [self] in rightPanel.toggleMaximized() } }
+        if shownPage != nil { return { [self] in closePage() } }
         if rightPanel.isOpen, rightPanel.tabs.isBlank { return { [self] in rightPanel.isOpen = false } }
         return nil
     }

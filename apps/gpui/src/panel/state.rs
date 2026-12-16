@@ -45,6 +45,8 @@ pub enum PanelTab {
     Routines,
     /// The programs a bot keeps apart from its chat.
     Pages,
+    /// The bot's chat, beside its page that is open.
+    Chat,
     /// The bots of a group chat.
     Members,
     /// The screen of the thread's server, live, to watch and control.
@@ -113,6 +115,7 @@ impl PanelTab {
             PanelTab::Memory => "memory".into(),
             PanelTab::Routines => "routines".into(),
             PanelTab::Pages => "pages".into(),
+            PanelTab::Chat => "chat".into(),
             PanelTab::Members => "members".into(),
             PanelTab::Screen => "screen".into(),
             PanelTab::PullRequest => "pull_request".into(),
@@ -174,6 +177,7 @@ impl PanelTab {
             PanelTab::Memory => "Memory".into(),
             PanelTab::Routines => "Routines".into(),
             PanelTab::Pages => "Pages".into(),
+            PanelTab::Chat => "Chat".into(),
             PanelTab::Members => "Members".into(),
             PanelTab::Screen => "Screen".into(),
             PanelTab::PullRequest => "Pull Request".into(),
@@ -201,6 +205,7 @@ impl PanelTab {
             PanelTab::Memory => "brain",
             PanelTab::Routines => "repeat",
             PanelTab::Pages => "layout-dashboard",
+            PanelTab::Chat => "message-square",
             PanelTab::Members => "users",
             PanelTab::Screen => "monitor",
             PanelTab::PullRequest | PanelTab::PullRequestNumber(_) | PanelTab::PullRequests => "git-pull-request",
@@ -997,6 +1002,12 @@ impl Store {
             tabs.tabs.push(tab.clone());
             tabs.active = Some(tab);
         });
+        self.set_panel_open(true);
+    }
+
+    /// Shows the bot's chat beside its open page.
+    pub fn show_chat(&mut self) {
+        self.change_tabs(|tabs| tabs.active = Some(PanelTab::Chat));
         self.set_panel_open(true);
     }
 

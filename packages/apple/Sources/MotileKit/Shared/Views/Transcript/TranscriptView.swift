@@ -170,9 +170,6 @@ final class TranscriptView: FlippedView, RowOwner {
         }
     }
 
-    /// Its column takes the whole width, as a bot's page does, not a reading column's.
-    var wide = false
-
     /// It opens at its first row, as a bot's page does, instead of following the end.
     var startsAtTop = false {
         didSet { pinned = !startsAtTop }
@@ -427,7 +424,7 @@ final class TranscriptView: FlippedView, RowOwner {
 
     private var fullColumnWidth: CGFloat {
         let padding = inPanel ? Theme.panelComposerPadding + Theme.composerReach : Theme.contentPadding
-        return max(200, min(bounds.width - padding * 2, wide ? .infinity : Theme.contentWidth))
+        return max(200, min(bounds.width - padding * 2, Theme.contentWidth))
     }
 
     private var columnWidth: CGFloat { fullColumnWidth - facesColumn }
