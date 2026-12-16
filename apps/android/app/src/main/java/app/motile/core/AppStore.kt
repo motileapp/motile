@@ -3470,7 +3470,7 @@ class AppStore(private val context: Context) {
     /**
      * Has the auth server push to this phone while the system lets it notify and the user wants
      * alerts or the ongoing activity, and stops it otherwise. The core sends the registration again
-     * whenever the settings change.
+     * whenever the settings change, and until the auth server takes it.
      */
     fun syncPush() {
         val token = Pushes.token
