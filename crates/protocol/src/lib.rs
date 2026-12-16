@@ -37,7 +37,10 @@ pub const PACKED_ALPN: &[u8] = b"motile/2";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
-pub const PROTOCOL_VERSION: u32 = 60;
+pub const PROTOCOL_VERSION: u32 = 61;
+/// The first protocol whose servers pick the account for new threads and switch accounts at usage
+/// limits themselves.
+pub const ACCOUNT_SWITCHING_PROTOCOL: u32 = 61;
 /// The first protocol whose servers push the phones nothing while the user is active on a client.
 pub const ACTIVE_PROTOCOL: u32 = 60;
 /// The first protocol whose servers keep bots.

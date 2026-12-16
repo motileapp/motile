@@ -6,7 +6,9 @@ use std::time::Duration;
 use gpui_kit::Context;
 use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
-use motile_protocol::wire::{AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request};
+use motile_protocol::wire::{
+    AccountSwitching, AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request,
+};
 
 use super::find::LIT_FOR;
 use super::shortcuts::Shortcuts;
@@ -119,18 +121,6 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
         SettingsSection::General,
         "threads auto archive automatically read old quiet inactive days clean up sidebar",
     ),
-    (
-        "manage-new-threads",
-        "Manage new threads automatically",
-        SettingsSection::General,
-        "provider limits usage accounts switch quota rate",
-    ),
-    (
-        "switch-at-limits",
-        "Switch accounts at usage limits",
-        SettingsSection::General,
-        "provider limits usage accounts move continue quota rate",
-    ),
     ("turn-changes", "Turn changes", SettingsSection::General, "transcript diff files changed edits end of turn hide"),
     ("storage", "Images and videos", SettingsSection::General, "storage cache clear media disk"),
     ("log", "Log", SettingsSection::General, "troubleshooting debug problem connecting logs file"),
@@ -197,6 +187,18 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
         "Continue After Restarts",
         SettingsSection::Servers,
         "restart update crash resume interrupted",
+    ),
+    (
+        "pick-account",
+        "Pick the Account for New Threads",
+        SettingsSection::Servers,
+        "provider limits usage accounts manage automatically switch quota rate room",
+    ),
+    (
+        "switch-accounts",
+        "Switch Accounts at Usage Limits",
+        SettingsSection::Servers,
+        "provider limits usage accounts move continue quota rate room",
     ),
     (
         "computer-use",
@@ -411,26 +413,6 @@ impl Store {
         self.recording_shortcut = None;
     }
 
-    /// Whether a new draft starts on the account of its agent that has used the least of its
-    /// limits.
-    pub fn manages_new_threads(&self) -> bool {
-        self.preferences.bool_or(preferences::MANAGE_NEW_THREADS, false)
-    }
-
-    pub fn set_manages_new_threads(&mut self, on: bool) {
-        self.set_preference(preferences::MANAGE_NEW_THREADS, on);
-    }
-
-    /// Whether the servers move a thread whose account reached its usage limit to the account
-    /// with the most room, and go on there.
-    pub fn switches_accounts_at_limits(&self) -> bool {
-        self.preferences.bool_or(preferences::SWITCH_AT_LIMITS, false)
-    }
-
-    pub fn set_switches_accounts_at_limits(&mut self, on: bool) {
-        self.set_preference(preferences::SWITCH_AT_LIMITS, on);
-    }
-
     /// Whether working threads have a shelf of their own, or stay among the active ones.
     pub fn working_shelf(&self) -> bool {
         self.preferences.bool_or(preferences::WORKING_SHELF, true)
@@ -524,6 +506,8 @@ impl Store {
         let command = Command::SetAllServers {
             continue_after_limits: settings.continue_after_limits,
             continue_after_restarts: settings.continue_after_restarts,
+            pick_account_for_new_threads: settings.pick_account_for_new_threads,
+            switch_accounts_at_limits: settings.switch_accounts_at_limits,
             computer_use: settings.computer_use,
             auto_update: settings.auto_update,
         };
@@ -538,6 +522,16 @@ impl Store {
     /// whose agents a restart cut off.
     pub fn set_continue_settings(&mut self, settings: ContinueSettings, server: &Server) {
         let command = Command::SetContinueSettings { server_id: server.id.clone(), settings };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
+    /// Which account of its agent the server's threads take by themselves.
+    pub fn set_account_switching(&mut self, settings: AccountSwitching, server: &Server) {
+        let command = Command::SetAccountSwitching { server_id: server.id.clone(), settings };
         self.ask(command, |store, result, _| {
             if let Err(error) = result {
                 store.fail(error);
@@ -686,7 +680,7 @@ mod tests {
             SettingsEntry::matching(query, &shortcuts).into_iter().map(|entry| entry.id).collect()
         };
         assert_eq!(ids("THEME"), vec!["appearance"]);
-        assert_eq!(ids("new thread"), vec!["manage-new-threads", "shortcut-chat.new"]);
+        assert_eq!(ids("new thread"), vec!["pick-account", "shortcut-chat.new"]);
         assert_eq!(ids("continue restart"), vec!["continue-restarts"]);
         assert_eq!(ids("alert plan"), vec!["alert-threads"]);
         assert_eq!(ids("routines"), vec!["alert-bots"]);

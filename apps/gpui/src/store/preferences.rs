@@ -11,8 +11,6 @@ use serde_json::{Map, Value};
 use super::Store;
 
 pub const STEERS: &str = "send.steers";
-pub const MANAGE_NEW_THREADS: &str = "providerLimits.manageNewThreads";
-pub const SWITCH_AT_LIMITS: &str = motile_protocol::select::SWITCH_AT_LIMITS;
 pub const WORKING_SHELF: &str = "sidebar.workingShelf";
 pub const TURN_CHANGES: &str = "transcript.turnChanges";
 pub const AUTO_ARCHIVE_DAYS: &str = "threads.autoArchiveDays";
@@ -52,7 +50,7 @@ const LAST_HEARD: &str = "account.preferences";
 /// The names this device kept itself before, by the key it kept each under.
 const KEPT_BEFORE: [(&str, &str); 17] = [
     (STEERS, STEERS),
-    ("manageNewThreads", MANAGE_NEW_THREADS),
+    ("manageNewThreads", "providerLimits.manageNewThreads"),
     (WORKING_SHELF, WORKING_SHELF),
     (TURN_CHANGES, TURN_CHANGES),
     ("integration.linear", "integration.linear"),

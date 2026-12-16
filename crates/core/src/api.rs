@@ -8,10 +8,10 @@ use motile_protocol::auth_api::{PushService, ServerLink, User};
 use motile_protocol::gateway_wire::{AccountChange, Capture, McpChange};
 use motile_protocol::voice::{Device, Provider, VoiceModels, VoiceProvider, VoiceWord};
 use motile_protocol::wire::{
-    Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope, GitAction, GitStage,
-    LinearStateKind, MediaAt, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit, PullRequestSettings,
-    PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap, Thread,
-    WorkflowRunAction, WriterPurpose,
+    AccountSwitching, Activity, Agent, Bucket, ClientForm, ClientInfo, ClientKind, ContinueSettings, DiffScope,
+    GitAction, GitStage, LinearStateKind, MediaAt, MergeMethod, NewThread, Project, PullRequestAction, PullRequestEdit,
+    PullRequestSettings, PullRequestState, Request, RestartWhen, RicracStateKind, RunFilter, ServerInfo, ServerMap,
+    Thread, WorkflowRunAction, WriterPurpose,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -628,6 +628,12 @@ pub enum Command {
         server_id: String,
         settings: ContinueSettings,
     },
+    /// Which account of its agent the server's threads take by themselves: new threads, and threads
+    /// whose account reached its usage limit.
+    SetAccountSwitching {
+        server_id: String,
+        settings: AccountSwitching,
+    },
     /// Lets the server's agents see and use the apps on its screen, from each agent's next start.
     SetComputerUse {
         server_id: String,
@@ -651,6 +657,10 @@ pub enum Command {
     SetAllServers {
         continue_after_limits: bool,
         continue_after_restarts: bool,
+        #[serde(default)]
+        pick_account_for_new_threads: bool,
+        #[serde(default)]
+        switch_accounts_at_limits: bool,
         computer_use: bool,
         #[serde(default)]
         auto_update: bool,

@@ -9,10 +9,6 @@ use std::collections::HashMap;
 
 use crate::wire::{Agent, AgentAccount, AgentLimits, LimitWindow, ModelInfo};
 
-/// The preference, true or false, that has a server move a thread whose account reached its usage
-/// limit to the account of its agent a new thread would start on, and go on there.
-pub const SWITCH_AT_LIMITS: &str = "providerLimits.switchAtLimits";
-
 /// How far ahead a thread is expected to keep working, until its own length was measured.
 pub const HORIZON: f64 = 2.0 * 3600.0;
 /// How much more an account must be able to carry than it is asked to, when what it spends was

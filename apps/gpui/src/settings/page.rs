@@ -12,7 +12,7 @@ use motile_core::api::{SyncState, SyncView};
 use motile_core::computer_use::OpenSettings;
 use motile_core::link::State;
 use motile_protocol::wire::{
-    Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
+    AccountSwitching, Agent, AgentAccount, ContinueSettings, PullRequestSettings, WorktreeCleanup, WriterPurpose,
 };
 
 use super::account_sheet::AccountSheet;
@@ -254,7 +254,6 @@ impl SettingsPage {
             self.messages(cx),
             self.sidebar(cx),
             self.threads(cx),
-            self.provider_limits(cx),
             self.transcript(cx),
             self.storage(cx),
             self.log(cx),
@@ -390,45 +389,6 @@ impl SettingsPage {
         let leading = found_label("auto-archive", "Archive read threads", Some(description.into()), cx);
         let rows = vec![row(vec![leading], vec![menu.into_any_element()]).into_any_element()];
         item_group("auto-archive", "Threads", None, true, rows, cx)
-    }
-
-    /// Whether a new thread starts on the account with the most room, and whether a thread moves
-    /// to it when its own reaches its limit.
-    fn provider_limits(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (manages, switches) = {
-            let store = self.store.read(cx);
-            (store.manages_new_threads(), store.switches_accounts_at_limits())
-        };
-        let store = self.store.clone();
-        let manage = Switch::new("manage-new-threads", manages).on_change(move |on, _, cx| {
-            store.update(cx, |store, cx| {
-                store.set_manages_new_threads(on);
-                cx.notify();
-            })
-        });
-        let store = self.store.clone();
-        let switch = Switch::new("switch-at-limits", switches).on_change(move |on, _, cx| {
-            store.update(cx, |store, cx| {
-                store.set_switches_accounts_at_limits(on);
-                cx.notify();
-            })
-        });
-        let description = "Starts each new thread on the account with the most room.";
-        let manages =
-            found_label("manage-new-threads", "Manage new threads automatically", Some(description.into()), cx);
-        let description =
-            "Moves a thread to the account with the most room when its own reaches its limit, and carries on.";
-        let switches = found_label("switch-at-limits", "Switch accounts at usage limits", Some(description.into()), cx);
-        let rows = vec![
-            switch_row(vec![manages], manage).into_any_element(),
-            divider_on(Surface::Card, cx).into_any_element(),
-            div()
-                .relative()
-                .child(target("switch-at-limits"))
-                .child(switch_row(vec![switches], switch))
-                .into_any_element(),
-        ];
-        item_group("manage-new-threads", "Provider Limits", None, true, rows, cx)
     }
 
     /// Whether a finished turn ends with the files it changed.
@@ -622,6 +582,7 @@ impl SettingsPage {
         groups.push(self.relay(cx));
         groups.extend(self.auto_updating(cx));
         groups.extend(self.continuing(cx));
+        groups.extend(self.account_switching(cx));
         groups.extend(self.computer_use(cx));
         groups.extend(self.full_disk_access(cx));
         groups.extend(self.removed_servers(&removed, cx));
@@ -824,7 +785,7 @@ impl SettingsPage {
             group(
                 "continue-limits",
                 "Continue After Usage Limits",
-                Some("A thread whose agent reached its usage limit goes on once the limit resets"),
+                Some("A thread whose agent reached its usage limit goes on once the limit resets."),
                 true,
                 limits,
                 cx,
@@ -835,6 +796,74 @@ impl SettingsPage {
                 Some("When your server comes back from a restart, agents that were working carry on."),
                 true,
                 restarts,
+                cx,
+            ),
+        ]
+    }
+
+    /// Which account of its agent each server's threads take by themselves: new threads, and threads
+    /// whose account reached its usage limit.
+    fn account_switching(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let servers: Vec<Server> = self
+            .store
+            .read(cx)
+            .servers
+            .iter()
+            .filter(|server| server.connected() && server.keeps_account_switching())
+            .cloned()
+            .collect();
+        if servers.is_empty() {
+            return Vec::new();
+        }
+        let mut new_threads = self.all_servers_row(
+            "pick-account-all",
+            |all| all.pick_account_for_new_threads,
+            |all, on| all.pick_account_for_new_threads = on,
+            cx,
+        );
+        new_threads.extend(self.switch_rows(
+            "pick-account",
+            &servers,
+            self.store.read(cx).all_servers.pick_account_for_new_threads,
+            |server| server.account_switching.new_threads,
+            |store, server, on| {
+                let settings = AccountSwitching { new_threads: on, ..server.account_switching };
+                store.set_account_switching(settings, server)
+            },
+            cx,
+        ));
+        let mut at_limits = self.all_servers_row(
+            "switch-accounts-all",
+            |all| all.switch_accounts_at_limits,
+            |all, on| all.switch_accounts_at_limits = on,
+            cx,
+        );
+        at_limits.extend(self.switch_rows(
+            "switch-accounts",
+            &servers,
+            self.store.read(cx).all_servers.switch_accounts_at_limits,
+            |server| server.account_switching.at_limits,
+            |store, server, on| {
+                let settings = AccountSwitching { at_limits: on, ..server.account_switching };
+                store.set_account_switching(settings, server)
+            },
+            cx,
+        ));
+        vec![
+            group(
+                "pick-account",
+                "Pick the Account for New Threads",
+                Some("New threads start on the account with the most room."),
+                true,
+                new_threads,
+                cx,
+            ),
+            group(
+                "switch-accounts",
+                "Switch Accounts at Usage Limits",
+                Some("A thread whose account reaches its limit goes on with the account with the most room."),
+                true,
+                at_limits,
                 cx,
             ),
         ]

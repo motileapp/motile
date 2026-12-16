@@ -52,10 +52,6 @@ enum class SettingsSection(val raw: String) {
     }
 }
 
-/** What the provider limits' switches do, said under them. */
-const val managesNewThreadsDescription = "Starts each new thread on the account with the most room."
-const val switchesAccountsAtLimitsDescription =
-    "Moves a thread to the account with the most room when its own reaches its limit, and carries on."
 const val workingShelfDescription = "Show working threads on their own shelf."
 const val turnChangesDescription = "Show the files each turn changed at its end."
 
@@ -91,8 +87,6 @@ data class SettingsEntry(
             SettingsEntry("messages", "Sent while the agent works", SettingsSection.General, "messages queue steer interrupt"),
             SettingsEntry("working-shelf", "Working shelf", SettingsSection.General, "sidebar working threads shelf section running monitoring"),
             SettingsEntry("auto-archive", "Archive read threads", SettingsSection.General, "threads auto archive automatically read old quiet inactive days clean up sidebar"),
-            SettingsEntry("manage-new-threads", "Manage new threads automatically", SettingsSection.General, "provider limits usage accounts switch quota rate"),
-            SettingsEntry("switch-at-limits", "Switch accounts at usage limits", SettingsSection.General, "provider limits usage accounts move continue quota rate"),
             SettingsEntry("turn-changes", "Turn changes", SettingsSection.General, "transcript diff files changed edits end of turn hide"),
             SettingsEntry("storage", "Images and videos", SettingsSection.General, "storage cache clear media disk"),
             SettingsEntry("log", "Log", SettingsSection.General, "troubleshooting debug problem connecting logs file"),
@@ -115,9 +109,11 @@ data class SettingsEntry(
             SettingsEntry("links", "Connect Servers", SettingsSection.Servers, "link linked servers canvas command commands agents other server move"),
             SettingsEntry("backup", "Backup", SettingsSection.Servers, "s3 bucket r2 b2 minio storage sync media restore"),
             SettingsEntry("relay", "Relay", SettingsSection.Servers, "iroh relay network connection nat direct"),
-            SettingsEntry("auto-update", "Update automatically", SettingsSection.Servers, "auto update upgrade new version release install"),
-            SettingsEntry("continue-limits", "Continue after usage limits", SettingsSection.Servers, "rate limit reset resume quota wait"),
-            SettingsEntry("continue-restarts", "Continue after restarts", SettingsSection.Servers, "restart update crash resume interrupted"),
+            SettingsEntry("auto-update", "Update Automatically", SettingsSection.Servers, "auto update upgrade new version release install"),
+            SettingsEntry("continue-limits", "Continue After Usage Limits", SettingsSection.Servers, "rate limit reset resume quota wait"),
+            SettingsEntry("continue-restarts", "Continue After Restarts", SettingsSection.Servers, "restart update crash resume interrupted"),
+            SettingsEntry("pick-account", "Pick the Account for New Threads", SettingsSection.Servers, "provider limits usage accounts manage automatically switch quota rate room"),
+            SettingsEntry("switch-accounts", "Switch Accounts at Usage Limits", SettingsSection.Servers, "provider limits usage accounts move continue quota rate room"),
             SettingsEntry("computer-use", "Computer Use", SettingsSection.Servers, "screen apps desktop click type screenshot accessibility cua"),
             SettingsEntry("gateway", "Gateway", SettingsSection.AgentGateway, "add remove replace enroll docker unbind image volume code connected"),
             SettingsEntry("gateway-accounts", "Accounts", SettingsSection.AgentGateway, "claude codex sign in priority accounts pool limits next"),

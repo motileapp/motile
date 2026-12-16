@@ -205,24 +205,6 @@ struct SettingsPage: View {
         }
 
         Section {
-            Toggle(isOn: Bindable(store).managesNewThreads) { SettingsItemTitle("Manage new threads automatically") }
-                .settingsItem("manage-new-threads")
-        } header: {
-            SettingsHeader("Provider Limits")
-        } footer: {
-            Text(managesNewThreadsDescription)
-                .foregroundStyle(Color.themeMutedForeground)
-        }
-
-        Section {
-            Toggle(isOn: Bindable(store).switchesAccountsAtLimits) { SettingsItemTitle("Switch accounts at usage limits") }
-                .settingsItem("switch-at-limits")
-        } footer: {
-            Text(switchesAccountsAtLimitsDescription)
-                .foregroundStyle(Color.themeMutedForeground)
-        }
-
-        Section {
             Toggle(isOn: Bindable(store).showsTurnChanges) { SettingsItemTitle("Turn changes") }
                 .settingsItem("turn-changes")
         } header: {
@@ -406,6 +388,28 @@ struct SettingsPage: View {
                 }
             }
             .settingsTarget("continue-restarts")
+        }
+        let switching = store.servers.filter { $0.state == .connected && $0.keepsAccountSwitching }
+        if !switching.isEmpty {
+            SettingsToggles(
+                "Pick the Account for New Threads", toggle: "Pick the account for new threads", servers: switching,
+                all: allServers(\.pickAccountForNewThreads), caption: "New threads start on the account with the most room."
+            ) { server in
+                Binding { server.picksAccountForNewThreads } set: {
+                    store.setAccountSwitching(newThreads: $0, atLimits: server.switchesAccountsAtLimits, on: server)
+                }
+            }
+            .settingsTarget("pick-account")
+            SettingsToggles(
+                "Switch Accounts at Usage Limits", toggle: "Switch accounts at usage limits", servers: switching,
+                all: allServers(\.switchAccountsAtLimits),
+                caption: "A thread whose account reaches its limit goes on with the account with the most room."
+            ) { server in
+                Binding { server.switchesAccountsAtLimits } set: {
+                    store.setAccountSwitching(newThreads: server.picksAccountForNewThreads, atLimits: $0, on: server)
+                }
+            }
+            .settingsTarget("switch-accounts")
         }
         let computerUse = store.servers.filter { $0.state == .connected && $0.computerUse != nil }
         if !computerUse.isEmpty {

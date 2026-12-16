@@ -43,8 +43,6 @@ import app.motile.core.WriterPurpose
 import app.motile.core.logDescription
 import app.motile.core.matching
 import app.motile.layout.KeyboardFocus
-import app.motile.core.managesNewThreadsDescription
-import app.motile.core.switchesAccountsAtLimitsDescription
 import app.motile.core.turnChangesDescription
 import app.motile.core.workingShelfDescription
 import app.motile.core.autoArchiveChoices
@@ -138,20 +136,6 @@ private fun SettingsGroups.general(store: AppStore) {
             SettingsPicker("Archive read threads", autoArchiveChoices.map { autoArchiveLabel(it) to it }, store.autoArchiveDays, onSelect = store::changeAutoArchiveDays)
         }
     }
-    group("manage-new-threads", header = "Provider Limits") {
-        row("manage-new-threads") {
-            SettingsRow {
-                SettingsItem("Manage new threads automatically", managesNewThreadsDescription, lines = Int.MAX_VALUE)
-                Switch(store.managesNewThreads, store::changeManagesNewThreads)
-            }
-        }
-        row("switch-at-limits") {
-            SettingsRow {
-                SettingsItem("Switch accounts at usage limits", switchesAccountsAtLimitsDescription, lines = Int.MAX_VALUE)
-                Switch(store.switchesAccountsAtLimits, store::changeSwitchesAccountsAtLimits)
-            }
-        }
-    }
     group("turn-changes", header = "Transcript") {
         row("turn-changes") {
             SettingsRow {
@@ -192,6 +176,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     relay(store, navigator, remove)
     autoUpdating(store)
     continuing(store)
+    accountSwitching(store)
     computerUse(store)
     fullDiskAccess(store)
     group("removed-servers", header = "Unlinked") {
@@ -208,7 +193,7 @@ private fun SettingsGroups.autoUpdating(store: AppStore) {
     val servers = store.servers.filter { it.state == Server.State.Connected && it.autoUpdate != null }
     if (servers.isEmpty()) return
     toggles(
-        "auto-update", "Update automatically", servers,
+        "auto-update", "Update Automatically", servers, toggle = "Update automatically",
         caption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there.",
         all = allServers(store, AllServers::autoUpdate) { copy(autoUpdate = it) },
         isOn = { it.autoUpdate == true },
@@ -220,17 +205,35 @@ private fun SettingsGroups.continuing(store: AppStore) {
     val continuing = store.servers.filter { it.state == Server.State.Connected && store.canChooseRestart(it) }
     if (continuing.isEmpty()) return
     toggles(
-        "continue-limits", "Continue after usage limits", continuing,
+        "continue-limits", "Continue After Usage Limits", continuing, toggle = "Continue after usage limits",
         caption = "A thread whose agent reached its usage limit goes on once the limit resets.",
         all = allServers(store, AllServers::continueAfterLimits) { copy(continueAfterLimits = it) },
         isOn = { it.continueAfterLimits },
     ) { server, on -> store.setContinueSettings(afterLimits = on, afterRestarts = server.continueAfterRestarts, server = server) }
     toggles(
-        "continue-restarts", "Continue after restarts", continuing,
+        "continue-restarts", "Continue After Restarts", continuing, toggle = "Continue after restarts",
         caption = "When your server comes back from a restart, agents that were working carry on.",
         all = allServers(store, AllServers::continueAfterRestarts) { copy(continueAfterRestarts = it) },
         isOn = { it.continueAfterRestarts },
     ) { server, on -> store.setContinueSettings(afterLimits = server.continueAfterLimits, afterRestarts = on, server = server) }
+}
+
+/** Which account of its agent each server's threads take by themselves: new threads, and threads whose account reached its usage limit. */
+private fun SettingsGroups.accountSwitching(store: AppStore) {
+    val servers = store.servers.filter { it.state == Server.State.Connected && it.keepsAccountSwitching }
+    if (servers.isEmpty()) return
+    toggles(
+        "pick-account", "Pick the Account for New Threads", servers, toggle = "Pick the account for new threads",
+        caption = "New threads start on the account with the most room.",
+        all = allServers(store, AllServers::pickAccountForNewThreads) { copy(pickAccountForNewThreads = it) },
+        isOn = { it.picksAccountForNewThreads },
+    ) { server, on -> store.setAccountSwitching(newThreads = on, atLimits = server.switchesAccountsAtLimits, server = server) }
+    toggles(
+        "switch-accounts", "Switch Accounts at Usage Limits", servers, toggle = "Switch accounts at usage limits",
+        caption = "A thread whose account reaches its limit goes on with the account with the most room.",
+        all = allServers(store, AllServers::switchAccountsAtLimits) { copy(switchAccountsAtLimits = it) },
+        isOn = { it.switchesAccountsAtLimits },
+    ) { server, on -> store.setAccountSwitching(newThreads = server.picksAccountForNewThreads, atLimits = on, server = server) }
 }
 
 /** A setting turned on for every server, those linked later too, and how to change it. */
@@ -555,6 +558,7 @@ private fun SettingsGroups.toggles(
     id: String,
     title: String,
     servers: List<Server>,
+    toggle: String = title,
     caption: String? = null,
     all: AllServersSetting? = null,
     isOn: (Server) -> Boolean,
@@ -568,7 +572,7 @@ private fun SettingsGroups.toggles(
         }
         val only = servers.singleOrNull()
         if (only != null) {
-            row { SettingsToggle(title, isOn(only)) { set(only, it) } }
+            row { SettingsToggle(toggle, isOn(only)) { set(only, it) } }
             return@group
         }
         for (server in servers) row { SettingsToggle(server.name, isOn(server)) { set(server, it) } }

@@ -71,8 +71,6 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
             Preferences.string(CACHE_KEY)?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
 
         const val STEERS = "send.steers"
-        const val MANAGES_NEW_THREADS = "providerLimits.manageNewThreads"
-        const val SWITCHES_AT_LIMITS = "providerLimits.switchAtLimits"
         const val WORKING_SHELF = "sidebar.workingShelf"
         const val TURN_CHANGES = "transcript.turnChanges"
         const val AUTO_ARCHIVE_DAYS = "threads.autoArchiveDays"
@@ -89,7 +87,7 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         fun newServer(projectKey: String) = "new.server-$projectKey"
 
         private val bools = setOf(
-            STEERS, MANAGES_NEW_THREADS, WORKING_SHELF, TURN_CHANGES, "integration.linear", "integration.ricrac", NEW_WORKTREE,
+            STEERS, "providerLimits.manageNewThreads", WORKING_SHELF, TURN_CHANGES, "integration.linear", "integration.ricrac", NEW_WORKTREE,
         )
         private val strings = setOf(NEW_ACCESS, NEW_PROJECT)
         private val stringPrefixes = listOf("new.model-", "new.effort-", "new.agentAccount-", "new.server-")

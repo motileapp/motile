@@ -1812,10 +1812,10 @@ impl Store {
     /// Starts the draft on the account of its agent that has used the least of its limits and
     /// runs its model, where the settings say so. The next draft starts from the last choice again.
     fn move_to_roomier_account(&self, draft: &mut ThreadDraft) {
-        if !self.manages_new_threads() {
+        let Some(server) = self.server_of(draft) else { return };
+        if !server.account_switching.new_threads {
             return;
         }
-        let Some(server) = self.server_of(draft) else { return };
         let Some((model, account)) = server.roomier_account(draft.model.as_deref(), draft.agent_account.as_deref())
         else {
             return;
