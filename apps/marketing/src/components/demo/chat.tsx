@@ -179,8 +179,8 @@ const OVER_COMPOSER = 10
 
 /**
  * A chat's messages as bubbles in a messenger's column of 680, set as the Mac sets them: 14 on 18
- * lines, a step of 5 between paragraphs, the ink 13 from the bubble's top and bottom and 14 from its
- * sides. In a group, a run of a bot's bubbles is headed by its name in its colour and ends by its face,
+ * lines, a step of 5 between paragraphs, the ink 14 from the bubble's top and bottom, 13 in a pill of
+ * one line, and 16 from its sides. In a group, a run of a bot's bubbles is headed by its name in its colour and ends by its face,
  * which rides the composer's top, as Telegram's avatars do, held beside the run.
  */
 export function ChatTranscript({ chat }: { chat: Chat }) {
@@ -209,11 +209,12 @@ export function ChatTranscript({ chat }: { chat: Chat }) {
                 ) : (
                   <div key={at} className="flex justify-end">
                     <Fitted
-                      className="relative max-w-[min(614px,calc(100%-40px))] rounded-[18px] bg-background-secondary px-3.5 pt-2.5 pb-[9px]"
+                      oneLine={message.oneLine === true}
+                      className="group relative max-w-[min(614px,calc(100%-40px))] rounded-[18px] bg-background-secondary px-4 pt-2.5 pb-[9px] data-[lines=many]:pt-[11px] data-[lines=many]:pb-2.5"
                       stamp={
                         <Stamp
                           at={message.at}
-                          className="right-3.5 bottom-[9px]"
+                          className="right-4 bottom-[9px] group-data-[lines=many]:bottom-2.5"
                         />
                       }
                     >
@@ -277,10 +278,16 @@ function BotBubble({
     <div className="relative flex">
       <Fitted
         className={cn(
-          "relative max-w-[80%] rounded-[18px] border px-[13px] pb-2",
-          named ? "pt-2.5" : "pt-[9px]"
+          "group relative max-w-[80%] rounded-[18px] border px-[15px] pt-[9px] pb-2 data-[lines=many]:pt-2.5 data-[lines=many]:pb-[9px]",
+          named && "data-[lines=many]:pt-[11px]"
         )}
-        stamp={<Stamp at={message.at} className="right-[13px] bottom-2" />}
+        oneLine={!named && message.oneLine === true}
+        stamp={
+          <Stamp
+            at={message.at}
+            className="right-[15px] bottom-2 group-data-[lines=many]:bottom-[9px]"
+          />
+        }
         heading={
           named && (
             <p
@@ -308,11 +315,14 @@ function Fitted({
   className,
   heading,
   stamp,
+  oneLine,
   children,
 }: {
   className: string
   heading?: ReactNode
   stamp?: ReactNode
+  /** A bubble of one line is a pill, with a little less room above and below. */
+  oneLine: boolean
   children: ReactNode
 }) {
   const text = useRef<HTMLDivElement>(null)
@@ -322,16 +332,17 @@ function Fitted({
     box.style.width = ""
     const scale =
       parseFloat(getComputedStyle(box).getPropertyValue("--demo-scale")) || 1
-    const range = document.createRange()
-    range.selectNodeContents(box)
-    const rects = [...range.getClientRects()].filter((rect) => rect.width > 0)
+    const rects = textRects(box)
     if (rects.length === 0) return
     const left = Math.min(...rects.map((rect) => rect.left))
     const right = Math.max(...rects.map((rect) => rect.right))
     box.style.width = `${Math.ceil((right - left) / scale)}px`
   })
   return (
-    <div className={cn("min-w-0", className)}>
+    <div
+      data-lines={oneLine ? "one" : "many"}
+      className={cn("min-w-0", className)}
+    >
       {heading}
       <div ref={text} className="max-w-full">
         {children}
@@ -339,6 +350,12 @@ function Fitted({
       {stamp}
     </div>
   )
+}
+
+function textRects(box: Element) {
+  const range = document.createRange()
+  range.selectNodeContents(box)
+  return [...range.getClientRects()].filter((rect) => rect.width > 0)
 }
 
 /** When a message was sent, at its bubble's bottom end on its last line's baseline. */

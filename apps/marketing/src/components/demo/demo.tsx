@@ -11,7 +11,7 @@ import {
 } from "lucide-react"
 import { useEffect, useRef, useState, type RefObject } from "react"
 import { ChatHeader, ChatTranscript } from "./chat"
-import { chats as startingChats, type ChatMessage } from "./chats"
+import { chats as startingChats, type Chat, type ChatMessage } from "./chats"
 import { Composer } from "./composer"
 import { DiffPanel } from "./diff-panel"
 import { Glow } from "./glow"
@@ -174,7 +174,7 @@ export function Demo() {
               {chat ? (
                 <>
                   <ChatHeader chat={chat} />
-                  <SettingsButton />
+                  <SettingsButton chat={chat} />
                 </>
               ) : (
                 <div className="min-w-0">
@@ -309,11 +309,13 @@ function WindowButton({
 }
 
 /** A chat's settings, at the end of its header. */
-function SettingsButton() {
+function SettingsButton({ chat }: { chat: Chat }) {
+  const label = chat.group
+    ? "The group chat's settings"
+    : `${chat.members[0].name}'s settings`
   return (
-    <span className="mx-1.5 ml-auto flex h-8 shrink-0 items-center gap-1.5 rounded-md px-[11px] text-(length:--type-xs) font-medium text-muted-foreground hover:bg-background-accent hover:text-foreground">
-      <SlidersHorizontalIcon className="size-3.5" />
-      Settings
+    <span className="ml-auto">
+      <WindowButton icon={SlidersHorizontalIcon} label={label} />
     </span>
   )
 }

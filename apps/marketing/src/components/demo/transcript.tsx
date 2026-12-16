@@ -100,6 +100,20 @@ export function Transcript({
   )
 }
 
+/** A message of the user's; one of `oneLine` is a pill, with a little less room above and below. */
+function UserMessage({ text, oneLine }: { text: string; oneLine: boolean }) {
+  return (
+    <div className="mb-5 flex justify-end pt-1">
+      <p
+        data-lines={oneLine ? "one" : "many"}
+        className="max-w-[min(614px,calc(100%-40px))] rounded-[18px] bg-background-secondary px-4 py-[9px] text-(length:--type-md) leading-[18px] text-foreground data-[lines=many]:py-2.5"
+      >
+        {text}
+      </p>
+    </div>
+  )
+}
+
 function Row({
   item,
   thread,
@@ -113,13 +127,7 @@ function Row({
 }) {
   switch (item.kind) {
     case "user":
-      return (
-        <div className="mb-5 flex justify-end pt-1">
-          <p className="max-w-[min(614px,calc(100%-40px))] rounded-xl bg-background-secondary px-3.5 py-[9px] text-(length:--type-md) leading-[18px] text-foreground">
-            {item.text}
-          </p>
-        </div>
-      )
+      return <UserMessage text={item.text} oneLine={item.oneLine === true} />
     case "text":
       return <Prose text={item.text} />
     case "code":
