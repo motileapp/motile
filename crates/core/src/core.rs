@@ -13,7 +13,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use iroh::Endpoint;
 use motile_openui::ToolError;
-use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, Device, DeviceKind, Me, ServerLink, device_name, server_icon};
+use motile_protocol::auth_api::{
+    DEFAULT_SERVER_ICON, Device, DeviceKind, Me, PushRegistration, ServerLink, device_name, server_icon,
+};
 use motile_protocol::auth_client::{AuthClient, DeviceDescription};
 use motile_protocol::gateway_wire::{GatewayReply, GatewaySignIn, GatewayState, Manage, McpAdding, McpChange};
 use motile_protocol::identity::{DeviceKey, random_token};
@@ -282,6 +284,11 @@ enum Input {
     BackupGiven {
         server_id: String,
         result: Result<(), String>,
+    },
+    /// The auth server answered the push registration, `None` for stopping the pushes.
+    PushAnswered {
+        sent: Option<PushRegistration>,
+        taken: bool,
     },
     /// The first server checked the bucket: this device keeps it now.
     BackupChecked {
@@ -793,8 +800,10 @@ struct Core {
     /// What the agents do changed since it was last told; it is told on the next tick.
     work_changed: std::cell::Cell<bool>,
     work: Vec<motile_protocol::alerts::ServerWork>,
-    /// What the phone gave for its pushes, sent to the auth server again when the settings change.
+    /// What the phone gave for its pushes, sent to the auth server again when the settings change
+    /// and until the auth server takes it.
     push_device: Option<alerts::PushDevice>,
+    push_retry: alerts::PushRetry,
     /// The client is in front, with a window of it the user can see.
     focused: bool,
     search: Search,
@@ -964,6 +973,7 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         work_changed: std::cell::Cell::new(true),
         work: Vec::new(),
         push_device: None,
+        push_retry: alerts::PushRetry::default(),
         focused: true,
         backup: Backup { saved: backup::Saved::load(&config.data_dir), giving: HashSet::new(), failed: HashMap::new() },
         config,
@@ -1587,6 +1597,10 @@ impl Core {
             }
             Input::Delivered { message_id, result } => self.delivered(&message_id, result),
             Input::SendOutbox => self.send_outbox(),
+            Input::PushAnswered { sent, taken } => {
+                let wanted = self.wanted_push();
+                self.push_retry.answered(&sent, &wanted, taken, Instant::now());
+            }
             Input::EngagedSent { server_id, started, kept } => {
                 self.sending_engaged.remove(&server_id);
                 if kept {
@@ -1605,6 +1619,7 @@ impl Core {
                 {
                     self.send_engaged();
                 }
+                self.retry_push(false);
                 self.replace_stale_endpoint();
                 self.replace_wedged_endpoint();
                 self.forget_unconfirmed_updates();
@@ -1738,18 +1753,34 @@ impl Core {
         self.emit(Event::Work { servers: work });
     }
 
-    fn send_push_registration(&self) {
-        let Some(device) = &self.push_device else { return };
+    fn wanted_push(&self) -> Option<PushRegistration> {
+        self.push_device.as_ref().map(|device| alerts::registration(device, &self.notifications))
+    }
+
+    /// Sends the auth server what the phone wants pushed to it, or stops its pushes.
+    fn send_push(&mut self) {
         if !self.signed_in_now() {
             return;
         }
-        let registration = alerts::registration(device, &self.notifications);
-        let (auth, key) = (self.auth.clone(), self.key.clone());
+        self.push_retry.sending();
+        let sent = self.wanted_push();
+        let (auth, key, inputs) = (self.auth.clone(), self.key.clone(), self.inputs.clone());
         tokio::spawn(async move {
-            if let Err(error) = auth.set_push(&key, &registration).await {
+            let result = match &sent {
+                Some(registration) => auth.set_push(&key, registration).await,
+                None => auth.remove_push(&key).await,
+            };
+            if let Err(error) = &result {
                 tracing::warn!("couldn't register for pushes: {error:#}");
             }
+            let _ = inputs.send(Input::PushAnswered { sent, taken: result.is_ok() });
         });
+    }
+
+    fn retry_push(&mut self, at_once: bool) {
+        if self.push_retry.due(Instant::now(), at_once) {
+            self.send_push();
+        }
     }
 
     fn emit_keybindings(&self) {
@@ -5556,6 +5587,7 @@ impl Core {
                     self.network_changed();
                 }
                 self.check_account();
+                self.retry_push(true);
                 self.reply(id, Ok(json!({})));
             }
             Command::Focus { focused, server_id, project_id } => {
@@ -5593,22 +5625,20 @@ impl Core {
                 self.notifications = settings;
                 settings.save(&self.config.data_dir);
                 self.emit(Event::Notifications { settings });
-                self.send_push_registration();
+                if self.push_device.is_some() {
+                    self.send_push();
+                }
                 self.reply(id, Ok(json!({})));
             }
             Command::RegisterPush { service, token, live_start_token, live_token } => {
                 self.push_device = Some(alerts::PushDevice { service, token, live_start_token, live_token });
-                self.send_push_registration();
+                self.send_push();
                 self.reply(id, Ok(json!({})));
             }
             Command::UnregisterPush => {
                 self.push_device = None;
-                let (auth, key) = (self.auth.clone(), self.key.clone());
-                let sink = self.sink.clone();
-                tokio::spawn(async move {
-                    let result = auth.remove_push(&key).await.map(|()| json!({})).map_err(error_text);
-                    reply(&sink, id, result);
-                });
+                self.send_push();
+                self.reply(id, Ok(json!({})));
             }
             Command::PushSecret => {
                 let secret = alerts::push_secret(&self.key);
@@ -5624,6 +5654,7 @@ impl Core {
             Command::NetworkChanged => {
                 tracing::info!("the network changed");
                 self.network_changed();
+                self.retry_push(true);
                 self.reply(id, Ok(json!({})));
             }
             Command::WatchServers { on } => {

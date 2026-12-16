@@ -3,6 +3,7 @@
 
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use motile_protocol::alerts::{
     Alert, AlertChoices, ENDED_WORK_STAYS_SECS, PushKey, Pushed, ServerWork, Started, WorkItem, WorkState,
@@ -14,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "notifications.json";
 const REMEMBERED_ALERTS: usize = 200;
+const PUSH_RETRY_FIRST: Duration = Duration::from_secs(5);
+const PUSH_RETRY_LAST: Duration = Duration::from_secs(300);
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
 #[serde(rename_all = "snake_case")]
@@ -244,6 +247,46 @@ pub fn registration(device: &PushDevice, settings: &Settings) -> PushRegistratio
     }
 }
 
+/// Sends the phone's registration again, later each time, until the auth server takes it. `None`
+/// is no registration, once the phone stopped its pushes.
+#[derive(Default)]
+pub struct PushRetry {
+    failures: u32,
+    at: Option<Instant>,
+}
+
+impl PushRetry {
+    pub fn sending(&mut self) {
+        self.at = None;
+    }
+
+    /// An answer to what is no longer wanted is left to the one sent since.
+    pub fn answered(
+        &mut self,
+        sent: &Option<PushRegistration>,
+        wanted: &Option<PushRegistration>,
+        taken: bool,
+        now: Instant,
+    ) {
+        if sent != wanted {
+            return;
+        }
+        if taken {
+            *self = Self::default();
+            return;
+        }
+        let wait = PUSH_RETRY_FIRST.saturating_mul(1 << self.failures.min(10)).min(PUSH_RETRY_LAST);
+        self.failures += 1;
+        self.at = Some(now + wait);
+    }
+
+    /// Whether to send it again: once its wait is over, or at once (back in front, on a new
+    /// network) while the last one failed.
+    pub fn due(&self, now: Instant, at_once: bool) -> bool {
+        self.failures > 0 && (at_once || self.at.is_some_and(|at| at <= now))
+    }
+}
+
 /// Opens what was pushed to this device, with the device key in `data_dir`, without the core
 /// running: for a phone's push handler, which may run before the app does.
 pub fn open_push(data_dir: &Path, sealed: &str) -> Option<Pushed> {
@@ -383,6 +426,52 @@ mod tests {
         assert!(on.choices.sound);
         let quiet = registration(&device, &Settings { mode: Mode::Notifications, ..Settings::default() });
         assert!(!quiet.choices.sound);
+    }
+
+    #[test]
+    fn a_registration_the_auth_server_didnt_take_is_sent_again_later_each_time() {
+        let device =
+            PushDevice { service: PushService::Fcm, token: "t".into(), live_start_token: None, live_token: None };
+        let wanted = Some(registration(&device, &Settings::default()));
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        let mut retry = PushRetry::default();
+        assert!(!retry.due(start, true), "nothing failed");
+
+        retry.answered(&wanted, &wanted, false, start);
+        assert!(!retry.due(at(4), false));
+        assert!(retry.due(at(5), false));
+        assert!(retry.due(at(1), true), "back in front");
+
+        retry.sending();
+        assert!(!retry.due(at(60), false), "it waits for the answer");
+        retry.answered(&wanted, &wanted, false, at(5));
+        assert!(!retry.due(at(14), false));
+        assert!(retry.due(at(15), false));
+
+        for _ in 0..20 {
+            retry.answered(&wanted, &wanted, false, start);
+        }
+        assert!(retry.due(at(300), false), "it waits five minutes at most");
+
+        retry.answered(&wanted, &wanted, true, start);
+        assert!(!retry.due(at(3600), true));
+    }
+
+    #[test]
+    fn a_failed_registration_the_phone_no_longer_wants_isnt_sent_again() {
+        let device =
+            PushDevice { service: PushService::Fcm, token: "t".into(), live_start_token: None, live_token: None };
+        let old = Some(registration(&device, &Settings::default()));
+        let new = Some(registration(&device, &Settings { live: true, ..Settings::default() }));
+        let mut retry = PushRetry::default();
+
+        retry.answered(&old, &new, false, Instant::now());
+        assert!(!retry.due(Instant::now() + PUSH_RETRY_LAST, true));
+        retry.answered(&old, &None, false, Instant::now());
+        assert!(!retry.due(Instant::now() + PUSH_RETRY_LAST, true), "the pushes were stopped since");
+        retry.answered(&None, &None, false, Instant::now());
+        assert!(retry.due(Instant::now() + PUSH_RETRY_LAST, false), "stopping them failed");
     }
 
     #[test]

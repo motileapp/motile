@@ -138,7 +138,8 @@ final class PushNotifications: NSObject {
         PushSecret.remove()
     }
 
-    /// Registers with the auth server for what the settings want, and only when that changed.
+    /// Registers with the auth server for what the settings want, and only when that changed. The
+    /// core sends it again until the auth server takes it.
     private func register() {
         guard let store, store.ready, store.account.signedIn else { return }
         let settings = store.notificationSettings
