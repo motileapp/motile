@@ -14,11 +14,20 @@ const INPUT_EVERY: Duration = Duration::from_secs(5);
 
 thread_local! {
     static LAST_INPUT: Cell<Option<Instant>> = const { Cell::new(None) };
+    /// The last click, scroll or key, which shows the user is active as the pointer passing by doesn't.
+    static LAST_PRESS: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// The user moved the pointer, clicked, scrolled or pressed a key in a window.
-pub fn touched() {
+/// The user moved the pointer in a window.
+pub fn moved() {
     LAST_INPUT.set(Some(Instant::now()));
+}
+
+/// The user clicked, scrolled or pressed a key in a window.
+pub fn touched() {
+    let now = Instant::now();
+    LAST_INPUT.set(Some(now));
+    LAST_PRESS.set(Some(now));
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -27,6 +36,13 @@ struct Focus {
     server_id: Option<String>,
     project_id: Option<String>,
 }
+
+/// The store of the window that last told the core it is in front. The windows share the core,
+/// so one left behind doesn't tell it it isn't, which could come after the front one said it is.
+#[derive(Default)]
+struct FocusedStore(Option<EntityId>);
+
+impl Global for FocusedStore {}
 
 #[derive(Default)]
 pub struct Engaged {
@@ -43,13 +59,18 @@ impl Store {
         if self.engaged.sent.as_ref() == Some(&focus) {
             return;
         }
-        let command = Command::Focus {
-            focused: focus.focused,
-            server_id: focus.server_id.clone(),
-            project_id: focus.project_id.clone(),
-        };
-        if self.send(command) == 0 {
-            return;
+        let me = cx.entity_id();
+        let behind = !focus.focused && cx.default_global::<FocusedStore>().0.is_some_and(|front| front != me);
+        if !behind {
+            let command = Command::Focus {
+                focused: focus.focused,
+                server_id: focus.server_id.clone(),
+                project_id: focus.project_id.clone(),
+            };
+            if self.send(command) == 0 {
+                return;
+            }
+            cx.default_global::<FocusedStore>().0 = focus.focused.then_some(me);
         }
         let gained = focus.focused && !self.engaged.sent.as_ref().is_some_and(|sent| sent.focused);
         let focused = focus.focused;
@@ -94,6 +115,8 @@ impl Store {
             return;
         }
         self.engaged.told = Some(last);
-        self.send(Command::Input { idle_secs: last.elapsed().as_secs_f64() });
+        // Never pressed yet is a time the core takes as none.
+        let pressed_secs = LAST_PRESS.get().map_or(f64::MAX, |press| press.elapsed().as_secs_f64());
+        self.send(Command::Input { idle_secs: last.elapsed().as_secs_f64(), pressed_secs: Some(pressed_secs) });
     }
 }

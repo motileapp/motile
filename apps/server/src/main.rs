@@ -17,6 +17,9 @@ use motile_server::serve::{BindOptions, Clients, Server, bind, close_endpoint};
 use motile_server::store::Store;
 use motile_server::{pricing, service, setup, update};
 
+/// How long a server that stops waits for the alerts it held back to be pushed.
+const FLUSH_ALERTS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Runs coding agents on this machine for the Motile clients.
 #[derive(Parser)]
 #[command(name = "motile", version)]
@@ -227,7 +230,7 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
     let server = Server {
         hub: hub.clone(),
         access: access.clone(),
-        alerts,
+        alerts: alerts.clone(),
         attachments: data_dir.attachments(),
         backup,
         voice,
@@ -242,21 +245,31 @@ async fn run(data_dir: &DataDir, allow_keys: Vec<String>, options: BindOptions) 
         _ = tokio::signal::ctrl_c() => {
             hub.close(false).await;
             clients.close_all(false);
+            flush_alerts(&alerts).await;
         }
         _ = terminated() => {
             hub.close(false).await;
             clients.close_all(false);
+            flush_alerts(&alerts).await;
         }
         program = update::restart_requested() => {
             // Hanging up with RESTARTING_CLOSE tells live clients to dial again at once while the
             // new server starts.
             clients.close_all(true);
+            flush_alerts(&alerts).await;
             close_endpoint(&endpoint).await;
             update::restart(&program)
         }
     }
     close_endpoint(&endpoint).await;
     Ok(())
+}
+
+/// Pushes the alerts held back to see whether the user is active, which a restart would lose.
+async fn flush_alerts(alerts: &Alerts) {
+    if tokio::time::timeout(FLUSH_ALERTS_WITHIN, alerts.flush()).await.is_err() {
+        tracing::warn!("the alerts held back weren't all pushed before stopping");
+    }
 }
 
 async fn terminated() {

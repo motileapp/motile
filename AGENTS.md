@@ -148,7 +148,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
   which may command which; a link goes one way.
 - `alerts.rs`: which changes of a thread alert the user, sent to the connected clients and pushed
-  to the phones, and what its agents do, for the Live Activities.
+  to the phones, and what its agents do, for the Live Activities. No alert is pushed while the user
+  is active on a client: a click, a scroll, a key or a touch there within 15 seconds of it, before or
+  after, keeps it off the phones, unless they left the client since. What waits for the user, as an
+  approval, takes one after it. Away from them for two minutes, it is pushed at once.
 - `agents/`: running Claude Code, Codex and Antigravity (`agy acp`) and parsing what they say.
   Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
   runs on the server's own accounts and never through the gateway, its usage limits aren't read,

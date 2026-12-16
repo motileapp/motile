@@ -96,6 +96,9 @@ const OPENING_ROWS_ABOVE: usize = 20;
 const ROWS_AT_ONCE: usize = 100;
 /// How many threads the client left stay open and current, so that going back to one is instant.
 const LEFT_OPEN: usize = 10;
+/// How recent a press has to be to be told again to a server that connects again: older, the server
+/// pushes the phones at once anyway.
+const PRESS_RETOLD_WITHIN: Duration = Duration::from_secs(2 * 60);
 /// Streamed text is rendered at most this often.
 const RENDER_EVERY: Duration = Duration::from_millis(33);
 const SAVE_EVERY: Duration = Duration::from_secs(1);
@@ -173,7 +176,7 @@ pub struct Handle {
 
 impl Handle {
     pub fn send(&self, id: u64, command: Command) {
-        let _ = self.inputs.send(Input::Command { id, command });
+        let _ = self.inputs.send(Input::Command { id, command, at: Instant::now() });
     }
 
     /// Disconnects from the servers and ends the core. What it knows is already in the cache.
@@ -186,6 +189,8 @@ enum Input {
     Command {
         id: u64,
         command: Command,
+        /// When the client sent it.
+        at: Instant,
     },
     /// The rows of an open thread that finding searches, read.
     FindIndexed {
@@ -797,6 +802,10 @@ struct Core {
     push_device: Option<alerts::PushDevice>,
     /// The client is in front, with a window of it the user can see.
     focused: bool,
+    /// When the user last pressed something in the client, which the servers were told.
+    pressed: Option<Instant>,
+    /// When the user last left the client, before which no press is told again.
+    left_at: Option<Instant>,
     search: Search,
     relay: Relay,
     gateway: Gateway,
@@ -965,6 +974,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         work: Vec::new(),
         push_device: None,
         focused: true,
+        pressed: None,
+        left_at: None,
         backup: Backup { saved: backup::Saved::load(&config.data_dir), giving: HashSet::new(), failed: HashMap::new() },
         config,
         sink,
@@ -1388,7 +1399,7 @@ impl Core {
 
     fn handle(&mut self, input: Input) {
         match input {
-            Input::Command { id, command } => self.command(id, command),
+            Input::Command { id, command, at } => self.command(id, command, at),
             Input::FindIndexed { thread_id, entries } => self.find_indexed(&thread_id, entries),
             Input::Link(server_id, event) => self.link_event(&server_id, event),
             Input::Endpoint { key, result } => self.endpoint_bound(&key, result),
@@ -1674,6 +1685,40 @@ impl Core {
     }
 
     // ---- alerts ----
+
+    /// The user used the client `idle_secs` before `sent`, and pressed something `pressed_secs`
+    /// before it, which the servers are told so that they push the phones nothing meanwhile.
+    fn used(&mut self, idle_secs: f64, pressed_secs: Option<f64>, sent: Instant) {
+        let ago = Duration::try_from_secs_f64(pressed_secs.unwrap_or(idle_secs)).ok();
+        let pressed = ago.and_then(|ago| sent.checked_sub(ago));
+        if let Some(at) = pressed.filter(|at| self.pressed.is_none_or(|told| *at > told)) {
+            self.pressed = Some(at);
+            self.tell_pressed(None);
+        }
+        let ended = self.engagement.waiting().len();
+        self.engagement.input(now(), idle_secs);
+        if self.engagement.save_if_changed(&self.cache, ended) {
+            self.send_engaged();
+        }
+    }
+
+    /// Tells the servers, or only `server_id`, when the user last pressed something here, lately.
+    fn tell_pressed(&self, server_id: Option<&str>) {
+        let lately = |at: &Instant| at.elapsed() < PRESS_RETOLD_WITHIN && self.left_at.is_none_or(|left| *at > left);
+        let Some(at) = self.pressed.filter(lately).filter(|_| self.focused) else { return };
+        let servers = self.servers.iter().filter(|server| !server.removed);
+        let servers = servers.filter(|server| server_id.is_none_or(|id| server.device.public_key == id));
+        for link in servers.filter_map(|server| server.link.as_ref()) {
+            link.pressed(at);
+        }
+    }
+
+    /// Tells the servers the user left the client, so that what they pressed before doesn't count.
+    fn tell_left(&self) {
+        for link in self.servers.iter().filter(|server| !server.removed).filter_map(|server| server.link.as_ref()) {
+            link.left();
+        }
+    }
 
     fn alert(&mut self, server_id: &str, alert: motile_protocol::alerts::Alert) {
         if !self.heard.first_time(&alert.id) {
@@ -4121,6 +4166,7 @@ impl Core {
                         self.keep_server_map();
                         self.keep_preferences();
                         self.tell_of_release();
+                        self.tell_pressed(Some(server_id));
                     }
                     // An open dropdown whose server went away follows it again.
                     if self.watched_stats.get(server_id).is_some_and(AbortHandle::is_finished) {
@@ -5523,7 +5569,8 @@ impl Core {
 
     // ---- commands ----
 
-    fn command(&mut self, id: u64, command: Command) {
+    /// `at` is when the command came, before it waited behind others.
+    fn command(&mut self, id: u64, command: Command, at: Instant) {
         match command {
             Command::BeginSignIn => {
                 let url = self.begin_sign_in();
@@ -5559,6 +5606,10 @@ impl Core {
                 self.reply(id, Ok(json!({})));
             }
             Command::Focus { focused, server_id, project_id } => {
+                if self.focused && !focused {
+                    self.left_at = Some(at);
+                    self.tell_left();
+                }
                 self.focused = focused;
                 if focused && self.badge.borrow_mut().clear() {
                     self.emit_badge();
@@ -5575,12 +5626,8 @@ impl Core {
                 }
                 self.reply(id, Ok(json!({})));
             }
-            Command::Input { idle_secs } => {
-                let ended = self.engagement.waiting().len();
-                self.engagement.input(now(), idle_secs);
-                if self.engagement.save_if_changed(&self.cache, ended) {
-                    self.send_engaged();
-                }
+            Command::Input { idle_secs, pressed_secs } => {
+                self.used(idle_secs, pressed_secs, at);
                 self.reply(id, Ok(json!({})));
             }
             Command::SetClock { hour12 } => {

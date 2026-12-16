@@ -271,6 +271,13 @@ pub struct SealedAlert {
     pub sealed: String,
 }
 
+/// What the auth server answers a server's alerts with: the phones it couldn't push them to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug, Default)]
+pub struct PushedAlerts {
+    #[serde(default)]
+    pub failed: Vec<String>,
+}
+
 /// What a server's agents are doing, sealed for each phone. The counts are open, so that the auth
 /// server knows when to start and end a Live Activity.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]

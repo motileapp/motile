@@ -6,12 +6,11 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use futures_lite::StreamExt;
 use iroh::endpoint::PathEvent;
 use iroh::{Endpoint, TransportAddr};
-use motile_protocol::PROTOCOL_VERSION;
 use motile_protocol::alerts::Alert;
 use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::screen::{Packet, ScreenInput, read_packet};
@@ -20,6 +19,7 @@ use motile_protocol::voice::{VoiceInput, VoiceModels, VoiceProvider, pcm_bytes};
 use motile_protocol::wire::{
     AccountSkills, ClientInfo, FileKind, GitStage, Item, MachineStats, Message, PageAt, Request, RestartWhen,
 };
+use motile_protocol::{ACTIVE_PROTOCOL, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, mpsc};
 use tokio::task::AbortHandle;
@@ -155,6 +155,14 @@ pub struct Link {
     sometimes_off: AtomicBool,
     /// Ends the wait before the next dial, for something that needs the server now.
     wanted: Notify,
+    /// Tells the server whether the user is active, one after another, so that leaving the client
+    /// never arrives before a press that came before it.
+    activity: Mutex<Option<mpsc::UnboundedSender<(Connection, Activity)>>>,
+}
+
+enum Activity {
+    Pressed(Instant),
+    Left,
 }
 
 #[derive(Default)]
@@ -203,6 +211,7 @@ impl Link {
             client: Mutex::new(None),
             sometimes_off: AtomicBool::new(sometimes_off),
             wanted: Notify::new(),
+            activity: Mutex::new(None),
         });
         if sometimes_off {
             link.lock().status.state = State::Off;
@@ -229,6 +238,31 @@ impl Link {
                 tracing::debug!(server, "the server wasn't told which client this is: {error:#}");
             }
         });
+    }
+
+    /// Tells the server the user pressed something in the client at `at`, so that it pushes the
+    /// phones nothing while the user is active here.
+    pub fn pressed(&self, at: Instant) {
+        self.tell_activity(Activity::Pressed(at));
+    }
+
+    /// Tells the server the client isn't in front any more.
+    pub fn left(&self) {
+        self.tell_activity(Activity::Left);
+    }
+
+    fn tell_activity(&self, activity: Activity) {
+        let inner = self.lock();
+        let connection = inner.connection.clone().filter(|_| inner.protocol >= ACTIVE_PROTOCOL);
+        drop(inner);
+        let Some(connection) = connection else { return };
+        let mut sender = self.activity.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let sender = sender.get_or_insert_with(|| {
+            let (sender, told) = mpsc::unbounded_channel();
+            tokio::spawn(tell_activities(self.server_id.clone(), told));
+            sender
+        });
+        let _ = sender.send((connection, activity));
     }
 
     fn client_version(&self) -> Option<String> {
@@ -1090,6 +1124,24 @@ fn outdated(body: &[u8], client_version: Option<&str>) -> Option<Status> {
         false => (State::ServerOutdated, "This server is older than this app. Update the server to connect."),
     };
     Some(Status { state, error: Some(error.to_string()), ..Status::default() })
+}
+
+/// How long telling the server whether the user is active may take, so that a dead connection
+/// doesn't hold up what comes after.
+const ACTIVITY_WITHIN: Duration = Duration::from_secs(5);
+
+async fn tell_activities(server: String, mut told: mpsc::UnboundedReceiver<(Connection, Activity)>) {
+    while let Some((connection, activity)) = told.recv().await {
+        let request = match activity {
+            Activity::Pressed(at) => Request::Pressed { ago_secs: at.elapsed().as_secs_f64() },
+            Activity::Left => Request::Left,
+        };
+        match tokio::time::timeout(ACTIVITY_WITHIN, connection.request(&request)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::debug!(server, "the server wasn't told whether the user is active: {error:#}"),
+            Err(_) => tracing::debug!(server, "the server wasn't told in time whether the user is active"),
+        }
+    }
 }
 
 #[cfg(test)]

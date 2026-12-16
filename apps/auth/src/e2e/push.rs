@@ -41,6 +41,7 @@ const FCM_ACCESS_TOKEN: &str = "fcm-access-token";
 const GOOGLE_TOKEN_URI: &str = "https://oauth2.googleapis.com/token";
 const FCM_KEY: &str = include_str!("fcm-test-key.pem");
 const WAIT: Duration = Duration::from_secs(10);
+const SLOW: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug)]
 struct Received {
@@ -61,6 +62,10 @@ impl Received {
 struct Fake {
     received: Arc<Mutex<Vec<Received>>>,
     gone: Arc<Mutex<HashSet<String>>>,
+    /// Tokens whose next pushes, by how many, APNs takes `SLOW` to answer.
+    slow: Arc<Mutex<HashMap<String, usize>>>,
+    /// Tokens whose next pushes, by how many, APNs fails.
+    failing: Arc<Mutex<HashMap<String, usize>>>,
 }
 
 impl Fake {
@@ -71,6 +76,14 @@ impl Fake {
 
     fn is_gone(&self, token: &str) -> bool {
         self.gone.lock().unwrap().contains(token)
+    }
+
+    /// Takes one of the token's next pushes from `counts`.
+    fn next(counts: &Mutex<HashMap<String, usize>>, token: &str) -> bool {
+        let mut counts = counts.lock().unwrap();
+        let Some(left) = counts.get_mut(token).filter(|left| **left > 0) else { return false };
+        *left -= 1;
+        true
     }
 
     fn received(&self) -> Vec<Received> {
@@ -99,9 +112,15 @@ async fn apns(
     headers: HeaderMap,
     body: Bytes,
 ) -> impl IntoResponse {
+    if Fake::next(&fake.slow, &token) {
+        tokio::time::sleep(SLOW).await;
+    }
     fake.record(format!("/3/device/{token}"), version, headers, serde_json::from_slice(&body).unwrap());
     if fake.is_gone(&token) {
         return (StatusCode::GONE, Json(json!({ "reason": "Unregistered" })));
+    }
+    if Fake::next(&fake.failing, &token) {
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(json!({ "reason": "ServiceUnavailable" })));
     }
     (StatusCode::OK, Json(json!({})))
 }
@@ -435,6 +454,55 @@ async fn a_phone_hears_only_the_alerts_it_chose(db: PgPool) {
     let pushes = push.fake.pushes(1).await;
     assert_eq!(pushes[0].body["aps"]["alert"]["body"], "An agent reached its usage limit");
     assert_eq!(push.auth.client.push_targets(&server).await.unwrap()[0].choices, choices);
+}
+
+#[sqlx::test]
+async fn a_push_answers_once_delivered_and_delivers_in_order_though_the_server_stops_waiting(db: PgPool) {
+    let push = Push::start(db).await;
+    let (slow, _) = push.auth.new_client(&ANN).await;
+    let (quick, _) = push.auth.new_client(&ANN).await;
+    let server = push.server_of(&slow).await;
+    push.fake.slow.lock().unwrap().insert("bbbb1111".into(), 2);
+    push.auth.client.set_push(&slow, &iphone("bbbb1111")).await.unwrap();
+    push.auth.client.set_push(&quick, &iphone("aaaa2222")).await.unwrap();
+
+    let both = [sealed(&slow, &alert(AlertKind::Finished)), sealed(&quick, &alert(AlertKind::Finished))];
+    push.auth.client.push_alerts(&server, &both).await.unwrap();
+    assert_eq!(push.fake.received().len(), 2, "delivered before it answered");
+
+    let approval = [sealed(&slow, &alert(AlertKind::Approval))];
+    let pushing = push.auth.client.push_alerts(&server, &approval);
+    assert!(tokio::time::timeout(SLOW / 4, pushing).await.is_err());
+    // A newer alert, which APNs takes at once, waits for the one before it.
+    push.auth.client.push_alerts(&server, &[sealed(&slow, &alert(AlertKind::Finished))]).await.unwrap();
+    let bodies: Vec<_> =
+        push.fake.pushes(4).await.iter().map(|sent| sent.body["aps"]["alert"]["body"].clone()).collect();
+    assert_eq!(bodies[2..], [json!("An agent needs you"), json!("An agent finished")]);
+}
+
+#[sqlx::test]
+async fn a_push_that_fails_is_tried_once_more_and_then_left_to_the_server(db: PgPool) {
+    let push = Push::start(db).await;
+    let (phone, _) = push.auth.new_client(&ANN).await;
+    let (healthy, _) = push.auth.new_client(&ANN).await;
+    let server = push.server_of(&phone).await;
+    push.auth.client.set_push(&phone, &iphone("aaaa1111")).await.unwrap();
+    push.auth.client.set_push(&healthy, &iphone("bbbb2222")).await.unwrap();
+    let finished = [sealed(&phone, &alert(AlertKind::Finished))];
+
+    push.fake.failing.lock().unwrap().insert("aaaa1111".into(), 1);
+    assert!(push.auth.client.push_alerts(&server, &finished).await.unwrap().is_empty());
+    assert_eq!(push.fake.received().len(), 2, "tried again before it answered");
+
+    push.fake.failing.lock().unwrap().insert("aaaa1111".into(), 2);
+    let both = [sealed(&phone, &alert(AlertKind::Finished)), sealed(&healthy, &alert(AlertKind::Finished))];
+    assert_eq!(
+        push.auth.client.push_alerts(&server, &both).await.unwrap(),
+        [phone.public()],
+        "for the server to try again"
+    );
+    let to_healthy = push.fake.received().into_iter().filter(|sent| sent.path == "/3/device/bbbb2222").count();
+    assert_eq!((push.fake.received().len(), to_healthy), (5, 1));
 }
 
 #[sqlx::test]

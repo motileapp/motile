@@ -3,7 +3,8 @@
 //! each alert as it happens; the account's phones are pushed it through the auth server, sealed.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use motile_protocol::alerts::{
@@ -15,7 +16,7 @@ use motile_protocol::wire::{
     Ask, Bot, Dialog, GroupChat, Interruption, Message, Project, Thread, TurnOutcome, TurnStarter,
 };
 use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::time::Instant;
 
 use crate::access::Access;
@@ -30,19 +31,39 @@ const DIALOG_CHARS: usize = 160;
 /// 4 KB that APNs and FCM take.
 const SAID_CHARS: usize = 300;
 const TARGETS_STAY: Duration = Duration::from_secs(5 * 60);
+/// How close to an alert, before or after, a press on a client keeps the alert off the phones.
+const ACTIVE_AROUND: Duration = Duration::from_secs(15);
+/// How late a press may be heard: the clients tell their presses every 5 seconds at most.
+const PRESS_HEARD_WITHIN: Duration = Duration::from_secs(6);
+/// How long an alert is held for a press after it to be heard.
+const HELD_FOR: Duration = ACTIVE_AROUND.saturating_add(PRESS_HEARD_WITHIN);
+/// How recent the last press has to be for an alert to be held at all: one long before it means the
+/// user is away, and it is pushed at once.
+const ACTIVE_LATELY: Duration = Duration::from_secs(2 * 60);
+/// How long an alert the user was active around waits before it is dropped, for word that they
+/// left the client just before, which would push it. A client waits up to 5 seconds on what it
+/// told before.
+const LEFT_HEARD_WITHIN: Duration = Duration::from_secs(8);
+/// How long after a push that failed it is tried again, once for each.
+const RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
 const ALERTS_BUFFER: usize = 256;
 /// How many parents up a thread's top parent is looked for.
 const DEEPEST_PARENT: usize = 32;
 
 pub struct Alerts {
     sender: broadcast::Sender<Alert>,
+    pushes: Option<mpsc::UnboundedSender<Push>>,
+    /// How many connections of each device told a press and haven't left since. What is told of
+    /// them goes on while this is held, so that a press and the end of its connection keep their
+    /// order.
+    active: Mutex<HashMap<String, usize>>,
 }
 
 impl Alerts {
     /// Follows the hub's threads from now on. `server_id` is the server's device key.
     pub async fn start(hub: Arc<Hub>, access: Arc<Access>, server_id: String) -> Arc<Self> {
         let (sender, _) = broadcast::channel(ALERTS_BUFFER);
-        let pushes = access.auth().is_some().then(|| Pusher::start(access.clone()));
+        let pushes = access.auth().is_some().then(|| Holder::start(Pusher::start(access.clone())));
         let subscription = hub.subscribe(None).await;
         let (releases, released) = mpsc::unbounded_channel();
         let watcher = Watcher {
@@ -50,7 +71,7 @@ impl Alerts {
             server_id,
             access,
             alerts: sender.clone(),
-            pushes,
+            pushes: pushes.clone(),
             threads: HashMap::new(),
             bots: HashMap::new(),
             groups: HashMap::new(),
@@ -63,11 +84,65 @@ impl Alerts {
             held: false,
         };
         tokio::spawn(watcher.run(subscription.first, subscription.updates, released));
-        Arc::new(Self { sender })
+        Arc::new(Self { sender, pushes, active: Mutex::default() })
     }
 
     pub fn watch(&self) -> broadcast::Receiver<Alert> {
         self.sender.subscribe()
+    }
+
+    /// The user clicked, scrolled, typed or touched in the client of `connection`, in front,
+    /// `ago_secs` ago.
+    pub fn pressed(&self, device: &str, connection: &ConnectionActivity, ago_secs: f64) {
+        let ago = Duration::try_from_secs_f64(ago_secs).ok();
+        let Some(at) = ago.and_then(|ago| Instant::now().checked_sub(ago)) else { return };
+        let mut active = self.active();
+        if connection.ended.load(Ordering::Relaxed) {
+            return;
+        }
+        if !connection.told.swap(true, Ordering::Relaxed) {
+            *active.entry(device.to_string()).or_default() += 1;
+        }
+        self.tell(Push::Pressed(at));
+    }
+
+    /// The client of `connection` stopped being in front, or the connection `ended`: the presses
+    /// before now don't count. Only a device that told a press counts, and an ended connection only
+    /// when it was the device's last that did, as an old one is found dead only after the device
+    /// connected again.
+    pub fn left(&self, device: &str, connection: &ConnectionActivity, ended: bool) {
+        let mut active = self.active();
+        if ended {
+            connection.ended.store(true, Ordering::Relaxed);
+        }
+        let was = connection.told.swap(false, Ordering::Relaxed);
+        if was && let Some(count) = active.get_mut(device) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                active.remove(device);
+            }
+        }
+        let still = active.contains_key(device);
+        if (!ended && (was || still)) || (ended && was && !still) {
+            self.tell(Push::Left);
+        }
+    }
+
+    fn active(&self) -> std::sync::MutexGuard<'_, HashMap<String, usize>> {
+        self.active.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Pushes every alert held back, and returns once the auth server has taken them.
+    pub async fn flush(&self) {
+        let (done, flushed) = oneshot::channel();
+        self.tell(Push::Flush(done));
+        let _ = flushed.await;
+    }
+
+    fn tell(&self, push: Push) {
+        if let Some(pushes) = &self.pushes {
+            let _ = pushes.send(push);
+        }
     }
 }
 
@@ -84,9 +159,28 @@ struct Release {
     kind: AlertKind,
 }
 
+/// What a connection told of the user being active.
+#[derive(Default)]
+pub struct ConnectionActivity {
+    /// It told a press since it connected or left.
+    told: AtomicBool,
+    /// It ended: a press that comes after is left out.
+    ended: AtomicBool,
+}
+
 enum Push {
     Alert(Alert),
     Work(ServerWork),
+    Pressed(Instant),
+    Left,
+    Flush(oneshot::Sender<()>),
+}
+
+/// What goes to the auth server, one at a time.
+enum Send {
+    Alert(Alert),
+    Work(ServerWork),
+    Flush(oneshot::Sender<()>),
 }
 
 struct Watcher {
@@ -541,56 +635,261 @@ fn cut(text: &str, chars: usize) -> String {
     format!("{}…", kept.trim_end())
 }
 
-/// Pushes alerts and work to the account's phones through the auth server, one after another.
-struct Pusher {
-    access: Arc<Access>,
-    targets: Option<(Instant, Vec<PushTarget>)>,
+/// Keeps alerts off the phones while the user is active on a client: an alert is dropped if the user
+/// pressed within `ACTIVE_AROUND` of it, before or after, or only after for one that waits for them,
+/// unless they left the client right after. It is pushed otherwise, at once when they haven't
+/// pressed for `ACTIVE_LATELY` or left since.
+struct Holder {
+    active: Active,
+    pusher: mpsc::UnboundedSender<Send>,
 }
 
-impl Pusher {
-    fn start(access: Arc<Access>) -> mpsc::UnboundedSender<Push> {
+impl Holder {
+    fn start(pusher: mpsc::UnboundedSender<Send>) -> mpsc::UnboundedSender<Push> {
         let (sender, pushes) = mpsc::unbounded_channel();
-        tokio::spawn(Self { access, targets: None }.run(pushes));
+        tokio::spawn(Self { active: Active::default(), pusher }.run(pushes));
         sender
     }
 
     async fn run(mut self, mut pushes: mpsc::UnboundedReceiver<Push>) {
-        while let Some(push) = pushes.recv().await {
-            if let Err(error) = self.push(push).await {
-                tracing::warn!("couldn't push to the account's phones: {error:#}");
-                self.targets = None;
+        loop {
+            let due = self.active.due();
+            tokio::select! {
+                push = pushes.recv() => match push {
+                    Some(push) => self.take(push),
+                    None => return,
+                },
+                _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    let expired = self.active.expired(Instant::now());
+                    self.push(expired);
+                }
             }
         }
     }
 
-    async fn push(&mut self, push: Push) -> anyhow::Result<()> {
-        let access = self.access.clone();
-        let Some((auth, key)) = access.auth() else { return Ok(()) };
-        let targets = match &self.targets {
-            Some((at, targets)) if at.elapsed() < TARGETS_STAY => targets.clone(),
-            _ => {
-                let targets = auth.push_targets(key).await?;
-                self.targets = Some((Instant::now(), targets.clone()));
-                targets
-            }
-        };
+    fn take(&mut self, push: Push) {
         match push {
             Push::Alert(alert) => {
-                let sealed = seal_alert(&targets, alert);
-                if sealed.is_empty() {
-                    return Ok(());
-                }
-                auth.push_alerts(key, &sealed).await
+                let free = self.active.hold(alert, Instant::now());
+                self.push(free);
             }
             Push::Work(work) => {
-                let (working, waiting) = (work.working, work.waiting);
-                let sealed = seal_work(&targets, work);
-                if sealed.is_empty() {
-                    return Ok(());
-                }
-                auth.push_work(key, &PushWork { working, waiting, sealed }).await
+                let _ = self.pusher.send(Send::Work(work));
+            }
+            Push::Pressed(at) => self.active.pressed(at, Instant::now()),
+            Push::Left => {
+                let held = self.active.left();
+                self.push(held);
+            }
+            Push::Flush(done) => {
+                let held = self.active.stop();
+                self.push(held);
+                let _ = self.pusher.send(Send::Flush(done));
             }
         }
+    }
+
+    fn push(&self, alerts: impl IntoIterator<Item = Alert>) {
+        for alert in alerts {
+            let _ = self.pusher.send(Send::Alert(alert));
+        }
+    }
+}
+
+/// The user's last press on a client, and the alerts held to see whether one comes.
+#[derive(Default)]
+struct Active {
+    /// The last press, unless a client was left after it.
+    pressed: Option<Instant>,
+    held: Vec<Held>,
+    /// The server is stopping: nothing is held back any more.
+    stopping: bool,
+}
+
+struct Held {
+    alert: Alert,
+    came: Instant,
+    /// When the server heard the user pressed within `ACTIVE_AROUND` of it: it is dropped once
+    /// `LEFT_HEARD_WITHIN` passed after that.
+    seen: Option<Instant>,
+}
+
+impl Held {
+    fn until(&self) -> Instant {
+        self.seen.map_or(self.came + HELD_FOR, |seen| seen + LEFT_HEARD_WITHIN)
+    }
+}
+
+impl Active {
+    /// Holds the alert, to be dropped if the user pressed shortly before or after it, or gives it
+    /// back to be pushed now if they are away, after those held of its thread so that the phones
+    /// are left with the newest.
+    fn hold(&mut self, alert: Alert, now: Instant) -> Vec<Alert> {
+        let since = self.pressed.map(|pressed| now.saturating_duration_since(pressed));
+        if self.stopping || since.is_none_or(|since| since > ACTIVE_LATELY) {
+            let (mut free, kept): (Vec<_>, Vec<_>) =
+                std::mem::take(&mut self.held).into_iter().partition(|held| held.alert.thread_id == alert.thread_id);
+            self.held = kept;
+            free.push(Held { alert, came: now, seen: None });
+            return free.into_iter().map(|held| held.alert).collect();
+        }
+        let seen = since.is_some_and(|since| since <= ACTIVE_AROUND) && !alert.kind.waits_for_user();
+        self.held.push(Held { alert, came: now, seen: seen.then_some(now) });
+        Vec::new()
+    }
+
+    /// The alerts held that came shortly before the press were seen, and those shortly after it,
+    /// unless they wait for the user: a press before those doesn't say the user saw them.
+    fn pressed(&mut self, at: Instant, now: Instant) {
+        if self.pressed.is_none_or(|pressed| pressed < at) {
+            self.pressed = Some(at);
+        }
+        let around = |held: &Held| {
+            let after = held.came <= at && at <= held.came + ACTIVE_AROUND;
+            let before = held.came > at && held.came <= at + ACTIVE_AROUND && !held.alert.kind.waits_for_user();
+            after || before
+        };
+        for held in self.held.iter_mut().filter(|held| held.seen.is_none() && around(held)) {
+            held.seen = Some(now);
+        }
+    }
+
+    /// The user left a client: what is held goes now.
+    fn left(&mut self) -> Vec<Alert> {
+        self.pressed = None;
+        self.held.drain(..).map(|held| held.alert).collect()
+    }
+
+    fn due(&self) -> Option<Instant> {
+        self.held.iter().map(Held::until).min()
+    }
+
+    /// Drops the alerts seen and gives back those to push, once their time came.
+    fn expired(&mut self, now: Instant) -> Vec<Alert> {
+        let (due, kept): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.held).into_iter().partition(|held| held.until() <= now);
+        self.held = kept;
+        due.into_iter().filter(|held| held.seen.is_none()).map(|held| held.alert).collect()
+    }
+
+    fn stop(&mut self) -> Vec<Alert> {
+        self.stopping = true;
+        self.held.drain(..).map(|held| held.alert).collect()
+    }
+}
+
+/// Pushes alerts and work to the account's phones through the auth server, one after another.
+struct Pusher {
+    access: Arc<Access>,
+    targets: Option<(Instant, Vec<PushTarget>)>,
+    /// The alerts whose push failed, to be tried again.
+    retrying: Vec<Retry>,
+}
+
+/// An alert whose push failed, for the phones it failed for, or all when `None`.
+struct Retry {
+    at: Instant,
+    alert: Alert,
+    tries: usize,
+    devices: Option<Vec<String>>,
+}
+
+impl Pusher {
+    fn start(access: Arc<Access>) -> mpsc::UnboundedSender<Send> {
+        let (sender, sends) = mpsc::unbounded_channel();
+        tokio::spawn(Self { access, targets: None, retrying: Vec::new() }.run(sends));
+        sender
+    }
+
+    async fn run(mut self, mut sends: mpsc::UnboundedReceiver<Send>) {
+        loop {
+            let due = self.retrying.iter().map(|retry| retry.at).min();
+            tokio::select! {
+                send = sends.recv() => match send {
+                    Some(send) => self.take(send).await,
+                    None => return,
+                },
+                _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    let now = Instant::now();
+                    let (due, later): (Vec<_>, Vec<_>) =
+                        std::mem::take(&mut self.retrying).into_iter().partition(|retry| retry.at <= now);
+                    self.retrying = later;
+                    for retry in due {
+                        self.try_alert(retry.alert, retry.tries, retry.devices).await;
+                    }
+                }
+            }
+        }
+    }
+
+    async fn take(&mut self, send: Send) {
+        match send {
+            Send::Alert(alert) => self.try_alert(alert, 0, None).await,
+            Send::Work(work) => {
+                if let Err(error) = self.push_work(work).await {
+                    tracing::warn!("couldn't push the work to the account's phones: {error:#}");
+                    self.targets = None;
+                }
+            }
+            Send::Flush(done) => {
+                for retry in std::mem::take(&mut self.retrying) {
+                    self.try_alert(retry.alert, RETRIES.len(), retry.devices).await;
+                }
+                let _ = done.send(());
+            }
+        }
+    }
+
+    /// Pushes the alert, and has it tried again later if that fails and it may be. One waits behind
+    /// an older alert of its thread that is tried again, so that the phones are left with the newer.
+    async fn try_alert(&mut self, alert: Alert, tries: usize, devices: Option<Vec<String>>) {
+        let older = self.retrying.iter().filter(|retry| retry.alert.thread_id == alert.thread_id);
+        if let Some(at) = older.map(|retry| retry.at).max() {
+            return self.retrying.push(Retry { at, alert, tries, devices });
+        }
+        let (devices, error) = match self.push_alert(alert.clone(), devices.as_deref()).await {
+            Ok(failed) if failed.is_empty() => return,
+            Ok(failed) => (Some(failed), anyhow::anyhow!("the push service failed for some phones")),
+            Err(error) => {
+                self.targets = None;
+                (devices, error)
+            }
+        };
+        let Some(wait) = RETRIES.get(tries) else {
+            return tracing::warn!("couldn't push an alert to the account's phones: {error:#}");
+        };
+        tracing::info!("couldn't push an alert to the account's phones, trying again: {error:#}");
+        self.retrying.push(Retry { at: Instant::now() + *wait, alert, tries: tries + 1, devices });
+    }
+
+    async fn targets(&mut self) -> anyhow::Result<Vec<PushTarget>> {
+        if let Some((at, targets)) = &self.targets
+            && at.elapsed() < TARGETS_STAY
+        {
+            return Ok(targets.clone());
+        }
+        let Some((auth, key)) = self.access.auth() else { return Ok(Vec::new()) };
+        let targets = auth.push_targets(key).await?;
+        self.targets = Some((Instant::now(), targets.clone()));
+        Ok(targets)
+    }
+
+    /// Pushes the alert to the phones that want it, of `devices` only when given, and gives back
+    /// those it couldn't reach.
+    async fn push_alert(&mut self, alert: Alert, devices: Option<&[String]>) -> anyhow::Result<Vec<String>> {
+        let mut sealed = seal_alert(&self.targets().await?, alert);
+        if let Some(devices) = devices {
+            sealed.retain(|sealed| devices.contains(&sealed.device));
+        }
+        let Some((auth, key)) = self.access.auth().filter(|_| !sealed.is_empty()) else { return Ok(Vec::new()) };
+        auth.push_alerts(key, &sealed).await
+    }
+
+    async fn push_work(&mut self, work: ServerWork) -> anyhow::Result<()> {
+        let (working, waiting) = (work.working, work.waiting);
+        let sealed = seal_work(&self.targets().await?, work);
+        let Some((auth, key)) = self.access.auth().filter(|_| !sealed.is_empty()) else { return Ok(()) };
+        auth.push_work(key, &PushWork { working, waiting, sealed }).await
     }
 }
 
@@ -879,5 +1178,159 @@ mod tests {
         let sealed = seal_work(&targets, work.clone());
         assert_eq!(sealed.len(), 1, "only the phone that shows the work");
         assert_eq!(PushKey::of_device(&phone).open_pushed(&sealed[0].sealed), Some(Pushed::Work(work)));
+    }
+
+    fn an_alert(id: &str) -> Alert {
+        let new = NewAlert {
+            server_id: "s".into(),
+            thread_id: "t".into(),
+            kind: AlertKind::Finished,
+            thread_title: String::new(),
+            project: String::new(),
+            detail: None,
+            bot_id: None,
+            group_id: None,
+            face: None,
+        };
+        Alert::new(new, id.into(), 1.0)
+    }
+
+    fn ids(alerts: impl IntoIterator<Item = Alert>) -> Vec<String> {
+        alerts.into_iter().map(|alert| alert.id).collect()
+    }
+
+    #[test]
+    fn an_alert_while_the_user_is_away_is_pushed_at_once() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        assert_eq!(ids(active.hold(an_alert("a"), now)), ["a"], "never pressed");
+        active.pressed(now - ACTIVE_LATELY - Duration::from_millis(1), now);
+        assert_eq!(ids(active.hold(an_alert("b"), now)), ["b"]);
+        assert_eq!(active.due(), None);
+    }
+
+    #[test]
+    fn an_alert_shortly_after_a_press_is_dropped_unless_the_client_is_left_at_once() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND, now);
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        assert!(active.hold(an_alert("b"), now).is_empty());
+        assert_eq!(active.due(), Some(now + LEFT_HEARD_WITHIN));
+        assert!(active.expired(now + LEFT_HEARD_WITHIN).is_empty());
+        assert_eq!(active.due(), None);
+
+        active.pressed(now, now);
+        assert!(active.hold(an_alert("c"), now).is_empty());
+        assert_eq!(ids(active.left()), ["c"]);
+    }
+
+    #[test]
+    fn a_press_heard_late_leaves_time_for_word_of_leaving() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND * 2, now);
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        active.pressed(now - Duration::from_secs(1), now + Duration::from_secs(4));
+        assert_eq!(active.due(), Some(now + Duration::from_secs(4) + LEFT_HEARD_WITHIN));
+        assert_eq!(ids(active.left()), ["a"]);
+    }
+
+    #[test]
+    fn what_waits_for_the_user_is_only_seen_by_a_press_after_it() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - Duration::from_secs(5), now);
+        let mut approval = an_alert("a");
+        approval.kind = AlertKind::Approval;
+        assert!(active.hold(approval.clone(), now).is_empty());
+        assert_eq!(active.due(), Some(now + HELD_FOR), "the press came before it");
+        assert_eq!(ids(active.expired(now + HELD_FOR)), ["a"]);
+
+        assert!(active.hold(approval, now).is_empty());
+        active.pressed(now + Duration::from_secs(10), now + Duration::from_secs(10));
+        assert!(active.expired(now + HELD_FOR).is_empty(), "the user pressed after it came");
+    }
+
+    #[test]
+    fn an_alert_with_no_press_around_it_is_pushed_once_it_was_held() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND - Duration::from_millis(1), now);
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        assert_eq!(active.due(), Some(now + HELD_FOR));
+        assert!(active.expired(now + HELD_FOR - Duration::from_millis(1)).is_empty());
+        assert_eq!(ids(active.expired(now + HELD_FOR)), ["a"]);
+        assert_eq!(active.due(), None);
+    }
+
+    #[test]
+    fn only_a_press_shortly_after_a_held_alert_keeps_it_off_the_phones() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND * 2, now);
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        assert!(active.hold(an_alert("b"), now + Duration::from_secs(10)).is_empty());
+        active.pressed(now + Duration::from_secs(18), now + Duration::from_secs(20));
+        assert_eq!(ids(active.expired(now + HELD_FOR * 2)), ["a"], "a came 18 seconds before the press");
+    }
+
+    #[test]
+    fn leaving_the_client_ends_being_active_and_pushes_what_was_held() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND * 2, now);
+        assert!(active.hold(an_alert("a"), now - Duration::from_secs(2)).is_empty());
+        assert_eq!(ids(active.left()), ["a"]);
+        assert_eq!(ids(active.hold(an_alert("b"), now)), ["b"]);
+        active.pressed(now, now);
+        assert!(active.hold(an_alert("c"), now).is_empty(), "a press after it");
+    }
+
+    #[test]
+    fn an_alert_pushed_at_once_goes_after_those_held_of_its_thread() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_LATELY + Duration::from_secs(10), now);
+        let mut elsewhere = an_alert("x");
+        elsewhere.thread_id = "u".into();
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        assert!(active.hold(elsewhere, now).is_empty());
+        assert_eq!(ids(active.hold(an_alert("b"), now + Duration::from_secs(11))), ["a", "b"]);
+        assert_eq!(ids(active.expired(now + HELD_FOR)), ["x"]);
+    }
+
+    /// Whether each push told so far is a press or the user leaving.
+    fn told(pushes: &mut mpsc::UnboundedReceiver<Push>) -> Vec<&'static str> {
+        std::iter::from_fn(|| pushes.try_recv().ok())
+            .map(|push| match push {
+                Push::Pressed(_) => "pressed",
+                Push::Left => "left",
+                _ => "other",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn only_a_device_that_pressed_leaves_and_an_old_connection_ending_isnt_leaving() {
+        let (sender, mut pushes) = mpsc::unbounded_channel();
+        let alerts = Alerts { sender: broadcast::channel(1).0, pushes: Some(sender), active: Mutex::default() };
+        let (mac_old, mac_new, phone) =
+            (ConnectionActivity::default(), ConnectionActivity::default(), ConnectionActivity::default());
+
+        alerts.left("phone", &phone, false);
+        alerts.left("phone", &phone, true);
+        assert!(told(&mut pushes).is_empty(), "the phone never pressed");
+
+        alerts.pressed("mac", &mac_old, 1.0);
+        alerts.pressed("mac", &mac_new, 0.0);
+        alerts.left("mac", &mac_old, true);
+        assert_eq!(told(&mut pushes), ["pressed", "pressed"], "the Mac connected again");
+        alerts.pressed("mac", &mac_old, 0.0);
+        assert!(told(&mut pushes).is_empty(), "its connection ended");
+
+        alerts.left("mac", &mac_new, true);
+        assert_eq!(told(&mut pushes), ["left"]);
+    }
+
+    #[test]
+    fn a_stopping_server_pushes_what_it_held_and_holds_nothing_more() {
+        let (mut active, now) = (Active::default(), Instant::now());
+        active.pressed(now - ACTIVE_AROUND * 2, now);
+        assert!(active.hold(an_alert("a"), now).is_empty());
+        assert_eq!(ids(active.stop()), ["a"]);
+        assert_eq!(ids(active.hold(an_alert("b"), now)), ["b"]);
     }
 }

@@ -10,6 +10,8 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use motile_protocol::auth_api::{PushService, SealedAlert, push_payload};
 use serde_json::{Value, json};
 use sqlx::PgPool;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 use self::apns::{Apns, ApnsPush};
 use self::fcm::Fcm;
@@ -21,6 +23,8 @@ const MAX_PAYLOAD_BYTES: usize = 4096;
 const ALERT_LIFETIME_SECS: i64 = 24 * 60 * 60;
 const ENDED_LIVE_STAYS_SECS: i64 = 15 * 60;
 const MAX_COLLAPSE_ID_BYTES: usize = 64;
+/// How long after a failed push of an alert it is tried once more.
+const ALERT_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Sent {
@@ -33,11 +37,13 @@ pub enum Sent {
 pub struct Pusher {
     apns: Option<Apns>,
     fcm: Option<Fcm>,
+    /// Each phone's turn, so that its alerts reach it in the order they came, across requests.
+    turns: std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
 
 impl Pusher {
     pub fn new(config: &PushConfig) -> Self {
-        let pusher = Self { apns: Apns::new(config), fcm: Fcm::new(config) };
+        let pusher = Self { apns: Apns::new(config), fcm: Fcm::new(config), turns: Default::default() };
         if pusher.apns.is_none() {
             tracing::info!("APNs isn't set up: nothing is pushed to iPhones and iPads");
         }
@@ -47,11 +53,48 @@ impl Pusher {
         pusher
     }
 
-    pub async fn alert(&self, db: &PgPool, phone: &Phone, alert: &SealedAlert) {
+    /// Pushes the phone its alerts in order, after those it was pushed before. False when one
+    /// couldn't be delivered.
+    pub async fn alerts(&self, db: &PgPool, phone: &Phone, alerts: &[SealedAlert]) -> bool {
+        let turn = {
+            let mut turns = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            turns.entry(phone.device.clone()).or_default().clone()
+        };
+        let mut delivered = true;
+        {
+            let _turn = turn.lock().await;
+            for alert in alerts {
+                delivered &= self.alert(db, phone, alert).await;
+            }
+        }
+        let mut turns = self.turns.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if Arc::strong_count(&turn) == 2 {
+            turns.remove(&phone.device);
+        }
+        delivered
+    }
+
+    /// Pushes the alert, and once more after a failure that may pass, as an expired token.
+    async fn alert(&self, db: &PgPool, phone: &Phone, alert: &SealedAlert) -> bool {
+        let mut sent = self.send_alert(phone, alert).await;
+        if sent == Some(Sent::Failed) {
+            tokio::time::sleep(ALERT_RETRY_AFTER).await;
+            sent = self.send_alert(phone, alert).await;
+        }
+        if sent == Some(Sent::Gone) {
+            forget(db::drop_push(db, &phone.device, &phone.registration.token).await);
+        }
+        sent != Some(Sent::Failed)
+    }
+
+    async fn send_alert(&self, phone: &Phone, alert: &SealedAlert) -> Option<Sent> {
         let registration = &phone.registration;
         let sent = match &registration.service {
             PushService::Apns { topic, sandbox } => {
-                let Some(apns) = &self.apns else { return dropped("APNs") };
+                let Some(apns) = &self.apns else {
+                    dropped("APNs");
+                    return None;
+                };
                 let collapse_id = Some(alert.thread_id.as_str())
                     .filter(|id| id.len() <= MAX_COLLAPSE_ID_BYTES && id.bytes().all(|byte| byte.is_ascii_graphic()));
                 let push = ApnsPush {
@@ -67,13 +110,14 @@ impl Pusher {
                 apns.send(&push).await
             }
             PushService::Fcm => {
-                let Some(fcm) = &self.fcm else { return dropped("FCM") };
+                let Some(fcm) = &self.fcm else {
+                    dropped("FCM");
+                    return None;
+                };
                 fcm.send(&fcm_alert(&registration.token, alert, registration.choices.sound)).await
             }
         };
-        if sent == Sent::Gone {
-            forget(db::drop_push(db, &phone.device, &registration.token).await);
-        }
+        Some(sent)
     }
 
     /// Pushes the phone what the account's servers' agents are doing; `before` is how many worked
