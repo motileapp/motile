@@ -1376,6 +1376,13 @@ pub async fn prune_worktrees(repository: &str, environment: &Environment) {
     let _ = git(repository, environment, &["worktree", "prune"]).await;
 }
 
+/// Links the worktree at `path` and the repository to each other again.
+pub async fn repair_worktree(repository: &str, environment: &Environment, path: &str) {
+    if let Err(error) = git(repository, environment, &["worktree", "repair", path]).await {
+        tracing::warn!(path, "couldn't link the worktree to its repository again: {error:#}");
+    }
+}
+
 pub async fn rename_branch(repository: &str, environment: &Environment, from: &str, to: &str) -> anyhow::Result<()> {
     git(repository, environment, &["branch", "-m", "--", from, to]).await.map(|_| ())
 }

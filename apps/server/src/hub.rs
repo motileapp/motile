@@ -4798,6 +4798,14 @@ impl Hub {
         };
         if let Err(error) = git::move_worktree(&repository, &self.environment, path, &going).await {
             tracing::warn!(path, "couldn't take the merged worktree away: {error:#}");
+            // Git renames it before it rewrites what links it to the repository, which can fail.
+            if Path::new(&going).exists() && !Path::new(path).exists() {
+                if let Err(error) = platform::rename(Path::new(&going), Path::new(path)).await {
+                    tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+                    return false;
+                }
+                git::repair_worktree(&repository, &self.environment, path).await;
+            }
             return git::stays_put(Path::new(path));
         }
         // Git's own last look, which refuses what isn't committed, an agent's that started meanwhile too.
