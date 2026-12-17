@@ -145,7 +145,7 @@ private fun ChatDetailSurface(detail: PanelDetail) {
     val store = LocalStore.current
     store.panelUnavailable?.let { return PanelMessage(it) }
     val target = store.detailTarget(detail) ?: return PanelMessage("This bot is no longer on your server.")
-    val back = PanelBack(detail.back, owner = target.name.takeIf { store.selectedGroup != null }) { store.rightPanel.goBack() }
+    val back = PanelBack(store.rightPanel.detailHome, owner = target.name.takeIf { store.selectedGroup != null }) { store.rightPanel.showFiles() }
     when (val tab = detail.tab) {
         is PanelTab.File -> key(target.key, tab.path) { FileSurface(target, tab.path, back) }
         is PanelTab.Change -> key(target.key, tab) { ChangeSurface(target, tab.turn, tab.path, back) }
@@ -153,14 +153,9 @@ private fun ChatDetailSurface(detail: PanelDetail) {
     }
 }
 
-/** The button that leaves a chat's file or change for where it was opened from, and the member of a group chat whose home folder it is in. */
-class PanelBack(private val back: PanelDetail.Back, val owner: String?, private val action: () -> Unit) {
-    private val help: String
-        get() = when (back) {
-            PanelDetail.Back.Files -> "Back to the files"
-            is PanelDetail.Back.Tab -> "Back to the ${back.tab.title.lowercase()}"
-            PanelDetail.Back.Chat -> "Back to the chat"
-        }
+/** The button that leaves a chat's file or change for the tab it is shown in, and the member of a group chat whose home folder it is in. */
+class PanelBack(private val home: PanelTab, val owner: String?, private val action: () -> Unit) {
+    private val help: String get() = "Back to the ${home.title.lowercase()}"
 
     @Composable
     fun Button() = ActionButton(icon = Symbol.ArrowLeft, help = help, onClick = action)

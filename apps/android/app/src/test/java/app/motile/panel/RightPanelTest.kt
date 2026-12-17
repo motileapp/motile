@@ -88,12 +88,10 @@ class RightPanelTest {
     }
 
     @Test
-    fun aChatsFileAndWhereItGoesBackToAreKeptWithItsTabs() {
+    fun aChatsFileIsKeptWithItsTabs() {
         val bot = PanelOrder.bot.default - Screen
-        for (back in listOf(PanelDetail.Back.Files, PanelDetail.Back.Tab(PanelTab.Memory), PanelDetail.Back.Chat)) {
-            val tabs = PanelTabs(tabs = bot, active = Files, detail = PanelDetail(PanelTab.Change("t1", "AGENTS.md"), "b1", back))
-            assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
-        }
+        val tabs = PanelTabs(tabs = bot, active = Files, detail = PanelDetail(PanelTab.Change("t1", "AGENTS.md"), "b1"))
+        assertEquals(tabs, PanelTabs.of(jsonOf(tabs.json) as JsonObject))
         // Tabs kept before a chat could show a file come back without one.
         assertEquals(PanelTabs(tabs = bot, active = Files), PanelTabs.of(jsonOf(mapOf("tabs" to bot.map { it.json }, "active" to Files.json)) as JsonObject))
     }

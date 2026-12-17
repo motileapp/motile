@@ -318,7 +318,7 @@ enum DemoDriver {
             case "terminal": store.terminals.open(in: store.rightPanel)
             case "max": store.rightPanel.toggleMaximized()
             case "open": store.rightPanel.isOpen = true
-            case "back": store.rightPanel.goBack()
+            case "back": store.rightPanel.showFiles()
             case "tap files": store.rightPanel.activate(.files)
             case "tap memory": store.rightPanel.activate(.memory)
             default: store.rightPanel.isOpen = false

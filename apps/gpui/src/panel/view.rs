@@ -14,8 +14,8 @@ use motile_protocol::wire::{DiffScope, Side, ToolStatus};
 use super::actions::{ActionRunView, ActionsListView};
 use super::code_view::{CodeActions, CodeSnapshot, CodeView, counts_text};
 use super::state::{
-    CodeDocument, CodeMarks, CodeMedia, DetailBack, FileContent, FileNode, Loaded, PanelDetail, PanelTab, PanelTarget,
-    REMOVED, file_symbol,
+    CodeDocument, CodeMarks, CodeMedia, FileContent, FileNode, Loaded, PanelDetail, PanelTab, PanelTarget, REMOVED,
+    file_symbol,
 };
 use crate::media::zoom::ZoomableImage;
 use crate::models::{AgentViewExt, duration, elapsed};
@@ -77,7 +77,7 @@ struct Trigger {
 /// A tab of a thread or a draft, by what its tabs are kept under.
 type TabOf = (String, PanelTab);
 
-/// The button that leaves a chat's file or change for where it was opened from, and the group
+/// The button that leaves a chat's file or change for the tab it is shown in, and the group
 /// chat's member whose home folder it is in.
 struct PanelBack {
     help: String,
@@ -85,18 +85,13 @@ struct PanelBack {
 }
 
 impl PanelBack {
-    fn new(detail: &PanelDetail, owner: Option<String>) -> Self {
-        let help = match &detail.back {
-            DetailBack::Files => "Back to the files".to_string(),
-            DetailBack::Tab(tab) => format!("Back to the {}", tab.title().to_lowercase()),
-            DetailBack::Chat => "Back to the chat".to_string(),
-        };
-        Self { help, owner }
+    fn new(home: &PanelTab, owner: Option<String>) -> Self {
+        Self { help: format!("Back to the {}", home.title().to_lowercase()), owner }
     }
 
     fn button(&self, store: &Entity<Store>) -> ActionButton {
         ActionButton::icon("panel-back", "arrow-left", self.help.clone())
-            .on_click(act(store, |store, _| store.leave_detail()))
+            .on_click(act(store, |store, _| store.show_files()))
     }
 }
 
@@ -1935,7 +1930,7 @@ impl RightPanelView {
             return Self::message("This bot is no longer on your server.", false, cx);
         };
         let owner = store.selected_group().map(|_| target.name.clone());
-        let back = Some(PanelBack::new(detail, owner));
+        let back = Some(PanelBack::new(&store.detail_home(), owner));
         match &detail.tab {
             PanelTab::File(path) => self.file_surface(&target, path, back, window, cx),
             PanelTab::Change { turn, path } => self.change_surface(&target, turn, path, back, window, cx),
