@@ -17,6 +17,7 @@ pub struct AllServersView {
     pub pick_account_for_new_threads: bool,
     pub switch_accounts_at_limits: bool,
     pub computer_use: bool,
+    pub answer_dialogs: bool,
     pub auto_update: bool,
 }
 
@@ -34,6 +35,7 @@ pub fn view<'a>(infos: impl Iterator<Item = &'a ServerInfo>) -> AllServersView {
         pick_account_for_new_threads: all.pick_account_for_new_threads,
         switch_accounts_at_limits: all.switch_accounts_at_limits,
         computer_use: all.computer_use,
+        answer_dialogs: all.answer_dialogs,
         auto_update: all.auto_update,
     }
 }
@@ -62,6 +64,11 @@ pub fn catch_up(info: &mut ServerInfo, all: &AllServers) -> Vec<Request> {
             new_threads: new_threads.then_some(true),
             at_limits: at_limits.then_some(true),
         });
+    }
+    // Before computer use, so that its driver starts once, as it answers dialogs.
+    if let Some(answers) = info.answer_dialogs.as_mut().filter(|answers| all.answer_dialogs && !**answers) {
+        *answers = true;
+        requests.push(Request::SetAnswerDialogs { enabled: true });
     }
     if let Some(computer_use) =
         info.computer_use.as_mut().filter(|computer_use| all.computer_use && !computer_use.enabled)
@@ -95,6 +102,7 @@ mod tests {
             "models": [],
             "continue_settings": { "after_limits": false, "after_restarts": false },
             "computer_use": { "enabled": false, "state": { "state": "off" } },
+            "answer_dialogs": false,
             "auto_update": false,
             "all_servers": all_servers,
         }))
@@ -108,6 +116,7 @@ mod tests {
             pick_account_for_new_threads: true,
             switch_accounts_at_limits: false,
             computer_use: true,
+            answer_dialogs: true,
             auto_update: true,
             changed_at,
         }
@@ -125,13 +134,15 @@ mod tests {
     fn a_server_with_the_settings_off_has_them_turned_on_and_keeps_the_newer_copy() {
         let mut server = info(ACCOUNT_SWITCHING_PROTOCOL, Some(AllServers::default()));
         let requests = catch_up(&mut server, &all(9.0));
-        assert_eq!(requests.len(), 5);
+        assert_eq!(requests.len(), 6);
         assert!(matches!(requests[0], Request::SetContinueSettings { after_limits: Some(true), after_restarts: None }));
         assert!(matches!(requests[1], Request::SetAccountSwitching { new_threads: Some(true), at_limits: None }));
-        assert!(matches!(requests[2], Request::SetComputerUse { enabled: true }));
-        assert!(matches!(requests[3], Request::SetAutoUpdate { enabled: true }));
-        assert!(matches!(requests[4], Request::SetAllServers { settings } if settings == all(9.0)));
+        assert!(matches!(requests[2], Request::SetAnswerDialogs { enabled: true }));
+        assert!(matches!(requests[3], Request::SetComputerUse { enabled: true }));
+        assert!(matches!(requests[4], Request::SetAutoUpdate { enabled: true }));
+        assert!(matches!(requests[5], Request::SetAllServers { settings } if settings == all(9.0)));
         assert_eq!(server.auto_update, Some(true));
+        assert_eq!(server.answer_dialogs, Some(true));
         assert_eq!(server.continue_settings, ContinueSettings { after_limits: true, after_restarts: false });
         assert_eq!(server.account_switching, AccountSwitching { new_threads: true, at_limits: false });
         assert!(server.computer_use.as_ref().unwrap().enabled);
@@ -142,8 +153,17 @@ mod tests {
     fn a_server_too_old_to_keep_the_copy_still_has_the_settings_turned_on() {
         let mut server = info(41, None);
         let requests = catch_up(&mut server, &all(9.0));
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), 4);
         assert!(server.all_servers.is_none());
+    }
+
+    #[test]
+    fn a_server_too_old_to_let_its_agents_answer_dialogs_is_not_asked_to() {
+        let mut server = info(ACCOUNT_SWITCHING_PROTOCOL, Some(AllServers::default()));
+        server.answer_dialogs = None;
+        let requests = catch_up(&mut server, &all(9.0));
+        assert!(!requests.iter().any(|request| matches!(request, Request::SetAnswerDialogs { .. })));
+        assert_eq!(server.answer_dialogs, None);
     }
 
     #[test]

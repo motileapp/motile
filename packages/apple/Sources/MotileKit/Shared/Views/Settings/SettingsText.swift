@@ -43,6 +43,7 @@ extension Server {
         sometimesOff ? "Sometimes On" : "Always On"
     }
 
+    static let answerDialogsCaption = "With computer use on, agents answer system dialogs themselves."
     static let autoUpdateCaption = "A server installs each new release of Motile and of its agents as it comes out, and restarts once no agent works there."
 
     static let availabilityCaption = "A server that is sometimes on shows as off while it can't be reached, with its threads as they last were."

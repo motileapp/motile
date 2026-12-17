@@ -233,9 +233,10 @@ impl BotScreens {
         let mut screens = self.screens.lock().await;
         let screen = self.own_screen(&mut screens, bot_id).await?;
         screen.activity.touch();
-        if let Some(own) = screen.driver.as_ref().filter(|own| !own.client.closed()) {
+        if let Some(own) = screen.driver.as_ref().filter(|own| own.from == driver && !own.client.closed()) {
             return Ok(own.client.clone());
         }
+        screen.driver = None;
         let own =
             OwnDriver::start(&self.computer_use, &driver, bot_id, &screen.runtime.0, &screen.screen.variables).await?;
         let client = own.client.clone();
@@ -348,6 +349,8 @@ impl Activity {
 
 /// A driver that runs on a bot's screen, with the client its calls go through.
 struct OwnDriver {
+    /// The run of the server's driver it was started like, which it stops with.
+    from: DriverAccess,
     client: Arc<Client>,
     _process: Child,
     /// It stops when its input ends.
@@ -372,7 +375,7 @@ impl OwnDriver {
         let before: Vec<String> = driver.arguments.iter().take_while(|argument| *argument != "mcp").cloned().collect();
         let mut process = crate::platform::command(&command)
             .args(&before)
-            .args(serve_arguments(&socket))
+            .args(serve_arguments(&socket, driver.answers_dialogs))
             .env_clear()
             .envs(variables.iter().cloned())
             .stdin(Stdio::piped())
@@ -386,7 +389,7 @@ impl OwnDriver {
         let arguments = [before, mcp_arguments(&socket)].concat();
         let reached = DriverAccess { command, arguments, variables, ..driver.clone() };
         let client = Arc::new(Client::start(&reached).await?);
-        Ok(Self { client, _process: process, _input: input })
+        Ok(Self { from: driver.clone(), client, _process: process, _input: input })
     }
 }
 

@@ -1187,6 +1187,7 @@ mod tests {
             own_display: None,
             through: None,
             lent: false,
+            answers_dialogs: false,
         };
         let mcp = crate::mcp::McpAccess {
             url: "http://127.0.0.1:9/mcp".into(),

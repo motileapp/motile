@@ -135,6 +135,8 @@ pub struct DriverAccess {
     pub through: Option<String>,
     /// The screen is the server's one, which a bot shares with the others one at a time.
     pub lent: bool,
+    /// The driver lets the agents answer the system's dialogs.
+    pub answers_dialogs: bool,
 }
 
 /// What reaches the screen the driver uses, which stays up as long as this is kept.
@@ -151,6 +153,7 @@ pub struct ComputerUse {
     /// The variables of the user's login shell that the driver runs with.
     login: Vec<(String, String)>,
     enabled: watch::Sender<bool>,
+    answers_dialogs: watch::Sender<bool>,
     state: watch::Sender<ComputerUseState>,
     /// Kept here too, as the other macOS permission the server's program needs, for its agents.
     full_disk_access: watch::Sender<Option<FullDiskAccess>>,
@@ -159,7 +162,7 @@ pub struct ComputerUse {
 }
 
 impl ComputerUse {
-    pub fn new(folder: PathBuf, login: &HashMap<String, String>, enabled: bool) -> Arc<Self> {
+    pub fn new(folder: PathBuf, login: &HashMap<String, String>, enabled: bool, answers_dialogs: bool) -> Arc<Self> {
         let login = KEPT_VARIABLES
             .iter()
             .filter_map(|name| {
@@ -171,6 +174,7 @@ impl ComputerUse {
             folder,
             login,
             enabled: watch::Sender::new(enabled),
+            answers_dialogs: watch::Sender::new(answers_dialogs),
             state: watch::Sender::new(ComputerUseState::Off),
             full_disk_access: watch::Sender::new(None),
             access: Mutex::new(None),
@@ -191,6 +195,15 @@ impl ComputerUse {
             self.set_access(None);
         }
         self.state.send_replace(if enabled { ComputerUseState::Starting } else { ComputerUseState::Off });
+    }
+
+    pub fn answers_dialogs(&self) -> bool {
+        *self.answers_dialogs.borrow()
+    }
+
+    /// Starts the driver again, if it runs, to let the agents answer the system's dialogs or not.
+    pub fn set_answers_dialogs(&self, answers: bool) {
+        self.answers_dialogs.send_if_modified(|on| std::mem::replace(on, answers) != answers);
     }
 
     /// Changes whenever `info` would say something else.
@@ -228,6 +241,7 @@ impl ComputerUse {
         let this = self.clone();
         tokio::spawn(async move {
             let mut enabled = this.enabled.subscribe();
+            let mut answers_dialogs = this.answers_dialogs.subscribe();
             loop {
                 if !*enabled.borrow_and_update() {
                     this.state.send_replace(ComputerUseState::Off);
@@ -237,10 +251,12 @@ impl ComputerUse {
                     continue;
                 }
                 this.state.send_replace(ComputerUseState::Starting);
+                let answers = *answers_dialogs.borrow_and_update();
                 // Turned off, or off and on again before this saw it: the driver starts over or stops.
                 let ran = tokio::select! {
-                    ran = this.run() => ran,
+                    ran = this.run(answers) => ran,
                     _ = enabled.changed() => Ok(()),
+                    _ = answers_dialogs.changed() => Ok(()),
                 };
                 this.set_access(None);
                 let Err(error) = ran else { continue };
@@ -272,7 +288,7 @@ impl ComputerUse {
 
     /// Starts the driver and gives it to the agents until it stops. `Ok` when it should start again
     /// at once, as when the permissions it ran with were taken away.
-    async fn run(&self) -> anyhow::Result<()> {
+    async fn run(&self, answers_dialogs: bool) -> anyhow::Result<()> {
         let stand_in = std::env::var_os(STAND_IN).filter(|path| !path.is_empty()).map(PathBuf::from);
         let program = match &stand_in {
             Some(program) => program.clone(),
@@ -294,7 +310,7 @@ impl ComputerUse {
         let mut driver = crate::platform::command(&command);
         driver
             .args(&before)
-            .args(serve_arguments(&socket))
+            .args(serve_arguments(&socket, answers_dialogs))
             .env_clear()
             .envs(self.login.iter().cloned())
             .envs(screen_variables.iter().cloned())
@@ -328,6 +344,7 @@ impl ComputerUse {
             own_display: own_display.clone(),
             through: None,
             lent: false,
+            answers_dialogs,
         }));
         self.state.send_replace(ComputerUseState::Ready { virtual_screen: own_display.is_some() });
 
@@ -479,11 +496,16 @@ pub fn linux_desktop() -> Option<Vec<(String, String)>> {
     linux::desktop()
 }
 
-fn serve_arguments(socket: &Path) -> Vec<String> {
+/// Those that start the driver. One that lets the agents answer the system's dialogs runs
+/// unrestricted, which lifts its refusal to reach them.
+fn serve_arguments(socket: &Path, answers_dialogs: bool) -> Vec<String> {
     let socket = socket.display().to_string();
     let arguments = ["serve", "--embedded", "--parent-liveness-stdio", "--no-permissions-gate", "--socket", &socket];
-    let rest = ["--host-bundle-id", HOST_ID, "--permission-mode", "standard"];
-    arguments.into_iter().chain(rest).map(String::from).collect()
+    let mode: &[&str] = match answers_dialogs {
+        true => &["--permission-mode", "unrestricted", "--dangerously-bypass-approvals"],
+        false => &["--permission-mode", "standard"],
+    };
+    arguments.into_iter().chain(["--host-bundle-id", HOST_ID]).chain(mode.iter().copied()).map(String::from).collect()
 }
 
 fn mcp_arguments(socket: &Path) -> Vec<String> {
@@ -717,6 +739,9 @@ pub fn instructions(access: &DriverAccess) -> String {
         }
         (None, _) => {}
     }
+    if access.answers_dialogs {
+        text += &format!(" {}", answering_dialogs());
+    }
     if access.lent {
         text += " The server lends its screen to one bot at a time, from your first cua-driver call to the end of your \
                  turn: a call waits while another bot has it, and says so when it waited too long. Then go on without \
@@ -724,6 +749,35 @@ pub fn instructions(access: &DriverAccess) -> String {
     }
     text
 }
+
+/// What the agents are told while they may answer the system's dialogs.
+fn answering_dialogs() -> String {
+    format!(
+        "The owner of this server lets you answer the system's dialogs with the cua-driver tools: permission and \
+         consent prompts, security and download warnings, firewall and password prompts and the like. Run a command \
+         that may set one off in the background, so that you can answer the dialog while the command waits. When one \
+         of yours holds up your work, answer it yourself instead of waiting for the user, but never guess a password \
+         you weren't given: cancel that prompt and find another way, such as a token. Where you can, keep a dialog \
+         from coming back: {KEEPING_DIALOGS_AWAY} Leave the dialogs of other work alone.{ALERTED_AFTER}"
+    )
+}
+
+#[cfg(target_os = "macos")]
+const KEEPING_DIALOGS_AWAY: &str = "allow a program through the firewall with \
+     `/usr/libexec/ApplicationFirewall/socketfilterfw --add`, or remove a download's quarantine with \
+     `xattr -dr com.apple.quarantine`.";
+#[cfg(windows)]
+const KEEPING_DIALOGS_AWAY: &str = "allow a program through the firewall with `netsh advfirewall`, or unblock a \
+     download with `Unblock-File`. A UAC prompt shows on the secure desktop, out of your reach: leave it to the user.";
+#[cfg(not(any(target_os = "macos", windows)))]
+const KEEPING_DIALOGS_AWAY: &str =
+    "allow the action with a polkit rule, or run it with `sudo` where that needs no password.";
+
+/// Where the server watches for dialogs, and alerts the user of one left open.
+#[cfg(any(target_os = "macos", windows))]
+const ALERTED_AFTER: &str = " The user is alerted of a dialog only once it has been open a minute.";
+#[cfg(not(any(target_os = "macos", windows)))]
+const ALERTED_AFTER: &str = "";
 
 /// What a process that was started before it got the driver is told with its next prompt: what
 /// it would have been told as it started, and the screen its shell doesn't know of.
@@ -747,15 +801,29 @@ mod tests {
             let at = arguments.iter().position(|argument| argument == "--socket");
             at.and_then(|at| arguments.get(at + 1)).cloned()
         };
-        let serve = serve_arguments(socket);
+        let serve = serve_arguments(socket, false);
         assert!(serve.iter().any(|argument| argument == "--parent-liveness-stdio"), "{serve:?}");
         assert_eq!(socket_of(&serve).as_deref(), Some("/tmp/motile-cua-1/driver.sock"));
         assert_eq!(socket_of(&mcp_arguments(socket)), socket_of(&serve));
     }
 
     #[test]
+    fn a_driver_that_lets_the_agents_answer_dialogs_runs_unrestricted_and_says_it_was_allowed() {
+        let mode_of = |arguments: &[String]| {
+            let at = arguments.iter().position(|argument| argument == "--permission-mode");
+            at.and_then(|at| arguments.get(at + 1)).cloned()
+        };
+        let standard = serve_arguments(Path::new("/tmp/driver.sock"), false);
+        assert_eq!(mode_of(&standard).as_deref(), Some("standard"));
+        assert!(!standard.iter().any(|argument| argument == "--dangerously-bypass-approvals"));
+        let unrestricted = serve_arguments(Path::new("/tmp/driver.sock"), true);
+        assert_eq!(mode_of(&unrestricted).as_deref(), Some("unrestricted"));
+        assert!(unrestricted.iter().any(|argument| argument == "--dangerously-bypass-approvals"), "{unrestricted:?}");
+    }
+
+    #[test]
     fn the_driver_keeps_its_state_apart_and_reports_nothing() {
-        let computer_use = ComputerUse::new(PathBuf::from("/data/computer-use"), &HashMap::new(), true);
+        let computer_use = ComputerUse::new(PathBuf::from("/data/computer-use"), &HashMap::new(), true, false);
         let variables: HashMap<String, String> = computer_use.driver_variables().into_iter().collect();
         assert_eq!(Path::new(&variables["CUA_DRIVER_RS_HOME"]), Path::new("/data/computer-use").join("state"));
         assert_eq!(variables["CUA_DRIVER_RS_TELEMETRY_ENABLED"], "false");
@@ -839,11 +907,15 @@ mod tests {
             own_display: None,
             through: None,
             lent: false,
+            answers_dialogs: false,
         };
         assert!(instructions(&access).contains("instead of scripting clicks and keys yourself"));
         assert!(!instructions(&access).contains("display"));
-        let own = DriverAccess { own_display: Some(":90".to_string()), ..access };
+        assert!(!instructions(&access).contains("answer the system's dialogs"));
+        let own = DriverAccess { own_display: Some(":90".to_string()), ..access.clone() };
         assert!(instructions(&own).contains("display :90"));
+        let answering = DriverAccess { answers_dialogs: true, ..access };
+        assert!(instructions(&answering).contains("answer the system's dialogs"));
     }
 
     #[cfg(unix)]
@@ -857,7 +929,7 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&driver, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let computer_use = ComputerUse::new(folder.path().join("computer-use"), &HashMap::new(), false);
+        let computer_use = ComputerUse::new(folder.path().join("computer-use"), &HashMap::new(), false, false);
         let mut changes = computer_use.changes();
         // SAFETY: no other test reads the stand-in.
         unsafe { std::env::set_var(STAND_IN, &driver) };
@@ -881,5 +953,18 @@ mod tests {
         let again = computer_use.access().unwrap();
         assert_eq!((&again.command, &again.arguments), (&access.command, &access.arguments));
         assert_ne!(again, access, "the agents' servers reached the run that stopped, so they start again");
+        assert!(!again.answers_dialogs);
+
+        computer_use.set_answers_dialogs(true);
+        let answering = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(access) = computer_use.access().filter(|access| access.answers_dialogs) {
+                    return access;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        });
+        let answering = answering.await.expect("the driver started again to let the agents answer dialogs");
+        assert_ne!(answering.variables, again.variables);
     }
 }

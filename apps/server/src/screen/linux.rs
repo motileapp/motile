@@ -913,7 +913,7 @@ mod tests {
         use motile_protocol::wire::ComputerUseState;
         let folder = tempfile::tempdir().unwrap();
         let login = std::env::vars().collect();
-        let computer_use = ComputerUse::new(folder.path().to_path_buf(), &login, true);
+        let computer_use = ComputerUse::new(folder.path().to_path_buf(), &login, true, false);
         let mut state = computer_use.changes();
         computer_use.keep_running();
         let ready =

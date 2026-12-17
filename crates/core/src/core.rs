@@ -270,6 +270,10 @@ enum Input {
         server_id: String,
         enabled: bool,
     },
+    AnswerDialogsSet {
+        server_id: String,
+        enabled: bool,
+    },
     AutoUpdateSet {
         server_id: String,
         enabled: bool,
@@ -1521,6 +1525,11 @@ impl Core {
                 };
                 let state = if enabled { ComputerUseState::Starting } else { ComputerUseState::Off };
                 *computer_use = ComputerUse { enabled, state };
+                self.emit_servers();
+            }
+            Input::AnswerDialogsSet { server_id, enabled } => {
+                let Some(info) = self.server_mut(&server_id).and_then(|server| server.info.as_mut()) else { return };
+                info.answer_dialogs = Some(enabled);
                 self.emit_servers();
             }
             Input::AutoUpdateSet { server_id, enabled } => {
@@ -6583,6 +6592,7 @@ impl Core {
                 pick_account_for_new_threads,
                 switch_accounts_at_limits,
                 computer_use,
+                answer_dialogs,
                 auto_update,
             } => {
                 let settings = AllServers {
@@ -6591,6 +6601,7 @@ impl Core {
                     pick_account_for_new_threads,
                     switch_accounts_at_limits,
                     computer_use,
+                    answer_dialogs,
                     auto_update,
                     changed_at: now(),
                 };
@@ -6750,6 +6761,20 @@ impl Core {
                 tokio::spawn(async move {
                     let opened = link.request(&Request::OpenPrivacySettings { pane }).await;
                     reply(&sink, id, opened.map(|_| json!({})).map_err(error_text));
+                });
+            }
+            Command::SetAnswerDialogs { server_id, enabled } => {
+                let link = match self.link(&server_id) {
+                    Ok(link) => link,
+                    Err(error) => return self.reply(id, Err(error)),
+                };
+                let (sink, inputs) = (self.sink.clone(), self.inputs.clone());
+                tokio::spawn(async move {
+                    let set = link.request(&Request::SetAnswerDialogs { enabled }).await;
+                    if set.is_ok() {
+                        let _ = inputs.send(Input::AnswerDialogsSet { server_id, enabled });
+                    }
+                    reply(&sink, id, set.map(|_| json!({})).map_err(error_text));
                 });
             }
             Command::SetAutoUpdate { server_id, enabled } => {

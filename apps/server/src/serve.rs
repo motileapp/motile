@@ -696,6 +696,7 @@ impl Server {
                 hub.set_account_switching(new_threads, at_limits).map(|_| Message::Ok)
             }
             Request::SetComputerUse { enabled } => hub.set_computer_use(enabled).map(|_| Message::Ok),
+            Request::SetAnswerDialogs { enabled } => hub.set_answer_dialogs(enabled).map(|_| Message::Ok),
             Request::OpenPrivacySettings { pane } => {
                 crate::computer_use::open_privacy_settings(pane).await.map(|_| Message::Ok)
             }

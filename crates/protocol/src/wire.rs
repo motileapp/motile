@@ -2344,6 +2344,11 @@ pub enum Request {
     SetComputerUse {
         enabled: bool,
     },
+    /// Lets the agents answer the system's dialogs on the server's screen themselves, and holds
+    /// the user's alert of one until it was left open for a while.
+    SetAnswerDialogs {
+        enabled: bool,
+    },
     /// Opens a page of System Settings → Privacy & Security on a Mac server, for whoever is at it.
     /// Only sent to a server that says which permissions it lacks.
     OpenPrivacySettings {
@@ -3801,6 +3806,8 @@ pub struct AllServers {
     pub switch_accounts_at_limits: bool,
     pub computer_use: bool,
     #[serde(default)]
+    pub answer_dialogs: bool,
+    #[serde(default)]
     pub auto_update: bool,
     pub changed_at: f64,
 }
@@ -4519,6 +4526,9 @@ pub struct ServerInfo {
     /// None from a server that can't give the agents its screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub computer_use: Option<ComputerUse>,
+    /// Whether its agents answer the system's dialogs themselves. None from a server too old to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer_dialogs: Option<bool>,
     /// Whether it installs each new release by itself. None from a server too old to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_update: Option<bool>,

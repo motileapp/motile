@@ -645,6 +645,12 @@ pub enum Command {
         server_id: String,
         pane: motile_protocol::wire::PrivacyPane,
     },
+    /// Lets the server's agents answer the system's dialogs themselves, which hold the user's alert of
+    /// one for a minute.
+    SetAnswerDialogs {
+        server_id: String,
+        enabled: bool,
+    },
     /// Has the server install each new release by itself, once no agent works there.
     SetAutoUpdate {
         server_id: String,
@@ -663,6 +669,8 @@ pub enum Command {
         #[serde(default)]
         switch_accounts_at_limits: bool,
         computer_use: bool,
+        #[serde(default)]
+        answer_dialogs: bool,
         #[serde(default)]
         auto_update: bool,
     },

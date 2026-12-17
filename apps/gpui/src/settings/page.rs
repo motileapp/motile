@@ -591,6 +591,7 @@ impl SettingsPage {
         groups.extend(self.continuing(cx));
         groups.extend(self.account_switching(cx));
         groups.extend(self.computer_use(cx));
+        groups.extend(self.answering_dialogs(cx));
         groups.extend(self.full_disk_access(cx));
         groups.extend(self.removed_servers(&removed, cx));
         groups
@@ -957,6 +958,33 @@ impl SettingsPage {
         }
         let caption = "Agents can see and use the apps on the server's screen.";
         Some(group("computer-use", "Computer Use", Some(caption), true, rows, cx))
+    }
+
+    /// Whether each server's agents answer the system's dialogs on its screen themselves.
+    fn answering_dialogs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let servers: Vec<Server> = self
+            .store
+            .read(cx)
+            .servers
+            .iter()
+            .filter(|server| server.connected() && server.computer_use.is_some() && server.answer_dialogs.is_some())
+            .cloned()
+            .collect();
+        if servers.is_empty() {
+            return None;
+        }
+        let mut rows =
+            self.all_servers_row("answer-dialogs-all", |all| all.answer_dialogs, |all, on| all.answer_dialogs = on, cx);
+        rows.extend(self.switch_rows(
+            "answer-dialogs",
+            &servers,
+            self.store.read(cx).all_servers.answer_dialogs,
+            |server| server.answer_dialogs == Some(true),
+            |store, server, on| store.set_answer_dialogs(on, server),
+            cx,
+        ));
+        let caption = "With computer use on, agents answer system dialogs themselves.";
+        Some(group("answer-dialogs", "Answer System Dialogs", Some(caption), true, rows, cx))
     }
 
     /// The Mac servers whose agents can't read what other apps keep until their program has Full

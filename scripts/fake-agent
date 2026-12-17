@@ -64,7 +64,9 @@ reply made up on the spot instead:
 - "send the report": a turn that writes `signups.csv` in its folder and sends it in the reply.
 - "resolve the package": a turn whose `swift package resolve` sets off a keychain dialog on the
   stand-in screen (`dialog` in MOTILE_SCREEN_STAND_IN) and waits until a click on it closes it. Its
-  reply says whether it was told of the dialog while it waited.
+  reply says whether it was told of the dialog while it waited. Told it may answer dialogs, it runs
+  the command in the background, denies the dialog once told of it, as it wants a password, and
+  resolves the package with a token instead.
 - "use the calculator": a turn that works out 12 × 7 in Calculator through the computer use
   driver's tools, the second of which shows a screenshot.
 - "show the recording": a turn that writes `recording.mp4`, which isn't really a video, and its
@@ -2077,10 +2079,19 @@ KEYCHAIN_DIALOG = (
 )
 
 
+# What the server tells an agent that may answer dialogs, as it starts and as one opens.
+ANSWERING_DIALOGS = "lets you answer the system's dialogs"
+ANSWER_DIALOG = "answer it with the cua-driver tools"
+
+
 def resolve_the_package():
     turn = Turn("00000000-0000-4000-8000-0000000d1a10")
     folder = os.environ.get("MOTILE_SCREEN_STAND_IN")
     dialog = os.path.join(folder, "dialog") if folder else None
+    command = {"command": "swift package resolve", "description": "Resolve the package's dependencies"}
+    output = "Fetching https://github.com/apple/swift-argument-parser\nResolved 3 packages"
+    if dialog and ANSWERING_DIALOGS in (argument("--append-system-prompt") or ""):
+        return resolve_in_the_background(turn, dialog, command, output)
 
     def resolve(_):
         if dialog:
@@ -2089,15 +2100,39 @@ def resolve_the_package():
             deadline = time.monotonic() + 600
             while os.path.exists(dialog) and time.monotonic() < deadline:
                 time.sleep(0.1)
-        return "Fetching https://github.com/apple/swift-argument-parser\nResolved 3 packages"
+        return output
 
-    command = {"command": "swift package resolve", "description": "Resolve the package's dependencies"}
     turn.tool("Bash", command, resolve, seconds=0.1)
     told = any("opened on this server's screen" in said for said in turn.told)
     if told:
         turn.text("The keychain dialog `swift package resolve` set off was answered, so it went on: the package's 3 dependencies are resolved.")
     else:
         turn.text("The package's 3 dependencies are resolved.")
+    turn.done()
+
+
+def resolve_in_the_background(turn, dialog, command, output):
+    """As an agent that may answer dialogs: runs the command in the background, as it may set one
+    off, and answers the dialog with the driver once told of it between its looks at the output."""
+    with open(dialog, "w") as f:
+        f.write(KEYCHAIN_DIALOG)
+    turn.tool("Bash", dict(command, run_in_background=True), "Command running in background with ID: resolve")
+    deadline = time.monotonic() + 600
+    while not any(ANSWER_DIALOG in said for said in turn.told) and os.path.exists(dialog) and time.monotonic() < deadline:
+        turn.tool("BashOutput", {"bash_id": "resolve"}, "Fetching https://github.com/apple/swift-argument-parser", seconds=0.5)
+
+    def click(_):
+        try:
+            os.remove(dialog)
+        except FileNotFoundError:
+            pass
+        return "Pressed Deny."
+
+    turn.tool("mcp__cua-driver__click", {"pid": 412, "window_id": 1, "element_token": "s1:4"}, click)
+    turn.tool("BashOutput", {"bash_id": "resolve"}, "error: authentication failed for https://github.com", is_error=True)
+    token = {"command": "GIT_ASKPASS=gh-askpass swift package resolve", "description": "Resolve with the GitHub token"}
+    turn.tool("Bash", token, output)
+    turn.text("I denied the keychain dialog `swift package resolve` set off, as it wanted a password I wasn't given, and resolved the package with the GitHub token instead: its 3 dependencies are resolved.")
     turn.done()
 
 
