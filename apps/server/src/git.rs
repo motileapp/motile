@@ -1311,9 +1311,16 @@ pub fn stays_put(path: &Path) -> bool {
     path.join(".gitmodules").exists() || worktree_record(path).is_some_and(|record| record.join("locked").exists())
 }
 
-/// Whether git still keeps the worktree at `path` among the repository's.
+/// Whether git may still keep the worktree at `path` among the repository's: only its `.git` file
+/// or the record it points to being gone says it doesn't.
 pub fn registered(path: &Path) -> bool {
-    worktree_record(path).is_some_and(|record| record.is_dir())
+    let unless_gone = |error: std::io::Error| error.kind() != std::io::ErrorKind::NotFound;
+    let linked = match std::fs::read_to_string(path.join(".git")) {
+        Ok(linked) => linked,
+        Err(error) => return unless_gone(error),
+    };
+    let Some(record) = linked.trim().strip_prefix("gitdir:") else { return true };
+    std::fs::metadata(path.join(record.trim())).map_or_else(unless_gone, |_| true)
 }
 
 /// Where the repository keeps what it knows of the worktree at `path`, as its `.git` file says.

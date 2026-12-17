@@ -1507,15 +1507,20 @@ async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_chan
         ours.map(|stored| stored.title_source).eq([TitleSource::Generated; 3])
     };
     assert!(eventually(titled).await, "the titles weren't written");
-    // A thread says its turn ended a moment after its transcript does: the cursor is taken once all
-    // of them have, so that the ends don't count as changes after it.
+    let stored = harness.hub.store().load_threads().unwrap();
+    let titles: HashMap<String, String> =
+        stored.into_iter().map(|stored| (stored.thread.id, stored.thread.title)).collect();
+    // A thread says its turn ended, and its title, a moment after its transcript does: the cursor
+    // is taken once all of them have, so that they don't count as changes after it.
     let (mut list, cursor) = loop {
         let mut list = connection.follow(&Request::Subscribe).await.unwrap();
         let Message::Welcome { threads, cursor: Some(cursor), removed: None, .. } = next(&mut list).await else {
             panic!("the whole list comes with a cursor")
         };
         assert_eq!(threads.len(), 3);
-        let ended = |thread: &Thread| !thread.running && thread.turn_ended_at.is_some();
+        let ended = |thread: &Thread| {
+            !thread.running && thread.turn_ended_at.is_some() && titles.get(&thread.id) == Some(&thread.title)
+        };
         let Some(going) = threads.iter().find(|thread| !ended(thread)) else { break (list, cursor) };
         thread_where(&mut list, |thread| thread.id == going.id && ended(thread)).await;
     };
@@ -4654,12 +4659,16 @@ async fn a_merged_worktree_is_removed_once_archived_when_nothing_in_it_is_lost()
     assert!(worktree.is_dir(), "a thread that isn't archived keeps its worktree");
 
     archive(&connection, &thread_id).await;
-    assert!(eventually(|| !worktree.exists()).await, "the merged worktree is still there");
-    // Removed, not only moved aside.
-    let removed = || !git_says(&repository, &["worktree", "list", "--porcelain"]).contains(".removed-");
-    assert!(eventually(removed).await, "the merged worktree is still listed");
-    let siblings = std::fs::read_dir(worktree.parent().unwrap()).unwrap();
-    assert!(!siblings.flatten().any(|entry| entry.file_name().to_string_lossy().contains(".removed-")));
+    // Removed, not only moved aside, nor moved back.
+    let removed = || {
+        let mut list = std::process::Command::new("git");
+        let listed = list.args(["worktree", "list", "--porcelain"]).current_dir(&repository).output().unwrap();
+        let listed = !listed.status.success() || String::from_utf8_lossy(&listed.stdout).contains(".removed-");
+        let mut siblings = std::fs::read_dir(worktree.parent().unwrap()).unwrap().flatten();
+        let aside = siblings.any(|entry| entry.file_name().to_string_lossy().contains(".removed-"));
+        !worktree.exists() && !listed && !aside
+    };
+    assert!(eventually(removed).await, "the merged worktree is still there");
     // Its branch stays, for the thread to work on again.
     let branch = git_says(&repository, &["branch", "--list", "--format=%(refname:short)"]);
     assert!(branch.lines().count() > 2, "{branch}");
