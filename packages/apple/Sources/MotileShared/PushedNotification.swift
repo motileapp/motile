@@ -1,5 +1,6 @@
 #if os(iOS)
 import UserNotifications
+import WidgetKit
 
 /// What a phone shows of a push the auth server delivered, which the notification extension opens.
 public enum PushedNotification {
@@ -18,6 +19,7 @@ public enum PushedNotification {
         content.userInfo["thread"] = alert.threadId
         content.badge = NSNumber(value: SharedState.badgeAfterAlert(threadId: alert.threadId))
         guard alert.botId != nil else { return done(content) }
+        if SharedState.botHeard(alert) { WidgetCenter.shared.reloadTimelines(ofKind: WidgetKind.bot) }
         let picture = alert.face.flatMap { face in
             SharedState.botFace(face.shape).flatMap { BotPicture.png($0, color: face.color) }
         }

@@ -6,6 +6,7 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
 export JAVA_HOME="${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}"
 ADB="$ANDROID_HOME/platform-tools/adb"
 AVD="${MOTILE_AVD:-motile}"
+AVD_HOME="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
 case "$AVD" in *tablet*) DEVICE=pixel_tablet ;; *) DEVICE=pixel_8 ;; esac
 IMAGE="system-images;android-36;google_apis;$( [ "$(uname -m)" = arm64 ] && echo arm64-v8a || echo x86_64 )"
 PACKAGE=app.motile.motile
@@ -22,11 +23,11 @@ serial() {
 }
 
 boot_emulator() {
-    if [ ! -d "$HOME/.android/avd/${AVD}.avd" ]; then
+    if [ ! -d "$AVD_HOME/${AVD}.avd" ]; then
         echo "▸ Making the emulator ${AVD}…"
         "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$IMAGE" >/dev/null
         echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n "$AVD" -k "$IMAGE" -d "$DEVICE" >/dev/null
-        sed -i '' 's/^hw.ramSize=.*/hw.ramSize=2048/; s/^hw.keyboard=.*/hw.keyboard=yes/' "$HOME/.android/avd/${AVD}.avd/config.ini"
+        sed -i '' 's/^hw.ramSize=.*/hw.ramSize=2048/; s/^hw.keyboard=.*/hw.keyboard=yes/' "$AVD_HOME/${AVD}.avd/config.ini"
     fi
     SERIAL="$(serial)"
     if [ -z "$SERIAL" ]; then

@@ -93,4 +93,36 @@ private func item(_ thread: String, _ state: WorkState, since: Double) -> WorkIt
         #expect(SharedState.botFace("cloud")?.body == [.move(CGPoint(x: 2, y: 2))])
         #expect(SharedState.botFace("drop") == nil)
     }
+
+    @Test func aBotsAlertChangesWhatItsWidgetShowsAndNoOtherBots() {
+        let defaults = UserDefaults(suiteName: "MotileSharedTests.heard")!
+        defaults.removePersistentDomain(forName: "MotileSharedTests.heard")
+        SharedState.defaults = defaults
+        let atlas = WidgetBot(
+            serverId: "s", serverName: "studio", botId: "atlas", chatId: "c", name: "Atlas", shape: "cloud", color: "blue",
+            preview: "All green.", lastAt: 9, state: .working, routine: "Check the deploys")
+        let scout = WidgetBot(serverId: "t", serverName: "mini", botId: "atlas", chatId: "d", name: "Scout", shape: "drop", color: "red")
+        SharedState.setBots([atlas, scout])
+        func alert(_ kind: AlertKind, _ body: String) -> PushedAlert {
+            PushedAlert(id: "a", serverId: "s", threadId: "c", kind: kind, threadTitle: "Atlas", project: "", detail: nil, body: body, at: 20, botId: "atlas", face: nil)
+        }
+
+        #expect(SharedState.botHeard(alert(.replied, "The deploys\n\nwent out.")))
+        var replied = atlas
+        (replied.preview, replied.lastAt, replied.state, replied.routine) = ("The deploys went out.", 20, .idle, nil)
+        #expect(SharedState.bots == [replied, scout])
+
+        #expect(SharedState.botHeard(alert(.question, "Which color?")))
+        #expect(SharedState.bots.first?.state == .needsYou)
+        #expect(!SharedState.botHeard(alert(.failed, "Failed")))
+    }
+
+    @Test func theBotsAnOlderAppKeptStillRead() {
+        let defaults = UserDefaults(suiteName: "MotileSharedTests.older")!
+        defaults.removePersistentDomain(forName: "MotileSharedTests.older")
+        SharedState.defaults = defaults
+        let older = #"[{"server_id":"s","server_name":"studio","bot_id":"atlas","chat_id":"c","name":"Atlas","shape":"cloud","color":"blue"}]"#
+        defaults.set(Data(older.utf8), forKey: "bots")
+        #expect(SharedState.bots == [WidgetBot(serverId: "s", serverName: "studio", botId: "atlas", chatId: "c", name: "Atlas", shape: "cloud", color: "blue")])
+    }
 }

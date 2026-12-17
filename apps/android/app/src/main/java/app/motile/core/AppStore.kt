@@ -739,6 +739,8 @@ class AppStore(private val context: Context) {
     val keptSelection: String get() = lastSelection ?: draftKey
     /** `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft. */
     private var selectionAsked = false
+    /** The thread whose composer takes the keyboard once it shows, as a widget's box to write in asks. */
+    var composeAsked by mutableStateOf<String?>(null)
     /** The draft whose server wasn't known yet when it was given its server's last choices. */
     private var draftAwaitingServer: String? = null
     private var addServerCount = 0
@@ -3414,8 +3416,9 @@ class AppStore(private val context: Context) {
     }
 
     /** Opens the thread a notification or a widget is about, over the settings, the usage, a bot's page or a panel that covers it, or once it is known. */
-    fun openThread(link: ThreadLink) {
+    fun openThread(link: ThreadLink, compose: Boolean = false) {
         closeRoute()
+        if (compose) composeAsked = link.threadID
         if (anyThread(link.threadID) == null) {
             lastSelection = link.threadID
             selectionAsked = true

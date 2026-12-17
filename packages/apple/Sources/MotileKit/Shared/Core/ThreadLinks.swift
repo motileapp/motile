@@ -79,10 +79,10 @@ extension AppStore {
     }
 
     /// Opens the thread a link from outside the app names, once it is known.
-    func openFromOutside(_ link: ThreadLink) {
-        let link = chatLink(link)
+    func openFromOutside(_ asked: ThreadLink) {
+        let link = chatLink(asked)
         let server = link.serverId.isEmpty ? anyThread(link.threadId)?.serverID ?? "" : link.serverId
-        openThread(serverId: server, threadId: link.threadId)
+        openThread(serverId: server, threadId: link.threadId, compose: asked.compose)
     }
 
     /// Writes the thread's link at the end of the draft, for its agent to read.

@@ -325,6 +325,9 @@ data class AgentsWork(val items: List<Item>, val working: Int, val waiting: Int)
 data class ThreadLink(val serverID: String, val threadID: String) {
     val url: String get() = "motile://thread?server=${encode(serverID)}&thread=${encode(threadID)}"
 
+    /** Opens the thread with the keyboard in its composer, as a widget's box to write in does. */
+    val composeURL: String get() = "$url&$COMPOSE=1"
+
     /** The link that names the thread in a message, which the clients show as its chip: `[title](motile://thread/<server>/<thread>)`. */
     fun markdown(title: String): String {
         val flat = title.map { if (it == '[' || it == ']' || it == '\\' || it.isISOControl()) ' ' else it }.joinToString("")
@@ -335,6 +338,7 @@ data class ThreadLink(val serverID: String, val threadID: String) {
     companion object {
         /** How a message's link to a thread starts. One without its server names a thread of the message's own. */
         const val SCHEME = "motile://thread/"
+        const val COMPOSE = "compose"
 
         /** The thread a link names: a notification's or the widget's, `motile://thread?server=…&thread=…`, or a message's, `motile://thread/<server>/<thread>`, whose server may be left out. */
         fun of(url: String): ThreadLink? {

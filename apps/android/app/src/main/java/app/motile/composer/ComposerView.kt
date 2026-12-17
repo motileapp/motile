@@ -42,6 +42,7 @@ import app.motile.core.AppStore
 import app.motile.core.ComposerScope
 import app.motile.core.DictationModel
 import app.motile.core.LocalComposerScope
+import app.motile.core.Selection
 import app.motile.core.Server
 import app.motile.core.ThreadChildren
 import app.motile.core.ThreadInfo
@@ -130,6 +131,12 @@ fun ComposerView(modifier: Modifier = Modifier) {
     LaunchedEffect(model.focused) { if (model.focused) KeyboardFocus.composerScope = scope }
     if (main) {
         OnChange(store.composerPress) { press() }
+        val asked = store.composeAsked?.takeIf { (store.selection as? Selection.Thread)?.id == it }
+        LaunchedEffect(asked) {
+            if (asked == null) return@LaunchedEffect
+            store.composeAsked = null
+            press()
+        }
         ComposerDemoHooks(model, focus)
         DisposableEffect(Unit) { onDispose { KeyboardFocus.composer = false } }
         LaunchedEffect(model.focused) { KeyboardFocus.composer = model.focused }

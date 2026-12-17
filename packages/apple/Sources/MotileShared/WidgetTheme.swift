@@ -12,6 +12,9 @@ public enum WidgetTheme {
     public static let warning = tone(SharedTokens.warning)
     public static let success = tone(SharedTokens.success)
     public static let destructive = tone(SharedTokens.destructive)
+    public static let input = tone(SharedTokens.input)
+    public static let primary = tone(SharedTokens.primary)
+    public static let primaryForeground = tone(SharedTokens.primaryForeground)
     /// The `disabled` opacity, for what may no longer be so.
     public static let disabled = Double(SharedTokens.disabledOpacity.dark)
     /// How much larger than on the Mac things are on iOS, as `Platform.scale` says.

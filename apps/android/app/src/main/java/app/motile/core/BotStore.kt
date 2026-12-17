@@ -143,7 +143,7 @@ fun AppStore.setBots(given: Map<String, BotInfo>) {
 fun AppStore.keepWidgetBots() {
     if (!ready) return
     val kept = if (!account.signedIn) emptyList() else bots.values
-        .map { KeptBot(it.serverID, server(it.serverID)?.shortName ?: "", it.id, it.chatID, it.name, it.shape.raw, it.color.raw) }
+        .map { KeptBot(it.serverID, server(it.serverID)?.shortName ?: "", it.id, it.chatID, it.name, it.shape.raw, it.color.raw, it.preview, it.lastAt, it.widgetState, it.working) }
         .sortedWith(compareBy({ it.name.lowercase() }, { it.id }))
     Pushes.later { KeptBots.set(Platform.context, kept) }
 }
@@ -715,3 +715,11 @@ data class ChatLink(val kind: Kind, val serverID: String, val id: String) {
         }
     }
 }
+
+private val BotInfo.widgetState: KeptBot.State
+    get() = when {
+        isAsleep -> KeptBot.State.Resting
+        needsYou -> KeptBot.State.NeedsYou
+        running -> KeptBot.State.Working
+        else -> KeptBot.State.Idle
+    }

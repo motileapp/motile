@@ -50,9 +50,25 @@ import kotlinx.coroutines.runBlocking
 /** The "Agents" home screen widget: what the agents of every server do, as last heard. */
 class AgentsWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Exact
+    override val previewSizeMode = SizeMode.Responsive(PREVIEW_SIZES)
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val work = AgentsWork.of(KeptWork.servers)
+        provideContent { Agents(work) }
+    }
+
+    override suspend fun providePreview(context: Context, widgetCategory: Int) {
+        val now = System.currentTimeMillis() / 1000.0
+        fun item(title: String, project: String, state: WorkState) = AgentsWork.Item("", title, title, project, state, now, now)
+        val work = AgentsWork(
+            listOf(
+                item("Fix the flaky sign-in test", "web", WorkState.Waiting),
+                item("Add dark mode to the settings", "app", WorkState.Working),
+                item("Update the release notes", "docs", WorkState.Working),
+                item("Bump the dependencies", "server", WorkState.Finished),
+            ),
+            working = 2, waiting = 1,
+        )
         provideContent { Agents(work) }
     }
 

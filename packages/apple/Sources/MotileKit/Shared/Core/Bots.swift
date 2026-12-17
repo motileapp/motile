@@ -216,6 +216,14 @@ struct BotInfo: Equatable, Identifiable {
 
     var isAsleep: Bool { asleepAt != nil }
 
+    #if os(iOS)
+    var widgetState: WidgetBot.State {
+        if isAsleep { return .resting }
+        if needsYou { return .needsYou }
+        return running ? .working : .idle
+    }
+    #endif
+
     /// The bot put to rest at `at`, or woken with nil, as its server will say it is: here at once,
     /// before its server answers.
     func resting(at: Double?, keepPlace: Bool = false) -> BotInfo {
@@ -389,7 +397,8 @@ extension AppStore {
             .map { bot in
                 WidgetBot(
                     serverId: bot.serverID, serverName: server(bot.serverID)?.shortName ?? "", botId: bot.id, chatId: bot.chatID,
-                    name: bot.name, shape: bot.shape.rawValue, color: bot.color.rawValue)
+                    name: bot.name, shape: bot.shape.rawValue, color: bot.color.rawValue, preview: bot.preview, lastAt: bot.lastAt,
+                    state: bot.widgetState, routine: bot.working)
             }
             .sorted { ($0.name.localizedLowercase, $0.id) < ($1.name.localizedLowercase, $1.id) }
     }

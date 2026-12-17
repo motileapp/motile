@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="agents_widget_description">What your agents are doing</string>
-    <string name="bot_widget_description">Opens a bot\'s chat</string>
+    <string name="bot_widget_description">Talk to a bot from your home screen</string>
 </resources>

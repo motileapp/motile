@@ -96,12 +96,15 @@ public struct ThreadLink: Equatable, Sendable {
     public let botId: String
     /// The group whose chat it opens, for a link to a group chat.
     public let groupId: String
+    /// Its composer takes the keyboard, as a widget's box to write in asks.
+    public let compose: Bool
 
-    public init(serverId: String, threadId: String, botId: String = "", groupId: String = "") {
+    public init(serverId: String, threadId: String, botId: String = "", groupId: String = "", compose: Bool = false) {
         self.serverId = serverId
         self.threadId = threadId
         self.botId = botId
         self.groupId = groupId
+        self.compose = compose
     }
 
     public init?(url: URL) {
@@ -118,7 +121,7 @@ public struct ThreadLink: Equatable, Sendable {
         guard url.scheme == "motile", url.host == "thread" else { return nil }
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if let server = query.first(where: { $0.name == "server" })?.value, let thread = query.first(where: { $0.name == "thread" })?.value {
-            self.init(serverId: server, threadId: thread)
+            self.init(serverId: server, threadId: thread, compose: query.contains { $0.name == "compose" && $0.value == "1" })
             return
         }
         let path = url.path.split(separator: "/").map(String.init)
@@ -134,6 +137,7 @@ public struct ThreadLink: Equatable, Sendable {
         components.scheme = "motile"
         components.host = "thread"
         components.queryItems = [URLQueryItem(name: "server", value: serverId), URLQueryItem(name: "thread", value: threadId)]
+            + (compose ? [URLQueryItem(name: "compose", value: "1")] : [])
         return components.url!
     }
 }

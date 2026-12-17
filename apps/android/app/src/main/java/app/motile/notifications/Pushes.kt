@@ -59,6 +59,7 @@ object Pushes {
         if (Platform.isActive) return
         val threadID = data["thread"] ?: return
         val opened = data["sealed"]?.let { open(context, it) } as? Pushed.Alert
+        opened?.let { KeptBots.heard(context, it.alert) }
         val notice = opened?.let { AlertNotice.of(it.alert) } ?: AlertNotice.placeholder(threadID, AlertKind.of(data["kind"]))
         AlertNotifications.post(context, notice, sound = data["sound"] == "1")
     }
