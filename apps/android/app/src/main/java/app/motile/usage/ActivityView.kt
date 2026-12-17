@@ -222,7 +222,7 @@ private fun Section(
             if (loading) {
                 PlaceholderBar(260.dp, Theme.ui(TextSize.Xs))
             } else {
-                detail?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground) }
+                detail?.let { Text(dotted(it, palette.mutedStrongerForeground), size = TextSize.Xs, color = palette.mutedForeground) }
             }
         }
     }
@@ -280,7 +280,7 @@ private fun StatGrid(stats: List<Stat>, columns: Int, valueSize: TextSize, loadi
                 PlaceholderBar(120.dp, Theme.uiDigits(TextSize.Xxs))
             } else {
                 Text(stat.value, style = Theme.uiDigits(valueSize, FontWeight.SemiBold), color = palette.foreground, maxLines = 1)
-                Text(stat.detail, style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground)
+                Text(dotted(stat.detail, palette.mutedStrongestForeground), style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground)
             }
         }
     }
@@ -335,9 +335,16 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                             val digit = Regex("\\d")
                             pointedLabels.map { it.replace(digit, "0") }.distinct() + "Total"
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Holding(pointedShapes, totalLabel, Alignment.TopEnd)
-                            Holding(total.shapes, totalValue, Alignment.TopEnd)
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Row(Modifier.alpha(0f)) {
+                                Holding(pointedShapes, null, Alignment.TopEnd)
+                                Text(" · ", style = Theme.uiDigits(TextSize.Xs), maxLines = 1)
+                                Holding(total.shapes, null, Alignment.TopEnd)
+                            }
+                            Text(
+                                dotted("$totalLabel · $totalValue", palette.mutedStrongerForeground),
+                                style = Theme.uiDigits(TextSize.Xs), color = palette.mutedForeground, maxLines = 1,
+                            )
                         }
                     }
                     else -> Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
@@ -427,19 +434,19 @@ private fun ClientRow(client: ActivityReport.Client, beside: Boolean) {
                 }
                 if (beside) {
                     Text(
-                        dotted(listOf(client.client, client.detail).filter { it.isNotEmpty() }.joinToString(" · "), palette.mutedStrongestForeground),
+                        dotted(listOf(client.client, client.detail).filter { it.isNotEmpty() }.joinToString(" · "), palette.mutedStrongerForeground),
                         size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1,
                     )
                 } else {
-                    Text(client.client, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
-                    if (client.detail.isNotEmpty()) Text(client.detail, size = TextSize.Xs, color = palette.mutedForeground)
+                    Text(dotted(client.client, palette.mutedStrongerForeground), size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+                    if (client.detail.isNotEmpty()) Text(dotted(client.detail, palette.mutedStrongerForeground), size = TextSize.Xs, color = palette.mutedForeground)
                 }
             }
         }
         Column(Modifier.fillMaxWidth().padding(start = badgeSide + 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             ActivityBar(client.share, color, Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(client.summary, Modifier.weight(1f), style = Theme.uiDigits(TextSize.Xxs), color = palette.foreground, maxLines = 1)
+                Text(dotted(client.summary, palette.mutedForeground), Modifier.weight(1f), style = Theme.uiDigits(TextSize.Xxs), color = palette.foreground, maxLines = 1)
                 seen?.let { Text(it, style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground, maxLines = 1) }
             }
         }
@@ -528,7 +535,7 @@ private fun LineRow(line: ActivityReport.Line, tint: Color?) {
                 Text(line.name, Modifier.weight(1f, fill = false), style = style, color = palette.foreground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 line.server?.let { Text(it, Modifier.weight(1f, fill = false), style = style, color = palette.mutedForeground, maxLines = 1) }
             }
-            Text(line.detail, style = style, color = palette.mutedForeground, maxLines = 1)
+            Text(dotted(line.detail, palette.mutedStrongerForeground), style = style, color = palette.mutedForeground, maxLines = 1)
             Text(line.turns.grouped, Modifier.widthIn(min = scaled(36f).dp), style = style, color = palette.foreground, maxLines = 1, align = TextAlign.End)
         }
         ActivityBar(line.share, tint ?: dot ?: palette.mutedForeground, Modifier.fillMaxWidth())
@@ -610,7 +617,7 @@ private fun FeatureRow(feature: ActivityReport.Feature) {
     ) {
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(feature.label, style = style, color = palette.foreground, maxLines = 2)
-            if (feature.detail.isNotEmpty()) Text(feature.detail, size = TextSize.Xxs, color = palette.mutedForeground, maxLines = 1)
+            if (feature.detail.isNotEmpty()) Text(dotted(feature.detail, palette.mutedStrongerForeground), size = TextSize.Xxs, color = palette.mutedForeground, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
         ActivityBar(feature.share, palette.chart1, Modifier.width(scaled(56f).dp))
@@ -727,7 +734,7 @@ private fun Heatmap(heatmap: ActivityReport.Heatmap, measure: HourMeasure, loadi
             chosen?.let { heatmap.cells.getOrNull(it) }?.let { shown ->
                 val text = listOf(shown.label, shown.time, messages(shown.messages), turns(shown.turns)).filter { it.isNotEmpty() }.joinToString(" · ")
                 Text(
-                    dotted(text, palette.mutedStrongestForeground),
+                    dotted(text, palette.mutedStrongerForeground),
                     Modifier.padding(end = 8.dp).align(Alignment.CenterVertically),
                     style = Theme.uiDigits(TextSize.Xxs),
                     color = palette.mutedForeground,

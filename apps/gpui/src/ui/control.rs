@@ -266,8 +266,13 @@ impl Look {
 
 /// The text with the dots between its parts muted, as "Opus 5.5 · Work".
 pub fn dotted(text: impl Into<SharedString>, c: &Colors) -> StyledText {
+    dotted_in(text, c.muted_strongest_foreground)
+}
+
+/// The text with the dots between its parts in `dot`.
+pub fn dotted_in(text: impl Into<SharedString>, dot: Hsla) -> StyledText {
     let text: SharedString = text.into();
-    let muted = HighlightStyle { color: Some(c.muted_strongest_foreground), ..Default::default() };
+    let muted = HighlightStyle { color: Some(dot), ..Default::default() };
     let dots: Vec<_> = text.match_indices(" · ").map(|(start, dot)| (start..start + dot.len(), muted)).collect();
     StyledText::new(text).with_highlights(dots)
 }

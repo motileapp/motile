@@ -1107,8 +1107,8 @@ private struct PressedMenuLabel: ButtonStyle {
 
 extension Text {
     /// The text with the dots between its parts muted, as "Opus 5.5 · Work".
-    init(dotted text: String) {
-        self.init(dotted: text.components(separatedBy: " · ").map { Text(verbatim: $0) })
+    init(dotted text: String, dot: Color = .themeMutedStrongestForeground) {
+        self.init(dotted: text.components(separatedBy: " · ").map { Text(verbatim: $0) }, dot: dot)
     }
 
     /// "Opus 5.5 · Work" with the gateway's symbol after the name, ahead of the account, where it runs
@@ -1153,9 +1153,9 @@ extension Text {
         return Text("\(marked)\(Text(verbatim: "\u{2060}").kerning(GatewayMark.pinGap))\(symbol(.pin))")
     }
 
-    init(dotted parts: [Text]) {
+    init(dotted parts: [Text], dot: Color = .themeMutedStrongestForeground) {
         self = parts.dropFirst().reduce(parts.first ?? Text(verbatim: "")) { line, part in
-            Text("\(line)\(Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongestForeground))\(part)")
+            Text("\(line)\(Text(verbatim: " · ").foregroundStyle(dot))\(part)")
         }
     }
 }
