@@ -9,7 +9,7 @@ struct ThreadPane: View {
     /// How far the title starts from the pane's left edge: past the window's buttons when the
     /// sidebar is hidden.
     var titleInset: CGFloat = besideSidebarInset
-    static let besideSidebarInset: CGFloat = 20
+    static let besideSidebarInset: CGFloat = 16
     /// The right panel is beside the pane, so the window's last button isn't over it.
     var besidePanel = false
     /// It is the right panel's Chat tab, beside the bot's page: the panel's tabs are over it, and
@@ -139,13 +139,21 @@ struct ThreadPane: View {
 
     /// Before the title, the way back to the thread from the agent shown in its place, or to the
     /// thread whose agent started the open one. Its light is as far from the pane's side as from
-    /// the bar's top, beside the sidebar.
+    /// the bar's top, beside the sidebar, and stays `barButtonGap` short of the title.
     private func backButton(help: String, bar: CGFloat, action: @escaping () -> Void) -> some View {
-        let size = ControlSize.large
-        let light = (size.height - PlatformImage.symbolSide(size.wordlessSymbol)) / 2
-        return ActionButton(icon: .cornerLeftUp, help: help, size: size, action: action)
-            .padding(.leading, (bar - size.height) / 2 - Self.besideSidebarInset)
-            .padding(.trailing, -light)
+        ActionButton(icon: .cornerLeftUp, help: help, size: Self.barButtonSize, action: action)
+            .padding(.leading, Self.barButtonLead(bar: bar))
+            .padding(.trailing, Self.barButtonGap - ControlSize.regular.padding)
+    }
+
+    static let barButtonSize = ControlSize.large
+    /// How far the light of the button before a top bar's title stays from it.
+    static let barButtonGap: CGFloat = 6
+
+    /// What puts the light of the button before a top bar's title as far from the pane's side as
+    /// from the bar's top, beside the sidebar, counted from the title's inset.
+    static func barButtonLead(bar: CGFloat) -> CGFloat {
+        (bar - barButtonSize.height) / 2 - besideSidebarInset
     }
 
     /// The project, then the thread's name, or the agent's when one is shown in its place. A bot

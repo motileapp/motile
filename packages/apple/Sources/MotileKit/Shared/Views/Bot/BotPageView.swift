@@ -56,13 +56,14 @@ struct BotPageRoute: View {
     private var topBar: some View {
         GeometryReader { proxy in
             HStack(spacing: 10) {
-                ActionButton(icon: .x, help: "Close the page", size: .large) { store.closePage() }
+                ActionButton(icon: .x, help: "Close the page", size: ThreadPane.barButtonSize) { store.closePage() }
+                    .padding(.leading, ThreadPane.barButtonLead(bar: proxy.safeAreaInsets.top))
                 Image(.layoutDashboard, size: .md)
                     .foregroundStyle(Color.themeMutedForeground)
                 BotPageTitle(page: page)
                 Spacer(minLength: 0)
             }
-            .padding(.leading, titleInset - 8)
+            .padding(.leading, titleInset)
             .padding(.trailing, 12)
             .frame(maxWidth: .infinity)
             .frame(height: proxy.safeAreaInsets.top)

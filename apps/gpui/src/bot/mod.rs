@@ -187,7 +187,7 @@ pub struct PageFrame {
 
 impl PageFrame {
     pub fn new() -> Self {
-        Self { title_inset: 20., ..Default::default() }
+        Self { title_inset: crate::thread::BESIDE_SIDEBAR_INSET, ..Default::default() }
     }
 
     /// The page: Back, a line and `title` at the top bar's start, `save` at its end, and the

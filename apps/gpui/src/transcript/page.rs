@@ -27,7 +27,13 @@ pub struct PageRoute {
 impl PageRoute {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let subscription = cx.observe(&store, |_, _, cx| cx.notify());
-        Self { store, title_inset: 20., width: 0., moving: Default::default(), _subscription: subscription }
+        Self {
+            store,
+            title_inset: crate::thread::BESIDE_SIDEBAR_INSET,
+            width: 0.,
+            moving: Default::default(),
+            _subscription: subscription,
+        }
     }
 
     fn top_bar(&self, cx: &App) -> Div {
@@ -43,17 +49,19 @@ impl PageRoute {
             .left_0()
             .right_0()
             .h(px(theme::TOP_BAR))
-            .pl(px(self.title_inset - 8.))
+            .pl(px(self.title_inset))
             .pr(px(12.))
             .flex()
             .items_center()
             .gap(px(10.))
-            .child(ActionButton::icon("close-page", "x", "Close the page").large().on_click(move |_, _, cx| {
-                handle.update(cx, |store, cx| {
-                    store.close_page();
-                    cx.notify();
-                })
-            }))
+            .child(div().flex_none().ml(px(crate::thread::BAR_BUTTON_LEAD)).child(
+                ActionButton::icon("close-page", "x", "Close the page").large().on_click(move |_, _, cx| {
+                    handle.update(cx, |store, cx| {
+                        store.close_page();
+                        cx.notify();
+                    })
+                }),
+            ))
             .child(icons::symbol("layout-dashboard", IconSize::Md).text_color(c.muted_foreground))
             .child(
                 div()
