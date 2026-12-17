@@ -873,8 +873,8 @@ impl Hub {
     }
 
     /// Serves the way the Gateway accounts' agents reach the account's gateway over `endpoint`, and
-    /// offers those accounts, which keep their folders in `folder` with the usual folders' skills,
-    /// while `key` says the account has a gateway.
+    /// offers those accounts, which keep their folders in `folder` with the usual folders' skills
+    /// and settings, while `key` says the account has a gateway.
     pub async fn serve_gateway(
         self: &Arc<Self>,
         endpoint: iroh::Endpoint,
@@ -886,9 +886,10 @@ impl Hub {
         let port =
             gateway::serve(tunnel.clone(), self.mcp_tokens.clone(), token.clone(), &folder, Arc::downgrade(self))
                 .await?;
-        std::fs::create_dir_all(folder.join(agent_accounts::usual_id(Agent::Claude)))?;
-        gateway::write_codex_config(&folder.join(agent_accounts::usual_id(Agent::Codex)), port)?;
         for agent in agent_accounts::GATEWAY_AGENTS {
+            if let Err(error) = gateway::follow_usual_settings(agent, &folder, port, &self.environment) {
+                tracing::warn!("the Gateway account doesn't follow the usual settings: {error:#}");
+            }
             let own = folder.join(agent_accounts::usual_id(agent));
             if let Err(error) = agent_accounts::share_skills(agent, &own, &self.environment) {
                 tracing::warn!("couldn't share the skills with the Gateway account: {error:#}");
@@ -5980,6 +5981,12 @@ impl Hub {
             bail!("The folder {cwd} no longer exists.");
         }
         agent_accounts::prepare(account, &self.environment)?;
+        if let Some(way) = self.gateway.get().filter(|_| account.gateway) {
+            let followed = gateway::follow_usual_settings(account.agent, &way.folder, way.port, &self.environment);
+            if let Err(error) = followed {
+                tracing::warn!("the Gateway account doesn't follow the usual settings: {error:#}");
+            }
+        }
         let environment = self.account_environment(account).fresh();
         let files = tempfile::Builder::new().prefix("motile-turn-").tempdir()?;
         let arguments = match turn.agent {

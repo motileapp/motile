@@ -152,6 +152,11 @@ pub fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> 
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
 }
 
+/// Lets only this user read a file that is already there.
+pub fn make_private(path: &Path) -> io::Result<()> {
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
 /// Marks a file as a program.
 pub fn make_executable(path: &Path) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
