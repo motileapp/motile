@@ -180,9 +180,19 @@ struct ComposerView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { pressed += 1 }
         }
+        .onChange(of: askedToCompose, initial: true) {
+            guard askedToCompose else { return }
+            store.composeAsked = nil
+            pressed += 1
+        }
         .coordinateSpace(.named(Self.space))
         .composerSurface(in: RoundedRectangle(cornerRadius: Self.radius, style: .continuous), shadow: .md)
         .anchorPreference(key: ComposerPlace.self, value: .bounds) { ComposerPlace.Value(box: $0) }
+    }
+
+    /// A widget's box to write in opened this composer's thread.
+    private var askedToCompose: Bool {
+        scope == .main && store.composeAsked.map { store.selection == .thread($0) } == true
     }
 
     #if os(iOS)

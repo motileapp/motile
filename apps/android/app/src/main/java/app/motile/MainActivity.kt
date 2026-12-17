@@ -95,7 +95,7 @@ class MainActivity : ComponentActivity() {
         if (data.scheme != "motile") return
         val store = (application as MotileApplication).store
         val thread = store.chatLink(data.toString()) ?: ThreadLink.of(data.toString())
-        if (thread != null) return store.openThread(thread)
+        if (thread != null) return store.openThread(thread, compose = data.getBooleanQueryParameter(ThreadLink.COMPOSE, false))
         SignInSession.opened(data.toString())
     }
 

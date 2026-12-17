@@ -750,6 +750,8 @@ final class AppStore {
     var keptSelection: String { lastSelection ?? draftKey }
     /// `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft.
     @ObservationIgnored private var selectionAsked = false
+    /// The thread whose composer takes the keyboard once it shows, as a widget's box to write in asks.
+    var composeAsked: String?
     /// The draft whose server wasn't known yet when it was given its server's last choices.
     @ObservationIgnored private var draftAwaitingServer: String?
 
@@ -3521,8 +3523,9 @@ final class AppStore {
 
     /// Opens the thread an alert or a widget is about, over the settings, a bot's page or a panel
     /// that covers it, or once it is known.
-    func openThread(serverId: String, threadId: String) {
+    func openThread(serverId: String, threadId: String, compose: Bool = false) {
         closeSettings()
+        if compose { composeAsked = threadId }
         guard let thread = anyThread(threadId), thread.serverID == serverId else {
             lastSelection = threadId
             selectionAsked = true

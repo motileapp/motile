@@ -38,6 +38,13 @@ public enum SharedState {
         return true
     }
 
+    /// What an alert of a bot's chat says of the bot, for while the app isn't running; whether it changed.
+    @discardableResult
+    public static func botHeard(_ alert: PushedAlert) -> Bool {
+        guard let botId = alert.botId else { return false }
+        return setBots(bots.map { $0.serverId == alert.serverId && $0.botId == botId ? $0.hearing(alert) : $0 })
+    }
+
     /// The core's count, as the app last heard it.
     public static var badge: Int {
         get { defaults.integer(forKey: badgeKey) }
