@@ -6985,7 +6985,6 @@ impl Live {
         Ok(())
     }
 
-    /// Whether the agent works on the thread, or is about to.
     /// Whether an agent still works in its folder: a turn, a watch, or a process that neither
     /// rests nor is on its way out.
     fn works(&self) -> bool {
@@ -6994,6 +6993,7 @@ impl Live {
         thread.running || thread.monitoring || self.preparing.is_some() || alive
     }
 
+    /// Whether the agent works on the thread, or is about to.
     fn busy(&self) -> bool {
         self.preparing.is_some() || self.run.as_ref().is_some_and(|run| run.resting.is_none())
     }

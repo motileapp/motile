@@ -3176,6 +3176,9 @@ def answer(prompt):
                 preempted = Preempted(following, turn.session_id)
                 continue
             said = take(preempted.message)
+            if ") replied:\n\n" in said:
+                # The reply it waited for, which came before its turn ended.
+                return answer(said)
             try:
                 turn.text("I stopped there. You also said: " + said)
                 turn.done()
