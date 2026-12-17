@@ -445,6 +445,16 @@ struct SettingsPage: View {
             }
             .settingsTarget("computer-use")
         }
+        let answering = store.servers.filter { $0.state == .connected && $0.computerUse != nil && $0.answerDialogs != nil }
+        if !answering.isEmpty {
+            SettingsToggles(
+                "Answer System Dialogs", toggle: "Answer system dialogs", servers: answering, all: allServers(\.answerDialogs),
+                caption: Server.answerDialogsCaption
+            ) { server in
+                Binding { server.answerDialogs == true } set: { store.setAnswerDialogs($0, on: server) }
+            }
+            .settingsTarget("answer-dialogs")
+        }
         let lackingFullDiskAccess = store.servers.filter { $0.state == .connected && $0.fullDiskAccess != nil }
         if !lackingFullDiskAccess.isEmpty {
             Section(titled: "Full Disk Access") {

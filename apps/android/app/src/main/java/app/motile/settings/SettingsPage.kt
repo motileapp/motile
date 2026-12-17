@@ -180,6 +180,7 @@ private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator
     continuing(store)
     accountSwitching(store)
     computerUse(store)
+    answeringDialogs(store)
     fullDiskAccess(store)
     group("removed-servers", header = "Unlinked") {
         for (server in store.removedServers) row {
@@ -274,6 +275,18 @@ private fun SettingsGroups.computerUse(store: AppStore) {
             computerUse.opens?.let { opens -> row { OpenSettingsButton(opens, server, store) } }
         }
     }
+}
+
+/** Whether each server's agents answer the system's dialogs on its screen themselves. */
+private fun SettingsGroups.answeringDialogs(store: AppStore) {
+    val servers = store.servers.filter { it.state == Server.State.Connected && it.computerUse != null && it.answerDialogs != null }
+    if (servers.isEmpty()) return
+    toggles(
+        "answer-dialogs", "Answer System Dialogs", servers, toggle = "Answer system dialogs",
+        caption = "With computer use on, agents answer system dialogs themselves.",
+        all = allServers(store, AllServers::answerDialogs) { copy(answerDialogs = it) },
+        isOn = { it.answerDialogs == true },
+    ) { server, on -> store.setAnswerDialogs(on, server) }
 }
 
 /** The Mac servers whose agents can't read what other apps keep until their program has Full Disk Access, which macOS can't prompt for. */

@@ -111,7 +111,7 @@ pub struct SettingsEntry {
 pub const THREAD_ALERTS: &str = "Threads";
 pub const BOT_ALERTS: &str = "Bots";
 
-const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
+const ENTRIES: [(&str, &str, SettingsSection, &str); 47] = [
     ("account", "Account", SettingsSection::General, "signed in email sign out"),
     ("updates", "Updates", SettingsSection::General, "version check for updates release"),
     ("appearance", "Theme", SettingsSection::General, "appearance light dark system mode"),
@@ -212,6 +212,12 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 46] = [
         "Computer Use",
         SettingsSection::Servers,
         "screen apps desktop click type screenshot accessibility cua",
+    ),
+    (
+        "answer-dialogs",
+        "Answer System Dialogs",
+        SettingsSection::Servers,
+        "dialogs prompts popups alerts permission security keychain password firewall allow click through computer use",
     ),
     (
         "gateway",
@@ -498,6 +504,16 @@ impl Store {
         });
     }
 
+    /// Lets the server's agents answer the system's dialogs themselves.
+    pub fn set_answer_dialogs(&mut self, enabled: bool, server: &Server) {
+        let command = Command::SetAnswerDialogs { server_id: server.id.clone(), enabled };
+        self.ask(command, |store, result, _| {
+            if let Err(error) = result {
+                store.fail(error);
+            }
+        });
+    }
+
     /// Has a Mac server open a page of System Settings → Privacy & Security, for whoever is at it.
     pub fn open_privacy_settings(&mut self, pane: PrivacyPane, server: &Server) {
         let command = Command::OpenPrivacySettings { server_id: server.id.clone(), pane };
@@ -516,6 +532,7 @@ impl Store {
             pick_account_for_new_threads: settings.pick_account_for_new_threads,
             switch_accounts_at_limits: settings.switch_accounts_at_limits,
             computer_use: settings.computer_use,
+            answer_dialogs: settings.answer_dialogs,
             auto_update: settings.auto_update,
         };
         self.ask(command, |store, result, _| {

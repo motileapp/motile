@@ -1665,6 +1665,7 @@ mod tests {
             own_display: Some(":90".into()),
             through: None,
             lent: false,
+            answers_dialogs: false,
         };
         let mcp_servers = vec![(computer_use::SERVER_NAME.to_string(), "http://127.0.0.1:8/mcp/cua".to_string())];
         let mcp = crate::mcp::McpAccess {

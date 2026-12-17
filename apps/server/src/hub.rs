@@ -131,6 +131,7 @@ const CONTINUE_AFTER_RESTARTS: &str = "continue_after_restarts";
 const PICK_ACCOUNT_FOR_NEW_THREADS: &str = "pick_account_for_new_threads";
 const SWITCH_ACCOUNTS_AT_LIMITS: &str = "switch_accounts_at_limits";
 const COMPUTER_USE: &str = "computer_use";
+const ANSWER_DIALOGS: &str = "answer_dialogs";
 const ALL_SERVERS: &str = "all_servers";
 const PREFERENCES: &str = "preferences";
 const AUTO_UPDATE: &str = "auto_update";
@@ -257,6 +258,8 @@ pub struct Hub {
     update: std::sync::Mutex<Option<ServerUpdate>>,
     backup: std::sync::Mutex<Option<BackupState>>,
     computer_use: Arc<ComputerUse>,
+    /// The system dialogs open on the server's screen.
+    open_dialogs: std::sync::Mutex<HashSet<String>>,
     /// The bots' screens: each its own, or the server's lent to one at a time.
     bot_screens: Arc<BotScreens>,
     screen: Arc<Screen>,
@@ -682,6 +685,7 @@ impl Hub {
             computer_use_folder,
             &environment.variables,
             store.setting(COMPUTER_USE).is_some_and(|value| value == "true"),
+            store.setting(ANSWER_DIALOGS).is_some_and(|value| value == "true"),
         );
         let hub = Arc::new(Self {
             children_changed,
@@ -747,6 +751,7 @@ impl Hub {
             bot_screens: BotScreens::new(computer_use.clone()),
             terminals: Terminals::default(),
             computer_use,
+            open_dialogs: std::sync::Mutex::default(),
             prices: std::sync::Mutex::new(
                 store.setting(PRICES).and_then(|prices| serde_json::from_str(&prices).ok()).unwrap_or_default(),
             ),
@@ -856,6 +861,13 @@ impl Hub {
             return;
         }
         if let Some(run) = &mut live.run {
+            let answers = |mcp: Option<&McpAccess>| {
+                mcp.and_then(|mcp| mcp.computer_use.as_ref()).is_some_and(|driver| driver.answers_dialogs)
+            };
+            // Told again with its next prompt, now that it may answer dialogs.
+            if answers(Some(&mcp)) && !answers(run.mcp.as_ref()) {
+                run.instructed = false;
+            }
             run.mcp = Some(mcp);
         }
     }
@@ -1163,6 +1175,7 @@ impl Hub {
             update: *self.update.lock().unwrap_or_else(|poisoned| poisoned.into_inner()),
             backup: self.backup.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone(),
             computer_use: Some(self.computer_use.info()),
+            answer_dialogs: Some(self.computer_use.answers_dialogs()),
             full_disk_access: self.computer_use.full_disk_access(),
             auto_update: Some(self.auto_updates()),
             screen: self.screen.info(),
@@ -1800,6 +1813,15 @@ impl Hub {
     pub fn set_computer_use(&self, enabled: bool) -> anyhow::Result<()> {
         self.store.set_setting(COMPUTER_USE, Some(if enabled { "true" } else { "false" }))?;
         self.computer_use.set_enabled(enabled);
+        self.announce_server();
+        Ok(())
+    }
+
+    /// Lets the agents answer the system's dialogs themselves, from the driver's next start, which is
+    /// now if it runs.
+    pub fn set_answer_dialogs(&self, enabled: bool) -> anyhow::Result<()> {
+        self.store.set_setting(ANSWER_DIALOGS, Some(if enabled { "true" } else { "false" }))?;
+        self.computer_use.set_answers_dialogs(enabled);
         self.announce_server();
         Ok(())
     }

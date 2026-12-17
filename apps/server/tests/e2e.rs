@@ -1846,6 +1846,42 @@ async fn a_dialog_that_holds_up_a_command_shows_on_its_thread_alerts_is_told_to_
 }
 
 #[tokio::test]
+async fn an_agent_that_may_answer_dialogs_is_told_to_and_the_user_isnt_alerted_of_one_it_answers() {
+    let screen = tempfile::tempdir().unwrap();
+    let folder = screen.path().to_string_lossy().into_owned();
+    let harness = Harness::start_with(fixture(Agent::Claude), "0", &[("MOTILE_SCREEN_STAND_IN", &folder)]).await;
+    harness.hub.keep_dialogs_watched(Some(screen.path().to_path_buf()));
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    server_until(&mut list, "it starts off", |server| server.answer_dialogs == Some(false)).await;
+    assert_eq!(connection.request(&Request::SetAnswerDialogs { enabled: true }).await.unwrap(), Message::Ok);
+    server_until(&mut list, "it says so", |server| server.answer_dialogs == Some(true)).await;
+    assert_eq!(connection.request(&Request::SetComputerUse { enabled: true }).await.unwrap(), Message::Ok);
+    computer_use_until(&mut list, |computer_use| matches!(computer_use.state, ComputerUseState::Ready { .. })).await;
+
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await;
+    let mut alerts = connection.follow(&Request::WatchAlerts).await.unwrap();
+    let thread_id = send(&connection, None, new_thread, "Resolve the package").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.senders()[1], &Actor::Server { reason: ServerReason::Dialog }, "the agent was told");
+    assert!(
+        transcript.user_texts()[1].contains("answer it with the cua-driver tools"),
+        "{}",
+        transcript.user_texts()[1]
+    );
+    assert!(transcript.texts().last().unwrap().starts_with("I denied the keychain dialog"), "the agent answered it");
+    assert!(harness.recorded_turns().pop().unwrap().contains("lets you answer the system's dialogs"));
+
+    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    assert_eq!(
+        (alert.thread_id.as_str(), alert.kind),
+        (thread_id.as_str(), AlertKind::Finished),
+        "no alert of the dialog"
+    );
+    assert!(thread_now(&connection, &thread_id).await.dialogs.is_empty(), "nor does the thread show it");
+}
+
+#[tokio::test]
 async fn a_question_claude_asks_is_answered_by_the_user() {
     a_question_the_agent_asks_is_answered_by_the_user(Agent::Claude).await;
 }
@@ -7412,6 +7448,7 @@ async fn a_server_keeps_the_newest_copy_of_what_every_server_has_on() {
         pick_account_for_new_threads: true,
         switch_accounts_at_limits: false,
         computer_use: true,
+        answer_dialogs: true,
         auto_update: true,
         changed_at,
     };

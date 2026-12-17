@@ -197,7 +197,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   with the keys it keeps, and cleaning up a dictation with the writer of `generate.rs`.
 - `dialogs.rs`, `dialogs/`, `hub/dialogs.rs`: the system dialogs on a Mac's screen, such as the
   keychain asking for a password, read from its windows, and the threads whose commands they hold
-  up, which show them and whose agents are told.
+  up, which show them and whose agents are told. With Answer System Dialogs on, the driver runs
+  unrestricted, the agents may answer them, and a thread shows one only after a minute open.
 - `config.rs`, `relocate.rs`: the server's folder, `~/.motile` (`MOTILE_HOME`, `--data-dir`), with the
   projects in its `projects`, and moving a server's folder there from `~/.local/share/motile` and its
   projects from `~/projects`, with what names them: the database, the worktrees, the agents' sessions
@@ -486,7 +487,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "show the icons" | Writes three 24-point SVG icons drawn in `currentColor`, a black one and a white one, and shows them on lines of their own |
 | "show the recording" | Shows a video with its preview image |
 | "send the report" | Sends a file to download |
-| "resolve the package" | Runs `swift package resolve`, which opens a keychain dialog on the stand-in screen and waits until a click on its buttons closes it; says whether it was told of the dialog (Claude Code) |
+| "resolve the package" | Runs `swift package resolve`, which opens a keychain dialog on the stand-in screen and waits until a click on its buttons closes it; says whether it was told of the dialog; allowed to answer dialogs, runs it in the background, denies the dialog and resolves with a token instead (Claude Code) |
 | "use the calculator" | Works out 12 × 7 in Calculator through the computer use driver's tools, one of which shows a screenshot (Claude Code) |
 | "greet by name" | Really changes files in its folder |
 | "open and merge the pull request" | Renames its branch, commits, pushes, opens the pull request with `gh` without printing its link, merges it and leaves its folder detached on `main`, each a real command |

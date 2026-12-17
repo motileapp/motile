@@ -2420,6 +2420,10 @@ class AppStore(private val context: Context) {
         core.send("set_computer_use", mapOf("server_id" to server.id, "enabled" to enabled)) { alert(it) }
     }
 
+    fun setAnswerDialogs(enabled: Boolean, server: Server) {
+        core.send("set_answer_dialogs", mapOf("server_id" to server.id, "enabled" to enabled)) { alert(it) }
+    }
+
     /** Has the server open the page of System Settings that [opens] names, for whoever is at it. */
     fun openPrivacySettings(opens: OpenSettings, server: Server) {
         core.send("open_privacy_settings", mapOf("server_id" to server.id, "pane" to opens.pane)) { alert(it) }
@@ -2432,6 +2436,7 @@ class AppStore(private val context: Context) {
             "pick_account_for_new_threads" to settings.pickAccountForNewThreads,
             "switch_accounts_at_limits" to settings.switchAccountsAtLimits,
             "computer_use" to settings.computerUse,
+            "answer_dialogs" to settings.answerDialogs,
             "auto_update" to settings.autoUpdate,
         )
         core.send("set_all_servers", json) { alert(it) }

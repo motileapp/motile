@@ -1,6 +1,6 @@
 //! The system dialogs on the server's screen, such as the keychain asking for a password. A command
-//! that set one off waits until someone answers it, and no agent can: the system keeps them out of
-//! reach of the accessibility tools. The threads whose agents ran commands as one opened, and their
+//! that set one off waits until someone answers it, which an agent can only try with the computer use
+//! driver while the server lets it. The threads whose agents ran commands as one opened, and their
 //! users, are told, until it closes.
 
 use std::collections::HashMap;

@@ -2548,6 +2548,12 @@ final class AppStore {
         }
     }
 
+    func setAnswerDialogs(_ enabled: Bool, on server: Server) {
+        core.send("set_answer_dialogs", ["server_id": server.id, "enabled": enabled]) { [weak self] result in
+            if case .failure(let error) = result { self?.alert(error) }
+        }
+    }
+
     /// Has the server open the page of System Settings that `opens` names, for whoever is at it.
     func openPrivacySettings(_ opens: OpenSettings, on server: Server) {
         core.send("open_privacy_settings", ["server_id": server.id, "pane": opens.pane]) { [weak self] result in
@@ -2562,6 +2568,7 @@ final class AppStore {
             "pick_account_for_new_threads": settings.pickAccountForNewThreads,
             "switch_accounts_at_limits": settings.switchAccountsAtLimits,
             "computer_use": settings.computerUse,
+            "answer_dialogs": settings.answerDialogs,
             "auto_update": settings.autoUpdate,
         ]
         core.send("set_all_servers", json) { [weak self] result in

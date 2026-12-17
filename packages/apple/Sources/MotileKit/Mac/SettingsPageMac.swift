@@ -253,6 +253,7 @@ struct SettingsPage: View {
         continuing
         accountSwitching
         computerUse
+        answeringDialogs
         fullDiskAccess
         removedServers
     }
@@ -503,6 +504,25 @@ struct SettingsPage: View {
                         } trailing: {
                             on
                         }
+                    }
+                    if server.id != servers.last?.id { ThemeDivider() }
+                }
+            }
+        }
+    }
+
+    /// Whether each server's agents answer the system's dialogs on its screen themselves.
+    @ViewBuilder private var answeringDialogs: some View {
+        let servers = store.servers.filter { $0.state == .connected && $0.computerUse != nil && $0.answerDialogs != nil }
+        if !servers.isEmpty {
+            SettingsGroup("answer-dialogs", "Answer System Dialogs", caption: Server.answerDialogsCaption) {
+                allServersRow(\.answerDialogs)
+                ForEach(servers) { server in
+                    SettingsRow(control: Switch.height) {
+                        serverName(server)
+                    } trailing: {
+                        Switch(isOn: Binding { store.allServers.answerDialogs || server.answerDialogs == true } set: { store.setAnswerDialogs($0, on: server) })
+                            .disabled(store.allServers.answerDialogs)
                     }
                     if server.id != servers.last?.id { ThemeDivider() }
                 }

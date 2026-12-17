@@ -250,6 +250,8 @@ data class Server(
     val continueAfterLimits: Boolean,
     /** It installs each new release by itself; null for a server too old to. */
     val autoUpdate: Boolean? = null,
+    /** Its agents answer the system's dialogs themselves; null for a server too old to. */
+    val answerDialogs: Boolean? = null,
     val continueAfterRestarts: Boolean,
     /** Which account of its agent its threads take by themselves: a new thread the one with the most room, and a thread whose account reached its usage limit too. */
     val picksAccountForNewThreads: Boolean = false,
@@ -474,6 +476,7 @@ data class Server(
                 pullDefaultBranch = settings?.bool("pull_default_branch") ?: false,
                 continueAfterLimits = continues?.bool("after_limits") ?: false,
                 autoUpdate = info?.optionalBool("auto_update"),
+                answerDialogs = info?.optionalBool("answer_dialogs"),
                 continueAfterRestarts = continues?.bool("after_restarts") ?: false,
                 picksAccountForNewThreads = info?.obj("account_switching")?.bool("new_threads") ?: false,
                 switchesAccountsAtLimits = info?.obj("account_switching")?.bool("at_limits") ?: false,
@@ -653,6 +656,7 @@ data class AllServers(
     val pickAccountForNewThreads: Boolean = false,
     val switchAccountsAtLimits: Boolean = false,
     val computerUse: Boolean = false,
+    val answerDialogs: Boolean = false,
     val autoUpdate: Boolean = false,
 ) {
     constructor(json: JSON) : this(
@@ -662,6 +666,7 @@ data class AllServers(
         json.bool("pick_account_for_new_threads"),
         json.bool("switch_accounts_at_limits"),
         json.bool("computer_use"),
+        json.bool("answer_dialogs"),
         json.bool("auto_update"),
     )
 }

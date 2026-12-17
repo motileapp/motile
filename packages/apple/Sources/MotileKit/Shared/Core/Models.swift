@@ -262,6 +262,7 @@ struct AllServers: Equatable {
     var pickAccountForNewThreads = false
     var switchAccountsAtLimits = false
     var computerUse = false
+    var answerDialogs = false
     var autoUpdate = false
 
     init() {}
@@ -273,6 +274,7 @@ struct AllServers: Equatable {
         pickAccountForNewThreads = json.bool("pick_account_for_new_threads")
         switchAccountsAtLimits = json.bool("switch_accounts_at_limits")
         computerUse = json.bool("computer_use")
+        answerDialogs = json.bool("answer_dialogs")
         autoUpdate = json.bool("auto_update")
     }
 }
@@ -507,6 +509,8 @@ struct Server: Equatable, Identifiable {
     let continueAfterLimits: Bool
     /// It installs each new release by itself; nil for a server too old to.
     let autoUpdate: Bool?
+    /// Its agents answer the system's dialogs themselves; nil for a server too old to.
+    let answerDialogs: Bool?
     let continueAfterRestarts: Bool
     /// Which account of its agent its threads take by themselves: a new thread the one with the
     /// most room, and a thread whose account reached its usage limit too.
@@ -605,6 +609,7 @@ struct Server: Equatable, Identifiable {
         let continues = info?.object("continue_settings")
         continueAfterLimits = continues?.bool("after_limits") ?? false
         autoUpdate = info?["auto_update"] as? Bool
+        answerDialogs = info?["answer_dialogs"] as? Bool
         continueAfterRestarts = continues?.bool("after_restarts") ?? false
         let switching = info?.object("account_switching")
         picksAccountForNewThreads = switching?.bool("new_threads") ?? false
