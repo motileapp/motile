@@ -1069,10 +1069,10 @@ hooks = true
 [mcp_servers.docs]
 url = "https://docs.example.com/mcp"
 
-[hooks.state."{}:pre_tool_use:0:0"]
+[hooks.state.'{}:pre_tool_use:0:0']
 trusted_hash = "sha256:abc"
 
-[hooks.state."{}:stop:0:0"]
+[hooks.state.'{}:stop:0:0']
 trusted_hash = "sha256:def"
 "#,
             hooks(&usual),

@@ -294,10 +294,12 @@ pub fn link_file(target: &Path, link: &Path) -> io::Result<bool> {
     }
 }
 
-/// Removes a junction or a link, never what it leads to.
+/// Removes a junction or a link, never what it leads to. Rust doesn't count a junction as a
+/// folder, yet only `remove_dir` removes one.
 pub fn remove_link(link: &Path) -> io::Result<()> {
-    let metadata = std::fs::symlink_metadata(link)?;
-    match metadata.is_dir() {
+    use std::os::windows::fs::FileTypeExt;
+    let kind = std::fs::symlink_metadata(link)?.file_type();
+    match kind.is_dir() || kind.is_symlink_dir() {
         true => std::fs::remove_dir(link),
         false => std::fs::remove_file(link),
     }
