@@ -121,6 +121,9 @@ impl Hub {
                     .insert(from.to_string(), motile_protocol::now());
                 self.announce_server();
                 self.updates_due.notify_one();
+                if let Some(links) = self.links() {
+                    tokio::spawn(self.clone().check_remote_agents(links, Some(from.to_string())));
+                }
                 Some(LinkReply::Ok)
             }
             _ => None,

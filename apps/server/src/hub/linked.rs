@@ -11,7 +11,8 @@ use motile_protocol::link::{
     CallerBot, LINK_ASK_TOOL, LinkAsk, LinkReply, LinkRequest, MOVE_ASK_TOOL, MoveAsk, RemoteCaller,
 };
 use motile_protocol::wire::{
-    Agent, AgentNotice, Ask, LinkActivity, NoticeEvent, Project, RunsOn, ServerMap, Subagent, Thread, ToolStatus,
+    Access, Agent, AgentNotice, Ask, ItemKind, LinkActivity, NoticeEvent, Project, RunsOn, ServerMap, Subagent, Thread,
+    ToolStatus,
 };
 use motile_protocol::{error_text, now};
 use serde::de::DeserializeOwned;
@@ -74,21 +75,56 @@ pub(super) struct LinkUse {
     used: HashMap<String, f64>,
     #[serde(skip)]
     calls: HashMap<String, u32>,
+    /// The last notices of agents heard before the replies that started them, newest last.
+    #[serde(skip)]
+    early: Vec<EarlyNotice>,
 }
 
 impl LinkUse {
     pub(super) fn read(store: &Store) -> Self {
         store.setting(LINK_USE).and_then(|kept| serde_json::from_str(&kept).ok()).unwrap_or_default()
     }
+
+    /// How many of the agents the thread's agent started on other servers still work: not those
+    /// that wait for their usage limit to reset.
+    pub(super) fn working_for(&self, thread_id: &str) -> u32 {
+        self.agents.iter().filter(|agent| agent.parent_thread_id == thread_id && !agent.limited).count() as u32
+    }
 }
 
-#[derive(Serialize, Deserialize, Clone, PartialEq)]
+/// How many early notices are kept.
+const EARLY_NOTICES: usize = 16;
+
+struct EarlyNotice {
+    server: String,
+    thread_id: String,
+    parent_thread_id: String,
+    event: NoticeEvent,
+    summary: Option<String>,
+}
+
+impl EarlyNotice {
+    fn of(&self, agent: &RemoteAgent) -> bool {
+        agent.is(&self.server, &self.thread_id, &self.parent_thread_id)
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Default)]
 struct RemoteAgent {
     server: String,
     thread_id: String,
     parent_thread_id: String,
     /// The call in the parent's transcript that started it.
     tool_id: Option<String>,
+    /// It waits for its usage limit to reset, and doesn't count as working meanwhile.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    limited: bool,
+}
+
+impl RemoteAgent {
+    fn is(&self, server: &str, thread_id: &str, parent_thread_id: &str) -> bool {
+        self.server == server && self.thread_id == thread_id && self.parent_thread_id == parent_thread_id
+    }
 }
 
 /// Refuses a message to a thread that went on on another server.
@@ -111,6 +147,7 @@ impl Hub {
         tokio::spawn(self.clone().keep_link_use_told());
         tokio::spawn(self.clone().deliver_link_notices(links.clone()));
         tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
+        tokio::spawn(self.clone().check_remote_agents(links.clone(), None));
         tokio::spawn(Self::say_back(links.clone()));
         tokio::spawn(Self::say_back_on_wake(links));
     }
@@ -373,6 +410,23 @@ impl Hub {
             self.wait_for_start_call(&Caller::local(caller), prompt).await;
         }
         self.count_call(server, true);
+        let named = match arguments["ids"].as_array() {
+            Some(ids) => ids.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+            None => arguments["id"].as_str().map(str::to_string).into_iter().collect::<Vec<_>>(),
+        };
+        if let [id] = &named[..]
+            && ["message_agent", "compact_agent"].contains(&tool)
+            && !id.trim().is_empty()
+        {
+            // What is heard of its next turn from now on is newer than the reply.
+            self.change_link_use(|used| {
+                used.early.retain(|early| {
+                    !(early.server == server
+                        && early.parent_thread_id == caller
+                        && early.thread_id.starts_with(id.trim()))
+                });
+            });
+        }
         let request = LinkRequest::Tool { caller: remote, tool: tool.to_string(), arguments };
         let reply = links.request(server, &request).await;
         self.count_call(server, false);
@@ -390,13 +444,253 @@ impl Hub {
         });
         let result = match reply? {
             LinkReply::Tool { result } => result,
-            LinkReply::Error { message } => bail!(message),
+            LinkReply::Error { message } => {
+                if let [id] = &named[..]
+                    && STATE_TOOLS.contains(&tool)
+                    && thread_gone(&message)
+                {
+                    self.forget_gone_agent(caller, server, id).await;
+                }
+                bail!(message)
+            }
             other => bail!("{name} answered {other:?}."),
         };
         if let Some(prompt) = prompt.filter(|_| tool == "start_agent") {
             self.show_remote_start(caller, server, &prompt, &result).await?;
         }
+        if STATE_TOOLS.contains(&tool)
+            && let Err(error) = self.hear_remote_states(caller, server, tool, &result).await
+        {
+            tracing::warn!(caller, "couldn't keep how the agents on another server are doing: {error:#}");
+        }
         Ok(result)
+    }
+
+    /// Keeps what the agent of `caller` heard of the agents it started on `server` in a tool's
+    /// result, as a notice would have: it isn't told of them again.
+    async fn hear_remote_states(&self, caller: &str, server: &str, tool: &str, result: &Value) -> anyhow::Result<()> {
+        let states = match result {
+            Value::Array(states) => states.iter().collect(),
+            state => vec![state],
+        };
+        let mut heard = Vec::new();
+        for state in states {
+            let (Some(child), Some(status)) = (state["id"].as_str(), state["status"].as_str()) else { continue };
+            let event = match event_of(status) {
+                // It reports nothing more once stopped, which happens a moment after the reply.
+                event if tool == "stop_agent" && !settled(event) => NoticeEvent::Stopped,
+                event => event,
+            };
+            let summary = summary_of(state);
+            if let Some(started) = self.note_remote_agent(server, caller, child, event, None) {
+                heard.push((started, event, summary));
+            } else if ["message_agent", "compact_agent"].contains(&tool) && !settled(event) {
+                // Messaged again after it ended, it reports to its parent again.
+                heard.extend(self.restart_remote_agent(server, caller, child, event, summary)?);
+            }
+        }
+        if heard.is_empty() {
+            return Ok(());
+        }
+        let Some(mut live) = self.live(caller).await else { return Ok(()) };
+        for (started, event, summary) in heard {
+            self.show_heard(&mut live, Some(started), event, summary)?;
+        }
+        Ok(())
+    }
+
+    /// Notes what was heard of an agent `parent_thread_id` started on `server`: forgotten once it
+    /// ended, and not counted as working while it waits for its usage limit. The agent as it was
+    /// kept, when it was; a notice of one not kept yet is kept for the reply that starts it, which
+    /// may still be on its way.
+    fn note_remote_agent(
+        &self,
+        server: &str,
+        parent_thread_id: &str,
+        thread_id: &str,
+        event: NoticeEvent,
+        notice: Option<&AgentNotice>,
+    ) -> Option<RemoteAgent> {
+        let (mut started, mut changed) = (None, false);
+        self.change_link_use(|used| {
+            let Some(index) = used.agents.iter().position(|agent| agent.is(server, thread_id, parent_thread_id)) else {
+                if let Some(notice) = notice {
+                    if used.early.len() == EARLY_NOTICES {
+                        used.early.remove(0);
+                    }
+                    used.early.push(EarlyNotice {
+                        server: server.to_string(),
+                        thread_id: thread_id.to_string(),
+                        parent_thread_id: parent_thread_id.to_string(),
+                        event,
+                        summary: notice.summary.clone(),
+                    });
+                }
+                return;
+            };
+            started = Some(used.agents[index].clone());
+            let limited = event == NoticeEvent::Limited;
+            let is = |agent: &RemoteAgent| agent.is(server, thread_id, parent_thread_id);
+            if settled(event) {
+                used.agents.retain(|agent| !is(agent));
+                changed = true;
+            } else if used.agents.iter().any(|agent| is(agent) && agent.limited != limited) {
+                used.agents.iter_mut().filter(|agent| is(agent)).for_each(|agent| agent.limited = limited);
+                changed = true;
+            }
+        });
+        if changed {
+            self.keep_link_use();
+        }
+        started
+    }
+
+    /// Forgets the agent `caller` started on `server` whose thread is no longer there, by its id or
+    /// the start of it: it reports nothing more.
+    async fn forget_gone_agent(&self, caller: &str, server: &str, id: &str) {
+        let id = id.trim();
+        if id.is_empty() {
+            return;
+        }
+        let kept = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).agents.clone();
+        let named = kept.iter().filter(|agent| {
+            agent.server == server && agent.parent_thread_id == caller && agent.thread_id.starts_with(id)
+        });
+        let named: BTreeSet<&String> = named.map(|agent| &agent.thread_id).collect();
+        let [gone] = &named.into_iter().collect::<Vec<_>>()[..] else { return };
+        let started = self.note_remote_agent(server, caller, gone, NoticeEvent::Stopped, None);
+        let Some(mut live) = self.live(caller).await else { return };
+        if let Err(error) = self.show_heard(&mut live, started, NoticeEvent::Stopped, None) {
+            tracing::warn!(caller, "couldn't forget an agent whose thread is gone: {error:#}");
+        }
+    }
+
+    /// Keeps the agent as `event` says, forgotten once it ended, or as a notice heard before the
+    /// reply says, which is newer. What it is kept as and what it said, and the calls that started
+    /// it before, of a retry of the same start.
+    fn keep_remote_agent(
+        &self,
+        started: RemoteAgent,
+        event: NoticeEvent,
+        summary: Option<String>,
+    ) -> (NoticeEvent, Option<String>, Vec<String>) {
+        let (mut kept, mut before) = ((event, summary), Vec::new());
+        self.change_link_use(|used| {
+            if let Some(index) = used.early.iter().rposition(|notice| notice.of(&started)) {
+                let notice = used.early.remove(index);
+                kept = (notice.event, notice.summary);
+            }
+            used.early.retain(|notice| !notice.of(&started));
+            let is = |agent: &RemoteAgent| agent.is(&started.server, &started.thread_id, &started.parent_thread_id);
+            let calls = used.agents.iter().filter(|agent| is(agent)).filter_map(|agent| agent.tool_id.clone());
+            before = calls.filter(|tool_id| started.tool_id.as_ref() != Some(tool_id)).collect();
+            used.agents.retain(|agent| !is(agent));
+            if !settled(kept.0) {
+                used.agents.push(RemoteAgent { limited: kept.0 == NoticeEvent::Limited, ..started });
+            }
+        });
+        self.keep_link_use();
+        (kept.0, kept.1, before)
+    }
+
+    /// Keeps again an agent that `parent_thread_id` started on `server` with the call its
+    /// transcript has, which ended and works again.
+    fn restart_remote_agent(
+        &self,
+        server: &str,
+        parent_thread_id: &str,
+        thread_id: &str,
+        event: NoticeEvent,
+        summary: Option<String>,
+    ) -> anyhow::Result<Option<(RemoteAgent, NoticeEvent, Option<String>)>> {
+        let calls = self.store.agent_calls_before(parent_thread_id, u64::MAX)?;
+        let started = calls.iter().find(|item| {
+            let ItemKind::Tool { call } = &item.kind else { return false };
+            let runs_on = call.agent.as_ref().and_then(|agent| agent.runs_on.as_ref());
+            runs_on.is_some_and(|on| on.server.as_deref() == Some(server) && on.thread_id.as_deref() == Some(thread_id))
+        });
+        let Some(item) = started else { return Ok(None) };
+        let agent = RemoteAgent {
+            server: server.to_string(),
+            thread_id: thread_id.to_string(),
+            parent_thread_id: parent_thread_id.to_string(),
+            tool_id: Some(item.id.clone()),
+            limited: false,
+        };
+        let (event, summary, _) = self.keep_remote_agent(agent.clone(), event, summary);
+        Ok(Some((agent, event, summary)))
+    }
+
+    /// Shows on the call that started the agent what was heard of it, and counts the agents again.
+    fn show_heard(
+        &self,
+        live: &mut Live,
+        started: Option<RemoteAgent>,
+        event: NoticeEvent,
+        summary: Option<String>,
+    ) -> anyhow::Result<()> {
+        if let Some(tool_id) = started.and_then(|started| started.tool_id) {
+            live.change_tool(&self.store, &tool_id, |call| {
+                let Some(agent) = call.agent.as_mut() else { return false };
+                told(agent, event, summary.clone());
+                true
+            })?;
+        }
+        self.count_agents(live);
+        Ok(())
+    }
+
+    /// Asks the other servers how the agents kept as started there are doing, once the links are
+    /// known, or only `server` once it says it is back: what this server missed meanwhile, or heard
+    /// before it kept their states.
+    pub(super) async fn check_remote_agents(self: Arc<Self>, links: Arc<Links>, server: Option<String>) {
+        links.access.settled().await;
+        let kept = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).agents.clone();
+        // One agent a call, so that one whose thread is gone is forgotten without the others.
+        for agent in kept.into_iter().filter(|agent| server.as_ref().is_none_or(|server| agent.server == *server)) {
+            if !links.access.links_to(links.me(), &agent.server).await {
+                continue;
+            }
+            let (hub, links) = (self.clone(), links.clone());
+            tokio::spawn(async move { hub.check_remote_agent(&links, agent).await });
+        }
+    }
+
+    /// Asks as no thread of this server how the agent is doing, which its server reads without
+    /// taking it as told to the agent that started it.
+    async fn check_remote_agent(&self, links: &Links, agent: RemoteAgent) {
+        let (parent, server) = (agent.parent_thread_id.as_str(), agent.server.as_str());
+        if self.live(parent).await.is_none() {
+            // Its parent is gone, which nothing will tell of it.
+            self.note_remote_agent(server, parent, &agent.thread_id, NoticeEvent::Stopped, None);
+            return;
+        }
+        let caller = RemoteCaller {
+            thread_id: String::new(),
+            title: String::new(),
+            agent: Agent::Claude,
+            account: String::new(),
+            model: String::new(),
+            effort: None,
+            access: Access::Supervised,
+            origin: None,
+            routine: true,
+            bot: None,
+        };
+        let arguments = json!({ "ids": [agent.thread_id] });
+        let request = LinkRequest::Tool { caller, tool: "agent_status".to_string(), arguments };
+        match links.request(server, &request).await {
+            Ok(LinkReply::Tool { result }) => {
+                if let Err(error) = self.hear_remote_states(parent, server, "agent_status", &result).await {
+                    tracing::warn!(parent, "couldn't keep how an agent on another server is doing: {error:#}");
+                }
+            }
+            Ok(LinkReply::Error { message }) if thread_gone(&message) => {
+                self.forget_gone_agent(parent, server, &agent.thread_id).await;
+            }
+            Ok(other) => tracing::info!(server, "asked how an agent is doing, a server answered {other:?}"),
+            Err(error) => tracing::debug!(server, "couldn't ask how an agent on another server is doing: {error:#}"),
+        }
     }
 
     /// Has the thread wait for the user to link this server to `server`, which the client does, and
@@ -427,8 +721,17 @@ impl Hub {
     /// until it ends.
     async fn show_remote_start(&self, caller: &str, server: &str, prompt: &str, state: &Value) -> anyhow::Result<()> {
         let Some(child) = state["id"].as_str() else { return Ok(()) };
-        let status = state["status"].as_str().unwrap_or("running");
-        let settled = matches!(status, "finished" | "failed" | "stopped");
+        let Some(mut live) = self.live(caller).await else { return Ok(()) };
+        let tool_id = start_call(&live, prompt);
+        let started = RemoteAgent {
+            server: server.to_string(),
+            thread_id: child.to_string(),
+            parent_thread_id: caller.to_string(),
+            tool_id: tool_id.clone(),
+            limited: false,
+        };
+        let event = event_of(state["status"].as_str().unwrap_or("running"));
+        let (event, summary, before) = self.keep_remote_agent(started, event, summary_of(state));
         let agent = match state["agent"].as_str() {
             Some("Codex") => Agent::Codex,
             Some("Antigravity") => Agent::Antigravity,
@@ -459,33 +762,16 @@ impl Hub {
             stopped: false,
             limited: false,
         };
-        let event = match status {
-            "finished" => NoticeEvent::Finished,
-            "failed" => NoticeEvent::Failed,
-            "stopped" => NoticeEvent::Stopped,
-            "asking" => NoticeEvent::Asked,
-            "needs_approval" => NoticeEvent::NeedsApproval,
-            "waiting_for_usage_limit" => NoticeEvent::Limited,
-            _ => NoticeEvent::Unknown,
-        };
-        let summary = state["reply"].as_str().or(state["error"].as_str()).map(str::to_string);
-        told(&mut agent, event, summary);
-        let Some(mut live) = self.live(caller).await else { return Ok(()) };
-        let tool_id = start_call(&live, prompt);
-        if !settled {
-            let started = RemoteAgent {
-                server: server.to_string(),
-                thread_id: child.to_string(),
-                parent_thread_id: caller.to_string(),
-                tool_id: tool_id.clone(),
-            };
-            self.change_remote_agents(|agents| agents.push(started));
-        }
+        told(&mut agent, event, summary.clone());
         if let Some(tool_id) = &tool_id {
             live.change_tool(&self.store, tool_id, |call| {
                 call.agent = Some(agent);
                 true
             })?;
+        }
+        for tool_id in before {
+            let started = RemoteAgent { tool_id: Some(tool_id), ..RemoteAgent::default() };
+            self.show_heard(&mut live, Some(started), event, summary.clone())?;
         }
         self.count_agents(&mut live);
         Ok(())
@@ -538,10 +824,10 @@ impl Hub {
         )
     }
 
-    /// How many of the agents the thread's agent started on other servers still work.
+    /// How many of the agents the thread's agent started on other servers still work: not those
+    /// that wait for their usage limit to reset.
     pub(super) fn agents_elsewhere(&self, thread_id: &str) -> u32 {
-        let used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        used.agents.iter().filter(|agent| agent.parent_thread_id == thread_id).count() as u32
+        self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).working_for(thread_id)
     }
 
     /// Stops the agents that the threads started on other servers, as stopping a thread stops the
@@ -572,7 +858,7 @@ impl Hub {
     fn agents_working_on(&self) -> HashMap<String, u32> {
         let used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut working = HashMap::new();
-        for agent in &used.agents {
+        for agent in used.agents.iter().filter(|agent| !agent.limited) {
             *working.entry(agent.server.clone()).or_default() += 1;
         }
         working
@@ -600,13 +886,8 @@ impl Hub {
         self.link_use_changed.notify_one();
     }
 
-    /// Changes the agents this server's agents started on other servers, kept at once so that
-    /// their parents still hear how they did after a restart.
-    fn change_remote_agents(&self, change: impl FnOnce(&mut Vec<RemoteAgent>)) {
-        self.change_link_use(|used| change(&mut used.agents));
-        self.keep_link_use();
-    }
-
+    /// Keeps the agents started on other servers at once, so that their parents still hear how
+    /// they did after a restart.
     fn keep_link_use(&self) {
         let kept = serde_json::to_string(&*self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
         if let Err(error) = self.store.set_setting(LINK_USE, Some(&kept.unwrap_or_default())) {
@@ -741,42 +1022,23 @@ impl Hub {
     async fn hear_notice(self: &Arc<Self>, from: &str, parent_thread_id: &str, heard: Heard) -> anyhow::Result<()> {
         let Heard { notice, text, turn, key } = heard;
         let notice = AgentNotice { server: Some(from.to_string()), ..notice };
+        if notice.event == NoticeEvent::Working {
+            let started =
+                self.note_remote_agent(from, parent_thread_id, &notice.thread_id, notice.event, Some(&notice));
+            let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+            return self.show_heard(&mut live, started, notice.event, None);
+        }
         if notice.journal_only {
             // Only for the journal: of a turn the agent that started it saw, or wasn't told of. What
             // this server keeps of the agent changes with what it is told.
             let live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
             return self.journal_heard(&live, &notice, from, turn).await;
         }
-        let started = {
-            let used = self.link_use.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-            let started = used.agents.iter().find(|agent| {
-                agent.server == from
-                    && agent.thread_id == notice.thread_id
-                    && agent.parent_thread_id == parent_thread_id
-            });
-            started.cloned()
-        };
         // Forgotten even when the parent is gone, as a deleted bot's chat is.
-        if started.is_some()
-            && matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
-        {
-            self.change_remote_agents(|agents| {
-                agents.retain(|agent| {
-                    !(agent.server == from
-                        && agent.thread_id == notice.thread_id
-                        && agent.parent_thread_id == parent_thread_id)
-                });
-            });
-        }
+        let early = notice.bot.is_none().then_some(&notice);
+        let started = self.note_remote_agent(from, parent_thread_id, &notice.thread_id, notice.event, early);
         let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
-        if let Some(tool_id) = started.as_ref().and_then(|started| started.tool_id.as_ref()) {
-            live.change_tool(&self.store, tool_id, |call| {
-                let Some(agent) = call.agent.as_mut() else { return false };
-                told(agent, notice.event, notice.summary.clone());
-                true
-            })?;
-        }
-        self.count_agents(&mut live);
+        self.show_heard(&mut live, started, notice.event, notice.summary.clone())?;
         // Kept for the journal before the agent is told: the whole notice comes again when it can't be.
         self.journal_heard(&live, &notice, from, turn).await?;
         let Some(key) = key else { return self.tell(&mut live, notice, text) };
@@ -876,15 +1138,50 @@ fn read<T: DeserializeOwned>(arguments: Value) -> anyhow::Result<T> {
     serde_json::from_value(arguments).context("Those arguments don't fit the tool.")
 }
 
+/// The tools whose results say how the agents they name are doing.
+const STATE_TOOLS: [&str; 6] =
+    ["agent_status", "message_agent", "compact_agent", "answer_agent", "approve_agent", "stop_agent"];
+
+/// Whether a server's error says the thread named is no longer there.
+fn thread_gone(message: &str) -> bool {
+    let gone = ["has no thread", "thread is gone", "thread is on another", "thread moved to another"];
+    gone.iter().any(|says| message.contains(says))
+}
+
+fn settled(event: NoticeEvent) -> bool {
+    matches!(event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
+}
+
+/// What an agent's state, as the tools on another server say it, tells of it.
+fn event_of(status: &str) -> NoticeEvent {
+    match status {
+        "finished" => NoticeEvent::Finished,
+        "failed" => NoticeEvent::Failed,
+        "stopped" => NoticeEvent::Stopped,
+        "asking" => NoticeEvent::Asked,
+        "needs_approval" => NoticeEvent::NeedsApproval,
+        "waiting_for_usage_limit" => NoticeEvent::Limited,
+        "running" => NoticeEvent::Working,
+        _ => NoticeEvent::Unknown,
+    }
+}
+
+fn summary_of(state: &Value) -> Option<String> {
+    state["reply"].as_str().or(state["error"].as_str()).map(str::to_string)
+}
+
 /// Shows on the call that started an agent what was last heard of it.
 fn told(agent: &mut Subagent, event: NoticeEvent, summary: Option<String>) {
-    let settled = matches!(event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped);
+    let settled = settled(event);
     agent.status = match event {
         NoticeEvent::Finished => ToolStatus::Succeeded,
         NoticeEvent::Failed | NoticeEvent::Stopped => ToolStatus::Failed,
         _ => ToolStatus::Running,
     };
     agent.stopped = event == NoticeEvent::Stopped;
+    if agent.limited && event == NoticeEvent::Working {
+        agent.progress = None;
+    }
     agent.limited = event == NoticeEvent::Limited;
     agent.waits = match event {
         NoticeEvent::Asked => Some(Ask::Question),

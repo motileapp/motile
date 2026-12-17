@@ -778,7 +778,11 @@ impl Hub {
     }
 
     pub(super) fn state_of(&self, live: &mut Live) -> anyhow::Result<ChildState> {
-        let now_doing = live_status(live);
+        // One the restart cut off that is about to go on still works.
+        let goes_on = || {
+            self.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&live.stored.thread.id)
+        };
+        let now_doing = live_status(live).or_else(|| goes_on().then_some(Status::Running));
         let work = self.work_of(live, now_doing)?;
         let thread = &live.stored.thread;
         let account = self.account_of(thread);
@@ -855,11 +859,17 @@ impl Hub {
             let Some(mut child) = self.live(child_id).await else { return Ok(()) };
             let state = self.state_of(&mut child)?;
             let agent = self.subagent_of(&child, &state)?;
+            let resumed = child.told_limit && state.status == Status::Running;
             if state.status != Status::WaitingForUsageLimit {
                 child.told_limit = false;
             }
             let waited_on = self.lock_waiting().contains_key(child_id);
             let notice = if waited_on { None } else { self.notice_due(&mut child, &state)? };
+            // A parent on another server only hears of this agent: it is told it works again.
+            let notice = match notice {
+                None if resumed && parent.server.is_some() && child.stored.reports => Some(working_notice(&child)),
+                notice => notice,
+            };
             // The turn a notice tells of, which the parent's server keeps in its bot's journal then.
             let settled = |notice: &AgentNotice| {
                 matches!(notice.event, NoticeEvent::Finished | NoticeEvent::Failed | NoticeEvent::Stopped)
@@ -1247,6 +1257,25 @@ impl Hub {
         live.send_activity();
         Ok(())
     }
+}
+
+/// That the thread's agent works again after its usage limit, which a parent on another server
+/// only shows.
+fn working_notice(live: &Live) -> (AgentNotice, String) {
+    let thread = &live.stored.thread;
+    let notice = AgentNotice {
+        thread_id: thread.id.clone(),
+        title: thread.title.clone(),
+        event: NoticeEvent::Working,
+        agent: thread.agent,
+        summary: None,
+        repair: false,
+        server: None,
+        journal_only: true,
+        bot: None,
+        chain: Vec::new(),
+    };
+    (notice, format!("Agent \"{}\" ({}) works again after its usage limit.", thread.title, thread.id))
 }
 
 /// The agent's tool call shows the agent as it is now. `false` when it did already.
