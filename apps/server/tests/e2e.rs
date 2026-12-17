@@ -3741,15 +3741,24 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
 }
 
 fn git(folder: &Path, arguments: &[&str]) {
-    let output = std::process::Command::new("git")
-        .args(arguments)
-        .current_dir(folder)
-        .env("GIT_AUTHOR_NAME", "Test")
-        .env("GIT_AUTHOR_EMAIL", "test@example.com")
-        .env("GIT_COMMITTER_NAME", "Test")
-        .env("GIT_COMMITTER_EMAIL", "test@example.com")
-        .output()
-        .unwrap();
+    let run = || {
+        std::process::Command::new("git")
+            .args(arguments)
+            .current_dir(folder)
+            .env("GIT_AUTHOR_NAME", "Test")
+            .env("GIT_AUTHOR_EMAIL", "test@example.com")
+            .env("GIT_COMMITTER_NAME", "Test")
+            .env("GIT_COMMITTER_EMAIL", "test@example.com")
+            .output()
+            .unwrap()
+    };
+    let mut output = run();
+    // The server takes the index's lock for a moment as it saves what it read, as git does.
+    let started = std::time::Instant::now();
+    while String::from_utf8_lossy(&output.stderr).contains("index.lock': File exists") && started.elapsed() < TIMEOUT {
+        std::thread::sleep(Duration::from_millis(50));
+        output = run();
+    }
     assert!(output.status.success(), "git {arguments:?}: {}", String::from_utf8_lossy(&output.stderr));
 }
 
