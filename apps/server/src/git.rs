@@ -1301,6 +1301,11 @@ pub async fn update_base(repository: &str, environment: &Environment, base: &str
     git(repository, environment, &arguments).await.map(|_| ())
 }
 
+/// Moves the worktree at `from` to `to`, which git refuses while it is locked or holds submodules.
+pub async fn move_worktree(repository: &str, environment: &Environment, from: &str, to: &str) -> anyhow::Result<()> {
+    git(repository, environment, &["worktree", "move", from, to]).await.map(|_| ())
+}
+
 /// Removes the worktree at `path`, which git refuses while it has changes. Its branch stays.
 pub async fn remove_worktree(repository: &str, environment: &Environment, path: &str) -> anyhow::Result<()> {
     git(repository, environment, &["worktree", "remove", path]).await.map(|_| ())

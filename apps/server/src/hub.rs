@@ -454,9 +454,9 @@ struct Live {
     preparing: Option<Preparing>,
     /// The item that ended a turn whose changes haven't been read yet.
     ended: Option<String>,
-    /// Reads what the last turn changed, which the next turn's start waits for: what its agent
-    /// changes would be counted as the last's.
-    reading_changes: Option<tokio::task::JoinHandle<()>>,
+    /// Closes once what the last turn changed is read, which the next turn's start waits for:
+    /// what its agent changes would be counted as the last's.
+    reading_changes: Option<watch::Receiver<()>>,
     /// Who stopped the turn, until it has ended.
     stopped_by: Actor,
     /// Who moved the thread to another account, until its next turn notes the handoff.
@@ -4783,19 +4783,23 @@ impl Hub {
         if self.idle_in(path).await.is_none() {
             return false;
         }
-        // Moved first, which Windows refuses whole while a program holds a file in it, where
-        // deleting would leave half of it.
+        // Moved first, which git refuses for a worktree it keeps or with submodules, and Windows
+        // whole while a program holds a file in it, where removing would leave half of it.
         let going = format!("{path}.removed-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
-        if let Err(error) = platform::rename(Path::new(path), Path::new(&going)).await {
-            tracing::warn!(path, "couldn't take the merged worktree away: {error}");
+        if let Err(error) = git::move_worktree(&repository, &self.environment, path, &going).await {
+            tracing::warn!(path, "couldn't take the merged worktree away: {error:#}");
+            return false;
+        }
+        // Git's own last look, which refuses what isn't committed, an agent's that started meanwhile too.
+        if let Err(error) = git::remove_worktree(&repository, &self.environment, &going).await {
+            tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
+            if let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await {
+                tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+            }
             return false;
         }
         self.lock_git().remove(path);
         self.announce_projects(&self.projects.lock().await);
-        if let Err(error) = platform::remove_tree(Path::new(&going)).await {
-            tracing::warn!(going, "couldn't delete the merged worktree: {error}");
-        }
-        git::prune_worktrees(&repository, &self.environment).await;
         true
     }
 
@@ -5290,10 +5294,10 @@ impl Hub {
         folder: String,
         prompt: String,
         preparation: Preparation,
-        reading_changes: Option<tokio::task::JoinHandle<()>>,
+        reading_changes: Option<watch::Receiver<()>>,
     ) {
-        if let Some(reading) = reading_changes {
-            let _ = reading.await;
+        if let Some(mut reading) = reading_changes {
+            let _ = reading.changed().await;
         }
         let made = match preparation {
             Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt).await,
@@ -5338,7 +5342,12 @@ impl Hub {
         if thread.side_chat_of().is_some() {
             return;
         }
-        let reading = tokio::spawn(self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id));
+        let (read, reading) = watch::channel(());
+        let recorded = self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id);
+        tokio::spawn(async move {
+            recorded.await;
+            drop(read);
+        });
         live.reading_changes = Some(reading);
     }
 
@@ -5634,7 +5643,7 @@ impl Hub {
         }
         let (thread_id, cwd) = (thread.id.clone(), thread.cwd.clone());
         let preparing =
-            self.clone().prepare_and_start(thread_id, cwd, prompt, preparation, live.reading_changes.take());
+            self.clone().prepare_and_start(thread_id, cwd, prompt, preparation, live.reading_changes.clone());
         self.announce_working(live)?;
         let makes_worktree = preparation == Preparation::MakeWorktree;
         live.preparing = Some(Preparing { task: tokio::spawn(preparing).abort_handle(), makes_worktree });

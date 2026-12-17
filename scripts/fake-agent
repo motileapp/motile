@@ -421,8 +421,25 @@ def called_with():
 
 def record(what, file=arguments_file):
     if file:
-        with open(file, "a") as f:
-            f.write(json.dumps(what) + "\n")
+        append(file, json.dumps(what) + "\n")
+
+
+def append(path, text):
+    """Appends whole, while other agents of the test may append to the same file: Windows appends
+    by seeking to the end first, where two processes would write over each other."""
+    with open(path, "a") as f:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX)
+        f.write(text)
+        f.flush()
+        if os.name == "nt":
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def new_session(default):
@@ -555,8 +572,7 @@ def read_stdin():
             record(message["request"])
             answer_control(message)
     if os.environ.get("FAKE_AGENT_ENDS_FILE"):
-        with open(os.environ["FAKE_AGENT_ENDS_FILE"], "a") as ends:
-            ends.write(json.dumps(called_with()) + "\n")
+        append(os.environ["FAKE_AGENT_ENDS_FILE"], json.dumps(called_with()) + "\n")
     prompts.put(None)
     answers.put(None)
 
