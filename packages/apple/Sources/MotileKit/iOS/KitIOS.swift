@@ -560,6 +560,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
     private var system: TextSystem!
+    private var tables: [TableView] = []
     private let press = UILongPressGestureRecognizer()
     private let pressAlongside = Alongside()
     /// Where the finger came down, in the window, when, and what was selected then; nil once it
@@ -594,6 +595,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         set {
             system.update(to: newValue)
             chipElements = nil
+            setNeedsLayout()
         }
     }
 
@@ -632,16 +634,14 @@ final class RowTextView: UITextView, UITextViewDelegate {
 
     /// Where each table goes, over the line that keeps its place.
     func tableBoxes() -> [(frame: CGRect, table: TableContent)] {
-        var boxes: [(frame: CGRect, table: TableContent)] = []
-        let storage = system.storage
-        storage.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
-            guard let table = value as? TableContent else { return }
-            let glyph = system.layout.glyphIndexForCharacter(at: range.location)
-            let line = system.layout.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
-            let padding = system.container.lineFragmentPadding
-            boxes.append((CGRect(x: padding, y: line.minY, width: bounds.width - 2 * padding, height: table.size.height), table))
-        }
-        return boxes
+        system.tableBoxes(origin: CGPoint(x: textContainerInset.left, y: textContainerInset.top))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let boxes = tableBoxes()
+        guard !(tables.isEmpty && boxes.isEmpty) else { return }
+        tables = TableView.place(boxes, in: self, reusing: tables)
     }
 
     func clearSelection() {
@@ -756,7 +756,7 @@ final class RowTextView: UITextView, UITextViewDelegate {
         }
     }
 
-    private func open(_ url: URL) {
+    func open(_ url: URL) {
         if onLink?(url) == true { return }
         if let file = FileLink(url: url) {
             onFileLink?(file)
@@ -924,6 +924,15 @@ final class SidewaysScrollView: UIScrollView {
 
     func scrollToEnd() {
         setContentOffset(CGPoint(x: max(0, contentSize.width - bounds.width), y: 0), animated: false)
+    }
+
+    /// Scrolls as little as brings the span of the content into sight.
+    func reveal(_ span: ClosedRange<CGFloat>) {
+        let shown = bounds
+        let x = span.upperBound > shown.maxX ? min(span.lowerBound, span.upperBound - shown.width) : min(shown.minX, span.lowerBound)
+        let offset = max(0, min(x, contentSize.width - shown.width))
+        guard offset != shown.minX else { return }
+        setContentOffset(CGPoint(x: offset, y: 0), animated: false)
     }
 
     /// The mask lies in the bounds, which move as it scrolls, so it is put where they are.

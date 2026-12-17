@@ -9,7 +9,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
@@ -31,6 +30,7 @@ import app.motile.theme.Palette
 import app.motile.theme.TextSize
 import app.motile.theme.fontSize
 import app.motile.theme.Theme
+import app.motile.transcript.TableBlock
 import app.motile.transcript.Typesetter
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -334,9 +334,8 @@ sealed interface ProsePart {
     /** A code block inside a list or a quote. */
     class Code(val text: AnnotatedString, override val above: Float, val indent: Float, val quote: Int) : ProsePart
 
-    class Table(val rows: List<List<Cell>>, override val above: Float) : ProsePart
-
-    class Cell(val text: AnnotatedString, val align: TextAlign, val header: Boolean)
+    /** A table, laid out as a reply's is. */
+    class Table(val block: TableBlock, override val above: Float) : ProsePart
 }
 
 /** Sets the core's prose as the transcript's typesetter does, smaller. Safe to call from any thread. */
@@ -410,13 +409,20 @@ private object ProseSetter {
             return if (trimmed.isEmpty()) emptyList() else listOf(ProsePart.Paragraph(trimmed, lineHeight(7f), 0f, 0f, null, 0))
         }
         val parts = mutableListOf<ProsePart>()
-        var table: MutableMap<Int, MutableList<ProsePart.Cell>>? = null
+        var table: MutableMap<Int, MutableMap<Int, AnnotatedString>>? = null
+        val aligns = mutableMapOf<Int, Int>()
+        val headerRows = mutableSetOf<Int>()
         var tableIndex = -1
         var tableAbove = 0f
         fun endTable() {
             val rows = table ?: return
-            parts += ProsePart.Table(rows.toSortedMap().values.map { it.toList() }, tableAbove)
+            val columns = (rows.values.flatMap { it.keys }.maxOrNull() ?: -1) + 1
+            val cells = rows.values.map { row -> List(columns) { row[it] ?: AnnotatedString("") } }
+            val words = cells.joinToString("\n") { row -> row.joinToString("\t") }
+            parts += ProsePart.Table(TableBlock(cells, List(columns) { aligns[it] ?: 0 }, headerRows.size, words, 0f), tableAbove)
             table = null
+            aligns.clear()
+            headerRows.clear()
         }
         for ((index, para) in paras.withIndex()) {
             val kind = para.string("kind")
@@ -450,17 +456,15 @@ private object ProseSetter {
                 "pre" -> parts += ProsePart.Code(piece, above, para.int("depth") * LIST_INDENT, 0)
                 "rule" -> parts += ProsePart.Rule(above, 0)
                 "cell" -> {
-                    val rows = table ?: sortedMapOf<Int, MutableList<ProsePart.Cell>>().also {
+                    val rows = table ?: sortedMapOf<Int, MutableMap<Int, AnnotatedString>>().also {
                         table = it
                         tableIndex = para.int("table")
                         tableAbove = above
                     }
-                    val align = when (para.int("align")) {
-                        1 -> TextAlign.Center
-                        2 -> TextAlign.End
-                        else -> TextAlign.Start
-                    }
-                    rows.getOrPut(para.int("row")) { mutableListOf() } += ProsePart.Cell(piece, align, para.bool("header"))
+                    val column = para.int("column")
+                    rows.getOrPut(para.int("row")) { mutableMapOf() }[column] = piece
+                    aligns[column] = para.int("align").coerceIn(0, 2)
+                    if (para.bool("header")) headerRows += para.int("row")
                 }
                 else -> parts += ProsePart.Paragraph(piece, lineHeight(7f), above, 0f, null, 0)
             }

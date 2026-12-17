@@ -44,7 +44,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.IntrinsicMeasurable
-import androidx.compose.ui.layout.LayoutModifier
 import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutIdParentData
@@ -83,6 +82,9 @@ import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.value
 import app.motile.transcript.PictureCache
+import app.motile.transcript.TableColumns
+import app.motile.transcript.TableRoom
+import app.motile.transcript.tellsTableRoom
 import app.motile.transcript.map.UiMapView
 import app.motile.transcript.mediaFile
 import app.motile.ui.Glyph
@@ -95,7 +97,6 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** A photo of the web, fetched once and kept with the transcript's pictures. */
@@ -282,7 +283,7 @@ fun UiTable(node: UiNode, kind: UiKind.Table) {
                     }
                 }
             },
-            modifier = Modifier.then(TableWidth(policy)).fadesHiddenSides(scroll).horizontalScroll(scroll),
+            modifier = Modifier.tellsTableRoom(policy.room).fadesHiddenSides(scroll).horizontalScroll(scroll),
             measurePolicy = policy,
         )
     }
@@ -318,35 +319,12 @@ private fun wrapsInCell(node: UiNode): Boolean = when (val kind = node.kind) {
 private const val ONE_LINE = "one line"
 private const val CELL = "cell"
 
-/** Tells the table the width it has, which the sideways scroll inside it hides from it. */
-private class TableWidth(val policy: TablePolicy) : LayoutModifier {
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        policy.available = constraints.maxWidth
-        val placeable = measurable.measure(constraints)
-        return layout(placeable.width, placeable.height) { placeable.place(0, 0) }
-    }
-
-    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int {
-        policy.available = width
-        return measurable.maxIntrinsicHeight(width)
-    }
-
-    override fun IntrinsicMeasureScope.minIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int): Int {
-        policy.available = width
-        return measurable.minIntrinsicHeight(width)
-    }
-
-    override fun equals(other: Any?): Boolean = other is TableWidth && other.policy === policy
-
-    override fun hashCode(): Int = System.identityHashCode(policy)
-}
-
 /** How wide a column of a table that scrolls may be, past which its cells wrap, as a reply's table's. */
 private val SCROLLING_COLUMN = 240.dp
 
 /** Lays a table out; when even its columns' least don't fit, it scrolls and each gets its widest cell up to its cap. */
 private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePolicy {
-    var available = 0
+    val room = TableRoom()
 
     /** Each column's least and most width: its widest unbreakable part, and its widest cell on one line. */
     private fun bounds(measurables: List<IntrinsicMeasurable>): Pair<FloatArray, FloatArray> {
@@ -364,22 +342,7 @@ private class TablePolicy(val columns: Int, val caps: List<Float>) : MeasurePoli
 
     private fun widths(measurables: List<IntrinsicMeasurable>): IntArray {
         val (least, most) = bounds(measurables)
-        val width = available.toFloat()
-        val totalMost = most.sum()
-        val totalLeast = least.sum()
-        val shares = FloatArray(columns) { column ->
-            when {
-                totalMost <= width -> most[column] + (width - totalMost) * (if (totalMost > 0) most[column] / totalMost else 1f / columns)
-                totalLeast <= width -> {
-                    val spread = (0 until columns).sumOf { (most[it] - least[it]).toDouble() }.toFloat()
-                    least[column] + if (spread > 0) (width - totalLeast) * (most[column] - least[column]) / spread else 0f
-                }
-                else -> max(least[column], min(most[column], caps[column]))
-            }
-        }
-        val widths = IntArray(columns) { shares[it].roundToInt() }
-        if (totalLeast <= width) widths[columns - 1] += available - widths.sum()
-        return widths
+        return TableColumns.widths(least, most, room.shown, caps, stretches = true)
     }
 
     override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {

@@ -973,9 +973,6 @@ final class ProseRowView: RowView {
     private var stampRoom: CGFloat = 0
     private var oneLine = false
     private var headers: [CodeHeader] = []
-    #if os(iOS)
-    private var tables: [TableView] = []
-    #endif
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1023,7 +1020,7 @@ final class ProseRowView: RowView {
         let range = text.selectedRange()
         let lines = text.lineRects(of: range).map { convert($0, from: text) }
         guard let first = lines.first, let last = lines.last, let storage = text.textStorage else { return nil }
-        let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: range).withSkillNames)
+        let words = TextSystem.withLineBreaks(Typesetter.words(of: storage.attributedSubstring(from: range).skillsWritten))
         return TextSelection(words: words, first: first, last: last, focus: text.releasePoint.map { convert($0, from: text) })
     }
     #endif
@@ -1058,9 +1055,6 @@ final class ProseRowView: RowView {
         let height = text.height(forWidth: width)
         text.place(CGRect(x: 0, y: 3 + above, width: width, height: height))
         placeHeaders()
-        #if os(iOS)
-        tables = TableView.place(text.tableBoxes(), in: text, reusing: tables)
-        #endif
         if fadesGrowth, before.width == width, before.height > 0, height > before.height + 1 {
             text.fadeIn(below: before.height)
         }
@@ -1082,9 +1076,6 @@ final class ProseRowView: RowView {
         let height = text.height(forWidth: width)
         text.place(CGRect(x: 0, y: 0, width: width, height: height))
         placeHeaders()
-        #if os(iOS)
-        tables = TableView.place(text.tableBoxes(), in: text, reusing: tables)
-        #endif
         fadesGrowth = false
         return height
     }

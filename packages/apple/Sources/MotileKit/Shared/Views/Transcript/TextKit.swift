@@ -94,6 +94,15 @@ final class RowLayout: NSObject, NSLayoutManagerDelegate {
             used.pointee.size.height = 0
             return true
         }
+        if let table = storage.attribute(.motileTable, at: characters.location, effectiveRange: nil) as? TableContent {
+            let height = table.layout(width: textContainer.size.width - 2 * textContainer.lineFragmentPadding).size.height
+            let lineTop = used.pointee.minY - rect.pointee.minY
+            let after = rect.pointee.height - lineTop - used.pointee.height
+            used.pointee.size.height = height
+            rect.pointee.size.height = lineTop + height + after
+            baselineOffset.pointee = lineTop + height
+            return true
+        }
         if storage.attribute(.motileChatLine, at: characters.location, effectiveRange: nil) != nil {
             // iOS counts the line spacing in the used rect, the Mac only in the rect.
             let lineTop = used.pointee.minY - rect.pointee.minY
@@ -135,10 +144,6 @@ enum LineRoom {
             let style = text.attribute(.paragraphStyle, at: index, effectiveRange: nil) as? NSParagraphStyle,
             style.maximumLineHeight > 0, style.minimumLineHeight == style.maximumLineHeight
         else { return nil }
-        #if os(iOS)
-        // A table's line is the table's room, not a line of text.
-        guard text.attribute(.motileTable, at: index, effectiveRange: nil) == nil else { return nil }
-        #endif
         return style.maximumLineHeight
     }
 
@@ -482,6 +487,12 @@ final class TextSystem {
         var before = CGFloat.greatestFiniteMagnitude
         layout.enumerateLineFragments(forGlyphRange: layout.glyphRange(for: container)) { rect, _, _, glyphs, _ in
             var line = self.layout.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+            if let table = self.storage.attribute(.motileTable, at: line.location, effectiveRange: nil) as? TableContent {
+                let laid = min(width, table.layout(width: width).size.width)
+                (advance, ink) = (max(advance, laid), max(ink, laid))
+                before = 0
+                return
+            }
             while line.length > 0, Self.blank(string.character(at: NSMaxRange(line) - 1)) { line.length -= 1 }
             guard line.length > 0 else { return }
             let words = self.layout.glyphRange(forCharacterRange: line, actualCharacterRange: nil)
@@ -494,11 +505,13 @@ final class TextSystem {
         return (min(ChatText.onPixels(ink + before), fitted), fitted)
     }
 
-    /// Where the last line's words end when it wraps at `width`, or `width` when a code box ends it.
+    /// Where the last line's words end when it wraps at `width`, or `width` when a code box or a
+    /// table ends it.
     func lastLineEnd(forWidth width: CGFloat) -> CGFloat {
         guard height(forWidth: width) > 0 else { return 0 }
         let string = storage.string as NSString
-        guard storage.attribute(.motileCode, at: string.length - 1, effectiveRange: nil) == nil else { return width }
+        let ending = storage.attributes(at: string.length - 1, effectiveRange: nil)
+        guard ending[.motileCode] == nil, ending[.motileTable] == nil else { return width }
         var last = string.length - 1
         while last > 0, Self.blank(string.character(at: last)) { last -= 1 }
         let glyphs = layout.glyphRange(forCharacterRange: NSRange(location: last, length: 1), actualCharacterRange: nil)
@@ -534,6 +547,19 @@ final class TextSystem {
             var code = Self.withLineBreaks((storage.string as NSString).substring(with: range))
             if code.hasSuffix("\n") { code.removeLast() }
             boxes.append((frame: frame, language: block.language, code: code))
+        }
+        return boxes
+    }
+
+    /// Where each table goes, `origin` from the view's corner, over the line that keeps its place.
+    func tableBoxes(origin: CGPoint) -> [(frame: CGRect, table: TableContent)] {
+        var boxes: [(frame: CGRect, table: TableContent)] = []
+        storage.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            guard let table = value as? TableContent else { return }
+            let line = layout.lineFragmentUsedRect(forGlyphAt: layout.glyphIndexForCharacter(at: range.location), effectiveRange: nil)
+            let padding = container.lineFragmentPadding
+            let frame = CGRect(x: padding, y: line.minY, width: container.size.width - 2 * padding, height: line.height)
+            boxes.append((frame.offsetBy(dx: origin.x, dy: origin.y), table))
         }
         return boxes
     }

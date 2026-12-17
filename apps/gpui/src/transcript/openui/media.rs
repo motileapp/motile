@@ -15,6 +15,7 @@ use super::text::{link_arrow, rich};
 use super::{UiCx, framed, node};
 use crate::media::pictures::{Picture, Pictures};
 use crate::theme::{Layer, colors};
+use crate::transcript::columns::{self, SCROLLING_COLUMN, column_widths};
 use crate::transcript::kit::{ShimmerBox, Sideways};
 
 const FADE_IN: Duration = Duration::from_millis(300);
@@ -246,29 +247,6 @@ impl Padding {
     }
 }
 
-/// The table's column widths, as the automatic table layout shares `width` out: each column at
-/// least its widest word and at most its widest cell on one line, with their padding. When even the
-/// least don't fit, the table scrolls and each column gets its widest cell up to its `caps`.
-fn column_widths(least: &[f32], most: &[f32], width: f32, caps: &[f32]) -> Vec<f32> {
-    let (sum_least, sum_most) = (least.iter().sum::<f32>(), most.iter().sum::<f32>());
-    if sum_most <= width && sum_most > 0. {
-        return most.iter().map(|most| most + (width - sum_most) * most / sum_most).collect();
-    }
-    if sum_least <= width {
-        let count = least.len() as f32;
-        let spread: f32 = least.iter().zip(most).map(|(least, most)| most - least).sum();
-        return least
-            .iter()
-            .zip(most)
-            .map(|(least, most)| match spread > 0. {
-                true => least + (width - sum_least) * (most - least) / spread,
-                false => least + (width - sum_least) / count,
-            })
-            .collect();
-    }
-    least.iter().zip(most).zip(caps).map(|((least, most), cap)| most.min(*cap).max(*least)).collect()
-}
-
 fn table(
     element: Stateful<Div>,
     id: &str,
@@ -310,7 +288,7 @@ fn table(
         most.push(high.max(low).ceil());
     }
     let caps: Vec<f32> = (0..columns.len()).map(|index| SCROLLING_COLUMN + padding.sides(index)).collect();
-    let widths = column_widths(&least, &most, cx.width, &caps);
+    let widths = column_widths(&least, &most, cx.width, &caps, true);
     let total: f32 = widths.iter().sum();
     let border = cx.surface.border(c);
     // The lines lie inside the rows, as they do on the Mac, taking no room.
@@ -381,13 +359,11 @@ fn table(
 }
 
 fn widest_word(text: &str, ty: Type, window: &Window) -> f32 {
-    text.split_whitespace().map(|word| ty.width(word, window)).fold(0., f32::max)
+    columns::widest_word(text, |word| ty.width(&text[word], window))
 }
 
 /// A cell's component that has no width of its own counts this wide at least and at most.
 const UNKNOWN_CELL: (f32, f32) = (120., 240.);
-/// How wide a column of a table that scrolls may be, past which its cells wrap, as a reply's table's.
-const SCROLLING_COLUMN: f32 = 240.;
 
 /// How wide a component in a cell is on one line: a text with its inline parts, a badge, an icon.
 fn node_width(node: &UiNode, window: &Window) -> Option<f32> {
@@ -418,19 +394,5 @@ fn node_least(node: &UiNode, window: &Window) -> Option<f32> {
             Some(widest_word(&text.text, style::type_of(*style), window))
         }
         _ => None,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::column_widths;
-
-    #[test]
-    fn columns_share_the_room_as_an_automatic_table_does() {
-        let caps = [252., 252.];
-        assert_eq!(column_widths(&[20., 20.], &[100., 50.], 300., &caps), vec![200., 100.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 120., &caps), vec![80., 40.]);
-        assert_eq!(column_widths(&[40., 20.], &[100., 50.], 50., &caps), vec![100., 50.]);
-        assert_eq!(column_widths(&[40., 300.], &[600., 400.], 200., &caps), vec![252., 300.]);
     }
 }
