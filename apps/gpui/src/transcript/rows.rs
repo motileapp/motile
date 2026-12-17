@@ -816,7 +816,7 @@ fn under_prose_baseline(cx: &App) -> f32 {
     let size = px(theme::PROSE_SIZE.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
-    let line = theme::REPLY_LINE_HEIGHT;
+    let line = theme::PROSE_LINE_HEIGHT;
     line - (line - ascent - descent) / 2. - ascent - trim(theme::PROSE_SIZE, line).round()
 }
 
@@ -1000,7 +1000,7 @@ struct ProseSet {
 
 impl ProseSet {
     const REPLY: Self = Self {
-        line: theme::REPLY_LINE_HEIGHT,
+        line: theme::PROSE_LINE_HEIGHT,
         paragraph: prose::BLOCK_GAP + prose::LINE_SPACING,
         item: 6. + prose::LINE_SPACING,
         quote: 8. + prose::LINE_SPACING,

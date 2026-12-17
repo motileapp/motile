@@ -973,7 +973,7 @@ enum Typesetter {
     private static let blockGap: CGFloat = 12
     private static let headingGap: CGFloat = 14
 
-    static let proseLineSpacing: CGFloat = 5
+    static let proseLineSpacing: CGFloat = 7
     /// From a paragraph's last line to the next one's first.
     static let paragraphGap = proseLineSpacing + blockGap
 

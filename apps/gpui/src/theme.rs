@@ -478,8 +478,6 @@ pub const SYSTEM_FONT: &str = UI_FONT;
 pub const PROSE_SIZE: TextSize = TextSize::Md;
 pub const CODE_SIZE: TextSize = TextSize::Xs;
 pub const PROSE_LINE_HEIGHT: f32 = 24.;
-/// A reply's and a chat bubble's lines, which stand closer than a program's.
-pub const REPLY_LINE_HEIGHT: f32 = 22.;
 pub const CODE_LINE_HEIGHT: f32 = 18.;
 
 pub const fn heading_size(level: u8) -> TextSize {
