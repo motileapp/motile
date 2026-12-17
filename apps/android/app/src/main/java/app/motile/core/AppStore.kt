@@ -3248,7 +3248,7 @@ class AppStore(private val context: Context) {
             if (panel != null || viewing != null || expandedPage != null || showsBranches) return null
             if (settings != null || showsUsage || newBot != null) return { closeRoute() }
             if (shownPage != null) return { closePage() }
-            if (selectedChat && rightPanel.isOpen && rightPanel.tabs.detail != null) return { rightPanel.goBack() }
+            if (selectedChat && rightPanel.isOpen && rightPanel.tabs.detail != null) return { rightPanel.showFiles() }
             if (rightPanel.isMaximized) return { rightPanel.toggleMaximized() }
             if (rightPanel.isOpen && rightPanel.tabs.isBlank) return { rightPanel.isOpen = false }
             return null

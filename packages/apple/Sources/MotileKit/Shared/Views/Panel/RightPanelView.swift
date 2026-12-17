@@ -1176,7 +1176,7 @@ private struct ChatDetailSurface: View {
         if let reason = store.panelUnavailable {
             PanelMessage(text: reason)
         } else if let target = store.detailTarget(detail) {
-            let back = PanelBack(detail: detail, owner: store.selectedGroup != nil ? target.name : nil) { store.rightPanel.goBack() }
+            let back = PanelBack(home: store.rightPanel.detailHome, owner: store.selectedGroup != nil ? target.name : nil) { store.rightPanel.showFiles() }
             switch detail.tab {
             case .file(let path): FileSurface(target: target, path: path, back: back).id(target.key + path)
             case .change(let turn, let path): ChangeSurface(target: target, turn: turn, path: path, back: back).id(target.key + detail.tab.id + turn)
@@ -1188,9 +1188,9 @@ private struct ChatDetailSurface: View {
     }
 }
 
-/// The button that leaves a chat's file or change for where it was opened from.
+/// The button that leaves a chat's file or change for the tab it is shown in.
 struct PanelBack {
-    let detail: PanelDetail
+    let home: PanelTab
     /// The member of a group chat whose home folder it is in.
     let owner: String?
     let action: () -> Void
@@ -1200,10 +1200,6 @@ struct PanelBack {
     }
 
     private var help: String {
-        switch detail.back {
-        case .files: "Back to the files"
-        case .tab(let tab): "Back to the \(tab.title.lowercased())"
-        case .chat: "Back to the chat"
-        }
+        "Back to the \(home.title.lowercased())"
     }
 }

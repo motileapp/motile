@@ -237,17 +237,6 @@ struct PanelDetail: Equatable, Codable {
     var tab: PanelTab
     /// The member of a group chat whose home folder it is in.
     var botID: String?
-    /// Where its back button goes.
-    var back: Back
-
-    enum Back: Equatable, Codable {
-        /// The folder's files, in the tab it is shown in.
-        case files
-        /// Another of the chat's tabs, which was open when a chip opened it.
-        case tab(PanelTab)
-        /// The chat alone: the panel was closed when a chip opened it.
-        case chat
-    }
 
     /// The tabs a chat shows this way.
     static func shows(_ tab: PanelTab) -> Bool {
@@ -403,11 +392,7 @@ final class RightPanel {
         didSet {
             defaults.set(isOpen, forKey: "panel.open")
             if !isOpen {
-                change { tabs in
-                    tabs.maximized = nil
-                    // Its way back to the chat would close the panel it is opened in next.
-                    if tabs.detail?.back == .chat { tabs.detail?.back = self.detailHome == .files ? .files : .tab(self.detailHome) }
-                }
+                change { $0.maximized = nil }
             }
             if isOpen, !oldValue {
                 showPullRequestIfBlank()
@@ -568,39 +553,16 @@ final class RightPanel {
     /// The tab a chat shows its files and changes in: a bot's Files, a group chat's Members.
     var detailHome: PanelTab { store?.selectedGroup != nil ? .members : .files }
 
-    /// Shows a file or a change in the chat's tab for them. Its back button goes where the user
-    /// was: the folder it was opened from, the tab that was open, or the chat.
+    /// Shows a file or a change in the chat's tab for them, whose back button goes to that tab.
     func openDetail(_ tab: PanelTab, botID: String? = nil) {
         let home = detailHome
-        let wasOpen = isOpen
         change { tabs in
-            let back: PanelDetail.Back
-            if let shown = tabs.detail, wasOpen, tabs.active == home {
-                back = shown.back
-            } else if !wasOpen {
-                back = .chat
-            } else if let active = tabs.active, active != home || home != .files {
-                back = .tab(active)
-            } else {
-                back = .files
-            }
             // A file opened from a group chat member's change is in the same member's folder.
             let owner = botID ?? (tabs.active == home ? tabs.detail?.botID : nil)
-            tabs.detail = PanelDetail(tab: tab, botID: owner, back: back)
+            tabs.detail = PanelDetail(tab: tab, botID: owner)
             tabs.active = home
         }
         isOpen = true
-    }
-
-    /// Leaves the file or the change for where its back button goes.
-    func goBack() {
-        guard let detail = tabs.detail else { return }
-        change { tabs in
-            tabs.detail = nil
-            if case .tab(let tab) = detail.back { tabs.active = tab }
-        }
-        if detail.back == .chat { isOpen = false }
-        if detail.back == .files, detailHome == .files, let path = detail.tab.path { revealInFiles(path) }
     }
 
     /// Leaves the file or the change for the folder's files, with the file's folder open, or for

@@ -350,7 +350,7 @@ object DemoDriver {
                 "side chat" -> store.sideChats.start()
                 "max" -> store.rightPanel.toggleMaximized()
                 "open" -> store.rightPanel.isOpen = true
-                "back" -> store.rightPanel.goBack()
+                "back" -> store.rightPanel.showFiles()
                 "tap files" -> store.rightPanel.activate(PanelTab.Files)
                 "tap memory" -> store.rightPanel.activate(PanelTab.Memory)
                 else -> store.rightPanel.isOpen = false
