@@ -44,7 +44,7 @@ use motile_server::hub::{Caller, Hub};
 use motile_server::links::Links;
 use motile_server::mcp;
 use motile_server::serve::{BindOptions, Server};
-use motile_server::store::Store;
+use motile_server::store::{Store, TitleSource};
 use motile_server::voice::Voice;
 use serde_json::json;
 use tokio::sync::mpsc;
@@ -1500,6 +1500,13 @@ async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_chan
     for thread_id in [&kept, &gone, &untouched] {
         finished_transcript(&connection, thread_id).await;
     }
+    // Titled from the transcript once its turn ends, which would be a change after the cursor.
+    let titled = || {
+        let stored = harness.hub.store().load_threads().unwrap();
+        let ours = stored.iter().filter(|stored| [&kept, &gone, &untouched].contains(&&stored.thread.id));
+        ours.map(|stored| stored.title_source).eq([TitleSource::Generated; 3])
+    };
+    assert!(eventually(titled).await, "the titles weren't written");
     // A thread says its turn ended a moment after its transcript does: the cursor is taken once all
     // of them have, so that the ends don't count as changes after it.
     let (mut list, cursor) = loop {
@@ -4648,6 +4655,11 @@ async fn a_merged_worktree_is_removed_once_archived_when_nothing_in_it_is_lost()
 
     archive(&connection, &thread_id).await;
     assert!(eventually(|| !worktree.exists()).await, "the merged worktree is still there");
+    // Removed, not only moved aside.
+    let removed = || !git_says(&repository, &["worktree", "list", "--porcelain"]).contains(".removed-");
+    assert!(eventually(removed).await, "the merged worktree is still listed");
+    let siblings = std::fs::read_dir(worktree.parent().unwrap()).unwrap();
+    assert!(!siblings.flatten().any(|entry| entry.file_name().to_string_lossy().contains(".removed-")));
     // Its branch stays, for the thread to work on again.
     let branch = git_says(&repository, &["branch", "--list", "--format=%(refname:short)"]);
     assert!(branch.lines().count() > 2, "{branch}");
@@ -4700,6 +4712,13 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
     let installed = worktree.join("node_modules/installed");
     let setups = || std::fs::read_to_string(&installed).map_or(0, |text| text.lines().count());
     assert_eq!(setups(), 1);
+    // Noted after the build files go, which a turn started before it would miss.
+    let set_up_due = || {
+        let stored = harness.hub.store().load_threads().unwrap();
+        stored
+            .iter()
+            .any(|stored| stored.thread.id == thread_id && stored.worktree.as_ref().is_some_and(|own| own.setup_due))
+    };
     let build = || {
         std::fs::create_dir_all(worktree.join("target/debug")).unwrap();
         std::fs::write(worktree.join("target/debug/app"), "built").unwrap();
@@ -4727,6 +4746,7 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
     // Turning it on clears the threads archived before.
     assert_eq!(connection.request(&settings(WorktreeCleanup::BuildFiles)).await.unwrap(), Message::Ok);
     assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    assert!(eventually(set_up_due).await, "the setup isn't due again");
     assert!(!worktree.join("node_modules").exists());
     for kept in [".env", ".idea/workspace.xml", "notes.txt", "greet.py"] {
         assert!(worktree.join(kept).is_file(), "{kept} was deleted");
@@ -4744,6 +4764,7 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
     build();
     archive(&connection, &thread_id).await;
     assert!(eventually(|| !worktree.join("target").exists()).await, "the build files are still there");
+    assert!(eventually(set_up_due).await, "the setup isn't due again");
     assert!(!worktree.join("node_modules").exists());
     send(&connection, Some(thread_id.clone()), None, "Look around").await;
     finished_transcript(&connection, &thread_id).await;
@@ -9402,7 +9423,13 @@ async fn a_bot_makes_a_routine_that_runs_on_schedule_and_a_run_with_nothing_new_
     assert!(run.next_run_at > Some(due + 86_000.0), "it runs again tomorrow");
     assert_eq!(ran.latest.unwrap().text, "Check the deploys: all 3 deploys went out fine.");
     assert!(ran.turn_ended_at > asked.turn_ended_at);
-    let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+    // The reply to the message that made the routine may alert only after this follows the alerts.
+    let alert = loop {
+        let Message::Alert { alert } = next(&mut alerts).await else { panic!("expected an alert") };
+        if alert.kind != AlertKind::Replied {
+            break alert;
+        }
+    };
     assert_eq!(
         (alert.bot_id.as_deref(), alert.kind),
         (Some(bot.id.as_str()), AlertKind::Routine),

@@ -4578,7 +4578,7 @@ impl Hub {
         let Some(mut live) = self.live(thread_id).await else { return };
         let known = live.stored.thread.pull_request.as_ref();
         // A merged one stays merged: what says otherwise was looked up before it merged.
-        let stale = known.is_some_and(|own| own.merged && own.number == pull_request.number && !pull_request.merged);
+        let stale = known.is_some_and(|own| own.merged && own.url == pull_request.url && !pull_request.merged);
         if known == Some(&pull_request) || stale {
             return;
         }
@@ -4791,15 +4791,22 @@ impl Hub {
         let going = format!("{path}.removed-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         if let Err(error) = git::move_worktree(&repository, &self.environment, path, &going).await {
             tracing::warn!(path, "couldn't take the merged worktree away: {error:#}");
-            return false;
+            return git::stays_put(Path::new(path));
         }
         // Git's own last look, which refuses what isn't committed, an agent's that started meanwhile too.
         if let Err(error) = git::remove_worktree(&repository, &self.environment, &going).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
-            if let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await {
-                tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+            if git::registered(Path::new(&going)) {
+                if let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await {
+                    tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+                }
+                return false;
             }
-            return false;
+            // Git found nothing to keep and forgot it, but couldn't delete all of it.
+            if let Err(error) = platform::remove_tree(Path::new(&going)).await {
+                tracing::warn!(going, "couldn't delete what's left of the merged worktree: {error:#}");
+            }
+            git::prune_worktrees(&repository, &self.environment).await;
         }
         self.lock_git().remove(path);
         self.announce_projects(&self.projects.lock().await);

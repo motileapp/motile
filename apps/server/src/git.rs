@@ -1306,6 +1306,22 @@ pub async fn move_worktree(repository: &str, environment: &Environment, from: &s
     git(repository, environment, &["worktree", "move", from, to]).await.map(|_| ())
 }
 
+/// Whether git never moves or removes the worktree at `path`: one locked or with submodules.
+pub fn stays_put(path: &Path) -> bool {
+    path.join(".gitmodules").exists() || worktree_record(path).is_some_and(|record| record.join("locked").exists())
+}
+
+/// Whether git still keeps the worktree at `path` among the repository's.
+pub fn registered(path: &Path) -> bool {
+    worktree_record(path).is_some_and(|record| record.is_dir())
+}
+
+/// Where the repository keeps what it knows of the worktree at `path`, as its `.git` file says.
+fn worktree_record(path: &Path) -> Option<PathBuf> {
+    let linked = std::fs::read_to_string(path.join(".git")).ok()?;
+    Some(path.join(linked.trim().strip_prefix("gitdir:")?.trim()))
+}
+
 /// Removes the worktree at `path`, which git refuses while it has changes. Its branch stays.
 pub async fn remove_worktree(repository: &str, environment: &Environment, path: &str) -> anyhow::Result<()> {
     git(repository, environment, &["worktree", "remove", path]).await.map(|_| ())

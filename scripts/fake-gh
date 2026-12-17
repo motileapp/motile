@@ -587,8 +587,28 @@ def cloned(state, repo, into):
 def called(arguments, state):
     if os.environ.get("FAKE_GH_CALLS_FILE"):
         checks = {str(pull["number"]): pull.get("checks") for pull in state["pulls"]} if state else {}
-        with open(os.environ["FAKE_GH_CALLS_FILE"], "a") as calls:
-            calls.write(json.dumps({"arguments": arguments, "folder": os.getcwd(), "checks": checks}) + "\n")
+        line = json.dumps({"arguments": arguments, "folder": os.getcwd(), "checks": checks}) + "\n"
+        append(os.environ["FAKE_GH_CALLS_FILE"], line)
+
+
+def append(path, text):
+    """Appends whole, as the server and the test call gh at once: Windows appends by seeking to
+    the end first. The lock is a file beside it, as Windows' locks keep readers out too."""
+    with open(path + ".lock", "a") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, "a") as f:
+                f.write(text)
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def main(arguments):
