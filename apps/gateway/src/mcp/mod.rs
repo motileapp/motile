@@ -152,13 +152,21 @@ impl McpServers {
 
 impl Gateway {
     fn change_mcp_server(&self, id: &str, change: impl FnOnce(&mut McpEntry)) -> Option<McpEntry> {
-        let mut list = self.mcp_servers.list.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mcp_server = list.iter_mut().find(|mcp_server| mcp_server.id == id)?;
-        change(mcp_server);
-        if let Err(error) = self.store.save_mcp_server(mcp_server, &self.seal) {
+        let changed = {
+            let mut list = self.mcp_servers.list.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mcp_server = list.iter_mut().find(|mcp_server| mcp_server.id == id)?;
+            change(mcp_server);
+            mcp_server.clone()
+        };
+        if let Err(error) = self.keep_mcp_server(id) {
             tracing::warn!("couldn't keep a change to an MCP server: {error:#}");
         }
-        Some(mcp_server.clone())
+        Some(changed)
+    }
+
+    /// Writes the MCP server as it is when its turn comes, never while its list is held.
+    fn keep_mcp_server(&self, id: &str) -> anyhow::Result<()> {
+        self.store.save_mcp_server(id, || self.mcp_servers.get(id), &self.seal)
     }
 
     pub fn mcp_server_status(&self, id: &str, status: McpStatus) {
@@ -315,9 +323,14 @@ impl Gateway {
             icon: icon_of(&info),
             created_at: now(),
         };
-        self.store.save_mcp_server(&mcp_server, &self.seal)?;
-        list.push(mcp_server.clone());
-        Ok(mcp_server.id)
+        let id = mcp_server.id.clone();
+        list.push(mcp_server);
+        drop(list);
+        if let Err(error) = self.keep_mcp_server(&id) {
+            self.mcp_servers.list.write().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|kept| kept.id != id);
+            return Err(error);
+        }
+        Ok(id)
     }
 
     /// Asks the MCP server for its tools again, and says how it answered.
@@ -419,7 +432,7 @@ impl Gateway {
 
     pub fn remove_mcp_server(&self, id: &str) -> anyhow::Result<()> {
         self.mcp_servers.list.write().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|kept| kept.id != id);
-        self.store.delete_mcp_server(id)
+        self.keep_mcp_server(id)
     }
 
     /// Calls the tool as an agent would, and logs it as tried from Settings.

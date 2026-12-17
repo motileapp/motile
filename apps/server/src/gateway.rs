@@ -56,6 +56,10 @@ const SUSPECT_AFTER: Duration = Duration::from_secs(3);
 /// How long the gateway has to answer that. A connection that doesn't is closed with every request
 /// on it, so this is long enough for a slow path to answer.
 const CHECK_WITHIN: Duration = Duration::from_secs(5);
+/// How long an agent's MCP request waits for the gateway to come back, as from a restart. Within
+/// Claude Code's 60 seconds for an MCP request.
+const MCP_WAITS_FOR_GATEWAY: Duration = Duration::from_secs(45);
+const MCP_TRIES_AGAIN_AFTER: Duration = Duration::from_secs(2);
 const CHUNK: usize = 64 * 1024;
 const MAX_MCP_REQUEST: usize = 16 * 1024 * 1024;
 /// The most the gateway takes of an HTTP request's body.
@@ -228,14 +232,14 @@ impl Tunnel {
 
     /// A stream to the gateway, which `request` starts.
     async fn open(&self, request: &GatewayRequest) -> anyhow::Result<Opened> {
-        let Some(key) = self.key.borrow().clone() else { bail!(NO_GATEWAY) };
-        let connection = self.connection(&key, false).await?;
+        let Some(key) = self.key.borrow().clone() else { return Err(Unsent(anyhow::anyhow!(NO_GATEWAY)).into()) };
+        let connection = self.connection(&key, None).await.map_err(Unsent::from)?;
         let (connection, (mut send, recv)) = match connection.open_bi().await {
             Ok(stream) => (connection, stream),
             Err(error) => {
                 tracing::debug!("the connection to the gateway dropped: {error:#}");
-                let connection = self.connection(&key, true).await?;
-                let stream = connection.open_bi().await.context("Your gateway hung up.")?;
+                let connection = self.connection(&key, Some(&connection)).await.map_err(Unsent::from)?;
+                let stream = connection.open_bi().await.context("Your gateway hung up.").map_err(Unsent::from)?;
                 (connection, stream)
             }
         };
@@ -244,10 +248,12 @@ impl Tunnel {
         Ok(Opened { connection, send, recv, compresses })
     }
 
-    async fn connection(&self, key: &str, again: bool) -> anyhow::Result<Connection> {
+    /// The connection to the gateway, dialled again when it closed or is `failed`, unless another
+    /// request already did.
+    async fn connection(&self, key: &str, failed: Option<&Connection>) -> anyhow::Result<Connection> {
         let mut kept = self.connection.lock().await;
         if let Some((kept_key, connection)) = kept.as_ref()
-            && !again
+            && failed.is_none_or(|failed| failed.stable_id() != connection.stable_id())
             && kept_key == key
             && connection.close_reason().is_none()
         {
@@ -291,6 +297,24 @@ impl Tunnel {
             }
         };
         tokio::time::timeout(ANSWER_WITHIN, asked).await.context("Your gateway didn't answer in time.")?
+    }
+}
+
+/// A request that failed before it could reach the gateway, so sending it again can't run it twice.
+#[derive(Debug)]
+struct Unsent(anyhow::Error);
+
+impl std::fmt::Display for Unsent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:#}", self.0)
+    }
+}
+
+impl std::error::Error for Unsent {}
+
+impl From<anyhow::Error> for Unsent {
+    fn from(error: anyhow::Error) -> Self {
+        Self(error)
     }
 }
 
@@ -500,12 +524,20 @@ async fn mcp(
         method: method.clone(),
         headers: headers.to_vec(),
     };
-    let response = tunnel(&way.tunnel, &thread, request(&headers), Body::from(body.clone())).await?;
+    let message: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+    let calls_tool = match &message {
+        serde_json::Value::Object(_) => message["method"] == "tools/call",
+        _ => !body.is_empty(),
+    };
+    let answered = |sent: anyhow::Result<Response>| match sent {
+        Err(error) if calls_tool && message.is_object() => Ok(unanswered_call(&message, &error)),
+        sent => sent,
+    };
+    let response = answered(patiently(way, &thread, request(&headers), &body, calls_tool).await)?;
     if !response.headers().contains_key(MCP_NEEDS_APPROVAL) {
         return Ok(response);
     }
     let Some(hub) = way.hub.upgrade() else { return Ok(response) };
-    let message: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
     let tool = message["params"]["name"].as_str().unwrap_or_default();
     let arguments = &message["params"]["arguments"];
     let input = if arguments.is_object() { arguments.to_string() } else { "{}".to_string() };
@@ -513,7 +545,49 @@ async fn mcp(
         return Ok(refused_call(&message));
     }
     headers.push((MCP_APPROVED.to_string(), "1".to_string()));
-    tunnel(&way.tunnel, &thread, request(&headers), Body::from(body)).await
+    answered(patiently(way, &thread, request(&headers), &body, calls_tool).await)
+}
+
+/// Sends an MCP request, and again while the gateway can't be reached, as while it restarts, so that
+/// the agent's MCP server doesn't drop. A tool call is sent again only if it never left, as it may
+/// have run. An attempt isn't cut short, as a tool can take long to answer.
+async fn patiently(
+    way: &Way,
+    thread: &str,
+    request: GatewayRequest,
+    body: &axum::body::Bytes,
+    calls_tool: bool,
+) -> anyhow::Result<Response> {
+    let deadline = tokio::time::Instant::now() + MCP_WAITS_FOR_GATEWAY;
+    loop {
+        let error = match tunnel(&way.tunnel, thread, request.clone(), Body::from(body.clone())).await {
+            Ok(response) => return Ok(response),
+            Err(error) => error,
+        };
+        let unsent = error.downcast_ref::<Unsent>().is_some();
+        let waited_out = tokio::time::Instant::now() + MCP_TRIES_AGAIN_AFTER >= deadline;
+        if (calls_tool && !unsent) || waited_out || !way.tunnel.has_gateway() {
+            return Err(error);
+        }
+        tracing::debug!("an MCP request is sent to the gateway again: {error:#}");
+        tokio::time::sleep(MCP_TRIES_AGAIN_AFTER).await;
+    }
+}
+
+/// The answer to a tool call the gateway didn't answer, as a tool's error, so that the agent's MCP
+/// server stays connected.
+fn unanswered_call(message: &serde_json::Value, error: &anyhow::Error) -> Response {
+    let text = match error.downcast_ref::<Unsent>() {
+        Some(_) => format!("Your gateway can't be reached, so this call didn't run: {error:#}"),
+        None => format!(
+            "This call may have run or not, so if it changes something, check before calling it again. \
+             Your gateway's connection failed: {error:#}"
+        ),
+    };
+    let content = serde_json::json!([{"type": "text", "text": text}]);
+    let answer =
+        serde_json::json!({"jsonrpc": "2.0", "id": message["id"], "result": {"content": content, "isError": true}});
+    axum::Json(answer).into_response()
 }
 
 /// The answer to a tool call the user refused.
