@@ -134,7 +134,7 @@ impl NewBotRoute {
             name,
             picker: None,
             model_anchor: Anchor::default(),
-            title_inset: 20.,
+            title_inset: crate::thread::BESIDE_SIDEBAR_INSET,
             moving: Default::default(),
             focused: false,
             _subscriptions: subscriptions,

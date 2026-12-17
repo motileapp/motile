@@ -360,10 +360,12 @@ impl Render for MainView {
             self.new_bot = Some(cx.new(|cx| NewBotRoute::new(store, window, cx)));
         }
         if let Some(new_bot) = &self.new_bot {
-            new_bot.update(cx, |new_bot, _| new_bot.title_inset = if hidden { past_window_buttons } else { 20. });
+            new_bot.update(cx, |new_bot, _| {
+                new_bot.title_inset = if hidden { past_window_buttons } else { crate::thread::BESIDE_SIDEBAR_INSET }
+            });
         }
         self.follow_chat_settings(shows_chat_settings, window, cx);
-        let title_inset = if hidden { past_window_buttons } else { 20. };
+        let title_inset = if hidden { past_window_buttons } else { crate::thread::BESIDE_SIDEBAR_INSET };
         if let Some(page) = &self.bot_settings {
             page.update(cx, |page, _| {
                 page.frame.title_inset = title_inset;
@@ -384,7 +386,7 @@ impl Render for MainView {
         }
         if let Some(usage) = &self.usage {
             usage.update(cx, |usage, _| {
-                usage.title_inset = if hidden { past_window_buttons } else { 20. };
+                usage.title_inset = if hidden { past_window_buttons } else { crate::thread::BESIDE_SIDEBAR_INSET };
                 usage.width = rest;
                 usage.trailing_room = trailing_room;
             });

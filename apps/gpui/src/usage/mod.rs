@@ -50,7 +50,7 @@ impl UsageRoute {
             store,
             spending,
             activity,
-            title_inset: 20.,
+            title_inset: crate::thread::BESIDE_SIDEBAR_INSET,
             width: 0.,
             trailing_room: 0.,
             moving: Default::default(),

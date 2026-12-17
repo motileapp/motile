@@ -42,7 +42,12 @@ const TOAST_FADE: Duration = Duration::from_millis(150);
 const CORNER_INSET: f32 = 14.;
 
 /// How far the title starts from the pane's side beside the sidebar.
-pub const BESIDE_SIDEBAR_INSET: f32 = 20.;
+pub const BESIDE_SIDEBAR_INSET: f32 = 16.;
+/// How far the light of the button before a top bar's title stays from it.
+pub const BAR_BUTTON_GAP: f32 = 6.;
+/// What puts the light of the large button before a top bar's title as far from the pane's side as
+/// from the bar's top, beside the sidebar, counted from the title's inset.
+pub const BAR_BUTTON_LEAD: f32 = (theme::TOP_BAR - ControlSize::Large.height()) / 2. - BESIDE_SIDEBAR_INSET;
 
 pub struct ThreadPane {
     store: Entity<Store>,
@@ -336,7 +341,7 @@ impl ThreadPane {
 
     /// Before the title, the way back to the thread from the agent shown in its place, or to the
     /// thread whose agent started the open one. Its light is as far from the pane's side as from
-    /// the bar's top, beside the sidebar.
+    /// the bar's top, beside the sidebar, and stays `BAR_BUTTON_GAP` short of the title.
     fn back_button(&self, cx: &App) -> Option<Div> {
         let store = self.store.read(cx);
         let handle = self.store.clone();
@@ -361,13 +366,11 @@ impl ThreadPane {
                 },
             )
         };
-        let size = ControlSize::Large;
-        let light = (size.height() - size.wordless_symbol().side()) / 2.;
         Some(
             div()
                 .flex_none()
-                .ml(px((theme::TOP_BAR - size.height()) / 2. - BESIDE_SIDEBAR_INSET))
-                .mr(px(-light))
+                .ml(px(BAR_BUTTON_LEAD))
+                .mr(px(BAR_BUTTON_GAP - ControlSize::Regular.padding()))
                 .child(button),
         )
     }

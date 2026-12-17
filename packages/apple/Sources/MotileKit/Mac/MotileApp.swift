@@ -478,66 +478,69 @@ struct MainView: View {
                     PaneDivider(width: $sidebarWidth, dragging: $sidebarDrag, widths: widths)
                         .zIndex(1)
                 }
-                if let page {
-                    BotPageRoute(page: page, titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset)
-                        .frame(maxWidth: .infinity)
-                        .putAway(maximized)
-                    if panelOpen && !maximized {
-                        PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
-                            .zIndex(1)
-                    }
-                }
-                ThreadPane(
-                    titleInset: sidebarHidden && page == nil ? Self.pastWindowButtons : ThreadPane.besideSidebarInset,
-                    besidePanel: beside || page != nil,
-                    inPanel: page != nil
-                )
-                    // Behind the maximized panel the thread keeps the width it has beside it,
-                    // so the transcript isn't laid out again for a width nobody sees. Beside a
-                    // page it is the panel's Chat tab, as wide as the panel.
-                    .frame(width: page != nil ? (panelOpen ? (maximized ? rest : shownPanel) : 0) : fits ? rest - 1 - shownPanel : nil)
-                    .frame(maxWidth: page != nil ? nil : .infinity, alignment: .leading)
-                    .putAway(page != nil ? !chatInPanel : maximized)
-                    .overlay(alignment: .trailing) {
-                        // One panel for all the places it has, so that it is the same one in each.
-                        HStack(spacing: 0) {
-                            if !maximized && page == nil {
-                                PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
-                                    .zIndex(1)
-                            }
-                            RightPanelView(topInset: window.safeAreaInsets.top, tabInset: maximized && sidebarHidden ? Self.pastWindowButtons : nil)
-                                .frame(width: maximized ? rest : shownPanel)
+                HStack(spacing: 0) {
+                    if let page {
+                        BotPageRoute(page: page, titleInset: sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset)
+                            .frame(maxWidth: .infinity)
+                            .putAway(maximized)
+                        if panelOpen && !maximized {
+                            PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
+                                .zIndex(1)
                         }
-                        .background {
-                            if panelOpen && !fits && !maximized && page == nil {
-                                ZStack {
-                                    Color.themeBackground
-                                        .ignoresSafeArea()
-                                        .shadow(.lg, .shadowStronger)
-                                        .allowsHitTesting(false)
-                                    // Takes the thread's clicks under the panel, but not the top bar's, which moves the window.
-                                    Color.clear.contentShape(Rectangle())
+                    }
+                    ThreadPane(
+                        titleInset: sidebarHidden && page == nil ? Self.pastWindowButtons : ThreadPane.besideSidebarInset,
+                        besidePanel: beside || page != nil,
+                        inPanel: page != nil
+                    )
+                        // Behind the maximized panel the thread keeps the width it has beside it,
+                        // so the transcript isn't laid out again for a width nobody sees. Beside a
+                        // page it is the panel's Chat tab, as wide as the panel.
+                        .frame(width: page != nil ? (panelOpen ? (maximized ? rest : shownPanel) : 0) : fits ? rest - 1 - shownPanel : nil)
+                        .frame(maxWidth: page != nil ? nil : .infinity, alignment: .leading)
+                        .putAway(page != nil ? !chatInPanel : maximized)
+                        .overlay(alignment: .trailing) {
+                            // One panel for all the places it has, so that it is the same one in each.
+                            HStack(spacing: 0) {
+                                if !maximized && page == nil {
+                                    PaneDivider(width: $panelWidth, dragging: $panelDrag, widths: panelWidths, growsLeft: true)
+                                        .zIndex(1)
+                                }
+                                RightPanelView(topInset: window.safeAreaInsets.top, tabInset: maximized && sidebarHidden ? Self.pastWindowButtons : nil)
+                                    .frame(width: maximized ? rest : shownPanel)
+                            }
+                            .background {
+                                if panelOpen && !fits && !maximized && page == nil {
+                                    ZStack {
+                                        Color.themeBackground
+                                            .ignoresSafeArea()
+                                            .shadow(.lg, .shadowStronger)
+                                            .allowsHitTesting(false)
+                                        // Takes the thread's clicks under the panel, but not the top bar's, which moves the window.
+                                        Color.clear.contentShape(Rectangle())
+                                    }
                                 }
                             }
+                            .environment(\.panelInView, panelOpen)
+                            .putAway(!panelOpen)
                         }
-                        .environment(\.panelInView, panelOpen)
-                        .putAway(!panelOpen)
+                }
+                // A route takes all of the window beside the sidebar, a bot's page as well.
+                .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen)
+                .overlay {
+                    let titleInset = sidebarHidden ? Self.pastWindowButtons : ThreadPane.besideSidebarInset
+                    if store.showsUsage {
+                        UsageRoute(titleInset: titleInset)
+                    } else if store.newBot != nil {
+                        NewBotRoute(titleInset: titleInset)
+                    } else if let bot = store.bot(store.editingBotID) {
+                        BotSettingsView(bot: bot, titleInset: titleInset)
+                            .id(bot.id)
+                    } else if let group = store.group(store.editingGroupID) {
+                        GroupSettingsView(group: group, titleInset: titleInset)
+                            .id(group.id)
                     }
-                    .putAway(store.showsUsage || store.newBot != nil || chatSettingsOpen)
-                    .overlay {
-                        let titleInset = sidebarHidden ? Self.pastWindowButtons : 20
-                        if store.showsUsage {
-                            UsageRoute(titleInset: titleInset)
-                        } else if store.newBot != nil {
-                            NewBotRoute(titleInset: titleInset)
-                        } else if let bot = store.bot(store.editingBotID) {
-                            BotSettingsView(bot: bot, titleInset: titleInset)
-                                .id(bot.id)
-                        } else if let group = store.group(store.editingGroupID) {
-                            GroupSettingsView(group: group, titleInset: titleInset)
-                                .id(group.id)
-                        }
-                    }
+                }
             }
             .frame(width: window.size.width, alignment: .leading)
             .overlay(alignment: .topTrailing) {

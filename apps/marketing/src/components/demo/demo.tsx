@@ -167,7 +167,7 @@ export function Demo() {
             <div
               className={cn(
                 "flex h-[52px] shrink-0 items-center gap-2",
-                sidebarShown ? "pl-5" : "pl-[116px]",
+                sidebarShown ? "pl-4" : "pl-[116px]",
                 panel === "closed" ? "pr-[54px]" : "pr-2"
               )}
             >
