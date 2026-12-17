@@ -182,6 +182,9 @@ struct ActivityReport {
     /// Where the chart of the user's time, and of the agents', draws its lines.
     let engagedTicks: [Double]
     let secondTicks: [Double]
+    /// What each of those lines says: "1h 30m".
+    let engagedTickLabels: [String]
+    let secondTickLabels: [String]
     let clients: [Client]
     let heatmap: Heatmap
     let busiestTime: String?
@@ -217,6 +220,8 @@ struct ActivityReport {
         totalTime = Legend(json: totals.object("time") ?? [:])
         engagedTicks = (json["engaged_ticks"] as? [NSNumber] ?? []).map(\.doubleValue)
         secondTicks = (json["second_ticks"] as? [NSNumber] ?? []).map(\.doubleValue)
+        engagedTickLabels = json["engaged_tick_labels"] as? [String] ?? []
+        secondTickLabels = json["second_tick_labels"] as? [String] ?? []
         clients = json.objects("clients").map { client in
             Client(
                 device: client.string("device"), name: client.string("name"), client: client.string("client"),

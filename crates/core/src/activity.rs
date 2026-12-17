@@ -111,6 +111,9 @@ pub struct View {
     /// Where the chart of the user's time, and of the agents', draws its lines, from 0.
     pub engaged_ticks: Vec<f64>,
     pub second_ticks: Vec<f64>,
+    /// What each of those lines says: "1h 30m".
+    pub engaged_tick_labels: Vec<String>,
+    pub second_tick_labels: Vec<String>,
     pub clients: Vec<ClientRow>,
     pub heatmap: Heatmap,
     /// When the user is in the clients the most, as a sentence.
@@ -741,6 +744,8 @@ pub fn view(done: &[Done], window: Window, grid: Grid, names: &Names, local: &[S
         sources,
         project_sources,
         totals,
+        engaged_tick_labels: engaged_ticks.iter().map(|&tick| duration(tick)).collect(),
+        second_tick_labels: second_ticks.iter().map(|&tick| duration(tick)).collect(),
         engaged_ticks,
         second_ticks,
         clients: client_rows,
@@ -1652,14 +1657,15 @@ fn percent(part: f64, whole: f64) -> String {
     format!("{}%", (part / whole * 100.0).round() as u32)
 }
 
-/// How long something took, to the minute once it took an hour.
+/// How long something took, to the minute once it took an hour, the minutes in two digits so that
+/// its width holds as it changes: "4h 07m".
 pub fn duration(seconds: f64) -> String {
     let seconds = seconds.max(0.0).round() as u64;
     match seconds {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m", seconds / 60),
         3600..360_000 if seconds % 3600 < 60 => format!("{}h", seconds / 3600),
-        3600..360_000 => format!("{}h {}m", seconds / 3600, seconds % 3600 / 60),
+        3600..360_000 => format!("{}h {:02}m", seconds / 3600, seconds % 3600 / 60),
         _ => format!("{}h", number((seconds / 3600) as u32)),
     }
 }
@@ -2060,9 +2066,9 @@ mod tests {
         };
         let view = view(&[Done { server_id: "studio".into(), report }], window, grid(&window), &names(), &[], true);
         let agents = &view.sources[0].second_legend;
-        assert_eq!(agents.total, "1h 8m (25%)");
-        assert_eq!(agents.points, ["1m (100%)", "1h 6m (25%)"]);
-        assert_eq!(agents.shapes, ["0h 0m (00%)", "0m (000%)"]);
+        assert_eq!(agents.total, "1h 08m (25%)");
+        assert_eq!(agents.points, ["1m (100%)", "1h 06m (25%)"]);
+        assert_eq!(agents.shapes, ["0h 00m (00%)", "0m (000%)"]);
         assert_eq!(view.sources[1].second_legend.points, ["0s (0%)", "3h 20m (75%)"]);
     }
 
@@ -2151,6 +2157,7 @@ mod tests {
         );
         assert_eq!(shown.tiles[0].detail, "Since Jan 2 · Agents: 6×");
         assert_eq!(shown.engaged_ticks, [0.0, 3_600.0, 7_200.0, 10_800.0]);
+        assert_eq!(shown.engaged_tick_labels, ["0s", "1h", "2h", "3h"]);
         let mac = shown.sources.iter().find(|source| source.label == "Mac").unwrap();
         assert_eq!(mac.engaged_points, [0.0, 4_200.0]);
         let clients: Vec<_> = shown.clients.iter().map(|row| (row.name.as_str(), row.summary.as_str())).collect();
@@ -2289,6 +2296,16 @@ mod tests {
         let groups = feature_groups(&actions.iter().collect::<Vec<_>>());
         let columns: Vec<_> = groups.iter().map(|group| (group.name.as_str(), group.column)).collect();
         assert_eq!(columns, [("Threads", 0), ("Git", 1), ("Pull requests", 1)]);
+    }
+
+    #[test]
+    fn a_duration_keeps_its_width_with_every_unit_under_the_first_in_two_digits() {
+        assert_eq!(duration(45.0), "45s");
+        assert_eq!(duration(7.0 * 60.0 + 20.0), "7m");
+        assert_eq!(duration(4.0 * 3_600.0), "4h");
+        assert_eq!(duration(4.0 * 3_600.0 + 7.0 * 60.0), "4h 07m");
+        assert_eq!(duration(4.0 * 3_600.0 + 17.0 * 60.0), "4h 17m");
+        assert_eq!(duration(120.0 * 3_600.0 + 7.0 * 60.0), "120h");
     }
 
     #[test]
