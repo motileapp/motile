@@ -109,7 +109,7 @@ pub const SNOOZE_CHECK: Duration = Duration::from_secs(5);
 const MERGED_CLEANUP_RETRY: Duration = Duration::from_secs(2);
 const MERGED_CLEANUP_RETRY_AT_MOST: Duration = Duration::from_secs(10 * 60);
 /// How often a merged worktree git refused to remove is tried to be put back, waiting twice as
-/// long each time from a tenth of a second.
+/// long each time from a fifth of a second.
 const MOVE_BACK_TRIES: u32 = 8;
 /// How long what the agents last said of their models is taken as current when a client asks.
 const MODELS_FRESH: Duration = Duration::from_secs(60);
@@ -4801,12 +4801,15 @@ impl Hub {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
             if git::registered(Path::new(&going)) {
                 // Windows refuses it too while a program holds a file in it, for a moment.
-                for wait in (0..MOVE_BACK_TRIES).map(|tried| Duration::from_millis(100 << tried)) {
-                    match git::move_worktree(&repository, &self.environment, &going, path).await {
-                        Ok(()) => return false,
-                        Err(error) => tracing::warn!(going, "couldn't put the merged worktree back: {error:#}"),
+                for tried in 1..=MOVE_BACK_TRIES {
+                    let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await else {
+                        return false;
+                    };
+                    if tried == MOVE_BACK_TRIES {
+                        tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+                        break;
                     }
-                    tokio::time::sleep(wait).await;
+                    tokio::time::sleep(Duration::from_millis(100 << tried)).await;
                 }
                 return false;
             }
