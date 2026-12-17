@@ -4576,7 +4576,10 @@ impl Hub {
     async fn set_pull_request(&self, thread_id: Option<&str>, pull_request: PullRequest) {
         let Some(thread_id) = thread_id else { return };
         let Some(mut live) = self.live(thread_id).await else { return };
-        if live.stored.thread.pull_request.as_ref() == Some(&pull_request) {
+        let known = live.stored.thread.pull_request.as_ref();
+        // A merged one stays merged: what says otherwise was looked up before it merged.
+        let stale = known.is_some_and(|own| own.merged && own.number == pull_request.number && !pull_request.merged);
+        if known == Some(&pull_request) || stale {
             return;
         }
         let first = live.stored.thread.pull_request.is_none();

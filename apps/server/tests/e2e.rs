@@ -242,7 +242,8 @@ impl Harness {
         self.restart_and(false).await;
     }
 
-    async fn restart_and(&mut self, continues: bool) {
+    /// Stops the server until it is restarted.
+    async fn stop(&mut self) {
         if let Some(endpoint) = self.endpoint.take() {
             endpoint.close().await;
         }
@@ -250,6 +251,10 @@ impl Harness {
         if let Some(runtime) = self.runtime.take() {
             tokio::task::spawn_blocking(move || runtime.shutdown_timeout(TIMEOUT)).await.unwrap();
         }
+    }
+
+    async fn restart_and(&mut self, continues: bool) {
+        self.stop().await;
         let port = self.address.direct.map(|address| address.port());
         let account = self.account.as_ref();
         let (served, runtime) =
@@ -4821,8 +4826,8 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     assert!(thread_now(&connection, &thread_id).await.pull_request.is_some_and(|found| found.merged));
     assert_eq!(thread_now(&connection, &side_chat).await.pull_request, None);
 
-    // A thread archived before its agent's pull request was looked up, which merged since, is
-    // cleaned up once the server starts again.
+    // A thread archived before its agent's pull request was opened, which merged while the server
+    // was stopped, is cleaned up once it starts again.
     let (thread_id, worktree) = worked("greet-loudly").await;
     // `gh` writes down the folder of each call, so this counts the server's looks for a pull
     // request in this worktree; the one on archiving has to find none.
@@ -4844,10 +4849,9 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
     let looked = looks();
     archive(&connection, &thread_id).await;
     assert!(eventually(|| looks() > looked).await, "the archived thread's pull request wasn't looked up");
+    harness.stop().await;
     gh(&worktree, &["pr", "create", "--title", "Greet loudly", "--body", "Loudly"]);
     gh(&worktree, &["pr", "merge", "8", "--squash"]);
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert_eq!(thread_now(&connection, &thread_id).await.pull_request, None);
     assert!(worktree.join("target").is_dir());
     harness.restart().await;
     let connection = harness.connect().await;
@@ -6383,8 +6387,14 @@ async fn agents_started_in_the_background_wake_the_agent_that_started_them() {
     let (harness, connection, mut list) = with_children().await;
     let new_thread = full_access(&harness, &connection, Agent::Claude).await;
     let parent = send(&connection, None, new_thread, "Ask agents in the background").await;
+    // An agent may finish and wake it before this reads its first turn.
     let first = finished_transcript(&connection, &parent).await;
-    assert_eq!(first.texts().last().copied(), Some("Both are working. I'll tell you what they find."));
+    let first_turn = first.items.iter().take_while(|item| !matches!(item.kind, ItemKind::TurnEnd { .. }));
+    let first_reply = first_turn.filter_map(|item| match &item.kind {
+        ItemKind::Assistant { text } => Some(text.as_str()),
+        _ => None,
+    });
+    assert_eq!(first_reply.last(), Some("Both are working. I'll tell you what they find."));
 
     // The notice comes a moment before the parent is said to work again: done is its turn's end.
     let answered = |transcript: &Transcript| {
