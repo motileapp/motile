@@ -105,6 +105,12 @@ pub const PULL_REQUEST_WATCH: Duration = Duration::from_secs(30);
 pub const LIMITS_CHECK: Duration = Duration::from_secs(30);
 /// How often the snoozed threads are looked at, for the ones whose time has come.
 pub const SNOOZE_CHECK: Duration = Duration::from_secs(5);
+/// How soon a merged worktree that couldn't go is tried again, doubling up to the second.
+const MERGED_CLEANUP_RETRY: Duration = Duration::from_secs(2);
+const MERGED_CLEANUP_RETRY_AT_MOST: Duration = Duration::from_secs(10 * 60);
+/// How often a merged worktree git refused to remove is tried to be put back, waiting twice as
+/// long each time from a fifth of a second.
+const MOVE_BACK_TRIES: u32 = 8;
 /// How long what the agents last said of their models is taken as current when a client asks.
 const MODELS_FRESH: Duration = Duration::from_secs(60);
 /// How long the skills a project's agents listed are offered before they are asked again.
@@ -445,10 +451,15 @@ struct Live {
     /// The tool call that started the agent whose items are being added.
     parent: Option<String>,
     run: Option<Run>,
+    /// The processes it let go that may still be ending, which a folder waits for.
+    let_go_of: Vec<Ending>,
     /// The turn starts when its folder is ready.
     preparing: Option<Preparing>,
     /// The item that ended a turn whose changes haven't been read yet.
     ended: Option<String>,
+    /// Closes once what the last turn changed is read, which the next turn's start waits for:
+    /// what its agent changes would be counted as the last's.
+    reading_changes: Option<watch::Receiver<()>>,
     /// Who stopped the turn, until it has ended.
     stopped_by: Actor,
     /// Who moved the thread to another account, until its next turn notes the handoff.
@@ -565,6 +576,8 @@ struct Run {
     stale: bool,
     /// The turn that runs failed because the account's sign-in stopped working.
     signed_out: bool,
+    /// True once the process and everything it started have ended.
+    ended: watch::Receiver<bool>,
 }
 
 pub struct ListSubscription {
@@ -3063,12 +3076,12 @@ impl Hub {
     /// Lets the thread's resting process go and waits until it has ended, as Windows neither
     /// moves nor deletes a folder a process works in.
     pub async fn let_go_of_folder(&self, thread_id: &str) {
-        let resting = match self.live(thread_id).await {
-            Some(mut live) => live.let_go_of_process(),
-            None => None,
+        let ending = match self.live(thread_id).await {
+            Some(mut live) => live.let_go_of_processes(),
+            None => Vec::new(),
         };
-        if let Some(process_id) = resting {
-            process_ended(process_id).await;
+        for ending in ending {
+            ending.wait().await;
         }
     }
 
@@ -3103,10 +3116,10 @@ impl Hub {
             self.archive_side_chats(thread_id, was_archived, archived).await;
         }
         if was_archived.is_none() && archived.is_some() {
-            self.merged_cleanups.notify_one();
             if self.terminals.close_all(thread_id) {
                 self.announce_terminals(thread_id).await;
             }
+            self.merged_cleanups.notify_one();
         }
         Ok(())
     }
@@ -4566,7 +4579,10 @@ impl Hub {
     async fn set_pull_request(&self, thread_id: Option<&str>, pull_request: PullRequest) {
         let Some(thread_id) = thread_id else { return };
         let Some(mut live) = self.live(thread_id).await else { return };
-        if live.stored.thread.pull_request.as_ref() == Some(&pull_request) {
+        let known = live.stored.thread.pull_request.as_ref();
+        // A merged one stays merged: what says otherwise was looked up before it merged.
+        let stale = known.is_some_and(|own| own.merged && own.url == pull_request.url && !pull_request.merged);
+        if known == Some(&pull_request) || stale {
             return;
         }
         let first = live.stored.thread.pull_request.is_none();
@@ -4650,21 +4666,31 @@ impl Hub {
     pub fn clean_up_merged_worktrees(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
+            let mut retry = MERGED_CLEANUP_RETRY;
             loop {
-                hub.clean_merged_worktrees().await;
-                hub.merged_cleanups.notified().await;
+                if hub.clean_merged_worktrees().await {
+                    retry = MERGED_CLEANUP_RETRY;
+                    hub.merged_cleanups.notified().await;
+                    continue;
+                }
+                retry = tokio::select! {
+                    () = tokio::time::sleep(retry) => (retry * 2).min(MERGED_CLEANUP_RETRY_AT_MOST),
+                    () = hub.merged_cleanups.notified() => MERGED_CLEANUP_RETRY,
+                };
             }
         });
     }
 
-    async fn clean_merged_worktrees(&self) {
+    /// Cleans the merged worktrees that are due, and says whether none is left to try again.
+    async fn clean_merged_worktrees(&self) -> bool {
         let cleanup = self.pull_request_settings().clean_merged_worktrees;
         if cleanup == WorktreeCleanup::Off {
-            return;
+            return true;
         }
         self.look_up_pull_requests_of_archived().await;
         let due =
             self.each_thread(|live| merged_cleanup_due(live, cleanup).then(|| live.stored.thread.id.clone())).await;
+        let mut settled = true;
         for thread_id in due {
             // It may have been brought back meanwhile.
             let Some(live) = self.live(&thread_id).await else { continue };
@@ -4675,10 +4701,11 @@ impl Hub {
             drop(live);
             match cleanup {
                 WorktreeCleanup::BuildFiles => self.clear_build_files(&thread_id, &path).await,
-                WorktreeCleanup::Delete => self.remove_merged_worktree(&path, &project_id).await,
+                WorktreeCleanup::Delete => settled &= self.remove_merged_worktree(&path, &project_id).await,
                 WorktreeCleanup::Off => {}
             }
         }
+        settled
     }
 
     /// Asks GitHub for the branch's pull request in the worktree of each archived thread that has
@@ -4739,26 +4766,98 @@ impl Hub {
 
     /// Removes the worktree of a thread whose pull request merged, when all it has is pushed and
     /// committed: on a detached HEAD, when a remote branch holds it. The agents resting there let
-    /// go of it first, as Windows removes no folder a process works in. The thread's next turn
-    /// makes it again.
-    async fn remove_merged_worktree(&self, path: &str, project_id: &str) {
-        let Some((status, _, _)) = git::status(path, &self.environment).await else { return };
-        let pushed = status.upstream || status.branch.is_none();
-        if status.changed > 0 || !pushed || status.ahead > 0 {
-            return;
+    /// go of it first, as Windows moves no folder a process works in. The thread's next turn makes
+    /// it again. Says whether that is settled: false when it may go another time.
+    async fn remove_merged_worktree(&self, path: &str, project_id: &str) -> bool {
+        match self.holds_work(path).await {
+            Some(false) => {}
+            Some(true) => return true,
+            None => return false,
         }
-        let Ok(repository) = self.project_path(project_id).await else { return };
-        let working_there =
-            self.each_thread(|live| (live.stored.thread.cwd == path).then(|| live.stored.thread.id.clone())).await;
-        for thread_id in working_there {
+        let Ok(repository) = self.project_path(project_id).await else { return true };
+        // An agent at work there, as a side chat can be, may still write what isn't committed.
+        let Some(there) = self.idle_in(path).await else { return false };
+        for thread_id in there {
             self.let_go_of_folder(&thread_id).await;
         }
-        if let Err(error) = git::remove_worktree(&repository, &self.environment, path).await {
+        // What an agent wrote on its way out, or one that started meanwhile.
+        match self.holds_work(path).await {
+            Some(false) => {}
+            Some(true) => return true,
+            None => return false,
+        }
+        if self.idle_in(path).await.is_none() {
+            return false;
+        }
+        // Moved first, which git refuses for a worktree it keeps or with submodules, and Windows
+        // whole while a program holds a file in it, where removing would leave half of it.
+        let going = format!("{path}.removed-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let Some(record) = git::worktree_record(Path::new(path)) else {
+            tracing::warn!(path, "couldn't tell where git keeps the merged worktree");
+            return false;
+        };
+        if let Err(error) = git::move_worktree(&repository, &self.environment, path, &going).await {
+            tracing::warn!(path, "couldn't take the merged worktree away: {error:#}");
+            // Git renames it before it rewrites what links it to the repository, which can fail.
+            if Path::new(&going).exists() && !Path::new(path).exists() {
+                if let Err(error) = platform::rename(Path::new(&going), Path::new(path)).await {
+                    tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+                    return false;
+                }
+                git::repair_worktree(&repository, &self.environment, path).await;
+            }
+            return git::stays_put(Path::new(path));
+        }
+        // Git's own last look, which refuses what isn't committed, an agent's that started meanwhile too.
+        if let Err(error) = git::remove_worktree(&repository, &self.environment, &going).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
-            return;
+            if git::keeps(&record) {
+                // Windows refuses it too while a program holds a file in it, for a moment.
+                for tried in 1..=MOVE_BACK_TRIES {
+                    // Git would move it into what is there now.
+                    if Path::new(path).exists() {
+                        tracing::warn!(going, "something took the merged worktree's place: it stays aside");
+                        break;
+                    }
+                    let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await else {
+                        return false;
+                    };
+                    if tried == MOVE_BACK_TRIES {
+                        tracing::warn!(going, "couldn't put the merged worktree back: {error:#}");
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100 << tried)).await;
+                }
+                return false;
+            }
+            // Git found nothing to keep and forgot it, but couldn't delete all of it.
+            if let Err(error) = platform::remove_tree(Path::new(&going)).await {
+                tracing::warn!(going, "couldn't delete what's left of the merged worktree: {error:#}");
+            }
+            git::prune_worktrees(&repository, &self.environment).await;
         }
         self.lock_git().remove(path);
         self.announce_projects(&self.projects.lock().await);
+        true
+    }
+
+    /// The threads in the folder at `path`, while no agent works in it.
+    async fn idle_in(&self, path: &str) -> Option<Vec<String>> {
+        let there = self
+            .each_thread(|live| (live.stored.thread.cwd == path).then(|| (live.stored.thread.id.clone(), live.works())))
+            .await;
+        let idle = there.iter().all(|(_, works)| !works);
+        idle.then(|| there.into_iter().map(|(thread_id, _)| thread_id).collect())
+    }
+
+    /// Whether the worktree at `path` holds what isn't committed or pushed. `None` when git can't say.
+    async fn holds_work(&self, path: &str) -> Option<bool> {
+        let Some((status, _, _)) = git::status(path, &self.environment).await else {
+            tracing::warn!(path, "couldn't read the merged worktree's status");
+            return None;
+        };
+        let pushed = status.upstream || status.branch.is_none();
+        Some(status.changed > 0 || !pushed || status.ahead > 0)
     }
 
     /// Keeps the branch each thread's worktree at `path` is on as the one it was last seen on.
@@ -5233,7 +5332,11 @@ impl Hub {
         folder: String,
         prompt: String,
         preparation: Preparation,
+        reading_changes: Option<watch::Receiver<()>>,
     ) {
+        if let Some(mut reading) = reading_changes {
+            let _ = reading.changed().await;
+        }
         let made = match preparation {
             Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt).await,
             Preparation::SetUpAgain => self.set_up_again(&thread_id, &folder).await,
@@ -5264,7 +5367,7 @@ impl Hub {
         match git::snapshot(folder, &self.environment, thread_id).await {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
-                tracing::debug!(thread_id, "couldn't keep a folder as it is: {error:#}");
+                tracing::warn!(thread_id, "couldn't keep a folder as it is: {error:#}");
                 None
             }
         }
@@ -5277,7 +5380,13 @@ impl Hub {
         if thread.side_chat_of().is_some() {
             return;
         }
-        tokio::spawn(self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id));
+        let (read, reading) = watch::channel(());
+        let recorded = self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id);
+        tokio::spawn(async move {
+            recorded.await;
+            drop(read);
+        });
+        live.reading_changes = Some(reading);
     }
 
     /// Adds what a turn changed in the thread's folder to the item that ended it.
@@ -5288,7 +5397,7 @@ impl Hub {
         }
         let files = match git::changed_between(&folder, &self.environment, &before, &snapshot).await {
             Ok(files) => files,
-            Err(error) => return tracing::debug!(thread_id, "couldn't read a turn's changes: {error:#}"),
+            Err(error) => return tracing::warn!(thread_id, "couldn't read a turn's changes: {error:#}"),
         };
         let Some(mut live) = self.live(&thread_id).await else { return };
         if let Err(error) = live.set_changes(&self.store, &item_id, TurnChanges { snapshot, files }) {
@@ -5450,8 +5559,8 @@ impl Hub {
 
     /// Takes the thread's worktree away with everything in it. Its branch stays.
     async fn discard_worktree(&self, live: &mut Live) {
-        if let Some(process_id) = live.let_go_of_process() {
-            process_ended(process_id).await;
+        for ending in live.let_go_of_processes() {
+            ending.wait().await;
         }
         let thread = &live.stored.thread;
         // Moved first, so nothing starts in a folder that is going.
@@ -5570,7 +5679,9 @@ impl Hub {
         if preparation == Preparation::Snapshot && !snapshots {
             return self.start_agent(live, prompt, false);
         }
-        let preparing = self.clone().prepare_and_start(thread.id.clone(), thread.cwd.clone(), prompt, preparation);
+        let (thread_id, cwd) = (thread.id.clone(), thread.cwd.clone());
+        let preparing =
+            self.clone().prepare_and_start(thread_id, cwd, prompt, preparation, live.reading_changes.clone());
         self.announce_working(live)?;
         let makes_worktree = preparation == Preparation::MakeWorktree;
         live.preparing = Some(Preparing { task: tokio::spawn(preparing).abort_handle(), makes_worktree });
@@ -5691,6 +5802,7 @@ impl Hub {
 
         let interrupted = Arc::new(AtomicBool::new(false));
         let (input, lines) = mpsc::unbounded_channel();
+        let (ends, ended) = watch::channel(false);
         let prompt_id = new_id();
         // Codex is given what the thread said as messages of its own once its thread is there.
         let opening = match (agent, &handoff) {
@@ -5713,10 +5825,12 @@ impl Hub {
             instructed: mcp.as_ref().is_some_and(|mcp| mcp.computer_use.is_some()),
             mcp,
             stale: false,
+            ended,
         });
         self.announce_working(live)?;
 
-        tokio::spawn(self.clone().drive(live.stored.thread.id.clone(), agent, spawned, lines, parser, interrupted));
+        let thread_id = live.stored.thread.id.clone();
+        tokio::spawn(self.clone().drive(thread_id, agent, spawned, lines, parser, interrupted, ends));
         Ok(())
     }
 
@@ -5891,6 +6005,7 @@ impl Hub {
         Ok(Spawned { child, group, files })
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn drive(
         self: Arc<Self>,
         thread_id: String,
@@ -5899,6 +6014,7 @@ impl Hub {
         mut lines: mpsc::UnboundedReceiver<String>,
         mut parser: Parser,
         interrupted: Arc<AtomicBool>,
+        ends: watch::Sender<bool>,
     ) {
         let Spawned { mut child, group, files } = spawned;
         let process_id = group.process_id();
@@ -5960,7 +6076,11 @@ impl Hub {
             None => child.wait().await,
         };
         let exit_code = status.ok().and_then(|status| status.code());
+        // Windows deletes no folder while a process of the group still works in it.
+        #[cfg(windows)]
+        group.end(Duration::from_secs(5)).await;
         drop((group, files));
+        let _ = ends.send(true);
         let stderr =
             tokio::time::timeout(OUTPUT_DRAINED_WITHIN, stderr).await.ok().and_then(Result::ok).unwrap_or_default();
         self.finish_turn(&thread_id, process_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
@@ -6646,8 +6766,10 @@ impl Live {
             updates: None,
             parent: None,
             run: None,
+            let_go_of: Vec::new(),
             preparing: None,
             ended: None,
+            reading_changes: None,
             stopped_by: Actor::Unknown,
             moved_by: Actor::Unknown,
             queued: Vec::new(),
@@ -6928,6 +7050,14 @@ impl Live {
         Ok(())
     }
 
+    /// Whether an agent still works in its folder: a turn, a watch, or a process that neither
+    /// rests nor is on its way out.
+    fn works(&self) -> bool {
+        let thread = &self.stored.thread;
+        let alive = self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.input.is_some());
+        thread.running || thread.monitoring || self.preparing.is_some() || alive
+    }
+
     /// Whether the agent works on the thread, or is about to.
     fn busy(&self) -> bool {
         self.preparing.is_some() || self.run.as_ref().is_some_and(|run| run.resting.is_none())
@@ -6949,16 +7079,20 @@ impl Live {
 
     /// Lets the resting process go: its stdin closes and it exits. The next turn starts a new one.
     fn let_go(&mut self) {
-        if self.run.as_ref().is_some_and(|run| run.resting.is_some()) {
-            self.run = None;
-        }
+        self.let_go_of.retain(|ending| !*ending.ended.borrow());
+        let Some(run) = self.run.take_if(|run| run.resting.is_some()) else { return };
+        self.let_go_of.push(Ending { process_id: run.process_id, ended: run.ended });
     }
 
-    /// The same, saying which process it let go, to wait for before its folder changes.
-    fn let_go_of_process(&mut self) -> Option<u32> {
-        let resting = self.run.as_ref().filter(|run| run.resting.is_some()).map(|run| run.process_id);
+    /// Lets its resting process go and gives the processes that may still work in its folder:
+    /// those it let go and one whose turn ended on its way out, its stdin closed.
+    fn let_go_of_processes(&mut self) -> Vec<Ending> {
         self.let_go();
-        resting
+        let mut ending = std::mem::take(&mut self.let_go_of);
+        if let Some(run) = self.run.as_ref().filter(|run| run.received_result && run.input.is_none()) {
+            ending.push(Ending { process_id: run.process_id, ended: run.ended.clone() });
+        }
+        ending
     }
 
     /// Writes a line to the process's stdin. `false` when it takes no more.
@@ -7651,16 +7785,21 @@ fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::R
     Ok(())
 }
 
-/// Waits until the process that was let go has ended, and ends it if it takes too long.
-async fn process_ended(process_id: u32) {
-    for attempt in 0..50 {
-        if !platform::group_alive(process_id) {
+/// A process a thread let go, until it and everything it started have ended.
+struct Ending {
+    process_id: u32,
+    ended: watch::Receiver<bool>,
+}
+
+impl Ending {
+    /// Waits for it to end, ending it when it doesn't by itself once its stdin closed. What reads
+    /// its output may wait for the thread its caller holds, so that is waited for only a while.
+    async fn wait(mut self) {
+        if tokio::time::timeout(Duration::from_secs(3), self.ended.wait_for(|ended| *ended)).await.is_ok() {
             return;
         }
-        if attempt == 30 {
-            platform::stop_group(process_id, Stop::Kill);
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        platform::stop_group(self.process_id, Stop::Kill);
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.ended.wait_for(|ended| *ended)).await;
     }
 }
 
@@ -7791,13 +7930,13 @@ fn thread_worktree(stored: &StoredThread) -> Option<(String, ThreadWorktree)> {
     Some((thread.id.clone(), own))
 }
 
-/// Whether the thread is archived, its pull request merged, and its worktree is there with what
-/// `cleanup` takes away: build files not cleared since its last turn, or the worktree itself.
 /// A writer runs at any effort the model offers but ultracode, which plans with agents.
 fn writes_at(model: &ModelInfo, effort: &str) -> bool {
     effort != claude::ULTRACODE && model.efforts.iter().any(|offered| offered == effort)
 }
 
+/// Whether the thread is archived, its pull request merged, and its worktree is there with what
+/// `cleanup` takes away: build files not cleared since its last turn, or the worktree itself.
 fn merged_cleanup_due(live: &Live, cleanup: WorktreeCleanup) -> bool {
     let thread = &live.stored.thread;
     let Some(worktree) = &live.stored.worktree else { return false };

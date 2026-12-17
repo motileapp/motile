@@ -105,7 +105,7 @@ pub fn shell_script(script: &str) -> std::io::Result<tokio::process::Command> {
 
 /// How often a move or a delete Windows refuses is tried: Defender and the indexer hold files open
 /// for a moment after they are written.
-pub const TRIES: u32 = if cfg!(windows) { 10 } else { 1 };
+const TRIES: u32 = if cfg!(windows) { 10 } else { 1 };
 
 /// Renames `from` to `to`, again for a while when another program holds a file in it.
 pub async fn rename(from: &Path, to: &Path) -> std::io::Result<()> {

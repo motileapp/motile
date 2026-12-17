@@ -1301,18 +1301,32 @@ pub async fn update_base(repository: &str, environment: &Environment, base: &str
     git(repository, environment, &arguments).await.map(|_| ())
 }
 
+/// Moves the worktree at `from` to `to`, which git refuses while it is locked or holds submodules.
+pub async fn move_worktree(repository: &str, environment: &Environment, from: &str, to: &str) -> anyhow::Result<()> {
+    git(repository, environment, &["worktree", "move", from, to]).await.map(|_| ())
+}
+
+/// Whether git never moves or removes the worktree at `path`: one locked or with submodules.
+pub fn stays_put(path: &Path) -> bool {
+    path.join(".gitmodules").exists() || worktree_record(path).is_some_and(|record| record.join("locked").exists())
+}
+
+/// Whether git may still keep the worktree whose record is there: only the record being gone says
+/// it doesn't.
+pub fn keeps(record: &Path) -> bool {
+    std::fs::metadata(record).map_or_else(|error| error.kind() != std::io::ErrorKind::NotFound, |_| true)
+}
+
+/// Where the repository keeps what it knows of the worktree at `path`, as its `.git` file says,
+/// resolved while the worktree is there.
+pub fn worktree_record(path: &Path) -> Option<PathBuf> {
+    let linked = std::fs::read_to_string(path.join(".git")).ok()?;
+    std::fs::canonicalize(path.join(linked.trim().strip_prefix("gitdir:")?.trim())).ok()
+}
+
 /// Removes the worktree at `path`, which git refuses while it has changes. Its branch stays.
-/// Removes the worktree, again for a while when another program still holds a file in it.
 pub async fn remove_worktree(repository: &str, environment: &Environment, path: &str) -> anyhow::Result<()> {
-    let mut tried = 1;
-    loop {
-        let removed = git(repository, environment, &["worktree", "remove", path]).await.map(|_| ());
-        if removed.is_ok() || tried >= crate::platform::TRIES {
-            return removed;
-        }
-        tried += 1;
-        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    }
+    git(repository, environment, &["worktree", "remove", path]).await.map(|_| ())
 }
 
 /// The folders build tools and package managers fill, which a setup script or a build makes again.
@@ -1360,6 +1374,13 @@ pub async fn clear_build_files(folder: &str, environment: &Environment) -> anyho
 /// Forgets the worktrees whose folders have gone.
 pub async fn prune_worktrees(repository: &str, environment: &Environment) {
     let _ = git(repository, environment, &["worktree", "prune"]).await;
+}
+
+/// Links the worktree at `path` and the repository to each other again.
+pub async fn repair_worktree(repository: &str, environment: &Environment, path: &str) {
+    if let Err(error) = git(repository, environment, &["worktree", "repair", path]).await {
+        tracing::warn!(path, "couldn't link the worktree to its repository again: {error:#}");
+    }
 }
 
 pub async fn rename_branch(repository: &str, environment: &Environment, from: &str, to: &str) -> anyhow::Result<()> {

@@ -421,8 +421,28 @@ def called_with():
 
 def record(what, file=arguments_file):
     if file:
-        with open(file, "a") as f:
-            f.write(json.dumps(what) + "\n")
+        append(file, json.dumps(what) + "\n")
+
+
+def append(path, text):
+    """Appends whole, while other agents of the test may append to the same file: Windows appends
+    by seeking to the end first, where two processes would write over each other. The lock is a
+    file beside it, as Windows' locks keep readers out too."""
+    with open(path + ".lock", "a") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, "a") as f:
+                f.write(text)
+        finally:
+            if os.name == "nt":
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def new_session(default):
@@ -555,8 +575,7 @@ def read_stdin():
             record(message["request"])
             answer_control(message)
     if os.environ.get("FAKE_AGENT_ENDS_FILE"):
-        with open(os.environ["FAKE_AGENT_ENDS_FILE"], "a") as ends:
-            ends.write(json.dumps(called_with()) + "\n")
+        append(os.environ["FAKE_AGENT_ENDS_FILE"], json.dumps(called_with()) + "\n")
     prompts.put(None)
     answers.put(None)
 
@@ -3176,6 +3195,9 @@ def answer(prompt):
                 preempted = Preempted(following, turn.session_id)
                 continue
             said = take(preempted.message)
+            if ") replied:\n\n" in said:
+                # The reply it waited for, which came before its turn ended.
+                return answer(said)
             try:
                 turn.text("I stopped there. You also said: " + said)
                 turn.done()
