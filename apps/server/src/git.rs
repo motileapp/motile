@@ -1311,22 +1311,17 @@ pub fn stays_put(path: &Path) -> bool {
     path.join(".gitmodules").exists() || worktree_record(path).is_some_and(|record| record.join("locked").exists())
 }
 
-/// Whether git may still keep the worktree at `path` among the repository's: only its `.git` file
-/// or the record it points to being gone says it doesn't.
-pub fn registered(path: &Path) -> bool {
-    let unless_gone = |error: std::io::Error| error.kind() != std::io::ErrorKind::NotFound;
-    let linked = match std::fs::read_to_string(path.join(".git")) {
-        Ok(linked) => linked,
-        Err(error) => return unless_gone(error),
-    };
-    let Some(record) = linked.trim().strip_prefix("gitdir:") else { return true };
-    std::fs::metadata(path.join(record.trim())).map_or_else(unless_gone, |_| true)
+/// Whether git may still keep the worktree whose record is there: only the record being gone says
+/// it doesn't.
+pub fn keeps(record: &Path) -> bool {
+    std::fs::metadata(record).map_or_else(|error| error.kind() != std::io::ErrorKind::NotFound, |_| true)
 }
 
-/// Where the repository keeps what it knows of the worktree at `path`, as its `.git` file says.
-fn worktree_record(path: &Path) -> Option<PathBuf> {
+/// Where the repository keeps what it knows of the worktree at `path`, as its `.git` file says,
+/// resolved while the worktree is there.
+pub fn worktree_record(path: &Path) -> Option<PathBuf> {
     let linked = std::fs::read_to_string(path.join(".git")).ok()?;
-    Some(path.join(linked.trim().strip_prefix("gitdir:")?.trim()))
+    std::fs::canonicalize(path.join(linked.trim().strip_prefix("gitdir:")?.trim())).ok()
 }
 
 /// Removes the worktree at `path`, which git refuses while it has changes. Its branch stays.

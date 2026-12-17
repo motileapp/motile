@@ -1,7 +1,7 @@
 //! The server and a client's connection talking over real iroh connections on this machine, with
 //! `scripts/fake-agent` standing in for Claude Code and Codex.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -1493,6 +1493,8 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
 async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_changed() {
     let harness = Harness::start("fixtures/read-and-bash.jsonl", "0").await;
     let connection = harness.connect().await;
+    let mut watching = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut watching).await;
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
     let kept = send(&connection, None, new_thread.clone(), "What does the note say?").await;
     let gone = send(&connection, None, new_thread.clone(), "And the other one?").await;
@@ -1510,6 +1512,14 @@ async fn a_client_that_comes_back_to_the_list_is_sent_only_the_threads_that_chan
     let stored = harness.hub.store().load_threads().unwrap();
     let titles: HashMap<String, String> =
         stored.into_iter().map(|stored| (stored.thread.id, stored.thread.title)).collect();
+    // Seen on a list, a title is in the list's log, where the cursor comes from.
+    let mut seen = HashSet::new();
+    while seen.len() < 3 {
+        let thread = next_thread(&mut watching).await;
+        if titles.get(&thread.id) == Some(&thread.title) {
+            seen.insert(thread.id);
+        }
+    }
     // A thread says its turn ended, and its title, a moment after its transcript does: the cursor
     // is taken once all of them have, so that they don't count as changes after it.
     let (mut list, cursor) = loop {

@@ -4792,6 +4792,10 @@ impl Hub {
         // Moved first, which git refuses for a worktree it keeps or with submodules, and Windows
         // whole while a program holds a file in it, where removing would leave half of it.
         let going = format!("{path}.removed-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        let Some(record) = git::worktree_record(Path::new(path)) else {
+            tracing::warn!(path, "couldn't tell where git keeps the merged worktree");
+            return false;
+        };
         if let Err(error) = git::move_worktree(&repository, &self.environment, path, &going).await {
             tracing::warn!(path, "couldn't take the merged worktree away: {error:#}");
             return git::stays_put(Path::new(path));
@@ -4799,9 +4803,14 @@ impl Hub {
         // Git's own last look, which refuses what isn't committed, an agent's that started meanwhile too.
         if let Err(error) = git::remove_worktree(&repository, &self.environment, &going).await {
             tracing::warn!(path, "couldn't remove the merged worktree: {error:#}");
-            if git::registered(Path::new(&going)) {
+            if git::keeps(&record) {
                 // Windows refuses it too while a program holds a file in it, for a moment.
                 for tried in 1..=MOVE_BACK_TRIES {
+                    // Git would move it into what is there now.
+                    if Path::new(path).exists() {
+                        tracing::warn!(going, "something took the merged worktree's place: it stays aside");
+                        break;
+                    }
                     let Err(error) = git::move_worktree(&repository, &self.environment, &going, path).await else {
                         return false;
                     };
