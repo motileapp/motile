@@ -308,6 +308,10 @@ pub fn write_private(path: &Path, contents: impl AsRef<[u8]>) -> io::Result<()> 
     std::fs::write(path, contents)
 }
 
+pub fn make_private(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 pub fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(())
 }

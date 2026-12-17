@@ -31,6 +31,8 @@ use motile_protocol::wire::{Agent, AgentLimits};
 use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD, now};
 use tokio::sync::{Mutex, mpsc, watch};
 
+use crate::agent_accounts;
+use crate::agents::environment::Environment;
 use crate::hub::Hub;
 use crate::mcp::Tokens;
 
@@ -111,22 +113,140 @@ pub fn token_variable(agent: Agent) -> &'static str {
     }
 }
 
-/// Has Codex in `folder` call the gateway on `port`, over WebSockets where it can.
-pub fn write_codex_config(folder: &Path, port: u16) -> anyhow::Result<()> {
-    std::fs::create_dir_all(folder)?;
-    let config = format!(
-        r#"model_provider = "motile"
-
-[model_providers.motile]
-name = "Motile Gateway"
-base_url = "http://127.0.0.1:{port}/codex"
-env_key = "{CODEX_TOKEN_VARIABLE}"
-wire_api = "responses"
-supports_websockets = true
-"#
-    );
-    std::fs::write(folder.join("config.toml"), config)?;
+/// Has the Gateway account of `agent`, whose folder is in `folder`, follow the user's own settings
+/// as they are now, and Codex call the gateway on `port`.
+pub fn follow_usual_settings(agent: Agent, folder: &Path, port: u16, environment: &Environment) -> anyhow::Result<()> {
+    static FOLLOWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _following = FOLLOWING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let own = folder.join(agent_accounts::usual_id(agent));
+    std::fs::create_dir_all(&own)?;
+    agent_accounts::share_settings(agent, &own, environment);
+    if agent == Agent::Codex {
+        write_codex_config(&own, port, &agent_accounts::usual_folder(agent, environment))?;
+    }
     Ok(())
+}
+
+/// Has Codex in `folder` call the gateway on `port`, over WebSockets where it can, and otherwise
+/// go by the `config.toml` of its usual folder, `usual`.
+pub fn write_codex_config(folder: &Path, port: u16, usual: &Path) -> anyhow::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let text = match std::fs::read_to_string(usual.join("config.toml")) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => {
+            agent_accounts::warn_once(format!(
+                "Codex's usual config.toml can't be read for the Gateway account: {error}"
+            ));
+            String::new()
+        }
+    };
+    let mut config = text.parse::<toml_edit::DocumentMut>().unwrap_or_else(|error| {
+        agent_accounts::warn_once(format!("Codex's usual config.toml isn't followed by the Gateway account: {error}"));
+        toml_edit::DocumentMut::new()
+    });
+    config["model_provider"] = toml_edit::value("motile");
+    let mut provider = toml_edit::Table::new();
+    provider["name"] = toml_edit::value("Motile Gateway");
+    provider["base_url"] = toml_edit::value(format!("http://127.0.0.1:{port}/codex"));
+    provider["env_key"] = toml_edit::value(CODEX_TOKEN_VARIABLE);
+    provider["wire_api"] = toml_edit::value("responses");
+    provider["supports_websockets"] = toml_edit::value(true);
+    if !config.get("model_providers").is_some_and(toml_edit::Item::is_table_like) {
+        let mut providers = toml_edit::Table::new();
+        providers.set_implicit(true);
+        config["model_providers"] = toml_edit::Item::Table(providers);
+    }
+    config["model_providers"]["motile"] = toml_edit::Item::Table(provider);
+    trust_shared_hooks(&mut config, usual, folder);
+    let path = folder.join("config.toml");
+    let kept = match std::fs::read_to_string(&path) {
+        Ok(kept) => Some(kept),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("{} can't be read", path.display())),
+    };
+    if let Some(own) = kept.as_deref().and_then(|kept| kept.parse::<toml_edit::DocumentMut>().ok()) {
+        keep_own_trust(&mut config, &own);
+    }
+    let text = config.to_string();
+    if kept.as_deref() == Some(text.as_str()) {
+        return Ok(());
+    }
+    let mut written = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut written, text.as_bytes())?;
+    written.persist(path)?;
+    Ok(())
+}
+
+/// Keeps the projects and hooks that Codex trusted in the Gateway account's sessions, which it
+/// writes into that account's config, where the usual config says nothing of them.
+fn keep_own_trust(config: &mut toml_edit::DocumentMut, own: &toml_edit::DocumentMut) {
+    for path in [&["projects"][..], &["hooks", "state"]] {
+        let Some(own) = path.iter().try_fold(own.as_item(), |item, key| item.get(key)) else { continue };
+        let Some(own) = own.as_table_like() else { continue };
+        let Some(table) = table_at(config.as_item_mut(), path) else { continue };
+        for (key, item) in own.iter() {
+            if table.contains_key(key) {
+                continue;
+            }
+            let mut item = item.clone();
+            unplace(&mut item);
+            table.insert(key, item);
+        }
+    }
+}
+
+/// The table at `path`, made where it is missing, unless something else is in its way.
+fn table_at<'a>(mut item: &'a mut toml_edit::Item, path: &[&str]) -> Option<&'a mut dyn toml_edit::TableLike> {
+    for key in path {
+        let table = item.as_table_like_mut()?;
+        if !table.contains_key(key) {
+            let mut made = toml_edit::Table::new();
+            made.set_implicit(true);
+            table.insert(key, toml_edit::Item::Table(made));
+        }
+        item = table.get_mut(key)?;
+    }
+    item.as_table_like_mut()
+}
+
+/// Lets a table taken from another document be written where it now is, not where it was there.
+fn unplace(item: &mut toml_edit::Item) {
+    let Some(table) = item.as_table_mut() else { return };
+    table.set_position(None);
+    for (_, child) in table.iter_mut() {
+        unplace(child);
+    }
+}
+
+/// Codex trusts a hook by the path of the file it read it from, `hooks.json` or `config.toml`, with
+/// its folder resolved when `CODEX_HOME` names it, so the trust given in the usual folder goes to the
+/// Gateway account's copies.
+fn trust_shared_hooks(config: &mut toml_edit::DocumentMut, usual: &Path, own: &Path) {
+    let Some(state) = config.get_mut("hooks").and_then(|hooks| hooks.get_mut("state")) else { return };
+    let Some(state) = state.as_table_like_mut() else { return };
+    let own = dunce::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+    let usuals = [Some(usual.to_path_buf()), dunce::canonicalize(usual).ok()];
+    let moves: Vec<(String, String)> = usuals
+        .iter()
+        .flatten()
+        .flat_map(|usual| ["hooks.json", "config.toml"].map(|file| (usual.join(file), own.join(file))))
+        .map(|(from, to)| (from.to_string_lossy().into_owned(), to.to_string_lossy().into_owned()))
+        .collect();
+    let renamed: Vec<(String, String)> = state
+        .iter()
+        .filter_map(|(key, _)| {
+            moves.iter().find_map(|(from, to)| {
+                let rest = key.strip_prefix(from.as_str()).filter(|rest| rest.starts_with(':'))?;
+                Some((key.to_string(), format!("{to}{rest}")))
+            })
+        })
+        .collect();
+    for (key, renamed) in renamed {
+        if let Some(item) = state.remove(&key) {
+            state.insert(&renamed, item);
+        }
+    }
 }
 
 /// The connection to the account's gateway, dialled when a request needs it and again when it drops.
@@ -915,7 +1035,7 @@ mod tests {
         // Codex reads its endpoint and where to find the token from its config.
         let folder = tempfile::tempdir().unwrap();
         let codex = folder.path().join("codex");
-        write_codex_config(&codex, 4100).unwrap();
+        write_codex_config(&codex, 4100, &folder.path().join("usual")).unwrap();
         let config = std::fs::read_to_string(codex.join("config.toml")).unwrap();
         let env_key = format!("env_key = \"{CODEX_TOKEN_VARIABLE}\"");
         for line in [
@@ -931,5 +1051,93 @@ mod tests {
         // Below a table's header it would be that table's key, and Codex would not take it.
         let before_tables = config.lines().take_while(|line| !line.trim_start().starts_with('['));
         assert!(before_tables.into_iter().any(|line| line.trim() == "model_provider = \"motile\""), "{config}");
+    }
+
+    #[test]
+    fn codex_on_the_gateway_follows_the_usual_config_and_trusts_its_hooks() {
+        let folder = tempfile::tempdir().unwrap();
+        let (usual, codex) = (folder.path().join("usual"), folder.path().join("codex"));
+        std::fs::create_dir_all(&usual).unwrap();
+        let hooks = |folder: &Path| folder.join("hooks.json").to_string_lossy().into_owned();
+        let usual_config = format!(
+            r#"model_provider = "openai"
+model = "gpt-5"
+
+[features]
+hooks = true
+
+[mcp_servers.docs]
+url = "https://docs.example.com/mcp"
+
+[hooks.state."{}:pre_tool_use:0:0"]
+trusted_hash = "sha256:abc"
+
+[hooks.state."{}:stop:0:0"]
+trusted_hash = "sha256:def"
+"#,
+            hooks(&usual),
+            usual.join("config.toml").display()
+        );
+        std::fs::write(usual.join("config.toml"), usual_config).unwrap();
+        write_codex_config(&codex, 4100, &usual).unwrap();
+
+        let config: toml_edit::DocumentMut =
+            std::fs::read_to_string(codex.join("config.toml")).unwrap().parse().unwrap();
+        assert_eq!(config["model_provider"].as_str(), Some("motile"));
+        assert_eq!(config["model_providers"]["motile"]["base_url"].as_str(), Some("http://127.0.0.1:4100/codex"));
+        assert_eq!(config["model"].as_str(), Some("gpt-5"));
+        assert_eq!(config["features"]["hooks"].as_bool(), Some(true));
+        assert_eq!(config["mcp_servers"]["docs"]["url"].as_str(), Some("https://docs.example.com/mcp"));
+        let state = config["hooks"]["state"].as_table_like().unwrap();
+        let trusted = format!("{}:pre_tool_use:0:0", hooks(&dunce::canonicalize(&codex).unwrap()));
+        assert_eq!(state.get(&trusted).and_then(|hook| hook["trusted_hash"].as_str()), Some("sha256:abc"));
+        let in_config = format!("{}:stop:0:0", dunce::canonicalize(&codex).unwrap().join("config.toml").display());
+        assert_eq!(state.get(&in_config).and_then(|hook| hook["trusted_hash"].as_str()), Some("sha256:def"));
+        assert_eq!(state.len(), 2);
+    }
+
+    #[test]
+    fn codex_on_the_gateway_keeps_the_trust_it_gave_in_its_own_sessions() {
+        let folder = tempfile::tempdir().unwrap();
+        let (usual, codex) = (folder.path().join("usual"), folder.path().join("codex"));
+        std::fs::create_dir_all(&usual).unwrap();
+        std::fs::write(usual.join("config.toml"), "[projects.\"/work/shared\"]\ntrust_level = \"trusted\"\n").unwrap();
+        write_codex_config(&codex, 4100, &usual).unwrap();
+        let path = codex.join("config.toml");
+        let by_codex = std::fs::read_to_string(&path).unwrap().replace("\"trusted\"", "\"untrusted\"")
+            + "\n[projects.\"/work/gateway\"]\ntrust_level = \"trusted\"\n"
+            + "\n[hooks.state.\"/gateway/hooks.json:stop:0:0\"]\ntrusted_hash = \"sha256:own\"\n";
+        std::fs::write(&path, by_codex).unwrap();
+
+        write_codex_config(&codex, 4100, &usual).unwrap();
+        let written = std::fs::read_to_string(&path).unwrap();
+        let config: toml_edit::DocumentMut = written.parse().unwrap();
+        assert_eq!(config["projects"]["/work/shared"]["trust_level"].as_str(), Some("trusted"));
+        assert_eq!(config["projects"]["/work/gateway"]["trust_level"].as_str(), Some("trusted"));
+        let own_hook = &config["hooks"]["state"]["/gateway/hooks.json:stop:0:0"]["trusted_hash"];
+        assert_eq!(own_hook.as_str(), Some("sha256:own"));
+        assert_eq!(config["model_providers"]["motile"]["env_key"].as_str(), Some(CODEX_TOKEN_VARIABLE));
+        write_codex_config(&codex, 4100, &usual).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), written);
+
+        std::fs::write(&path, "projects = [").unwrap();
+        write_codex_config(&codex, 4100, &usual).unwrap();
+        let config: toml_edit::DocumentMut = std::fs::read_to_string(&path).unwrap().parse().unwrap();
+        assert!(config["projects"].get("/work/gateway").is_none());
+        assert_eq!(config["projects"]["/work/shared"]["trust_level"].as_str(), Some("trusted"));
+    }
+
+    #[test]
+    fn codex_on_the_gateway_takes_a_usual_config_whose_providers_codex_would_refuse() {
+        let folder = tempfile::tempdir().unwrap();
+        let (usual, codex) = (folder.path().join("usual"), folder.path().join("codex"));
+        std::fs::create_dir_all(&usual).unwrap();
+        for providers in ["model_providers = \"oops\"\n", "[[model_providers]]\nname = \"x\"\n"] {
+            std::fs::write(usual.join("config.toml"), providers).unwrap();
+            write_codex_config(&codex, 4100, &usual).unwrap();
+            let config: toml_edit::DocumentMut =
+                std::fs::read_to_string(codex.join("config.toml")).unwrap().parse().unwrap();
+            assert_eq!(config["model_providers"]["motile"]["env_key"].as_str(), Some(CODEX_TOKEN_VARIABLE));
+        }
     }
 }

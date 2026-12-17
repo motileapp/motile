@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use motile_protocol::gateway_wire::GatewayAccount;
 use motile_protocol::wire::{Agent, AgentAccount, Variable};
 
@@ -308,7 +308,7 @@ pub fn sessions_folder(account: &AgentAccount, base: &Environment) -> PathBuf {
 }
 
 /// Where the agent's CLI keeps its things without an account's folder.
-fn usual_folder(agent: Agent, base: &Environment) -> PathBuf {
+pub fn usual_folder(agent: Agent, base: &Environment) -> PathBuf {
     if let Some(folder) = base.variables.get(folder_variable(agent)).filter(|folder| !folder.is_empty()) {
         return expanded(folder, base);
     }
@@ -355,6 +355,167 @@ pub fn share_skills(agent: Agent, own: &Path, base: &Environment) -> anyhow::Res
         link_usual(&usual.join(name), &own.join(name))?;
     }
     Ok(())
+}
+
+/// The user's own settings, instructions and hooks in the agent's usual folder, which a Gateway
+/// account's folder has a copy of.
+fn usual_files(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::Claude => &["settings.json", "CLAUDE.md"],
+        Agent::Codex => &["AGENTS.md", "hooks.json"],
+        Agent::Antigravity => &[],
+    }
+}
+
+/// The user's own folders of agents, rules and the like, which a Gateway account's folder links to.
+fn usual_folders(agent: Agent) -> &'static [&'static str] {
+    match agent {
+        Agent::Claude => &["agents", "rules", "output-styles", "plugins"],
+        Agent::Codex => &["rules", "agents"],
+        Agent::Antigravity => &[],
+    }
+}
+
+/// Where a Gateway account's folder keeps what the server last copied into it, which tells its
+/// copies from the files that are its own.
+const COPIED: &str = ".motile-copied";
+
+/// Has a Gateway account's folder, `own`, follow the agent's usual folder as it is now, so that its
+/// threads keep the user's settings, instructions, hooks and rules as the usual account's do. Claude
+/// Code's settings are copied without what signs it in elsewhere, which would win over the gateway.
+/// What the account has of its own, or changed in a copy, stays.
+pub fn share_settings(agent: Agent, own: &Path, base: &Environment) {
+    let usual = usual_folder(agent, base);
+    if usual == own {
+        return;
+    }
+    for name in usual_files(agent) {
+        let (from, to) = (usual.join(name), own.join(name));
+        if let Err(error) = copy_setting(agent, &from, &to, &own.join(COPIED).join(name)) {
+            warn_once(format!("{} isn't shared with the Gateway account: {error:#}", from.display()));
+        }
+    }
+    for name in usual_folders(agent) {
+        let (target, link) = (usual.join(name), own.join(name));
+        if let Err(error) = link_setting_folder(&target, &link) {
+            warn_once(format!("{} isn't shared with the Gateway account: {error:#}", target.display()));
+        }
+    }
+}
+
+/// Copies `from` to `to`, which only this user can read, or removes the copy once `from` is gone,
+/// while `to` is still what was last copied, as `copied` keeps it.
+fn copy_setting(agent: Agent, from: &Path, to: &Path, copied: &Path) -> anyhow::Result<()> {
+    if to.is_symlink() {
+        bail!("{} is a link of the account's own.", to.display());
+    }
+    let kept = match std::fs::read(to) {
+        Ok(kept) => Some(kept),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("{} can't be read", to.display())),
+    };
+    let is_copy = kept.is_none() || kept == std::fs::read(copied).ok();
+    let contents = match std::fs::read(from) {
+        Ok(contents) => contents,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            if kept.is_some() && is_copy {
+                std::fs::remove_file(to)?;
+            }
+            return remove_if_there(copied);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let contents = match agent == Agent::Claude && from.ends_with("settings.json") {
+        true => without_sign_in(&contents)?,
+        false => contents,
+    };
+    if kept.as_ref() != Some(&contents) && !is_copy {
+        bail!("{} is the account's own.", to.display());
+    }
+    write_private(to, &contents)?;
+    write_private(copied, &contents)
+}
+
+fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
+    let Some(folder) = path.parent() else { bail!("{} has no folder.", path.display()) };
+    std::fs::create_dir_all(folder)?;
+    if std::fs::read(path).is_ok_and(|kept| kept == contents) {
+        crate::platform::make_private(path)?;
+        return Ok(());
+    }
+    let mut written = tempfile::NamedTempFile::new_in(folder)?;
+    std::io::Write::write_all(&mut written, contents)?;
+    written.persist(path)?;
+    Ok(())
+}
+
+fn remove_if_there(path: &Path) -> anyhow::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+/// Links `link` to the user's folder `target` while it is there, unless the account has a folder or
+/// a link of its own there.
+fn link_setting_folder(target: &Path, link: &Path) -> anyhow::Result<()> {
+    match link.symlink_metadata() {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            if !leads_to(link, target)? {
+                bail!("{} is the account's own.", link.display());
+            }
+            if target.is_dir() {
+                return Ok(());
+            }
+            crate::platform::remove_link(link)?;
+        }
+        Ok(metadata) if metadata.is_dir() => {
+            if std::fs::read_dir(link)?.next().is_some() {
+                bail!("{} is the account's own.", link.display());
+            }
+            if !target.is_dir() {
+                return Ok(());
+            }
+            std::fs::remove_dir(link)?;
+        }
+        Ok(_) => bail!("{} isn't a folder.", link.display()),
+        Err(_) => {}
+    }
+    if target.is_dir() {
+        crate::platform::link_folder(target, link)?;
+    }
+    Ok(())
+}
+
+/// Logs `message` once while the server runs, as what fails before each turn would fail again.
+pub fn warn_once(message: String) {
+    static WARNED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut warned = WARNED.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if !warned.contains(&message) {
+        tracing::warn!("{message}");
+        warned.push(message);
+    }
+}
+
+/// Claude Code's settings without what signs it in or sends it elsewhere: any of its cloud
+/// providers' switches, which win over the gateway's token.
+fn without_sign_in(settings: &[u8]) -> anyhow::Result<Vec<u8>> {
+    const SETTINGS: [&str; 4] = ["apiKeyHelper", "forceLoginMethod", "forceLoginOrgUUID", "forceLoginGatewayUrl"];
+    const VARIABLES: [&str; 4] =
+        ["ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+    const NOT_PROVIDERS: [&str; 1] = ["CLAUDE_CODE_USE_POWERSHELL_TOOL"];
+    let mut settings: serde_json::Value = serde_json::from_slice(settings).context("they aren't JSON")?;
+    let Some(object) = settings.as_object_mut() else { bail!("they aren't a JSON object.") };
+    for name in SETTINGS {
+        object.remove(name);
+    }
+    if let Some(variables) = object.get_mut("env").and_then(|env| env.as_object_mut()) {
+        variables.retain(|name, _| {
+            let provider = name.starts_with("CLAUDE_CODE_USE_") && !NOT_PROVIDERS.contains(&name.as_str());
+            !VARIABLES.contains(&name.as_str()) && !provider
+        });
+    }
+    Ok(serde_json::to_vec_pretty(&settings)?)
 }
 
 fn link_usual(target: &Path, link: &Path) -> anyhow::Result<()> {
@@ -719,6 +880,151 @@ mod tests {
         assert!(refused.contains("review is in"), "{refused}");
         assert!(clashing.join("skills/review").is_dir() && clashing.join("skills/ship-it").is_dir());
         assert!(!usual(".claude/skills/ship-it").exists(), "nothing moves while one clashes");
+    }
+
+    #[test]
+    fn a_gateway_account_follows_the_usual_folders_settings_without_another_sign_in() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let usual = |path: &str| root.path().join(path);
+        let (claude, codex) = (usual("gateway/claude"), usual("gateway/codex"));
+        for folder in [".claude/rules", ".codex/rules", ".codex/agents", "gateway/claude", "gateway/codex/rules"] {
+            std::fs::create_dir_all(usual(folder)).unwrap();
+        }
+        let settings = r#"{"hooks": {"PreToolUse": []}, "apiKeyHelper": "vault-key", "forceLoginMethod": "console",
+            "env": {"ANTHROPIC_BASE_URL": "https://proxy", "CLAUDE_CODE_USE_MANTLE": "1", "CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}}"#;
+        std::fs::write(usual(".claude/settings.json"), settings).unwrap();
+        std::fs::write(usual(".claude/CLAUDE.md"), "Never push.").unwrap();
+        std::fs::write(usual(".codex/hooks.json"), "{}").unwrap();
+        std::fs::write(usual(".codex/AGENTS.md"), "Never push.").unwrap();
+        std::fs::write(usual(".codex/rules/default.rules"), "usual").unwrap();
+        std::fs::write(codex.join("rules/default.rules"), "the gateway's").unwrap();
+        for _ in 0..2 {
+            share_settings(Agent::Claude, &claude, &base(&home));
+            share_settings(Agent::Codex, &codex, &base(&home));
+        }
+        let copied: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(claude.join("settings.json")).unwrap()).unwrap();
+        let expected =
+            serde_json::json!({"hooks": {"PreToolUse": []}, "env": {"CLAUDE_CODE_USE_POWERSHELL_TOOL": "1"}});
+        assert_eq!(copied, expected);
+        assert_eq!(std::fs::read_to_string(claude.join("CLAUDE.md")).unwrap(), "Never push.");
+        assert_eq!(std::fs::read_to_string(codex.join("hooks.json")).unwrap(), "{}");
+        assert_eq!(std::fs::read_to_string(codex.join("AGENTS.md")).unwrap(), "Never push.");
+        assert_eq!(link_of(&claude.join("rules")), usual(".claude/rules"));
+        assert_eq!(link_of(&codex.join("agents")), usual(".codex/agents"));
+        assert_eq!(std::fs::read_to_string(codex.join("rules/default.rules")).unwrap(), "the gateway's");
+        assert_eq!(std::fs::read_to_string(usual(".codex/rules/default.rules")).unwrap(), "usual");
+        assert!(!claude.join("agents").exists() && !usual(".claude/agents").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(claude.join("settings.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+
+        std::fs::write(usual(".claude/settings.json"), r#"{"env": {"ANTHROPIC_AUTH_TOKEN": "elsewhere"}}"#).unwrap();
+        std::fs::remove_file(usual(".claude/CLAUDE.md")).unwrap();
+        share_settings(Agent::Claude, &claude, &base(&home));
+        let copied = std::fs::read_to_string(claude.join("settings.json")).unwrap();
+        assert!(!copied.contains("elsewhere"), "{copied}");
+        assert!(!claude.join("CLAUDE.md").exists(), "a copy goes with the usual file");
+    }
+
+    #[test]
+    fn a_gateway_accounts_own_files_and_changed_copies_stay() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let usual = |path: &str| root.path().join(path);
+        let codex = usual("gateway/codex");
+        std::fs::create_dir_all(usual(".codex")).unwrap();
+        std::fs::create_dir_all(&codex).unwrap();
+        std::fs::write(codex.join("AGENTS.md"), "The gateway's own.").unwrap();
+        std::fs::write(usual(".codex/AGENTS.md"), "Never push.").unwrap();
+        std::fs::write(usual(".codex/hooks.json"), "{}").unwrap();
+        share_settings(Agent::Codex, &codex, &base(&home));
+        assert_eq!(std::fs::read_to_string(codex.join("AGENTS.md")).unwrap(), "The gateway's own.");
+
+        std::fs::write(codex.join("hooks.json"), "{\"changed\": true}").unwrap();
+        std::fs::write(usual(".codex/hooks.json"), "{\"usual\": true}").unwrap();
+        std::fs::remove_file(usual(".codex/AGENTS.md")).unwrap();
+        share_settings(Agent::Codex, &codex, &base(&home));
+        assert_eq!(std::fs::read_to_string(codex.join("hooks.json")).unwrap(), "{\"changed\": true}");
+        assert_eq!(std::fs::read_to_string(codex.join("AGENTS.md")).unwrap(), "The gateway's own.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_never_writes_through_a_link_into_the_usual_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let usual = |path: &str| root.path().join(path);
+        let claude = usual("gateway/claude");
+        std::fs::create_dir_all(usual(".claude")).unwrap();
+        std::fs::create_dir_all(&claude).unwrap();
+        let settings = r#"{"apiKeyHelper": "vault-key"}"#;
+        std::fs::write(usual(".claude/settings.json"), settings).unwrap();
+        std::os::unix::fs::symlink(usual(".claude/settings.json"), claude.join("settings.json")).unwrap();
+        share_settings(Agent::Claude, &claude, &base(&home));
+        assert!(claude.join("settings.json").is_symlink());
+        assert_eq!(std::fs::read_to_string(usual(".claude/settings.json")).unwrap(), settings);
+    }
+
+    #[test]
+    fn a_gateway_accounts_own_links_stay_and_its_links_to_gone_folders_go() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let usual = |path: &str| root.path().join(path);
+        let claude = usual("gateway/claude");
+        for folder in [".claude/rules", ".claude/output-styles", "dotfiles/agents", "gateway/claude"] {
+            std::fs::create_dir_all(usual(folder)).unwrap();
+        }
+        crate::platform::link_folder(&usual("dotfiles/agents"), &claude.join("agents")).unwrap();
+        crate::platform::link_folder(&usual(".claude/rules"), &claude.join("rules")).unwrap();
+        crate::platform::link_folder(&usual(".claude/output-styles"), &claude.join("output-styles")).unwrap();
+        std::fs::remove_dir(usual(".claude/output-styles")).unwrap();
+        share_settings(Agent::Claude, &claude, &base(&home));
+        assert_eq!(link_of(&claude.join("agents")), usual("dotfiles/agents"));
+        assert_eq!(link_of(&claude.join("rules")), usual(".claude/rules"));
+        assert!(claude.join("output-styles").symlink_metadata().is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_cant_be_read_is_not_written_over() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let (from, codex) = (root.path().join("AGENTS.md"), root.path().join("codex"));
+        std::fs::create_dir_all(&codex).unwrap();
+        let to = codex.join("AGENTS.md");
+        std::fs::write(&from, "Never push.").unwrap();
+        std::fs::write(&to, "The gateway's own.").unwrap();
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let copied = copy_setting(Agent::Codex, &from, &to, &codex.join(COPIED).join("AGENTS.md"));
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(copied.is_err());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "The gateway's own.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_others_could_read_is_made_private_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().to_string_lossy().into_owned();
+        let usual = |path: &str| root.path().join(path);
+        let codex = usual("gateway/codex");
+        std::fs::create_dir_all(usual(".codex")).unwrap();
+        std::fs::write(usual(".codex/AGENTS.md"), "Never push.").unwrap();
+        share_settings(Agent::Codex, &codex, &base(&home));
+        let (copy, record) = (codex.join("AGENTS.md"), codex.join(COPIED).join("AGENTS.md"));
+        for file in [&copy, &record] {
+            std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        share_settings(Agent::Codex, &codex, &base(&home));
+        for file in [&copy, &record] {
+            assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600, "{}", file.display());
+        }
     }
 
     #[test]
