@@ -623,7 +623,11 @@ impl Hub {
         let _ = std::fs::create_dir_all(&bots_folder);
         let readable =
             Readable::new(home, data_folder, &[&worktrees_folder, &no_project_folder, &projects_folder, &bots_folder]);
-        let threads = store.load_threads()?;
+        let link_use = linked::LinkUse::read(&store);
+        let mut threads = store.load_threads()?;
+        for stored in &mut threads {
+            stored.thread.agents = link_use.working_for(&stored.thread.id);
+        }
         let bot_states = bots::load(&store, &threads, &bots_folder, cfg!(target_os = "linux"))?;
         let group_chats = groups::load(&store, &threads)?;
         let worktrees = threads.iter().filter_map(thread_worktree).collect();
@@ -660,6 +664,9 @@ impl Hub {
             let mut live = Live::new(stored, media.clone(), readable.clone());
             live.queued = queued.remove(&live.stored.thread.id).unwrap_or_default();
             live.recover(&store)?;
+            live.activity.agents = live.stored.thread.agents;
+            // Its parent was told of the limit before the restart, and hears when it goes on.
+            live.told_limit = live.limited();
             let waits = goes_on || live.limited();
             for queued in &mut live.queued {
                 queued.held = !waits;
@@ -695,7 +702,7 @@ impl Hub {
             hearing: std::sync::Mutex::default(),
             started: std::sync::Mutex::default(),
             links: std::sync::OnceLock::new(),
-            link_use: std::sync::Mutex::new(linked::LinkUse::read(&store)),
+            link_use: std::sync::Mutex::new(link_use),
             notices_due: tokio::sync::Notify::new(),
             link_use_changed: tokio::sync::Notify::new(),
             thread_reads: tokio::sync::Semaphore::new(THREAD_READS),
@@ -1917,13 +1924,18 @@ impl Hub {
                     return;
                 }
             }
-            let threads = std::mem::take(&mut *hub.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            // Each stays listed until it goes on, which says it still works to the servers that ask.
+            let threads = hub.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
             for thread_id in threads {
                 let hub = hub.clone();
                 tokio::spawn(async move {
                     if let Err(error) = hub.continue_thread(&thread_id, Err(ServerReason::Restart)).await {
                         tracing::warn!(thread_id, "couldn't continue a thread the restart cut off: {error:#}");
                     }
+                    hub.to_continue
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .retain(|id| *id != thread_id);
                 });
             }
         });

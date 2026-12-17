@@ -88,6 +88,7 @@ impl AgentState {
     fn of_notice(event: NoticeEvent) -> Self {
         match event {
             NoticeEvent::Finished | NoticeEvent::Unknown => Self::Done,
+            NoticeEvent::Working => Self::Working,
             NoticeEvent::Failed => Self::Failed,
             NoticeEvent::Stopped => Self::Stopped,
             NoticeEvent::Asked | NoticeEvent::NeedsApproval => Self::Waiting,
@@ -311,6 +312,7 @@ pub fn noticed(item: &Item, notice: &AgentNotice) -> AgentView {
         NoticeEvent::Asked => "Asks a question",
         NoticeEvent::NeedsApproval => "Needs approval",
         NoticeEvent::Limited => "Reached its usage limit",
+        NoticeEvent::Working => "Works again",
         NoticeEvent::Unknown => "Told",
     };
     AgentView {
@@ -320,11 +322,11 @@ pub fn noticed(item: &Item, notice: &AgentNotice) -> AgentView {
         kind: None,
         status: match state {
             AgentState::Done => ToolStatus::Succeeded,
-            AgentState::Waiting | AgentState::Limited => ToolStatus::Running,
+            AgentState::Waiting | AgentState::Limited | AgentState::Working => ToolStatus::Running,
             _ => ToolStatus::Failed,
         },
         state,
-        previous: !matches!(state, AgentState::Waiting | AgentState::Limited),
+        previous: !matches!(state, AgentState::Waiting | AgentState::Limited | AgentState::Working),
         label: label.to_string(),
         detail: notice.summary.as_deref().map(one_line).unwrap_or_default(),
         prompt: String::new(),

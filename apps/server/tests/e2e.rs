@@ -8744,6 +8744,89 @@ async fn what_an_agent_started_on_a_linked_server_does_reaches_its_parent_across
 }
 
 #[tokio::test]
+async fn an_agent_on_a_linked_server_counts_as_working_but_while_it_waits_for_its_usage_limit() {
+    use motile_protocol::wire::NoticeEvent::{Finished, Limited};
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &parent).await;
+    let start = json!({"prompt": "hit the limit", "title": "Limited"});
+    studio.hub.forward_tool(&parent, &workshop.key(), "start_agent", start).await.unwrap();
+    let counts = |agents: u32| {
+        let parent = parent.clone();
+        move |thread: &Thread| thread.id == parent && thread.agents == agents
+    };
+
+    let told = |transcript: &Transcript| notices(transcript).iter().any(|(_, event)| *event == Limited);
+    transcript_once(&connection, &parent, told).await;
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 0);
+    assert_eq!(studio.hub.server_info().link_activity[0].agents, 0);
+
+    // It goes on once the limit resets, which its parent sees without being told.
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { threads, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    if !threads.iter().any(counts(1)) {
+        thread_where(&mut list, counts(1)).await;
+    }
+    thread_where(&mut list, counts(0)).await;
+    let transcript = transcript_once(&connection, &parent, |transcript| {
+        notices(transcript).iter().any(|(_, event)| *event == Finished)
+    })
+    .await;
+    let events: Vec<_> = notices(&transcript).into_iter().map(|(_, event)| event).collect();
+    assert_eq!(events, [Limited, Finished]);
+}
+
+#[tokio::test]
+async fn an_agent_on_a_linked_server_that_its_parent_saw_end_no_longer_counts_as_working() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Say hello").await;
+    finished_transcript(&connection, &parent).await;
+    let start = json!({"prompt": "Look over greet.py slowly and say what you would change.", "title": "Review"});
+    let started = studio.hub.forward_tool(&parent, &workshop.key(), "start_agent", start).await.unwrap();
+    let child = started["id"].as_str().unwrap().to_string();
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 1);
+
+    let status = json!({"ids": [child], "wait": true});
+    let states = studio.hub.forward_tool(&parent, &workshop.key(), "agent_status", status).await.unwrap();
+    assert_eq!(states[0]["status"], "finished", "{states}");
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 0, "it ended, which its parent heard");
+    assert_eq!(studio.hub.server_info().link_activity[0].agents, 0);
+}
+
+#[tokio::test]
+async fn an_agent_on_a_linked_server_that_ended_counts_as_working_again_once_messaged() {
+    let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;
+    let (child, _) = started_agents(&finished_transcript(&connection, &parent).await).into_iter().next().unwrap();
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 0);
+
+    let again = json!({"id": child, "text": "Look over greet.py slowly and say what you would change."});
+    studio.hub.forward_tool(&parent, &workshop.key(), "message_agent", again).await.unwrap();
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 1, "it works again");
+    assert!(eventually(|| studio.hub.server_info().link_activity[0].agents == 0).await, "until it ends again");
+}
+
+#[tokio::test]
+async fn a_server_asks_how_the_agents_it_kept_as_working_on_a_linked_server_did_once_it_is_back() {
+    let (mut studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
+    let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;
+    let (child, _) = started_agents(&finished_transcript(&connection, &parent).await).into_iter().next().unwrap();
+    // As a server from before kept an agent it never heard had ended, and a thread deleted since.
+    let kept = json!({"used": {}, "agents": [
+        {"server": workshop.key(), "thread_id": child, "parent_thread_id": parent, "tool_id": null},
+        {"server": workshop.key(), "thread_id": "00000000-0000-4000-8000-000000000000", "parent_thread_id": parent, "tool_id": null},
+    ]});
+    studio.stop().await;
+    studio.hub.store().set_setting("link_use", Some(&kept.to_string())).unwrap();
+
+    studio.address.direct.as_mut().unwrap().set_port(0);
+    studio.restart().await;
+    let asked = || studio.hub.server_info().link_activity.iter().all(|activity| activity.agents == 0);
+    assert!(eventually(asked).await, "back, it asked how they are doing");
+    assert_eq!(studio.hub.thread(&parent).await.unwrap().agents, 0);
+}
+
+#[tokio::test]
 async fn a_bot_keeps_each_turn_of_its_agents_on_a_linked_server_in_its_journal_once() {
     let (studio, workshop, connection, _project) = linked_servers(&[(0, 1)]).await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
@@ -8815,6 +8898,7 @@ async fn stopping_a_thread_stops_the_agents_it_started_on_a_linked_server() {
         assert!(waited.elapsed() < Duration::from_secs(30), "the agent on the other server was stopped");
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    assert!(eventually(|| studio.hub.server_info().link_activity[0].agents == 0).await, "nor counted as working");
 }
 
 #[tokio::test]

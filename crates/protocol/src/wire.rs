@@ -1175,6 +1175,9 @@ pub enum NoticeEvent {
     NeedsApproval,
     /// It reached its account's usage limit, and waits for the limit to reset.
     Limited,
+    /// It works again after its usage limit, which only changes how it is shown: the agent that
+    /// started it isn't told. Sent as `journal_only`, which servers before it drop.
+    Working,
     /// An event of a newer server.
     #[serde(other)]
     Unknown,
@@ -5260,7 +5263,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (13, "c7735f9d87c14e46".to_string()),
+            (13, "eb9cd9d93117f003".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );
