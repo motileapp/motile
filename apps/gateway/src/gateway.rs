@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use motile_protocol::gateway_wire::{AccountChange, AccountStatus, Capture, GatewayAccount, GatewayState};
@@ -30,6 +30,7 @@ const POLL_EVERY: f64 = 120.0;
 const POLL_CHECK: Duration = Duration::from_secs(30);
 const PRICES_EVERY: Duration = Duration::from_secs(86400);
 const TIDY_EVERY: Duration = Duration::from_secs(600);
+const PRUNE_SLOW: Duration = Duration::from_secs(1);
 /// A reading of an account whose windows didn't change is kept at most this often.
 const READING_EVERY: f64 = 300.0;
 const CAPTURE_LASTS: f64 = 24.0 * 3600.0;
@@ -159,13 +160,21 @@ impl Gateway {
 
     /// Changes an account and keeps the change.
     fn change(&self, id: &str, change: impl FnOnce(&mut Account)) -> Option<Account> {
-        let mut accounts = self.accounts.write().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let account = accounts.iter_mut().find(|account| account.id == id)?;
-        change(account);
-        if let Err(error) = self.store.save_account(account, &self.seal) {
+        let changed = {
+            let mut accounts = self.accounts.write().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let account = accounts.iter_mut().find(|account| account.id == id)?;
+            change(account);
+            account.clone()
+        };
+        self.keep_account(id);
+        Some(changed)
+    }
+
+    /// Writes the account as it is when its turn comes, never while its list is held.
+    fn keep_account(&self, id: &str) {
+        if let Err(error) = self.store.save_account(id, || self.account(id), &self.seal) {
             tracing::warn!("couldn't keep a change to an account: {error:#}");
         }
-        Some(account.clone())
     }
 
     /// Adds an account that signed in, or gives one already there its new tokens.
@@ -204,9 +213,8 @@ impl Gateway {
                 account
             }
         };
-        if let Err(error) = self.store.save_account(&account, &self.seal) {
-            tracing::warn!("couldn't keep an account: {error:#}");
-        }
+        drop(accounts);
+        self.keep_account(&account.id);
         account
     }
 
@@ -221,19 +229,25 @@ impl Gateway {
 
     pub fn remove_account(&self, id: &str) -> anyhow::Result<()> {
         self.accounts.write().unwrap_or_else(|poisoned| poisoned.into_inner()).retain(|account| account.id != id);
-        self.store.delete_account(id)
+        self.store.save_account(id, || self.account(id), &self.seal)
     }
 
     pub fn set_capture(&self, capture: Capture) -> anyhow::Result<()> {
         let until = (capture != Capture::Off).then(|| now() + CAPTURE_LASTS);
-        self.store.set_setting(CAPTURE, &(capture.clone(), until))?;
         *self.capture.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = (capture, until);
-        Ok(())
+        self.keep_capture()
+    }
+
+    /// Writes the capture as it is when its turn comes, so that writes that cross each other never keep
+    /// an older one.
+    fn keep_capture(&self) -> anyhow::Result<()> {
+        self.store.set_setting(CAPTURE, || self.capture.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone())
     }
 
     /// Whether a request of the thread is captured in full; counts it against `Next`.
     pub fn capturing(&self, server: &str, thread: &str) -> bool {
         let mut capture = self.capture.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let before = capture.clone();
         if capture.1.is_some_and(|until| until < now()) {
             *capture = (Capture::Off, None);
         }
@@ -248,8 +262,10 @@ impl Gateway {
         if capture.0 == (Capture::Next { left: 0 }) {
             *capture = (Capture::Off, None);
         }
-        if let Capture::Next { .. } | Capture::Off = capture.0 {
-            let _ = self.store.set_setting(CAPTURE, &*capture);
+        let changed = *capture != before;
+        drop(capture);
+        if changed && let Err(error) = self.keep_capture() {
+            tracing::warn!("couldn't keep the capture: {error:#}");
         }
         captured
     }
@@ -468,7 +484,7 @@ impl Gateway {
             .filter_map(|agent| self.rank(&accounts, agent, None, None, &[], now).into_iter().next())
             .collect();
         let router = self.router();
-        let accounts = accounts
+        let accounts: Vec<GatewayAccount> = accounts
             .into_iter()
             .map(|account| GatewayAccount {
                 threads: router.working(&account.id, now),
@@ -486,6 +502,7 @@ impl Gateway {
                 resets: account.resets,
             })
             .collect();
+        drop(router);
         let (capture, capture_until) = self.capture.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
         let log_head = self.store.log_head().unwrap_or_default();
         GatewayState {
@@ -550,8 +567,15 @@ impl Gateway {
                 tokio::time::sleep(TIDY_EVERY).await;
                 let now = now();
                 gateway.router().tidy(now);
-                if let Err(error) = gateway.store.prune(now) {
-                    tracing::warn!("couldn't prune the log: {error:#}");
+                let pruning = gateway.clone();
+                let started = Instant::now();
+                match tokio::task::spawn_blocking(move || pruning.store.prune(now)).await {
+                    Ok(Err(error)) => tracing::warn!("couldn't prune the log: {error:#}"),
+                    Err(error) => tracing::warn!("pruning the log failed: {error}"),
+                    Ok(Ok(())) if started.elapsed() > PRUNE_SLOW => {
+                        tracing::warn!(took_ms = started.elapsed().as_millis() as u64, "pruned the log slowly");
+                    }
+                    Ok(Ok(())) => {}
                 }
             }
         });

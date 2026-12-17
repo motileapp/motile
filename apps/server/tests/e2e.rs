@@ -7934,9 +7934,9 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     assert!(without.text().await.unwrap().contains("no gateway"));
 }
 
-/// A gateway whose first connection takes requests and never answers, as one whose path died does
-/// until its idle timeout, and whose later connections answer an HTTP request after `slow`.
-async fn stalling_gateway(slow: Duration) -> iroh::Endpoint {
+/// A gateway whose first `stalls` connections take requests and never answer, as one whose path died
+/// does until its idle timeout, and whose later connections answer an HTTP or MCP request after `slow`.
+async fn stalling_gateway(slow: Duration, stalls: usize) -> iroh::Endpoint {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
         .alpns(vec![motile_protocol::GATEWAY_ALPN.to_vec()])
         .bind()
@@ -7944,10 +7944,11 @@ async fn stalling_gateway(slow: Duration) -> iroh::Endpoint {
         .unwrap();
     let accepting = endpoint.clone();
     tokio::spawn(async move {
-        let mut first = true;
+        let mut stalling = stalls;
         while let Some(incoming) = accepting.accept().await {
             let Ok(connection) = incoming.await else { continue };
-            let stalls = std::mem::replace(&mut first, false);
+            let stalls = stalling > 0;
+            stalling = stalling.saturating_sub(1);
             tokio::spawn(async move {
                 let mut held = Vec::new();
                 while let Ok((mut send, mut recv)) = connection.accept_bi().await {
@@ -7959,7 +7960,7 @@ async fn stalling_gateway(slow: Duration) -> iroh::Endpoint {
                         let request: GatewayRequest = read_frame(&mut recv).await.unwrap().unwrap();
                         let reply = match request {
                             GatewayRequest::McpServers => GatewayReply::McpServers { mcp_servers: vec![] },
-                            GatewayRequest::Http { .. } => {
+                            GatewayRequest::Http { .. } | GatewayRequest::Mcp { .. } => {
                                 recv.read_to_end(1 << 20).await.unwrap();
                                 tokio::time::sleep(slow).await;
                                 GatewayReply::HttpHead { status: 200, headers: vec![], account: None }
@@ -7979,7 +7980,7 @@ async fn stalling_gateway(slow: Duration) -> iroh::Endpoint {
 
 #[tokio::test]
 async fn a_request_to_a_gateway_that_stopped_answering_fails_soon_and_the_next_dials_again() {
-    let gateway_endpoint = stalling_gateway(Duration::from_secs(5)).await;
+    let gateway_endpoint = stalling_gateway(Duration::from_secs(5), 1).await;
     let gateway_port = gateway_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
     let options = BindOptions { local_only: true, ..BindOptions::default() };
     let endpoint = motile_server::serve::bind(&DeviceKey::generate(), &options).await.unwrap();
@@ -8008,6 +8009,43 @@ async fn a_request_to_a_gateway_that_stopped_answering_fails_soon_and_the_next_d
     let slow = tokio::time::timeout(Duration::from_secs(20), post()).await.unwrap().unwrap();
     assert_eq!(slow.status(), 200, "a gateway that still answers is waited for");
     assert_eq!(slow.text().await.unwrap(), "answered");
+}
+
+#[tokio::test]
+async fn an_mcp_request_waits_out_a_gateway_that_stopped_answering_but_a_tool_call_is_never_sent_twice() {
+    let gateway_endpoint = stalling_gateway(Duration::ZERO, 2).await;
+    let gateway_port = gateway_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+    let options = BindOptions { local_only: true, ..BindOptions::default() };
+    let endpoint = motile_server::serve::bind(&DeviceKey::generate(), &options).await.unwrap();
+    let lookup = iroh::address_lookup::MemoryLookup::new();
+    lookup.add_endpoint_info(
+        iroh::EndpointAddr::new(gateway_endpoint.id()).with_ip_addr(([127, 0, 0, 1], gateway_port).into()),
+    );
+    endpoint.address_lookup().unwrap().add(lookup);
+    let (_gateway_key, key) = tokio::sync::watch::channel(Some(gateway_endpoint.id().to_string()));
+    let tunnel = gateway::Tunnel::new(endpoint, key);
+    let tokens = Arc::new(mcp::Tokens::default());
+    let token = tokens.mint("thread-1");
+    let folder = tempfile::tempdir().unwrap();
+    let port = gateway::serve(tunnel, tokens, "own".to_string(), folder.path(), std::sync::Weak::new()).await.unwrap();
+
+    motile_protocol::tls::install();
+    let client = reqwest::Client::new();
+    let ask = |message: &'static str| {
+        client.post(gateway::mcp_server_url(port, "tracker")).bearer_auth(&token).body(message).send()
+    };
+    let call = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_issue"}}"#;
+    let called = tokio::time::timeout(TIMEOUT, ask(call)).await.unwrap().unwrap();
+    assert_eq!(called.status(), 200, "the agent's MCP server stays connected");
+    let called: serde_json::Value = called.json().await.unwrap();
+    assert_eq!(called["result"]["isError"], true, "{called}");
+    let said = called["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(said.contains("may have run or not"), "a tool call that may have run isn't sent again: {said}");
+
+    let list = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#;
+    let listed = tokio::time::timeout(TIMEOUT, ask(list)).await.unwrap().unwrap();
+    assert_eq!(listed.status(), 200, "anything else is sent again until the gateway answers");
+    assert_eq!(listed.text().await.unwrap(), "answered");
 }
 
 /// A side chat of `parent`, started with the settings `new_thread` has.
