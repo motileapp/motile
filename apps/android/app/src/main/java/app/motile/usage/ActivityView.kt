@@ -123,9 +123,15 @@ private enum class ActivityMeasure(val raw: String, val label: String) {
         Messages, Turns -> null
     }
 
-    fun amount(value: Double): String = when (this) {
-        Yours, Time -> activityDuration(value)
-        Messages, Turns -> Math.round(value).toInt().grouped
+    /** What a line of the chart says: the core's words for a duration's, the count otherwise. */
+    fun amount(report: ActivityReport, value: Double): String {
+        val labels = when (this) {
+            Yours -> report.engagedTickLabels
+            Time -> report.secondTickLabels
+            Messages, Turns -> emptyList()
+        }
+        val index = ticks(report)?.indexOf(value) ?: -1
+        return labels.getOrNull(index) ?: Math.round(value).toInt().grouped
     }
 }
 
@@ -321,7 +327,8 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                 )
                 PlaceholderBar(180.dp, Theme.ui(TextSize.Xs))
             } else {
-                ActivityChart(report.starts, series, measure.ticks(report), period, index, measure::amount) { pointed = it }
+                val amount = remember(measure, report) { { value: Double -> measure.amount(report, value) } }
+                ActivityChart(report.starts, series, measure.ticks(report), period, index, amount) { pointed = it }
                 val pointedLabels = remember(report.starts, period) { report.starts.map { pointedTime(it, period) } }
                 val totalLabel = index?.let { pointedLabels.getOrNull(it) } ?: "Total"
                 val totalValue = index?.let { total.points.getOrNull(it) } ?: total.total
@@ -790,12 +797,3 @@ private fun Holding(shapes: List<String>, shown: String?, alignment: Alignment) 
 /** The time pointed at, in the legend: the weekday and the hour over a day, the weekday and the date otherwise. */
 private fun pointedTime(seconds: Double, period: UsageModel.Period): String =
     formatted(seconds, if (period == UsageModel.Period.Day) "EEEEj" else "EEEEMMMMd")
-
-private fun activityDuration(value: Double): String {
-    val seconds = Math.round(maxOf(value, 0.0)).toInt()
-    if (seconds < 60) return "${seconds}s"
-    if (seconds < 3600) return "${seconds / 60}m"
-    val hours = seconds / 3600
-    val minutes = seconds % 3600 / 60
-    return if (minutes == 0 || hours >= 100) "${hours.grouped}h" else "${hours}h ${minutes}m"
-}

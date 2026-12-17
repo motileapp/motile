@@ -279,14 +279,6 @@ struct ActivityView: View {
         default: .themeDestructive
         }
     }
-
-    static func duration(_ seconds: Double) -> String {
-        let seconds = Int(max(seconds, 0).rounded())
-        if seconds < 60 { return "\(seconds)s" }
-        if seconds < 3600 { return "\(seconds / 60)m" }
-        let (hours, minutes) = (seconds / 3600, seconds % 3600 / 60)
-        return minutes == 0 || hours >= 100 ? "\(hours.formatted())h" : "\(hours)h \(minutes)m"
-    }
 }
 
 /// The work over time by where it came from or its project, with its legend: a view of its own, so that what the
@@ -358,11 +350,18 @@ private struct ActivityOverTime: View {
         }
     }
 
+    /// What a line of the chart says: the core's words for a duration's, the count otherwise.
     private func amount(_ value: Double) -> String {
-        switch measure {
-        case .messages, .turns: Int(value.rounded()).formatted()
-        case .engaged, .time: ActivityView.duration(value)
+        let labels: [String] =
+            switch measure {
+            case .messages, .turns: []
+            case .engaged: report.engagedTickLabels
+            case .time: report.secondTickLabels
+            }
+        guard let index = durationTicks?.firstIndex(of: value), let label = labels[safe: index] else {
+            return Int(value.rounded()).formatted()
         }
+        return label
     }
 
     private var overTime: some View {

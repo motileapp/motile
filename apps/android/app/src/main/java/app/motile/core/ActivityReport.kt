@@ -26,6 +26,9 @@ data class ActivityReport(
     /** Where the chart of the user's time, and of the agents', draws its lines. */
     val engagedTicks: List<Double>,
     val secondTicks: List<Double>,
+    /** What each of those lines says: "1h 30m". */
+    val engagedTickLabels: List<String>,
+    val secondTickLabels: List<String>,
     val clients: List<Client>,
     val heatmap: Heatmap,
     val busiestTime: String?,
@@ -173,6 +176,8 @@ data class ActivityReport(
                 totalTime = legend(totals?.obj("time")),
                 engagedTicks = json.numbers("engaged_ticks"),
                 secondTicks = json.numbers("second_ticks"),
+                engagedTickLabels = json.strings("engaged_tick_labels"),
+                secondTickLabels = json.strings("second_tick_labels"),
                 clients = json.objects("clients").map { client ->
                     Client(
                         client.string("device"), client.string("name"), client.string("client"), client.string("detail"),
