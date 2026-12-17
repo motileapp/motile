@@ -867,7 +867,9 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
     let writing = tokio::spawn(async move {
         for edit in 0..TIMEOUT.as_millis() / 500 {
             let text = format!("---\nname: deploy\ndescription: Deploy the app {edit}\n---\n");
-            std::fs::write(skill.join("SKILL.md"), text).unwrap();
+            // Whole, so that it is never read half-written.
+            std::fs::write(skill.join("SKILL.tmp"), text).unwrap();
+            std::fs::rename(skill.join("SKILL.tmp"), skill.join("SKILL.md")).unwrap();
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     });
@@ -5206,7 +5208,8 @@ async fn last_turns_changes(connection: &Connection, thread_id: &str) -> (String
     let mut transcript = Transcript::default();
     loop {
         transcript.apply(next(&mut follow).await);
-        let Some(Item { id, kind: ItemKind::TurnEnd { summary }, .. }) = transcript.items.last() else { continue };
+        let last_turn_end = transcript.items.iter().rev().find(|item| matches!(item.kind, ItemKind::TurnEnd { .. }));
+        let Some(Item { id, kind: ItemKind::TurnEnd { summary }, .. }) = last_turn_end else { continue };
         if let Some(changes) = &summary.changes {
             return (id.clone(), changes.clone());
         }
@@ -8881,6 +8884,9 @@ async fn an_update_queued_for_another_server_is_kept_until_that_server_has_it() 
     let mut kept = connection.follow(&Request::Subscribe).await.unwrap();
     let workshop_connection = workshop.connect().await;
     let mut updating = workshop_connection.follow(&Request::Subscribe).await.unwrap();
+    // Both follow from here on, so that neither misses the update going by.
+    server_until(&mut kept, "studio's list", |_| true).await;
+    server_until(&mut updating, "workshop's list", |_| true).await;
     let queue = |version: &str| Request::QueueUpdate { server: workshop.key(), version: version.to_string() };
     let queued =
         |server: &ServerInfo| server.queued_updates.iter().map(|update| update.version.clone()).collect::<Vec<_>>();
@@ -9102,10 +9108,18 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
     let waited = json!({"ids": [child.id.clone()], "wait": true, "timeout_seconds": 60});
     harness.hub.run_tool(&caller, "agent_status", waited).await.unwrap();
     let journal = harness.dir.path().join(format!("bots/{}/memory/journal", bot.id));
-    let month = std::fs::read_dir(&journal).unwrap().next().unwrap().unwrap().path();
-    let journaled = std::fs::read_to_string(month).unwrap();
-    let line = journaled.lines().last().unwrap();
-    assert!(line.contains(" Finished \"") && line.contains(&format!("(thread {})", child.id)), "{journaled}");
+    let journaled = || {
+        let month = std::fs::read_dir(&journal).ok()?.next()?.ok()?.path();
+        std::fs::read_to_string(month).ok()
+    };
+    // Written once the turn has ended, after the bot hears it finished.
+    let finished = format!("(thread {})", child.id);
+    let kept = || {
+        journaled()
+            .and_then(|text| text.lines().last().map(str::to_string))
+            .is_some_and(|line| line.contains(" Finished \"") && line.contains(&finished))
+    };
+    assert!(eventually(kept).await, "{:?}", journaled());
 
     // Messaged as it stops: the message starts the next turn once the stop is done, which the bot
     // waits for, and each turn is kept once, as it ended.

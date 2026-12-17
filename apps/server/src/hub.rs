@@ -4760,23 +4760,31 @@ impl Hub {
     /// go of it first, as Windows moves no folder a process works in. The thread's next turn makes
     /// it again. Says whether that is settled: false when it may go another time.
     async fn remove_merged_worktree(&self, path: &str, project_id: &str) -> bool {
-        let Some((status, _, _)) = git::status(path, &self.environment).await else {
-            tracing::warn!(path, "couldn't read the merged worktree's status");
-            return false;
-        };
-        let pushed = status.upstream || status.branch.is_none();
-        if status.changed > 0 || !pushed || status.ahead > 0 {
-            return true;
+        match self.holds_work(path).await {
+            Some(false) => {}
+            Some(true) => return true,
+            None => return false,
         }
         let Ok(repository) = self.project_path(project_id).await else { return true };
-        let working_there =
-            self.each_thread(|live| (live.stored.thread.cwd == path).then(|| live.stored.thread.id.clone())).await;
-        for thread_id in working_there {
+        let there = self
+            .each_thread(|live| (live.stored.thread.cwd == path).then(|| (live.stored.thread.id.clone(), live.works())))
+            .await;
+        // An agent at work there, as a side chat can be, may still write what isn't committed.
+        if there.iter().any(|(_, works)| *works) {
+            return false;
+        }
+        for (thread_id, _) in there {
             self.let_go_of_folder(&thread_id).await;
+        }
+        // What an agent wrote on its way out.
+        match self.holds_work(path).await {
+            Some(false) => {}
+            Some(true) => return true,
+            None => return false,
         }
         // Moved first, which Windows refuses whole while a program holds a file in it, where
         // deleting would leave half of it.
-        let going = format!("{path}.removed");
+        let going = format!("{path}.removed-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
         if let Err(error) = platform::rename(Path::new(path), Path::new(&going)).await {
             tracing::warn!(path, "couldn't take the merged worktree away: {error}");
             return false;
@@ -4788,6 +4796,16 @@ impl Hub {
         }
         git::prune_worktrees(&repository, &self.environment).await;
         true
+    }
+
+    /// Whether the worktree at `path` holds what isn't committed or pushed. `None` when git can't say.
+    async fn holds_work(&self, path: &str) -> Option<bool> {
+        let Some((status, _, _)) = git::status(path, &self.environment).await else {
+            tracing::warn!(path, "couldn't read the merged worktree's status");
+            return None;
+        };
+        let pushed = status.upstream || status.branch.is_none();
+        Some(status.changed > 0 || !pushed || status.ahead > 0)
     }
 
     /// Keeps the branch each thread's worktree at `path` is on as the one it was last seen on.
@@ -5293,7 +5311,7 @@ impl Hub {
         match git::snapshot(folder, &self.environment, thread_id).await {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
-                tracing::debug!(thread_id, "couldn't keep a folder as it is: {error:#}");
+                tracing::warn!(thread_id, "couldn't keep a folder as it is: {error:#}");
                 None
             }
         }
@@ -5317,7 +5335,7 @@ impl Hub {
         }
         let files = match git::changed_between(&folder, &self.environment, &before, &snapshot).await {
             Ok(files) => files,
-            Err(error) => return tracing::debug!(thread_id, "couldn't read a turn's changes: {error:#}"),
+            Err(error) => return tracing::warn!(thread_id, "couldn't read a turn's changes: {error:#}"),
         };
         let Some(mut live) = self.live(&thread_id).await else { return };
         if let Err(error) = live.set_changes(&self.store, &item_id, TurnChanges { snapshot, files }) {
@@ -6968,6 +6986,14 @@ impl Live {
     }
 
     /// Whether the agent works on the thread, or is about to.
+    /// Whether an agent still works in its folder: a turn, a watch, or a process that neither
+    /// rests nor is on its way out.
+    fn works(&self) -> bool {
+        let thread = &self.stored.thread;
+        let alive = self.run.as_ref().is_some_and(|run| run.resting.is_none() && run.input.is_some());
+        thread.running || thread.monitoring || self.preparing.is_some() || alive
+    }
+
     fn busy(&self) -> bool {
         self.preparing.is_some() || self.run.as_ref().is_some_and(|run| run.resting.is_none())
     }
