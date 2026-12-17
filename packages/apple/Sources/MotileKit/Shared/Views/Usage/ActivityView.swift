@@ -459,19 +459,26 @@ private struct ActivityOverTime: View {
         .lineLimit(1)
     }
 
-    /// The time pointed at, or the whole period, with all the work in it, in the room of the widest
-    /// it can be.
+    /// The time pointed at, or the whole period, with all the work in it, as one line at the end of
+    /// the room of the widest it can be.
     private func pointedTime(at index: Int?) -> some View {
         let line = totalLine
-        return HStack(spacing: 6) {
-            ZStack(alignment: .trailing) {
-                ForEach(report.pointedShapes + ["Total"], id: \.self) { Text($0).hidden() }
-                Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total")
+        let dot = Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongerForeground)
+        return ZStack(alignment: .trailing) {
+            HStack(spacing: 0) {
+                ZStack {
+                    ForEach(report.pointedShapes + ["Total"], id: \.self) { Text($0) }
+                }
+                dot
+                ZStack {
+                    ForEach(line.shapes, id: \.self) { Text($0) }
+                }
             }
-            ZStack(alignment: .trailing) {
-                ForEach(line.shapes, id: \.self) { Text($0).hidden() }
-                Text(index.flatMap { line.points[safe: $0] } ?? line.total)
-            }
+            .hidden()
+            Text(dotted: [
+                Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total"),
+                Text(index.flatMap { line.points[safe: $0] } ?? line.total),
+            ], dot: .themeMutedStrongerForeground)
         }
         .font(.ui(.xs))
         .monospacedDigit()
@@ -606,7 +613,7 @@ private struct ActivityStatGrid: View {
                     .monospacedDigit()
                     .lineLimit(1)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(stat.detail)
+                Text(dotted: stat.detail, dot: .themeMutedStrongestForeground)
                     .font(.ui(.xxs))
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .monospacedDigit()
@@ -673,7 +680,7 @@ private struct ActivityHeading<Trailing: View>: View {
             if loading {
                 PlaceholderBar(width: 260, size: .xs)
             } else if let detail {
-                Text(detail)
+                Text(dotted: detail, dot: .themeMutedStrongerForeground)
                     .font(.ui(.xs))
                     .foregroundStyle(Color.themeMutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
@@ -714,12 +721,12 @@ private struct ActivityClientRow: View {
                         }
                     }
                     if beside {
-                        Text(dotted: ([client.client] + (client.detail.isEmpty ? [] : [client.detail])).map { Text(verbatim: $0) })
+                        Text(dotted: ([client.client] + (client.detail.isEmpty ? [] : [client.detail])).joined(separator: " · "), dot: .themeMutedStrongerForeground)
                             .lineLimit(1)
                     } else {
-                        Text(verbatim: client.client)
+                        Text(dotted: client.client, dot: .themeMutedStrongerForeground)
                         if !client.detail.isEmpty {
-                            Text(verbatim: client.detail)
+                            Text(dotted: client.detail, dot: .themeMutedStrongerForeground)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -732,7 +739,7 @@ private struct ActivityClientRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 ActivityBar(share: client.share, color: ActivityView.color(client.color, in: scheme))
                 HStack {
-                    Text(verbatim: client.summary)
+                    Text(dotted: client.summary, dot: .themeMutedForeground)
                         .foregroundStyle(Color.themeForeground)
                     Spacer(minLength: 8)
                     if let seen {
@@ -794,7 +801,7 @@ private struct ActivityLineRow: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(line.detail)
+                Text(dotted: line.detail, dot: .themeMutedStrongerForeground)
                     .foregroundStyle(Color.themeMutedForeground)
                     .lineLimit(1)
                 Text(line.turns.formatted())
@@ -854,7 +861,7 @@ private struct ActivityFeatureCard: View {
                     .foregroundStyle(Color.themeForeground)
                     .lineLimit(2)
                 if !feature.detail.isEmpty {
-                    Text(feature.detail)
+                    Text(dotted: feature.detail, dot: .themeMutedStrongerForeground)
                         .font(.ui(.xxs))
                         .foregroundStyle(Color.themeMutedForeground)
                         .lineLimit(1)
@@ -1070,7 +1077,7 @@ private struct ActivityHeatmap: View {
             Text(dotted: [Text(verbatim: cell.label)] + time + [
                 Text(cell.messages == 1 ? "1 message" : "\(cell.messages.formatted()) messages"),
                 Text(cell.turns == 1 ? "1 turn" : "\(cell.turns.formatted()) turns"),
-            ])
+            ], dot: .themeMutedStrongerForeground)
             .foregroundStyle(Color.themeMutedForeground)
             .fixedSize()
         }

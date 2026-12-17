@@ -22,7 +22,7 @@ use crate::store::usage::{
     FeatureLine, HeatmapShape, UsagePeriod,
 };
 use crate::theme::{Colors, ControlSize, IconSize, Layer, Opacity, Radius, Surface, TextSize, colors};
-use crate::ui::control::dotted;
+use crate::ui::control::dotted_in;
 use crate::ui::menu::Anchor;
 use crate::ui::motion::pulsing;
 use crate::ui::{
@@ -414,7 +414,8 @@ impl ActivityView {
         let totals = measure.totals(report);
         let label = index.and_then(|index| prepared.pointed.get(index)).cloned().unwrap_or_else(|| "Total".into());
         let total = index.and_then(|index| totals.points.get(index)).unwrap_or(&totals.total).clone();
-        let sum = holding(&totals.shapes, Some(total)).items_end().flex_shrink_0().font_features(tabular_numbers());
+        let sum =
+            holding(&totals.shapes, Some(total.clone())).items_end().flex_shrink_0().font_features(tabular_numbers());
         if !self.beside() {
             let head = div()
                 .py(px(8.))
@@ -442,6 +443,14 @@ impl ActivityView {
         }
         let mut labels = prepared.pointed_shapes.clone();
         labels.push("Total".into());
+        let roomed = div()
+            .flex()
+            .h_0()
+            .invisible()
+            .child(holding(&labels, None))
+            .child(" · ")
+            .child(holding(&totals.shapes, None));
+        let shown = dotted_in(format!("{label} · {total}"), c.muted_stronger_foreground);
         div()
             .flex()
             .items_start()
@@ -454,11 +463,13 @@ impl ActivityView {
                 div()
                     .flex_shrink_0()
                     .flex()
-                    .gap(px(6.))
+                    .flex_col()
+                    .items_end()
                     .whitespace_nowrap()
                     .text_color(c.muted_foreground)
-                    .child(holding(&labels, Some(label)).items_end().font_features(tabular_numbers()))
-                    .child(sum),
+                    .font_features(tabular_numbers())
+                    .child(roomed)
+                    .child(shown),
             )
             .into_any_element()
     }
@@ -611,12 +622,20 @@ impl ActivityView {
                 } else {
                     format!("{} · {}", client.client, client.detail)
                 };
-                about.child(div().whitespace_nowrap().overflow_hidden().text_ellipsis().child(dotted(line, c)))
+                about.child(
+                    div()
+                        .whitespace_nowrap()
+                        .overflow_hidden()
+                        .text_ellipsis()
+                        .child(dotted_in(line, c.muted_stronger_foreground)),
+                )
             })
             .when(!beside, |about| {
                 about
-                    .child(client.client.clone())
-                    .when(!client.detail.is_empty(), |about| about.child(div().child(client.detail.clone())))
+                    .child(dotted_in(client.client.clone(), c.muted_stronger_foreground))
+                    .when(!client.detail.is_empty(), |about| {
+                        about.child(div().child(dotted_in(client.detail.clone(), c.muted_stronger_foreground)))
+                    })
             });
         let summary = client.summary.clone();
         let seen = if client.active {
@@ -635,7 +654,7 @@ impl ActivityView {
             .text_size(TextSize::Xxs)
             .whitespace_nowrap()
             .font_features(tabular_numbers())
-            .child(div().text_color(c.foreground).child(summary))
+            .child(div().text_color(c.foreground).child(dotted_in(summary, c.muted_foreground)))
             .when_some(seen, |numbers, seen| numbers.child(div().text_color(c.muted_stronger_foreground).child(seen)));
         div()
             .px(px(14.))
@@ -834,9 +853,12 @@ impl ActivityView {
                 Surface::Background,
                 cx,
             ),
-            false => {
-                div().min_w_0().overflow_hidden().text_ellipsis().text_color(c.muted_foreground).child(dotted(said, c))
-            }
+            false => div()
+                .min_w_0()
+                .overflow_hidden()
+                .text_ellipsis()
+                .text_color(c.muted_foreground)
+                .child(dotted_in(said, c.muted_stronger_foreground)),
         };
         let key = div()
             .flex_shrink_0()
@@ -1059,7 +1081,12 @@ impl Render for ActivityView {
 
 /// What a section's heading says under its title.
 fn detail(text: impl Into<SharedString>, cx: &App) -> AnyElement {
-    div().text_size(TextSize::Xs).text_color(colors(cx).muted_foreground).child(text.into()).into_any_element()
+    let c = colors(cx);
+    div()
+        .text_size(TextSize::Xs)
+        .text_color(c.muted_foreground)
+        .child(dotted_in(text, c.muted_stronger_foreground))
+        .into_any_element()
 }
 
 /// A section's title, with what it says under it and a control placed as `place` says.
@@ -1117,7 +1144,11 @@ fn line_row(line: &ActivityLine, tint: Option<Hsla>, cx: &App) -> AnyElement {
                 })
                 .child(div().flex_1().min_w(px(8.)))
                 .child(
-                    div().flex_shrink_0().whitespace_nowrap().text_color(c.muted_foreground).child(line.detail.clone()),
+                    div()
+                        .flex_shrink_0()
+                        .whitespace_nowrap()
+                        .text_color(c.muted_foreground)
+                        .child(dotted_in(line.detail.clone(), c.muted_stronger_foreground)),
                 )
                 .child(
                     div()
@@ -1169,7 +1200,12 @@ fn stat_grid(stats: &[ActivityFact], columns: usize, value_size: TextSize, loadi
                     .text_ellipsis()
                     .child(stat.value.clone()),
             )
-            .child(div().text_size(TextSize::Xxs).text_color(c.muted_stronger_foreground).child(stat.detail.clone()))
+            .child(
+                div()
+                    .text_size(TextSize::Xxs)
+                    .text_color(c.muted_stronger_foreground)
+                    .child(dotted_in(stat.detail.clone(), c.muted_strongest_foreground)),
+            )
         })
         .collect();
     grid(cells, columns, 24., 20.).px(px(4.))
@@ -1204,7 +1240,7 @@ fn feature_row(feature: &FeatureLine, cx: &App) -> AnyElement {
                             .whitespace_nowrap()
                             .overflow_hidden()
                             .text_ellipsis()
-                            .child(feature.detail.clone()),
+                            .child(dotted_in(feature.detail.clone(), c.muted_stronger_foreground)),
                     )
                 }),
         )
