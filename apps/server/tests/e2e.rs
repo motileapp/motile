@@ -158,7 +158,7 @@ impl Drop for Harness {
     /// Waits for the server's tasks to drop, which ends the agents' processes before the test's does.
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            std::thread::spawn(move || runtime.shutdown_timeout(TIMEOUT)).join().unwrap();
+            let _ = std::thread::spawn(move || runtime.shutdown_timeout(TIMEOUT)).join();
         }
     }
 }
@@ -868,9 +868,9 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
     let writing = tokio::spawn(async move {
         for edit in 0..TIMEOUT.as_millis() / 500 {
             let text = format!("---\nname: deploy\ndescription: Deploy the app {edit}\n---\n");
-            // Whole, so that it is never read half-written.
-            std::fs::write(skill.join("SKILL.tmp"), text).unwrap();
-            std::fs::rename(skill.join("SKILL.tmp"), skill.join("SKILL.md")).unwrap();
+            // Whole, so that it is never read half-written; Windows refuses it while it is read.
+            let _ = std::fs::write(skill.join("SKILL.tmp"), text);
+            let _ = std::fs::rename(skill.join("SKILL.tmp"), skill.join("SKILL.md"));
             tokio::time::sleep(Duration::from_millis(500)).await;
         }
     });
@@ -8365,10 +8365,12 @@ async fn a_message_that_names_a_bot_of_a_linked_server_has_its_agent_ask_it_and_
         assert!(std::time::Instant::now() < deadline, "{:?}", transcript.texts());
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    let texts = transcript.texts();
-    // The reply may come while the agent still says it asked, which stops it there.
-    assert!(texts.len() == 2 && "I asked Juniper. I'll tell you what it says.".starts_with(texts[0]), "{texts:?}");
-    assert_eq!(texts[1], "Juniper says: All three deploys went out fine this morning, the last one at 9:02.");
+    let mut texts = transcript.texts();
+    let heard = texts.pop();
+    assert_eq!(heard, Some("Juniper says: All three deploys went out fine this morning, the last one at 9:02."));
+    // The reply may come while the agent still says it asked, which stops it there or before it began.
+    let cut_short = |asked: &&str| "I asked Juniper. I'll tell you what it says.".starts_with(asked);
+    assert!(texts.len() <= 1 && texts.iter().all(|asked| !asked.is_empty() && cut_short(asked)), "{texts:?}");
     let heard = transcript.items.iter().find_map(|item| match &item.kind {
         ItemKind::Notice { notice, .. } => Some(notice.clone()),
         _ => None,

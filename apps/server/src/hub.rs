@@ -4766,21 +4766,19 @@ impl Hub {
             None => return false,
         }
         let Ok(repository) = self.project_path(project_id).await else { return true };
-        let there = self
-            .each_thread(|live| (live.stored.thread.cwd == path).then(|| (live.stored.thread.id.clone(), live.works())))
-            .await;
         // An agent at work there, as a side chat can be, may still write what isn't committed.
-        if there.iter().any(|(_, works)| *works) {
-            return false;
-        }
-        for (thread_id, _) in there {
+        let Some(there) = self.idle_in(path).await else { return false };
+        for thread_id in there {
             self.let_go_of_folder(&thread_id).await;
         }
-        // What an agent wrote on its way out.
+        // What an agent wrote on its way out, or one that started meanwhile.
         match self.holds_work(path).await {
             Some(false) => {}
             Some(true) => return true,
             None => return false,
+        }
+        if self.idle_in(path).await.is_none() {
+            return false;
         }
         // Moved first, which Windows refuses whole while a program holds a file in it, where
         // deleting would leave half of it.
@@ -4796,6 +4794,15 @@ impl Hub {
         }
         git::prune_worktrees(&repository, &self.environment).await;
         true
+    }
+
+    /// The threads in the folder at `path`, while no agent works in it.
+    async fn idle_in(&self, path: &str) -> Option<Vec<String>> {
+        let there = self
+            .each_thread(|live| (live.stored.thread.cwd == path).then(|| (live.stored.thread.id.clone(), live.works())))
+            .await;
+        let idle = there.iter().all(|(_, works)| !works);
+        idle.then(|| there.into_iter().map(|(thread_id, _)| thread_id).collect())
     }
 
     /// Whether the worktree at `path` holds what isn't committed or pushed. `None` when git can't say.
