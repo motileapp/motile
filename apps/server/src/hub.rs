@@ -454,6 +454,9 @@ struct Live {
     preparing: Option<Preparing>,
     /// The item that ended a turn whose changes haven't been read yet.
     ended: Option<String>,
+    /// Reads what the last turn changed, which the next turn's start waits for: what its agent
+    /// changes would be counted as the last's.
+    reading_changes: Option<tokio::task::JoinHandle<()>>,
     /// Who stopped the turn, until it has ended.
     stopped_by: Actor,
     /// Who moved the thread to another account, until its next turn notes the handoff.
@@ -5287,7 +5290,11 @@ impl Hub {
         folder: String,
         prompt: String,
         preparation: Preparation,
+        reading_changes: Option<tokio::task::JoinHandle<()>>,
     ) {
+        if let Some(reading) = reading_changes {
+            let _ = reading.await;
+        }
         let made = match preparation {
             Preparation::MakeWorktree => self.make_worktree(&thread_id, &prompt).await,
             Preparation::SetUpAgain => self.set_up_again(&thread_id, &folder).await,
@@ -5331,7 +5338,8 @@ impl Hub {
         if thread.side_chat_of().is_some() {
             return;
         }
-        tokio::spawn(self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id));
+        let reading = tokio::spawn(self.clone().record_changes(thread.id.clone(), thread.cwd.clone(), item_id));
+        live.reading_changes = Some(reading);
     }
 
     /// Adds what a turn changed in the thread's folder to the item that ended it.
@@ -5624,7 +5632,9 @@ impl Hub {
         if preparation == Preparation::Snapshot && !snapshots {
             return self.start_agent(live, prompt, false);
         }
-        let preparing = self.clone().prepare_and_start(thread.id.clone(), thread.cwd.clone(), prompt, preparation);
+        let (thread_id, cwd) = (thread.id.clone(), thread.cwd.clone());
+        let preparing =
+            self.clone().prepare_and_start(thread_id, cwd, prompt, preparation, live.reading_changes.take());
         self.announce_working(live)?;
         let makes_worktree = preparation == Preparation::MakeWorktree;
         live.preparing = Some(Preparing { task: tokio::spawn(preparing).abort_handle(), makes_worktree });
@@ -6712,6 +6722,7 @@ impl Live {
             let_go_of: Vec::new(),
             preparing: None,
             ended: None,
+            reading_changes: None,
             stopped_by: Actor::Unknown,
             moved_by: Actor::Unknown,
             queued: Vec::new(),
