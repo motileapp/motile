@@ -155,9 +155,10 @@ struct Harness {
 }
 
 impl Drop for Harness {
+    /// Waits for the server's tasks to drop, which ends the agents' processes before the test's does.
     fn drop(&mut self) {
         if let Some(runtime) = self.runtime.take() {
-            runtime.shutdown_background();
+            std::thread::spawn(move || runtime.shutdown_timeout(TIMEOUT)).join().unwrap();
         }
     }
 }
