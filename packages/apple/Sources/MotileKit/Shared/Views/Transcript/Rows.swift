@@ -939,9 +939,14 @@ enum ChatText {
         return CTFontGetBoundingRectsForGlyphs(font as CTFont, .horizontal, &glyph, nil, 1).maxY
     }
 
-    /// Whether `text` laid out `width` wide is one line.
+    /// Whether `text` laid out `width` wide is one line. A table's line never is.
     static func isOneLine(_ text: NSAttributedString, width: CGFloat) -> Bool {
-        TextMeasure.lineTops(of: text, count: 2, width: width).count == 1
+        var table = false
+        text.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+            table = value != nil
+            stop.pointee = ObjCBool(table)
+        }
+        return !table && TextMeasure.lineTops(of: text, count: 2, width: width).count == 1
     }
 }
 
@@ -1279,21 +1284,45 @@ enum Typesetter {
     /// current one in its own colour. Nothing that changes the layout.
     static func found(_ text: NSAttributedString, _ marks: FoundMarks) -> NSAttributedString {
         let result = NSMutableAttributedString(attributedString: text)
+        var inTables: [Int: [(range: NSRange, current: Bool)]] = [:]
         for (index, range) in marks.ranges.enumerated() {
-            guard let shown = shownRange(range, in: text), NSMaxRange(shown) <= result.length else { continue }
             let current = index == marks.current
-            result.addAttribute(.motileFound, value: current, range: shown)
-            if current { result.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: shown) }
+            if let place = tablePlace(holding: range, in: text) {
+                inTables[place.location, default: []].append((range, current))
+                continue
+            }
+            guard let shown = shownRange(range, in: text), NSMaxRange(shown) <= result.length else { continue }
+            markFound(shown, current: current, in: result)
+        }
+        for (location, found) in inTables {
+            var place = NSRange()
+            guard let table = text.attribute(.motileTable, at: location, effectiveRange: &place) as? TableContent else { continue }
+            result.addAttribute(.motileTable, value: table.marked(found), range: place)
         }
         return result
     }
 
-    /// Where a range of the text the core sent is in the text as it shows. On iOS a table keeps
-    /// one line in place of its cells, so what follows it moves up, and what is in it isn't there.
+    static func markFound(_ range: NSRange, current: Bool, in text: NSMutableAttributedString) {
+        text.addAttribute(.motileFound, value: current, range: range)
+        if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
+    }
+
+    /// The line that keeps the place of the table a range of the text the core sent is in.
+    private static func tablePlace(holding range: NSRange, in text: NSAttributedString) -> NSRange? {
+        var holding: NSRange?
+        text.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: text.length)) { value, place, stop in
+            guard let table = value as? TableContent, NSLocationInRange(range.location, table.source) else { return }
+            holding = place
+            stop.pointee = true
+        }
+        return holding
+    }
+
+    /// Where a range of the text the core sent is in the text as it shows. A table keeps one line
+    /// in place of its cells, so what follows it moves up, and what is in it is on that line.
     static func shownRange(_ range: NSRange, in text: NSAttributedString) -> NSRange? {
-        #if os(iOS)
         var shift = 0
-        var shown: NSRange? = range
+        var inTable: NSRange?
         text.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: text.length)) { value, place, stop in
             guard let table = value as? TableContent else { return }
             if NSMaxRange(range) <= table.source.location {
@@ -1301,20 +1330,16 @@ enum Typesetter {
             } else if range.location >= NSMaxRange(table.source) {
                 shift += table.source.length - place.length
             } else {
-                shown = nil
+                inTable = place
                 stop.pointee = true
             }
         }
-        return shown.map { NSRange(location: $0.location - shift, length: $0.length) }
-        #else
-        return range
-        #endif
+        return inTable ?? NSRange(location: range.location - shift, length: range.length)
     }
 
     /// Where a place in the text as it shows is in the text the core sent, as `shownRange` turned
     /// round. A place in a table's line is the table's start.
     static func sentLocation(_ location: Int, in text: NSAttributedString) -> Int {
-        #if os(iOS)
         var shift = 0
         var sent: Int?
         text.enumerateAttribute(.motileTable, in: NSRange(location: 0, length: text.length)) { value, place, stop in
@@ -1329,52 +1354,11 @@ enum Typesetter {
             }
         }
         return sent ?? location + shift
-        #else
-        return location
-        #endif
     }
 
     /// The text as it is copied: what a table stands for instead of what holds its place.
     static func words(of text: NSAttributedString) -> String {
-        #if os(macOS)
-        return text.string
-        #else
-        return TableSetter.words(of: text)
-        #endif
+        TableSetter.words(of: text)
     }
 }
 
-#if os(macOS)
-/// Sets the cells of a table as the Mac's text system lays them out, in the text itself.
-struct TableSetter {
-    private var tables: [Int: NSTextTable] = [:]
-
-    mutating func set(_ para: JSON, style: NSMutableParagraphStyle) {
-        let columns = max(1, para.int("columns"))
-        let table = tables[para.int("table")] ?? {
-            let table = NSTextTable()
-            table.numberOfColumns = columns
-            table.collapsesBorders = true
-            table.hidesEmptyCells = false
-            table.layoutAlgorithm = .automaticLayoutAlgorithm
-            tables[para.int("table")] = table
-            return table
-        }()
-        let block = NSTextTableBlock(
-            table: table,
-            startingRow: para.int("row"),
-            rowSpan: 1,
-            startingColumn: para.int("column"),
-            columnSpan: 1
-        )
-        block.setWidth(6, type: .absoluteValueType, for: .padding)
-        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
-        block.setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
-        block.setWidth(1, type: .absoluteValueType, for: .border, edge: .maxY)
-        block.setBorderColor(Theme.border)
-        style.textBlocks = [block]
-    }
-
-    func finished(_ text: NSMutableAttributedString, paras: [JSON]) -> NSAttributedString { text }
-}
-#endif

@@ -16,6 +16,7 @@ use motile_core::render::rows::{
 };
 use motile_protocol::wire::{Ask, ToolStatus};
 
+use super::columns::{self, CellText};
 use super::find::{self, Marks};
 use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outline};
 use super::model::RowModel;
@@ -296,15 +297,10 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
     }
     let plain = Plain { family: theme::UI_FONT, size, color, weight, heading };
     let found = marks.map(|marks| marks.in_text(&para.text, para.source)).unwrap_or_default();
-    let message = Message { text: &para.text, links: para.links.clone(), skills: para.chips.clone() };
-    let shown = with_skill_chips(message, cx);
-    let moved = |range: &Range<usize>| if para.chips.is_empty() { Some(range.clone()) } else { shown.moved(range) };
-    let styled: Vec<(Range<usize>, u32)> =
-        para.runs.iter().filter_map(|(range, bits)| Some((moved(range)?, *bits))).collect();
+    let (shown, styled, runs) = shown_para(para, plain, cx);
     let found: Vec<(Range<usize>, bool)> =
-        found.iter().filter_map(|(range, current)| Some((moved(range)?, *current))).collect();
+        found.iter().filter_map(|(range, current)| Some((para_moved(para, &shown, range)?, *current))).collect();
     let text = SharedString::from(shown.text);
-    let runs = with_skill_names(text_runs(&text, &styled, &shown.links, plain, cx), &shown.labels, &shown.faces, cx);
     let code: Vec<Range<usize>> =
         styled.iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range.clone()).collect();
     crate::ui::rich_text::RichText::with_runs(id, text.clone(), runs)
@@ -320,6 +316,25 @@ fn paragraph(id: ElementId, para: &TextPara, look: ParaLook, marks: Option<&Mark
         .when(fitted, |text| text.fitted())
         .trailing(trailing)
         .into_any_element()
+}
+
+/// The style bits of a text's ranges.
+type Styles = Vec<(Range<usize>, u32)>;
+
+/// A paragraph's text as it is shown, its skills on chips, the styles of its ranges and its runs.
+fn shown_para(para: &TextPara, plain: Plain, cx: &App) -> (Shown, Styles, Vec<TextRun>) {
+    let message = Message { text: &para.text, links: para.links.clone(), skills: para.chips.clone() };
+    let shown = with_skill_chips(message, cx);
+    let styled: Styles =
+        para.runs.iter().filter_map(|(range, bits)| Some((para_moved(para, &shown, range)?, *bits))).collect();
+    let runs =
+        with_skill_names(text_runs(&shown.text, &styled, &shown.links, plain, cx), &shown.labels, &shown.faces, cx);
+    (shown, styled, runs)
+}
+
+/// Bytes of a paragraph's text as bytes of the text it shows.
+fn para_moved(para: &TextPara, shown: &Shown, range: &Range<usize>) -> Option<Range<usize>> {
+    if para.chips.is_empty() { Some(range.clone()) } else { shown.moved(range) }
 }
 
 /// The room the Mac keeps after each line of an error or a thought.
@@ -758,7 +773,7 @@ fn quoting(model: &RowModel, ctx: &RowContext, cx: &App) -> Option<Quoting> {
 }
 
 /// A reply's prose: its paragraphs as the Mac sets them.
-fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
+fn prose_row(model: &RowModel, ctx: &RowContext, window: &Window, cx: &App) -> AnyElement {
     let Some(prepared) = &model.prose else { return div().into_any_element() };
     let above = model.above();
     let row_id = model.row.id.clone();
@@ -778,7 +793,10 @@ fn prose_row(model: &RowModel, ctx: &RowContext, cx: &App) -> AnyElement {
         &copy,
         quote,
         Surface::Background,
+        colors(cx).background,
+        ctx.width,
         ctx.found.get(&row_id),
+        window,
         cx,
     );
     let grown = ctx.grown.get(&row_id).copied();
@@ -996,9 +1014,10 @@ impl ProseSet {
 }
 
 /// Prose's blocks as a column, its code boxes with the copy buttons `copy` makes, its words quoted
-/// with `quote` where they can be, on `surface`. A `chat`'s, in a bubble, is in the text's colour
-/// and as wide as its widest line, and keeps the `trailing` room its message's time takes. Its
-/// file chips open in the home folder of the group chat's `member` that wrote it.
+/// with `quote` where they can be, on `surface`, its tables scrolling past `width` into `ground`. A
+/// `chat`'s, in a bubble, is in the text's colour and as wide as its widest line, and keeps the
+/// `trailing` room its message's time takes. Its file chips open in the home folder of the group
+/// chat's `member` that wrote it.
 #[allow(clippy::too_many_arguments)]
 pub fn prose_blocks(
     row_id: &str,
@@ -1010,7 +1029,10 @@ pub fn prose_blocks(
     copy: &dyn Fn(&str, &SharedString) -> AnyElement,
     quote: Option<Quoting>,
     surface: Surface,
+    ground: Hsla,
+    width: f32,
     marks: Option<&Marks>,
+    window: &Window,
     cx: &App,
 ) -> Div {
     let c = colors(cx);
@@ -1107,7 +1129,7 @@ pub fn prose_blocks(
             ProseBlock::Table { columns, rows, extra_above } => {
                 let place =
                     TablePlace { row_id, index, key, quote: quote.clone(), member: member.map(SharedString::new) };
-                table(place, *columns, rows, *extra_above, last, marks, cx).into_any_element()
+                table(place, *columns, rows, *extra_above, last, width, ground, marks, window, cx).into_any_element()
             }
         };
         column = column.child(element);
@@ -1137,56 +1159,77 @@ struct TablePlace<'a> {
     member: Option<SharedString>,
 }
 
-/// A table as the Mac's text lays one out: each column as wide as its widest cell while they fit,
-/// narrower ones whole when they don't, and a line under every cell.
+/// A table whose columns are each as wide as their widest cell while they fit, and never narrower
+/// than their widest word, so that its words only wrap between them. One that doesn't fit `width`
+/// scrolls sideways, fading into its `ground`.
+#[allow(clippy::too_many_arguments)]
 fn table(
     place: TablePlace,
     columns: usize,
     rows: &[Vec<TableCell>],
     extra_above: f32,
     last: bool,
+    width: f32,
+    ground: Hsla,
     marks: Option<&Marks>,
+    window: &Window,
     cx: &App,
 ) -> impl IntoElement {
+    const SIDE: f32 = 10.;
     let c = colors(cx);
     let TablePlace { row_id, index, key, quote, member } = place;
-    let quote = &quote;
-    let member = &member;
-    let cells = rows.iter().enumerate().flat_map(|(row_index, cells)| {
-        (0..columns).map(move |column| {
-            let cell = cells.get(column);
-            div().min_w_0().px(px(10.)).pt(px(6.)).pb(px(6. + 3.)).border_b_1().border_color(c.border).when_some(
-                cell,
-                |slot, cell| {
-                    let weight = if cell.header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-                    let color = if cell.header { c.foreground } else { c.muted_foreground };
-                    let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
-                    let look = ParaLook {
-                        size: TextSize::Sm,
-                        weight,
-                        color,
-                        heading: cell.header,
-                        key,
-                        quote: quote.clone(),
-                        fitted: false,
-                        trailing: None,
-                        member: member.clone(),
-                    };
-                    slot.child(
-                        text_box(TextSize::Sm, 18.6)
-                            .text_color(color)
-                            .when(cell.align == 1, |text| text.text_center())
-                            .when(cell.align == 2, |text| text.text_right())
-                            .child(paragraph(id.into(), &cell.para, look, marks, cx)),
-                    )
-                },
+    let weight = |header: bool| if header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+    let set = |cell: &TableCell| {
+        let plain = Plain {
+            family: theme::UI_FONT,
+            size: TextSize::Sm,
+            color: c.foreground,
+            weight: weight(cell.header),
+            heading: cell.header,
+        };
+        let (shown, styled, runs) = shown_para(&cell.para, plain, cx);
+        let code = styled.into_iter().filter(|(_, bits)| prose::is_code(*bits)).map(|(range, _)| range).collect();
+        CellText { text: shown.text.into(), runs, code }
+    };
+    let widths = columns::markdown_widths(rows, columns, SIDE * 2., TextSize::Sm.into(), width, set, window);
+    let total: f32 = widths.iter().sum();
+    let body = rows.iter().enumerate().map(|(row_index, cells)| {
+        div().flex().border_b_1().border_color(c.border).children(widths.iter().enumerate().map(|(column, width)| {
+            let slot = div().w(px(*width)).flex_none().px(px(SIDE)).pt(px(6.)).pb(px(6. + 3.));
+            let Some(cell) = cells.get(column) else { return slot };
+            let color = if cell.header { c.foreground } else { c.muted_foreground };
+            let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
+            let look = ParaLook {
+                size: TextSize::Sm,
+                weight: weight(cell.header),
+                color,
+                heading: cell.header,
+                key,
+                quote: quote.clone(),
+                fitted: false,
+                trailing: None,
+                member: member.clone(),
+            };
+            slot.child(
+                text_box(TextSize::Sm, 18.6)
+                    .text_color(color)
+                    .when(cell.align == 1, |text| text.text_center())
+                    .when(cell.align == 2, |text| text.text_right())
+                    .child(paragraph(id.into(), &cell.para, look, marks, cx)),
             )
-        })
+        }))
     });
-    div()
-        .pt(px(extra_above))
-        .when(!last, |table| table.pb(px(prose::BLOCK_GAP)))
-        .child(div().grid().grid_cols_max_content(columns.max(1) as u16).children(cells))
+    let grid = div().w(px(total)).flex().flex_col().children(body);
+    let found = marks.and_then(|marks| {
+        let holds =
+            |cell: &TableCell| marks.in_text(&cell.para.text, cell.para.source).iter().any(|(_, current)| *current);
+        rows.iter().enumerate().find_map(|(row, cells)| cells.iter().position(holds).map(|column| (row, column)))
+    });
+    let span = found
+        .filter(|(_, column)| *column < widths.len())
+        .map(|(row, column)| (row, widths[..column].iter().sum(), widths[column]));
+    let scroll = Sideways::new(SharedString::from(format!("{row_id}-table-{index}")), grid).fades(ground).reveals(span);
+    div().pt(px(extra_above)).when(!last, |table| table.pb(px(prose::BLOCK_GAP))).child(scroll)
 }
 
 /// Under a message or a reply: a button that copies it, one that answers it where it can be
@@ -3303,7 +3346,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
                 Message { text, links: prose::link_ranges(text, links), skills: prose::skill_ranges(text, skills) };
             user_row(model, message, &files, *at, *collapsible, *avatar, sender, ctx, window, cx)
         }
-        RowKind::Prose { .. } => prose_row(model, ctx, cx),
+        RowKind::Prose { .. } => prose_row(model, ctx, window, cx),
         RowKind::Code { language, code, .. } => code_row(model, language, code, ctx, cx),
         RowKind::Ui { .. } => super::openui::ui_row(model, ctx, window, cx),
         RowKind::Tool { .. } | RowKind::Thinking { .. } | RowKind::Group { .. } | RowKind::Fold { .. } => {

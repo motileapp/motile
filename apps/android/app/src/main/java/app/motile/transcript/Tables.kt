@@ -1,6 +1,7 @@
 package app.motile.transcript
 
 import androidx.compose.foundation.horizontalScroll
+import app.motile.ui.fadesHiddenSides
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
@@ -26,8 +27,8 @@ import app.motile.theme.LocalPalette
 import app.motile.ui.ContextMenuArea
 
 /**
- * A table of a reply: its columns are as wide as their widest cell, up to a limit past which a
- * cell wraps, and it scrolls sideways when it is wider than the column. Held, it offers to copy it.
+ * A table of a reply: its columns share the width it has without breaking a word, as wide as their widest cell when they all fit.
+ * When even their widest words don't, it scrolls sideways, fading at a side with more past it. Held, it offers to copy it.
  */
 @Composable
 fun TableView(
@@ -37,8 +38,10 @@ fun TableView(
     /** Where each row ends, for the lines under them, as the last layout placed them. */
     val rowEnds = remember(table) { mutableListOf<Int>() }
     val style = TextStyle(lineHeight = (13f * scale * 1.2f + 3).sp)
+    val room = remember { TableRoom() }
+    val scroll = rememberScrollState()
     ContextMenuArea(items = { item("Copy Table", Symbol.Copy) { Platform.copy(table.words) } }, modifier = modifier) {
-        Box(Modifier.horizontalScroll(rememberScrollState())) {
+        Box(Modifier.tellsTableRoom(room).fadesHiddenSides(scroll).horizontalScroll(scroll)) {
             Layout(
                 content = {
                     table.cells.forEachIndexed { rowIndex, row ->
@@ -63,16 +66,20 @@ fun TableView(
                 val side = TableView.sidePadding.roundToPx()
                 val rowPadding = TableView.rowPadding.roundToPx()
                 val line = 1.dp.roundToPx()
-                val widest = scaled(240f).dp.roundToPx()
-                val widths = IntArray(columns) { TableView.minColumn.roundToPx() }
+                val narrowest = TableView.minColumn.roundToPx().toFloat()
+                val least = FloatArray(columns) { narrowest }
+                val most = FloatArray(columns) { narrowest }
                 var index = 0
                 for (row in table.cells) {
                     row.forEachIndexed { column, _ ->
-                        val natural = measurables[index].maxIntrinsicWidth(Constraints.Infinity) + 2 * side + line
-                        widths[column] = maxOf(widths[column], minOf(natural, widest + 2 * side))
-                        index += 1
+                        val cell = measurables[index++]
+                        val word = cell.minIntrinsicWidth(Constraints.Infinity) + 2 * side + line
+                        least[column] = maxOf(least[column], word.toFloat())
+                        most[column] = maxOf(most[column], least[column], (cell.maxIntrinsicWidth(Constraints.Infinity) + 2 * side + line).toFloat())
                     }
                 }
+                val cap = (scaled(240f).dp.roundToPx() + 2 * side).toFloat()
+                val widths = TableColumns.widths(least, most, room.shown, List(columns) { cap }, stretches = false)
                 index = 0
                 val placed = table.cells.map { row ->
                     row.mapIndexed { column, _ ->

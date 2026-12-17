@@ -232,6 +232,8 @@ struct SidewaysState {
     sideways: Option<bool>,
     /// How wide the content and the box were when it was last moved to its end.
     ended: Option<(f32, f32)>,
+    /// The span of the content last brought into sight, with what it held.
+    revealed: Option<(usize, f32, f32)>,
 }
 
 impl SidewaysState {
@@ -259,6 +261,28 @@ impl SidewaysState {
         }
         self.offset = (self.offset - dx).clamp(0., self.overflow());
         true
+    }
+
+    /// Moves as little as brings the span `width` wide from `left` of the content into sight, clear
+    /// of the fades, once for each span and what it holds (`which`). Says whether it moved.
+    fn reveal(&mut self, span: (usize, f32, f32), fade: f32) -> bool {
+        if self.revealed == Some(span) {
+            return false;
+        }
+        self.revealed = Some(span);
+        let (_, left, width) = span;
+        let seen = f32::from(self.viewport.size.width);
+        let offset = if left - fade < self.offset {
+            left - fade
+        } else if left + width + fade > self.offset + seen {
+            (left + width + fade - seen).min(left - fade)
+        } else {
+            self.offset
+        };
+        let offset = offset.clamp(0., self.overflow());
+        let moved = (offset - self.offset).abs() > 0.5;
+        self.offset = offset;
+        moved
     }
 }
 
@@ -295,6 +319,7 @@ pub struct Sideways {
     child: AnyElement,
     fade: Option<Hsla>,
     from_end: bool,
+    reveal: Option<(usize, f32, f32)>,
 }
 
 /// How far what scrolls sideways fades into its ground at a side with more past it.
@@ -302,7 +327,7 @@ const SIDEWAYS_FADE: f32 = 16.;
 
 impl Sideways {
     pub fn new(id: impl Into<ElementId>, child: impl IntoElement) -> Self {
-        Self { id: id.into(), child: child.into_any_element(), fade: None, from_end: false }
+        Self { id: id.into(), child: child.into_any_element(), fade: None, from_end: false, reveal: None }
     }
 
     /// Starts at its end, and goes there again whenever its content's or its own width changes.
@@ -314,6 +339,13 @@ impl Sideways {
     /// Fades it into `ground` at a side with more past it, so that it shows there is more.
     pub fn fades(mut self, ground: Hsla) -> Self {
         self.fade = Some(ground);
+        self
+    }
+
+    /// Scrolls as little as brings the span `width` wide from `left` of its content into sight,
+    /// whenever the span or what it holds (`which`) changes.
+    pub fn reveals(mut self, span: Option<(usize, f32, f32)>) -> Self {
+        self.reveal = span;
         self
     }
 }
@@ -328,7 +360,7 @@ impl RenderOnce for Sideways {
         };
         let (inner, outer, wheel) = (scroll.clone(), scroll.clone(), scroll.clone());
         let (laid_out, scrolled) = (state.clone(), state);
-        let (fades, from_end) = (self.fade.is_some(), self.from_end);
+        let (fades, from_end, reveal) = (self.fade.is_some(), self.from_end, self.reveal);
         let gradient = |left: bool, ground: Hsla| {
             let (from, to) = if left { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
             linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))
@@ -376,6 +408,16 @@ impl RenderOnce for Sideways {
                     drop(state);
                     laid_out.update(cx, |_, cx| cx.notify());
                     return;
+                }
+                let fade = if fades { SIDEWAYS_FADE } else { 0. };
+                match reveal {
+                    Some(span) if state.reveal(span, fade) => {
+                        drop(state);
+                        laid_out.update(cx, |_, cx| cx.notify());
+                        return;
+                    }
+                    Some(_) => {}
+                    None => state.revealed = None,
                 }
                 // The fade past the right is drawn again once it is known whether more lies there.
                 let faded = fades && (now - offset > 0.5) != (overflow - offset > 0.5);
@@ -895,5 +937,29 @@ pub fn paint_corners(bounds: Bounds<Pixels>, radius: f32, color: Hsla, window: &
         if let Ok(path) = path.build() {
             window.paint_path(path, color);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::{Bounds, point, px, size};
+
+    use super::SidewaysState;
+
+    #[test]
+    fn a_span_comes_into_sight_moving_as_little_as_it_can() {
+        let viewport = Bounds::new(point(px(0.), px(0.)), size(px(300.), px(100.)));
+        let mut state = SidewaysState { viewport, content: 1000., ..SidewaysState::default() };
+        assert!(!state.reveal((0, 50., 100.), 16.));
+        assert!(state.reveal((0, 600., 100.), 16.));
+        assert_eq!(state.offset, 416.);
+        assert!(state.reveal((0, 100., 50.), 16.));
+        assert_eq!(state.offset, 84.);
+        assert!(!state.reveal((0, 100., 50.), 16.));
+        state.offset = 500.;
+        assert!(state.reveal((1, 100., 50.), 16.));
+        assert_eq!(state.offset, 84.);
+        assert!(state.reveal((2, 600., 400.), 16.));
+        assert_eq!(state.offset, 584.);
     }
 }

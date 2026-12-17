@@ -1,11 +1,8 @@
 package app.motile.panel
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -54,7 +51,6 @@ import app.motile.theme.TextSize
 import app.motile.theme.iconSize
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
-import app.motile.theme.LocalSurface
 import app.motile.theme.Radius
 import app.motile.theme.SurfaceBox
 import app.motile.theme.Theme
@@ -70,6 +66,7 @@ import app.motile.ui.LocalCloseModal
 import app.motile.ui.Segmented
 import app.motile.ui.Text
 import app.motile.ui.TextArea
+import app.motile.transcript.TableView
 
 /** The look of a button as the core names it. */
 fun buttonVariant(style: String): ButtonVariant = when (style) {
@@ -213,7 +210,7 @@ private fun ProseView(parts: List<ProsePart>) {
                 }
                 is ProsePart.Rule -> Box(top.padding(vertical = 4.dp).fillMaxWidth().height(1.dp).background(palette.border))
                 is ProsePart.Code -> CodeBox(part.text, top.padding(start = part.indent.dp))
-                is ProsePart.Table -> TableView(part, top)
+                is ProsePart.Table -> TableView(part.block, top)
             }
         }
     }
@@ -227,24 +224,6 @@ private fun Modifier.quoteBars(depth: Int, color: androidx.compose.ui.graphics.C
         val width = 3.dp.toPx()
         for (level in 0 until depth) {
             drawRect(color, Offset(-step * (depth - level), 0f), Size(width, size.height))
-        }
-    }
-}
-
-@Composable
-private fun TableView(table: ProsePart.Table, modifier: Modifier) {
-    val surface = LocalSurface.current
-    val shape = RoundedCornerShape(Radius.md)
-    Box(modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        Column(Modifier.width(IntrinsicSize.Max).border(1.dp, surface.border, shape)) {
-            for ((index, row) in table.rows.withIndex()) {
-                if (index > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(surface.border))
-                Row {
-                    for (cell in row) {
-                        Text(cell.text, Modifier.width(160.dp).padding(horizontal = 8.dp, vertical = 5.dp), align = cell.align)
-                    }
-                }
-            }
         }
     }
 }

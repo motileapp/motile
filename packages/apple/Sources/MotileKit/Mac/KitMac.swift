@@ -641,6 +641,7 @@ final class RowTextView: PointerTextView {
     var inProgram = false
     private var shownSelection: NSRange?
     private var system: TextSystem!
+    private var tables: [TableView] = []
 
     static func make(wraps: Bool = true, trimsLineRoom: Bool = true) -> RowTextView {
         let system = TextSystem(trimsLineRoom: trimsLineRoom)
@@ -664,7 +665,27 @@ final class RowTextView: PointerTextView {
 
     var content: NSAttributedString {
         get { system.storage }
-        set { system.update(to: newValue) }
+        set {
+            system.update(to: newValue)
+            needsLayout = true
+        }
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let boxes = tableBoxes()
+        guard !(tables.isEmpty && boxes.isEmpty) else { return }
+        tables = TableView.place(boxes, in: self, reusing: tables)
+    }
+
+    /// Where each table goes, over the line that keeps its place.
+    func tableBoxes() -> [(frame: CGRect, table: TableContent)] {
+        system.tableBoxes(origin: textContainerOrigin)
     }
 
     /// The room beside the text, inside the view.
@@ -718,7 +739,7 @@ final class RowTextView: PointerTextView {
     override func writeSelection(to pboard: NSPasteboard, types: [NSPasteboard.PasteboardType]) -> Bool {
         guard super.writeSelection(to: pboard, types: types) else { return false }
         guard types.contains(where: \.isPlainText), let storage = textStorage else { return true }
-        let selected = selectedRanges.map { storage.attributedSubstring(from: $0.rangeValue).withSkillNames }
+        let selected = selectedRanges.map { Typesetter.words(of: storage.attributedSubstring(from: $0.rangeValue).skillsWritten) }
         pboard.setString(TextSystem.withLineBreaks(selected.joined(separator: "\n")), forType: .string)
         return true
     }
@@ -796,10 +817,14 @@ final class RowTextView: PointerTextView {
             return openCard(of: mention, at: range, place: place)
         }
         guard let url = link as? URL else { return super.clicked(onLink: link, at: charIndex) }
+        open(url)
+    }
+
+    func open(_ url: URL) {
         if onLink?(url) == true { return }
         if let file = FileLink(url: url) { return onFileLink?(file) ?? () }
         if let quote = textStorage?.quoteLink(to: url) { return onQuoteLink?(quote) ?? () }
-        guard let thread = ThreadLink(url: url), let onThreadLink else { return super.clicked(onLink: link, at: charIndex) }
+        guard let thread = ThreadLink(url: url), let onThreadLink else { return Platform.open(url) }
         onThreadLink(thread)
     }
 
@@ -826,7 +851,7 @@ final class RowTextView: PointerTextView {
             items.append(copy)
         }
         if let onQuote, let storage = textStorage {
-            let words = TextSystem.withLineBreaks(storage.attributedSubstring(from: selected).withSkillNames)
+            let words = TextSystem.withLineBreaks(Typesetter.words(of: storage.attributedSubstring(from: selected).skillsWritten))
             items.append(quoteItem("Quote", symbol: .quote) { onQuote(words) })
             if let onSideChat { items.append(quoteItem("Side Chat", symbol: .messagesSquare) { onSideChat(words) }) }
         }
@@ -921,6 +946,17 @@ final class SidewaysScrollView: NSScrollView {
     func rewind() {
         guard contentView.bounds.minX != 0 else { return }
         contentView.scroll(to: .zero)
+        reflectScrolledClipView(contentView)
+    }
+
+    /// Scrolls as little as brings the span of the content into sight.
+    func reveal(_ span: ClosedRange<CGFloat>) {
+        tile()
+        let shown = contentView.bounds
+        let x = span.upperBound > shown.maxX ? min(span.lowerBound, span.upperBound - shown.width) : min(shown.minX, span.lowerBound)
+        let offset = max(0, min(x, (documentView?.frame.width ?? 0) - shown.width))
+        guard offset != shown.minX else { return }
+        contentView.scroll(to: NSPoint(x: offset, y: 0))
         reflectScrolledClipView(contentView)
     }
 

@@ -895,6 +895,7 @@ fn search_url(words: &str) -> String {
 // draws a reply but at the panel's size.
 
 use crate::theme::{self, TextSize, colors};
+use crate::transcript::columns::{CellText, markdown_widths};
 use crate::transcript::prose::{self, ParaStyle, PreparedProse, ProseBlock, TextPara};
 
 fn panel_font(family: &str, weight: FontWeight, italic: bool) -> Font {
@@ -1096,30 +1097,73 @@ pub fn prose_blocks(
             ProseBlock::Table { columns, rows, extra_above } => div()
                 .pt(px(*extra_above))
                 .when(!last, |block| block.pb(px(8.)))
-                .child(div().id(block_id.clone()).overflow_x_scroll().child(div().flex().flex_col().children(
-                    rows.iter().enumerate().map(|(row_index, cells)| {
-                        div().flex().border_b_1().border_color(c.border).children((0..*columns).map(|column| {
-                            let cell = cells.get(column);
-                            div().flex_1().min_w(px(60.)).px(px(8.)).py(px(5.)).when_some(cell, |slot, cell| {
-                                let weight = if cell.header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-                                let color = c.foreground;
-                                slot.text_size(size).line_height(px(line)).text_color(color).child(prose_paragraph(
-                                    SharedString::from(format!("{block_id}-{row_index}-{column}")).into(),
-                                    &cell.para,
-                                    color,
-                                    weight,
-                                    &on_link,
-                                    cx,
-                                ))
-                            })
-                        }))
-                    }),
-                )))
+                .child(ProseTable {
+                    id: block_id,
+                    columns: *columns,
+                    rows: rows.clone(),
+                    size,
+                    line,
+                    ground: surface.color(c),
+                    on_link: on_link.clone(),
+                })
                 .into_any_element(),
         };
         column = column.child(element);
     }
     column
+}
+
+/// A table of prose, its columns as wide as their widest cell up to a scrolling table's, and never
+/// narrower than their widest word, scrolling sideways past the panel's width.
+#[derive(IntoElement)]
+struct ProseTable {
+    id: SharedString,
+    columns: usize,
+    rows: Vec<Vec<prose::TableCell>>,
+    size: TextSize,
+    line: f32,
+    ground: Hsla,
+    on_link: OnLink,
+}
+
+impl RenderOnce for ProseTable {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        const SIDE: f32 = 8.;
+        let c = colors(cx);
+        let weight = |header: bool| if header { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
+        let set = |cell: &prose::TableCell| CellText {
+            text: cell.para.text.clone(),
+            runs: prose_runs(&cell.para, c.foreground, weight(cell.header), cx),
+            code: cell
+                .para
+                .runs
+                .iter()
+                .filter(|(_, bits)| prose::is_code(*bits))
+                .map(|(range, _)| range.clone())
+                .collect(),
+        };
+        let widths = markdown_widths(&self.rows, self.columns, SIDE * 2., self.size.into(), 0., set, window);
+        let total: f32 = widths.iter().sum();
+        let body = self.rows.iter().enumerate().map(|(row_index, cells)| {
+            div().flex().border_b_1().border_color(c.border).children(widths.iter().enumerate().map(
+                |(column, width)| {
+                    let slot = div().w(px(*width)).flex_none().px(px(SIDE)).py(px(5.));
+                    let Some(cell) = cells.get(column) else { return slot };
+                    let id = SharedString::from(format!("{}-{row_index}-{column}", self.id));
+                    let paragraph =
+                        prose_paragraph(id.into(), &cell.para, c.foreground, weight(cell.header), &self.on_link, cx);
+                    slot.text_size(self.size)
+                        .line_height(px(self.line))
+                        .text_color(c.foreground)
+                        .when(cell.align == 1, |slot| slot.text_center())
+                        .when(cell.align == 2, |slot| slot.text_right())
+                        .child(paragraph)
+                },
+            ))
+        });
+        let table = div().w(px(total)).flex().flex_col().children(body);
+        crate::transcript::kit::Sideways::new(self.id.clone(), table).fades(self.ground)
+    }
 }
 
 #[cfg(test)]

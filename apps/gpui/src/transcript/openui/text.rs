@@ -81,7 +81,7 @@ pub fn text(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Sta
             window,
             app,
         ),
-        UiKind::Markdown { blocks } => markdown(element, &node.id, blocks, cx, app),
+        UiKind::Markdown { blocks } => markdown(element, &node.id, blocks, cx, window, app),
         UiKind::Quote { text, cite } => {
             let c = colors(app);
             let words = rich(id("text"), text, Look::new(BODY, c.muted_foreground), cx, app);
@@ -586,7 +586,14 @@ fn item_marker(
     }
 }
 
-fn markdown(element: Stateful<Div>, id: &str, blocks: &[MarkdownBlock], cx: &UiCx, app: &App) -> Stateful<Div> {
+fn markdown(
+    element: Stateful<Div>,
+    id: &str,
+    blocks: &[MarkdownBlock],
+    cx: &UiCx,
+    window: &Window,
+    app: &App,
+) -> Stateful<Div> {
     let parts: Vec<AnyElement> = blocks
         .iter()
         .enumerate()
@@ -596,8 +603,12 @@ fn markdown(element: Stateful<Div>, id: &str, blocks: &[MarkdownBlock], cx: &UiC
                 MarkdownBlock::Prose { prose: text } => {
                     let prepared = prose::prepare(text);
                     let copy = |id: &str, code: &SharedString| copy(id, code, cx);
-                    rows::prose_blocks(&key, &prepared, false, None, None, cx.key, &copy, None, cx.surface, None, app)
-                        .into_any_element()
+                    let ground = cx.ground.unwrap_or_else(|| cx.surface.color(colors(app)));
+                    rows::prose_blocks(
+                        &key, &prepared, false, None, None, cx.key, &copy, None, cx.surface, ground, cx.width, None,
+                        window, app,
+                    )
+                    .into_any_element()
                 }
                 MarkdownBlock::Code { language, code, spans } => {
                     let shown = CodeBox {

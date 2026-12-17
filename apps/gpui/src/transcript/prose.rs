@@ -208,10 +208,14 @@ pub fn prepare(prose: &Prose) -> PreparedProse {
         } else {
             0.
         };
-        previous = Some(para);
-        if !plain.is_empty() {
+        let beside = matches!(para.kind, ParaKind::Cell { column, .. } if column > 0)
+            && matches!(previous.map(|previous| &previous.kind), Some(ParaKind::Cell { .. }));
+        if beside {
+            plain.push('\t');
+        } else if !plain.is_empty() {
             plain.push('\n');
         }
+        previous = Some(para);
         plain.push_str(&piece.text);
 
         let runs: Vec<(Range<usize>, u32)> = prose
@@ -531,5 +535,6 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert!(rows[0][0].header);
         assert_eq!(rows[1][1].para.text.as_ref(), "2");
+        assert_eq!(prepared.plain, "a\tb\n1\t2");
     }
 }
