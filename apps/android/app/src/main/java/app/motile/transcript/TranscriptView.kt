@@ -78,8 +78,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -91,7 +89,6 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import app.motile.DemoHooks
 import app.motile.LocalStore
-import app.motile.composer.composerSurface
 import app.motile.core.AppStore
 import app.motile.core.FindFrom
 import app.motile.core.TranscriptModel
@@ -103,15 +100,13 @@ import app.motile.panel.DiffScope
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Palette
-import app.motile.theme.ShadowSize
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
 import app.motile.ui.Icon
+import app.motile.ui.JumpButton
 import app.motile.ui.drawFace
-import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.pressesAtOnce
 import kotlin.math.floor
@@ -1009,25 +1004,6 @@ private fun Modifier.fades(top: Dp, topFade: Dp, bottomFade: Dp): Modifier =
  * A round button with an arrow over the rows, which brings the view to the end over the composer, or to the top under the top bar.
  * It shows the spinner while it waits for the rows it goes to.
  */
-@Composable
-private fun JumpButton(symbol: Symbol, label: String, modifier: Modifier, pending: Boolean = false, onClick: () -> Unit) {
-    val palette = LocalPalette.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    Box(
-        modifier
-            .size(TranscriptView.jumpButtonSide)
-            .composerSurface(CircleShape, ShadowSize.Md)
-            .background(if (pressed) palette.borderComposer else Color.Transparent, CircleShape)
-            .semantics { contentDescription = label }
-            .pressesAtOnce(interaction)
-            .clickable(interaction, null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (pending) Spinner(IconSize.Lg, color = palette.foreground) else Icon(symbol, IconSize.Lg, color = palette.foreground)
-    }
-}
-
 private fun entryKey(entry: Any): String = when (entry) {
     is RowModel -> entry.id
     is StartedBy -> "started-by-${entry.end}"

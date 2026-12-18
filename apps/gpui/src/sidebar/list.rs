@@ -9,6 +9,7 @@ use gpui_kit::component::scroll::Scrollbar;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use crate::ui::jump_button::{JUMP_BUTTON_GAP, jump_button};
 use crate::ui::parts::{EDGE_FADE, edge_fade};
 
 /// How far past the edges rows are drawn, so that a row sliding in during a drag is there.
@@ -134,6 +135,39 @@ impl RecycledList {
             return;
         }
         self.scroll.set_offset(point(px(0.), px(-goal)));
+    }
+
+    /// The ways to the list's top and bottom, over it. Its newest rows are at the top, so this is
+    /// the transcript's turned over: the way to the top shows once the list is a screen down, and
+    /// the way to the bottom once it is three screens down, until the last screen.
+    pub fn jumps(&self, layout: &Layout, cx: &App) -> Vec<AnyElement> {
+        let (above, screen) = (self.scroll_top(), self.viewport());
+        if screen <= 0. {
+            return Vec::new();
+        }
+        let below = (layout.content() - above - screen).max(0.);
+        let mut jumps = Vec::new();
+        if above >= screen {
+            let button = self.jump("list-to-top", "arrow-up", "Scroll to top", 0., cx);
+            jumps.push(
+                div().absolute().left_0().right_0().top(px(JUMP_BUTTON_GAP)).flex().justify_center().child(button),
+            );
+        }
+        if above >= screen * 3. && below >= screen {
+            let button = self.jump("list-to-bottom", "arrow-down", "Scroll to bottom", layout.content() - screen, cx);
+            jumps.push(
+                div().absolute().left_0().right_0().bottom(px(JUMP_BUTTON_GAP)).flex().justify_center().child(button),
+            );
+        }
+        jumps.into_iter().map(IntoElement::into_any_element).collect()
+    }
+
+    fn jump(&self, id: &'static str, symbol: &'static str, tip: &'static str, goal: f32, cx: &App) -> Stateful<Div> {
+        let scroll = self.scroll.clone();
+        jump_button(id, symbol, tip, false, cx).on_click(move |_, window, _| {
+            scroll.set_offset(point(px(0.), px(-goal.max(0.))));
+            window.refresh();
+        })
     }
 
     /// The rows on screen, or on the screen the list would fill before it was laid out.

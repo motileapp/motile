@@ -32,6 +32,8 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
     /// while they all fit, never lower than `stretchedLeast`.
     var stretched: Item.ID?
     var stretchedLeast: CGFloat = 1
+    /// Told where the list is scrolled, and given the way to its top and bottom.
+    var jumps: ListJumps?
     @ViewBuilder let row: (Item) -> Row
     @Environment(AppStore.self) private var store
 
@@ -65,6 +67,10 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
         view.contentInset.bottom = bottomInset
         coordinator.show(in: view)
         coordinator.scroll(view, to: scrollTarget)
+        jumps?.go = { [weak coordinator, weak view] toBottom in
+            guard let view else { return }
+            coordinator?.jump(view, toBottom: toBottom)
+        }
     }
 
     /// Takes the room it is offered, so that SwiftUI doesn't measure the rows through Auto Layout.
@@ -100,6 +106,9 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
             source.reorderingHandlers.canReorderItem = { [weak self] id in self?.movable(id) != nil }
             source.reorderingHandlers.didReorder = { [weak self] transaction in self?.reordered(to: transaction.finalSnapshot.itemIdentifiers) }
             self.source = source
+            (view as? FadingCollectionView)?.scrolled = { [weak self] above, below, screen in
+                self?.list?.jumps?.update(above: above, below: below, screen: screen)
+            }
             (view as? FadingCollectionView)?.laidOut = { [weak self, weak view] in
                 guard let self, let view else { return false }
                 guard !self.stretch(in: view) else { return true }
@@ -196,6 +205,24 @@ struct RecycledList<Item: Identifiable, Row: View>: UIViewRepresentable {
                 view.layoutIfNeeded()
             }
             held = target
+        }
+
+        /// Goes to the top or the bottom. The rows below are only as tall as they are once laid
+        /// out, so the bottom is gone to until it stays there.
+        func jump(_ view: UICollectionView, toBottom: Bool) {
+            held = nil
+            view.setContentOffset(view.contentOffset, animated: false)
+            let top = -view.adjustedContentInset.top
+            guard toBottom else {
+                view.contentOffset.y = top
+                return
+            }
+            for _ in 0..<5 {
+                let bottom = max(top, view.contentSize.height + view.adjustedContentInset.bottom - view.bounds.height)
+                guard abs(bottom - view.contentOffset.y) >= 1 else { break }
+                view.contentOffset.y = bottom
+                view.layoutIfNeeded()
+            }
         }
 
         private func keepHeld(in view: UICollectionView) {
@@ -377,6 +404,8 @@ private final class FadingCollectionView: UICollectionView {
 
     /// Told after each layout; when it changed the rows, they are laid out again.
     var laidOut: () -> Bool = { false }
+    /// Told how far there is to scroll above and below, and how tall a screen of rows is.
+    var scrolled: (_ above: CGFloat, _ below: CGFloat, _ screen: CGFloat) -> Void = { _, _, _ in }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -386,6 +415,7 @@ private final class FadingCollectionView: UICollectionView {
         fade.update(frame: bounds, above: above, below: below)
         fade.follow(layer)
         laidOut()
+        scrolled(above, below, bounds.height - adjustedContentInset.top - adjustedContentInset.bottom)
     }
 }
 

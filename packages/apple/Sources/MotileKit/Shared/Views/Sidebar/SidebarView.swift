@@ -52,6 +52,7 @@ struct SidebarView: View {
     @State private var deleting: ThreadInfo?
     /// The search's result the arrow keys are on.
     @State private var highlighted = Highlight()
+    @State private var listJumps = ListJumps()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -138,7 +139,8 @@ struct SidebarView: View {
                 pointed: { item, row, view in
                     if case .result(let result) = item, let index = results.firstIndex(where: { $0.id == result.id }) { highlighted.point(index) }
                     ThreadPeek.shared.point(at: item?.peeked, row: row, in: view, store: store)
-                }
+                },
+                jumps: listJumps
             ) { item in
                 switch item {
                 case .drafts:
@@ -206,6 +208,7 @@ struct SidebarView: View {
                     StartingRow(listed: listed) { store.select($0) }
                 }
             }
+            .overlay { ListJumpButtons(jumps: listJumps) }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listHeight = $0 }
             if let undo = store.undo {
                 UndoRow(notice: undo)
