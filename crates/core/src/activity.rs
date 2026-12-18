@@ -236,6 +236,9 @@ pub struct Heatmap {
     pub latest: usize,
     /// What a cell is: "an hour", "four hours" or "a day".
     pub unit: String,
+    /// Every shape each part of the cells' `said` takes, their digits as zeros: the client holds
+    /// each part in the room of its widest, so the caption never moves.
+    pub said_shapes: Vec<Vec<String>>,
 }
 
 #[derive(Serialize, Debug, PartialEq)]
@@ -257,6 +260,9 @@ pub struct HeatCell {
     pub time_level: u8,
     /// Its messages next to the slice with the most, from 0 to 4.
     pub message_level: u8,
+    /// What it says when chosen, part by part: when it is, the user's time in it once any cell
+    /// has some, its messages and its turns.
+    pub said: Vec<String>,
 }
 
 /// Where the heatmap's slices lie in time: slices of `slice_secs` from `since`, of which the first
@@ -1382,16 +1388,39 @@ fn heatmap(hours: &[&HourBucket], together: &[(f64, f64)], grid: &Grid) -> (Heat
     let (most_time, most_messages) = (most(Tally::time), most(|slice| f64::from(slice.messages)));
     let mut cells: Vec<Option<HeatCell>> = (0..grid.rows * grid.width()).map(|_| None).collect();
     for (index, slice) in slices.iter().enumerate() {
+        let label = grid.label(index);
+        let time = if slice.time() > 0.0 { duration(slice.time()) } else { String::new() };
+        let mut said = vec![label.clone()];
+        if most_time > 0.0 {
+            said.push(if time.is_empty() { "0m".into() } else { time.clone() });
+        }
+        said.push(if slice.messages == 1 {
+            "1 message".into()
+        } else {
+            format!("{} messages", number(slice.messages))
+        });
+        said.push(if slice.turns == 1 { "1 turn".into() } else { format!("{} turns", number(slice.turns)) });
         cells[grid.position(index)] = Some(HeatCell {
-            label: grid.label(index),
+            label,
             messages: slice.messages,
             turns: slice.turns,
             engaged_seconds: slice.engaged_seconds,
-            time: if slice.time() > 0.0 { duration(slice.time()) } else { String::new() },
+            time,
             time_level: level(slice.time(), most_time),
             message_level: level(f64::from(slice.messages), most_messages),
+            said,
         });
     }
+    let parts = cells.iter().flatten().map(|cell| cell.said.len()).max().unwrap_or(0);
+    let said_shapes = (0..parts)
+        .map(|part| {
+            let mut shapes: Vec<String> =
+                cells.iter().flatten().filter_map(|cell| cell.said.get(part)).map(|text| zeroed(text)).collect();
+            shapes.sort();
+            shapes.dedup();
+            shapes
+        })
+        .collect();
     let heatmap = Heatmap {
         rows: grid.rows(),
         columns: grid.width(),
@@ -1404,6 +1433,7 @@ fn heatmap(hours: &[&HourBucket], together: &[(f64, f64)], grid: &Grid) -> (Heat
             _ => "four hours",
         }
         .into(),
+        said_shapes,
     };
 
     let when: Vec<(String, Tally)> = match grid.calendar {
@@ -2166,6 +2196,11 @@ mod tests {
         assert_eq!(shown.busiest_time.as_deref(), Some("You're in Motile the most on Friday around 10:00"));
         let friday = |hour: usize| shown.heatmap.cells[24 + hour].as_ref().unwrap().time.as_str();
         assert_eq!((friday(10), friday(11)), ("1h", "40m"));
+        let said = |hour: usize| shown.heatmap.cells[24 + hour].as_ref().unwrap().said.clone();
+        assert_eq!(said(11)[1], "40m");
+        assert_eq!(said(12)[1..], ["0m", "0 messages", "0 turns"]);
+        assert_eq!(shown.heatmap.said_shapes.len(), 4);
+        assert!(shown.heatmap.said_shapes[1].iter().all(|shape| ["0h", "0m", "00m"].contains(&shape.as_str())));
 
         let one_server = view(&done, window, grid(&window), &names(), &[], false);
         assert_eq!(one_server.tiles[0].value, "1h 30m");
@@ -2211,6 +2246,16 @@ mod tests {
         assert_eq!(axis(&week), [(0, "00:00".into()), (6, "06:00".into()), (12, "12:00".into()), (18, "18:00".into())]);
         assert_eq!(label(&week, 6 * 24 + 3), Some("Thu, Nov 12, 03:00–04:00".into()));
         assert_eq!(week.cells[6 * 24 + 3].as_ref().unwrap().messages, 2);
+        assert_eq!(
+            week.cells[6 * 24 + 3].as_ref().unwrap().said,
+            ["Thu, Nov 12, 03:00–04:00", "2 messages", "0 turns"]
+        );
+        assert_eq!(week.said_shapes[1..], [vec!["0 messages"], vec!["0 turns"]]);
+        assert!(
+            ["Fri, Nov 0, 00:00–00:00", "Mon, Nov 0, 00:00–00:00"]
+                .iter()
+                .all(|shape| week.said_shapes[0].iter().any(|said| said == shape))
+        );
         assert_eq!(label(&week, 6 * 24 + 4), None);
         assert_eq!(week.latest, 6 * 24 + 3);
 

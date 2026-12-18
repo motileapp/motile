@@ -106,9 +106,11 @@ data class ActivityReport(
         val latest: Int,
         /** What a cell is: "an hour", "four hours" or "a day". */
         val unit: String,
+        /** Every shape each part of the cells' `said` takes, which the caption keeps the room of. */
+        val saidShapes: List<List<String>>,
     ) {
-        /** `label` says when it is: "Wed, Nov 11, 17:00–18:00", "Wed, Nov 11, 16:00–20:00" or "Wed, Nov 11"; `time` is the user's time in it, or empty: "42m". */
-        data class Cell(val label: String, val messages: Int, val turns: Int, val time: String, val timeLevel: Int, val messageLevel: Int)
+        /** `said` is what it says when chosen, part by part: "Wed, Nov 11, 17:00–18:00", "42m", "12 messages", "3 turns". */
+        data class Cell(val said: List<String>, val timeLevel: Int, val messageLevel: Int)
 
         data class AxisLabel(val column: Int, val label: String)
 
@@ -121,11 +123,12 @@ data class ActivityReport(
                 axis = json.objects("axis").map { AxisLabel(it.int("column"), it.string("label")) },
                 cells = (json["cells"] as? JsonArray)?.map { cell ->
                     (cell as? JsonObject)?.let {
-                        Cell(it.string("label"), it.int("messages"), it.int("turns"), it.string("time"), it.int("time_level"), it.int("message_level"))
+                        Cell(it.strings("said"), it.int("time_level"), it.int("message_level"))
                     }
                 } ?: emptyList(),
                 latest = json.int("latest"),
                 unit = json.string("unit"),
+                saidShapes = json.stringLists("said_shapes"),
             )
         }
     }

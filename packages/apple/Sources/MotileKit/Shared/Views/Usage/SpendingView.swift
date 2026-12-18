@@ -172,30 +172,41 @@ struct SpendingView: View {
         measure == .cost ? Self.cost(value) : Self.count(Int(value))
     }
 
-    /// The agents with what each spent: in all, or at the time the pointer is over.
+    /// The agents with what each spent: in all, or at the time the pointer is over. Every text holds
+    /// the room of the widest it can show, so the legend never moves with the pointer.
     private var legend: some View {
         let index = pointedIndex
-        return HStack(spacing: 14) {
-            ForEach(report.agents) { series in
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(series.agent.color)
-                        .frame(width: 8, height: 8)
-                    Text(series.agent.name)
-                        .foregroundStyle(Color.themeForeground)
-                    Text(amount(index.map { value(of: series, at: $0) } ?? (measure == .cost ? series.costUSD : Double(series.tokens))))
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            FlowRow(spacing: 14, lineSpacing: 6) {
+                ForEach(report.agents) { series in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(series.agent.color)
+                            .frame(width: 8, height: 8)
+                        Text(series.agent.name)
+                            .foregroundStyle(Color.themeForeground)
+                        ZStack(alignment: .leading) {
+                            ForEach(measure == .cost ? series.costShapes : series.tokenShapes, id: \.self) { Text($0).hidden() }
+                            Text(amount(index.map { value(of: series, at: $0) } ?? (measure == .cost ? series.costUSD : Double(series.tokens))))
+                        }
                         .foregroundStyle(Color.themeMutedForeground)
                         .monospacedDigit()
+                    }
                 }
             }
-            Spacer(minLength: 8)
-            if let index {
-                let start = report.starts[index]
-                Text(period == .day ? start.formatted(.dateTime.weekday().hour()) : start.formatted(.dateTime.weekday().month(.abbreviated).day()))
-                    .foregroundStyle(Color.themeMutedForeground)
+            Spacer(minLength: 0)
+            ZStack(alignment: .trailing) {
+                ForEach(report.pointedShapes, id: \.self) { Text($0).hidden() }
+                if let label = index.flatMap({ report.pointedLabels.indices.contains($0) ? report.pointedLabels[$0] : nil }) {
+                    Text(label)
+                }
             }
+            .foregroundStyle(Color.themeMutedForeground)
+            .monospacedDigit()
+            .fixedSize()
         }
         .font(.ui(.xs))
+        .lineLimit(1)
     }
 
     private var chart: some View {

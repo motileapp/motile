@@ -337,3 +337,21 @@ fn placeholder_bar(id: impl Into<ElementId>, width: f32, size: TextSize, surface
         .child(" ")
         .child(div().absolute().inset_0().flex().items_center().child(pulsing(id, bar, cx)))
 }
+
+/// `shown` in the room of the widest of `shapes`, which lie under it unseen.
+pub(super) fn holding(shapes: &[String], shown: Option<String>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .children(shapes.iter().map(|shape| div().h_0().invisible().child(shape.clone())))
+        .children(shown)
+}
+
+/// Every shape the labels take, their digits as zeros.
+pub(super) fn shapes(labels: &[String]) -> Vec<String> {
+    let mut shapes: Vec<String> =
+        labels.iter().map(|label| label.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()).collect();
+    shapes.sort();
+    shapes.dedup();
+    shapes
+}

@@ -7,7 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 
-use super::placeholder_bar;
+use super::{holding, placeholder_bar, shapes};
 use crate::format::{self, abbreviated as count, percent, usd as cost};
 use crate::models::agent_name;
 use crate::store::Store;
@@ -67,12 +67,59 @@ pub struct SpendingView {
     /// How wide the content is, which lays it out.
     pub width: f32,
     period: UsagePeriod,
+    legend: Option<LegendTexts>,
+}
+
+/// What the legend can say, kept until the points, the measure or the period changes: the date of
+/// each point, and every shape those and each agent's amounts take.
+struct LegendTexts {
+    starts: Vec<f64>,
+    agents: Vec<UsageSeries>,
+    cost_shown: bool,
+    period: UsagePeriod,
+    pointed: Vec<String>,
+    pointed_shapes: Vec<String>,
+    amount_shapes: Vec<Vec<String>>,
 }
 
 impl SpendingView {
     pub fn new(store: Entity<Store>, cx: &mut Context<Self>) -> Self {
         let period = store.read(cx).usage_period();
-        Self { store, pointed: None, plot: Anchor::default(), width: 0., period }
+        Self { store, pointed: None, plot: Anchor::default(), width: 0., period, legend: None }
+    }
+
+    fn prepare_legend(&mut self, report: &UsageReport, cost_shown: bool) {
+        let period = self.period;
+        if self.legend.as_ref().is_some_and(|legend| {
+            legend.cost_shown == cost_shown
+                && legend.period == period
+                && legend.starts == report.starts
+                && legend.agents == report.agents
+        }) {
+            return;
+        }
+        let pointed: Vec<String> = report.starts.iter().map(|start| pointed_label(*start, period)).collect();
+        let amount_shapes = report
+            .agents
+            .iter()
+            .map(|series| {
+                let total = if cost_shown { series.cost_usd } else { series.tokens as f64 };
+                let amounts: Vec<String> = std::iter::once(total)
+                    .chain((0..report.starts.len()).map(|index| value(series, index, cost_shown)))
+                    .map(|value| amount(value, cost_shown))
+                    .collect();
+                shapes(&amounts)
+            })
+            .collect();
+        self.legend = Some(LegendTexts {
+            starts: report.starts.clone(),
+            agents: report.agents.clone(),
+            cost_shown,
+            period,
+            pointed_shapes: shapes(&pointed),
+            pointed,
+            amount_shapes,
+        });
     }
 
     fn cost_shown(&self, cx: &App) -> bool {
@@ -170,40 +217,45 @@ impl SpendingView {
         })
     }
 
-    /// The agents with what each spent: in all, or at the time the pointer is over.
+    /// The agents with what each spent: in all, or at the time the pointer is over. Every text holds
+    /// the room of the widest it can show, so the legend never moves with the pointer.
     fn legend(&self, report: &UsageReport, cost_shown: bool, cx: &App) -> AnyElement {
-        if report.loading {
+        let Some(texts) = self.legend.as_ref().filter(|_| !report.loading) else {
             return placeholder_bar("usage-legend-placeholder", 180., TextSize::Xs, Surface::Background, cx)
                 .into_any_element();
-        }
+        };
         let c = colors(cx);
         let index = self.pointed.filter(|index| *index < report.starts.len());
+        let agents = report.agents.iter().zip(&texts.amount_shapes).map(|(series, amounts)| {
+            let total = if cost_shown { series.cost_usd } else { series.tokens as f64 };
+            let shown = index.map(|index| value(series, index, cost_shown)).unwrap_or(total);
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(dot(logos::agent_color(series.agent, c)))
+                .child(div().text_color(c.foreground).child(agent_name(series.agent)))
+                .child(
+                    holding(amounts, Some(amount(shown, cost_shown)))
+                        .text_color(c.muted_foreground)
+                        .font_features(tabular_numbers()),
+                )
+        });
+        let date = index.and_then(|index| texts.pointed.get(index)).cloned();
         div()
             .flex()
-            .items_center()
-            .gap(px(14.))
+            .items_start()
+            .gap(px(12.))
             .text_size(TextSize::Xs)
-            .children(report.agents.iter().map(|series| {
-                let total = if cost_shown { series.cost_usd } else { series.tokens as f64 };
-                let shown = index.map(|index| value(series, index, cost_shown)).unwrap_or(total);
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(dot(logos::agent_color(series.agent, c)))
-                    .child(div().text_color(c.foreground).child(agent_name(series.agent)))
-                    .child(
-                        div()
-                            .text_color(c.muted_foreground)
-                            .font_features(tabular_numbers())
-                            .child(amount(shown, cost_shown)),
-                    )
-            }))
-            .child(div().flex_1().min_w(px(8.)))
-            .when_some(index, |legend, index| {
-                legend
-                    .child(div().text_color(c.muted_foreground).child(pointed_label(report.starts[index], self.period)))
-            })
+            .whitespace_nowrap()
+            .child(div().flex_1().min_w_0().flex().flex_wrap().gap_x(px(14.)).gap_y(px(6.)).children(agents))
+            .child(
+                holding(&texts.pointed_shapes, date)
+                    .items_end()
+                    .flex_shrink_0()
+                    .text_color(c.muted_foreground)
+                    .font_features(tabular_numbers()),
+            )
             .into_any_element()
     }
 
@@ -435,6 +487,7 @@ impl Render for SpendingView {
         }
         let Some(report) = store.usage.spending.value().cloned() else { return div() };
         let cost_shown = self.cost_shown(cx);
+        self.prepare_legend(&report, cost_shown);
         let outdated: Vec<String> = self
             .store
             .read(cx)

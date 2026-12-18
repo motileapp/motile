@@ -48,6 +48,10 @@ fun JSON.objects(key: String): List<JSON> = (this[key] as? JsonArray)?.mapNotNul
 fun JSON.strings(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: emptyList()
 
+/** Lists of strings, like a heatmap's `said_shapes`. */
+fun JSON.stringLists(key: String): List<List<String>> =
+    (this[key] as? JsonArray)?.map { list -> (list as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content } ?: emptyList() } ?: emptyList()
+
 /** An object of strings by name, without what isn't a string. */
 fun JSON.stringMap(key: String): Map<String, String> {
     val found = obj(key) ?: return emptyMap()
