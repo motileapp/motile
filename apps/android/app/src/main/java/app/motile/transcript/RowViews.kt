@@ -862,8 +862,10 @@ private fun ToolRow(row: RowModel) {
         val placeable = measurable.measure(constraints)
         val baseline = placeable[FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: placeable.height
         val gap = if (row.underLine) 0f else ChatBubble.speakerGap.dp.toPx()
-        val above = if (chatFold) max(0, ceil(gap - baseline + ToolRow.capHeight(this)).roundToInt()) else row.above.dp.roundToPx()
-        val height = if (gapBelow && !expanded) baseline + ChatBubble.speakerGap.dp.roundToPx() else placeable.height
+        val closer = if (chatFold && row.underBubble) ChatBubble.foldCloser.dp.roundToPx() else 0
+        val closedCloser = if (fold?.open == false) closer else 0
+        val above = if (chatFold) max(0, ceil(gap - baseline + ToolRow.capHeight(this)).roundToInt() - closer) else row.above.dp.roundToPx()
+        val height = closedCloser + if (gapBelow && !expanded) baseline + ChatBubble.speakerGap.dp.roundToPx() else placeable.height
         layout(placeable.width, above + height) { placeable.place(0, above) }
     } else Modifier.padding(top = row.above.dp)
     val detailBottom = if (gapBelow) ChatBubble.speakerGap.dp else 9.dp

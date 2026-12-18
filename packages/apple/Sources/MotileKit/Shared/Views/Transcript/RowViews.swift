@@ -1296,6 +1296,10 @@ final class ToolRowView: RowView {
     /// The least room between a fold's header and its time.
     private static let stampGap: CGFloat = 8
     private var folds = false
+    private var underBubble = false
+    /// How much closer a chat's fold stands to its answer's bubble right above it. A closed fold
+    /// keeps it under its words instead, so that what comes after it stays where it was.
+    private static let closerToAnswer: CGFloat = 4
 
     static func height(_ row: RowModel) -> CGFloat {
         guard !row.gapBelow else { return chatAbove(row) + titleBaseline + ProseRowView.speakerGap }
@@ -1442,6 +1446,7 @@ final class ToolRowView: RowView {
             break
         }
         rowAbove = row.above
+        underBubble = row.underBubble
         icon.isHidden = folds
         stamp.opacity = showsMeta ? 1 : 0
         shine.sweeps = running
@@ -1524,7 +1529,8 @@ final class ToolRowView: RowView {
         // In a chat a fold's words stand as far below its answer's bubble as the working line's do,
         // and right under a line, where a bubble would.
         let chatAbove = (underLine ? 0 : ProseRowView.speakerGap) - baseline + Self.titleFont.capHeight
-        above = chatFold ? max(0, chatAbove.rounded(.up)) : rowAbove
+        let closer = chatFold && underBubble ? Self.closerToAnswer : 0
+        above = chatFold ? max(0, chatAbove.rounded(.up) - closer) : rowAbove
         header.frame = CGRect(x: inset - bleed, y: above, width: header.frame.width, height: Self.rowHeight)
         icon.frame = CGRect(x: bleed, y: middle(Self.iconSide), width: Self.iconSide, height: Self.iconSide)
         chevron.isHidden = !hasDetail
@@ -1540,9 +1546,10 @@ final class ToolRowView: RowView {
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
         // The end of a turn's work in a chat keeps the gap under its words, as far as the next
         // speaker's bubble stands from one above it.
-        let gap = gapBelow ? ProseRowView.speakerGap : 0
+        let gap = gapBelow ? ProseRowView.speakerGap + closer : 0
         guard !gapBelow || expanded else { return above + baseline + gap }
-        guard expanded else { return Self.rowHeight + above + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) }
+        let closedCloser = open == false ? closer : 0
+        guard expanded else { return Self.rowHeight + above + closedCloser + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
             showImages()

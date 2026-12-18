@@ -64,6 +64,9 @@ pub(super) const CHAT_FACE_GAP: f32 = AVATAR_GAP;
 /// and programs alike, and above where another speaker starts.
 const CHAT_RUN_GAP: f32 = 6.;
 pub(super) const CHAT_SPEAKER_GAP: f32 = 18.;
+/// How much closer a chat's fold stands to its answer's bubble right above it. A closed fold keeps
+/// it under its words instead, so that what comes after it stays where it was.
+const CHAT_FOLD_CLOSER: f32 = 4.;
 /// What a bot's bubble, and a box of code or a program in a chat, leave of the column beside them,
 /// so that a long reply still reads as one side's.
 const CHAT_BESIDE: f32 = 48.;
@@ -1996,6 +1999,8 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
     // A chat's fold is one small line, its words close under its answer and starting where its
     // bubble's text does.
     let chat_fold = matches!(model.row.kind, RowKind::Fold { .. }) && is_chat(ctx, cx);
+    let closer = if chat_fold && model.row.under_bubble { CHAT_FOLD_CLOSER } else { 0. };
+    let closed_closer = if matches!(model.row.kind, RowKind::Fold { open: false, .. }) { closer } else { 0. };
     let inset = if model.row.nested {
         24.
     } else if chat_fold {
@@ -2163,14 +2168,15 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
         .flex_none()
         .max_w_full()
         .ml(px(inset - bleed))
-        .mt(px(if chat_fold { chat_fold_top(model.row.under_line, cx) } else { 1. + above }))
+        .mt(px(if chat_fold { chat_fold_top(model.row.under_line, cx) - closer } else { 1. + above }))
         // The end of a turn's work in a chat keeps the gap under its words, as far as the next
         // speaker's bubble stands from one above it.
-        .mb(px(if gap_below && detail.is_none() {
-            tool_baseline(cx) + CHAT_SPEAKER_GAP - (TOOL_ROW_HEIGHT - 2.)
-        } else {
-            1.
-        }))
+        .mb(px(closed_closer
+            + if gap_below && detail.is_none() {
+                tool_baseline(cx) + CHAT_SPEAKER_GAP - (TOOL_ROW_HEIGHT - 2.)
+            } else {
+                1.
+            }))
         .h(px(TOOL_ROW_HEIGHT - 2.))
         .pl(px(bleed))
         .pr(px(end))

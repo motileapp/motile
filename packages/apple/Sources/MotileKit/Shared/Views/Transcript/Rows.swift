@@ -213,6 +213,8 @@ final class RowModel {
     let apart: Bool
     /// It is a chat's, whose rows outside a bubble keep a chat's room around them.
     let chat: Bool
+    /// In a chat, a fold right under its answer's bubble, which stands closer to it.
+    var underBubble = false
     /// In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or
     /// the end of a turn's work.
     var keepsRoomBelow: Bool {
@@ -255,6 +257,7 @@ final class RowModel {
         gapBelow = row.gapBelow
         apart = row.apart
         chat = row.chat
+        underBubble = row.underBubble
         self.kind = kind
         guard width > 0 else { return }
         measured = (width, RowView.height(self, width: width))
@@ -269,11 +272,12 @@ final class RowModel {
         inFold = json.bool("in_fold")
         gapBelow = json.bool("gap_below")
         apart = json.bool("apart")
+        underBubble = json.string("kind") == "fold" && json.bool("under_bubble")
         let bubble = json.object("bubble").map { [underLine] in ChatBubble(json: $0, text: json.string("kind") == "prose", underLine: underLine) }
         self.bubble = bubble
         above = if let bubble {
             bubble.above
-        } else if json.bool("under_bubble") {
+        } else if json.bool("under_bubble"), json.string("kind") != "fold" {
             ProseRowView.runGap
         } else if ["user", "queued"].contains(json.string("kind")) {
             UserRowView.chatAbove(json)

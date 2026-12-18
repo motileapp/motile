@@ -66,6 +66,8 @@ class RowModel(
     val gapBelow: Boolean = false,
     /** In a chat it is a line across, which stands further apart from the rows around it. */
     val apart: Boolean = false,
+    /** In a chat it is a fold right under its answer's bubble, which stands closer to it. */
+    val underBubble: Boolean = false,
 ) {
     /** A message the user wrote, rather than an agent or a bot, sent or queued. */
     val isUsersOwn: Boolean
@@ -213,8 +215,13 @@ class RowModel(
                 "gap" -> Kind.Gap
                 else -> Kind.Unknown
             }
-            val above = bubble?.above ?: if (json.bool("under_bubble")) ChatBubble.runGap else Typesetter.spaceAbove(json)
-            return RowModel(json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"), json.bool("gap_below"), json.bool("apart"))
+            val fold = kind is Kind.Fold
+            val underBubble = json.bool("under_bubble")
+            val above = bubble?.above ?: if (underBubble && !fold) ChatBubble.runGap else Typesetter.spaceAbove(json)
+            return RowModel(
+                json.string("id"), json.string("item"), json.bool("nested"), kind, above, bubble, underLine, json.bool("in_fold"),
+                json.bool("gap_below"), json.bool("apart"), underBubble && fold,
+            )
         }
 
         private fun attached(json: JSON): List<AttachedFile> = json.objects("attachments").map(::AttachedFile)
@@ -855,6 +862,8 @@ class ChatBubble(
         /** The room above a chat's bubble: a little within a run of one speaker's, more where another speaks. */
         val runGap = app.motile.platform.scaled(6f)
         val speakerGap = app.motile.platform.scaled(18f)
+        /** How much closer a chat's fold stands to its answer's bubble right above it. A closed fold keeps it under its words instead. */
+        const val foldCloser = 4f
     }
 }
 

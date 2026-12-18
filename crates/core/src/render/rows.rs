@@ -70,7 +70,8 @@ pub struct Row {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub apart: bool,
     /// In a chat it is an agent's row right under a bubble, which keeps no room under it, so the
-    /// row keeps a run's gap above it.
+    /// row keeps a run's gap above it, or a fold right under its answer's bubble, which stands
+    /// closer to it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub under_bubble: bool,
 }
@@ -2970,11 +2971,11 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     time_after
 }
 
-/// Marks the agents' rows right under a bubble.
+/// Marks the agents' rows and the folds right under a bubble.
 fn mark_under_bubbles(shown: &mut [Cow<'_, Row>]) {
     for index in 1..shown.len() {
         let row = &shown[index];
-        let agent = matches!(row.kind, RowKind::Agent { .. } | RowKind::Agents { .. });
+        let agent = matches!(row.kind, RowKind::Agent { .. } | RowKind::Agents { .. } | RowKind::Fold { .. });
         if !agent || row.nested || row.in_fold || shown[index - 1].bubble.is_none() {
             continue;
         }
@@ -5551,6 +5552,30 @@ mod tests {
         assert_eq!(agents, [true]);
         let marked = chat.rows().iter().filter(|row| row.under_bubble).count();
         assert_eq!(marked, 1, "only the agent's row keeps it");
+    }
+
+    #[test]
+    fn a_chat_s_fold_knows_when_it_is_right_under_its_answer() {
+        let mut chat = Transcript::new("");
+        chat.set_chat(Some(Vec::new()));
+        chat.load(vec![
+            item("u", 0, said("Look into it")),
+            call("t1", 1, "Read", serde_json::json!({"file_path": "a.rs"}), ToolStatus::Succeeded),
+            assistant("a", 2, "It looks fine."),
+            item("e1", 3, ItemKind::TurnEnd { summary: summary() }),
+            item("u2", 4, said("And the tests")),
+            call("t2", 5, "Read", serde_json::json!({"file_path": "b.rs"}), ToolStatus::Succeeded),
+            item("u3", 6, said("Never mind")),
+            assistant("b", 7, "Stopped."),
+            item("e2", 8, ItemKind::TurnEnd { summary: summary() }),
+        ]);
+        let folds: Vec<bool> = chat
+            .rows()
+            .iter()
+            .filter(|row| matches!(row.kind, RowKind::Fold { .. }))
+            .map(|row| row.under_bubble)
+            .collect();
+        assert_eq!(folds, [true, false], "the second fold stands under the user's message, not a bubble");
     }
 
     #[test]
