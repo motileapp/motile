@@ -13,6 +13,8 @@ import app.motile.platform.Platform
 class MotileApplication : Application() {
     lateinit var store: AppStore
         private set
+    var started = false
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -22,5 +24,12 @@ class MotileApplication : Application() {
         Appearance.load()
         store = AppStore(this)
         Pushes.later { WidgetPreviews.set(this) }
+    }
+
+    /** Starts the core once, from whichever activity opens first. */
+    fun start(environment: Map<String, String> = emptyMap()) {
+        if (started) return
+        started = true
+        store.start(environment)
     }
 }

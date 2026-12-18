@@ -102,6 +102,17 @@
             </intent-filter>
         </activity>
 
+        <!-- A bot's chat over the home screen, from its widget's box. -->
+        <activity
+            android:name=".notifications.BotChatActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="app.motile.botchat"
+            android:theme="@style/Motile.Over"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Hears what Android's installer did with an update. -->
         <receiver
             android:name=".core.UpdateReceiver"
