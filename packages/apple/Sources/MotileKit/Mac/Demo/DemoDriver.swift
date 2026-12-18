@@ -700,7 +700,11 @@ private final class Demo {
         let reached = end()
         clip.scroll(to: NSPoint(x: 0, y: reached))
         NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
-        await expect("let go at the end, the transcript follows the reply again", within: 5) { clip.bounds.minY > reached + 5 }
+        // A reply that ended while the transcript was held has nothing more to follow: it is followed
+        // if the transcript stands at its end.
+        await expect("let go at the end, the transcript follows the reply again", within: 5) {
+            clip.bounds.minY > reached + 5 || (turnEnded && clip.bounds.minY >= end() - 1)
+        }
     }
 
     /// Settings > Servers' links canvas, and with a second server, every state of it, the link
