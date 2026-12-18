@@ -167,7 +167,7 @@ fun ComposerView(modifier: Modifier = Modifier) {
                     val answering = store.composerAnswering
                     CompositionLocalProvider(LocalUnderSkillMenu provides (menu != null)) {
                         when {
-                            main && thread != null && thread.outOfReach && (thread.unfinished || activity.busy) ->
+                            main && thread != null && thread.outOfReach ->
                                 OfflineStrip(store.server(thread.serverID))
                             thread != null && approval != null -> WaitingStrip(approval, activity.approvals.size, Modifier.weight(1f, fill = false))
                             !main -> {}
@@ -245,6 +245,7 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
     if (main && store.selectedThread?.section == ThreadSection.Snoozed) return "Message to wake it"
     if (server.state == Server.State.ClientOutdated) return "Update the app to reach ${server.shortName}"
     if (server.state == Server.State.ServerOutdated) return "Update ${server.shortName} to continue"
+    if (server.state == Server.State.Off) return "${server.shortName} is off"
     if (server.state != Server.State.Connected) return "Waiting for ${server.shortName}"
     if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex or Antigravity"
     if (store.asking(scope) != null) return "Type your own answer"
@@ -409,9 +410,9 @@ fun ComposerSendButtons() {
         if (sends || dictating != null) {
             Disabled(if (dictating != null) dictating != DictationModel.Phase.Recording || (held ?: DictationModel.Hold.Send) != DictationModel.Hold.Send else !store.canSend(scope)) {
                 ActionButton(
-                    icon = Symbol.ArrowUp, help = if (off) "Sends when ${server?.shortName ?: "the server"} is back" else "Send",
+                    icon = Symbol.ArrowUp, help = if (off) "${server?.shortName ?: "The server"} is off" else "Send",
                     variant = when {
-                        connecting || off -> ButtonVariant.Waiting
+                        connecting -> ButtonVariant.Waiting
                         held == DictationModel.Hold.Send -> ButtonVariant.Stop
                         else -> ButtonVariant.Primary
                     },

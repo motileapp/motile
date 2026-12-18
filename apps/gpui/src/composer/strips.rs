@@ -433,8 +433,8 @@ pub fn answering_strip(answering: &GroupAnswering, faces: &[MemberView], cx: &Ap
         .child(div().flex_1().min_w(px(8.)))
 }
 
-/// Above the composer of a thread whose agent was at work when its server went out of reach: what
-/// the transcript shows is how the thread last was, not what it does now.
+/// Above the composer of a thread whose server is off: what the transcript shows is how the thread
+/// last was, not what it does now.
 pub fn offline_strip(server: Option<&Server>, cx: &App) -> Div {
     let c = colors(cx);
     let title = format!("{} is off", server.map_or("Its server", |server| server.short_name.as_str()));

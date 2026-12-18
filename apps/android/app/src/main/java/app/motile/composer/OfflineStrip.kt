@@ -29,8 +29,8 @@ import app.motile.ui.lined
 const val OFFLINE_DETAIL = "This is the last known state."
 
 /**
- * Above the composer of a thread whose agent was at work when its server went out of reach: what
- * the transcript shows is how the thread last was, not what it does now.
+ * Above the composer of a thread whose server is off: what the transcript shows is how the thread
+ * last was, not what it does now.
  */
 @Composable
 fun OfflineStrip(server: Server?) {

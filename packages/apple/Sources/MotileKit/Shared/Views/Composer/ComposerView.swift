@@ -77,7 +77,7 @@ struct ComposerView: View {
 
     @ViewBuilder private var topStrip: some View {
         let activity = store.composerActivity(scope)
-        if scope == .main, let thread = store.selectedThread, thread.outOfReach, thread.unfinished || activity.busy {
+        if scope == .main, let thread = store.selectedThread, thread.outOfReach {
             OfflineStrip(server: store.server(thread.serverID))
         } else if store.composerThread(scope) != nil, let approval = activity.approvals.first {
             WaitingStrip(approval: approval, count: activity.approvals.count)
@@ -314,6 +314,7 @@ struct ComposerView: View {
         if thread?.section == .snoozed { return "Message to wake it" }
         if server.state == .clientOutdated { return "Update the app to reach \(server.shortName)" }
         if server.state == .serverOutdated { return "Update \(server.shortName) to continue" }
+        if server.state == .off { return "\(server.shortName) is off" }
         if server.state != .connected { return "Waiting for \(server.shortName)" }
         if server.models.isEmpty && server.known { return "Install Claude Code, Codex or Antigravity" }
         if store.asking(scope) != nil { return "Type your own answer" }
@@ -478,7 +479,7 @@ struct ComposerSendButtons: View {
             if sends || dictating != nil {
                 ActionButton(
                     icon: .arrowUp, help: store.attachmentsHold(scope) ?? (off ? offHelp : running ? whileRunning : "Send"),
-                    variant: connecting || off ? .waiting : held == .send ? .stop : .primary,
+                    variant: connecting ? .waiting : held == .send ? .stop : .primary,
                     symbolSize: .md, round: true, signals: connecting, glass: true, margin: ComposerView.margin(leading: ComposerView.sendGap, trailing: ComposerView.edge)
                 ) {
                     dictating == nil ? store.send(in: scope) : store.dictation.stop(send: true)
@@ -503,11 +504,11 @@ struct ComposerSendButtons: View {
         MenuItem(store.steers ? "Queue" : "Steer", symbol: store.steers ? .clock : .zap) { store.send(alternate: true, in: scope) }
     }
 
-    /// What sending does while the agent works, and the keys that do the other.
     private var offHelp: String {
-        "Sends when \(store.composerServer(scope)?.shortName ?? "the server") is back"
+        "\(store.composerServer(scope)?.shortName ?? "The server") is off"
     }
 
+    /// What sending does while the agent works, and the keys that do the other.
     private var whileRunning: String {
         let steers = store.steers
         let what = steers ? "Steer" : "Queue"
