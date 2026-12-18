@@ -102,6 +102,7 @@ import app.motile.bot.NewRoutineSheet
 import app.motile.bot.NewGroupSheet
 import app.motile.bot.GroupSettingsSheet
 import app.motile.bot.BotChipSheet
+import app.motile.sidebar.GroupDetailsSheet
 import app.motile.sidebar.ThreadDetailsSheet
 import app.motile.bot.BotPageScreen
 
@@ -129,6 +130,7 @@ private sealed interface RootSheet {
     data class GroupSettings(val group: GroupInfo) : RootSheet
     data class BotCard(val bot: BotInfo) : RootSheet
     data class ThreadDetails(val thread: ThreadInfo) : RootSheet
+    data class GroupDetails(val group: GroupInfo) : RootSheet
 }
 
 private val AppStore.sheet: RootSheet?
@@ -152,6 +154,7 @@ private val AppStore.sheet: RootSheet?
         movingThread?.let { choice -> anyThread(choice.threadID)?.let { return RootSheet.MoveThread(it, choice.to) } }
         bot(chipBotID)?.let { return RootSheet.BotCard(it) }
         detailsThreadID?.let(::anyThread)?.let { return RootSheet.ThreadDetails(it) }
+        group(detailsGroupID)?.let { return RootSheet.GroupDetails(it) }
         return null
     }
 
@@ -175,6 +178,7 @@ private fun AppStore.closeSheet() {
         movingThread != null -> movingThread = null
         chipBotID != null -> chipBotID = null
         detailsThreadID != null -> detailsThreadID = null
+        detailsGroupID != null -> detailsGroupID = null
         else -> {
             showsThreadSettings = false
             showsBranches = false
@@ -371,6 +375,7 @@ private fun Sheets(store: AppStore) {
                         is RootSheet.GroupSettings -> GroupSettingsSheet(sheet.group)
                         is RootSheet.BotCard -> BotChipSheet(sheet.bot)
                         is RootSheet.ThreadDetails -> ThreadDetailsSheet(sheet.thread)
+                        is RootSheet.GroupDetails -> GroupDetailsSheet(sheet.group)
                     }
                 }
             }

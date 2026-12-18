@@ -15,6 +15,7 @@ struct ThreadDetailsSheet: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
+    @State private var listHeight: CGFloat?
     let thread: ThreadInfo
 
     var body: some View {
@@ -36,14 +37,12 @@ struct ThreadDetailsSheet: View {
                 }
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
+            .measuresListHeight($listHeight)
             .navigationTitle(thread.title)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                SheetTitle(title: thread.title) { ProjectIcon(project: project, size: .md) }
-            }
+            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(height(rows: rows.count))])
+        .presentationDetents([.height(listHeight ?? height(rows: rows.count))])
         .presentationDragIndicator(.visible)
     }
 
@@ -69,7 +68,7 @@ struct ThreadDetailsSheet: View {
         return rows
     }
 
-    /// As tall as its list, known before it opens, as the model's sheet is.
+    /// As tall as its list is likely to be, before the list is laid out.
     private func height(rows: Int) -> CGFloat {
         let line = (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
         let row = max(Self.rowMinimum, line + Self.rowPadding)

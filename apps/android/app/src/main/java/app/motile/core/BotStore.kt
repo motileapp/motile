@@ -465,6 +465,7 @@ fun MenuBuilder.botMenu(store: AppStore, bot: BotInfo) {
     if (bot.isAsleep) item("Wake") { store.wake(bot) } else item("Rest") { store.sleep(bot, fromSidebar = true) }
     item(if (bot.muted) "Unmute" else "Mute") { store.setMuted(bot, !bot.muted) }
     item("Settings") { store.openBotSettings(bot) }
+    item("Details") { store.chipBotID = bot.id }
     if (store.groupableBots(bot.serverID).size >= 2) {
         divider()
         item("New Group Chat") { store.openNewGroup(bot) }
@@ -606,6 +607,7 @@ fun MenuBuilder.groupMenu(store: AppStore, group: GroupInfo) {
     if (group.isAsleep) item("Wake") { store.wake(group) } else item("Rest") { store.sleep(group, fromSidebar = true) }
     item(if (group.muted) "Unmute" else "Mute") { store.updateGroup(group, mapOf("muted" to !group.muted)) }
     item("Settings") { store.openGroupSettings(group) }
+    item("Details") { store.detailsGroupID = group.id }
     divider()
     item("Delete", destructive = true) { store.deletingGroup = group }
 }

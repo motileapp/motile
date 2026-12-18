@@ -286,6 +286,14 @@ object DemoDriver {
                 store.newGroup = NewGroup(serverID, members = store.groupableBots(serverID).take(3).map { it.id })
                 store.createGroup()
             }
+            "details" -> {
+                store.chipBotID = null
+                store.detailsGroupID = null
+                store.detailsThreadID = null
+                store.bots.values.firstOrNull { it.name == rest }?.let { store.chipBotID = it.id; return }
+                store.groups.values.firstOrNull { it.title == rest }?.let { store.detailsGroupID = it.id; return }
+                store.detailsThreadID = store.allThreads.firstOrNull { it.title == rest }?.id
+            }
             "member" -> store.chipBotID = store.bots.values.firstOrNull { it.name.contains(rest, ignoreCase = true) }?.id
             "new" -> store.startNewThread(store.composerProject ?: store.projects.firstOrNull())
             "continue" -> store.continueOnAnotherServer()
@@ -454,6 +462,8 @@ object DemoDriver {
                     store.committingProject = null
                     store.statsServerID = null
                     store.chipBotID = null
+                    store.detailsThreadID = null
+                    store.detailsGroupID = null
                     store.newBot = null
                     store.editingBotID = null
                     store.newRoutineBotID = null

@@ -514,6 +514,9 @@ class AppStore(private val context: Context) {
     /** The thread whose details its menu's Details opened. */
     var detailsThreadID by mutableStateOf<String?>(null)
 
+    /** The group chat whose details its menu's Details opened. */
+    var detailsGroupID by mutableStateOf<String?>(null)
+
     /** A thread by its id, a listed one, one an agent started, a bot's chat or a group chat's. */
     fun anyThread(id: String): ThreadInfo? =
         threads[id] ?: startedThreads[id] ?: botIDsByChat[id]?.let { bots[it]?.chat } ?: groupIDsByChat[id]?.let { groups[it]?.chat }

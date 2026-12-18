@@ -2151,3 +2151,28 @@ fn arranging_stacks_a_groups_servers_a_gap_apart() {
     let (top, bottom) = if studio.y0 < workshop.y0 { (studio, workshop) } else { (workshop, studio) };
     assert_eq!(bottom.y0 - top.y1, super::canvas::GROUP_PAD);
 }
+
+#[test]
+fn a_group_s_links_route_apart_once_its_crowded_sides_spread_their_ends() {
+    let servers = json!([
+        { "id": "v", "name": "vibe", "platform": "linux", "online": true },
+        { "id": "v2", "name": "vibe2", "platform": "linux", "online": true },
+        { "id": "sp", "name": "spark", "platform": "linux", "online": true },
+        { "id": "m1", "name": "ymini", "platform": "macos", "online": true },
+        { "id": "m2", "name": "ymini2", "platform": "macos", "online": true },
+        { "id": "mb", "name": "ymacb", "platform": "macos", "online": true },
+    ]);
+    let mut links = vec![json!({ "from": "v", "to": "v2" }), json!({ "from": "v2", "to": "v" })];
+    for to in ["v", "v2", "sp"] {
+        links.extend(["m1", "m2", "mb"].map(|from| json!({ "from": from, "to": to })));
+    }
+    links.extend(["m1", "m2"].map(|to| json!({ "from": "mb", "to": to })));
+    let map = json!({ "positions": {
+        "v": [163.0, 561.0], "v2": [163.0, 721.0], "sp": [163.0, 881.0],
+        "m1": [493.0, 611.0], "m2": [493.0, 721.0], "mb": [462.0, 901.0],
+    }, "changed_at": 5.0 });
+    let groups = json!([{ "id": "g", "name": "minis", "members": ["m1", "m2"] }]);
+    let (board, _) = Board::open(servers, json!(links), json!({ "map": map, "groups": groups }));
+    let (beside, _) = clashes(&routed(&board));
+    assert!(beside.is_empty(), "connections share a run: {beside:?}");
+}

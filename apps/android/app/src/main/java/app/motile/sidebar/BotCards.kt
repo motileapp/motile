@@ -64,7 +64,7 @@ fun GroupCard(groupID: String, modifier: Modifier = Modifier) {
                 CardLine("${group.faces.size - SHOWN_MEMBERS} more") { Icon(Symbol.Users, ThreadCard.iconSize) }
             }
             if (group.closed) {
-                CardLine("Fewer than two bots are left, so it can only be read.", wraps = true) { Icon(Symbol.Lock, ThreadCard.iconSize) }
+                CardLine(GROUP_CLOSED_NOTE, wraps = true) { Icon(Symbol.Lock, ThreadCard.iconSize) }
             }
             store.server(group.serverID)?.let { server -> CardLine(server.shortName) { Icon(server.icon.symbol, ThreadCard.iconSize) } }
         }

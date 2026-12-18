@@ -2,8 +2,8 @@
 import SwiftUI
 
 /// What a model's chip opens on iOS, as a server's chip opens the server's sheet: the model as the
-/// thread's server runs it, in the system's grouped list, in a sheet titled with its agent's logo
-/// and its name, and as tall as the list.
+/// thread's server runs it, in the system's grouped list, in a sheet titled with its name, and as
+/// tall as the list.
 struct ModelSheet: View {
     private static let listMargin: CGFloat = 24
     /// The sheet's bar, with its title and close button.
@@ -16,6 +16,7 @@ struct ModelSheet: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
+    @State private var listHeight: CGFloat?
     let mentioned: MentionedModel
 
     var body: some View {
@@ -37,14 +38,12 @@ struct ModelSheet: View {
                 }
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
+            .measuresListHeight($listHeight)
             .navigationTitle(offer.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                SheetTitle(title: offer.name) { AgentIcon(agent: mentioned.mention.agent, size: .md) }
-            }
+            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(height(rows: rows.count))])
+        .presentationDetents([.height(listHeight ?? height(rows: rows.count))])
         .presentationDragIndicator(.visible)
     }
 
@@ -58,7 +57,7 @@ struct ModelSheet: View {
         return rows
     }
 
-    /// As tall as its list, known before it opens, as the server's sheet is.
+    /// As tall as its list is likely to be, before the list is laid out.
     private func height(rows: Int) -> CGFloat {
         let line = (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
         let row = max(Self.rowMinimum, line + Self.rowPadding)
