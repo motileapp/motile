@@ -273,8 +273,9 @@ private val ROW_HEIGHT = 130.dp
 /** Narrower than this, the box to write in doesn't name the bot, which the widget's top does. */
 private val NAMED_BOX_WIDTH = 250.dp
 
+/** The chat in the app, or over the home screen to write to the bot. */
 private fun opening(context: Context, bot: KeptBot, compose: Boolean): Intent =
-    Intent(Intent.ACTION_VIEW, (if (compose) bot.link.composeURL else bot.link.url).toUri(), context, MainActivity::class.java)
+    Intent(Intent.ACTION_VIEW, bot.link.url.toUri(), context, if (compose) BotChatActivity::class.java else MainActivity::class.java)
 
 @Composable
 private fun BotTile(widgetID: Int, bot: KeptBot?, face: Bitmap?) {
@@ -335,7 +336,8 @@ private fun BotTile(widgetID: Int, bot: KeptBot?, face: Bitmap?) {
                 }
             }
             Spacer(GlanceModifier.height(GAP))
-            ChatBox(if (size.width >= NAMED_BOX_WIDTH) "Message ${bot.name}" else "Message", GlanceModifier.clickable(compose))
+            val verb = if (bot.state == KeptBot.State.NeedsYou) "Answer" else "Message"
+            ChatBox(if (size.width >= NAMED_BOX_WIDTH) "$verb ${bot.name}" else verb, GlanceModifier.clickable(compose))
         }
     }
 }
@@ -352,7 +354,7 @@ private fun Face(face: Bitmap?, tint: BotColor, side: Dp, name: String) {
     Image(ImageProvider(face), name, GlanceModifier.size(shown), colorFilter = ColorFilter.tint(widgetColor({ tint.color(it) })))
 }
 
-/** A box as the composer is, which opens the chat with the keyboard up. */
+/** A box as the composer is, which opens the chat over the home screen with the keyboard up. */
 @Composable
 private fun ChatBox(placeholder: String, modifier: GlanceModifier) {
     Row(
