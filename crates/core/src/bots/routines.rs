@@ -1,6 +1,5 @@
 //! A bot's routines as the clients show them: when each runs, how its last run went and when the
-//! next one is, in words. Their times read in the device's time zone, or in the routine's own, named,
-//! when its clocks read otherwise.
+//! next one is, in words. Their times read on the device's clock, whatever zone the routine keeps.
 
 use chrono::{DateTime, Datelike, FixedOffset, Offset, TimeZone};
 use motile_protocol::wire::{Day, Routine, RoutineRun, RunOutcome, Trigger, WatchCheck};
@@ -29,7 +28,7 @@ pub struct RoutineView {
 
 /// The routine's view, its times on a 12-hour clock when `hour12`.
 pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &Tz, hour12: bool) -> RoutineView {
-    let zone = &Zone::of(routine, now, device, hour12);
+    let zone = &Zone { device, hour12 };
     let paused = !routine.enabled && routine.failures >= PAUSES_AFTER;
     let checked = routine.checked.filter(|checked| {
         routine.enabled && routine.last_run.as_ref().is_none_or(|run| checked_since(run, checked.at))
@@ -47,10 +46,7 @@ pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &T
         Some(at) if routine.enabled && !running => Some(format!("Next: {}", when_next(at, now, zone))),
         _ => None,
     };
-    let trigger_text = match routine.trigger {
-        Trigger::Daily { .. } | Trigger::Weekly { .. } => trigger_text(&routine.trigger, hour12) + &zone.suffix(),
-        _ => trigger_text(&routine.trigger, hour12),
-    };
+    let trigger_text = trigger_text(&on_device_clock(routine, now, device), hour12);
     RoutineView { routine: routine.clone(), trigger_text, status_text, next_text, running, paused }
 }
 
@@ -151,77 +147,52 @@ fn check_text(check: &WatchCheck) -> String {
     }
 }
 
-/// The time zone a routine's times are shown in, and the clock they are written on.
+/// The routine's trigger with its times moved to the device's clock, as they read at its next run.
+fn on_device_clock<Tz: TimeZone>(routine: &Routine, now: f64, device: &Tz) -> Trigger {
+    let Some(ahead) = device_minutes_ahead(&routine.time_zone, routine.next_run_at.unwrap_or(now), device) else {
+        return routine.trigger.clone();
+    };
+    match &routine.trigger {
+        Trigger::Daily { at } => Trigger::Daily { at: shifted(at, ahead).map_or_else(|| at.clone(), |(at, _)| at) },
+        Trigger::Weekly { days, at } => {
+            let Some((at, days_on)) = shifted(at, ahead) else { return routine.trigger.clone() };
+            let days = days.iter().map(|day| Day::ALL[(day.index() as i64 + days_on).rem_euclid(7) as usize]).collect();
+            Trigger::Weekly { days, at }
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many minutes the device's clock reads ahead of the routine's zone at `at`.
+fn device_minutes_ahead<Tz: TimeZone>(time_zone: &str, at: f64, device: &Tz) -> Option<i64> {
+    let own = jiff::tz::TimeZone::get(time_zone).ok()?.to_offset(jiff::Timestamp::from_second(at as i64).ok()?);
+    let utc = DateTime::from_timestamp(at as i64, 0)?.naive_utc();
+    let device = device.offset_from_utc_datetime(&utc).fix().local_minus_utc();
+    Some(i64::from(device - own.seconds()) / 60)
+}
+
+/// "HH:MM" moved by `minutes`, with the days it moved over.
+fn shifted(at: &str, minutes: i64) -> Option<(String, i64)> {
+    let (hours, mins) = at.split_once(':')?;
+    let total = hours.trim().parse::<i64>().ok()? * 60 + mins.trim().parse::<i64>().ok()? + minutes;
+    let day = total.rem_euclid(24 * 60);
+    Some((format!("{:02}:{:02}", day / 60, day % 60), total.div_euclid(24 * 60)))
+}
+
+/// The device's time zone, and the clock its times are written on.
 struct Zone<'a, Tz: TimeZone> {
-    place: Place<'a, Tz>,
+    device: &'a Tz,
     hour12: bool,
 }
 
-enum Place<'a, Tz: TimeZone> {
-    Device(&'a Tz),
-    /// The routine's, whose clocks read otherwise than the device's now, with its name.
-    Own(jiff::tz::TimeZone, String),
-}
-
-impl<'a, Tz: TimeZone> Zone<'a, Tz> {
-    fn of(routine: &Routine, now: f64, device: &'a Tz, hour12: bool) -> Self {
-        Zone { place: Place::of(routine, now, device), hour12 }
-    }
-
+impl<Tz: TimeZone> Zone<'_, Tz> {
     fn local(&self, at: f64) -> Option<DateTime<FixedOffset>> {
-        self.place.local(at)
+        Some(DateTime::from_timestamp(at as i64, 0)?.with_timezone(self.device).fixed_offset())
     }
 
-    fn suffix(&self) -> String {
-        self.place.suffix()
-    }
-
-    /// "9:00", or "9:00 AM" on a 12-hour clock, in the zone, named when it is the routine's own.
+    /// "9:00", or "9:00 AM" on a 12-hour clock.
     fn time(&self, then: &DateTime<FixedOffset>) -> String {
-        format!("{}{}", then.format(crate::render::clock::time_format(self.hour12)), self.suffix())
-    }
-}
-
-impl<'a, Tz: TimeZone> Place<'a, Tz> {
-    fn of(routine: &Routine, now: f64, device: &'a Tz) -> Self {
-        let Ok(own) = jiff::tz::TimeZone::get(&routine.time_zone) else { return Place::Device(device) };
-        let own_offset = jiff::Timestamp::from_second(now as i64).map(|now| own.to_offset(now).seconds());
-        let device_offset = DateTime::from_timestamp(now as i64, 0)
-            .map(|now| device.offset_from_utc_datetime(&now.naive_utc()).fix().local_minus_utc());
-        match (own_offset, device_offset) {
-            (Ok(own_offset), Some(device_offset)) if own_offset != device_offset => {
-                Place::Own(own, zone_name(&routine.time_zone))
-            }
-            _ => Place::Device(device),
-        }
-    }
-
-    fn local(&self, at: f64) -> Option<DateTime<FixedOffset>> {
-        let utc = DateTime::from_timestamp(at as i64, 0)?;
-        match self {
-            Place::Device(zone) => Some(utc.with_timezone(*zone).fixed_offset()),
-            Place::Own(zone, _) => {
-                let offset = zone.to_offset(jiff::Timestamp::from_second(at as i64).ok()?).seconds();
-                Some(utc.with_timezone(&FixedOffset::east_opt(offset)?))
-            }
-        }
-    }
-
-    /// " (London)" after a time in the routine's own zone.
-    fn suffix(&self) -> String {
-        match self {
-            Place::Device(_) => String::new(),
-            Place::Own(_, name) => format!(" ({name})"),
-        }
-    }
-}
-
-/// "London" for Europe/London, "New York" for America/New_York, "UTC" for Etc/UTC.
-fn zone_name(time_zone: &str) -> String {
-    let city = time_zone.rsplit('/').next().unwrap_or(time_zone).replace('_', " ");
-    match city.as_str() {
-        "UTC" | "UCT" | "Universal" | "Zulu" | "GMT" => "UTC".to_string(),
-        _ => city,
+        then.format(crate::render::clock::time_format(self.hour12)).to_string()
     }
 }
 
@@ -380,40 +351,35 @@ mod tests {
     }
 
     #[test]
-    fn a_routine_shows_its_times_in_the_device_zone_or_names_its_own_when_that_reads_otherwise() {
+    fn a_routine_shows_its_times_on_the_device_s_clock_whatever_zone_it_keeps() {
         let istanbul = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
-        let shown = |time_zone: &str, next_run_at: f64, last_at: f64| {
-            let routine = Routine {
-                time_zone: time_zone.into(),
-                next_run_at: Some(next_run_at),
-                last_run: Some(RoutineRun { at: last_at, took: 100.0, outcome: RunOutcome::Done }),
-                ..routine(Trigger::Daily { at: "09:00".into() })
-            };
+        let shown = |time_zone: &str, trigger: Trigger, next_run_at: f64| {
+            let routine = Routine { time_zone: time_zone.into(), next_run_at: Some(next_run_at), ..routine(trigger) };
             let view = view(&routine, false, MONDAY_TEN, &istanbul, false);
-            (view.trigger_text, view.next_text.unwrap(), view.status_text)
+            (view.trigger_text, view.next_text.unwrap())
         };
+        let daily = || Trigger::Daily { at: "09:00".into() };
         let tuesday_nine_utc = MONDAY_TEN + 23.0 * 3600.0;
-        let saturday_nine_utc = MONDAY_TEN - 2.0 * 86_400.0 - 3600.0;
 
         assert_eq!(
-            shown("Europe/Istanbul", tuesday_nine_utc - 3.0 * 3600.0, saturday_nine_utc - 3.0 * 3600.0),
-            ("Every day at 9:00".into(), "Next: tomorrow at 9:00".into(), "Last: Saturday · 1m 40s".into())
+            shown("Europe/Istanbul", daily(), tuesday_nine_utc - 3.0 * 3600.0),
+            ("Every day at 9:00".into(), "Next: tomorrow at 9:00".into())
         );
         assert_eq!(
-            shown("Europe/London", tuesday_nine_utc, saturday_nine_utc),
-            (
-                "Every day at 9:00 (London)".into(),
-                "Next: tomorrow at 9:00 (London)".into(),
-                "Last: Saturday · 1m 40s".into()
-            )
+            shown("Europe/London", daily(), tuesday_nine_utc),
+            ("Every day at 12:00".into(), "Next: tomorrow at 12:00".into())
         );
-        assert_eq!(shown("Etc/UTC", tuesday_nine_utc, saturday_nine_utc).1, "Next: tomorrow at 9:00 (UTC)");
+        assert_eq!(shown("UTC", daily(), tuesday_nine_utc).0, "Every day at 12:00");
+        assert_eq!(shown("America/New_York", daily(), tuesday_nine_utc + 5.0 * 3600.0).0, "Every day at 17:00");
+
+        let friday_late = Trigger::Weekly { days: vec![Day::Fri], at: "23:30".into() };
+        let friday_late_utc = MONDAY_TEN + 4.0 * 86_400.0 + 13.5 * 3600.0;
         assert_eq!(
-            shown("America/New_York", tuesday_nine_utc + 5.0 * 3600.0, saturday_nine_utc).0,
-            "Every day at 9:00 (New York)"
+            shown("UTC", friday_late, friday_late_utc),
+            ("Saturdays at 2:30".into(), "Next: Saturday at 2:30".into()),
+            "a time that crosses midnight moves its days along"
         );
-        let in_minutes = shown("Europe/London", MONDAY_TEN + 12.0 * 60.0, saturday_nine_utc).1;
-        assert_eq!(in_minutes, "Next: in 12 min");
+        assert_eq!(shown("Europe/London", daily(), MONDAY_TEN + 12.0 * 60.0).1, "Next: in 12 min");
     }
 
     #[test]

@@ -5582,6 +5582,7 @@ impl Core {
                     context,
                     message_id: None,
                     side_chats: Vec::new(),
+                    time_zone: crate::outbox::device_time_zone(),
                 };
                 if let Err(error) = link.request(&request).await {
                     tracing::warn!("couldn't send a program's message: {error:#}");
@@ -6460,6 +6461,7 @@ impl Core {
                     attachments,
                     now,
                     side_chats: Vec::new(),
+                    time_zone: crate::outbox::device_time_zone(),
                     shown,
                     sent_at: motile_protocol::now(),
                     tries: 0,

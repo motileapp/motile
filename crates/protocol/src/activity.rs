@@ -333,6 +333,7 @@ mod tests {
             context: None,
             message_id: None,
             side_chats: vec![],
+            time_zone: None,
         };
         let new = uses(&send(true, false));
         assert_eq!(

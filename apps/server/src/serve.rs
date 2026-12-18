@@ -405,7 +405,17 @@ impl Server {
             Request::ThreadMedia { thread_id, at, before, after } => {
                 hub.thread_media(&thread_id, at, before, after).await
             }
-            Request::Send { thread_id, new_thread, text, attachments, now, context, message_id, side_chats } => {
+            Request::Send {
+                thread_id,
+                new_thread,
+                text,
+                attachments,
+                now,
+                context,
+                message_id,
+                side_chats,
+                time_zone,
+            } => {
                 let message = NewMessage {
                     attachments,
                     now,
@@ -415,9 +425,14 @@ impl Server {
                     ..NewMessage::from_client(text, caller.sender())
                 };
                 if let Some(thread_id) = &thread_id {
+                    if let Some(time_zone) = &time_zone {
+                        hub.follow_user_zone(thread_id, time_zone);
+                    }
                     hub.wake(thread_id).await;
                 }
-                hub.send(thread_id, new_thread, message).await.map(|thread_id| Message::Sent { thread_id })
+                hub.send(thread_id, new_thread.map(|new| *new), message)
+                    .await
+                    .map(|thread_id| Message::Sent { thread_id })
             }
             Request::SetUi { thread_id, item_id, block, state } => {
                 hub.set_ui(&thread_id, &item_id, block, state).await.map(|_| Message::Ok)

@@ -28,6 +28,9 @@ pub struct Outgoing {
     /// The side chats of the thread it points the agent at.
     #[serde(default)]
     pub side_chats: Vec<String>,
+    /// The device's time zone when the user sent it, which the times it gives read in.
+    #[serde(default)]
+    pub time_zone: Option<String>,
     /// What the client shows of it, as the client gave it.
     pub shown: Value,
     pub sent_at: f64,
@@ -42,13 +45,14 @@ impl Outgoing {
     pub fn request(&self) -> Request {
         Request::Send {
             thread_id: self.new_thread.is_none().then(|| self.thread_id.clone()),
-            new_thread: self.new_thread.clone(),
+            new_thread: self.new_thread.clone().map(Box::new),
             text: self.text.clone(),
             attachments: self.attachments.clone(),
             now: self.now,
             context: None,
             message_id: Some(self.id.clone()),
             side_chats: self.side_chats.clone(),
+            time_zone: self.time_zone.clone(),
         }
     }
 
@@ -59,6 +63,11 @@ impl Outgoing {
             || protocol >= MESSAGE_ID_PROTOCOL
             || (self.new_thread.is_some() && protocol >= THREAD_ID_PROTOCOL)
     }
+}
+
+/// The device's IANA time zone, such as Europe/Istanbul, which the times the user writes read in.
+pub fn device_time_zone() -> Option<String> {
+    jiff::tz::TimeZone::try_system().ok()?.iana_name().map(String::from)
 }
 
 #[derive(Default)]
@@ -146,6 +155,7 @@ mod tests {
             attachments: Vec::new(),
             now: false,
             side_chats: Vec::new(),
+            time_zone: Some("Asia/Tokyo".to_string()),
             shown: Value::Null,
             sent_at: 0.0,
             tries: 0,
@@ -168,6 +178,8 @@ mod tests {
 
         assert_eq!(restarted.messages().iter().map(|message| message.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
         assert_eq!(restarted.messages()[0].tries, 1);
+        let Request::Send { time_zone, .. } = restarted.messages()[0].request() else { panic!("expected a send") };
+        assert_eq!(time_zone.as_deref(), Some("Asia/Tokyo"), "it goes with the zone it was sent in");
         assert_eq!(restarted.waiting_servers(), ["studio", "laptop"]);
         assert_eq!(outbox.waiting_servers(), ["laptop"]);
     }

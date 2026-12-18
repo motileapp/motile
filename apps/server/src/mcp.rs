@@ -852,7 +852,8 @@ pub struct CreateRoutine {
     /// What you are told when it runs: what to do, and what to tell the user.
     pub prompt: String,
     pub trigger: TriggerInput,
-    /// An IANA time zone, such as Europe/London, for the times; the user's when left out.
+    /// An IANA time zone for the times, only when they were given in another zone than the user's,
+    /// such as UTC for a reset at 12:00 UTC. Left out, they are the user's.
     pub time_zone: Option<String>,
     /// What to do about a run missed while the server was off: run once when it is back (the
     /// default), or skip it.
