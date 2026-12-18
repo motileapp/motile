@@ -111,7 +111,7 @@ extension AppStore {
         json["id"] = rowID
         json["item"] = rowID
         json["kind"] = "ui"
-        guard let row = RowModel(json: json) else { return nil }
+        guard let row = RowModel(json: json, chat: false) else { return nil }
         return { [weak self] in
             guard let open = self?.openPage, open.botID == botID, open.slug == page.slug else { return }
             open.show(page: page, row: row, chatID: chatID)
