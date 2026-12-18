@@ -191,6 +191,8 @@ enum ProgramLayout {
             return ProgramBox(node, size: CGSize(width: side, height: side), surface: surface)
         case .pressable(let pressable):
             return self.pressable(node, pressable, width: width, fill: fill, height: height, env: env)
+        case .choiceMark:
+            return ProgramBox(node, size: ProgramChoiceMarkView.size, surface: surface)
         case .input(let input):
             return ProgramFields.field(node, label: input.label, error: input.error, control: ControlSize.regular.height, width: width, env: env)
         case .textArea(let area):
@@ -256,7 +258,10 @@ enum ProgramLayout {
                 : box.children.map { natural($0, env: inner) }.max() ?? 0
             return content + 2 * box.padding
         case .pressable(let pressable):
+            guard pressable.card == nil else { return wide }
             return (pressable.children.map { natural($0, env: env.inner) }.max() ?? 0) + 2 * pressable.padding
+        case .choiceMark:
+            return ProgramChoiceMarkView.size.width
         case .card, .grid, .carousel, .divider, .list, .listItem, .markdown, .quote, .code, .input, .textArea, .select, .slider,
             .radioGroup, .datePicker, .timer, .searchImage, .image, .table, .chart, .diagram, .heatmap, .map, .youTube, .flashcard, .svg, .math,
             .htmlView:
@@ -568,11 +573,14 @@ enum ProgramLayout {
     private static func pressable(
         _ node: UiNode, _ pressable: UiKind.Pressable, width: CGFloat, fill: Bool, height: CGFloat?, env: ProgramEnv
     ) -> ProgramBox {
-        let inner = pressable.innerSurface ? env.surface.inBox : env.surface
-        let spacing = [Double](repeating: 0, count: pressable.children.count)
+        let inner: Surface = switch pressable.card {
+        case .outline: .card
+        case .soft: env.surface.inBox
+        case nil: pressable.innerSurface ? env.surface.inBox : env.surface
+        }
         return column(
-            node, pressable.children, spacing: spacing, align: .stretch, width: width, fill: fill, height: height, padding: CGFloat(pressable.padding),
-            env: env, inner: inner)
+            node, pressable.children, spacing: pressable.spacing, align: .stretch, width: width, fill: fill || pressable.card != nil, height: height,
+            padding: CGFloat(pressable.padding), env: env, inner: inner)
     }
 
     /// A slot's text and its components side by side, as a popover's trigger lies inline.

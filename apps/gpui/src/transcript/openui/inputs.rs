@@ -12,7 +12,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::openui::host::UiEvent;
 use motile_core::render::openui::tree::{
-    Align, ButtonVariant, Choice, ControlSize as UiSize, RadioVariant, TimerButton, UiKind, UiNode,
+    Align, ButtonVariant, CardFace, Choice, ControlSize as UiSize, RadioVariant, TimerButton, UiKind, UiNode,
 };
 use serde_json::Value;
 
@@ -24,7 +24,7 @@ const TEXT_AREA_ROOM: f32 = 19.;
 use super::style::{self, CAPTION, LABEL, Look};
 use super::text::rich;
 use super::{UiCx, framed, node};
-use crate::theme::{ControlSize, Layer, Opacity, colors};
+use crate::theme::{ControlSize, Layer, Opacity, Surface, colors};
 use crate::ui::{
     ActionButton, InputField, OptionCard, PickMark, PickRow, Segmented, Select, Slider, TextArea, Variant,
     text_area_state,
@@ -37,7 +37,7 @@ const RADIO_LABEL_GAP: f32 = 10.;
 const RADIO_ROW_GAP: f32 = 2.;
 const CHOICE_GAP: f32 = 8.;
 const CARD_CHOICE: f32 = 200.;
-const PICKED_MARK_INSET: f32 = 8.;
+const CHOICE_MARK_LINE: f32 = 20.;
 const TIMER_LABEL_GAP: f32 = 2.;
 
 /// The button in its size; a small one's symbol smaller than its words', so that it stands as far
@@ -81,6 +81,7 @@ pub fn input(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> St
             element.flex_none().child(button)
         }
         UiKind::Pressable { .. } => pressable(element, node, cx, window, app),
+        UiKind::ChoiceMark { picked } => choice_mark(element, id, *picked, cx),
         UiKind::Input { value, number, label, placeholder, error, disabled } => {
             let field = field(id, value, *number, placeholder.as_deref(), disabled.is_some(), cx, window, app);
             let input = InputField::new(&field).surface(cx.surface).size(ControlSize::Regular);
@@ -580,41 +581,72 @@ fn timer(
 }
 
 fn pressable(element: Stateful<Div>, item: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Stateful<Div> {
-    let UiKind::Pressable { children, padding, background, inner_surface, radius, selected, ring, disabled } =
-        &item.kind
+    let UiKind::Pressable {
+        children,
+        padding,
+        spacing,
+        background,
+        inner_surface,
+        card,
+        radius,
+        selected,
+        choice,
+        disabled,
+        ..
+    } = &item.kind
     else {
         return element;
     };
     let c = colors(app);
     let radius = style::radius(radius);
-    let inner = if *inner_surface { cx.surface.in_box() } else { cx.surface };
-    let fill = background.as_ref().map(|background| style::color(background, cx, app));
-    let rest = match (fill, selected) {
-        (Some(fill), _) => fill,
-        (None, Some(true)) => cx.surface.layer(Layer::RowSelected, c),
-        (None, _) => transparent_black(),
+    let inner = match card {
+        Some(CardFace::Outline) => Surface::Card,
+        Some(CardFace::Soft) => cx.surface.in_box(),
+        None if *inner_surface => cx.surface.in_box(),
+        None => cx.surface,
     };
-    let ground = (fill.is_some() || *selected == Some(true)).then_some(rest);
+    let face = match card {
+        Some(CardFace::Outline) => Some(c.card),
+        Some(CardFace::Soft) => Some(cx.surface.layer(Layer::Box, c)),
+        None => background.as_ref().map(|background| style::color(background, cx, app)),
+    };
+    let picked = *choice && *selected == Some(true);
+    let lone_row_picked = !*choice && *selected == Some(true);
+    let rest = match face {
+        Some(face) => face,
+        None if lone_row_picked => cx.surface.layer(Layer::RowSelected, c),
+        None => transparent_black(),
+    };
+    let ground = (face.is_some() || lone_row_picked).then_some(rest);
     let inner_cx = cx.on(inner).over(ground).within(cx.width - 2. * padding).in_control();
     let laid: Vec<AnyElement> = children
         .iter()
-        .map(|child| {
+        .enumerate()
+        .map(|(index, child)| {
+            let space = spacing.get(index).copied().unwrap_or(0.);
             let laid = node(child, &inner_cx, window, app)
+                .when(space > 0., |child| child.mt(px(space)))
                 .when(super::layout::keeps_width(&child.kind), |child| child.self_start());
             framed(&child.id, laid)
         })
         .collect();
-    let (lit, pressed) = match fill {
-        Some(_) => (c.wash(c.foreground, false), c.wash(c.foreground, true)),
-        None => (cx.surface.layer(Layer::Row, c), cx.surface.layer(Layer::RowSelected, c)),
+    let (lit, pressed) = match (card, background) {
+        (Some(_), _) => (inner.layer(Layer::Row, c), inner.layer(Layer::RowSelected, c)),
+        (None, Some(_)) => (c.wash(c.foreground, false), c.wash(c.foreground, true)),
+        (None, None) => (cx.surface.layer(Layer::Row, c), cx.surface.layer(Layer::RowSelected, c)),
     };
-    let wash = fill.is_some();
+    let wash = face.is_some();
     let (sender, node_id) = (cx.clone(), item.id.clone());
     let (keys, key_id) = (cx.clone(), item.id.clone());
     let enabled = disabled.is_none();
     let focus = crate::ui::focus_state(&cx.id(&item.id, "press"), window, app);
     let ring_shown = enabled && crate::ui::focus_shown(&focus, window);
     let overlay = |color: Hsla| div().absolute().inset_0().rounded(px(radius)).bg(color);
+    let edge = match (picked, card) {
+        (true, _) => c.primary,
+        (false, Some(CardFace::Outline)) => c.border_card,
+        (false, _) => cx.surface.border(c),
+    };
     let element = element
         .relative()
         .p(px(*padding))
@@ -649,14 +681,15 @@ fn pressable(element: Stateful<Div>, item: &UiNode, cx: &UiCx, window: &mut Wind
         })
         .children(laid);
     style::keep_corners(element, children, radius, *padding, None, cx, app)
-        .when(*ring, |element| {
-            element.child(overlay(transparent_black()).border_1().border_color(c.border_accent)).child(
-                div().absolute().top(px(PICKED_MARK_INSET)).right(px(PICKED_MARK_INSET)).child(PickMark::new(
-                    cx.id(&item.id, "mark"),
-                    true,
-                    false,
-                )),
-            )
-        })
+        .when(*choice, |element| element.child(overlay(transparent_black()).border_1().border_color(edge)))
         .when(ring_shown, |element| element.child(crate::ui::focus_ring(radius, app)))
+}
+
+/// A choice's checkbox, centred on its first line.
+fn choice_mark(element: Stateful<Div>, id: &str, picked: bool, cx: &UiCx) -> Stateful<Div> {
+    element.flex_none().w(px(PickMark::SIZE)).h(px(CHOICE_MARK_LINE)).flex().items_center().child(PickMark::new(
+        cx.id(id, "mark"),
+        picked,
+        true,
+    ))
 }

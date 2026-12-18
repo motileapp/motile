@@ -189,6 +189,7 @@ the column (`min-width: 0` everywhere): what is too wide shrinks, wraps or scrol
   | Card, Input, TextArea, Select, DatePicker, Slider | the row's width | no | yes |
   | Box without a width or `flex` that holds one of those | the row's width | no | yes |
   | Box with a width in % | that share of the row | no | yes |
+  | A choice's content beside its checkbox (Pressable) | its widest single-line width | weight 1 | yes |
   | Anything else | its widest single-line width | no | yes |
 
 - Layout: free = row width − base widths − gaps. Free ≥ 0: growing children share it by weight;
@@ -249,10 +250,15 @@ Its content lies on the box's inner surface when it has a token background.
 - Card typography: the direct children of a Card, of a grid cell that is a flow, and of a carousel
   item that is a flow: Title lg → `card-heading` (xl, 2xl and 3xl keep their size); Text with no
   size or md → `body-card`.
-- Corners in a card: inside a Card or a Table, every component that draws its own corner (a Card, an
-  Image or SearchImage, Code, a Table, a Map, YouTube, HtmlView, a Pressable, a Timer, RadioGroup's
-  cards, a Flashcard's faces) has `Radius.xs`, which fits the card's corner; a `radius` the program
-  gives wins. Core gives the corner as the node's `radius`.
+- Corners, automatic: a component that draws its own corner (a Card, an Image or SearchImage, Code,
+  a Table, a Map, YouTube, HtmlView, a Pressable, a Timer, RadioGroup's cards, a Flashcard's faces)
+  and gives no `radius` takes the corner of the frame around it, less that frame's padding, so the
+  two are concentric: max(frame's corner − padding, `Radius.xs`), never sharp; a `full` frame leaves
+  them their own default. The frames are a Card (padding 16 unless given), a Pressable (its padding) and a Box with
+  a background or a border and a `radius` (its padding); a Table's cells give `Radius.xs`; anything
+  else passes on what is around it, and nothing framed keeps the component's own default. So in a
+  Card everything is `Radius.xs`, and in a Pressable of `Radius.lg` with padding 2 a picture is
+  `Radius.xs`. A `radius` the program gives wins. Core gives the corner as the node's `radius`.
 - Media row: a Row whose direct child is an Image or SearchImage, or a Box holding only one: the row
   aligns to the top, gap 16; that child is clamp(120, a third of the row, 200) wide, never grows or
   shrinks, and its image is 4:3. A Box holding the image loses its own width and height (the
@@ -358,7 +364,7 @@ actions.
 | --- | --- | --- |
 | Button | `ActionButton`. `variant`: solid → `.primary` (with `color`: danger → `.danger`, success → `.success`, the new variant: `success` fill, `success-foreground` text); outline → `.outline`; soft → `.secondary`; ghost → `.ghost`; with a `color` these take it as their `tint` (`destructive`, `success`). `size`: sm → `.small`, md → `.regular`, lg → `.large`. `icon` → its symbol, `.small`'s at `smallSymbol` (12) so that it stands as far from the button's edges as the words do; for a moment after a press that copies (`@CopyToClipboard`), core gives Lucide `check` instead. `block` → fills the width. Otherwise at its own width: at the start in a column, centred vertically in a Row; never wraps or shrinks. `disabled` → `.opacity(.disabled)`, no press. | button, its label |
 | IconButton | `ActionButton` with only a symbol, `.regular` (square), the symbol at the size's own. outline → `.outline`, ghost → `.ghost`, solid → `.primary`. `label` is its tooltip (pointer) and its name. Shows Lucide `check` for a moment after a press that copies, as a Button does. | button, `label` or the icon's name |
-| Pressable | See below. | button, pressed state when `selected` is given |
+| Pressable | See below. | a choice of many: checkbox, checked; otherwise button, pressed state when `selected` is given |
 | Input | `InputField` (`.filled`, `.regular`), the column's width. `type: number`: the decimal keypad; what is typed stays while it doesn't parse yet (the client's draft), a number when it does, commas dropped, nothing when empty. `placeholder` in the field's placeholder colour. | text field, `label` or `placeholder` |
 | TextArea | Motile's `TextArea`, `rows` lines (2–20, default 3): `rows` × 18 + 19 tall (a line of its xs 12 text and 3 between lines, its insets and padding; 73 for 3), scrolling past that. Return is a line break. | text field |
 | Select | `ActionMenu`, `.regular`, filling the width, the chosen label (or the placeholder, "Choose…" by default, in the placeholder colour) at the start and its chevron at the end. Opens the options with a check by the chosen one: a menu on the Mac and GPUI, a sheet on iOS (`Choice`), a dropdown on Android. | pop-up button |
@@ -375,13 +381,24 @@ control, the pair a column.
 
 **Pressable**
 
-- A column, `padding` steps, `background` per the colour table, `radius` (default `Radius.lg`).
+- A column, its children 8 apart, `padding` steps, `background` per the colour table, `radius`
+  (default `Radius.lg`, automatic as above).
 - Without a background (Motile's row light, not open-intelligent-ui's ink overlay and scale): hover
-  (pointer) fills it behind the content with the surface's `row`, pressed and selected with its
-  `rowSelected`. With a background: hover and press lay `foreground`'s wash over it.
-- Selected, unless its only child is a Row: a 1 border in `border-accent` inside its edge and a
-  picked `PickMark` (ring) 8 from its top and trailing edges, over the content. A Row in it (a
-  checklist line) shows its own state and gets neither.
+  (pointer) fills it behind the content with the surface's `row`, pressed with its `rowSelected`.
+  With a background: hover and press lay `foreground`'s wash over it.
+- A choice with no `background` of its own whose only child is a Card takes the card as its face:
+  the card's fill and surface, its padding (16 unless given) plus the Pressable's, gap and
+  children's spacing; hover fills it with the `row` of the card's surface (`card-accent` on an
+  outline card), pressed its `rowSelected`. Any other Card stays a card inside it.
+- A choice (`selected` given, unless its only child is a Row, which shows its own state, lit with
+  `rowSelected` once selected): a 1 border inside its edge, over the content, in the surface's
+  border (`border-card` on a card's face); picked, the border in `primary`, its fill unchanged.
+  Hover and press light it as any Pressable, picked or not.
+- A choice its press toggles in a list (`@Toggle`) takes many: core puts a checkbox (`PickMark`,
+  box, in a 16 × 20 box, centred, both picked and not) before its content, 10 apart, after the
+  pictures it starts with (Image, SearchImage, Svg, a Box of them), the content in a column that
+  takes the rest of the width. With nothing after the pictures, the mark stands alone 8 under
+  them. A choice of one has no mark.
 - A press on a control inside it goes to that control, not to the Pressable. Enter and Space press
   it when focused. Its accessibility label is its text (core gives it).
 
@@ -699,8 +716,8 @@ control, the pair a column.
 
 | State | Where | Look |
 | --- | --- | --- |
-| Hover | Mac, GPUI (pointer only) | The kit's own for controls; the surface's `row` for rows, choices and pressables |
-| Pressed | All | As hover, or the kit's pressed look; `rowSelected` for pressables |
+| Hover | Mac, GPUI (pointer only) | The kit's own for controls; the surface's `row` for rows, choices and plain pressables; the `row` of the card's surface for a pressable with a card's face; `foreground`'s wash over a background |
+| Pressed | All | As hover, or the kit's pressed look; `rowSelected` for plain pressables |
 | Selected | Segmented, choices, pressables, pins | Per component above |
 | Disabled | Buttons, inputs, actions while streaming | `.opacity(.disabled)`, no presses, no hover |
 | Focus | Mac, GPUI; iOS and Android with a keyboard | The platform's focus ring; GPUI a 2 ring in `ring`, 2 outside the control, its radius plus 2 |

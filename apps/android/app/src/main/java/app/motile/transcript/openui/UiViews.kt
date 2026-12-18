@@ -172,6 +172,7 @@ fun UiNodeView(node: UiNode) {
         is UiKind.Button -> DisableSelection { UiButton(node, kind) }
         is UiKind.IconButton -> DisableSelection { UiIconButton(node, kind) }
         is UiKind.Pressable -> DisableSelection { UiPressable(node, kind) }
+        is UiKind.ChoiceMark -> UiChoiceMark(node, kind)
         is UiKind.Input -> DisableSelection { UiInput(node, kind) }
         is UiKind.TextArea -> DisableSelection { UiTextArea(node, kind) }
         is UiKind.Select -> DisableSelection { UiSelect(node, kind) }

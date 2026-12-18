@@ -596,14 +596,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -713,14 +718,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -830,14 +840,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -947,14 +962,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1064,14 +1084,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1181,14 +1206,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1298,14 +1328,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 }
               ],
@@ -1528,14 +1563,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1631,14 +1671,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1734,14 +1779,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1837,14 +1887,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 },
                 {
@@ -1940,14 +1995,19 @@
                     }
                   ],
                   "padding": 8.0,
+                  "spacing": [
+                    0.0
+                  ],
                   "background": null,
                   "inner_surface": false,
+                  "card": null,
                   "radius": {
                     "kind": "xs",
                     "points": 4.0
                   },
                   "selected": false,
-                  "ring": false,
+                  "choice": false,
+                  "multiple": false,
                   "disabled": null
                 }
               ],

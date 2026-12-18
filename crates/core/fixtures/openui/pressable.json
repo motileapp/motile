@@ -129,6 +129,9 @@
             }
           ],
           "padding": 24.0,
+          "spacing": [
+            0.0
+          ],
           "background": [
             214,
             232,
@@ -136,12 +139,14 @@
             255
           ],
           "inner_surface": false,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": true,
-          "ring": true,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         },
         {
@@ -229,6 +234,9 @@
             }
           ],
           "padding": 24.0,
+          "spacing": [
+            0.0
+          ],
           "background": [
             214,
             232,
@@ -236,12 +244,14 @@
             255
           ],
           "inner_surface": false,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         },
         {
@@ -329,6 +339,9 @@
             }
           ],
           "padding": 24.0,
+          "spacing": [
+            0.0
+          ],
           "background": [
             236,
             223,
@@ -336,12 +349,14 @@
             255
           ],
           "inner_surface": false,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         },
         {
@@ -429,6 +444,9 @@
             }
           ],
           "padding": 24.0,
+          "spacing": [
+            0.0
+          ],
           "background": [
             236,
             223,
@@ -436,12 +454,14 @@
             255
           ],
           "inner_surface": false,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         }
       ],

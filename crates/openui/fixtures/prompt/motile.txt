@@ -42,6 +42,7 @@ Divider()
 Spacer() — Fills the free space in a Row.
 - gap and padding count 4px steps. Length is px or a CSS length like "50%". Radius is "sm", "md", "lg", "xl", "full" or px.
 - Color is "ink", "muted", "faint", "surface", "info", "success", "warning", "danger", "purple", "pink", "chart1" to "chart6", or a CSS color. As a background, status colors are soft tints.
+- Leave radius out: what Motile rounds takes the corner of what holds it by itself, so they fit.
 
 ### Text
 Title(text: string, size?: "sm" | "md" | "lg" | "xl" | "2xl" | "3xl", color?: Color) — Heading; md for a card title, lg for a section, 2xl for a big number.
@@ -60,7 +61,7 @@ Math(tex: string, inline?: boolean) — LaTeX formula, e.g. Math("E = mc^2"); in
 ### Inputs
 Button(label: string, action?: ActionExpression, variant?: "solid" | "outline" | "soft" | "ghost", color?: "primary" | "danger" | "success", size?: "sm" | "md" | "lg", icon?: string, disabled?: boolean, block?: boolean) — icon is a lucide name.
 IconButton(icon: string, action?: ActionExpression, label?: string, variant?: "outline" | "ghost" | "solid") — Round icon-only button; label is read aloud.
-Pressable(children: Node[], action?: ActionExpression, selected?: boolean, padding?: number, background?: Color, radius?: Radius) — Makes any content clickable, such as a tile or a swatch.
+Pressable(children: Node[], action?: ActionExpression, selected?: boolean, padding?: number, background?: Color, radius?: Radius) — Makes any content clickable, such as a tile, a swatch or a card. Given selected, it is a choice and Motile draws its state: pressing a choice of many toggles it in a list (@Set($picked, @Toggle($picked, id)), selected @Includes($picked, id)) and shows a checkbox; a choice of one (@Set($pick, id), $pick == id) shows a highlighted border. Add no check icon or badge of your own, but on a checklist line, a lone Row in it, which shows its own state: start that Row with Icon(picked ? "check-circle" : "circle"). Pressable([Card([...])], ...) is a card to pick.
 Input(value: $binding<string | number>, label?: string, type?: "text" | "number", placeholder?: string) — Text or number field; a number field stores numbers.
 TextArea(value: $binding<string>, label?: string, placeholder?: string, rows?: number)
 Select(value: $binding<string>, options: (string | {value: string, label: string})[], label?: string, placeholder?: string) — Dropdown, for long option lists.

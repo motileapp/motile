@@ -120,6 +120,14 @@ impl Node {
         }
     }
 
+    /// Whether it calls the library function `name` anywhere.
+    pub fn calls(&self, name: &str) -> bool {
+        match self {
+            Node::Function(function, _) if function == name => true,
+            node => node.children().into_iter().any(|child| child.calls(name)),
+        }
+    }
+
     /// Whether it gives a component in some case: a root such as `$dark ? darkPage : lightPage`.
     pub fn contains_element(&self) -> bool {
         match self {

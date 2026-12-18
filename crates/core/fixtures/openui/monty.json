@@ -133,16 +133,21 @@
             }
           ],
           "padding": 20.0,
+          "spacing": [
+            0.0
+          ],
           "background": {
             "wash": "warning"
           },
           "inner_surface": true,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         },
         {
@@ -223,16 +228,21 @@
             }
           ],
           "padding": 20.0,
+          "spacing": [
+            0.0
+          ],
           "background": {
             "wash": "warning"
           },
           "inner_surface": true,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         },
         {
@@ -313,16 +323,21 @@
             }
           ],
           "padding": 20.0,
+          "spacing": [
+            0.0
+          ],
           "background": {
             "wash": "warning"
           },
           "inner_surface": true,
+          "card": null,
           "radius": {
             "kind": "lg",
             "points": 12.0
           },
           "selected": false,
-          "ring": false,
+          "choice": true,
+          "multiple": false,
           "disabled": null
         }
       ],

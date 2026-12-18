@@ -96,7 +96,15 @@ impl Pass<'_, '_> {
                 TableColumn { title, numeric }
             })
             .collect::<Vec<_>>();
-        let inner = Cx { card: true, typography: false, cell: false, media: false, part: Part::Plain, ..cx };
+        let inner = Cx {
+            card: true,
+            typography: false,
+            cell: false,
+            media: false,
+            part: Part::Plain,
+            corner: Some(Radius::XS.points as u16),
+            ..cx
+        };
         let rows = rows
             .iter()
             .map(|(row, cells)| {

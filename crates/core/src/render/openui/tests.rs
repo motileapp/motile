@@ -255,6 +255,58 @@ fn keeps_an_unbound_field_under_its_label() {
     assert_eq!(state["fields"]["Done"]["value"], true);
 }
 
+/// Whether a client finds the node `id` in `tree`, walking only into the nodes whose ids lead to it.
+fn reaches(tree: &Value, id: &str) -> bool {
+    match tree {
+        Value::Array(items) => items.iter().any(|item| reaches(item, id)),
+        Value::Object(map) => match map.get("id").and_then(Value::as_str).filter(|_| map.contains_key("component")) {
+            Some(own) if own == id => true,
+            Some(own) if !own.is_empty() && !id.starts_with(&format!("{own}/")) => false,
+            _ => map.values().any(|value| reaches(value, id)),
+        },
+        _ => false,
+    }
+}
+
+fn reached_by_every_op(before: &Value, ops: &[UiOp]) {
+    for op in ops {
+        let target = match op {
+            UiOp::Props { id, .. } | UiOp::Replace { id, .. } | UiOp::Remove { id } => id,
+            UiOp::Insert { parent, .. } => parent,
+            UiOp::Root { .. } | UiOp::Errors { .. } => continue,
+        };
+        assert!(reaches(before, target), "a client can't reach {target}");
+    }
+}
+
+#[test]
+fn picking_a_card_of_many_sends_the_whole_card() {
+    let mut thread = Thread::of(
+        "$pick = []\nroot = Col([Pressable([Card([Title(\"Hook\"), Text(@Includes($pick, 1) ? \"Included\" : \"Left out\")])], @Set($pick, @Toggle($pick, 1)), @Includes($pick, 1))])",
+    );
+    thread.ui(PROGRAM);
+    let before = thread.tree();
+    let tile = find(&before, "Pressable", "Hook").unwrap();
+    let ops = patches(&thread.event(&tile, UiEvent::Press));
+    reached_by_every_op(&before, &ops);
+    assert!(matches!(ops.as_slice(), [UiOp::Replace { id, .. }] if *id == tile), "{ops:?}");
+    assert_eq!(texts(&thread.tree()), ["Included"]);
+}
+
+#[test]
+fn a_card_that_becomes_a_choice_of_many_is_sent_whole() {
+    let mut thread = Thread::of(
+        "$pick = []\n$edit = false\nroot = Col([Button(\"Edit\", @Set($edit, true)), Pressable([Card([Title(\"Hook\")])], @Set($pick, @Toggle($pick, 1)), $edit ? @Includes($pick, 1) : null)])",
+    );
+    thread.ui(PROGRAM);
+    let before = thread.tree();
+    let edit = find(&before, "Button", "Edit").unwrap();
+    let ops = patches(&thread.event(&edit, UiEvent::Press));
+    reached_by_every_op(&before, &ops);
+    assert!(ops.iter().any(|op| matches!(op, UiOp::Replace { id, .. } if id == "children/1")), "{ops:?}");
+    assert!(nodes(&thread.tree()).iter().any(|node| node["component"] == "ChoiceMark"));
+}
+
 #[test]
 fn moving_a_slider_patches_the_slider_and_what_reads_it() {
     let mut thread = Thread::of(

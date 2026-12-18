@@ -19,6 +19,12 @@ pub fn library() -> Library {
         data.components.splice(at..at, [STAT.to_owned(), PROGRESS.to_owned(), DIAGRAM.to_owned(), HEATMAP.to_owned()]);
         data.components.push("HtmlView".to_owned());
     }
+    if let Some(layout) = groups.iter_mut().find(|group| group.name == "Layout") {
+        layout.notes.push(
+            "- Leave radius out: what Motile rounds takes the corner of what holds it by itself, so they fit."
+                .to_owned(),
+        );
+    }
     if let Some(drawing) = groups.iter_mut().find(|group| group.name == "Drawing") {
         drawing.components.retain(|name| name != "HtmlView");
     }
@@ -27,6 +33,7 @@ pub fn library() -> Library {
         .map(|component| match component.name.as_str() {
             "Chart" => chart(),
             "HtmlView" => html_view(),
+            "Pressable" => pressable(),
             _ => component,
         })
         .chain([stat(), progress(), diagram(), heatmap()])
@@ -71,6 +78,14 @@ fn chart() -> ComponentDef {
             Schema::Number.field("height").optional(),
         ],
     )
+}
+
+/// open-intelligent-ui's Pressable, a choice whose state Motile draws.
+fn pressable() -> ComponentDef {
+    let mut pressable =
+        components::components().into_iter().find(|component| component.name == "Pressable").expect("Pressable");
+    pressable.description = "Makes any content clickable, such as a tile, a swatch or a card. Given selected, it is a choice and Motile draws its state: pressing a choice of many toggles it in a list (@Set($picked, @Toggle($picked, id)), selected @Includes($picked, id)) and shows a checkbox; a choice of one (@Set($pick, id), $pick == id) shows a highlighted border. Add no check icon or badge of your own, but on a checklist line, a lone Row in it, which shows its own state: start that Row with Icon(picked ? \"check-circle\" : \"circle\"). Pressable([Card([...])], ...) is a card to pick.".into();
+    pressable
 }
 
 /// open-intelligent-ui's HtmlView, as a document on the page or an app in a frame.

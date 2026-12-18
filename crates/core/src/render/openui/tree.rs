@@ -201,13 +201,23 @@ pub enum UiKind {
     Pressable {
         children: Nodes,
         padding: f32,
+        spacing: Vec<f32>,
         background: Option<Color>,
         inner_surface: bool,
+        /// The Card that was its only child: the card's face, its content on the card's surface.
+        card: Option<CardFace>,
         radius: Radius,
         selected: Option<bool>,
-        /// Selected, and its only child isn't a Row: the ring and the picked mark.
-        ring: bool,
+        /// A choice: a border at rest, `primary` once picked. A lone Row shows
+        /// its own state and isn't one.
+        choice: bool,
+        /// A choice its press toggles in a list (`@Toggle`): many can be picked.
+        multiple: bool,
         disabled: Option<Disabled>,
+    },
+    /// A choice's checkbox, where many can be picked: a `PickMark` box centred on a body line.
+    ChoiceMark {
+        picked: bool,
     },
     Input {
         value: String,
@@ -495,6 +505,19 @@ pub struct Radius {
 }
 
 impl Radius {
+    /// The token of that many points, or the points themselves.
+    pub fn of(points: f32) -> Radius {
+        let kind = match points as u16 {
+            4 => RadiusKind::Xs,
+            6 => RadiusKind::Sm,
+            8 => RadiusKind::Md,
+            12 => RadiusKind::Lg,
+            16 => RadiusKind::Xl,
+            _ => RadiusKind::Points,
+        };
+        Radius { kind, points }
+    }
+
     pub const XS: Radius = Radius { kind: RadiusKind::Xs, points: 4.0 };
     pub const LG: Radius = Radius { kind: RadiusKind::Lg, points: 12.0 };
     pub const XL: Radius = Radius { kind: RadiusKind::Xl, points: 16.0 };
@@ -519,6 +542,13 @@ pub enum Align {
     Center,
     End,
     Stretch,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum CardFace {
+    Outline,
+    Soft,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]

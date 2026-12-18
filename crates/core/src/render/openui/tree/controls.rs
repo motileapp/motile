@@ -3,11 +3,13 @@
 use std::sync::LazyLock;
 
 use motile_openui::format::{self, DateStyle, DateTime, NumberFormat};
-use motile_openui::{ActionStep, Element, Value, js};
+use motile_openui::{ActionStep, Element, Step, Value, js};
 use regress::Regex;
 
 use super::color;
-use super::resolve::{Cx, Pass, block_radius, flag, items, number, radius, steps, str_of, string};
+use super::resolve::{
+    Column, Cx, Pass, block_radius, flag, inner_corner, items, number, radius, steps, str_of, string,
+};
 use super::*;
 
 static DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d{4}-\d{2}-\d{2}$").expect("a valid pattern"));
@@ -60,6 +62,28 @@ fn date(value: Option<&str>) -> Option<String> {
 fn clock(seconds: u64) -> String {
     let (hours, minutes, seconds) = (seconds / 3600, seconds % 3600 / 60, seconds % 60);
     if hours > 0 { format!("{hours}:{minutes:02}:{seconds:02}") } else { format!("{minutes}:{seconds:02}") }
+}
+
+/// Whether a press toggles a value in a list, as a choice of many does.
+fn toggles(element: &Element) -> bool {
+    element.prop("action").and_then(Value::as_plan).is_some_and(|plan| {
+        plan.steps.iter().any(|step| matches!(step, ActionStep::Set { value, .. } if value.calls("Toggle")))
+    })
+}
+
+fn is_row(value: &Value) -> bool {
+    value.as_element().is_some_and(|child| {
+        child.component == "Row" || (child.component == "Box" && string(child, "direction") == "row")
+    })
+}
+
+/// A picture a choice's checkbox goes under: an image, a drawing, or a box of them, as a swatch.
+fn is_picture(kind: &UiKind) -> bool {
+    match kind {
+        UiKind::Image { .. } | UiKind::SearchImage { .. } | UiKind::Svg { .. } => true,
+        UiKind::Box { children, .. } => children.iter().all(|child| is_picture(&child.kind)),
+        _ => false,
+    }
 }
 
 /// Whether a press runs a tool.
@@ -142,24 +166,99 @@ impl Pass<'_, '_> {
         let inner_surface = background.as_ref().is_some_and(color::is_theme);
         let ink = background_value.and_then(color::ink_on).or(cx.ink);
         let items = items(element.prop("children"));
-        let row_inside = items.iter().any(|(_, value)| {
-            value.as_element().is_some_and(|child| {
-                child.component == "Row" || (child.component == "Box" && string(child, "direction") == "row")
-            })
-        });
-        let inner = Cx { ink, cell: false, typography: false, media: false, part: super::resolve::Part::Plain, ..cx };
-        let children = self.items("children", &items, |_| inner);
+        let lone_row = matches!(items.as_slice(), [(_, value)] if is_row(value));
+        let radius = element.prop("radius").and_then(radius).unwrap_or(block_radius(cx, Radius::LG));
+        let inner = |padding: f32| Cx {
+            ink,
+            cell: false,
+            typography: false,
+            media: false,
+            part: super::resolve::Part::Plain,
+            corner: inner_corner(radius, padding),
+            ..cx
+        };
         let selected = element.prop("selected").map(js::truthy);
+        let choice = selected.is_some() && !lone_row;
+        let own_padding = steps(element.prop("padding"));
+        let lone_card = match items.as_slice() {
+            [(at, Value::Element(card))] if card.component == "Card" && choice && background.is_none() => {
+                Some((at.clone(), card.clone()))
+            }
+            _ => None,
+        };
+        let (children, spacing, card, padding) = match lone_card {
+            Some((at, card)) => {
+                let padding = steps(card.prop("padding")).unwrap_or(16.0) + own_padding.unwrap_or(0.0);
+                self.path.push(Step::Key("children".to_owned()));
+                self.path.extend(at.iter().cloned());
+                let gap = steps(card.prop("gap"));
+                let (children, spacing) = self.column(&card, "children", gap, Column::Card, inner(padding));
+                self.path.truncate(self.path.len() - at.len() - 1);
+                let face = if string(&card, "variant") == "soft" { CardFace::Soft } else { CardFace::Outline };
+                (children, spacing, Some(face), padding)
+            }
+            None => {
+                let padding = own_padding.unwrap_or(0.0);
+                let (children, spacing) = self.column(element, "children", Some(8.0), Column::Plain, inner(padding));
+                (children, spacing, None, padding)
+            }
+        };
+        let multiple = choice && toggles(element);
+        let (children, spacing) = match selected {
+            Some(picked) if multiple => self.marked(children, spacing, picked),
+            _ => (children, spacing),
+        };
         UiKind::Pressable {
             children,
-            padding: steps(element.prop("padding")).unwrap_or(0.0),
+            padding,
+            spacing,
             background,
             inner_surface,
-            radius: element.prop("radius").and_then(radius).unwrap_or(block_radius(cx, Radius::LG)),
+            card,
+            radius,
             selected,
-            ring: selected == Some(true) && !row_inside,
+            choice,
+            multiple,
             disabled: self.disabled(element, false),
         }
+    }
+
+    /// A checkbox before a choice's content, after the pictures it starts with: the content in a
+    /// column beside it, or the checkbox alone under the pictures when there is nothing else.
+    fn marked(&self, children: Nodes, spacing: Vec<f32>, picked: bool) -> (Nodes, Vec<f32>) {
+        let start = children.iter().position(|child| !is_picture(&child.kind)).unwrap_or(children.len());
+        let id = self.id();
+        let placed = |id: String, kind: UiKind| Arc::new(UiNode { id, ..self.leaf(kind) });
+        let mark = placed(format!("{id}/choice/mark"), UiKind::ChoiceMark { picked });
+        let fixed = Sizing { basis: Basis::Content, length: None, grow: 0.0, shrink: false };
+        let (lane, sizing) = match children.get(start..).filter(|rest| !rest.is_empty()) {
+            Some(rest) => {
+                let mut inside = spacing[start..].to_vec();
+                inside[0] = 0.0;
+                let content = placed(
+                    format!("{id}/choice/content"),
+                    UiKind::Col { children: rest.to_vec(), align: Align::Stretch, spacing: inside },
+                );
+                (
+                    vec![mark, content],
+                    vec![fixed, Sizing { basis: Basis::Content, length: None, grow: 1.0, shrink: true }],
+                )
+            }
+            None => (vec![mark], vec![fixed]),
+        };
+        let row = UiKind::Row {
+            children: lane,
+            gap: 10.0,
+            align: Align::Start,
+            justify: Justify::Start,
+            wrap: false,
+            sizing,
+        };
+        let mut nodes = children[..start].to_vec();
+        nodes.push(placed(format!("{id}/choice"), row));
+        let mut gaps = spacing[..start].to_vec();
+        gaps.push(if start < spacing.len() { spacing[start] } else { 8.0 });
+        (nodes, gaps)
     }
 
     pub(super) fn input(&mut self, element: &Element) -> UiKind {

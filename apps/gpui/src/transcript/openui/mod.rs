@@ -187,6 +187,7 @@ pub fn node(node: &UiNode, cx: &UiCx, window: &mut Window, app: &mut App) -> Sta
         UiKind::Button { .. }
         | UiKind::IconButton { .. }
         | UiKind::Pressable { .. }
+        | UiKind::ChoiceMark { .. }
         | UiKind::Input { .. }
         | UiKind::TextArea { .. }
         | UiKind::Select { .. }

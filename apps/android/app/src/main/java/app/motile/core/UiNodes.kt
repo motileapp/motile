@@ -502,12 +502,20 @@ sealed interface UiKind {
     data class Pressable(
         val children: kotlin.collections.List<UiNode>,
         val padding: Float,
+        val spacing: kotlin.collections.List<Float>,
         val background: UiColor?,
         val innerSurface: Boolean,
+        /** The Card that was its only child: the card's face, its content on the card's surface. */
+        val card: UiCardFace?,
         val radius: UiRadius,
         val selected: Boolean?,
-        /** Selected, and its only child isn't a Row: the ring and the picked mark. */
-        val ring: Boolean,
+        /**
+         * A choice: a border at rest, `primary` once picked. A lone Row shows
+         * its own state and isn't one.
+         */
+        val choice: Boolean,
+        /** A choice its press toggles in a list (`@Toggle`): many can be picked. */
+        val multiple: Boolean,
         val disabled: UiDisabled?,
     ) : UiKind {
         companion object {
@@ -515,12 +523,28 @@ sealed interface UiKind {
                 return Pressable(
                     children = json["children"].uiList().mapNotNull { UiNode.from(it.uiObject() ?: EmptyJSON) },
                     padding = json["padding"].uiOptDouble()?.toFloat() ?: 0f,
+                    spacing = json["spacing"].uiList().map { it.uiOptDouble()?.toFloat() ?: 0f },
                     background = UiColor.from(json["background"]),
                     innerSurface = json["inner_surface"].uiOptBool() ?: false,
+                    card = UiCardFace.of(json["card"].uiOptString()),
                     radius = UiRadius.from(json["radius"].uiObject() ?: EmptyJSON),
                     selected = json["selected"].uiOptBool(),
-                    ring = json["ring"].uiOptBool() ?: false,
+                    choice = json["choice"].uiOptBool() ?: false,
+                    multiple = json["multiple"].uiOptBool() ?: false,
                     disabled = UiDisabled.of(json["disabled"].uiOptString()),
+                )
+            }
+        }
+    }
+
+    /** A choice's checkbox, where many can be picked: a `PickMark` box centred on a body line. */
+    data class ChoiceMark(
+        val picked: Boolean,
+    ) : UiKind {
+        companion object {
+            fun from(json: JSON): ChoiceMark {
+                return ChoiceMark(
+                    picked = json["picked"].uiOptBool() ?: false,
                 )
             }
         }
@@ -1148,6 +1172,7 @@ sealed interface UiKind {
             "Button" -> Button.from(json)
             "IconButton" -> IconButton.from(json)
             "Pressable" -> Pressable.from(json)
+            "ChoiceMark" -> ChoiceMark.from(json)
             "Input" -> Input.from(json)
             "TextArea" -> TextArea.from(json)
             "Select" -> Select.from(json)
@@ -1557,6 +1582,15 @@ enum class UiDisabled(val raw: String) {
 
     companion object {
         fun of(raw: String?): UiDisabled? = entries.firstOrNull { it.raw == raw }
+    }
+}
+
+enum class UiCardFace(val raw: String) {
+    Outline("outline"),
+    Soft("soft");
+
+    companion object {
+        fun of(raw: String?): UiCardFace? = entries.firstOrNull { it.raw == raw }
     }
 }
 
