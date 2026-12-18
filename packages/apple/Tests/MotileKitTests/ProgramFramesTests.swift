@@ -56,6 +56,30 @@ final class ProgramFramesTests: XCTestCase {
         XCTAssertEqual(ProgramFrames.frames(tree: sized, width: 720)[""]?[3], 150 + chip)
     }
 
+    /// A program's row is measured before its view lays it out, when it comes and after every
+    /// patch, as tall as the view then makes it: in a thread, in a chat and in a chat's bubble.
+    /// Otherwise the transcript jumps at every patch of a program that refreshes.
+    func testAProgramIsMeasuredAsTallAsItsViewLaysItOut() throws {
+        let (_, tree) = try XCTUnwrap(Fixtures.programs().first)
+        let width = TranscriptColumn.width
+        defer { TranscriptColumn.width = width }
+        let bubble: JSON = ["first": true, "last": true, "at": 1.0]
+        for (chat, extra) in [(false, [:]), (true, [:]), (true, ["bubble": bubble])] as [(Bool, JSON)] {
+            let transcript = TranscriptView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+            transcript.chat = chat
+            TranscriptColumn.width = 720
+            let json = extra.merging(["id": "a/1", "item": "a", "kind": "ui", "tree": tree, "complete": true]) { $1 }
+            let row = try XCTUnwrap(RowModel(json: json, chat: chat))
+            let patched = RowModel(row, kind: row.kind, width: 720)
+            let view = ProgramRowView()
+            view.owner = transcript
+            view.configure(row)
+            let laidOut = view.place(width: 720)
+            XCTAssertEqual(row.measured?.height, laidOut, "chat \(chat), \(extra.keys)")
+            XCTAssertEqual(patched.measured?.height, laidOut, "chat \(chat), \(extra.keys)")
+        }
+    }
+
     /// The ids of the nodes a program shows in its row: not those of a popover's panel, which shows
     /// over it, nor an Svg's shapes, which have none.
     private static func shownIDs(_ value: Any, inPanel: Bool = false) -> [String] {

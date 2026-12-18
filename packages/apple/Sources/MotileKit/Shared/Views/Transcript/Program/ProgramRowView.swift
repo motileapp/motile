@@ -43,10 +43,12 @@ final class ProgramRowView: RowView, ProgramHost {
         if another { root?.rewind() }
     }
 
-    /// How tall the row is in a column `width` wide; it lays the tree out, off the main thread.
-    static func height(_ content: UiContent, width: CGFloat) -> CGFloat {
-        let shown = contentHeight(content, width: width)
-        return shown > 0 ? above + shown + below : 0
+    /// How tall the row is in a column `width` wide, outside a bubble; it lays the tree out, off
+    /// the main thread.
+    static func height(_ content: UiContent, width: CGFloat, chat: Bool, underLine: Bool) -> CGFloat {
+        let shown = contentHeight(content, width: boxWidth(width, chat: chat))
+        let room = margins(above: above, below: below, chat: chat, underLine: underLine)
+        return shown > 0 ? room.above + shown + room.below : 0
     }
 
     /// How tall the program and what keeps it from running are, without the room around them.

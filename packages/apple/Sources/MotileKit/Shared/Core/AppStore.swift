@@ -1115,10 +1115,10 @@ final class AppStore {
             let threadID = event.string("thread_id")
             guard ShownThreads.contains(threadID) else { return nil }
             let (reset, start, remove) = (event.bool("reset"), event.int("start"), event.int("remove"))
-            let rows = event.objects("rows").compactMap { RowModel(json: $0) }
+            let timeAfter = (event["time_after"] as? NSNumber)?.doubleValue
+            let rows = event.objects("rows").compactMap { RowModel(json: $0, chat: timeAfter != nil) }
             let earlier = event.bool("earlier")
             let at = TranscriptPlace(json: event["at"] as? [String: Any])
-            let timeAfter = (event["time_after"] as? NSNumber)?.doubleValue
             return { [weak self] in
                 guard let self else { return }
                 if let sideChat = self.sideChat, sideChat.threadID == threadID {
@@ -1155,7 +1155,7 @@ final class AppStore {
             let (threadID, agentID) = (event.string("thread_id"), event.string("agent_id"))
             guard ShownThreads.contains(threadID) else { return nil }
             let (reset, start, remove) = (event.bool("reset"), event.int("start"), event.int("remove"))
-            let rows = event.objects("rows").compactMap { RowModel(json: $0) }
+            let rows = event.objects("rows").compactMap { RowModel(json: $0, chat: false) }
             let at = TranscriptPlace(json: event["at"] as? [String: Any])
             return { [weak self] in
                 guard let self, self.transcript.threadID == threadID, self.rightPanel.shownAgent == agentID else { return }
@@ -1184,8 +1184,7 @@ final class AppStore {
             let remake = { (row: RowModel) -> RowModel? in
                 guard case .ui(let content) = row.kind else { return nil }
                 let changed = UiContent(content, tree: tree, errors: patched.errors, cache: patched.cache, generation: patched.generation)
-                let measured = width > 0 ? (width, ProgramRowView.height(changed, width: width)) : nil
-                return RowModel(row, kind: .ui(changed), measured: measured)
+                return RowModel(row, kind: .ui(changed), width: width)
             }
             return { [weak self] in
                 guard let self else { return }

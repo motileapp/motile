@@ -211,6 +211,8 @@ final class RowModel {
     let gapBelow: Bool
     /// In a chat, a line across, which stands further apart from the rows around it.
     let apart: Bool
+    /// It is a chat's, whose rows outside a bubble keep a chat's room around them.
+    let chat: Bool
     /// In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or
     /// the end of a turn's work.
     var keepsRoomBelow: Bool {
@@ -236,10 +238,12 @@ final class RowModel {
         inFold = false
         gapBelow = false
         apart = false
+        chat = false
     }
 
-    /// The row with what it shows changed, measured for the column's width as a decoded row is.
-    init(_ row: RowModel, kind: Kind, measured: (width: CGFloat, height: CGFloat)?) {
+    /// The row with what it shows changed, measured in a column `width` wide as a decoded row is:
+    /// in its bubble or its fold, as its view lays it out.
+    init(_ row: RowModel, kind: Kind, width: CGFloat) {
         id = row.id
         itemID = row.itemID
         nested = row.nested
@@ -250,11 +254,14 @@ final class RowModel {
         inFold = row.inFold
         gapBelow = row.gapBelow
         apart = row.apart
+        chat = row.chat
         self.kind = kind
-        self.measured = measured
+        guard width > 0 else { return }
+        measured = (width, RowView.height(self, width: width))
     }
 
-    init?(json: JSON) {
+    init?(json: JSON, chat: Bool) {
+        self.chat = chat
         id = json.string("id")
         itemID = json.string("item")
         nested = json.bool("nested")

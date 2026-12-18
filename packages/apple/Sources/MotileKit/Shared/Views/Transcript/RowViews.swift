@@ -224,13 +224,23 @@ class RowView: FlippedView {
     /// bubble's in a chat, and none inside a bubble, whose part keeps it.
     func margins(above: CGFloat, below: CGFloat) -> (above: CGFloat, below: CGFloat) {
         if chatBubble != nil { return (0, 0) }
-        return owner?.chat == true ? (underLine ? 0 : ProseRowView.runGap, 0) : (above, below)
+        return Self.margins(above: above, below: below, chat: owner?.chat == true, underLine: underLine)
+    }
+
+    /// The room outside a bubble, in a thread or a chat.
+    static func margins(above: CGFloat, below: CGFloat, chat: Bool, underLine: Bool) -> (above: CGFloat, below: CGFloat) {
+        chat ? (underLine ? 0 : ProseRowView.runGap, 0) : (above, below)
     }
 
     /// How wide a box that would take the column is: in a chat as wide as the widest bubble, and
     /// inside a bubble as wide as its inside.
     func boxWidth(_ width: CGFloat) -> CGFloat {
-        owner?.chat == true && chatBubble == nil ? max(0, width - ChatBubble.besides) : width
+        chatBubble == nil ? Self.boxWidth(width, chat: owner?.chat == true) : width
+    }
+
+    /// How wide a box outside a bubble is, in a thread or a chat.
+    static func boxWidth(_ width: CGFloat, chat: Bool) -> CGFloat {
+        chat ? max(0, width - ChatBubble.besides) : width
     }
 
     /// What the row says about its message, like when it was sent, is shown or faded out.
@@ -263,7 +273,7 @@ class RowView: FlippedView {
         case .error(let text, let signIn):
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
-            return ProgramRowView.height(content, width: width)
+            return ProgramRowView.height(content, width: width, chat: row.chat, underLine: row.underLine)
         case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .noteEnd, .moved, .queued, .gap,
             .unknown:
             return estimateInColumn(row, width: width)
@@ -310,7 +320,7 @@ class RowView: FlippedView {
         case .code(let content):
             return CodeRowView.height(lines: content.lineCount)
         case .ui(let content):
-            return ProgramRowView.height(content, width: width)
+            return ProgramRowView.height(content, width: width, chat: row.chat, underLine: row.underLine)
         case .tool, .thinking, .group, .fold:
             return ToolRowView.height(row)
         case .agent(let content):
