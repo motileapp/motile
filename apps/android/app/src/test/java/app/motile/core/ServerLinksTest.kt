@@ -29,6 +29,62 @@ class ServerLinksTest {
     }
 
     @Test
+    fun theGroupsReadAsTheCoreSendsThemAndGoBackTheSame() {
+        val links = ServerLinks.of(
+            parseJSON("""{"groups": [{"id": "g1", "members": ["a", "b"]}, {"id": "g2", "name": "Minis", "members": ["c", "d"]}]}""")!!,
+        )
+        assertEquals(listOf(ServerGroup("g1", "", listOf("a", "b")), ServerGroup("g2", "Minis", listOf("c", "d"))), links.groups)
+        assertEquals(mapOf("id" to "g1", "members" to listOf("a", "b")), links.groups[0].json)
+        val frame = LinksFrame.of(parseJSON("""{"id": 1, "scene": {"width": 1, "height": 1, "items": []}, "changes": {"groups": [{"id": "g3", "members": ["a", "c"]}]}}""")!!)!!
+        assertEquals(listOf(ServerGroup("g3", "", listOf("a", "c"))), frame.changes?.groups)
+        assertNull(frame.changes?.links)
+    }
+
+    @Test
+    fun aGroupKeepsItsIconAndTheCanvasAsksForItsNameOnce() {
+        val links = ServerLinks.of(parseJSON("""{"groups": [{"id": "g", "name": "Minis", "icon": "mac-mini", "members": ["a", "b"]}]}""")!!)
+        val group = links.groups.single()
+        assertEquals(ServerGroup("g", "Minis", listOf("a", "b"), "mac-mini"), group)
+        assertEquals(mapOf("id" to "g", "name" to "Minis", "icon" to "mac-mini", "members" to listOf("a", "b")), group.json)
+        assertEquals(app.motile.platform.Symbol.MacMini, group.symbol)
+        assertEquals(app.motile.platform.Symbol.Group, ServerGroup("h", "", listOf("a", "b")).symbol)
+        val frame = LinksFrame.of(
+            parseJSON(
+                """{"id": 1, "scene": {"width": 1, "height": 1, "items": []},
+                    "edit_group": {"group": "g", "title": "New Group", "name": "", "placeholder": "a & b", "icon": "group"}}""",
+            )!!,
+        )!!
+        val asked = frame.editGroup!!
+        assertEquals(LinksFrame.EditGroup("g", "New Group", "", "a & b", "group"), asked)
+        assertEquals(json("name" to "save_group", "group" to "g", "title" to "Minis", "icon" to "cloud"), asked.save("Minis", "cloud"))
+    }
+
+    @Test
+    fun aGroupStartsANewThreadOnTheConnectedMemberThatRunsTheFewestThreads() {
+        fun copy(server: String) = Project(json("id" to "p-$server", "name" to "app", "path" to "/app", "no_project" to false, "key" to "app", "created_at" to 0.0), server)
+        val copies = listOf(copy("a"), copy("b"), copy("c"))
+        val running = mapOf("a" to 2, "b" to 1, "c" to 0)
+        fun pick(connected: Set<String> = setOf("a", "b", "c"), running: Map<String, Int> = mapOf(), staying: String? = null, last: String? = null) =
+            ServerGroup.quietest(copies, { it in connected }, { running[it] ?: 0 }, staying, last)?.serverID
+        assertEquals("c", pick(running = running))
+        assertEquals("b", pick(connected = setOf("a", "b"), running = running))
+        assertEquals("a", pick(connected = emptySet(), running = mapOf("b" to 1, "c" to 1)))
+        assertEquals("b", pick(staying = "b", last = "b"))
+        assertEquals("b", pick(last = "a"))
+    }
+
+    @Test
+    fun cyclingGoesThroughTheServersThenTheGroupsThenBack() {
+        val copies = listOf("studio", "workshop")
+        val groups = listOf("minis")
+        assertEquals(DraftPlace.Server("workshop"), ServerGroup.next(copies, groups, "studio", null))
+        assertEquals(DraftPlace.Group("minis"), ServerGroup.next(copies, groups, "workshop", null))
+        assertEquals(DraftPlace.Server("studio"), ServerGroup.next(copies, groups, "workshop", "minis"))
+        assertEquals(DraftPlace.Server("studio"), ServerGroup.next(copies, emptyList(), "workshop", null))
+        assertNull(ServerGroup.next(copies, groups, "garage", null))
+    }
+
+    @Test
     fun linkingBothWaysAddsOnlyTheWayMissing() {
         val links = ServerLinks(links = listOf(ServerLink("a", "b")))
         assertEquals(listOf(ServerLink("a", "b"), ServerLink("b", "a")), links.linkingBothWays("a", "b"))

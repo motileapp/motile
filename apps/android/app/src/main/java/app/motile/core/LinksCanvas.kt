@@ -24,6 +24,8 @@ class LinksCanvas(private val text: CanvasText) {
         private set
     /** The menu to show, until it is closed. */
     var menu by mutableStateOf<LinksFrame.Menu?>(null)
+    /** The group whose name and icon are asked for, until the sheet closes. */
+    var editingGroup by mutableStateOf<LinksFrame.EditGroup?>(null)
     /** The toast shown, until its time is up or the canvas takes it away. */
     var toast by mutableStateOf<LinksFrame.Toast?>(null)
         private set
@@ -165,6 +167,7 @@ class LinksCanvas(private val text: CanvasText) {
         frame.changes?.let(onChanges)
         frame.menu?.let { menu = it }
         frame.openServer?.let(onOpenServer)
+        frame.editGroup?.let { editingGroup = it }
         val shown = frame.toast
         when {
             shown == null -> toast = null

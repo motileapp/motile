@@ -21,10 +21,11 @@ data class LinkUse(val from: String, val to: String, val agents: Int, val calls:
 /**
  * Which of the account's servers command which, as the core's `server_links` event says: the links,
  * where the servers sit on the canvas (`map`, passed to it as it came), what is done over each link,
- * and the servers new enough to link.
+ * the servers new enough to link, and the account's groups of them.
  */
 data class ServerLinks(
     val links: List<ServerLink> = emptyList(),
+    val groups: List<ServerGroup> = emptyList(),
     val map: JSON = EmptyMap,
     val activity: List<LinkUse> = emptyList(),
     val capable: Set<String> = emptySet(),
@@ -53,6 +54,7 @@ data class ServerLinks(
 
         fun of(json: JSON) = ServerLinks(
             links = json.objects("links").map(ServerLink::of),
+            groups = json.objects("groups").map(ServerGroup::of),
             map = json.obj("map") ?: EmptyMap,
             activity = json.objects("activity").map(LinkUse::of),
             capable = json.strings("capable").toSet(),

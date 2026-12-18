@@ -4,21 +4,22 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use kurbo::{Point, Rect, RoundedRect, Shape, Vec2};
-use motile_protocol::auth_api::ServerLink;
+use kurbo::{Affine, Point, Rect, RoundedRect, Shape, Vec2};
+use motile_protocol::auth_api::{self, ServerLink};
 use motile_protocol::wire::ServerMap;
 use serde::Deserialize;
 
 use super::arrange;
 use super::frame::{
-    Action, Changes, Choice, Command, Cursor, Direction, Element, Frame, Haptic, Hint, LinkBar, Menu, MenuItem,
-    PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
+    Action, Changes, Choice, Command, Cursor, Direction, EditGroup, Element, Frame, Haptic, Hint, LinkBar, Menu,
+    MenuItem, PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
 };
 use super::geometry::{self, Route, Side};
 use super::route;
 use super::router;
 use super::spring::{self, Spring, Spring2};
 use super::text;
+use crate::server_groups::{self, GROUP_ICON, ServerGroup};
 
 /// A link one way, from a server to another, by their ids (keys).
 pub type Dir = (String, String);
@@ -195,6 +196,41 @@ const RETRACT_INSIDE: f64 = 4.0;
 const STAGGER: f64 = 0.08;
 pub const TRAIL_FADE: f64 = 0.25;
 const TOAST_SECONDS: f64 = 5.0;
+/// A group's frame: how far it reaches past its cards' sides, as far as its cards are apart, half a
+/// square of the grid; its header with its name, its links and its settings button above them;
+/// and its corners, concentric with its cards'. With a member's height, they keep
+/// the frame's edges on the grid's dots.
+pub const GROUP_PAD: f64 = GRID / 2.0;
+const MEMBER_GAP: f64 = GROUP_PAD;
+pub const GROUP_HEAD: f64 = 3.0 * GRID;
+pub const GROUP_FOOT: f64 = GROUP_PAD;
+pub const GROUP_RADIUS: f64 = geometry::CARD_RADIUS + GROUP_PAD;
+pub const GROUP_BUTTON: f64 = 32.0;
+/// How far the header's settings button is from the frame's top and right edges, close in its
+/// corner.
+pub const GROUP_INSET: f64 = 6.0;
+/// The hint over the cards: how far down the view it reaches with the gap under it, its text's
+/// size, the padding either side of the text and the gap kept beside it.
+const HINT_ROOM: f64 = 44.0;
+const HINT_SIZE: f64 = 12.0;
+const HINT_PADDING: f64 = 10.0;
+const HINT_GAP: f64 = 12.0;
+/// A grouped card's height: its group shows its links, so it has no row of them.
+pub const MEMBER_HEIGHT: f64 = geometry::CARD_HEIGHT - GRID;
+/// What a group's frame goes by where lines are drawn to it, before the group's id.
+const GROUP_NODE: &str = "group:";
+
+/// How far above its cards, `cards_height` tall, a group's frame starts: half a square more when
+/// that keeps the frame's bottom on the grid's dots.
+pub fn group_head(cards_height: f64) -> f64 {
+    let over = (GROUP_HEAD + cards_height + GROUP_FOOT).rem_euclid(GRID);
+    GROUP_HEAD + if (over - GRID / 2.0).abs() < 0.5 { GRID / 2.0 } else { 0.0 }
+}
+
+/// A group's frame around its members' `cards`, its header above them.
+fn framed(cards: Rect) -> Rect {
+    Rect::new(cards.x0 - GROUP_PAD, cards.y0 - group_head(cards.height()), cards.x1 + GROUP_PAD, cards.y1 + GROUP_FOOT)
+}
 /// The ghost arc's loop: drawing in, holding, fading.
 pub const GHOST_LOOP: f64 = 2.6;
 pub const PULSE: f64 = 1.6;
@@ -209,11 +245,12 @@ pub struct Card {
     pub ring: Spring,
     /// Its socket filled under the pointer, 0 to 1.
     pub socket: Spring,
+    pub grouped: bool,
 }
 
 impl Card {
     pub fn height(&self) -> f64 {
-        geometry::CARD_HEIGHT
+        if self.grouped { MEMBER_HEIGHT } else { geometry::CARD_HEIGHT }
     }
 
     pub fn grow(&self) -> f64 {
@@ -227,26 +264,26 @@ impl Card {
     pub fn linkable(&self) -> bool {
         self.server.capable
     }
-
-    /// The middle of its `side`, where the socket to draw a line from sits.
-    pub fn handle(&self, side: Side) -> Point {
-        route::middle(self.shape(0.0).rect(), side)
-    }
-
-    /// Its side nearest `p`.
-    pub fn nearest_side(&self, p: Point) -> Side {
-        let rect = self.shape(0.0).rect();
-        let distance = |side: Side| match side {
-            Side::Left => (p.x - rect.x0).abs(),
-            Side::Right => (p.x - rect.x1).abs(),
-            Side::Top => (p.y - rect.y0).abs(),
-            Side::Bottom => (p.y - rect.y1).abs(),
-        };
-        Side::ALL.into_iter().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(Side::Right)
-    }
 }
 
-/// A linked pair's middle route, from `a`'s side to `b`'s, `a` before `b` by id.
+/// The middle of `rect`'s `side`, where the socket to draw a line from sits.
+pub fn handle(rect: Rect, side: Side) -> Point {
+    route::middle(rect, side)
+}
+
+/// The side of `rect` nearest `p`.
+pub fn nearest_side(rect: Rect, p: Point) -> Side {
+    let distance = |side: Side| match side {
+        Side::Left => (p.x - rect.x0).abs(),
+        Side::Right => (p.x - rect.x1).abs(),
+        Side::Top => (p.y - rect.y0).abs(),
+        Side::Bottom => (p.y - rect.y1).abs(),
+    };
+    Side::ALL.into_iter().min_by(|a, b| distance(*a).total_cmp(&distance(*b))).unwrap_or(Side::Right)
+}
+
+/// A linked pair's middle route, from `a`'s side to `b`'s, `a` before `b` by id. Either may be a
+/// group's frame (`GROUP_NODE`).
 #[derive(Clone)]
 pub struct Wire {
     pub a: String,
@@ -266,12 +303,44 @@ pub fn on_grid(at: Point) -> Point {
     Point::new(snap(at.x), snap(at.y))
 }
 
-/// Where arranging puts the canvas's cards: linked ones side by side, the offline and unlinked last.
+/// Where arranging puts the canvas's cards: each group as one block, its members in a column one
+/// square of the grid apart, linked ones side by side, the offline and unlinked last.
 fn canvas_layout(canvas: &Canvas) -> Vec<Point> {
-    let links: Vec<(usize, usize)> =
-        canvas.links.iter().map(|(from, to)| (canvas.index(from), canvas.index(to))).collect();
-    let last: Vec<bool> = canvas.cards.iter().map(|card| !card.server.online || !card.linkable()).collect();
-    arrange::arrange(canvas.cards.len(), &links, canvas.room(), &last, canvas.tallest())
+    let mut blocks: Vec<Vec<usize>> =
+        canvas.groups.iter().map(|group| group.members.iter().map(|id| canvas.index(id)).collect()).collect();
+    blocks.extend((0..canvas.cards.len()).filter(|k| !canvas.cards[*k].grouped).map(|k| vec![k]));
+    let block_of: BTreeMap<usize, usize> =
+        blocks.iter().enumerate().flat_map(|(block, cards)| cards.iter().map(move |card| (*card, block))).collect();
+    let links: BTreeSet<(usize, usize)> = canvas
+        .links
+        .iter()
+        .filter_map(|(from, to)| Some((*block_of.get(&canvas.index(from))?, *block_of.get(&canvas.index(to))?)))
+        .filter(|(a, b)| a != b)
+        .collect();
+    let links: Vec<(usize, usize)> = links.into_iter().collect();
+    let last: Vec<bool> = blocks
+        .iter()
+        .map(|cards| cards.iter().all(|k| !canvas.cards[*k].server.online || !canvas.cards[*k].linkable()))
+        .collect();
+    let height = |cards: &[usize]| match cards {
+        [_] => geometry::CARD_HEIGHT,
+        _ => {
+            let stack = cards.len() as f64 * (MEMBER_HEIGHT + MEMBER_GAP) - MEMBER_GAP;
+            stack + group_head(stack) + GROUP_FOOT
+        }
+    };
+    let tallest = blocks.iter().map(|cards| height(cards)).fold(canvas.tallest(), f64::max);
+    let points = arrange::arrange(blocks.len(), &links, canvas.room(), &last, tallest);
+    let mut placed = vec![Point::ORIGIN; canvas.cards.len()];
+    for (cards, at) in blocks.iter().zip(points) {
+        let stack = cards.len() as f64 * (MEMBER_HEIGHT + MEMBER_GAP) - MEMBER_GAP;
+        let top = at.y - height(cards) / 2.0 + if cards.len() > 1 { group_head(stack) } else { 0.0 };
+        for (k, card) in cards.iter().enumerate() {
+            let middle = top + k as f64 * (MEMBER_HEIGHT + MEMBER_GAP) + canvas.cards[*card].height() / 2.0;
+            placed[*card] = Point::new(at.x, middle);
+        }
+    }
+    placed
 }
 
 /// One end of a pair on a card's side: where its other card lies along the side, the pair and which
@@ -302,7 +371,8 @@ fn group(card: Rect, side: Side, list: &[Port], widths: &[f64]) -> (Vec<f64>, bo
 }
 
 /// One way of a link as drawn: a lane of its pair's route, from `from` to `to`, on the right of the
-/// way it goes when the pair links both ways.
+/// way it goes when the pair links both ways. A link every member of a group shares is one line to
+/// the group's frame, which goes by the link of its first member.
 pub struct Line {
     pub from: String,
     pub to: String,
@@ -329,6 +399,10 @@ pub enum Hit {
     Card(String),
     /// A line, one way.
     Link(Dir),
+    /// A group's frame, by the group's id.
+    Group(String),
+    /// The settings button in a group's header.
+    GroupSettings(String),
     Background,
 }
 
@@ -352,12 +426,15 @@ pub struct Target {
 pub enum Pressed {
     Card(String),
     Link(Dir),
+    Group(String),
+    GroupSettings(String),
     Background,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Snapshot {
     links: BTreeSet<Dir>,
+    groups: Vec<ServerGroup>,
     positions: BTreeMap<String, Point>,
 }
 
@@ -441,8 +518,10 @@ struct Out {
     haptic: Option<Haptic>,
     menu: Option<Menu>,
     open_server: Option<String>,
+    edit_group: Option<EditGroup>,
     links: bool,
     map: bool,
+    groups: bool,
     handled: bool,
 }
 
@@ -454,6 +533,7 @@ pub struct Open {
     pub insets: Insets,
     pub servers: Vec<Server>,
     pub links: Vec<ServerLink>,
+    pub groups: Vec<ServerGroup>,
     pub map: Option<ServerMap>,
     pub activity: Vec<Activity>,
     pub reduce_motion: bool,
@@ -469,6 +549,8 @@ pub struct Canvas {
     pub insets: Insets,
     pub cards: Vec<Card>,
     pub links: BTreeSet<Dir>,
+    /// The groups of the servers on the canvas, each of two of them or more.
+    pub groups: Vec<ServerGroup>,
     pub activity: Vec<Activity>,
     map_changed_at: f64,
     /// Where the world's origin is in the view.
@@ -518,6 +600,7 @@ impl Canvas {
             insets: open.insets,
             cards: Vec::new(),
             links: BTreeSet::new(),
+            groups: Vec::new(),
             activity: open.activity,
             map_changed_at: 0.0,
             pan: Spring2::new(Point::new(open.size.x / 2.0, open.size.y / 2.0), spring::PLACE),
@@ -552,12 +635,14 @@ impl Canvas {
             .is_some_and(|map| open.servers.iter().any(|server| map.positions.contains_key(&server.id)));
         canvas.set_servers(open.servers, open.map.as_ref());
         canvas.links = canvas.known(open.links);
+        canvas.set_groups(open.groups);
         if !placed {
             let points = canvas_layout(&canvas);
             for (card, point) in canvas.cards.iter_mut().zip(points) {
-                card.at.set(on_grid(point));
+                card.at.set(point);
             }
         }
+        canvas.align(&canvas.ids(), true);
         canvas.open_camera();
         canvas
     }
@@ -590,6 +675,15 @@ impl Canvas {
         self.card(id).map_or_else(|| id.to_owned(), |card| card.server.name.clone())
     }
 
+    /// What a toast calls `id` on a link with `other`: its group, which shares the link, unless
+    /// both are in it.
+    fn side(&self, id: &str, other: &str) -> String {
+        match self.group_of(id) {
+            Some(group) if !group.members.iter().any(|member| member == other) => self.group_label(group),
+            _ => self.name(id),
+        }
+    }
+
     fn linkable(&self, id: &str) -> bool {
         self.card(id).is_some_and(Card::linkable)
     }
@@ -601,6 +695,159 @@ impl Canvas {
             .filter(|link| link.from != link.to && self.card(&link.from).is_some() && self.card(&link.to).is_some())
             .map(|link| (link.from, link.to))
             .collect()
+    }
+
+    fn known_groups(&self, groups: Vec<ServerGroup>) -> Vec<ServerGroup> {
+        server_groups::kept(groups, |id| self.card(id).is_some())
+    }
+
+    fn set_groups(&mut self, groups: Vec<ServerGroup>) {
+        self.groups = self.known_groups(groups);
+        let grouped: BTreeSet<String> = self.groups.iter().flat_map(|group| group.members.clone()).collect();
+        for card in &mut self.cards {
+            card.grouped = grouped.contains(&card.server.id);
+        }
+    }
+
+    pub fn group_of(&self, id: &str) -> Option<&ServerGroup> {
+        server_groups::group_of(&self.groups, id)
+    }
+
+    fn group(&self, id: &str) -> Option<&ServerGroup> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    pub fn group_label(&self, group: &ServerGroup) -> String {
+        server_groups::label(group, |id| self.name(id))
+    }
+
+    /// The frame drawn around a group's cards.
+    pub fn group_rect(&self, group: &ServerGroup) -> Option<Rect> {
+        self.group_cards(group).map(framed)
+    }
+
+    /// Where `group`'s cards lie together, at their resting size.
+    pub fn group_cards(&self, group: &ServerGroup) -> Option<Rect> {
+        group
+            .members
+            .iter()
+            .filter_map(|id| self.card(id))
+            .map(|card| Rect::from_center_size(card.at.value(), (geometry::CARD_WIDTH, card.height())))
+            .reduce(|a, b| a.union(b))
+    }
+
+    /// Where a line to or from `card` ends: its group's frame when it is in one.
+    pub fn end_rect(&self, card: &Card) -> Rect {
+        let frame = self.group_of(&card.server.id).and_then(|group| self.group_rect(group));
+        frame.unwrap_or_else(|| card.shape(0.0).rect())
+    }
+
+    /// Whether `id` is `other` or in its group.
+    fn alongside(&self, id: &str, other: &str) -> bool {
+        id == other || self.group_of(other).is_some_and(|group| group.members.iter().any(|member| member == id))
+    }
+
+    /// A card's shape, or a group's frame for a `GROUP_NODE`.
+    fn node_rect(&self, node: &str) -> Option<Rect> {
+        match node.strip_prefix(GROUP_NODE) {
+            Some(id) => self.group_rect(self.group(id)?),
+            None => self.card(node).map(|card| card.shape(0.0).rect()),
+        }
+    }
+
+    /// Where `node` is among the router's boxes: the cards, then the groups' frames.
+    fn node_index(&self, node: &str) -> usize {
+        match node.strip_prefix(GROUP_NODE) {
+            Some(id) => {
+                self.groups.iter().position(|group| group.id == id).map_or(usize::MAX, |k| self.cards.len() + k)
+            }
+            None => self.index(node),
+        }
+    }
+
+    fn node_members(&self, node: &str) -> Vec<String> {
+        match node.strip_prefix(GROUP_NODE).and_then(|id| self.group(id)) {
+            Some(group) => group.members.clone(),
+            None => vec![node.to_owned()],
+        }
+    }
+
+    fn node_name(&self, node: &str) -> String {
+        match node.strip_prefix(GROUP_NODE).and_then(|id| self.group(id)) {
+            Some(group) => self.group_label(group),
+            None => self.name(node),
+        }
+    }
+
+    /// What the link `dir` is drawn between: an end's group's frame in place of its card, when
+    /// every member of the group has the link and the other end is outside the group.
+    fn ends(&self, (from, to): &Dir) -> Dir {
+        let outside =
+            |id: &str, other: &str| self.group_of(id).filter(|group| !group.members.iter().any(|m| m == other));
+        let to_group = outside(to, from).filter(|group| group.members.iter().all(|member| self.has(from, member)));
+        let tos = to_group.map_or_else(|| vec![to.clone()], |group| group.members.clone());
+        let from_group = outside(from, to)
+            .filter(|group| group.members.iter().all(|member| tos.iter().all(|to| self.has(member, to))));
+        let node = |group: Option<&ServerGroup>, id: &String| group.map_or_else(|| id.clone(), Self::group_node);
+        (node(from_group, from), node(to_group, to))
+    }
+
+    /// The links as drawn, by `ends`; none inside a group.
+    fn drawn(&self) -> BTreeSet<Dir> {
+        let outside = self.links.iter().filter(|dir| !server_groups::within(&self.groups, dir));
+        outside.map(|dir| self.ends(dir)).collect()
+    }
+
+    /// How many lines leave `node` and how many arrive at it: what it controls and what controls it.
+    pub fn link_counts(&self, node: &str) -> (usize, usize) {
+        let drawn = self.drawn();
+        (drawn.iter().filter(|(from, _)| from == node).count(), drawn.iter().filter(|(_, to)| to == node).count())
+    }
+
+    pub fn group_node(group: &ServerGroup) -> String {
+        format!("{GROUP_NODE}{}", group.id)
+    }
+
+    /// The link whose line stands for `dir`: the first member's of a group it is drawn to.
+    pub fn line_of(&self, dir: &Dir) -> Dir {
+        let (from, to) = self.ends(dir);
+        (self.stand_in(&from), self.stand_in(&to))
+    }
+
+    fn stand_in(&self, node: &str) -> String {
+        self.node_members(node).swap_remove(0)
+    }
+
+    /// The links the line of `dir` stands for.
+    fn ways(&self, dir: &Dir) -> Vec<Dir> {
+        let (from, to) = self.ends(dir);
+        let tos = self.node_members(&to);
+        let ways =
+            self.node_members(&from).into_iter().flat_map(|from| tos.iter().map(move |to| (from.clone(), to.clone())));
+        ways.filter(|(from, to)| self.has(from, to)).collect()
+    }
+
+    /// The names of what the line of `dir` joins.
+    fn line_names(&self, dir: &Dir) -> (String, String) {
+        let (from, to) = self.ends(dir);
+        (self.node_name(&from), self.node_name(&to))
+    }
+
+    /// The group whose frame, outside its cards, is at `world`: the smallest of those there.
+    /// The settings button at the right of `group`'s header, in world points.
+    pub fn group_settings(&self, group: &ServerGroup) -> Option<Rect> {
+        let frame = self.group_rect(group)?;
+        let (right, top) = (frame.x1 - GROUP_INSET, frame.y0 + GROUP_INSET);
+        Some(Rect::new(right - GROUP_BUTTON, top, right, top + GROUP_BUTTON))
+    }
+
+    fn group_at(&self, world: Point) -> Option<String> {
+        self.groups
+            .iter()
+            .filter_map(|group| Some((self.group_rect(group)?, group)))
+            .filter(|(rect, _)| rect.contains(world))
+            .min_by(|(a, _), (b, _)| a.area().total_cmp(&b.area()))
+            .map(|(_, group)| group.id.clone())
     }
 
     /// The servers in their order, kept where they were, placed from `map`, or beside the others.
@@ -618,8 +865,7 @@ impl Canvas {
                     card
                 }
                 None => {
-                    let at =
-                        positions.and_then(|positions| positions.get(&id)).map(|[x, y]| on_grid(Point::new(*x, *y)));
+                    let at = positions.and_then(|positions| positions.get(&id)).map(|[x, y]| Point::new(*x, *y));
                     if at.is_none() {
                         unplaced.push(id.clone());
                     }
@@ -629,6 +875,7 @@ impl Canvas {
                         lift: Spring::new(0.0, spring::LIGHT),
                         ring: Spring::new(0.0, spring::LIGHT),
                         socket: Spring::new(0.0, spring::LIGHT),
+                        grouped: false,
                     }
                 }
             };
@@ -669,6 +916,7 @@ impl Canvas {
         insets: Option<Insets>,
         servers: Option<Vec<Server>>,
         links: Option<Vec<ServerLink>>,
+        groups: Option<Vec<ServerGroup>>,
         map: Option<ServerMap>,
         activity: Option<Vec<Activity>>,
         reduce_motion: Option<bool>,
@@ -692,18 +940,28 @@ impl Canvas {
             self.set_servers(servers, map.as_ref());
             let ids: BTreeSet<String> = self.cards.iter().map(|card| card.server.id.clone()).collect();
             self.links.retain(|(a, b)| ids.contains(a) && ids.contains(b));
+            let groups = std::mem::take(&mut self.groups);
+            self.set_groups(groups);
         }
+        let regrouped = groups.is_some();
+        if let Some(groups) = groups {
+            self.set_groups(groups);
+        }
+        let dragging: Vec<String> = match &self.gesture {
+            Some(Gesture::Drag { ids, .. }) => ids.clone(),
+            _ => Vec::new(),
+        };
+        let resting: Vec<String> = self.ids().into_iter().filter(|id| !dragging.contains(id)).collect();
         if let Some(map) = map.filter(|map| map.changed_at > self.map_changed_at) {
             self.map_changed_at = map.changed_at;
-            let dragging: Vec<String> = match &self.gesture {
-                Some(Gesture::Drag { ids, .. }) => ids.clone(),
-                _ => Vec::new(),
-            };
             for card in self.cards.iter_mut().filter(|card| !dragging.contains(&card.server.id)) {
                 if let Some([x, y]) = map.positions.get(&card.server.id) {
-                    card.at.to(on_grid(Point::new(*x, *y)));
+                    card.at.to(Point::new(*x, *y));
                 }
             }
+            self.align(&resting, false);
+        } else if regrouped {
+            self.align(&resting, false);
         }
         if let Some(links) = links {
             let next = self.known(links);
@@ -728,7 +986,7 @@ impl Canvas {
     }
 
     /// The part of the view the client's controls leave free.
-    fn area(&self) -> Rect {
+    pub(super) fn area(&self) -> Rect {
         let Insets { top, right, bottom, left } = self.insets;
         Rect::new(left, top, (self.size.x - right).max(left + 1.0), (self.size.y - bottom).max(top + 1.0))
     }
@@ -740,19 +998,39 @@ impl Canvas {
         Vec2::new((area.width() - padding * 2.0).max(1.0), (area.height() - padding * 2.0).max(1.0))
     }
 
-    /// The pan and zoom that show every card.
     /// The tallest card's height, which the layout leaves room for.
     pub fn tallest(&self) -> f64 {
         self.cards.iter().map(Card::height).fold(geometry::CARD_HEIGHT, f64::max)
     }
 
+    /// The pan and zoom that show every card, and every group's frame, clear of the hint over them.
     fn fitting(&self) -> (Vec2, f64) {
         let area = self.area();
-        let card = |card: &Card| Rect::from_center_size(card.at.target(), (geometry::CARD_WIDTH, card.height()));
-        let Some(bounds) = self.cards.iter().map(card).reduce(|bounds, rect| bounds.union(rect)) else {
+        let (pan, zoom) = self.fitting_in(area);
+        let Some(hint) = self.hint_rect() else { return (pan, zoom) };
+        if !self.blocks().iter().any(|block| {
+            (Affine::translate(pan) * Affine::scale(zoom)).transform_rect_bbox(*block).intersect(hint).area() > 0.0
+        }) {
+            return (pan, zoom);
+        }
+        let padding = arrange::padding(area.width(), area.height());
+        self.fitting_in(Rect { y0: (hint.y1 - padding).clamp(area.y0, area.y1 - 1.0), ..area })
+    }
+
+    /// Where the hint over the cards lies in the view, with a gap around it.
+    fn hint_rect(&self) -> Option<Rect> {
+        let hint = self.hint().filter(|hint| !hint.empty)?;
+        let half = text::width(&hint.text, HINT_SIZE, false) / 2.0 + HINT_PADDING + HINT_GAP;
+        Some(Rect::new(self.size.x / 2.0 - half, 0.0, self.size.x / 2.0 + half, HINT_ROOM))
+    }
+
+    /// Fitting the cards in `area` with its padding: the pan and the zoom.
+    fn fitting_in(&self, area: Rect) -> (Vec2, f64) {
+        let Some(bounds) = self.blocks().into_iter().reduce(|bounds, rect| bounds.union(rect)) else {
             return (area.center().to_vec2(), 1.0);
         };
-        let room = self.room();
+        let padding = arrange::padding(area.width(), area.height());
+        let room = Vec2::new((area.width() - padding * 2.0).max(1.0), (area.height() - padding * 2.0).max(1.0));
         let zoom = (room.x / bounds.width()).min(room.y / bounds.height()).clamp(ZOOM_MIN, FIT_MAX);
         (area.center().to_vec2() - bounds.center().to_vec2() * zoom, zoom)
     }
@@ -820,7 +1098,7 @@ impl Canvas {
     fn obstacles(&self, a: &str, b: &str) -> Vec<RoundedRect> {
         self.cards
             .iter()
-            .filter(|card| card.server.id != a && card.server.id != b)
+            .filter(|card| !self.alongside(&card.server.id, a) && !self.alongside(&card.server.id, b))
             .map(|card| card.shape(8.0))
             .collect()
     }
@@ -835,7 +1113,7 @@ impl Canvas {
         if clear(&first) {
             return first;
         }
-        let (rect_a, rect_b) = (a.shape(0.0).rect(), b.shape(0.0).rect());
+        let (rect_a, rect_b) = (self.end_rect(a), self.end_rect(b));
         let (turned_from, turned_to) = match from.across() {
             true => route::across_facing(rect_a, rect_b),
             false => route::down_facing(rect_a, rect_b),
@@ -861,18 +1139,17 @@ impl Canvas {
 
     /// The route between two cards on their own, as a line being drawn snaps to it.
     pub fn route_between(&self, a: &Card, b: &Card) -> Route {
-        let (rect_a, rect_b) = (a.shape(0.0).rect(), b.shape(0.0).rect());
+        let (rect_a, rect_b) = (self.end_rect(a), self.end_rect(b));
         let (from, to) = route::facing(rect_a, rect_b);
         self.route(a, b, route::level(rect_a, from, rect_b, to), from, to)
     }
 
     /// A line from `from`'s side facing `point` to it, while it is drawn; none from inside the card.
     pub fn route_to_point(&self, from: &Card, point: Point) -> Option<Route> {
-        let shape = from.shape(0.0);
-        if shape.contains(point) {
+        let rect = self.end_rect(from);
+        if rect.contains(point) {
             return None;
         }
-        let rect = shape.rect();
         let (side, _) = route::facing(rect, Rect::from_points(point, point));
         Some(route::step(route::middle(rect, side), side, point, 0.5))
     }
@@ -904,26 +1181,31 @@ impl Canvas {
         for (from, to) in &self.links {
             key.push_str(&format!("{from}>{to};"));
         }
+        for group in &self.groups {
+            key.push_str(&format!("{}={};", group.id, group.members.join(",")));
+        }
         key
     }
 
     fn route_wires(&self) -> Vec<Wire> {
-        let pairs: Vec<Dir> = self
-            .links
+        let drawn = self.drawn();
+        let pairs: Vec<Dir> = drawn
             .iter()
             .map(|(from, to)| pair(from, to))
             .collect::<BTreeSet<Dir>>()
             .into_iter()
-            .filter(|(a, b)| self.card(a).is_some() && self.card(b).is_some())
+            .filter(|(a, b)| self.node_rect(a).is_some() && self.node_rect(b).is_some())
             .collect();
-        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
-        let widths: Vec<f64> =
-            pairs.iter().map(|(a, b)| if self.has(a, b) && self.has(b, a) { LANE } else { 0.0 }).collect();
-        let cards: Vec<Rect> = self.cards.iter().map(|card| card.shape(0.0).rect()).collect();
+        let rect = |id: &str| self.node_rect(id).unwrap_or_default();
+        let both =
+            |a: &String, b: &String| drawn.contains(&(a.clone(), b.clone())) && drawn.contains(&(b.clone(), a.clone()));
+        let widths: Vec<f64> = pairs.iter().map(|(a, b)| if both(a, b) { LANE } else { 0.0 }).collect();
+        let frames = self.groups.iter().map(|group| self.group_rect(group).unwrap_or_default());
+        let cards: Vec<Rect> = self.cards.iter().map(|card| card.shape(0.0).rect()).chain(frames).collect();
         let connections: Vec<router::Connection> = pairs
             .iter()
             .zip(&widths)
-            .map(|((a, b), width)| router::Connection { a: self.index(a), b: self.index(b), width: *width })
+            .map(|((a, b), width)| router::Connection { a: self.node_index(a), b: self.node_index(b), width: *width })
             .collect();
         let choices = router::route_all(&cards, &connections);
         let sides: Vec<(Side, Side)> = choices.iter().map(|choice| (choice.from, choice.to)).collect();
@@ -987,7 +1269,7 @@ impl Canvas {
     /// before those turning the other, and of two turning the same way the one turning further out
     /// first, on the side it turns away from (`ways` are the pairs' routes as planned).
     fn side_ends(&self, pairs: &[Dir], sides: &[(Side, Side)], ways: &[Route]) -> BTreeMap<(String, Side), Vec<Port>> {
-        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let rect = |id: &str| self.node_rect(id).unwrap_or_default();
         let mut ends: BTreeMap<(String, Side), Vec<Port>> = BTreeMap::new();
         for (index, ((a, b), (from, to))) in pairs.iter().zip(sides).enumerate() {
             let way = &ways[index];
@@ -1013,7 +1295,7 @@ impl Canvas {
         if from.across() != to.across() {
             return None;
         }
-        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let rect = |id: &str| self.node_rect(id).unwrap_or_default();
         route::overlap(rect(a), from, rect(b), to, width)
     }
 
@@ -1029,7 +1311,7 @@ impl Canvas {
         ways: &[Route],
         widths: &[f64],
     ) -> (Vec<[f64; 2]>, Vec<bool>, bool) {
-        let rect = |id: &str| self.card(id).map(|card| card.shape(0.0).rect()).unwrap_or_default();
+        let rect = |id: &str| self.node_rect(id).unwrap_or_default();
         let ends = self.side_ends(pairs, sides, ways);
         let mut along = vec![[0.0; 2]; pairs.len()];
         let mut crowded = false;
@@ -1063,9 +1345,11 @@ impl Canvas {
     /// Every link, one lane a way: on its pair's route when it is the pair's only way, else `LANE`
     /// to the right of the way it goes, so that the pair's two lanes run side by side.
     pub fn lines(&self) -> Vec<Line> {
+        let drawn = self.drawn();
+        let has = |from: &String, to: &String| drawn.contains(&(from.clone(), to.clone()));
         let mut lines = Vec::new();
         for wire in self.wires() {
-            let two = self.has(&wire.a, &wire.b) && self.has(&wire.b, &wire.a);
+            let two = has(&wire.a, &wire.b) && has(&wire.b, &wire.a);
             let lane = if two { -LANE } else { 0.0 };
             let mut middle = wire.route.clone();
             if two {
@@ -1073,8 +1357,8 @@ impl Canvas {
             }
             let ways = [(&wire.a, &wire.b, middle.clone()), (&wire.b, &wire.a, middle.reversed())];
             for (from, to, route) in ways {
-                if self.has(from, to) {
-                    lines.push(Line { from: from.clone(), to: to.clone(), route: route.offset(lane) });
+                if has(from, to) {
+                    lines.push(Line { from: self.stand_in(from), to: self.stand_in(to), route: route.offset(lane) });
                 }
             }
         }
@@ -1108,11 +1392,11 @@ impl Canvas {
         true
     }
 
-    /// Puts the first of `ids` with its top left corner on the grid, and the others as far with it.
+    /// Puts the first of `ids`' box, its group's frame or its card, with its corner on the grid, and
+    /// the others as far with it.
     fn snap_to_grid(&mut self, ids: &[String]) {
-        let Some(first) = ids.first().and_then(|id| self.card(id)) else { return };
-        let at = first.at.target();
-        let shift = on_grid(at) - at;
+        let Some(first) = ids.first() else { return };
+        let shift = self.off_grid(first);
         for id in ids {
             if let Some(card) = self.card_mut(id) {
                 card.at.set(card.at.target() + shift);
@@ -1120,9 +1404,46 @@ impl Canvas {
         }
     }
 
+    /// Moves each of `ids` with the rest of its group so that its box, its group's frame or its card,
+    /// has its corner on the grid; a member's card itself may lie between the dots.
+    fn align(&mut self, ids: &[String], at_once: bool) {
+        let mut done = BTreeSet::new();
+        for id in ids {
+            let block = self.group_of(id).map_or_else(|| vec![id.clone()], |group| group.members.clone());
+            if !done.insert(block[0].clone()) {
+                continue;
+            }
+            let shift = self.off_grid(id);
+            for member in &block {
+                let Some(card) = self.card_mut(member) else { continue };
+                let at = card.at.target() + shift;
+                if at_once { card.at.set(at) } else { card.at.to(at) }
+            }
+        }
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.cards.iter().map(|card| card.server.id.clone()).collect()
+    }
+
+    /// How far `id`'s box, where the cards are going, is from having its corner on a dot.
+    fn off_grid(&self, id: &str) -> Vec2 {
+        let target = |card: &Card| Rect::from_center_size(card.at.target(), (geometry::CARD_WIDTH, card.height()));
+        let rect = match self.group_of(id) {
+            Some(group) => {
+                group.members.iter().filter_map(|id| self.card(id)).map(target).reduce(|a, b| a.union(b)).map(framed)
+            }
+            None => self.card(id).map(target),
+        };
+        let Some(rect) = rect else { return Vec2::ZERO };
+        let corner = rect.origin() - GRID_ORIGIN;
+        on_grid(corner) - corner
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             links: self.links.clone(),
+            groups: self.groups.clone(),
             positions: self.cards.iter().map(|card| (card.server.id.clone(), card.at.target())).collect(),
         }
     }
@@ -1144,6 +1465,10 @@ impl Canvas {
         stagger: bool,
     ) -> bool {
         let before = self.snapshot();
+        let next = server_groups::spread(&self.links, &next, &self.groups)
+            .into_iter()
+            .filter(|dir| self.links.contains(dir) || (self.linkable(&dir.0) && self.linkable(&dir.1)))
+            .collect();
         if !self.set_links(next, stagger) {
             return false;
         }
@@ -1165,6 +1490,10 @@ impl Canvas {
     fn restore(&mut self, snapshot: Snapshot) {
         if self.set_links(snapshot.links, false) {
             self.out.links = true;
+        }
+        if snapshot.groups != self.groups {
+            self.set_groups(snapshot.groups);
+            self.out.groups = true;
         }
         let mut moved = false;
         for card in &mut self.cards {
@@ -1203,7 +1532,7 @@ impl Canvas {
             return false;
         }
         let toast = match sources {
-            [source] => text::linked(&self.name(source), &self.name(to), true),
+            [source] => text::linked(&self.side(source, to), &self.side(to, source), true),
             _ => format!("Connected {} servers to {}", sources.len(), self.name(to)),
         };
         self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
@@ -1222,7 +1551,7 @@ impl Canvas {
             return false;
         }
         let toast = match ways.as_slice() {
-            [(from, to)] => text::linked(&self.name(from), &self.name(to), false),
+            [(from, to)] => text::linked(&self.side(from, to), &self.side(to, from), false),
             _ => format!("Connected {} servers to {}", ways.len(), self.name(to)),
         };
         self.commit_links(next, Some(toast), Some(Haptic::Link), sources.len() > 1)
@@ -1257,7 +1586,7 @@ impl Canvas {
     }
 
     fn remove_pair(&mut self, a: &str, b: &str) {
-        let toast = format!("Disconnected {} and {}", self.name(a), self.name(b));
+        let toast = format!("Disconnected {} and {}", self.side(a, b), self.side(b, a));
         let key = pair(a, b);
         self.remove_where(|(from, to)| pair(from, to) == key, |_| toast, None);
     }
@@ -1290,7 +1619,7 @@ impl Canvas {
         }
         let made = !Self::linked(&self.links, a, b);
         let haptic = made.then_some(Haptic::Link);
-        let toast = made.then(|| text::linked(&self.name(a), &self.name(b), direction == Direction::Both));
+        let toast = made.then(|| text::linked(&self.side(a, b), &self.side(b, a), direction == Direction::Both));
         self.commit_links(next, toast, haptic, false);
     }
 
@@ -1336,6 +1665,8 @@ impl Canvas {
         let hit = match pressed.clone() {
             Pressed::Card(id) => Hit::Card(id),
             Pressed::Link(dir) => Hit::Link(dir),
+            Pressed::Group(group) => Hit::Group(group),
+            Pressed::GroupSettings(group) => Hit::GroupSettings(group),
             Pressed::Background => Hit::Background,
         };
         self.out.menu = Some(self.menu(&hit, *start));
@@ -1350,19 +1681,19 @@ impl Canvas {
     /// The side of a selected card that touch draws a line from: the one facing the nearest other
     /// server it can link to.
     pub fn touch_side(&self, card: &Card) -> Side {
-        let rect = card.shape(0.0).rect();
+        let rect = self.end_rect(card);
         let nearest = self
             .cards
             .iter()
-            .filter(|other| other.linkable() && other.server.id != card.server.id)
-            .map(|other| other.shape(0.0).rect())
+            .filter(|other| other.linkable() && !self.alongside(&other.server.id, &card.server.id))
+            .map(|other| self.end_rect(other))
             .min_by(|a, b| (a.center() - rect.center()).hypot().total_cmp(&(b.center() - rect.center()).hypot()));
         nearest.map_or(Side::Bottom, |other| route::facing(rect, other).0)
     }
 
     /// On touch, a selected card draws a line from anywhere on it; it moves once it isn't selected.
     fn drawing_from(&self, id: &str, touch: bool) -> bool {
-        touch && self.selected.contains(id) && self.linkable(id)
+        touch && self.tool != Tool::Select && self.selected.contains(id) && self.linkable(id)
     }
 
     /// How much larger than at 100% a socket and its reach are: they grow as the view zooms in.
@@ -1371,7 +1702,7 @@ impl Canvas {
     }
 
     fn drawing_from_selected(&self, touch: bool) -> bool {
-        touch && self.selected.iter().any(|id| self.linkable(id))
+        touch && self.tool != Tool::Select && self.selected.iter().any(|id| self.linkable(id))
     }
 
     fn handle_near(&self, world: Point, touch: bool, lines: &[Line]) -> Option<String> {
@@ -1380,15 +1711,15 @@ impl Canvas {
         let mut spots: Vec<(Point, &str)> = Vec::new();
         for card in self.cards.iter().filter(|card| card.linkable()) {
             let id = card.server.id.as_str();
-            let rect = card.shape(0.0).rect();
+            let rect = self.end_rect(card);
             let depth = (world.x - rect.x0).min(rect.x1 - world.x).min(world.y - rect.y0).min(rect.y1 - world.y);
             if depth > HANDLE_REACH_OVER / zoom {
                 continue;
             }
             match touch {
-                true if self.selected.contains(id) => spots.push((card.handle(self.touch_side(card)), id)),
-                false if geometry::distance_to_card(&card.shape(0.0), world) <= reach => {
-                    spots.push((card.handle(card.nearest_side(world)), id));
+                true if self.selected.contains(id) => spots.push((handle(rect, self.touch_side(card)), id)),
+                false if geometry::distance_to_card(&rect.to_rounded_rect(geometry::CARD_RADIUS), world) <= reach => {
+                    spots.push((handle(rect, nearest_side(rect, world)), id));
                 }
                 _ => {}
             }
@@ -1434,24 +1765,33 @@ impl Canvas {
         if let Some(card) = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world)) {
             return Hit::Card(card.server.id.clone());
         }
+        let settings =
+            self.groups.iter().find(|group| self.group_settings(group).is_some_and(|rect| rect.contains(world)));
+        if let Some(group) = settings {
+            return Hit::GroupSettings(group.id.clone());
+        }
         let lines = if lines.is_empty() { self.lines() } else { lines };
         let line = lines
             .iter()
             .map(|line| (line.route.distance(world), line.dir()))
             .filter(|(distance, _)| *distance <= LINK_REACH / zoom)
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        match line {
-            Some((_, dir)) => Hit::Link(dir),
-            None => Hit::Background,
+        match (line, self.group_at(world)) {
+            (Some((_, dir)), _) => Hit::Link(dir),
+            (None, Some(group)) => Hit::Group(group),
+            (None, None) => Hit::Background,
         }
     }
 
-    /// The linkable card, other than `except`, a line's end at `world` snaps to.
+    /// The linkable card, other than `except` and their groups, a line's end at `world` snaps to; a
+    /// group's first member for its frame.
     fn snap_target(&self, world: Point, except: &[String]) -> Option<String> {
         self.cards
             .iter()
-            .filter(|card| card.linkable() && !except.contains(&card.server.id))
-            .map(|card| (geometry::distance_to_card(&card.shape(0.0), world), card))
+            .filter(|card| card.linkable() && !except.iter().any(|id| self.alongside(&card.server.id, id)))
+            .map(|card| {
+                (geometry::distance_to_card(&self.end_rect(card).to_rounded_rect(geometry::CARD_RADIUS), world), card)
+            })
             .filter(|(distance, _)| *distance <= SNAP / self.zoom.value)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, card)| card.server.id.clone())
@@ -1466,7 +1806,7 @@ impl Canvas {
         let width = |words: &str| PILL_SIZE + LABEL_ICON_GAP + text::width(words, PILL_SIZE, true) + 2.0 * PILL_PADDING;
         let (one, both) = (width(ONE_WAY), width(BOTH_WAYS));
         let line = self.route_between(source, target);
-        let rect = target.shape(0.0).rect();
+        let rect = self.end_rect(target);
         let lift = finger.map_or(f64::INFINITY, |finger| finger.y - FINGER / self.zoom.value);
         let bottom = (rect.y0 - ZONE_AWAY).min(lift);
         let pair = one + PILL_GAP + both;
@@ -1647,6 +1987,20 @@ impl Canvas {
             Hit::Card(id) => {
                 Gesture::Press { pressed: Pressed::Card(id), start: view, at: self.time, touch, shift: modifiers.shift }
             }
+            Hit::GroupSettings(group) => Gesture::Press {
+                pressed: Pressed::GroupSettings(group),
+                start: view,
+                at: self.time,
+                touch,
+                shift: modifiers.shift,
+            },
+            Hit::Group(group) => Gesture::Press {
+                pressed: Pressed::Group(group),
+                start: view,
+                at: self.time,
+                touch,
+                shift: modifiers.shift,
+            },
             Hit::Link(pair) => Gesture::Press {
                 pressed: Pressed::Link(pair),
                 start: view,
@@ -1654,9 +2008,10 @@ impl Canvas {
                 touch,
                 shift: modifiers.shift,
             },
-            Hit::Background if modifiers.shift && !touch => {
+            Hit::Background if (modifiers.shift && !touch) || self.tool == Tool::Select => {
                 self.selected_link = None;
-                let base = if modifiers.shift { self.selected.clone() } else { BTreeSet::new() };
+                let keep = modifiers.shift || self.tool == Tool::Select;
+                let base = if keep { self.selected.clone() } else { BTreeSet::new() };
                 Gesture::Marquee { start: world, current: world, base }
             }
             Hit::Background => Gesture::Press {
@@ -1693,12 +2048,29 @@ impl Canvas {
                         self.connect_from(&id, self.world_of(start), true)
                     }
                     Pressed::Card(id) => {
-                        let ids: Vec<String> = match self.selected.contains(&id) {
+                        let picked: Vec<String> = match self.selected.contains(&id) {
                             true => std::iter::once(id.clone())
                                 .chain(self.selected.iter().filter(|other| **other != id).cloned())
                                 .collect(),
                             false => vec![id],
                         };
+                        let mut ids: Vec<String> = Vec::new();
+                        for id in picked {
+                            let together =
+                                self.group_of(&id).map_or_else(|| vec![id.clone()], |group| group.members.clone());
+                            for id in std::iter::once(id).chain(together) {
+                                if !ids.contains(&id) {
+                                    ids.push(id);
+                                }
+                            }
+                        }
+                        let from = self.world_of(start);
+                        let grabs =
+                            ids.iter().filter_map(|id| self.card(id)).map(|card| card.at.value() - from).collect();
+                        Gesture::Drag { ids, grabs, before: self.snapshot(), moved: false }
+                    }
+                    Pressed::Group(group) | Pressed::GroupSettings(group) => {
+                        let ids = self.group(&group).map(|group| group.members.clone()).unwrap_or_default();
                         let from = self.world_of(start);
                         let grabs =
                             ids.iter().filter_map(|id| self.card(id)).map(|card| card.at.value() - from).collect();
@@ -1723,12 +2095,11 @@ impl Canvas {
             }
             Gesture::Marquee { start, base, .. } => {
                 let rect = Rect::from_points(start, world);
-                self.selected = base.clone();
-                for card in &self.cards {
-                    if card.shape(0.0).rect().intersect(rect).area() > 0.0 || card.shape(0.0).rect().contains(world) {
-                        self.selected.insert(card.server.id.clone());
-                    }
-                }
+                let touched = self.cards.iter().filter(|card| {
+                    card.shape(0.0).rect().intersect(rect).area() > 0.0 || card.shape(0.0).rect().contains(world)
+                });
+                let touched = self.with_groups(touched.map(|card| card.server.id.clone()));
+                self.selected = base.union(&touched).cloned().collect();
                 Gesture::Marquee { start, current: world, base }
             }
             Gesture::Connect { sources, mut end, target, touch, .. } => {
@@ -1773,18 +2144,30 @@ impl Canvas {
         match gesture {
             Gesture::Press { pressed: Pressed::Card(id), shift, .. } => {
                 self.selected_link = None;
-                if shift {
-                    if !self.selected.remove(&id) {
-                        self.selected.insert(id);
-                    }
-                } else {
-                    self.selected = BTreeSet::from([id]);
+                let picked = self.with_groups([id]);
+                match shift || self.tool == Tool::Select {
+                    true if picked.is_subset(&self.selected) => self.selected.retain(|id| !picked.contains(id)),
+                    true => self.selected.extend(picked),
+                    false => self.selected = picked,
                 }
             }
             Gesture::Press { pressed: Pressed::Link(dir), .. } => {
                 self.selected.clear();
                 self.selected_link = Some(dir);
             }
+            Gesture::Press { pressed: Pressed::Group(group), shift, .. } => {
+                self.selected_link = None;
+                let members: BTreeSet<String> =
+                    self.group(&group).map(|group| group.members.iter().cloned().collect()).unwrap_or_default();
+                match shift || self.tool == Tool::Select {
+                    true => self.selected.extend(members),
+                    false => self.selected = members,
+                }
+            }
+            Gesture::Press { pressed: Pressed::GroupSettings(group), .. } => {
+                self.out.edit_group = self.editing(&group, "Edit Group");
+            }
+            Gesture::Press { pressed: Pressed::Background, .. } if self.tool == Tool::Select => {}
             Gesture::Press { pressed: Pressed::Background, .. } => {
                 self.selected.clear();
                 self.selected_link = None;
@@ -1849,7 +2232,7 @@ impl Canvas {
             return;
         }
         let Some(target) = target else {
-            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.side(&dir.0, &dir.1), self.side(&dir.1, &dir.0));
             self.commit_links(next, Some(toast), None, false);
             return;
         };
@@ -1857,7 +2240,7 @@ impl Canvas {
         if moved == *dir || moved.0 == moved.1 {
             return;
         }
-        let toast = text::linked(&self.name(&moved.0), &self.name(&moved.1), false);
+        let toast = text::linked(&self.side(&moved.0, &moved.1), &self.side(&moved.1, &moved.0), false);
         next.insert(moved.clone());
         if self.commit_links(next, Some(toast), Some(Haptic::Link), false) {
             self.selected_link = Some(moved);
@@ -1965,7 +2348,7 @@ impl Canvas {
 
     fn delete(&mut self) {
         if let Some(dir) = self.selected_link.clone() {
-            let toast = format!("{} no longer controls {}", self.name(&dir.0), self.name(&dir.1));
+            let toast = format!("{} no longer controls {}", self.side(&dir.0, &dir.1), self.side(&dir.1, &dir.0));
             self.remove_where(|way| *way == dir, |_| toast, None);
             return;
         }
@@ -2124,6 +2507,11 @@ impl Canvas {
             Command::UnlinkServer { server } => {
                 self.unlink_server(&server, None);
             }
+            Command::GroupSelected => self.group_selected(),
+            Command::Ungroup { group } => self.ungroup(&group),
+            Command::LeaveGroup { server } => self.leave_group(&server),
+            Command::EditGroup { group } => self.out.edit_group = self.editing(&group, "Edit Group"),
+            Command::SaveGroup { group, title, icon } => self.save_group(&group, &title, &icon),
             Command::ServerSettings { server } => self.out.open_server = Some(server),
             Command::Focus { server } => {
                 if self.card(&server).is_some() {
@@ -2134,18 +2522,166 @@ impl Canvas {
         self.settle_lights();
     }
 
+    /// Makes the selected servers one group, out of any they were in, sharing the links any of them
+    /// had with the servers outside it.
+    fn group_selected(&mut self) {
+        if !self.groups_selected() {
+            return;
+        }
+        let mut members: Vec<String> = self.selected.iter().cloned().collect();
+        members.sort_by_key(|id| self.index(id));
+        let mut groups: Vec<ServerGroup> = self
+            .groups
+            .iter()
+            .map(|group| ServerGroup {
+                members: group.members.iter().filter(|id| !members.contains(id)).cloned().collect(),
+                ..group.clone()
+            })
+            .collect();
+        let id = uuid::Uuid::new_v4().to_string();
+        groups.push(ServerGroup { id: id.clone(), name: String::new(), icon: String::new(), members: members.clone() });
+        let before = self.snapshot();
+        self.set_groups(groups);
+        let shared: BTreeSet<Dir> = server_groups::shared(&self.links, &members)
+            .into_iter()
+            .filter(|dir| self.links.contains(dir) || (self.linkable(&dir.0) && self.linkable(&dir.1)))
+            .collect();
+        self.out.links |= self.set_links(shared, true);
+        self.stack(&members, MEMBER_HEIGHT + MEMBER_GAP);
+        self.make_room();
+        self.record(before);
+        self.out.groups = true;
+        self.tool = Tool::Pointer;
+        let names: Vec<String> = members.iter().map(|id| self.name(id)).collect();
+        self.show_toast(format!("Grouped {}", server_groups::joined(&names)));
+        self.out.edit_group = self.editing(&id, "New Group");
+    }
+
+    fn editing(&self, id: &str, title: &str) -> Option<EditGroup> {
+        let group = self.group(id)?;
+        Some(EditGroup {
+            group: group.id.clone(),
+            title: title.to_owned(),
+            name: group.name.clone(),
+            placeholder: self.members_label(group),
+            icon: server_groups::icon(group).to_owned(),
+        })
+    }
+
+    fn members_label(&self, group: &ServerGroup) -> String {
+        let names: Vec<String> = group.members.iter().map(|id| self.name(id)).collect();
+        server_groups::joined(&names)
+    }
+
+    fn save_group(&mut self, id: &str, name: &str, icon: &str) {
+        let Some(group) = self.group(id).cloned() else { return };
+        let name = name.trim();
+        let name = if name == self.members_label(&group) { "" } else { name };
+        let icon = match auth_api::server_icon(icon) {
+            Some(icon) => icon.to_owned(),
+            None if icon == GROUP_ICON => String::new(),
+            None => group.icon.clone(),
+        };
+        let saved = ServerGroup { name: name.to_owned(), icon, ..group.clone() };
+        if saved == group {
+            return;
+        }
+        let before = self.snapshot();
+        let groups = self.groups.iter().map(|kept| if kept.id == id { saved.clone() } else { kept.clone() }).collect();
+        self.set_groups(groups);
+        self.record(before);
+        self.out.groups = true;
+    }
+
+    fn ungroup(&mut self, id: &str) {
+        let Some(group) = self.group(id).cloned() else { return };
+        let before = self.snapshot();
+        let groups = self.groups.iter().filter(|kept| kept.id != id).cloned().collect();
+        self.set_groups(groups);
+        self.stack(&group.members, geometry::CARD_HEIGHT + 2.0 * GRID);
+        self.make_room();
+        self.record(before);
+        self.out.groups = true;
+        self.show_toast(format!("Ungrouped {}", self.group_label(&group)));
+    }
+
+    fn leave_group(&mut self, server: &str) {
+        let Some(group) = self.group_of(server).cloned() else { return };
+        let before = self.snapshot();
+        let left = ServerGroup { members: group.members.iter().filter(|id| *id != server).cloned().collect(), ..group };
+        let groups =
+            self.groups.iter().map(|kept| if kept.id == left.id { left.clone() } else { kept.clone() }).collect();
+        self.set_groups(groups);
+        self.step_out(server, &left);
+        self.record(before);
+        self.out.groups = true;
+        self.show_toast(format!("Removed {} from its group", self.name(server)));
+    }
+
     fn arrange(&mut self) {
         let before = self.snapshot();
+        self.lay_out();
+        if self.snapshot().positions != before.positions {
+            self.record(before);
+        }
+    }
+
+    /// Moves the cards to where arranging puts them, and fits them.
+    fn lay_out(&mut self) {
         let points = canvas_layout(self);
         for (card, point) in self.cards.iter_mut().zip(points) {
-            card.at.to(on_grid(point));
+            card.at.to(point);
         }
-        if self.snapshot().positions == before.positions {
-            return self.fit(true);
-        }
-        self.record(before);
+        self.align(&self.ids(), false);
         self.out.map = true;
         self.fit(true);
+    }
+
+    /// Puts `ids` one under another, `pitch` apart, in a column from the highest of them.
+    fn stack(&mut self, ids: &[String], pitch: f64) {
+        let tops = ids.iter().filter_map(|id| self.card(id)).map(|card| card.at.target());
+        let Some(top) = tops.min_by(|a, b| a.y.total_cmp(&b.y)) else { return };
+        for (k, id) in ids.iter().enumerate() {
+            if let Some(card) = self.card_mut(id) {
+                card.at.to(Point::new(top.x, top.y + k as f64 * pitch));
+            }
+        }
+        self.align(ids, false);
+        self.out.map = true;
+    }
+
+    /// Takes `server`, which left `group`, out beside the group's frame, and closes the gap it left.
+    fn step_out(&mut self, server: &str, group: &ServerGroup) {
+        let Some(at) = self.card(server).map(|card| card.at.target()) else { return };
+        self.stack(&group.members, if group.members.len() > 1 { MEMBER_HEIGHT + MEMBER_GAP } else { 0.0 });
+        let beside = at.x + geometry::CARD_WIDTH + 2.0 * GROUP_PAD + 2.0 * GRID;
+        if let Some(card) = self.card_mut(server) {
+            card.at.to(on_grid(Point::new(beside, at.y)));
+        }
+        self.make_room();
+    }
+
+    /// Arranges the cards again when, where they are going, a card or a group's frame overlaps another.
+    fn make_room(&mut self) {
+        if self.crowded() {
+            self.lay_out();
+        }
+    }
+
+    /// The boxes arranging keeps apart, where the cards are going: each group's frame and each card
+    /// outside a group.
+    fn blocks(&self) -> Vec<Rect> {
+        let rect = |card: &Card| Rect::from_center_size(card.at.target(), (geometry::CARD_WIDTH, card.height()));
+        let frames = self.groups.iter().filter_map(|group| {
+            group.members.iter().filter_map(|id| self.card(id)).map(rect).reduce(|a, b| a.union(b)).map(framed)
+        });
+        let loose = self.cards.iter().filter(|card| !card.grouped).map(rect);
+        frames.chain(loose).collect()
+    }
+
+    fn crowded(&self) -> bool {
+        let blocks = self.blocks();
+        blocks.iter().enumerate().any(|(k, a)| blocks[k + 1..].iter().any(|b| a.intersect(*b).area() > 0.0))
     }
 
     // What the frame shows beside the scene.
@@ -2154,6 +2690,11 @@ impl Canvas {
         let items = match hit {
             Hit::Card(id) | Hit::Handle { card: id } => self.card_menu(id),
             Hit::Link((a, b)) | Hit::End { dir: (a, b), .. } => self.link_menu(a, b),
+            Hit::Group(group) | Hit::GroupSettings(group) => vec![
+                MenuItem::new("Edit Group", Command::EditGroup { group: group.clone() }).with("pencil"),
+                MenuItem { destructive: true, ..MenuItem::new("Ungroup", Command::Ungroup { group: group.clone() }) }
+                    .with("ungroup"),
+            ],
             Hit::Background => vec![
                 MenuItem::new("Connect All", Command::LinkAll).with("link"),
                 MenuItem::new("Arrange", Command::Arrange).with("layout-grid"),
@@ -2183,7 +2724,7 @@ impl Canvas {
             })
             .collect();
         let linked = self.links.iter().any(|(from, to)| from == id || to == id);
-        vec![
+        let mut items = vec![
             MenuItem {
                 disabled: !linkable || others.is_empty(),
                 ..MenuItem::new("Connect to All", Command::LinkToAll { server: id.to_owned() }).with("link")
@@ -2201,8 +2742,47 @@ impl Canvas {
                 ..MenuItem::new("Disconnect All", Command::UnlinkServer { server: id.to_owned() }).with("unlink")
             },
             MenuItem::separator(),
-            MenuItem::new("Server Settings", Command::ServerSettings { server: id.to_owned() }).with("settings"),
-        ]
+        ];
+        let group = self.group_items(id);
+        if !group.is_empty() {
+            items.extend(group);
+            items.push(MenuItem::separator());
+        }
+        items
+            .push(MenuItem::new("Server Settings", Command::ServerSettings { server: id.to_owned() }).with("settings"));
+        items
+    }
+
+    /// Whether the selected servers can become a group: two or more, not one group already.
+    /// `ids` and the other members of their groups: a group is picked as one.
+    fn with_groups(&self, ids: impl IntoIterator<Item = String>) -> BTreeSet<String> {
+        let together = |id: String| self.group_of(&id).map_or_else(|| vec![id.clone()], |group| group.members.clone());
+        ids.into_iter().flat_map(together).collect()
+    }
+
+    fn groups_selected(&self) -> bool {
+        let first = self.selected.iter().next().and_then(|id| self.group_of(id));
+        let one_group = first.is_some_and(|group| {
+            group.members.len() == self.selected.len() && self.selected.iter().all(|id| group.members.contains(id))
+        });
+        self.selected.len() >= 2 && !one_group
+    }
+
+    /// What a card's menu offers for its group: grouping it with the others selected, or leaving its own.
+    fn group_items(&self, id: &str) -> Vec<MenuItem> {
+        let mut items = Vec::new();
+        if self.selected.contains(id) && self.groups_selected() {
+            items.push(MenuItem::new("Group Selected", Command::GroupSelected).with("group"));
+        }
+        if let Some(group) = self.group_of(id) {
+            items.push(MenuItem::new("Edit Group", Command::EditGroup { group: group.id.clone() }).with("pencil"));
+            items.push(
+                MenuItem::new("Remove from Group", Command::LeaveGroup { server: id.to_owned() }).with("ungroup"),
+            );
+            let ungroup = MenuItem::new("Ungroup", Command::Ungroup { group: group.id.clone() }).with("ungroup");
+            items.push(MenuItem { destructive: true, ..ungroup });
+        }
+        items
     }
 
     /// The pair's ends in the order the servers came in.
@@ -2252,16 +2832,16 @@ impl Canvas {
 
     /// What the agents of `from` do on `to` now: agents, calls, last used.
     fn activity_of(&self, from: &str, to: &str) -> (u32, u32, Option<f64>) {
-        self.activity.iter().filter(|activity| activity.from == from && activity.to == to).fold(
-            (0, 0, None),
-            |(agents, calls, last), activity| {
-                let last = match (last, activity.last_used_at) {
-                    (Some(x), Some(y)) => Some(f64::max(x, y)),
-                    (x, y) => x.or(y),
-                };
-                (agents + activity.agents, calls + activity.calls, last)
-            },
-        )
+        let ways = self.ways(&(from.to_owned(), to.to_owned()));
+        let on_a_way =
+            |activity: &&Activity| ways.iter().any(|(from, to)| activity.from == *from && activity.to == *to);
+        self.activity.iter().filter(on_a_way).fold((0, 0, None), |(agents, calls, last), activity| {
+            let last = match (last, activity.last_used_at) {
+                (Some(x), Some(y)) => Some(f64::max(x, y)),
+                (x, y) => x.or(y),
+            };
+            (agents + activity.agents, calls + activity.calls, last)
+        })
     }
 
     /// Whether the line from `from` to `to` is in use now, and how many agents (or else calls) use it.
@@ -2272,7 +2852,8 @@ impl Canvas {
 
     fn link_tip(&self, from: &str, to: &str) -> String {
         let (agents, _, last) = self.activity_of(from, to);
-        let mut parts = vec![text::controls(&self.name(from), &self.name(to), true, false)];
+        let (from_name, to_name) = self.line_names(&(from.to_owned(), to.to_owned()));
+        let mut parts = vec![text::controls(&from_name, &to_name, true, false)];
         if agents > 0 {
             parts.push(format!("{} now", text::agents(agents)));
         }
@@ -2355,7 +2936,9 @@ impl Canvas {
             ) => {
                 return Cursor::Crosshair;
             }
-            Some(Gesture::Press { pressed: Pressed::Card(_) | Pressed::Background, .. }) => return Cursor::Grabbing,
+            Some(Gesture::Press { pressed: Pressed::Card(_) | Pressed::Group(_) | Pressed::Background, .. }) => {
+                return Cursor::Grabbing;
+            }
             _ => {}
         }
         if self.space {
@@ -2366,9 +2949,9 @@ impl Canvas {
         }
         match &self.hover {
             Some(Hit::Handle { .. }) => Cursor::Crosshair,
-            Some(Hit::End { .. } | Hit::Link(_)) => Cursor::Pointer,
+            Some(Hit::End { .. } | Hit::Link(_) | Hit::GroupSettings(_)) => Cursor::Pointer,
             Some(Hit::Card(id)) if !self.linkable(id) => Cursor::Default,
-            Some(Hit::Card(_) | Hit::Background) => Cursor::Grab,
+            Some(Hit::Card(_) | Hit::Group(_) | Hit::Background) => Cursor::Grab,
             None => Cursor::Default,
         }
     }
@@ -2389,6 +2972,16 @@ impl Canvas {
         if selected >= 2 {
             items.push(item(Command::LinkSelected, "Connect selected", "link-2", true, 0));
         }
+        if self.groups_selected() {
+            items.push(item(Command::GroupSelected, "Group selected", "group", true, 0));
+        }
+        let selected_group = self.selected.iter().next().and_then(|id| self.group_of(id)).filter(|group| {
+            group.members.len() == self.selected.len() && self.selected.iter().all(|id| group.members.contains(id))
+        });
+        if let Some(group) = selected_group {
+            items.push(item(Command::EditGroup { group: group.id.clone() }, "Edit group", "pencil", true, 0));
+            items.push(item(Command::Ungroup { group: group.id.clone() }, "Ungroup", "ungroup", true, 0));
+        }
         items.push(item(Command::LinkAll, "Connect all", "link", self.links.len() < pairs, 0));
         items.push(item(Command::UnlinkAll, "Disconnect all", "unlink", !self.links.is_empty(), 0));
         items.push(item(Command::Arrange, "Arrange", "layout-grid", self.cards.len() >= 2, 0));
@@ -2397,15 +2990,21 @@ impl Canvas {
             items.push(item(Command::ZoomIn, "Zoom in", "zoom-in", self.zoom.target < ZOOM_MAX - 1e-6, 1));
         }
         items.push(item(Command::Fit, "Fit", "maximize", !self.cards.is_empty(), 1));
+        if self.touch {
+            let select = item(Command::Tool { tool: Tool::Select }, "Select", "square-dashed-mouse-pointer", true, 2);
+            items.push(ToolbarItem { selected: Some(self.tool == Tool::Select), ..select });
+        }
         items.push(item(Command::Undo, "Undo", "undo-2", !self.undo.is_empty(), 3));
         items.push(item(Command::Redo, "Redo", "redo-2", !self.redo.is_empty(), 3));
         let link = self.selected_link.as_ref().filter(|_| self.gesture.is_none()).and_then(|(a, b)| {
-            let line = lines.iter().find(|line| line.from == *a && line.to == *b)?;
+            let (a, b) = self.line_of(&(a.clone(), b.clone()));
+            let line = lines.iter().find(|line| line.from == a && line.to == b)?;
             let at = self.link_bar_point(&line.route);
-            let (a, b) = self.ordered(a, b);
+            let (a, b) = self.ordered(&a, &b);
+            let (a_name, b_name) = self.line_names(&(a.clone(), b.clone()));
             Some(LinkBar {
-                a_name: self.name(&a),
-                b_name: self.name(&b),
+                a_name,
+                b_name,
                 direction: self.direction(&a, &b),
                 choices: self.choices(&a, &b),
                 remove: Command::RemoveLink { a: a.clone(), b: b.clone() },
@@ -2516,6 +3115,30 @@ impl Canvas {
                 }
             })
             .collect();
+        for group in &self.groups {
+            let Some(rect) = self.group_rect(group) else { continue };
+            elements.push(Element {
+                id: format!("group:{}", group.id),
+                label: self.group_label(group),
+                value: "Server group".to_owned(),
+                frame: frame(rect),
+                actions: vec![
+                    Action { title: "Edit Group".to_owned(), command: Command::EditGroup { group: group.id.clone() } },
+                    Action { title: "Ungroup".to_owned(), command: Command::Ungroup { group: group.id.clone() } },
+                ],
+            });
+            let Some(settings) = self.group_settings(group) else { continue };
+            elements.push(Element {
+                id: format!("group-settings:{}", group.id),
+                label: "Group settings".to_owned(),
+                value: String::new(),
+                frame: frame(settings),
+                actions: vec![Action {
+                    title: "Edit Group".to_owned(),
+                    command: Command::EditGroup { group: group.id.clone() },
+                }],
+            });
+        }
         for line in lines {
             let (from, to) = line.dir();
             let (a, b) = self.ordered(&from, &to);
@@ -2543,7 +3166,10 @@ impl Canvas {
             };
             elements.push(Element {
                 id: format!("link:{from}:{to}"),
-                label: text::controls(&self.name(&from), &self.name(&to), true, false),
+                label: {
+                    let (from_name, to_name) = self.line_names(&(from.clone(), to.clone()));
+                    text::controls(&from_name, &to_name, true, false)
+                },
                 value: self.link_tip(&from, &to),
                 frame: frame(line.route.bounds()),
                 actions: vec![other_way, Action { title: "Disconnect".to_owned(), command: remove }],
@@ -2591,6 +3217,9 @@ impl Canvas {
         if self.cards.iter().filter(|card| card.linkable()).count() < 2 {
             return Some(Hint { text: "Update your servers to connect them".to_owned(), empty: false });
         }
+        if self.ghost_ends().is_none() {
+            return Some(Hint { text: "Add another server to connect the group to".to_owned(), empty: false });
+        }
         let busy = !matches!(self.gesture, None | Some(Gesture::Press { .. }));
         (self.links.is_empty() && !busy)
             .then(|| Hint { text: "Drag between servers to connect them".to_owned(), empty: false })
@@ -2601,8 +3230,14 @@ impl Canvas {
         if !self.links.is_empty() || self.gesture.is_some() || self.keyboard.is_some() {
             return None;
         }
+        self.ghost_ends()
+    }
+
+    /// Two linkable cards that could be linked: not in one group.
+    fn ghost_ends(&self) -> Option<(&Card, &Card)> {
         let mut linkable = self.cards.iter().filter(|card| card.linkable());
-        Some((linkable.next()?, linkable.next()?))
+        let first = linkable.next()?;
+        Some((first, linkable.find(|card| !self.alongside(&card.server.id, &first.server.id))?))
     }
 
     fn animating(&self) -> bool {
@@ -2633,7 +3268,7 @@ impl Canvas {
 
     fn changes(&mut self) -> Option<Changes> {
         let out = &mut self.out;
-        if !out.links && !out.map {
+        if !out.links && !out.map && !out.groups {
             return None;
         }
         let links = std::mem::take(&mut out.links)
@@ -2650,7 +3285,8 @@ impl Canvas {
                 .collect();
             ServerMap { positions, changed_at: self.map_changed_at }
         });
-        Some(Changes { links, map })
+        let groups = std::mem::take(&mut out.groups).then(|| self.groups.clone());
+        Some(Changes { links, map, groups })
     }
 
     /// The answer to the client: everything it shows now, and what happened once.
@@ -2675,6 +3311,7 @@ impl Canvas {
             pairs: self.pairs(),
             hint: self.hint(),
             open_server: out.open_server,
+            edit_group: out.edit_group,
             handled: out.handled,
             zoom: self.zoom.value,
             tool: self.tool,

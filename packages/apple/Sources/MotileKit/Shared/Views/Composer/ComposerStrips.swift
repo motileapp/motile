@@ -126,27 +126,38 @@ struct ContextStrip: View {
                 .padding(ComposerStrip.firstMargin)
                 .tooltip("On \(server.shortName)")
         } else {
+            let group = store.draftServerGroup
+            let help = group.map { "Starts on the server in \(store.label(of: $0)) running the fewest threads" } ?? "The server the thread starts on"
             ActionButton(
-                server.shortName, picture: symbol, help: store.shortcuts.help("The server the thread starts on", "composer.server"),
+                group.map { store.label(of: $0) } ?? server.shortName, icon: group?.symbol, picture: group == nil ? symbol : nil,
+                help: store.shortcuts.help(help, "composer.server"),
                 variant: .ghost, opens: true, open: serverOpen, margin: ComposerStrip.firstMargin
             ) { serverOpen.toggle() }
             .dropdown(serverOpen, inset: ComposerStrip.firstMargin, close: { serverOpen = false }) {
-                ChoiceDropdown(
-                    title: "Server",
-                    choices: copies.map { copy in
-                        let server = store.server(copy.serverID)
-                        return DropdownChoice(
-                            id: copy.id, title: server?.shortName ?? "",
-                            icon: server.map { .picture(AnyView(ServerSymbol(server: $0, size: DropdownList.symbol))) },
-                            chosen: store.selectedDraft?.projectID == copy.id
-                        ) { store.setNewThreadProject(copy.id) }
-                    },
-                    close: { serverOpen = false }
-                )
-                .environment(store)
+                ChoiceDropdown(sections: serverSections(copies, group: group), close: { serverOpen = false })
+                    .environment(store)
             }
             .shortcutTarget("composer.server")
         }
+    }
+
+    /// The servers the draft's project is on, then the groups of two or more of them, titled only when there are groups.
+    private func serverSections(_ copies: [Project], group picked: ServerLinks.Group?) -> [DropdownSection] {
+        let servers = copies.map { copy in
+            let server = store.server(copy.serverID)
+            return DropdownChoice(
+                id: copy.id, title: server?.shortName ?? "",
+                icon: server.map { .picture(AnyView(ServerSymbol(server: $0, size: DropdownList.symbol))) },
+                chosen: picked == nil && store.selectedDraft?.projectID == copy.id
+            ) { store.setNewThreadServer(copy) }
+        }
+        let groups = store.draftServerGroups.map { group in
+            DropdownChoice(id: group.id, title: store.label(of: group), icon: .symbol(group.symbol), chosen: picked?.id == group.id) {
+                store.setNewThreadGroup(group)
+            }
+        }
+        guard !groups.isEmpty else { return [DropdownSection(choices: servers)] }
+        return [DropdownSection(title: "Server", choices: servers), DropdownSection(title: "Server Group", choices: groups)]
     }
 
     private var branch: String? {

@@ -223,14 +223,16 @@ impl DropdownChoice {
     }
 }
 
-/// A ghost button that drops a short list to pick one from, under a title, as the composer's
-/// strip offers its server and its workspace, or a symbol's button that drops a list of things to
-/// do (`actions`), as the sidebar's "+" does. Picking one, Esc or a press elsewhere closes it.
+/// A ghost button that drops a short list to pick one from, under a title or under each of a few
+/// (`sections`), as the composer's strip offers its server and its workspace, or a symbol's button
+/// that drops a list of things to do (`actions`), as the sidebar's "+" does. Picking one, Esc or a
+/// press elsewhere closes it.
 #[derive(IntoElement)]
 pub struct ChoiceDropdown {
     id: ElementId,
     button: ActionButton,
-    title: Option<SharedString>,
+    /// The titles, each over the choice at its index.
+    titles: Vec<(usize, SharedString)>,
     /// Whether its rows keep room for the chosen one's check: not a list of things to do, whose
     /// button is lit instead while it is open.
     checks: bool,
@@ -258,12 +260,29 @@ impl ChoiceDropdown {
         title: impl Into<SharedString>,
         choices: Vec<DropdownChoice>,
     ) -> Self {
+        Self::sections(id, label, vec![(Some(title.into()), choices)])
+    }
+
+    /// The same with its choices in parts, each under its title if it has one, leaving out the
+    /// parts with none.
+    pub fn sections(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        sections: Vec<(Option<SharedString>, Vec<DropdownChoice>)>,
+    ) -> Self {
         let id = id.into();
         let button = ActionButton::new(id.clone(), label).variant(Variant::Ghost).opens(true);
+        let (mut titles, mut choices) = (Vec::new(), Vec::new());
+        for (title, part) in sections.into_iter().filter(|(_, part)| !part.is_empty()) {
+            if let Some(title) = title {
+                titles.push((choices.len(), title));
+            }
+            choices.extend(part);
+        }
         Self {
             id,
             button,
-            title: Some(title.into()),
+            titles,
             checks: true,
             choices,
             trailing: false,
@@ -286,7 +305,7 @@ impl ChoiceDropdown {
         Self {
             id,
             button,
-            title: None,
+            titles: Vec::new(),
             checks: false,
             choices: actions,
             trailing: false,
@@ -438,11 +457,14 @@ impl RenderOnce for ChoiceDropdown {
             };
             let chooses: Vec<Run> = self.choices.iter().map(|choice| choice.choose.clone()).collect();
             let checks = self.checks;
-            let rows = self
-                .choices
-                .into_iter()
-                .enumerate()
-                .map(|(index, choice)| Self::row(index, choice, checks, close.clone(), &nav, cx));
+            let mut titles = self.titles.into_iter().peekable();
+            let mut rows = Vec::new();
+            for (index, choice) in self.choices.into_iter().enumerate() {
+                if let Some((_, title)) = titles.next_if(|(at, _)| *at == index) {
+                    rows.push(list::title(title, None, cx).into_any_element());
+                }
+                rows.push(Self::row(index, choice, checks, close.clone(), &nav, cx).into_any_element());
+            }
             let card = list::padded(dropdown_card(div(), cx), list::EDGES, list::CARD)
                 .id("choice-dropdown")
                 .min_w(px(MIN_WIDTH))
@@ -451,7 +473,6 @@ impl RenderOnce for ChoiceDropdown {
                 .flex_col()
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .children(self.title.map(|title| list::title(title, None, cx)))
                 .children(rows);
             let keys = {
                 let close = close.clone();

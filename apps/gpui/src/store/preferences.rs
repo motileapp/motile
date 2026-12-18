@@ -43,6 +43,11 @@ pub fn new_server(project_key: &str) -> String {
     format!("new.server-{project_key}")
 }
 
+/// The server group new threads in the project start from, unset while they start on a server.
+pub fn new_server_group(project_key: &str) -> String {
+    format!("new.serverGroup-{project_key}")
+}
+
 /// Where the app keeps the account's preferences for its next launch, which it opens before the
 /// core has said them.
 const LAST_HEARD: &str = "account.preferences";

@@ -538,6 +538,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let send = Command::Send {
         server_id: server.id.clone(),
@@ -893,6 +894,7 @@ async fn a_removed_servers_threads_stay_readable_from_the_copies_until_it_is_del
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let send = Command::Send {
         server_id: build.clone(),
@@ -1095,6 +1097,7 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let send = Command::Send {
         server_id: server_id.clone(),

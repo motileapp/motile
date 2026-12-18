@@ -44,6 +44,7 @@ pub mod render;
 pub mod ricrac;
 pub mod screen;
 pub mod search;
+pub mod server_groups;
 pub mod server_links;
 pub mod server_map;
 pub mod server_mentions;

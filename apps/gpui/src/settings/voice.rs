@@ -413,7 +413,7 @@ impl VoicePage {
             trailing.push(
                 more(("voice-model-more", index), "More", move |_, _| {
                     let (store, machine, id) = (store.clone(), machine.clone(), id.clone());
-                    Menu::new().danger_item("Remove", move |_, cx| {
+                    Menu::new().item("Remove", move |_, cx| {
                         store.update(cx, |store, cx| {
                             store.voice_model("remove", &machine, &id);
                             cx.notify();

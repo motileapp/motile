@@ -28,10 +28,12 @@ class LinksFrame(
     val hint: Hint?,
     /** The server whose settings to open, once. */
     val openServer: String?,
+    /** The group to ask a name and an icon for, once. */
+    val editGroup: EditGroup?,
     /** The key was the canvas's. */
     val handled: Boolean,
     val zoom: Double,
-    /** "pointer" or "cut". */
+    /** "pointer", "cut" or "select". */
     val tool: String,
     val selectedCards: List<String>,
     val selectedLink: Pair<String, String>?,
@@ -71,8 +73,8 @@ class LinksFrame(
 
     data class Toast(val id: Long, val text: String, val undo: Boolean, val seconds: Double)
 
-    /** `links` is the whole set; `map` goes to the core as it came. */
-    class Changes(val links: List<ServerLink>?, val map: JSON?)
+    /** `links` and `groups` are the whole sets; `map` goes to the core as it came. */
+    class Changes(val links: List<ServerLink>?, val map: JSON?, val groups: List<ServerGroup>?)
 
     /** A card (`server:<key>`) or one way of a link (`link:<from>:<to>`), its frame in view points. */
     class Element(val id: String, val label: String, val value: String, val frame: FloatArray, val actions: List<Action>) {
@@ -89,6 +91,11 @@ class LinksFrame(
                 "Only $bName commands $aName" to "b_to_a",
                 "Not connected" to "off",
             )
+    }
+
+    /** A group to name and give an icon: `name` is its own, blank while it is called by its members' names, `placeholder`. */
+    data class EditGroup(val group: String, val title: String, val name: String, val placeholder: String, val icon: String) {
+        fun save(name: String, icon: String): JSON = json("name" to "save_group", "group" to group, "title" to name, "icon" to icon)
     }
 
     /** Said over the canvas, or with `empty` in its place. */
@@ -120,7 +127,10 @@ class LinksFrame(
                 tip = json.obj("tip")?.let { Tip(it.double("x").toFloat(), it.double("y").toFloat(), it.string("text")) },
                 toast = json.obj("toast")?.let { Toast(it.long("id"), it.string("text"), it.bool("undo"), it.optionalDouble("seconds") ?: 5.0) },
                 changes = json.obj("changes")?.let { changes ->
-                    Changes(changes["links"]?.let { changes.objects("links").map(ServerLink::of) }, changes.obj("map"))
+                    Changes(
+                        changes["links"]?.let { changes.objects("links").map(ServerLink::of) }, changes.obj("map"),
+                        changes["groups"]?.let { changes.objects("groups").map(ServerGroup::of) },
+                    )
                 },
                 accessibility = json.objects("accessibility").map { element ->
                     val frame = element.numbers("frame").map { it.toFloat() }
@@ -135,6 +145,9 @@ class LinksFrame(
                 },
                 hint = json.obj("hint")?.let { Hint(it.string("text"), it.bool("empty")) },
                 openServer = json.optionalString("open_server"),
+                editGroup = json.obj("edit_group")?.let {
+                    EditGroup(it.string("group"), it.string("title"), it.string("name"), it.string("placeholder"), it.string("icon"))
+                },
                 handled = json.bool("handled"),
                 zoom = json.optionalDouble("zoom") ?: 1.0,
                 tool = json.optionalString("tool") ?: "pointer",

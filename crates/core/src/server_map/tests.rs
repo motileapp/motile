@@ -121,7 +121,7 @@ impl Board {
     /// ways" pill.
     fn linked() -> Board {
         let mut board = Board::standard();
-        board.pointer("down", Point::new(-90.0, 0.0), json!({}));
+        board.pointer("down", Point::new(-INNER, 0.0), json!({}));
         board.pointer("move", Point::new(200.0, 10.0), json!({}));
         let pill = board
             .with(|canvas| canvas.drop_pills(canvas.card("s").unwrap(), canvas.card("w").unwrap(), None).both_ways);
@@ -150,6 +150,10 @@ fn p(x: f64, y: f64) -> Point {
     Point::new(x, y)
 }
 
+/// Half a card's width, and where studio's right edge and workshop's left edge lie in `map`.
+const HALF: f64 = geometry::CARD_WIDTH / 2.0;
+const INNER: f64 = 200.0 - HALF;
+
 fn rect_at(x: f64, y: f64) -> Rect {
     Rect::from_center_size(p(x, y), (geometry::CARD_WIDTH, geometry::CARD_HEIGHT))
 }
@@ -160,12 +164,12 @@ fn a_pair_leaves_and_enters_the_sides_that_face_each_other_in_straight_runs() {
     let level = rect_at(400.0, 0.0);
     assert_eq!(route::facing(a, level), (Side::Right, Side::Left));
     let [start, end] = route::level(a, Side::Right, level, Side::Left);
-    assert_eq!(route::step(start, Side::Right, end, 0.5).points, vec![p(110.0, 0.0), p(290.0, 0.0)]);
+    assert_eq!(route::step(start, Side::Right, end, 0.5).points, vec![p(HALF, 0.0), p(400.0 - HALF, 0.0)]);
 
     let nudged = rect_at(400.0, 20.0);
     let [start, end] = route::level(a, Side::Right, nudged, Side::Left);
     let straight = route::step(start, Side::Right, end, 0.5);
-    assert_eq!(straight.points, vec![p(110.0, 10.0), p(290.0, 10.0)], "level enough runs straight");
+    assert_eq!(straight.points, vec![p(HALF, 10.0), p(400.0 - HALF, 10.0)], "level enough runs straight");
 
     let below = rect_at(250.0, 300.0);
     assert_eq!(route::facing(a, below), (Side::Bottom, Side::Top));
@@ -280,7 +284,7 @@ fn dots_on(frame: &Value, color: &str, y: f64, x0: f64, x1: f64) -> Vec<f64> {
 #[test]
 fn dots_travel_from_output_to_input_faster_and_denser_in_use_and_stand_still_with_reduced_motion() {
     let (mut board, frame) = Board::open(servers(), json!([{ "from": "s", "to": "w" }]), json!({}));
-    let (start, end) = (board.view(p(-90.0, 0.0)), board.view(p(90.0, 0.0)));
+    let (start, end) = (board.view(p(-INNER, 0.0)), board.view(p(INNER, 0.0)));
     let before = dots_on(&frame, "muted-foreground", start.y, start.x, end.x);
     assert!((4..=6).contains(&before.len()), "about every 28 points: {before:?}");
     assert!(before.iter().all(|x| x - start.x >= 9.0 - 0.01 && end.x - x >= 9.0 - 0.01), "none against the ends");
@@ -317,7 +321,7 @@ fn dots_travel_from_output_to_input_faster_and_denser_in_use_and_stand_still_wit
 fn the_dots_of_a_pair_go_opposite_ways() {
     let (mut board, frame) =
         Board::open(servers(), json!([{ "from": "s", "to": "w" }, { "from": "w", "to": "s" }]), json!({}));
-    let (start, end) = (board.view(p(-90.0, 0.0)), board.view(p(90.0, 0.0)));
+    let (start, end) = (board.view(p(-INNER, 0.0)), board.view(p(INNER, 0.0)));
     let later = board.ask(json!({ "op": "tick" }));
     let shift = |y: f64| {
         let (before, after) = (
@@ -475,15 +479,15 @@ fn opening_fits_the_cards_and_says_how_to_start_while_nothing_is_linked() {
 #[test]
 fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_that_way_on_release() {
     let mut board = Board::standard();
-    let down = board.pointer("down", Point::new(-90.0, 0.0), json!({}));
+    let down = board.pointer("down", Point::new(-INNER, 0.0), json!({}));
     assert_eq!(down["cursor"], "crosshair");
-    let far = board.pointer("move", Point::new(200.0 - 110.0 - 40.0, 0.0), json!({}));
+    let far = board.pointer("move", Point::new(200.0 - HALF - 40.0, 0.0), json!({}));
     assert_eq!(far["haptic"], Value::Null, "40 points off doesn't snap");
-    let near = board.pointer("move", Point::new(200.0 - 110.0 - 30.0, 0.0), json!({}));
+    let near = board.pointer("move", Point::new(200.0 - HALF - 30.0, 0.0), json!({}));
     assert_eq!(near["haptic"], "snap");
-    let still = board.pointer("move", Point::new(200.0 - 110.0 - 28.0, 2.0), json!({}));
+    let still = board.pointer("move", Point::new(200.0 - HALF - 28.0, 2.0), json!({}));
     assert_eq!(still["haptic"], Value::Null, "the snap is felt once");
-    let up = board.pointer("up", Point::new(200.0 - 110.0 - 28.0, 2.0), json!({}));
+    let up = board.pointer("up", Point::new(200.0 - HALF - 28.0, 2.0), json!({}));
     assert_eq!(links(&up), BTreeSet::from([("s".to_owned(), "w".to_owned())]));
     assert_eq!(up["haptic"], "link");
     assert_eq!(up["toast"]["text"], "studio now controls workshop");
@@ -501,7 +505,7 @@ fn a_line_from_an_output_snaps_within_32_points_of_a_card_and_links_that_way_on_
 #[test]
 fn a_line_let_go_away_from_a_card_springs_back_and_changes_nothing() {
     let mut board = Board::standard();
-    let frames = board.drag(Point::new(-90.0, 0.0), &[Point::new(0.0, -150.0)], json!({}));
+    let frames = board.drag(Point::new(-INNER, 0.0), &[Point::new(0.0, -150.0)], json!({}));
     let up = frames.last().unwrap();
     assert_eq!(up["changes"], Value::Null);
     assert_eq!(up["animating"], true);
@@ -522,7 +526,7 @@ fn option_dragging_a_card_draws_a_line_and_a_selection_draws_one_from_each_card(
     let selected = board.ask(json!({ "op": "tick" }));
     assert_eq!(selected["selection"]["cards"], json!(["s", "l"]));
     assert_eq!(selected["toolbar"]["items"][0]["command"]["name"], "link_selected");
-    let frames = board.drag(Point::new(-90.0, 0.0), &[Point::new(150.0, 0.0)], json!({}));
+    let frames = board.drag(Point::new(-INNER, 0.0), &[Point::new(150.0, 0.0)], json!({}));
     let up = frames.last().unwrap();
     let expected = BTreeSet::from([("s".to_owned(), "w".to_owned()), ("l".to_owned(), "w".to_owned())]);
     assert_eq!(links(up), expected);
@@ -556,7 +560,7 @@ fn a_selected_line_deletes_alone_and_its_end_drags_to_another_card() {
 #[test]
 fn a_line_dropped_on_a_body_links_that_way_and_on_the_both_ways_pill_both_ways() {
     let mut board = Board::standard();
-    board.pointer("down", p(-90.0, 0.0), json!({}));
+    board.pointer("down", p(-INNER, 0.0), json!({}));
     let body = board.pointer("move", p(200.0, 10.0), json!({}));
     let texts = |frame: &Value| -> Vec<String> {
         frame["scene"]["items"]
@@ -830,27 +834,27 @@ fn hovering_a_card_shows_a_socket_on_its_side_nearest_the_pointer_over_its_edge_
         })?;
         Some((p(found["cx"].as_f64().unwrap(), found["cy"].as_f64().unwrap()), found["r"].as_f64().unwrap()))
     };
-    let inside = board.pointer("hover", p(-110.0, 0.0), json!({}));
+    let inside = board.pointer("hover", p(-INNER - 20.0, 0.0), json!({}));
     let (at, ring) = socket(&inside, "card").expect("a ring on the card's edge");
-    assert_eq!(at, board.view(p(-90.0, 0.0)));
+    assert_eq!(at, board.view(p(-INNER, 0.0)));
     assert_eq!(inside["cursor"], "grab");
 
-    let on = board.pointer("hover", p(-90.0, 0.0), json!({}));
+    let on = board.pointer("hover", p(-INNER, 0.0), json!({}));
     assert_eq!(on["tip"]["text"], "Drag to another server to connect them");
     assert_eq!(on["cursor"], "crosshair");
     let (_, dot) = socket(&board.settle(), "primary").expect("filled under the pointer");
     assert!(dot > ring, "and grown");
-    for (at, what) in [(p(-74.0, 6.0), "outside"), (p(-97.0, -6.0), "a little over the card")] {
+    for (at, what) in [(p(-INNER + 6.0, 6.0), "outside"), (p(-INNER - 7.0, -6.0), "a little over the card")] {
         assert_eq!(board.pointer("hover", at, json!({}))["cursor"], "crosshair", "taken {what}, well beyond the dot");
     }
 
     for _ in 0..40 {
         board.ask(json!({ "op": "scroll", "x": 400, "y": 300, "dx": 0, "dy": 50, "modifiers": { "cmd": true } }));
     }
-    board.pointer("hover", p(-110.0, 0.0), json!({}));
+    board.pointer("hover", p(-INNER - 20.0, 0.0), json!({}));
     let (_, zoomed) = socket(&board.settle(), "card").unwrap();
     assert!((zoomed - 2.0 * ring).abs() < 0.1, "twice as large at 200%: {zoomed}");
-    let reach = board.pointer("hover", p(-90.0 + 16.0, 0.0), json!({}));
+    let reach = board.pointer("hover", p(-INNER + 16.0, 0.0), json!({}));
     assert_eq!(reach["cursor"], "crosshair", "and taken as far");
 }
 
@@ -898,7 +902,7 @@ fn a_server_that_cant_link_is_never_a_target() {
         { "id": "l", "name": "lab", "online": true },
     ]);
     let (mut board, _) = Board::open(servers, json!([]), json!({}));
-    let frames = board.drag(Point::new(-90.0, 0.0), &[Point::new(150.0, 0.0)], json!({}));
+    let frames = board.drag(Point::new(-INNER, 0.0), &[Point::new(150.0, 0.0)], json!({}));
     assert!(frames.iter().all(|frame| frame["haptic"].is_null() && frame["changes"].is_null()));
     let linked = board.command(json!({ "name": "link_to", "from": "s", "to": "w" }));
     assert_eq!(linked["changes"], Value::Null);
@@ -952,7 +956,7 @@ fn touch_shows_a_handle_on_the_selected_card_facing_the_nearest_server_and_the_p
     let items = frame["toolbar"]["items"].as_array().unwrap();
     assert!(items.iter().all(|item| item["symbol"] != "scissors"), "no cut tool: a link's bar removes it");
     let tapped = board.click(p(-200.0, 10.0), json!({ "touch": true }));
-    let bottom = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Bottom));
+    let bottom = board.with(|canvas| super::canvas::handle(canvas.card("s").unwrap().shape(0.0).rect(), Side::Bottom));
     assert_eq!(handles(&tapped), vec![board.view(bottom)], "one, on the side facing lab, the nearest");
 
     let frames = board.drag(bottom + Vec2::new(5.0, 12.0), &[p(0.0, 100.0), p(0.0, 210.0)], json!({ "touch": true }));
@@ -1037,7 +1041,7 @@ fn no_tip_shows_while_a_link_is_selected_or_a_line_is_drawn() {
     assert_eq!(hovered["tip"], Value::Null);
 
     board.key("escape", json!({}));
-    board.pointer("down", Point::new(-90.0, 0.0), json!({}));
+    board.pointer("down", Point::new(-INNER, 0.0), json!({}));
     let drawing = board.pointer("move", middle, json!({}));
     assert_eq!(drawing["tip"], Value::Null);
 }
@@ -1046,7 +1050,7 @@ fn no_tip_shows_while_a_link_is_selected_or_a_line_is_drawn() {
 fn the_empty_hint_hides_while_a_line_is_drawn_or_a_cut_made() {
     let mut board = Board::standard();
     assert!(board.ask(json!({ "op": "tick" }))["hint"].is_object());
-    board.pointer("down", Point::new(-90.0, 0.0), json!({}));
+    board.pointer("down", Point::new(-INNER, 0.0), json!({}));
     assert_eq!(board.pointer("move", Point::new(0.0, -100.0), json!({}))["hint"], Value::Null);
     assert!(board.pointer("up", Point::new(0.0, -100.0), json!({}))["hint"].is_object());
 
@@ -1112,9 +1116,11 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
         let zoom = frame["zoom"].as_f64().unwrap();
         assert!(zoom >= 0.65, "{count} servers open at {zoom}");
         if count <= 4 {
-            assert_eq!(zoom, 1.0, "{count} servers fit at full size");
+            assert!(zoom >= 0.9, "{count} servers open nearly at full size, at {zoom}");
         }
         all_shown_apart(&board, 770.0, 440.0);
+        let hint = kurbo::Rect::new(385.0 - 140.0, 0.0, 385.0 + 140.0, 40.0);
+        assert!(card_rects(&board).iter().all(|card| card.intersect(hint).area() <= 0.0), "a card lies under the hint");
 
         let (board, frame) = open_unplaced(count, 360.0, 400.0);
         assert!(frame["zoom"].as_f64().unwrap() >= 0.5);
@@ -1191,10 +1197,14 @@ fn a_sides_connections_are_centred_on_it_and_a_level_pair_runs_straight_at_its_s
         board.with(|canvas| canvas.wires().into_iter().map(|wire| (wire.a, wire.b, wire.route)).collect::<Vec<_>>());
     let level = &middles.iter().find(|(a, b, _)| a == "s" && b == "w").unwrap().2;
     assert_eq!(level.points.len(), 2, "straight: {:?}", level.points);
-    assert_eq!((level.start().x, level.end().x), (-230.0, -10.0), "from studio's right side to workshop's left");
+    assert_eq!(
+        (level.start().x, level.end().x),
+        (-340.0 + HALF, 100.0 - HALF),
+        "from studio's right side to workshop's left"
+    );
     assert_eq!(board.line("s", "w").points.len(), 2, "and so are its lanes");
     let bending = &middles.iter().find(|(a, b, _)| a == "l" && b == "w").unwrap().2;
-    match bending.end().x == -10.0 {
+    match bending.end().x == 100.0 - HALF {
         true => {
             assert_eq!(level.start().y, -13.5, "two on workshop's left side, centred on it, 18 apart between lanes");
             assert_eq!(bending.end().y, 13.5);
@@ -1250,7 +1260,7 @@ fn ports_on_a_shared_side_spread_over_its_middle_a_gap_apart_upper_connections_o
             })
             .collect()
     });
-    let on_left: Vec<f64> = sides.iter().filter(|(_, at)| at.x == -110.0).map(|(_, at)| at.y).collect();
+    let on_left: Vec<f64> = sides.iter().filter(|(_, at)| at.x == -HALF).map(|(_, at)| at.y).collect();
     for (i, a) in on_left.iter().enumerate() {
         for b in &on_left[i + 1..] {
             assert!(
@@ -1491,7 +1501,7 @@ fn touch_with_a_card_selected_draws_from_its_socket_even_beside_the_end_of_a_lin
     let (mut board, _) = Board::open(servers(), json!([{ "from": "s", "to": "l" }]), json!({ "touch": true }));
     board.click(p(-200.0, 10.0), json!({ "touch": true }));
     assert!(board.with(|canvas| canvas.selected.contains("s")), "a tap near where its line leaves selects the card");
-    let socket = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Bottom));
+    let socket = board.with(|canvas| super::canvas::handle(canvas.card("s").unwrap().shape(0.0).rect(), Side::Bottom));
     let frames = board.drag(socket + Vec2::new(0.0, 10.0), &[p(0.0, 0.0), p(200.0, 0.0)], json!({ "touch": true }));
     assert_eq!(
         links(frames.last().unwrap()),
@@ -1566,7 +1576,7 @@ fn a_line_drawn_up_into_a_card_by_touch_shows_its_pills_above_the_finger_and_the
     let options = json!({ "map": positions, "width": 402, "height": 760, "touch": true });
     let (mut board, _) = Board::open(servers(), json!([]), options);
     board.click(p(0.0, 260.0), touch.clone());
-    let handle = board.with(|canvas| canvas.card("s").unwrap().handle(Side::Top));
+    let handle = board.with(|canvas| super::canvas::handle(canvas.card("s").unwrap().shape(0.0).rect(), Side::Top));
     let workshop = board.with(|canvas| canvas.card("w").unwrap().shape(0.0).rect());
     let finger = p(20.0, workshop.y1 - 4.0);
     board.pointer("down", handle, touch.clone());
@@ -1845,4 +1855,299 @@ fn shown_again_the_canvas_fits_its_cards() {
     board.ask(json!({ "op": "shown" }));
     board.settle();
     assert!(["s", "w", "l"].iter().all(|id| in_view(&board, id)));
+}
+
+fn groups(frame: &Value) -> Vec<Vec<String>> {
+    frame["changes"]["groups"]
+        .as_array()
+        .expect("the frame changes the groups")
+        .iter()
+        .map(|group| group["members"].as_array().unwrap().iter().map(|id| id.as_str().unwrap().to_owned()).collect())
+        .collect()
+}
+
+#[test]
+fn grouped_servers_share_their_links_and_keep_sharing_them() {
+    let (mut board, _) = Board::open(servers(), json!([{ "from": "l", "to": "s" }]), json!({}));
+    board.click(Point::new(-200.0, 0.0), json!({}));
+    board.click(Point::new(200.0, 0.0), json!({ "modifiers": { "shift": true } }));
+    let toolbar = board.ask(json!({ "op": "tick" }))["toolbar"]["items"].clone();
+    assert!(toolbar.as_array().unwrap().iter().any(|item| item["title"] == "Group selected"));
+    let grouped = board.command(json!({ "name": "group_selected" }));
+    assert_eq!(groups(&grouped), [["s", "w"]]);
+    let shared = BTreeSet::from([("l".to_owned(), "s".to_owned()), ("l".to_owned(), "w".to_owned())]);
+    assert_eq!(links(&grouped), shared, "lab controls workshop too, as it did studio");
+    assert_eq!(grouped["toast"]["text"], "Grouped studio & workshop");
+
+    let cut = board.command(json!({ "name": "remove_link", "a": "l", "b": "w" }));
+    assert_eq!(links(&cut), BTreeSet::new(), "cutting one member's link cuts the group's");
+    let made = board.command(json!({ "name": "link_to", "from": "s", "to": "l" }));
+    let mut every = both("s", "l");
+    every.extend(both("w", "l"));
+    assert_eq!(links(&made), every);
+    assert_eq!(made["toast"]["text"], "Connected studio & workshop and lab");
+}
+
+#[test]
+fn arranging_keeps_a_group_together_and_the_others_out_of_its_frame() {
+    let links = json!([{ "from": "l", "to": "s" }, { "from": "l", "to": "w" }]);
+    let servers = json!([
+        { "id": "s", "name": "studio", "platform": "macos", "online": true },
+        { "id": "w", "name": "workshop", "platform": "macos", "online": true },
+        { "id": "l", "name": "lab", "platform": "linux", "online": false },
+    ]);
+    for (width, height) in [(760, 436), (560, 436), (420, 600), (360, 400)] {
+        let groups =
+            json!({ "map": null, "width": width, "height": height, "groups": [{ "id": "g", "members": ["s", "w"] }] });
+        let (board, _) = Board::open(servers.clone(), links.clone(), groups);
+        let (frame, lab) = board.with(|canvas| {
+            (canvas.group_rect(&canvas.groups[0]).unwrap(), canvas.card("l").unwrap().shape(0.0).rect())
+        });
+        assert!(
+            frame.intersect(lab).area() <= 0.0,
+            "at {width}×{height}, lab at {lab:?} lies in the group's frame {frame:?}"
+        );
+    }
+}
+
+#[test]
+fn grouping_servers_with_another_between_them_moves_it_out_of_the_group() {
+    let column = json!({ "positions": { "s": [0.0, 0.0], "l": [0.0, 200.0], "w": [0.0, 400.0] }, "changed_at": 5.0 });
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "map": column, "width": 390, "height": 700 }));
+    board.click(Point::new(0.0, 0.0), json!({}));
+    board.click(Point::new(0.0, 400.0), json!({ "modifiers": { "shift": true } }));
+    let grouped = board.command(json!({ "name": "group_selected" }));
+    assert!(grouped["changes"]["map"].is_object(), "the cards moved: {}", grouped["changes"]);
+    board.settle();
+    let (frame, lab) = board
+        .with(|canvas| (canvas.group_rect(&canvas.groups[0]).unwrap(), canvas.card("l").unwrap().shape(0.0).rect()));
+    assert!(frame.intersect(lab).area() <= 0.0, "lab at {lab:?} lies in the group's frame {frame:?}");
+    board.command(json!({ "name": "undo" }));
+    board.settle();
+    assert_eq!(board.with(|canvas| canvas.card("l").unwrap().at.target()), Point::new(0.0, 200.0), "undo puts it back");
+}
+
+#[test]
+fn fitting_leaves_room_for_a_group_s_name() {
+    let (mut board, _) =
+        Board::open(servers(), json!([]), json!({ "height": 320, "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    board.command(json!({ "name": "fit" }));
+    board.settle();
+    let (frame, area) = board.with(|canvas| (canvas.group_rect(&canvas.groups[0]).unwrap(), canvas.area()));
+    let top = board.with(|canvas| canvas.view_of(frame.origin()).y);
+    assert!(top >= area.y0, "the group's frame starts at {top}, above the canvas at {}", area.y0);
+}
+
+#[test]
+fn a_group_moves_as_one_and_ungrouping_keeps_the_links() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    let frame = board.with(|canvas| canvas.group_rect(&canvas.groups[0]).unwrap());
+    let ys = |board: &Board| {
+        board.with(|canvas| [canvas.card("s").unwrap().at.target().y, canvas.card("w").unwrap().at.target().y])
+    };
+    let before = ys(&board);
+    let edge = Point::new(frame.x0 + 30.0, frame.y0 + 4.0);
+    board.drag(edge, &[edge + Vec2::new(0.0, 40.0)], json!({}));
+    board.settle();
+    assert_eq!(ys(&board), before.map(|y| y + 40.0), "dragging the frame moves both of its servers");
+    assert_eq!(board.with(|canvas| canvas.selected.len()), 0);
+
+    board.click(edge + Vec2::new(0.0, 40.0), json!({}));
+    assert_eq!(board.with(|canvas| canvas.selected.clone()), BTreeSet::from(["s".to_owned(), "w".to_owned()]));
+    let ungrouped = board.command(json!({ "name": "ungroup", "group": "g" }));
+    assert_eq!(groups(&ungrouped), Vec::<Vec<String>>::new());
+    assert!(ungrouped["changes"]["links"].is_null());
+    let undone = board.command(json!({ "name": "undo" }));
+    assert_eq!(groups(&undone), [["s", "w"]]);
+}
+
+#[test]
+fn on_touch_the_select_tool_picks_several_cards_to_group() {
+    let (mut board, frame) = Board::open(servers(), json!([]), json!({ "touch": true }));
+    let select = frame["toolbar"]["items"].as_array().unwrap().iter().find(|item| item["title"] == "Select").cloned();
+    let select = select.expect("touch has the Select tool");
+    assert_eq!(select["selected"], false);
+    board.command(select["command"].clone());
+    board.click(Point::new(-200.0, 0.0), json!({ "touch": true }));
+    let frame = board.click(Point::new(200.0, 0.0), json!({ "touch": true }));
+    assert_eq!(frame["selection"]["cards"], json!(["s", "w"]));
+    assert!(frame["toolbar"]["items"].as_array().unwrap().iter().any(|item| item["title"] == "Group selected"));
+    let grouped = board.command(json!({ "name": "group_selected" }));
+    assert_eq!(groups(&grouped), [["s", "w"]]);
+    assert_eq!(grouped["tool"], "pointer", "grouping puts the Select tool down");
+}
+
+#[test]
+fn grouping_stacks_the_servers_as_far_apart_as_the_frame_reaches_past_them_and_drops_the_links_between_them() {
+    let (mut board, _) = Board::open(servers(), json!([{ "from": "s", "to": "w" }]), json!({}));
+    board.click(Point::new(-200.0, 0.0), json!({}));
+    board.click(Point::new(200.0, 0.0), json!({ "modifiers": { "shift": true } }));
+    let grouped = board.command(json!({ "name": "group_selected" }));
+    assert_eq!(links(&grouped), BTreeSet::new(), "a group's servers don't control each other");
+    board.settle();
+    let (studio, workshop) =
+        board.with(|canvas| (canvas.card("s").unwrap().shape(0.0).rect(), canvas.card("w").unwrap().shape(0.0).rect()));
+    assert_eq!(studio.x0, workshop.x0, "one under the other");
+    assert_eq!(workshop.y0 - studio.y1, super::canvas::GROUP_PAD);
+    assert_eq!(studio.height(), super::canvas::MEMBER_HEIGHT, "the group shows the links, not its cards");
+    let frame = board.with(|canvas| canvas.group_rect(&canvas.groups[0]).unwrap());
+    assert_eq!(studio.x0 - frame.x0, workshop.y0 - studio.y1, "its padding is the gap between its servers");
+    let origin = super::canvas::GRID_ORIGIN;
+    let on_dots = |v: f64, origin: f64| ((v - origin) / super::canvas::GRID).fract().abs() < 1e-9;
+    assert!(
+        on_dots(frame.x0, origin.x)
+            && on_dots(frame.x1, origin.x)
+            && on_dots(frame.y0, origin.y)
+            && on_dots(frame.y1, origin.y),
+        "the frame's edges lie on the grid's dots: {frame:?}"
+    );
+
+    let made = board.command(json!({ "name": "link_to", "from": "s", "to": "w" }));
+    assert!(made["changes"]["links"].is_null(), "no link is made inside a group: {}", made["changes"]);
+}
+
+#[test]
+fn the_settings_button_in_a_groups_header_edits_the_group_and_a_drag_from_it_moves_the_group() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    let button = board.with(|canvas| canvas.group_settings(&canvas.groups[0]).unwrap());
+    let edited = board.click(button.center(), json!({}));
+    assert_eq!(edited["edit_group"]["group"], "g");
+    assert_eq!(edited["edit_group"]["title"], "Edit Group");
+
+    let before = board.with(|canvas| canvas.card("s").unwrap().at.target());
+    let frames = board.drag(button.center(), &[button.center() + Vec2::new(80.0, 40.0)], json!({}));
+    assert!(frames.iter().all(|frame| frame["edit_group"].is_null()), "a drag doesn't open it");
+    let after = board.with(|canvas| canvas.card("s").unwrap().at.target());
+    assert_ne!(before, after, "the group moved");
+}
+
+#[test]
+fn a_link_the_group_shares_is_one_line_to_its_frame_counted_once() {
+    let links = json!([{ "from": "l", "to": "s" }, { "from": "l", "to": "w" }]);
+    let (board, _) = Board::open(servers(), links, json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    let (lines, frame, counts) = board.with(|canvas| {
+        let group = &canvas.groups[0];
+        let counts = (canvas.link_counts("l"), canvas.link_counts(&Engine::group_node(group)));
+        (canvas.lines(), canvas.group_rect(group).unwrap(), counts)
+    });
+    assert_eq!(lines.len(), 1, "one line from lab to the group");
+    let end = lines[0].route.end();
+    let on_edge = (end.x - frame.x0).abs() < 0.5
+        || (end.x - frame.x1).abs() < 0.5
+        || (end.y - frame.y0).abs() < 0.5
+        || (end.y - frame.y1).abs() < 0.5;
+    assert!(on_edge, "the line ends at {end:?}, not on the frame {frame:?}");
+    assert_eq!(counts, ((1, 0), (0, 1)), "lab controls one group, which one server controls");
+}
+
+#[test]
+fn dragging_or_picking_a_grouped_server_takes_its_whole_group() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    let ys = |board: &Board| {
+        board.with(|canvas| [canvas.card("s").unwrap().at.target().y, canvas.card("w").unwrap().at.target().y])
+    };
+    let before = ys(&board);
+    let press = board.with(|canvas| canvas.card("s").unwrap().at.target());
+    board.drag(press, &[press + Vec2::new(0.0, 40.0)], json!({}));
+    board.settle();
+    assert_eq!(ys(&board), before.map(|y| y + 40.0));
+    board.click(press + Vec2::new(0.0, 40.0), json!({}));
+    let picked = board.with(|canvas| canvas.selected.clone());
+    assert_eq!(picked, BTreeSet::from(["s".to_owned(), "w".to_owned()]), "a grouped server is picked with its group");
+}
+
+#[test]
+fn a_group_s_frame_lies_on_the_grid_after_opening_grouping_and_dragging() {
+    use super::canvas::GRID_ORIGIN;
+    let on_dots = |board: &Board| {
+        let frame = board.with(|canvas| canvas.group_rect(&canvas.groups[0]).unwrap());
+        let corner = frame.origin() - GRID_ORIGIN;
+        let size = frame.size();
+        [corner.x, corner.y, size.width, size.height].iter().all(|v| (v / 20.0 - (v / 20.0).round()).abs() < 1e-9)
+    };
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    board.settle();
+    assert!(on_dots(&board), "on opening");
+    let press = board.with(|canvas| canvas.card("s").unwrap().at.target());
+    board.drag(press, &[press + Vec2::new(13.0, 27.0)], json!({}));
+    board.settle();
+    assert!(on_dots(&board), "after a drag");
+
+    let synced = json!({ "positions": { "s": [-200.0, 0.0], "w": [-200.0, 120.0] }, "changed_at": 50.0 });
+    board.ask(json!({ "op": "update", "map": synced }));
+    board.settle();
+    assert!(on_dots(&board), "after places from another device");
+}
+
+#[test]
+fn a_new_group_asks_for_its_name_and_icon_which_its_menu_changes_again() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({}));
+    board.click(Point::new(-200.0, 0.0), json!({}));
+    board.click(Point::new(200.0, 0.0), json!({ "modifiers": { "shift": true } }));
+    let grouped = board.command(json!({ "name": "group_selected" }));
+    let asked = &grouped["edit_group"];
+    assert_eq!(asked["title"], "New Group");
+    assert_eq!(
+        (&asked["name"], &asked["placeholder"], &asked["icon"]),
+        (&json!(""), &json!("studio & workshop"), &json!("group"))
+    );
+    let group = asked["group"].as_str().unwrap().to_owned();
+
+    let named = board.command(json!({ "name": "save_group", "group": group, "title": "  minis ", "icon": "mac-mini" }));
+    assert_eq!(named["changes"]["groups"][0]["name"], "minis");
+    assert_eq!(named["changes"]["groups"][0]["icon"], "mac-mini");
+    assert!(named["edit_group"].is_null(), "it asks once");
+
+    let again = board.command(json!({ "name": "edit_group", "group": group }));
+    assert_eq!(again["edit_group"]["title"], "Edit Group");
+    assert_eq!((&again["edit_group"]["name"], &again["edit_group"]["icon"]), (&json!("minis"), &json!("mac-mini")));
+
+    let unknown = board.command(json!({ "name": "save_group", "group": group, "title": "", "icon": "rocket" }));
+    assert!(unknown["changes"]["groups"][0].get("name").is_none(), "a blank name goes back to its members'");
+    assert_eq!(unknown["changes"]["groups"][0]["icon"], "mac-mini", "an icon it doesn't know changes nothing");
+
+    let undone = board.command(json!({ "name": "undo" }));
+    assert_eq!(undone["changes"]["groups"][0]["name"], "minis");
+    let plain =
+        board.command(json!({ "name": "save_group", "group": group, "title": "studio & workshop", "icon": "group" }));
+    assert_eq!(plain["changes"]["groups"][0], json!({ "id": group, "members": ["s", "w"] }));
+}
+
+#[test]
+fn a_straight_line_to_a_box_beside_a_taller_one_meets_it_at_its_middle() {
+    let tall = Rect::new(0.0, 0.0, 260.0, 500.0);
+    let short = Rect::new(400.0, 300.0, 640.0, 420.0);
+    let level = route::straight(tall, Side::Right, short, Side::Left, 0.0);
+    assert_eq!(level, Some(360.0), "not pinned to the short box's top");
+}
+
+#[test]
+fn a_group_of_three_keeps_its_frame_on_the_grid_too() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({}));
+    board.command(json!({ "name": "select_all" }));
+    board.command(json!({ "name": "group_selected" }));
+    board.settle();
+    let (members, frame) =
+        board.with(|canvas| (canvas.groups[0].members.len(), canvas.group_rect(&canvas.groups[0]).unwrap()));
+    assert_eq!(members, 3);
+    let origin = super::canvas::GRID_ORIGIN;
+    let on_dots = |v: f64, origin: f64| ((v - origin) / super::canvas::GRID).fract().abs() < 1e-9;
+    assert!(
+        on_dots(frame.x0, origin.x)
+            && on_dots(frame.x1, origin.x)
+            && on_dots(frame.y0, origin.y)
+            && on_dots(frame.y1, origin.y),
+        "the frame's edges lie on the grid's dots: {frame:?}"
+    );
+}
+
+#[test]
+fn arranging_stacks_a_groups_servers_a_gap_apart() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    board.command(json!({ "name": "arrange" }));
+    board.settle();
+    let (studio, workshop) =
+        board.with(|canvas| (canvas.card("s").unwrap().shape(0.0).rect(), canvas.card("w").unwrap().shape(0.0).rect()));
+    let (top, bottom) = if studio.y0 < workshop.y0 { (studio, workshop) } else { (workshop, studio) };
+    assert_eq!(bottom.y0 - top.y1, super::canvas::GROUP_PAD);
 }

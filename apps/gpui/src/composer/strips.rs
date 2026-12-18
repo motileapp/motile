@@ -12,6 +12,7 @@ use gpui_kit::*;
 use motile_core::api::Children;
 use motile_core::bots::groups::MemberView;
 use motile_core::render::rows::{AskCard, Waiting};
+use motile_core::server_groups;
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 use motile_protocol::link::BOTH_WAYS;
 use motile_protocol::wire::{Branch, Interruption};
@@ -929,7 +930,19 @@ pub fn context_strip(
             }
         })
         .collect();
-    let server_help = state.shortcuts.help("The server the thread starts on", "composer.server");
+    let picked_group = state.draft_server_group().map(|group| group.id.clone());
+    let groups: Vec<(String, String, String)> = state
+        .draft_server_groups()
+        .into_iter()
+        .map(|group| (group.id.clone(), state.group_label(group), server_groups::icon(group).to_owned()))
+        .collect();
+    let draft_group =
+        state.draft_server_group().map(|group| (state.group_label(group), server_groups::icon(group).to_owned()));
+    let server_help = match &draft_group {
+        Some((label, _)) => format!("Starts on the server in {label} running the fewest threads"),
+        None => "The server the thread starts on".to_string(),
+    };
+    let server_help = state.shortcuts.help(&server_help, "composer.server");
 
     /// The draft's project on one of the servers it is on.
     struct ServerCopy {
@@ -1005,28 +1018,55 @@ pub fn context_strip(
             .shortcut("composer.workspace")
             .on_close(focus_composer(store))
     };
-    // A draft whose project is on more than one server moves to another from here.
+    // A draft whose project is on more than one server moves to another from here, or starts from
+    // a group of them.
     let server_menu = |server: &Server, title: String| {
         let help = server_help.clone();
         let tint = server.down_tint(&c);
         let symbol = icons::symbol(server.icon, mark).when_some(tint, |symbol, tint| symbol.text_color(tint));
-        let choices = copies
+        let servers = copies
             .iter()
             .map(|copy| {
                 let (choose, id) = (store.clone(), copy.id.clone());
                 let symbol =
                     icons::symbol(copy.icon, mark).when_some(copy.tint, |symbol, tint| symbol.text_color(tint));
-                DropdownChoice::new(copy.name.clone(), copy.current, move |_, cx| {
+                DropdownChoice::new(copy.name.clone(), picked_group.is_none() && copy.current, move |_, cx| {
                     choose.update(cx, |store, cx| {
-                        store.set_new_thread_project(Some(id.clone()), cx);
+                        store.set_new_thread_server(id.clone(), cx);
                         cx.notify();
                     })
                 })
                 .picture(symbol)
             })
             .collect();
-        ChoiceDropdown::new("strip-server", title, "Server", choices)
-            .button(|button| button.picture(symbol).help(help).surface(Surface::Composer).margin(middle_margin()))
+        let server_groups = groups
+            .iter()
+            .map(|(id, label, icon)| {
+                let (choose, id) = (store.clone(), id.clone());
+                let chosen = picked_group.as_ref() == Some(&id);
+                DropdownChoice::new(label.clone(), chosen, move |_, cx| {
+                    choose.update(cx, |store, cx| {
+                        store.set_new_thread_group(&id, cx);
+                        cx.notify();
+                    })
+                })
+                .picture(icons::symbol(icon, mark))
+            })
+            .collect();
+        let sections = if groups.is_empty() {
+            vec![(None, servers)]
+        } else {
+            vec![(Some("Server".into()), servers), (Some("Server Group".into()), server_groups)]
+        };
+        let group_icon = draft_group.as_ref().map(|(_, icon)| icon.clone());
+        ChoiceDropdown::sections("strip-server", title, sections)
+            .button(|button| {
+                let button = match group_icon {
+                    Some(icon) => button.picture(icons::symbol(icon, mark)),
+                    None => button.picture(symbol),
+                };
+                button.help(help).surface(Surface::Composer).margin(middle_margin())
+            })
             .shortcut("composer.server")
             .on_close(focus_composer(store))
     };
@@ -1057,8 +1097,9 @@ pub fn context_strip(
         if copies.is_empty() {
             return Words::new(&server.short_name, FontWeight::MEDIUM, 14. + mark.side() + 5.);
         }
-        let natural = SERVER_MENU_LEAD + server_menu(server, server.short_name.clone()).natural_width(window, cx);
-        Words::of_control(&server.short_name, natural, window).fixed()
+        let shown = draft_group.as_ref().map_or(&server.short_name, |(label, _)| label);
+        let natural = SERVER_MENU_LEAD + server_menu(server, shown.clone()).natural_width(window, cx);
+        Words::of_control(shown, natural, window).fixed()
     });
     let project_words =
         Words::new(&project.name, FontWeight::MEDIUM, if server.is_none() { 14. } else { 0. } + mark.side() + 5.);

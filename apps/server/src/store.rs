@@ -66,6 +66,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0049_user_messages.sql"),
     include_str!("../migrations/0050_routine_checked.sql"),
     include_str!("../migrations/0051_sync_bots.sql"),
+    include_str!("../migrations/0052_thread_server_group.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -320,9 +321,9 @@ impl Store {
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
-                                  started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch)
+                                  started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch, server_group)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -340,6 +341,7 @@ impl Store {
                  worktree_branch = excluded.worktree_branch,
                  worktree_setup_due = excluded.worktree_setup_due,
                  worktree_last_branch = excluded.worktree_last_branch,
+                 server_group = excluded.server_group,
                  pull_request = excluded.pull_request,
                  watching = excluded.watching,
                  running = excluded.running,
@@ -390,6 +392,7 @@ impl Store {
                 stored.bot_id,
                 stored.group_id,
                 stored.worktree.as_ref().and_then(|worktree| worktree.last_branch.as_ref()),
+                thread.server_group,
             ],
         )?;
         Ok(())
@@ -1117,7 +1120,8 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 t.group_id, t.worktree_last_branch,
                 (SELECT COUNT(*) FROM items
                  WHERE thread_id = t.id AND json_extract(payload, '$.type') = 'user'
-                     AND json_extract(payload, '$.parent') IS NULL)
+                     AND json_extract(payload, '$.parent') IS NULL),
+                t.server_group
          FROM threads t
          {filter}
          {tail}"
@@ -1171,6 +1175,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 }),
                 moved_to: at(38)?,
                 moved_from: at(39)?,
+                server_group: row.get(44)?,
                 terminals: Vec::new(),
                 dialogs: Vec::new(),
                 rev: rev as u64,

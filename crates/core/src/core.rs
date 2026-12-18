@@ -80,6 +80,7 @@ use crate::render::rows::{
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
 use crate::search;
+use crate::server_groups;
 use crate::server_links;
 use crate::server_mentions::KnownServer;
 use crate::server_stats;
@@ -1242,6 +1243,7 @@ impl Core {
             worktree: None,
             from: None,
             side_chat_of: Some(parent_id.to_string()),
+            server_group: None,
         })
     }
 
@@ -2793,7 +2795,9 @@ impl Core {
     fn emit_server_links(&self) {
         let servers = self.servers.iter().filter(|server| !server.removed);
         let known = servers.map(|server| (server.device.public_key.as_str(), server.info.as_ref()));
-        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), known) });
+        let ids: HashSet<&str> = known.clone().map(|(id, _)| id).collect();
+        let groups = server_groups::of_account(&self.account_preferences(), |id| ids.contains(id));
+        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), groups, known) });
     }
 
     /// The connected servers that link to others, which hear when the links or the relay change.
@@ -9531,6 +9535,7 @@ mod tests {
             parent: None,
             moved_to: None,
             moved_from: None,
+            server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),
             rev: 3,

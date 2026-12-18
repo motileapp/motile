@@ -12,12 +12,14 @@ use std::time::{Duration, Instant};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_core::render::openui::canvas::Scene;
+use motile_core::server_groups::ServerGroup;
 use motile_core::server_map::server_map_json;
 use motile_protocol::auth_api::ServerLink;
 use motile_protocol::wire::ServerMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::group_sheet::{EditGroup, GroupSheet};
 use crate::countdown::Countdown;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
@@ -25,6 +27,8 @@ use crate::theme::{self, ControlSize, Radius, Surface, TextSize, colors};
 use crate::transcript::canvas::{Palette, Prepared, learn_icons, paint_scene};
 use crate::ui::control::Segmented;
 use crate::ui::menu::{Menu, MenuIcon};
+use crate::ui::modal::present_sheet;
+use crate::ui::parts::{hidden_sides, with_side_fades};
 use crate::ui::swipe_away::{self, EXIT, SwipeAway, TRAVEL};
 use crate::ui::{ActionButton, popover_card};
 
@@ -77,6 +81,8 @@ struct Frame {
     hint: Option<Hint>,
     #[serde(default)]
     open_server: Option<String>,
+    #[serde(default)]
+    edit_group: Option<EditGroup>,
     #[serde(default)]
     handled: bool,
     #[serde(default)]
@@ -158,8 +164,6 @@ struct MenuEntry {
     #[serde(default)]
     checked: bool,
     #[serde(default)]
-    destructive: bool,
-    #[serde(default)]
     separator: bool,
     #[serde(default)]
     children: Vec<MenuEntry>,
@@ -186,6 +190,8 @@ struct Changes {
     links: Option<Vec<ServerLink>>,
     #[serde(default)]
     map: Option<ServerMap>,
+    #[serde(default)]
+    groups: Option<Vec<ServerGroup>>,
 }
 
 #[derive(Deserialize, Clone)]
@@ -206,7 +212,7 @@ struct Shown {
 }
 
 /// What the canvas was last given: the size of its view, the appearance, whether the system asks
-/// for less motion, and the servers, links, places and activity, each as the engine takes it.
+/// for less motion, and the servers, links, groups, places and activity, each as the engine takes it.
 #[derive(Default, PartialEq)]
 struct Given {
     size: (f32, f32),
@@ -215,6 +221,7 @@ struct Given {
     still: bool,
     servers: Value,
     links: Value,
+    groups: Value,
     map: Value,
     activity: Value,
 }
@@ -242,6 +249,10 @@ pub struct LinksCanvas {
     toast: Option<Toast>,
     toast_id: u64,
     toast_countdown: Countdown<LinksCanvas>,
+    /// The toolbar's tools, which scroll where they don't all fit.
+    tools_scroll: ScrollHandle,
+    /// A group's name and icon, which the engine asked for.
+    group_sheet: Option<Entity<GroupSheet>>,
     _subscription: Subscription,
 }
 
@@ -266,6 +277,8 @@ impl LinksCanvas {
             toast: None,
             toast_id: 0,
             toast_countdown: Countdown::default(),
+            tools_scroll: ScrollHandle::new(),
+            group_sheet: None,
             _subscription: subscription,
         };
         let weak = cx.weak_entity();
@@ -303,7 +316,7 @@ impl LinksCanvas {
 
     /// Takes in a frame: what it commits goes to the core, what it shows once is shown, and its
     /// scene is made ready to paint. Whether the canvas used what it answered, for a key.
-    fn apply(&mut self, frame: Frame, window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
+    fn apply(&mut self, frame: Frame, mut window: Option<&mut Window>, cx: &mut Context<Self>) -> bool {
         self.id = Some(frame.id);
         if let Some(changes) = frame.changes {
             self.store.update(cx, |store, _| {
@@ -313,6 +326,9 @@ impl LinksCanvas {
                 if let Some(map) = changes.map {
                     store.set_server_map(map);
                 }
+                if let Some(groups) = changes.groups {
+                    store.set_server_groups(&groups);
+                }
             });
         }
         if let Some(server) = frame.open_server {
@@ -321,11 +337,25 @@ impl LinksCanvas {
                 cx.notify();
             });
         }
-        if let (Some(menu), Some(window)) = (frame.menu, window) {
+        if let (Some(edit), Some(window)) = (frame.edit_group, window.as_deref_mut()) {
+            let canvas = cx.weak_entity();
+            self.group_sheet = Some(cx.new(|cx| GroupSheet::new(canvas, edit, window, cx)));
+        }
+        if let (Some(menu), Some(window)) = (frame.menu, window.as_deref_mut()) {
             let at = self.bounds.get().origin + point(px(menu.x), px(menu.y));
             menu_of(&menu.items, cx.weak_entity()).show(at, window, cx);
         }
         self.show_toast(frame.toast, cx);
+        let was = chosen_tool(&self.shown.toolbar.items);
+        let chosen = chosen_tool(&frame.toolbar.items).filter(|chosen| Some(*chosen) != was);
+        if let (Some(chosen), Some(window)) = (chosen, window) {
+            let tools = self.tools_scroll.clone();
+            let child = tool_child(&frame.toolbar.items, chosen);
+            cx.on_next_frame(window, move |_, _, cx| {
+                centre_child(&tools, child);
+                cx.notify();
+            });
+        }
         self.shown = Shown {
             animating: frame.animating,
             cursor: cursor(&frame.cursor),
@@ -337,6 +367,17 @@ impl LinksCanvas {
         self.prepared = Some(Arc::new(Prepared::new(frame.scene)));
         cx.notify();
         frame.handled
+    }
+
+    pub fn close_group_sheet(&mut self, cx: &mut Context<Self>) {
+        self.group_sheet = None;
+        cx.notify();
+    }
+
+    /// Saves what the group's sheet says, and closes it.
+    pub fn save_group(&mut self, command: Value, window: &mut Window, cx: &mut Context<Self>) {
+        self.group_sheet = None;
+        self.command(command, window, cx);
     }
 
     /// Shows a toast that is new for its time; it goes, and the engine is told, once it is up.
@@ -395,6 +436,7 @@ impl LinksCanvas {
         for (key, now, before) in [
             ("servers", &given.servers, &self.given.servers),
             ("links", &given.links, &self.given.links),
+            ("groups", &given.groups, &self.given.groups),
             ("map", &given.map, &self.given.map),
             ("activity", &given.activity, &self.given.activity),
         ] {
@@ -424,7 +466,7 @@ impl LinksCanvas {
             let mut open = json!({
                 "op": "open", "width": size.0, "height": size.1, "scale": scale, "appearance": appearance,
                 "touch": false, "insets": insets, "servers": given.servers, "links": given.links,
-                "map": given.map, "activity": given.activity,
+                "groups": given.groups, "map": given.map, "activity": given.activity,
             });
             open["reduce_motion"] = json!(still);
             self.given = given;
@@ -523,18 +565,54 @@ impl LinksCanvas {
         deferred(anchored().position(area.origin).child(cover)).with_priority(4).into_any_element()
     }
 
+    /// Its groups of buttons and toggles, a line between them. Where they don't all fit, the tools
+    /// scroll, faded at an end with more behind it, and Undo and Redo stay at its end.
     fn toolbar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let items = &self.shown.toolbar.items;
-        if items.is_empty() {
-            return None;
-        }
+        let last_group = items.last()?.group;
+        let split = items.iter().rposition(|item| item.group != last_group).map_or(0, |index| index + 1);
         let c = colors(cx);
-        let mut bar = div().flex().items_center().p(px(BAR_INSET));
+        let tools = div()
+            .id("links-tools")
+            .min_w_0()
+            .overflow_x_scroll()
+            .track_scroll(&self.tools_scroll)
+            .flex()
+            .items_center()
+            .children(self.tools(&items[..split], cx).into_iter().map(|tool| div().flex_none().child(tool)));
+        let tools = with_side_fades(
+            div().relative().min_w_0().flex().child(tools),
+            hidden_sides(&self.tools_scroll),
+            c.popover,
+        );
+        let bar = div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .p(px(BAR_INSET))
+            .when(split > 0, |bar| bar.child(tools).child(toolbar_divider(cx)))
+            .child(div().flex().flex_none().items_center().children(self.tools(&items[split..], cx)));
+        let bar = popover_card(bar, BAR_RADIUS, cx).id("links-toolbar").occlude();
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(BAR_MARGIN))
+                .px(px(BAR_MARGIN))
+                .flex()
+                .justify_center()
+                .child(bar)
+                .into_any_element(),
+        )
+    }
+
+    /// A run of the toolbar's items, a line between two groups.
+    fn tools(&self, items: &[ToolbarItem], cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut tools = Vec::new();
         for (index, item) in items.iter().enumerate() {
             if index > 0 && items[index - 1].group != item.group {
-                bar = bar.child(
-                    div().mx(px(4.)).w(px(1.)).h(px(ControlSize::Regular.height() - 8.)).bg(c.popover_accent_stronger),
-                );
+                tools.push(toolbar_divider(cx).into_any_element());
             }
             let command = item.command.clone();
             let id = SharedString::from(format!("links-tool-{}", item.symbol));
@@ -543,20 +621,9 @@ impl LinksCanvas {
                 .disabled(!item.enabled)
                 .selected(item.selected.unwrap_or(false))
                 .on_click(cx.listener(move |canvas, _, window, cx| canvas.command(command.clone(), window, cx)));
-            bar = bar.child(button);
+            tools.push(button.into_any_element());
         }
-        let bar = popover_card(bar, BAR_RADIUS, cx).id("links-toolbar").occlude();
-        Some(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom(px(BAR_MARGIN))
-                .flex()
-                .justify_center()
-                .child(bar)
-                .into_any_element(),
-        )
+        tools
     }
 
     /// Centred where the engine placed it, clear of the cards: which way the link goes, and removing it.
@@ -898,8 +965,42 @@ impl Render for LinksCanvas {
             })
             .when(shows_bars && !full_screen, |canvas| canvas.child(self.expand_button(cx)));
         let shown = if full_screen { self.cover(canvas, window, cx) } else { canvas.into_any_element() };
-        div().w_full().h(px(height)).child(shown)
+        let group_sheet = present_sheet(
+            "group-sheet",
+            self.group_sheet.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
+        div().w_full().h(px(height)).child(shown).children(group_sheet)
     }
+}
+
+/// The line between two groups of the toolbar.
+/// The toolbar's tool in use, which its scrolling tools keep in view.
+fn chosen_tool(items: &[ToolbarItem]) -> Option<usize> {
+    items.iter().position(|item| item.selected == Some(true))
+}
+
+/// Where the toolbar's item at `index` is among the scrolling tools' children, a line between groups.
+fn tool_child(items: &[ToolbarItem], index: usize) -> usize {
+    index + (1..=index).filter(|k| items[k - 1].group != items[*k].group).count()
+}
+
+/// Scrolls `handle`'s child at `index` to the middle, clear of the fades at its ends.
+fn centre_child(handle: &ScrollHandle, index: usize) {
+    let Some(child) = handle.bounds_for_item(index) else { return };
+    let x = (handle.bounds().center().x - child.center().x).clamp(-handle.max_offset().x, px(0.));
+    handle.set_offset(point(x, handle.offset().y));
+}
+
+fn toolbar_divider(cx: &App) -> Div {
+    div()
+        .flex_none()
+        .mx(px(4.))
+        .w(px(1.))
+        .h(px(ControlSize::Regular.height() - 8.))
+        .bg(colors(cx).popover_accent_stronger)
 }
 
 impl Drop for LinksCanvas {
@@ -933,7 +1034,8 @@ pub fn took_escape() -> bool {
     TOOK_ESCAPE.replace(false)
 }
 
-/// What the canvas is given of the account's servers, their links and what goes on over them.
+/// What the canvas is given of the account's servers, their links and groups, and what goes on over
+/// them.
 fn given(store: &Entity<Store>, cx: &App) -> Given {
     let store = store.read(cx);
     let links = store.links();
@@ -961,6 +1063,7 @@ fn given(store: &Entity<Store>, cx: &App) -> Given {
     Given {
         servers: Value::Array(servers),
         links: serde_json::to_value(&links.links).unwrap_or_default(),
+        groups: serde_json::to_value(&links.groups).unwrap_or_default(),
         map: serde_json::to_value(&links.map).unwrap_or_default(),
         activity: serde_json::to_value(&links.activity).unwrap_or_default(),
         ..Given::default()
@@ -991,7 +1094,7 @@ fn menu_of(items: &[MenuEntry], canvas: WeakEntity<LinksCanvas>) -> Menu {
         };
         let icon = item.symbol.clone().map(|symbol| MenuIcon::Symbol(symbol.into()));
         let enabled = !item.disabled && item.command.is_some();
-        menu = menu.described_item(item.title.clone(), icon, (enabled, item.checked, item.destructive), run);
+        menu = menu.described_item(item.title.clone(), icon, (enabled, item.checked), run);
     }
     menu
 }
@@ -1081,6 +1184,34 @@ mod tests {
         for id in [frame.id, empty.id] {
             server_map_json(&json!({ "op": "close", "id": id }).to_string());
         }
+    }
+
+    fn command(id: u64, command: Value) -> Frame {
+        let op = json!({ "op": "command", "id": id, "time": 0.0, "command": command });
+        serde_json::from_str(&server_map_json(&op.to_string())).expect("a frame")
+    }
+
+    #[test]
+    fn grouping_the_selected_servers_commits_the_groups_asks_for_a_name_and_offers_to_ungroup() {
+        let frame = open(3, false);
+        let selected = command(frame.id, json!({ "name": "select_all" }));
+        assert!(selected.toolbar.items.iter().any(|item| item.symbol == "group"));
+        let grouped = command(frame.id, json!({ "name": "group_selected" }));
+        let groups = grouped.changes.and_then(|changes| changes.groups).expect("the groups committed");
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].members, ["server-0", "server-1", "server-2"]);
+        let symbols: Vec<&str> = grouped.toolbar.items.iter().map(|item| item.symbol.as_str()).collect();
+        assert!(symbols.windows(2).any(|pair| pair == ["pencil", "ungroup"]), "Edit group, then Ungroup: {symbols:?}");
+        let edit = grouped.edit_group.expect("a new group asks for its name");
+        assert_eq!((edit.title.as_str(), edit.name.as_str(), edit.icon.as_str()), ("New Group", "", "group"));
+        let saved = command(
+            frame.id,
+            json!({ "name": "save_group", "group": edit.group, "title": "Rack", "icon": "mac-mini" }),
+        );
+        let groups = saved.changes.and_then(|changes| changes.groups).expect("the name committed");
+        assert_eq!((groups[0].name.as_str(), groups[0].icon.as_str()), ("Rack", "mac-mini"));
+        assert!(saved.edit_group.is_none());
+        server_map_json(&json!({ "op": "close", "id": frame.id }).to_string());
     }
 
     #[test]

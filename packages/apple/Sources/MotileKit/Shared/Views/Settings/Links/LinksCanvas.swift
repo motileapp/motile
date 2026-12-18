@@ -40,11 +40,17 @@ struct LinksCanvas: View {
             .animation(.spring(duration: 0.25, bounce: 0.2), value: model.linkBar?.a)
             .animation(model.toast == nil ? .toastOut : .toast, value: model.toast?.id)
             .onChange(of: store.linksInput, initial: true) { model.set(input: store.linksInput) }
+            .modal(item: Binding { interactive ? model.editingGroup : nil } set: { model.editingGroup = $0 }) { edit in
+                GroupSheet(edit: edit) { name, icon in
+                    model.command("save_group", ["group": edit.group, "title": name, "icon": icon])
+                }
+            }
             .onAppear {
                 model.set(bottomInset: interactive ? Self.toolbarRoom : 0)
-                model.commit = { [weak store] links, map in
+                model.commit = { [weak store] links, map, groups in
                     if let links { store?.setServerLinks(links) }
                     if let map { store?.setServerMap(map) }
+                    if let groups { store?.setServerGroups(groups) }
                 }
                 model.openServer = { [weak store] _ in store?.openSettings(.servers, target: "servers") }
             }
@@ -190,7 +196,8 @@ extension LinksCanvasHost: UIViewRepresentable {
 #endif
 
 /// The bar floating at the bottom of the canvas: its groups of buttons and toggles, a line between them.
-/// On a phone it is as tall as the composer, with buttons and symbols for fingers.
+/// On a phone it is as tall as the composer, with buttons and symbols for fingers. Where they don't
+/// all fit, the tools scroll, faded at an end with more behind it, and Undo and Redo stay at its end.
 private struct LinksToolbar: View {
     #if os(iOS)
     static let height = floatingHeight
@@ -218,16 +225,45 @@ private struct LinksToolbar: View {
         return EdgeInsets(top: room, leading: first ? room : 0, bottom: room, trailing: last ? room : 0)
     }
 
+    /// The tool in use, which the scrolling tools keep in view.
+    private var chosen: Int? {
+        items.firstIndex { $0.selected == true }
+    }
+
+    /// Where the last group, Undo and Redo, starts.
+    private var lastGroup: Int {
+        guard let group = items.last?.group else { return items.endIndex }
+        return items.lastIndex { $0.group != group }.map { $0 + 1 } ?? items.startIndex
+    }
+
     var body: some View {
-        HStack(spacing: 0) {
-            ForEach(items.indices, id: \.self) { index in
-                let item = items[index]
-                if index > 0 && items[index - 1].group != item.group {
-                    Rectangle()
-                        .fill(Color.themePopoverAccentStronger)
-                        .frame(width: 1, height: Self.dividerHeight)
-                        .padding(.horizontal, 4)
+        ViewThatFits(in: .horizontal) {
+            row(items[...])
+                .frame(height: Self.height)
+            HStack(spacing: 0) {
+                ScrollViewReader { tools in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        row(items[..<lastGroup])
+                    }
+                    .fadesHiddenEdges(.horizontal, length: PanelTabStrip.fade, ramp: PanelTabStrip.fadeRamp)
+                    .onChange(of: chosen, initial: true) {
+                        guard let chosen else { return }
+                        withAnimation { tools.scrollTo(chosen, anchor: .center) }
+                    }
                 }
+                divider
+                row(items[lastGroup...])
+            }
+            .frame(height: Self.height)
+        }
+        .floatingPill()
+    }
+
+    private func row(_ part: ArraySlice<LinksFrame.Item>) -> some View {
+        HStack(spacing: 0) {
+            ForEach(part.indices, id: \.self) { index in
+                let item = items[index]
+                if index > part.startIndex && items[index - 1].group != item.group { divider }
                 ActionButton(
                     icon: Symbol(lucide: item.symbol) ?? .circle, help: item.title, variant: .ghost, size: Self.size, symbolSize: Self.symbol,
                     selected: item.selected == true, round: true, margin: Self.margin(first: index == 0, last: index == items.count - 1)
@@ -235,10 +271,16 @@ private struct LinksToolbar: View {
                     model.command(item.command)
                 }
                 .disabled(!item.enabled)
+                .id(index)
             }
         }
-        .frame(height: Self.height)
-        .floatingPill()
+    }
+
+    private var divider: some View {
+        Rectangle()
+            .fill(Color.themePopoverAccentStronger)
+            .frame(width: 1, height: Self.dividerHeight)
+            .padding(.horizontal, 4)
     }
 }
 

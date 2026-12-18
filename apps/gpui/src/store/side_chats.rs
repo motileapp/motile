@@ -267,6 +267,7 @@ impl Store {
                 worktree: None,
                 from: None,
                 side_chat_of: Some(side_chat.parent_id.clone()),
+                server_group: None,
             }
         });
         let command = Command::Send {

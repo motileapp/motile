@@ -378,6 +378,7 @@ impl Store {
                     .as_ref()
                     .map(|from| CopiedThread { origin: from.origin.clone(), thread_id: from.thread_id.clone() }),
                 side_chat_of: None,
+                server_group: self.draft_server_group().map(|group| group.id.clone()),
             };
             let command = Command::Send {
                 server_id: project.server_id.clone(),

@@ -312,6 +312,7 @@ impl Harness {
             worktree: None,
             from: None,
             side_chat_of: None,
+            server_group: None,
         })
     }
 
@@ -3374,6 +3375,7 @@ async fn the_model_effort_and_access_chosen_for_a_thread_reach_the_agent() {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3457,6 +3459,7 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3739,6 +3742,7 @@ async fn a_project_is_started_from_a_name_or_cloned_from_github() {
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -3913,6 +3917,7 @@ async fn a_projects_branches_are_listed_switched_and_created() {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Look at the README").await;
     let Message::Error { message } = switch(&connection, &project.id, "main", false).await else {
@@ -4621,6 +4626,7 @@ async fn a_branch_a_threads_worktree_took_is_given_back_when_the_project_switche
         worktree: Some(NewWorktree { base: "main".to_string(), branch: Some("ada/checkout-main".to_string()) }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -4671,6 +4677,7 @@ async fn a_merged_worktree_is_removed_once_archived_when_nothing_in_it_is_lost()
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -4760,6 +4767,7 @@ async fn a_merged_worktree_loses_only_its_build_folders_and_is_set_up_again() {
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     finished_transcript(&connection, &thread_id).await;
@@ -4861,6 +4869,7 @@ async fn a_worktree_whose_agent_opened_its_pull_request_is_cleaned_up_once_it_me
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
@@ -4971,6 +4980,7 @@ async fn a_pull_request_its_agent_opened_and_merged_in_a_shell_is_the_threads_af
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
@@ -5163,6 +5173,7 @@ async fn where_a_new_worktree_starts_is_said_and_so_is_a_remote_that_cannot_be_f
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Show the screenshot").await;
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -5213,6 +5224,7 @@ async fn a_thread_works_in_a_worktree_of_its_own_on_a_branch_named_for_it() {
         worktree: Some(NewWorktree { base: "main".to_string(), branch: None }),
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Show the screenshot").await;
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -5342,6 +5354,7 @@ async fn what_a_turn_changed_is_listed_with_the_turn_and_shown_as_a_diff() {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Greet by name").await;
     let (turn, changes) = last_turns_changes(&connection, &thread_id).await;
@@ -5960,6 +5973,7 @@ async fn a_thread_without_a_project_works_in_a_folder_of_its_own() {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let first_id = send(&connection, None, Some(new_thread.clone()), "Sketch a parser, for JSON").await;
     let first = thread_where(&mut list, |thread| thread.id == first_id).await;
@@ -7575,6 +7589,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     };
     let thread_id = send(&connection, None, Some(new_thread), "Say hello").await;
     finished_transcript(&connection, &thread_id).await;
@@ -8396,6 +8411,7 @@ fn new_thread_in(project: &Project, access: AgentAccess) -> Option<NewThread> {
         worktree: None,
         from: None,
         side_chat_of: None,
+        server_group: None,
     })
 }
 

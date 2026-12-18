@@ -621,7 +621,7 @@ impl McpGatewayPage {
                     cx.write_to_clipboard(ClipboardItem::new_string(address.clone()))
                 })
                 .separator()
-                .danger_symbol_item("Remove MCP Server", "trash-2", remove)
+                .symbol_item("Remove MCP Server", "trash-2", remove)
         })
     }
 

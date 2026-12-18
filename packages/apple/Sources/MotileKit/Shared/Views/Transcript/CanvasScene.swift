@@ -108,8 +108,19 @@ enum CanvasFont {
         switch self {
         case .tick: PlatformFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
         case .caption: PlatformFont.systemFont(ofSize: 12)
-        case .ui(let size, let weight): PlatformFont.systemFont(ofSize: size, weight: weight)
+        case .ui(let size, let weight): Self.steady(PlatformFont.systemFont(ofSize: size, weight: weight))
         }
+    }
+
+    /// Below this size, text keeps the spacing it has at it, so that it shrinks with a zoomed out
+    /// canvas and still fits the width the core measured for it.
+    private static let steadyBelow: CGFloat = 11
+
+    private static func steady(_ font: PlatformFont) -> PlatformFont {
+        guard font.pointSize < steadyBelow else { return font }
+        let descriptor = font.fontDescriptor.addingAttributes([.init(rawValue: kCTFontOpticalSizeAttribute as String): steadyBelow])
+        let steady: PlatformFont? = PlatformFont(descriptor: descriptor, size: font.pointSize)
+        return steady ?? font
     }
 }
 

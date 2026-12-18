@@ -10,6 +10,10 @@ import Foundation
 ///     both                  moves the line held onto the "Both ways" pill, by touch a fingertip below it
 ///     cut <a> <b>           cuts across their link with the scissors and holds the trail
 ///     release               lets go of what is held
+///     tool <name>           takes a tool of the toolbar's: select, cut, …
+///     group | ungroup       groups the selected servers; ungroups the group shown first
+///     hover-settings        holds the pointer over the first group's settings button
+///     press-settings        presses the first group's settings button
 ///     all | unlink | arrange | fit | undo | clear   the toolbar's commands
 @MainActor
 enum LinksDemo {
@@ -64,6 +68,21 @@ enum LinksDemo {
             model.pointer("up", at: held, touch: model.touch)
             self.held = nil
             if model.tool == "cut" { model.command("tool", ["tool": "cut"]) }
+        case "tool":
+            guard words.count == 2 else { return }
+            model.command("tool", ["tool": words[1]])
+        case "hover-settings":
+            guard let button = model.elements.first(where: { $0.id.hasPrefix("group-settings:") })?.rect else { return }
+            model.pointer("hover", at: CGPoint(x: button.midX, y: button.midY))
+        case "press-settings":
+            guard let button = model.elements.first(where: { $0.id.hasPrefix("group-settings:") })?.rect else { return }
+            let at = CGPoint(x: button.midX, y: button.midY)
+            model.pointer("down", at: at, touch: model.touch)
+            model.pointer("up", at: at, touch: model.touch)
+        case "group": model.command("group_selected")
+        case "ungroup":
+            guard let element = model.elements.first(where: { $0.id.hasPrefix("group:") }) else { return }
+            model.command("ungroup", ["group": String(element.id.dropFirst("group:".count))])
         case "all": model.command("link_all")
         case "unlink": model.command("unlink_all")
         case "arrange": model.command("arrange")

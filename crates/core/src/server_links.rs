@@ -9,6 +9,7 @@ use motile_protocol::wire::{Machine, Request, ServerInfo, ServerMap};
 use serde::Serialize;
 
 use crate::api::{AccessServer, ServerAccess};
+use crate::server_groups::ServerGroup;
 
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct LinksView {
@@ -20,6 +21,8 @@ pub struct LinksView {
     pub capable: Vec<String>,
     /// What each server's machine has, by id, as the server last said.
     pub machines: BTreeMap<String, Machine>,
+    /// The account's groups of these servers.
+    pub groups: Vec<ServerGroup>,
 }
 
 /// What the agents of `from` do on `to` now.
@@ -39,7 +42,11 @@ pub fn can_link(info: &ServerInfo) -> bool {
     info.protocol >= LINKS_PROTOCOL
 }
 
-pub fn view<'a>(links: &[ServerLink], servers: impl Iterator<Item = Known<'a>> + Clone) -> LinksView {
+pub fn view<'a>(
+    links: &[ServerLink],
+    groups: Vec<ServerGroup>,
+    servers: impl Iterator<Item = Known<'a>> + Clone,
+) -> LinksView {
     let ids: HashSet<&str> = servers.clone().map(|(id, _)| id).collect();
     let infos = servers.clone().filter_map(|(id, info)| Some((id, info?)));
     let activity = infos.clone().flat_map(|(from, info)| {
@@ -61,6 +68,7 @@ pub fn view<'a>(links: &[ServerLink], servers: impl Iterator<Item = Known<'a>> +
         activity: activity.collect(),
         capable: servers.filter(|(_, info)| info.is_none_or(can_link)).map(|(id, _)| id.to_string()).collect(),
         machines: infos.clone().filter_map(|(id, info)| Some((id.to_string(), info.machine.clone()?))).collect(),
+        groups,
     }
 }
 
@@ -199,7 +207,7 @@ mod tests {
         let servers = [("a", Some(&a)), ("b", Some(&b)), ("c", Some(&old)), ("d", None)];
         let links = [link("a", "b"), link("b", "a"), link("a", "gone")];
 
-        let view = view(&links, servers.into_iter());
+        let view = view(&links, Vec::new(), servers.into_iter());
         assert_eq!(view.machines, [("a".to_string(), machine())].into(), "from what each server said of its machine");
         assert_eq!(view.links, [link("a", "b"), link("b", "a")]);
         assert_eq!(view.map.changed_at, 7.0);

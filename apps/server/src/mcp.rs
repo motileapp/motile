@@ -1524,6 +1524,7 @@ mod tests {
             parent: None,
             moved_to: None,
             moved_from: None,
+            server_group: None,
             terminals: Vec::new(),
             dialogs: Vec::new(),
             rev: 0,

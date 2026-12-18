@@ -11,21 +11,42 @@ struct DropdownChoice: Identifiable {
     let choose: () -> Void
 }
 
-/// A short list to pick one from, under a title, as the composer's strip offers its server and
-/// its workspace. Picking one closes it.
-struct ChoiceDropdown: View {
-    let title: String
+/// A part of a `ChoiceDropdown`, under its title if it has one.
+struct DropdownSection {
+    var title: String?
     let choices: [DropdownChoice]
+}
+
+/// A short list to pick one from, under a title, as the composer's strip offers its server and
+/// its workspace, or under each of a few. Picking one closes it.
+struct ChoiceDropdown: View {
+    let sections: [DropdownSection]
     let close: () -> Void
     @State private var navigator = Navigator()
 
+    init(title: String, choices: [DropdownChoice], close: @escaping () -> Void) {
+        self.init(sections: [DropdownSection(title: title, choices: choices)], close: close)
+    }
+
+    init(sections: [DropdownSection], close: @escaping () -> Void) {
+        self.sections = sections.filter { !$0.choices.isEmpty }
+        self.close = close
+    }
+
+    private var choices: [DropdownChoice] { sections.flatMap(\.choices) }
+
     var body: some View {
+        let choices = choices
         let items = choices.map { NavItem($0.title) }
+        let starts = sections.indices.map { at in sections[..<at].reduce(0) { $0 + $1.choices.count } }
         VStack(alignment: .leading, spacing: 0) {
-            DropdownTitle(title)
-            ForEach(Array(choices.enumerated()), id: \.element.id) { index, choice in
-                row(choice)
-                    .dropdownItem(index, navigator: $navigator, items: items) { choose(choice) }
+            ForEach(sections.indices, id: \.self) { at in
+                let section = sections[at]
+                if let title = section.title { DropdownTitle(title) }
+                ForEach(Array(section.choices.enumerated()), id: \.element.id) { offset, choice in
+                    row(choice)
+                        .dropdownItem(starts[at] + offset, navigator: $navigator, items: items) { choose(choice) }
+                }
             }
         }
         .padding(DropdownList.edges)

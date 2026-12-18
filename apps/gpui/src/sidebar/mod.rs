@@ -117,7 +117,7 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
     }
     if state.on_removed_server(thread) {
         let (delete, id) = (prompts.downgrade(), thread_id.to_string());
-        return Some(Menu::new().danger_item("Delete", move |_, cx| {
+        return Some(Menu::new().item("Delete", move |_, cx| {
             let _ = delete.update(cx, |prompts, cx| prompts.delete(id.clone(), cx));
         }));
     }
@@ -162,7 +162,7 @@ pub fn thread_menu(store: &Entity<Store>, prompts: &Entity<ThreadPrompts>, threa
             let _ = rename.update(cx, |prompts, cx| prompts.rename(rename_id.clone(), window, cx));
         })
         .when(!targets.is_empty(), |menu| menu.submenu("Move to Server", move_menu(store, thread_id, &targets, idle)));
-    let menu = project_moves(menu, store, state, thread).separator().danger_item("Delete", move |_, cx| {
+    let menu = project_moves(menu, store, state, thread).separator().item("Delete", move |_, cx| {
         let _ = delete.update(cx, |prompts, cx| prompts.delete(delete_id.clone(), cx));
     });
     Some(menu)

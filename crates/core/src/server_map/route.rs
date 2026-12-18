@@ -68,12 +68,11 @@ pub fn overlap(a: Rect, from: Side, b: Rect, to: Side, inset: f64) -> Option<(f6
 }
 
 /// Where along their facing sides two boxes' ends would be level, so that what joins them runs
-/// straight: between their middles, where the sides overlap by `inset` more than its lanes reach;
-/// none when they don't.
+/// straight: the middle of where the sides overlap by `inset` more than its lanes reach, as far from
+/// either box's corners as it can be; none when they don't overlap that far.
 pub fn straight(a: Rect, from: Side, b: Rect, to: Side, inset: f64) -> Option<f64> {
     let (low, high) = overlap(a, from, b, to, inset)?;
-    let middles = if from.across() { (a.center().x + b.center().x) / 2.0 } else { (a.center().y + b.center().y) / 2.0 };
-    Some(middles.clamp(low, high))
+    Some((low + high) / 2.0)
 }
 
 /// The ends of a link alone on both its sides: level with each other where the sides overlap, so

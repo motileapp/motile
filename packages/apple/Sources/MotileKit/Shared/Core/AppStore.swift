@@ -462,6 +462,8 @@ final class AppStore {
     var statsServerID: String?
     /// The model whose sheet is open, on iOS.
     var mentionedModel: MentionedModel?
+    /// The thread whose details sheet is open, on iOS.
+    var detailsThreadID: String?
     /// The servers whose dropdown is open.
     @ObservationIgnored private var watchedStats: Set<String> = []
     /// Every server's projects as the core sent them, the removed servers' too.
@@ -1603,9 +1605,11 @@ final class AppStore {
         return servers.compactMap { server in all.first { $0.serverID == server.id } }
     }
 
-    /// The copy of the project a new thread starts in: the one the open thread or draft is in,
-    /// then the one last picked, on a connected server before one that isn't.
+    /// The copy of the project a new thread starts in: the one its group picks when a group was
+    /// picked last, the one the open thread or draft is in, then the one last picked, on a connected
+    /// server before one that isn't.
     func preferredCopy(of key: String) -> Project? {
+        if let group = pickedGroup(for: key), let copy = groupCopy(group, key: key, staying: composerProject?.serverID) { return copy }
         let copies = copies(of: key)
         if let here = composerProject, let copy = copies.first(where: { $0.id == here.id }) { return copy }
         let picked = preferences.string("new.server-\(key)")
@@ -1621,11 +1625,6 @@ final class AppStore {
     }
 
     /// The open draft's project on the next server that has it, after the last the first.
-    var nextDraftCopy: Project? {
-        let copies = draftProjectCopies
-        guard let index = copies.firstIndex(where: { $0.id == selectedDraft?.projectID }) else { return nil }
-        return copies[(index + 1) % copies.count]
-    }
 
     /// What ⌘⇧N and ⌘⌥N open: the project on the server picked for it, or the next server that has
     /// it while an empty draft is open there, so that pressing again goes through the servers.
@@ -2139,6 +2138,7 @@ final class AppStore {
     private func addDraft() -> ThreadDraft {
         var draft = ThreadDraft()
         draft.projectID = preferences.string("new.project")
+        draft.projectID = groupPlacement(of: draft.projectID, staying: false) ?? draft.projectID
         applyLastSettings(to: &draft)
         threadDrafts.append(draft)
         saveThreadDrafts()
@@ -2189,6 +2189,7 @@ final class AppStore {
         if let index = threadDrafts.lastIndex(where: { preview(of: $0) == nil && !isSending($0) }) {
             var empty = threadDrafts[index]
             empty.from = nil
+            empty.projectID = groupPlacement(of: empty.projectID, staying: true) ?? empty.projectID
             applyLastSettings(to: &empty)
             threadDrafts[index] = empty
             saveThreadDrafts()
@@ -3677,6 +3678,7 @@ final class AppStore {
                 settings["worktree"] = worktree
             }
             if let from = draft.from { settings["from"] = ["origin": from.origin, "thread_id": from.threadID] }
+            if let group = draftServerGroup { settings["server_group"] = group.id }
             settings["id"] = draft.id
             command["server_id"] = project.serverID
             command["new_thread"] = settings

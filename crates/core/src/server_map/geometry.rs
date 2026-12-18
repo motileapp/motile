@@ -7,7 +7,7 @@ use crate::render::openui::canvas::PathBuilder;
 
 /// A card's sizes are whole cells of the canvas's grid, so that a card on it fills its cells. Every
 /// card is as tall, whatever it knows of its machine and its links.
-pub const CARD_WIDTH: f64 = 220.0;
+pub const CARD_WIDTH: f64 = 240.0;
 pub const CARD_HEIGHT: f64 = 120.0;
 pub const CARD_RADIUS: f64 = 12.0;
 

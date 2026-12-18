@@ -495,7 +495,13 @@ extension AppStore {
         let snooze = snoozeAction(for: thread).map { [$0] } ?? []
         let move = moveAction(for: thread).map { [$0] } ?? []
         let projects = projectActions(for: thread)
-        return [[archive] + snooze + move + projects + [RowAction(title: "Rename") { rename(thread) }], [RowAction(title: "Delete", destructive: true) { delete(thread) }]]
+        #if os(iOS)
+        let details = [RowAction(title: "Details") { self.detailsThreadID = thread.id }]
+        #else
+        let details: [RowAction] = []
+        #endif
+        let actions = [archive] + snooze + move + projects + [RowAction(title: "Rename") { rename(thread) }] + details
+        return [actions, [RowAction(title: "Delete", destructive: true) { delete(thread) }]]
     }
 
     /// Moves an idle thread to another server, picked here and confirmed in the sheet.

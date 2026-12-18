@@ -16,7 +16,34 @@ struct ServerLinks: Equatable {
         let lastUsedAt: Double?
     }
 
+    /// Servers a new thread may start on any of, which share their links.
+    struct Group: Equatable, Identifiable {
+        let id: String
+        /// Empty to be called by its members' names.
+        let name: String
+        /// One of `ServerIcon`'s, or empty for the group's own.
+        let icon: String
+        let members: [String]
+
+        init(json: JSON) {
+            id = json.string("id")
+            name = json.string("name")
+            icon = json.string("icon")
+            members = json.strings("members")
+        }
+
+        var symbol: Symbol { ServerIcon(rawValue: icon)?.symbol ?? .group }
+
+        var json: JSON {
+            var json: JSON = ["id": id, "members": members]
+            if !name.isEmpty { json["name"] = name }
+            if !icon.isEmpty { json["icon"] = icon }
+            return json
+        }
+    }
+
     var links: [Link] = []
+    var groups: [Group] = []
     var positions: [String: [Double]] = [:]
     var changedAt: Double = 0
     var activity: [Use] = []
@@ -49,6 +76,7 @@ struct ServerLinks: Equatable {
             Use(from: $0.string("from"), to: $0.string("to"), agents: $0.int("agents"), calls: $0.int("calls"), lastUsedAt: $0.optionalDouble("last_used_at"))
         }
         capable = Set(json.strings("capable"))
+        groups = json.objects("groups").map(Group.init(json:))
         machines = (json["machines"] as? [String: JSON] ?? [:]).mapValues(Machine.init(json:))
     }
 
@@ -57,6 +85,8 @@ struct ServerLinks: Equatable {
     }
 
     var linksJSON: [JSON] { links.map { ["from": $0.from, "to": $0.to] } }
+
+    var groupsJSON: [JSON] { groups.map(\.json) }
 
     var mapJSON: JSON { ["positions": positions, "changed_at": changedAt] }
 
@@ -89,6 +119,11 @@ extension AppStore {
         core.send("set_server_links", ["links": links]) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }
         }
+    }
+
+    /// Keeps the account's server groups, on every device.
+    func setServerGroups(_ groups: [JSON]) {
+        preferences.set("servers.groups", groups)
     }
 
     /// Keeps where the servers sit on the links canvas, on every server.

@@ -5,6 +5,7 @@ use motile_protocol::wire::ServerMap;
 use serde::{Deserialize, Serialize};
 
 use crate::render::openui::canvas::Scene;
+use crate::server_groups::ServerGroup;
 
 #[derive(Serialize, Clone, Debug)]
 pub struct Frame {
@@ -19,13 +20,16 @@ pub struct Frame {
     pub menu: Option<Menu>,
     pub tip: Option<TipView>,
     pub toast: Option<Toast>,
-    /// What the user committed, for the core: `SetServerLinks` and `SetServerMap`.
+    /// What the user committed, for the core: `SetServerLinks`, `SetServerMap` and the groups'
+    /// preference.
     pub changes: Option<Changes>,
     pub accessibility: Vec<Element>,
     pub pairs: Vec<PairRow>,
     pub hint: Option<Hint>,
     /// Open this server's settings.
     pub open_server: Option<String>,
+    /// Ask for this group's name and icon, and send them back with `save_group`; it comes once.
+    pub edit_group: Option<EditGroup>,
     /// A key the canvas used, which goes no further.
     pub handled: bool,
     pub zoom: f64,
@@ -62,6 +66,9 @@ pub enum Tool {
     Pointer,
     /// Drags cut the links they cross (touch's scissors).
     Cut,
+    /// Taps add cards to the selection or take them out of it, and drags on the background draw a
+    /// marquee: touch's Shift.
+    Select,
 }
 
 /// Which way a pair of servers is linked, `a` and `b` in the order the servers came in.
@@ -91,15 +98,56 @@ pub enum Command {
     SelectAll,
     Clear,
     DismissToast,
-    Tool { tool: Tool },
-    SetDirection { a: String, b: String, direction: Direction },
-    RemoveLink { a: String, b: String },
-    SelectLink { a: String, b: String },
-    LinkTo { from: String, to: String },
-    LinkToAll { server: String },
-    UnlinkServer { server: String },
-    ServerSettings { server: String },
-    Focus { server: String },
+    Tool {
+        tool: Tool,
+    },
+    SetDirection {
+        a: String,
+        b: String,
+        direction: Direction,
+    },
+    RemoveLink {
+        a: String,
+        b: String,
+    },
+    SelectLink {
+        a: String,
+        b: String,
+    },
+    LinkTo {
+        from: String,
+        to: String,
+    },
+    LinkToAll {
+        server: String,
+    },
+    UnlinkServer {
+        server: String,
+    },
+    /// The selected servers become one group, which share their links.
+    GroupSelected,
+    Ungroup {
+        group: String,
+    },
+    LeaveGroup {
+        server: String,
+    },
+    /// Asks for the group's name and icon.
+    EditGroup {
+        group: String,
+    },
+    /// Names the group, or calls it by its members' names when `title` is blank, and sets its icon.
+    SaveGroup {
+        group: String,
+        title: String,
+        icon: String,
+    },
+    ServerSettings {
+        server: String,
+    },
+    Focus {
+        server: String,
+    },
 }
 
 /// The bar floating at the bottom of the canvas, and the one over a selected link.
@@ -198,6 +246,17 @@ pub struct TipView {
     pub text: String,
 }
 
+/// A group to name and give an icon. `name` is its own, blank while it is called by its members'
+/// names, `placeholder`.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct EditGroup {
+    pub group: String,
+    pub title: String,
+    pub name: String,
+    pub placeholder: String,
+    pub icon: String,
+}
+
 /// Shown for `seconds` from when its `id` first comes; `undo` offers Undo (`command` `undo`).
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct Toast {
@@ -213,6 +272,8 @@ pub struct Changes {
     pub links: Option<Vec<ServerLink>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub map: Option<ServerMap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub groups: Option<Vec<ServerGroup>>,
 }
 
 /// A card or a link as assistive technologies see it, its frame in the view.

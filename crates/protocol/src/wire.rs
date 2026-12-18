@@ -104,6 +104,9 @@ pub struct Thread {
     /// The thread came here from another server, where it is kept to read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub moved_from: Option<ThreadAt>,
+    /// The server group it was started from, by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_group: Option<String>,
     /// The ids of the thread's terminals the server keeps, in the order they were opened.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub terminals: Vec<String>,
@@ -313,6 +316,7 @@ impl Bot {
             parent: None,
             moved_to: None,
             moved_from: None,
+            server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
             rev: self.rev,
@@ -801,6 +805,7 @@ impl GroupChat {
             parent: None,
             moved_to: None,
             moved_from: None,
+            server_group: None,
             terminals: Vec::new(),
             dialogs: self.dialogs.clone(),
             rev: self.rev,
@@ -1494,6 +1499,9 @@ pub struct NewThread {
     /// The thread is a side chat of this one: it goes on from its conversation, in its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub side_chat_of: Option<String>,
+    /// The server group it was started from, by its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_group: Option<String>,
 }
 
 /// A thread of another server, by the server it started on.

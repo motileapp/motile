@@ -311,6 +311,7 @@ async fn main() -> anyhow::Result<()> {
             worktree: None,
             from: None,
             side_chat_of: None,
+            server_group: None,
         };
         let sent = seed
             .command(Command::Send {
