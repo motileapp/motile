@@ -225,6 +225,8 @@ final class TerminalsModel {
     private(set) var shown: [String: TerminalShown] = [:]
     /// A terminal the user closes while it runs a program.
     var closing: TerminalClosing?
+    /// A terminal's view has the keyboard.
+    @ObservationIgnored var focused = false
     /// The terminal that takes the keyboard once its view is there: one the user just opened.
     @ObservationIgnored var focusing: String?
     @ObservationIgnored private(set) var screens: [String: TerminalScreen] = [:]

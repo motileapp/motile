@@ -1,8 +1,10 @@
 import SwiftUI
 
 /// The panel that opens over the window to start a thread, open one, add a project, choose a
-/// project's icon or run a command, all from the keyboard. ⌘N and the new-thread button open it on the projects when
-/// there is more than one, ⌘P on the threads and ⌘K on the commands.
+/// project's icon, open a file, search the files or run a command, all from the keyboard. ⌘N and
+/// the new-thread button open it on the projects when there is more than one, ⌘K on the commands,
+/// ⌘P on the open thread's files and ⌘⇧F on their contents. The core ranks what the commands and
+/// Go To offer.
 struct CommandPanel: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -24,6 +26,15 @@ struct CommandPanel: View {
     @State private var browseError: String?
     @State private var browsesAsked = 0
     @State private var browsesAnswered = 0
+    /// The files whose paths fit the search on Go to File. Missing while they are asked for.
+    @State private var paths: FoundPaths?
+    /// The lines that have what is searched for on Search Project Contents.
+    @State private var contents: FoundContents?
+    @State private var options = ContentOptions()
+    /// The panel's number for the core, which ranks what it offers.
+    @State private var session = 0
+    /// What the core ranked last for what is typed, shown until it ranks again.
+    @State private var ranked: PanelRanking?
     @State private var copied = false
     #if os(macOS)
     @FocusState private var searching: Bool
@@ -42,12 +53,16 @@ struct CommandPanel: View {
                 highlighted.key(startIndex(page))
                 if store.panelNotice != nil || store.projectTaken != nil { store.clearPanelNotice() }
                 browse()
+                rank()
             }
+            .onChange(of: options) { browse() }
+            .onChange(of: store.panelRankings) { take(store.panelRanking) }
             .onChange(of: store.github) { followGitHub() }
             .onChange(of: store.projectsAdded) { close() }
             .onAppear {
                 if inStack, leavePushedPanel == nil { store.readGitHubOfServers() }
-                guard lists(page) else { return }
+                session = AppStore.newPanelSession()
+                guard lists(page) || ranks(page) else { return }
                 arrive()
             }
     }
@@ -108,8 +123,15 @@ struct CommandPanel: View {
         }
         .onKeyPress(.downArrow) { steer(1) }
         .onKeyPress(.upArrow) { steer(-1) }
+        .onKeyPress(.tab) {
+            guard case .folder = page, let item = sections(page).flatMap(\.items).first(where: { $0.index == highlighted.index }), item.keepsOpen else {
+                return .ignored
+            }
+            run(item)
+            return .handled
+        }
         .onKeyPress(.escape) {
-            close()
+            pages.count > 1 ? back() : close()
             return .handled
         }
         .presentationSizing(.page)
@@ -139,6 +161,11 @@ struct CommandPanel: View {
                 if let id = page.githubID {
                     GlassToolbarItem(placement: .topBarTrailing) { refreshButton(id) }
                 }
+                if page == .contents {
+                    GlassToolbarItem(placement: .topBarTrailing) {
+                        HStack(spacing: 0) { optionToggles }
+                    }
+                }
             }
     }
 
@@ -166,6 +193,9 @@ struct CommandPanel: View {
         case .folder: "Local Folder"
         case .icon: "Project Icon"
         case .newBot: "New Bot"
+        case .files: "Go to File"
+        case .contents: "Search Contents"
+        case .appearance: "Appearance"
         }
     }
 
@@ -193,8 +223,12 @@ struct CommandPanel: View {
                 .placeholder(prompt(page), shown: query.isEmpty)
                 .font(.ui(.lg))
                 .focused($searching)
+                .disabled(searchesFiles(page) && store.fileSearchTarget == nil)
             if let id = page.githubID {
                 refreshRepos(id)
+            }
+            if page == .contents {
+                HStack(spacing: 2) { optionToggles }
             }
         }
         .padding(.horizontal, 16)
@@ -228,7 +262,17 @@ struct CommandPanel: View {
         case .folder(let id): "Path on \(serverName(id))"
         case .icon(let id): "Search the images in \(store.project(id)?.name ?? "the project")"
         case .newBot: "Bot name"
+        case .files: "Search files by name"
+        case .contents: "Search in files"
+        case .appearance: "Choose an appearance"
         }
+    }
+
+    /// Match case, whole word and regular expression, which search again at once.
+    @ViewBuilder private var optionToggles: some View {
+        ActionButton(icon: .caseSensitive, help: "Match case", selected: options.caseSensitive) { options.caseSensitive.toggle() }
+        ActionButton(icon: .wholeWord, help: "Match whole word", selected: options.wholeWord) { options.wholeWord.toggle() }
+        ActionButton(icon: .regex, help: "Use regular expression", selected: options.regex) { options.regex.toggle() }
     }
 
     private func results(_ page: PanelPage) -> some View {
@@ -265,13 +309,24 @@ struct CommandPanel: View {
                             .padding(.top, 10)
                             .padding(.bottom, 4)
                         ForEach(section.items) { item in
-                            PanelRow(item: item)
-                                .button(.highlight(
-                                    radius: PanelRow.radius, lit: steered && item.selectable && item.index == highlighted.index, inset: PanelRow.margin
-                                )) { run(item) }
-                                .onHover { if $0, item.index >= 0 { highlighted.point(item.index) } }
+                            if case .fileHeader = item.look {
+                                PanelRow(item: item)
+                            } else {
+                                PanelRow(item: item)
+                                    .button(.highlight(
+                                        radius: PanelRow.radius, lit: steered && item.selectable && item.index == highlighted.index, inset: PanelRow.margin
+                                    )) { run(item) }
+                                    .onHover { if $0, item.index >= 0 { highlighted.point(item.index) } }
+                            }
                         }
                     }
+                    #if os(iOS)
+                    if let status = contentsStatus {
+                        statusLine(status)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                    #endif
                     if let refused {
                         Text(refused)
                             .font(.ui(.xs))
@@ -305,7 +360,7 @@ struct CommandPanel: View {
     /// The pages that fill as the server answers keep one height, so nothing moves when it does.
     private func height(_ page: PanelPage, _ sections: [PanelSection], notice: String?) -> CGFloat {
         switch page {
-        case .github, .folder, .icon: return 420
+        case .github, .folder, .icon, .files, .contents: return 420
         default:
             let notice = notice == nil ? 0 : Self.noticeHeight
             let rows = sections.flatMap(\.items).map(PanelRow.height).reduce(0, +)
@@ -328,24 +383,52 @@ struct CommandPanel: View {
         case .folder: browseError ?? "No folders found"
         case .icon: browseError ?? "No images found"
         case .github(let id): store.repoErrors[id] ?? "No repository found"
+        case .commands: query.trimmingCharacters(in: .whitespaces).hasPrefix(">") ? "No matching commands." : "No matching commands, projects or threads."
+        case .files where store.fileSearchTarget == nil, .contents where store.fileSearchTarget == nil: "Open a thread to search its files."
+        case .files: browseError ?? (query.isEmpty ? "No files found." : "No matching files.")
+        case .contents: query.isEmpty ? "Type to search across your project." : browseError ?? "No results found."
         default: "Nothing found"
         }
+    }
+
+    /// What Search Project Contents found, or that it searches: how many matches in how many files.
+    private var contentsStatus: (text: String, failed: Bool, waits: Bool)? {
+        guard page == .contents, store.fileSearchTarget != nil, !query.isEmpty, browseError == nil else { return nil }
+        guard browsesAnswered == browsesAsked, let contents else { return ("Searching", false, true) }
+        guard !contents.invalidRegex else { return ("Invalid regular expression", true, false) }
+        let results = "\(contents.matches)\(contents.truncated ? "+" : "") \(contents.matches == 1 && !contents.truncated ? "result" : "results")"
+        let files = contents.files.count == 1 ? "1 file" : "\(contents.files.count) files"
+        return ("\(results) in \(files)", false, false)
+    }
+
+    private func statusLine(_ status: (text: String, failed: Bool, waits: Bool)) -> some View {
+        HStack(spacing: 6) {
+            if status.waits { Spinner(size: IconSize(text: .xs)) }
+            Text(status.text)
+                .font(.ui(.xs))
+        }
+        .foregroundStyle(status.failed ? Color.themeDestructive : Color.themeMutedForeground)
     }
 
     #if os(macOS)
     private var hints: some View {
         HStack(spacing: 14) {
             hint(["↑", "↓"], "Navigate")
-            if case .folder = page {
+            switch page {
+            case .folder:
                 hint(["↩"], "Open")
                 hint(["⌘", "↩"], "Add")
-            } else {
-                hint(["↩"], "Select")
+            case .files, .contents: hint(["↩"], "Open")
+            default: hint(["↩"], "Select")
             }
             if case .github = page { hint(["⌘", "R"], "Refresh") }
-            if pages.count > 1 { hint(["⌫"], "Back") }
-            hint(["esc"], "Close")
+            hint(["esc"], pages.count > 1 ? "Back" : "Close")
             Spacer()
+            if let status = contentsStatus {
+                statusLine(status)
+            } else if ranks(page), ranked?.searching == true, !query.isEmpty {
+                statusLine(("Searching messages", false, true))
+            }
         }
         .padding(.horizontal, 16)
         .frame(height: 40)
@@ -380,26 +463,16 @@ struct CommandPanel: View {
                 PanelSection(title: "Without a Project", items: noProjectItems(pick: pick)),
                 PanelSection(title: "Projects", items: projectItems(shortcuts: Platform.name == "macos", pick: pick) + [addProject]),
             ]
-        case .threads: sections = [PanelSection(title: "Chats and Threads", items: botItems + groupItems + threadItems)]
-        case .commands:
-            // On iOS the sheet hides the thread, so its actions stay on the thread's screen, all but finding in it.
-            if Platform.name == "macos" {
-                sections = [
-                    PanelSection(title: "This Bot", items: botCommands), PanelSection(title: "This Group", items: groupCommands),
-                    PanelSection(title: "This Thread", items: threadCommands),
-                    PanelSection(title: "Commands", items: commands),
-                ]
-            } else {
-                sections = [PanelSection(title: "Commands", items: (findItem.map { [$0] } ?? []) + commands)]
-            }
-            // Searching from here looks through everything.
-            if !query.isEmpty {
-                sections.append(PanelSection(title: "Bots", items: botItems))
-                sections.append(PanelSection(title: "Group Chats", items: groupItems))
-                sections.append(PanelSection(title: "Threads", items: threadItems))
-                sections.append(PanelSection(title: "Start a Thread In", items: projectItems(shortcuts: false) { store.startNewThread(in: $0) }))
-                sections.append(PanelSection(title: "Without a Project", items: noProjectItems { store.startNewThread(in: $0) }))
-            }
+        case .threads, .commands:
+            narrows = false
+            sections = ranked.map { rankedSections($0, offered: offered(page)) } ?? unranked(page)
+        case .files:
+            sections = [PanelSection(title: folderTitle, items: fileItems)]
+            narrows = false
+        case .contents:
+            sections = [PanelSection(title: folderTitle, items: lineItems)]
+            narrows = false
+        case .appearance: sections = [PanelSection(title: "Appearance", items: appearanceItems)]
         case .servers: sections = [PanelSection(title: "Servers", items: serverItems)]
         case .sources(let id):
             let title = store.servers.count > 1 ? "Add a Project on \(serverName(id))" : "Add a Project"
@@ -437,7 +510,7 @@ struct CommandPanel: View {
     }
 
     private func matches(_ item: PanelItem) -> Bool {
-        guard !query.isEmpty, item.placeholderLines == 0 else { return true }
+        guard !query.isEmpty, item.placeholderLines == 0, item.look == .row else { return true }
         let text = "\(item.title) \(item.detail)"
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { text.localizedCaseInsensitiveContains($0) }
     }
@@ -487,7 +560,9 @@ struct CommandPanel: View {
 
     /// The highlight starts on the first project, past "No project".
     private func startIndex(_ page: PanelPage) -> Int {
-        sections(page).flatMap(\.items).first { $0.selectable && !$0.oneLine }?.index ?? 0
+        let items = sections(page).flatMap(\.items)
+        if page == .appearance, let current = items.first(where: { $0.note != nil }) { return current.index }
+        return items.first { $0.selectable && !$0.oneLine }?.index ?? 0
     }
 
     private var addProject: PanelItem {
@@ -692,42 +767,224 @@ struct CommandPanel: View {
 
     /// The bots, awake first, each with what it said last.
     private var botItems: [PanelItem] {
-        (store.activeBots + store.workingBots + store.sleepingBots).map { bot in
-            let state = bot.isAsleep ? "resting" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
-            let said = bot.preview.isEmpty ? "Bot" : bot.preview
-            var item = PanelItem(id: "bot-\(bot.id)", title: bot.name, detail: "\(said) · \(state)", icon: .bot(bot)) {
-                store.reveal(bot.chatID)
-            }
-            item.detailParts = [said, state]
-            return item
+        (store.activeBots + store.workingBots + store.sleepingBots).map(botItem)
+    }
+
+    private func botItem(_ bot: BotInfo) -> PanelItem {
+        let state = bot.isAsleep ? "resting" : bot.needsYou ? "needs you" : bot.chat.working ? "working" : bot.lastAt.map { Time.ago($0) } ?? "new"
+        let said = bot.preview.isEmpty ? "Bot" : bot.preview
+        var item = PanelItem(id: "bot-\(bot.id)", title: bot.name, detail: "\(said) · \(state)", icon: .bot(bot)) {
+            store.reveal(bot.chatID)
         }
+        item.detailParts = [said, state]
+        return item
     }
 
     /// The group chats, awake first, each with who said what last.
     private var groupItems: [PanelItem] {
-        (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group in
-            let state = group.isAsleep ? "resting" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
-            let said = group.preview.isEmpty ? group.subtitle : group.preview
-            var item = PanelItem(id: "group-\(group.id)", title: group.title, detail: "\(said) · \(state)", icon: .group(group)) {
-                store.reveal(group.chatID)
-            }
-            item.detailParts = [said, state]
-            return item
+        (store.activeGroups + store.workingGroups + store.sleepingGroups).map(groupItem)
+    }
+
+    private func groupItem(_ group: GroupInfo) -> PanelItem {
+        let state = group.isAsleep ? "resting" : group.needsYou ? "needs you" : group.chat.working ? "working" : group.lastAt.map { Time.ago($0) } ?? "new"
+        let said = group.preview.isEmpty ? group.subtitle : group.preview
+        var item = PanelItem(id: "group-\(group.id)", title: group.title, detail: "\(said) · \(state)", icon: .group(group)) {
+            store.reveal(group.chatID)
         }
+        item.detailParts = [said, state]
+        return item
     }
 
     /// The threads, then the ones agents started, each saying which thread started it. Side chats
     /// stay with their threads.
     private var threadItems: [PanelItem] {
         let started = store.startedThreads.values.filter { !$0.isSideChat }.sorted { $0.updatedAt > $1.updatedAt }
-        return (store.allThreads + started).map { thread in
-            let project = store.project(thread.projectID)
-            let name = project?.name ?? CoreBridge.pathName(thread.cwd)
-            let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
-            let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
-            return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
-                store.reveal(thread.id)
+        return (store.allThreads + started).map(threadItem)
+    }
+
+    private func threadItem(_ thread: ThreadInfo) -> PanelItem {
+        let project = store.project(thread.projectID)
+        let name = project?.name ?? CoreBridge.pathName(thread.cwd)
+        let from = thread.parentID.flatMap { store.anyThread($0)?.title }.map { " · from \($0)" } ?? ""
+        let state = thread.isArchived ? "archived" : thread.section == .snoozed ? "snoozed" : thread.outOfReach && thread.unfinished ? "off" : thread.waitsFor?.phrase ?? (thread.working ? "working" : thread.monitoring ? "monitoring" : thread.interruption?.word ?? Time.ago(thread.updatedAt))
+        return PanelItem(id: "thread-\(thread.id)", title: thread.title, detail: "\(name)\(from) · \(state)", icon: .project(project)) {
+            store.reveal(thread.id)
+        }
+    }
+
+    // MARK: Ranked by the core
+
+    /// Whether the core ranks what the page offers, with the chats.
+    private func ranks(_ page: PanelPage) -> Bool {
+        page == .commands || page == .threads
+    }
+
+    /// Asks the core to rank what the page offers for what is typed.
+    private func rank() {
+        guard ranks(page), session > 0 else { return }
+        let offers = offered(page).map(\.offer)
+        store.rankPanel(session: session, query: query, offers: offers, chats: page == .threads ? "all" : "recent")
+    }
+
+    /// Shows what the core ranked when it is for this panel and what is typed now.
+    private func take(_ ranking: PanelRanking?) {
+        guard let ranking, ranking.session == session, ranking.query == query, ranks(page) else { return }
+        let fresh = ranked?.query != ranking.query
+        ranked = ranking
+        if fresh { highlighted.key(startIndex(page)) }
+    }
+
+    /// What the page offers before the core has ranked it: its commands, or every chat.
+    private func unranked(_ page: PanelPage) -> [PanelSection] {
+        guard page == .commands else { return [PanelSection(title: "Chats and Threads", items: botItems + groupItems + threadItems)] }
+        let offered = offered(page).filter { $0.offer.kind == .command }
+        var sections: [PanelSection] = []
+        for entry in offered {
+            guard let last = sections.last, last.title == entry.offer.section else {
+                sections.append(PanelSection(title: entry.offer.section, items: [entry.item]))
+                continue
             }
+            sections[sections.count - 1] = PanelSection(title: last.title, items: last.items + [entry.item])
+        }
+        return sections
+    }
+
+    /// The core's sections, each row the item it names or the chat, with what fits set off.
+    private func rankedSections(_ ranking: PanelRanking, offered: [Offered]) -> [PanelSection] {
+        let items = Dictionary(offered.map { ($0.offer.id, $0.item) }, uniquingKeysWith: { first, _ in first })
+        return ranking.sections.compactMap { section in
+            let rows = section.rows.compactMap { row -> PanelItem? in
+                guard var item = row.kind == .item ? items[row.id] : chatItem(row) else { return nil }
+                item.id = "\(section.title)/\(row.kind.rawValue)/\(row.id)"
+                item.pickID = row.id
+                item.titleParts = row.title
+                if !row.detail.isEmpty { item.detailFound = row.detail }
+                if let hint = row.hint { item.detailFound = [FoundPart(text: "\(hint.label) · ")] + hint.parts }
+                return item
+            }
+            return rows.isEmpty ? nil : PanelSection(title: section.title, items: rows)
+        }
+    }
+
+    /// A thread, a bot or a group chat the core found, opened at the message it was found by.
+    private func chatItem(_ row: PanelRanking.Row) -> PanelItem? {
+        let found: (item: PanelItem, chatID: String)? =
+            switch row.kind {
+            case .thread: store.anyThread(row.id).map { (threadItem($0), $0.id) }
+            case .bot: store.bot(row.id).map { (botItem($0), $0.chatID) }
+            case .group: store.group(row.id).map { (groupItem($0), $0.chatID) }
+            case .item: nil
+            }
+        guard var item = found?.item, let chatID = found?.chatID else { return nil }
+        guard let message = row.message else { return item }
+        let searched = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.detailFound = [FoundPart(text: message.byUser ? "You: " : "Agent: ")] + message.parts.map { FoundPart(text: $0.text, matched: $0.matched) }
+        item.message = true
+        item.action = {
+            store.reveal(chatID)
+            store.lightFound(searched, itemID: message.itemID)
+        }
+        return item
+    }
+
+    /// What the page offers the core to rank, each with the row it is.
+    private func offered(_ page: PanelPage) -> [Offered] {
+        guard page == .commands else { return [] }
+        let commands: [(String, [PanelItem])] =
+            Platform.name == "macos"
+            ? [("This Bot", botCommands), ("This Group", groupCommands), ("This Thread", threadCommands), ("Commands", self.commands)]
+            // On iOS the sheet hides the thread, so its actions stay on the thread's screen, all but finding in it.
+            : [("Commands", (findItem.map { [$0] } ?? []) + self.commands)]
+        let start = { (project: Project) in store.startNewThread(in: project) }
+        let projects: [(String, [PanelItem])] = [
+            ("Start a Thread In", projectItems(shortcuts: false, pick: start)), ("Without a Project", noProjectItems(pick: start)),
+        ]
+        return commands.flatMap { section, items in items.map { Offered(.command, section, $0) } }
+            + suggestions.map { Offered(.suggestion, "Suggestions", $0) }
+            + projects.flatMap { section, items in items.map { Offered(.project, section, $0) } }
+            + settingsItems
+    }
+
+    /// The choices of other pages, offered to a search from the commands.
+    private var suggestions: [PanelItem] {
+        let appearances = Appearance.allCases.map { option in
+            PanelItem(id: "suggest-appearance-\(option.rawValue)", title: "Appearance: \(option.label)", detail: "", icon: .symbol(option.symbol)) {
+                Appearance.choose(option)
+            }
+        }
+        let connected = store.servers.filter { $0.state == .connected }
+        guard connected.count > 1 else { return appearances }
+        return appearances + connected.map { server in
+            PanelItem(id: "suggest-add-project-\(server.id)", title: "Add a Project on \(server.shortName)", detail: "", icon: .symbol(.folderPlus), keepsOpen: true) {
+                open(.sources(server.id))
+            }
+        }
+    }
+
+    /// The groups of the settings, each opened lit as the settings' search opens it.
+    private var settingsItems: [Offered] {
+        SettingsEntry.all.filter { $0.shown && SettingsSection.shown.contains($0.section) }.map { entry in
+            let item = PanelItem(id: "setting-\(entry.id)", title: entry.title, detail: entry.section.title, icon: .symbol(entry.section.symbol)) {
+                store.openSettingsFound(entry)
+            }
+            var offered = Offered(.setting, "Settings", item)
+            offered.offer.keywords = entry.keywords.split(separator: " ").map(String.init) + [entry.section.title]
+            return offered
+        }
+    }
+
+    // MARK: The thread's files
+
+    private func searchesFiles(_ page: PanelPage) -> Bool {
+        page == .files || page == .contents
+    }
+
+    /// The name of the folder the files are searched in: the project's, or the bot's.
+    private var folderTitle: String {
+        guard let target = store.fileSearchTarget else { return "Files" }
+        return store.project(target.projectID)?.name ?? target.name
+    }
+
+    private var fileItems: [PanelItem] {
+        guard store.fileSearchTarget != nil else { return [] }
+        guard let paths else {
+            return browseError == nil ? (0..<8).map { .placeholder($0, lines: 2) } : []
+        }
+        return paths.files.map { file in
+            let folder = (file.path as NSString).deletingLastPathComponent
+            var item = PanelItem(id: "file-\(file.path)", title: (file.path as NSString).lastPathComponent, detail: folder, icon: .symbol(FileSymbol.symbol(for: file.path))) {
+                store.openFile(FileLink(path: file.path, line: nil, endLine: nil))
+            }
+            item.titleParts = file.name
+            item.detailFound = file.folder.isEmpty ? nil : file.folder
+            return item
+        }
+    }
+
+    /// Each file that has matches, then its lines.
+    private var lineItems: [PanelItem] {
+        guard store.fileSearchTarget != nil, !query.isEmpty else { return [] }
+        guard let contents else {
+            return browseError == nil ? (0..<8).map { .placeholder($0, lines: 1) } : []
+        }
+        return contents.files.flatMap { file in
+            let header = PanelItem(id: "header-\(file.path)", title: file.name, detail: file.folder, icon: .symbol(FileSymbol.symbol(for: file.path)), look: .fileHeader(file))
+            return [header] + file.lines.map { line in
+                PanelItem(id: "line-\(file.path):\(line.line)", title: line.text, detail: "", icon: .symbol(.file), look: .line(line)) {
+                    store.openFile(FileLink(path: file.path, line: line.line, endLine: nil))
+                }
+            }
+        }
+    }
+
+    private var appearanceItems: [PanelItem] {
+        let current = Appearance.current
+        return Appearance.allCases.map { option in
+            var item = PanelItem(id: "appearance-\(option.rawValue)", title: option.label, detail: "", icon: .symbol(option.symbol)) {
+                Appearance.choose(option)
+            }
+            item.note = option == current ? "Current" : nil
+            return item
         }
     }
 
@@ -915,6 +1172,7 @@ struct CommandPanel: View {
             keyed(PanelItem(id: "go-to-thread", title: "Go To", detail: goToDetail, icon: .symbol(.messageSquareText), keepsOpen: true) {
                 open(.threads)
             }, "threadPicker.toggle"),
+        ] + fileCommands + [
             addProject,
             PanelItem(id: "add-server", title: "Add a Server", detail: "A machine that runs your agents", icon: .symbol(.server)) {
                 store.showsAddServer = true
@@ -923,6 +1181,9 @@ struct CommandPanel: View {
         let settings = keyed(PanelItem(id: "settings", title: "Settings", detail: "Appearance, servers and projects", icon: .symbol(.settings)) {
             store.openSettings()
         }, "settings.open")
+        let appearance = keyed(PanelItem(id: "appearance", title: "Appearance", detail: "System, light or dark", icon: .symbol(.sunMoon), keepsOpen: true) {
+            open(.appearance)
+        }, "appearance.choose")
         let usage = keyed(PanelItem(id: "usage", title: "Usage", detail: "Activity, cost, tokens and limits", icon: .symbol(.chartColumn)) {
             store.openUsage()
         }, "usage.open")
@@ -936,7 +1197,21 @@ struct CommandPanel: View {
         #else
         let shortcuts: [PanelItem] = []
         #endif
-        return serverUpdates + always + appUpdate + [settings] + shortcuts + [usage]
+        return serverUpdates + always + appUpdate + [settings, appearance] + shortcuts + [usage]
+    }
+
+    /// Going to a file of the open thread's folder and searching its files, while it has one.
+    private var fileCommands: [PanelItem] {
+        guard store.fileSearchTarget != nil else { return [] }
+        var file = PanelItem(id: "go-to-file", title: "Go to File", detail: "Open a file of this thread's folder", icon: .symbol(.fileSearch), keepsOpen: true) {
+            open(.files)
+        }
+        file.keys = store.shortcuts.label("filePicker.toggle")
+        var search = PanelItem(id: "search-contents", title: "Search Project Contents", detail: "Find text in this thread's files", icon: .symbol(.textSearch), keepsOpen: true) {
+            open(.contents)
+        }
+        search.keys = store.shortcuts.label("projectSearch.toggle")
+        return [file, search]
     }
 
     /// The Mac app updates itself; the others are updated by where they came from.
@@ -982,18 +1257,24 @@ struct CommandPanel: View {
     }
 
     private func arrive() {
+        if !inStack { store.panelShows = page }
+        ranked = nil
         highlighted.key(startIndex(page))
         store.clearPanelNotice()
         copied = false
         listing = nil
         images = nil
+        paths = nil
+        contents = nil
+        options = ContentOptions()
         browseError = nil
         query = ""
         switch page {
         case .folder: query = "~/"
-        case .icon: browse()
+        case .icon, .files: browse()
         case .github(let id): store.loadRepos(id)
         case .sources(let id) where store.github[id] == .ready: store.loadRepos(id)
+        case .commands, .threads: rank()
         default: break
         }
     }
@@ -1014,12 +1295,31 @@ struct CommandPanel: View {
             store.images(of: project, query: query) { result in
                 answered(asked, result) { images = $0 }
             }
+        case .files:
+            guard let target = store.fileSearchTarget else { return }
+            store.searchPaths(in: target, query: query) { result in
+                answered(asked, result) { paths = $0 }
+            }
+        case .contents:
+            guard let target = store.fileSearchTarget, !query.isEmpty else {
+                browsesAnswered = asked
+                contents = nil
+                browseError = nil
+                return
+            }
+            store.searchContents(in: target, query: query, options: options) { result in
+                answered(asked, result) { contents = $0 }
+            }
         default: return
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+        // The files' searches wait out the core's pause before asking, so their placeholders wait longer.
+        let filesSearched = page == .files || page == .contents
+        DispatchQueue.main.asyncAfter(deadline: .now() + (filesSearched ? 0.4 : 0.15)) {
             guard asked == browsesAsked, browsesAnswered < asked else { return }
             listing = nil
             images = nil
+            paths = nil
+            contents = nil
             browseError = nil
         }
     }
@@ -1041,13 +1341,16 @@ struct CommandPanel: View {
     /// Whether the page lists what a server answers as the search changes.
     private func lists(_ page: PanelPage) -> Bool {
         switch page {
-        case .folder, .icon: true
+        case .folder, .icon, .files, .contents: true
         default: false
         }
     }
 
     private func run(_ item: PanelItem) {
         guard item.selectable else { return }
+        if ranks(page), let id = item.pickID, !query.trimmingCharacters(in: .whitespaces).isEmpty {
+            store.panelPicked(query: query, id: id)
+        }
         if !item.keepsOpen { close() }
         item.action()
     }
@@ -1059,7 +1362,7 @@ struct CommandPanel: View {
         let command = event.modifierFlags.contains(.command)
         switch event.keyCode {
         case 53:
-            close()
+            pages.count > 1 ? back() : close()
         case 125:
             highlighted.key(min(highlighted.index + 1, max(0, items.filter(\.selectable).count - 1)))
         case 126:
@@ -1077,13 +1380,25 @@ struct CommandPanel: View {
         case 15 where command:
             guard case .github(let id) = page else { return false }
             store.loadRepos(id, fresh: true)
+        case 48 where event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty:
+            guard case .folder = page else { return false }
+            guard let item = items.first(where: { $0.index == highlighted.index }), item.keepsOpen else { return true }
+            run(item)
         default:
-            guard command, let digit = Int(event.charactersIgnoringModifiers ?? ""),
-                let item = items.first(where: { $0.shortcut == digit })
+            guard command, let digit = Int(event.charactersIgnoringModifiers ?? ""), (1...9).contains(digit),
+                let item = numbered(digit, in: items)
             else { return false }
             run(item)
         }
         return true
+    }
+
+    /// The row ⌘ and the digit run: the one that shows the digit, or else the digit's selectable row.
+    private func numbered(_ digit: Int, in items: [PanelItem]) -> PanelItem? {
+        guard items.contains(where: { $0.shortcut != nil }) else {
+            return items.first { $0.selectable && $0.index == digit - 1 }
+        }
+        return items.first { $0.shortcut == digit }
     }
     #endif
 }
@@ -1098,7 +1413,7 @@ private extension PanelPage {
     /// It asks for something to be typed rather than searched.
     var isTyped: Bool {
         switch self {
-        case .newProject, .folder, .newBot: true
+        case .newProject, .folder, .newBot, .files, .contents: true
         default: false
         }
     }
@@ -1110,7 +1425,25 @@ private struct PanelSection: Identifiable {
     var id: String { title }
 }
 
+/// What the panel offers the core to rank, and the row it is.
+private struct Offered {
+    var offer: PanelOffer
+    let item: PanelItem
+
+    init(_ kind: PanelOffer.Kind, _ section: String, _ item: PanelItem) {
+        offer = PanelOffer(id: item.id, kind: kind, section: section, title: item.title, detail: item.detail)
+        self.item = item
+    }
+}
+
 private struct PanelItem: Identifiable {
+    /// How the row is drawn: as a row of the panel, a file whose lines follow, or one of its lines.
+    enum Look: Equatable {
+        case row
+        case fileHeader(FoundContents.File)
+        case line(FoundContents.Line)
+    }
+
     enum Icon {
         case symbol(Symbol)
         case project(Project?)
@@ -1120,11 +1453,19 @@ private struct PanelItem: Identifiable {
         case group(GroupInfo)
     }
 
-    let id: String
+    var id: String
     let title: String
     let detail: String
     /// Shown instead of `detail`, between dots.
     var detailParts: [String] = []
+    /// The title and the detail with what the search found set off, instead of `title` and `detail`.
+    var titleParts: [FoundPart]?
+    var detailFound: [FoundPart]?
+    /// Its detail is the message it was found by.
+    var message = false
+    var look = Look.row
+    /// The id the core ranked it by.
+    var pickID: String?
     /// The detail follows the title on its line.
     var oneLine = false
     let icon: Icon
@@ -1147,9 +1488,12 @@ private struct PanelItem: Identifiable {
     var placeholderLines = 0
     /// What ⌘↩ does instead.
     var alternate: (() -> Void)?
-    let action: () -> Void
+    var action: () -> Void
 
-    var selectable: Bool { !off && placeholderLines == 0 }
+    var selectable: Bool {
+        guard case .fileHeader = look else { return !off && placeholderLines == 0 }
+        return false
+    }
 
     static func placeholder(_ position: Int, lines: Int) -> PanelItem {
         var item = PanelItem(id: "placeholder-\(position)", title: "", detail: "", icon: .symbol(.folder)) {}
@@ -1158,13 +1502,17 @@ private struct PanelItem: Identifiable {
         return item
     }
 
-    init(id: String, title: String, detail: String, icon: Icon, shortcut: Int? = nil, keepsOpen: Bool = false, action: @escaping () -> Void) {
+    init(
+        id: String, title: String, detail: String, icon: Icon, shortcut: Int? = nil, keepsOpen: Bool = false, look: Look = .row,
+        action: @escaping () -> Void = {}
+    ) {
         self.id = id
         self.title = title
         self.detail = detail
         self.icon = icon
         self.shortcut = shortcut
         self.keepsOpen = keepsOpen
+        self.look = look
         self.action = action
     }
 }
@@ -1172,6 +1520,9 @@ private struct PanelItem: Identifiable {
 private struct PanelRow: View {
     static let height: CGFloat = scaled(52)
     static let oneLineHeight: CGFloat = scaled(40)
+    static let fileHeight: CGFloat = scaled(30)
+    static let lineHeight: CGFloat = scaled(26)
+    private static let lineNumberWidth: CGFloat = scaled(40)
     static let sideMargin: CGFloat = 8
     static let radius = Radius.md
     static let margin = EdgeInsets(top: 0, leading: sideMargin, bottom: 0, trailing: sideMargin)
@@ -1185,6 +1536,66 @@ private struct PanelRow: View {
     @State private var faded = false
 
     var body: some View {
+        content
+            .padding(.horizontal, 10)
+            .frame(height: Self.height(item))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(.disabled, when: item.off)
+            .padding(.horizontal, Self.sideMargin)
+            .opacity(.disabled, when: faded)
+            .animation(item.placeholderLines > 0 ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : nil, value: faded)
+            .onAppear { faded = item.placeholderLines > 0 }
+            .onChange(of: item.placeholderLines) { faded = item.placeholderLines > 0 }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch item.look {
+        case .row: row
+        case .fileHeader(let file): fileHeader(file)
+        case .line(let line): lineRow(line)
+        }
+    }
+
+    /// A file that has matches: its icon, its name, its folder and how many matches.
+    private func fileHeader(_ file: FoundContents.File) -> some View {
+        HStack(spacing: 8) {
+            Image(FileSymbol.symbol(for: file.path), size: .md)
+                .foregroundStyle(Color.themeMutedForeground)
+            Text(file.name)
+                .font(.ui(.sm, weight: .medium))
+                .lineLimit(1)
+                .layoutPriority(1)
+            Text(file.folder)
+                .font(.ui(.xs))
+                .foregroundStyle(Color.themeMutedStrongerForeground)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 8)
+            Text("\(file.count)")
+                .font(.ui(.xs, weight: .medium))
+                .foregroundStyle(Color.themeMutedStrongerForeground)
+                .monospacedDigit()
+        }
+    }
+
+    /// A line of a file: its number, then its text in its colours with the matches lit.
+    private func lineRow(_ line: FoundContents.Line) -> some View {
+        HStack(spacing: 10) {
+            Text("\(line.line)")
+                .font(.ui(.xs, design: .monospaced))
+                .foregroundStyle(Color.themeMutedStrongerForeground)
+                .monospacedDigit()
+                .frame(width: Self.lineNumberWidth, alignment: .trailing)
+            Text(line.shown)
+                .font(.ui(.xs, design: .monospaced))
+                .foregroundStyle(Color.themeForeground)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var row: some View {
         HStack(spacing: 12) {
             icon
                 .frame(width: PlatformImage.symbolSide(Self.iconSize), height: PlatformImage.symbolSide(Self.iconSize))
@@ -1193,7 +1604,7 @@ private struct PanelRow: View {
                     placeholderLines
                 } else if item.oneLine {
                     HStack(spacing: Self.dotGap) {
-                        Text(item.title)
+                        Text(titleText)
                             .font(.ui(.md))
                             .lineLimit(1)
                         if !item.detailParts.isEmpty {
@@ -1205,11 +1616,18 @@ private struct PanelRow: View {
                     }
                     .frame(height: Self.titleHeight)
                 } else {
-                    Text(item.title)
+                    Text(titleText)
                         .font(.ui(.md))
                         .lineLimit(1)
                         .frame(height: Self.titleHeight)
-                    if !item.detailParts.isEmpty {
+                    if let found = item.detailFound {
+                        Text(Self.setOff(found, size: .xs))
+                            .font(.ui(.xs))
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .lineLimit(1)
+                            .truncationMode(item.message ? .tail : .middle)
+                            .frame(height: Self.detailHeight)
+                    } else if !item.detailParts.isEmpty {
                         detailParts
                     } else if !item.detail.isEmpty {
                         Text(item.detail)
@@ -1224,21 +1642,34 @@ private struct PanelRow: View {
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.horizontal, 10)
-        .frame(height: Self.height(item))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(.disabled, when: item.off)
-        .padding(.horizontal, Self.sideMargin)
-        .opacity(.disabled, when: faded)
-        .animation(item.placeholderLines > 0 ? .easeInOut(duration: 0.8).repeatForever(autoreverses: true) : nil, value: faded)
-        .onAppear { faded = item.placeholderLines > 0 }
-        .onChange(of: item.placeholderLines) { faded = item.placeholderLines > 0 }
+    }
+
+    private var titleText: AttributedString {
+        guard let parts = item.titleParts else { return AttributedString(item.title) }
+        return Self.setOff(parts, size: .md)
+    }
+
+    /// The parts, with what the search found in bold in the foreground's colour.
+    private static func setOff(_ parts: [FoundPart], size: TextSize) -> AttributedString {
+        parts.reduce(into: AttributedString()) { line, part in
+            var piece = AttributedString(part.text)
+            if part.matched {
+                piece.font = .ui(size, weight: .semibold)
+                piece.foregroundColor = .themeForeground
+            }
+            line += piece
+        }
     }
 
     /// A row with only its title, or with its detail on the title's line, is one line tall.
     static func height(_ item: PanelItem) -> CGFloat {
-        let titleOnly = item.placeholderLines == 0 && item.detail.isEmpty && item.detailParts.isEmpty
-        return item.oneLine || titleOnly ? oneLineHeight : height
+        switch item.look {
+        case .fileHeader: return fileHeight
+        case .line: return lineHeight
+        case .row:
+            let titleOnly = item.placeholderLines == 0 && item.detail.isEmpty && item.detailParts.isEmpty && item.detailFound == nil
+            return item.oneLine || titleOnly ? oneLineHeight : height
+        }
     }
 
     private var detailParts: some View {

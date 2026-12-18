@@ -427,22 +427,6 @@ impl Store {
         &self.lists.sleeping
     }
 
-    /// Every bot, awake first as the sidebar lists them, then the sleeping ones.
-    pub fn listed_bots(&self) -> Vec<&BotView> {
-        self.listed_threads()
-            .chain(self.sleeping_chats())
-            .filter_map(|chat| chat.bot_id().and_then(|id| self.bots.bots.get(id)))
-            .collect()
-    }
-
-    /// Every group chat, awake first as the sidebar lists them, then the sleeping ones.
-    pub fn listed_groups(&self) -> Vec<&GroupView> {
-        self.listed_threads()
-            .chain(self.sleeping_chats())
-            .filter_map(|chat| chat.group_id().and_then(|id| self.bots.groups.get(id)))
-            .collect()
-    }
-
     /// The bots of a server, by name, for picking a group chat's members.
     pub fn bots_of_server(&self, server_id: &str) -> Vec<&BotView> {
         let mut bots: Vec<&BotView> =

@@ -51,6 +51,17 @@ import app.motile.DemoHooks
 import app.motile.LocalCloseSheet
 import app.motile.LocalStore
 import app.motile.core.PanelPage
+import app.motile.core.PanelRanking
+import app.motile.layout.handlePanelShortcut
+import app.motile.theme.IconSize
+import app.motile.ui.ActionButton
+import app.motile.ui.Disabled
+import app.motile.ui.Spinner
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import app.motile.layout.KeyboardFocus
 import app.motile.layout.keyboard
 import app.motile.platform.Symbol
@@ -90,13 +101,18 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
     }
     LaunchedEffect(Unit) {
         if (inStack) store.readGitHubOfServers()
-        if (state.lists(state.page)) state.arrive()
+        if (state.lists(state.page) || state.ranks(state.page)) state.arrive()
+    }
+    DisposableEffect(state) {
+        val ranked: (PanelRanking) -> Unit = state::ranked
+        store.panelRanked = ranked
+        onDispose { if (store.panelRanked === ranked) store.panelRanked = null }
     }
     LaunchedEffect(Unit) { snapshotFlow { store.github }.drop(1).collect { state.followGitHub() } }
     LaunchedEffect(Unit) { snapshotFlow { store.projectsAdded }.drop(1).collect { state.close() } }
     LaunchedEffect(page) {
         withFrameNanos {}
-        if (!page.isTyped) return@LaunchedEffect focus.clearFocus()
+        if (!page.takesKeyboard || !state.canType(page)) return@LaunchedEffect focus.clearFocus()
         field.requestFocus()
         keyboard?.show()
     }
@@ -121,16 +137,24 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
             .fillMaxSize()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (!inStack && store.handlePanelShortcut(event)) return@onPreviewKeyEvent true
+                val number = digits.indexOf(event.key) + 1
+                if (number > 0 && (event.isCtrlPressed || event.isMetaPressed)) {
+                    state.runNumber(number)
+                    return@onPreviewKeyEvent true
+                }
                 when (event.key) {
                     Key.DirectionDown -> state.steer(1)
                     Key.DirectionUp -> state.steer(-1)
+                    Key.Tab -> return@onPreviewKeyEvent state.complete()
+                    Key.Backspace -> if (state.query.isEmpty() && state.pages.size > 1) state.back() else return@onPreviewKeyEvent false
                     else -> return@onPreviewKeyEvent false
                 }
                 true
             }
             .onKeyEvent { event ->
                 if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                state.close()
+                if (state.pages.size > 1) state.back() else state.close()
                 true
             },
     ) {
@@ -161,7 +185,30 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
                 keyboard?.hide()
             })
         }
+        state.contentStatus?.let { ContentStatusLine(it) }
         SearchField(state, field)
+    }
+}
+
+private val digits = listOf(Key.One, Key.Two, Key.Three, Key.Four, Key.Five, Key.Six, Key.Seven, Key.Eight, Key.Nine)
+
+/** How many lines the search through the files' contents found, that it goes on, or that its expression can't be read. */
+@Composable
+private fun ContentStatusLine(status: ContentStatus) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(noticeHeight).padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        when (status) {
+            ContentStatus.Searching -> {
+                Spinner(IconSize.Sm, color = palette.mutedStrongerForeground)
+                Text("Searching", size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+            }
+            ContentStatus.InvalidRegex -> Text("Invalid regular expression", size = TextSize.Xs, color = palette.destructive, maxLines = 1)
+            is ContentStatus.Counted -> Text(status.text, size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1)
+        }
     }
 }
 
@@ -169,33 +216,60 @@ fun CommandPanel(start: PanelPage, inStack: Boolean = false, onLeave: (() -> Uni
 @Composable
 private fun SearchField(state: PanelState, field: FocusRequester) {
     val page = state.page
-    Box(
+    Row(
         Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.keyboard.union(WindowInsets.navigationBars))
             .padding(horizontal = 16.dp, vertical = 8.dp)
             .height(GlassButton.side)
             .glassButton(CircleShape)
-            .padding(start = 8.dp),
+            .padding(start = 8.dp, end = if (page == PanelPage.Contents) 6.dp else 0.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        InputField(
-            state.prompt(page),
-            state.query,
-            state::type,
-            Modifier.fillMaxSize(),
-            icon = Symbol.Search,
-            variant = InputVariant.Capsule,
-            size = ControlSize.Large,
-            clearable = true,
-            focusRequester = field,
-            keyboardOptions = KeyboardOptions(
-                capitalization = KeyboardCapitalization.None,
-                autoCorrectEnabled = false,
-                imeAction = if (page.isTyped) ImeAction.Go else ImeAction.Search,
-            ),
-            onSubmit = state::runHighlighted,
-        )
+        Disabled(!state.canType(page)) { Field(state, field, Modifier.weight(1f).fillMaxHeight()) }
+        if (page == PanelPage.Contents) ContentToggles(state)
     }
+}
+
+/** Match case, whole word and regular expression, each on while it is lit. */
+@Composable
+private fun ContentToggles(state: PanelState) {
+    val options = state.options
+    Disabled(!state.canType(PanelPage.Contents)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ActionButton(icon = Symbol.CaseSensitive, help = "Match case", selected = options.caseSensitive) {
+                state.changeOptions(options.copy(caseSensitive = !options.caseSensitive))
+            }
+            ActionButton(icon = Symbol.WholeWord, help = "Match whole word", selected = options.wholeWord) {
+                state.changeOptions(options.copy(wholeWord = !options.wholeWord))
+            }
+            ActionButton(icon = Symbol.Regex, help = "Use regular expression", selected = options.regex) {
+                state.changeOptions(options.copy(regex = !options.regex))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Field(state: PanelState, field: FocusRequester, modifier: Modifier) {
+    val page = state.page
+    InputField(
+        state.prompt(page),
+        state.query,
+        state::type,
+        modifier,
+        icon = Symbol.Search,
+        variant = InputVariant.Capsule,
+        size = ControlSize.Large,
+        clearable = true,
+        focusRequester = field,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = if (page.isTyped) ImeAction.Go else ImeAction.Search,
+        ),
+        onSubmit = state::runHighlighted,
+    )
 }
 
 private val noticeHeight = 36.dp
@@ -217,10 +291,11 @@ private fun Results(state: PanelState, page: PanelPage, onDrag: () -> Unit) {
         if (!shown) list.animateScrollToItem(position)
     }
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 32.dp)) {
-        if (items.isEmpty()) {
+        val empty = state.emptyText(page)
+        if (items.isEmpty() && empty != null) {
             item("empty") {
                 Text(
-                    state.emptyText(page),
+                    empty,
                     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 28.dp),
                     size = TextSize.Sm,
                     color = palette.mutedStrongerForeground,

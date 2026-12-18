@@ -15,7 +15,25 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
+import app.motile.core.FoundContents
+import app.motile.core.FoundSpan
+import app.motile.panel.FileSymbol
+import app.motile.panel.drawnOffset
+import app.motile.panel.lineText
+import app.motile.sidebar.matchedText
+import app.motile.transcript.drawFound
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -52,10 +70,19 @@ internal object PanelRow {
     val dotGap = 6.dp
     /** Its icon, beside a title and a detail under it. */
     val iconSize = IconSize.Lg
+    /** A file's heading and its lines, in what a search through the files' contents found. */
+    val headingHeight = scaled(32f).dp
+    val lineHeight = scaled(30f).dp
+    val numberWidth = scaled(40f).dp
 }
 
 @Composable
 internal fun PanelRow(item: PanelItem, lit: Boolean, onClick: () -> Unit) {
+    when (val content = item.content) {
+        is ContentRow.Heading -> return FileHeading(content.file)
+        is ContentRow.Line -> return CodeLineRow(content.line, lit, onClick)
+        null -> Unit
+    }
     val placeholder = item.placeholderLines > 0
     HighlightButton(
         onClick,
@@ -83,11 +110,36 @@ internal fun PanelRow(item: PanelItem, lit: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun Title(item: PanelItem, modifier: Modifier = Modifier) {
+    val parts = item.titleParts
+    if (parts == null) return Text(item.title, modifier, size = TextSize.Md, maxLines = 1)
+    Text(matchedText(parts, SpanStyle(fontWeight = FontWeight.SemiBold)), modifier, size = TextSize.Md, maxLines = 1)
+}
+
+/** Words before what the search found, then its parts with what fits set off. */
+@Composable
+private fun Found(found: FoundDetail) {
+    val palette = LocalPalette.current
+    val text = remember(found, palette) {
+        buildAnnotatedString {
+            withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(found.lead) }
+            append(matchedText(found.parts, SpanStyle(color = palette.foreground, fontWeight = FontWeight.SemiBold)))
+        }
+    }
+    Box(Modifier.height(PanelRow.detailHeight), contentAlignment = Alignment.CenterStart) {
+        Text(
+            text, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1,
+            overflow = if (found.cutInMiddle) TextOverflow.MiddleEllipsis else TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun Words(item: PanelItem) {
     val palette = LocalPalette.current
     if (item.oneLine) {
         Row(Modifier.height(PanelRow.titleHeight), horizontalArrangement = Arrangement.spacedBy(PanelRow.dotGap), verticalAlignment = Alignment.CenterVertically) {
-            Text(item.title, size = TextSize.Md, maxLines = 1)
+            Title(item)
             if (item.detailParts.isNotEmpty()) {
                 Text("·", size = TextSize.Xs, color = palette.mutedStrongerForeground)
                 DetailParts(item.detailParts)
@@ -95,10 +147,10 @@ private fun Words(item: PanelItem) {
         }
         return
     }
-    Box(Modifier.height(PanelRow.titleHeight), contentAlignment = Alignment.CenterStart) {
-        Text(item.title, size = TextSize.Md, maxLines = 1)
-    }
+    Box(Modifier.height(PanelRow.titleHeight), contentAlignment = Alignment.CenterStart) { Title(item) }
+    val found = item.found
     when {
+        found != null -> Found(found)
         item.detailParts.isNotEmpty() -> DetailParts(item.detailParts)
         item.detail.isNotEmpty() -> Box(Modifier.height(PanelRow.detailHeight), contentAlignment = Alignment.CenterStart) {
             Text(item.detail, size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -172,5 +224,64 @@ private fun RowIcon(item: PanelItem) {
         is PanelIcon.Image -> ProjectImageIcon(icon.image, icon.project, size = PanelRow.iconSize)
         is PanelIcon.Bot -> BotFace(icon.bot, PanelRow.iconSize)
         is PanelIcon.Group -> GroupFaces(icon.group.faces, PanelRow.iconSize)
+    }
+}
+
+/** A file in what a search through the files' contents found: its name, its folder and how many matches it has. */
+@Composable
+private fun FileHeading(file: FoundContents.File) {
+    val palette = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().height(PanelRow.headingHeight).padding(horizontal = PanelRow.sideMargin + 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(FileSymbol.symbol(file.path), IconSize.Sm, color = palette.mutedForeground)
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(file.name, size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1)
+            if (file.folder.isNotEmpty()) {
+                Text(file.folder, Modifier.weight(1f, fill = false), size = TextSize.Xs, color = palette.mutedStrongerForeground, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+            }
+        }
+        Text("${file.count}", style = Theme.uiDigits(TextSize.Xs, FontWeight.Medium), color = palette.mutedStrongerForeground, maxLines = 1)
+    }
+}
+
+/** A line that fits: its number, then its text coloured as its file's language with the matches lit as find lights them. */
+@Composable
+private fun CodeLineRow(line: FoundContents.Line, lit: Boolean, onClick: () -> Unit) {
+    val palette = LocalPalette.current
+    val style = Theme.codeFont.copy(color = palette.foreground)
+    val text = remember(line, palette) { lineText(line.text, line.spans, palette) }
+    val matches = remember(line) {
+        line.matches.filter { it.size == 2 }.map { FoundSpan(drawnOffset(line.text, it[0]), drawnOffset(line.text, it[1]), current = false) }.filter { it.end > it.start }
+    }
+    var laid by remember { mutableStateOf<TextLayoutResult?>(null) }
+    HighlightButton(
+        onClick,
+        Modifier.fillMaxWidth().height(PanelRow.lineHeight),
+        radius = PanelRow.radius,
+        lit = lit,
+        inset = PaddingValues(horizontal = PanelRow.sideMargin),
+    ) {
+        Row(
+            Modifier.fillMaxSize().padding(horizontal = PanelRow.sideMargin + 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "${line.line}", Modifier.width(PanelRow.numberWidth), style = Theme.uiDigits(TextSize.Xs),
+                color = palette.mutedStrongerForeground, maxLines = 1, align = TextAlign.End,
+            )
+            BasicText(
+                text,
+                Modifier.weight(1f).drawBehind { laid?.let { drawFound(it, matches, style, palette) } },
+                style = style,
+                softWrap = false,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { laid = it },
+            )
+        }
     }
 }

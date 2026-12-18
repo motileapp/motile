@@ -721,6 +721,12 @@ impl Render for TerminalView {
     }
 }
 
+/// Whether a terminal has the keyboard.
+pub fn has_keyboard(window: &Window, cx: &App) -> bool {
+    let view = FOCUSED.with_borrow(|focused| focused.as_ref().and_then(WeakEntity::upgrade));
+    view.is_some_and(|view| view.read(cx).focus.is_focused(window))
+}
+
 /// Hands the key to the terminal that has the keyboard, before the app's shortcuts see it: `None`
 /// when no terminal has it, or when it is the app's or the keyboard's to type.
 pub fn take_key(keystroke: &Keystroke, window: &Window, cx: &mut App) -> Option<bool> {

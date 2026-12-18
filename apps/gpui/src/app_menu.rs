@@ -60,6 +60,8 @@ fn panel_page(command: &str) -> Option<PanelPage> {
     match command {
         "threadPicker.toggle" => Some(PanelPage::Threads),
         "commandPalette.toggle" => Some(PanelPage::Commands),
+        "filePicker.toggle" => Some(PanelPage::Files),
+        "projectSearch.toggle" => Some(PanelPage::Contents),
         _ => None,
     }
 }
@@ -180,7 +182,7 @@ fn on_window<A: Action + Clone>(cx: &mut App, run: impl Fn(&A, &mut Window, &mut
 }
 
 /// The commands the menus run, whose keys they show.
-const COMMANDS: [&str; 32] = [
+const COMMANDS: [&str; 34] = [
     "settings.open",
     "window.new",
     "usage.open",
@@ -188,6 +190,8 @@ const COMMANDS: [&str; 32] = [
     "chat.newLocal",
     "chat.newWithoutProject",
     "threadPicker.toggle",
+    "filePicker.toggle",
+    "projectSearch.toggle",
     "commandPalette.toggle",
     "rightPanel.close",
     "sidebar.toggle",
@@ -409,6 +413,8 @@ fn menus(state: &State) -> Vec<Menu> {
             .chain([
                 item("New Window", "window.new"),
                 item("Go to Thread", "threadPicker.toggle"),
+                item("Go to File", "filePicker.toggle"),
+                item("Search Project Contents", "projectSearch.toggle"),
                 item("Commands", "commandPalette.toggle"),
                 MenuItem::separator(),
                 item("Close", "rightPanel.close"),

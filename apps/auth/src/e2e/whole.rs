@@ -62,6 +62,9 @@ struct Client {
     /// The search through the messages: what was searched for, whether servers may still answer,
     /// and what they found.
     search: (String, bool, Vec<MatchView>),
+    /// The command panel: what it ranked for, whether servers may still find messages, and its
+    /// sections by title with their rows' ids.
+    panel: (String, bool, Vec<(String, Vec<String>)>),
 }
 
 impl Client {
@@ -106,6 +109,7 @@ impl Client {
             running: false,
             live: false,
             search: Default::default(),
+            panel: Default::default(),
         }
     }
 
@@ -155,7 +159,13 @@ impl Client {
             Event::Live { live, .. } => self.live = live,
             Event::ThreadError { message, .. } => panic!("a thread couldn't be opened: {message}"),
             Event::Unsent { error, .. } => panic!("a message was given back: {error}"),
-            Event::ThreadSearch { query, searching, matches } => self.search = (query, searching, matches),
+            Event::ThreadSearch { query, searching, matches, .. } => self.search = (query, searching, matches),
+            Event::Panel { query, searching, sections, .. } => {
+                let sections = sections
+                    .into_iter()
+                    .map(|section| (section.title, section.rows.into_iter().map(|row| row.id).collect()));
+                self.panel = (query, searching, sections.collect());
+            }
             Event::Restored
             | Event::Backup { .. }
             | Event::ServerLinks { .. }
@@ -616,6 +626,64 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     assert_eq!(client.search.2[0].parts[5], part("API", true));
     client.handle.send(0, Command::SearchThreads { query: "x".into() });
     client.until("a search too short is left alone", |client| client.search == ("x".into(), false, Vec::new())).await;
+
+    // The command panel finds the thread by its title, and by its message once the server answers.
+    let rank = |query: &str| Command::RankPanel {
+        session: 1,
+        query: query.into(),
+        items: Vec::new(),
+        chats: motile_core::palette::Chats::Recent,
+        current: None,
+    };
+    client.handle.send(0, rank(""));
+    client
+        .until("the panel lists the thread as recent", |client| {
+            client.panel.2 == [("Recent".to_string(), vec![thread_id.clone()])]
+        })
+        .await;
+    client.handle.send(0, rank("rate limting"));
+    client
+        .until("the panel finds the title with a typo", |client| {
+            client.panel.2.first() == Some(&("Chats and Threads".to_string(), vec![thread_id.clone()]))
+        })
+        .await;
+    client.handle.send(0, rank("rate limiter"));
+    client
+        .until("the panel finds the message", |client| {
+            !client.panel.1 && client.panel.2 == [("In Messages".to_string(), vec![thread_id.clone()])]
+        })
+        .await;
+
+    // Going to a file, and searching the files' contents, in the project's folder.
+    let project_id = client.projects[0].project.id.clone();
+    let paths = Command::SearchPaths {
+        server_id: server.id.clone(),
+        project_id: project_id.clone(),
+        thread_id: None,
+        query: "fav".into(),
+    };
+    let found = client.ask(paths).await.unwrap();
+    assert_eq!(found["files"][0]["path"], "favicon.svg");
+    assert_eq!(found["files"][0]["name"][0], serde_json::json!({"text": "fav", "matched": true}));
+    let contents = Command::SearchContents {
+        server_id: server.id.clone(),
+        project_id,
+        thread_id: None,
+        query: "API".into(),
+        options: Default::default(),
+    };
+    let found = client.ask(contents).await.unwrap();
+    assert_eq!(found["files"], serde_json::json!([]), "a capital makes the search match case");
+    let contents = Command::SearchContents {
+        server_id: server.id.clone(),
+        project_id: client.projects[0].project.id.clone(),
+        thread_id: None,
+        query: "api".into(),
+        options: Default::default(),
+    };
+    let found = client.ask(contents).await.unwrap();
+    assert_eq!(found["matches"], 1);
+    assert_eq!(found["files"][0]["lines"][0]["matches"], serde_json::json!([[5, 8]]));
 
     // Closed and opened again with the server gone: everything is there from the cache, folded as
     // a finished turn is.

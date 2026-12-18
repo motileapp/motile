@@ -179,6 +179,8 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   photos and routes.
 - `files.rs`, `media.rs`, `icons.rs`: files, media and project icons. `reply_files.rs` finds the
   files a reply names: where it says as it is written, by name in the projects once its turn ends.
+- `project_search.rs`: Go to File and Search Project Contents: a thread's folder's files by name,
+  and the lines of its files that have what was typed.
 - `title.rs`, `drafts.rs`, `generate.rs`: titles, commit messages, pull request texts, branch names.
 - `access.rs`, `backup.rs`, `gateway.rs`: the account, the S3 backup, the gateway. `backup/homes.rs` keeps
   the bots' home folders in the bucket, each file once. `gateway.rs`
@@ -228,6 +230,9 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   view and the gateway pages.
 - `pull_request.rs`, `linear.rs`, `ricrac.rs`, `git.rs`, `browse.rs`, `skills.rs`, `snooze.rs`,
   `search.rs`, `markup.rs`, `server_stats.rs`: what those parts of the clients show.
+- `palette/`: what the command panel (⌘K) and the sidebar's search find, ranked: commands,
+  chats, projects, settings and messages. `core/panel.rs` keeps its searches, and
+  `project_search.rs` makes Go to File's and Search Project Contents' answers ready to show.
 - `voice.rs`: the voice settings and the dictations, on this device or a server; `voice/polish.rs`
   the dictionaries and the fillers every engine's text goes through.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.

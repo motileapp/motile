@@ -126,6 +126,7 @@ final class TerminalView: UIView, UIScrollViewDelegate, UIKeyInput, UIEditMenuIn
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { terminals.focused = false }
         watch()
     }
 
@@ -185,6 +186,7 @@ final class TerminalView: UIView, UIScrollViewDelegate, UIKeyInput, UIEditMenuIn
     override func becomeFirstResponder() -> Bool {
         let became = super.becomeFirstResponder()
         sheet.focused = became || isFirstResponder
+        terminals.focused = sheet.focused
         canvas.setNeedsDisplay()
         return became
     }
@@ -192,6 +194,7 @@ final class TerminalView: UIView, UIScrollViewDelegate, UIKeyInput, UIEditMenuIn
     override func resignFirstResponder() -> Bool {
         let resigned = super.resignFirstResponder()
         sheet.focused = !resigned
+        terminals.focused = sheet.focused
         canvas.setNeedsDisplay()
         return resigned
     }

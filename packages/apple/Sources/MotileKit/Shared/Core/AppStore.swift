@@ -134,6 +134,12 @@ enum PanelPage: Hashable {
     case icon(String)
     /// A name, to make a bot with.
     case newBot
+    /// The files of the open thread's folder, to open one.
+    case files
+    /// The lines of the open thread's folder's files that have what is typed.
+    case contents
+    /// System, light or dark.
+    case appearance
 }
 
 /// A project that a server is making or cloning.
@@ -339,6 +345,14 @@ final class AppStore {
     /// What a new worktree starts at, like `origin/main`, by `draftWorktreeKey`.
     private(set) var worktreeStarts: [String: String] = [:]
     private(set) var panel: PanelPage?
+    /// Counts the panel's openings, so that opening it again starts it over.
+    private(set) var panelOpenings = 0
+    /// The page the panel shows now, which may be past the one it opened on.
+    @ObservationIgnored var panelShows: PanelPage?
+    /// What the core last ranked for the command panel, and how many times it has, so that the
+    /// panel hears a ranking that is the same as the one before.
+    private(set) var panelRanking: PanelRanking?
+    private(set) var panelRankings = 0
     /// What a server refused while the panel was adding a project.
     private(set) var panelNotice: String?
     /// Whether GitHub can be used on each server, as last heard.
@@ -918,6 +932,12 @@ final class AppStore {
             return { [weak self] in
                 guard let self, self.messageSearch != search else { return }
                 self.messageSearch = search
+            }
+        case "panel":
+            let ranking = PanelRanking(json: event)
+            return { [weak self] in
+                self?.panelRanking = ranking
+                self?.panelRankings += 1
             }
         case "account":
             let account = Account(json: event.object("account") ?? [:])
@@ -3359,6 +3379,8 @@ final class AppStore {
     func openPanel(_ page: PanelPage) {
         guard account.signedIn, !servers.isEmpty || !removedServers.isEmpty else { return }
         panel = page
+        panelShows = page
+        panelOpenings += 1
         readGitHubOfServers()
     }
 
@@ -3374,6 +3396,7 @@ final class AppStore {
     func closePanel() {
         guard panel != nil else { return }
         panel = nil
+        panelShows = nil
         clearPanelNotice()
         composerFocus += 1
     }

@@ -199,6 +199,8 @@ pub struct Hub {
     pub linear: Linear,
     pub ricrac: Ricrac,
     pub lookups: Lookups,
+    /// The files of the folders searched by path lately.
+    searched_folders: crate::project_search::Listings,
     environment: Environment,
     /// The server's own threads, each behind a lock of its own. A thread's lock is never waited for
     /// while another's is held, and the map is never held while a lock is waited for.
@@ -774,6 +776,7 @@ impl Hub {
             linear: Linear::from_environment(),
             ricrac: Ricrac::from_environment(),
             lookups: Lookups::default(),
+            searched_folders: Default::default(),
             environment,
             projects,
             git,
@@ -4468,6 +4471,32 @@ impl Hub {
     pub async fn list_files(&self, project_id: &str, thread_id: Option<&str>, path: &str) -> anyhow::Result<Message> {
         let folder = self.git_folder(project_id, thread_id).await?;
         files::list_files(&folder, path, &self.environment).await
+    }
+
+    /// The files of the folder the thread works in, or the project's, whose paths fit `query`.
+    pub async fn search_paths(
+        &self,
+        project_id: &str,
+        thread_id: Option<&str>,
+        query: &str,
+        limit: u32,
+    ) -> anyhow::Result<Message> {
+        let folder = self.git_folder(project_id, thread_id).await?;
+        let limit = (limit as usize).min(200);
+        Ok(crate::project_search::search_paths(&self.searched_folders, &folder, &self.environment, query, limit).await)
+    }
+
+    /// The lines of the files of the folder the thread works in, or the project's, that fit `query`.
+    pub async fn search_contents(
+        &self,
+        project_id: &str,
+        thread_id: Option<&str>,
+        query: &str,
+        options: motile_protocol::wire::ContentOptions,
+        limit: u32,
+    ) -> anyhow::Result<Message> {
+        let folder = self.git_folder(project_id, thread_id).await?;
+        Ok(crate::project_search::search_contents(&folder, query, options, (limit as usize).min(500)).await)
     }
 
     /// A file inside the folder the thread works in, or inside the project's, or the one git

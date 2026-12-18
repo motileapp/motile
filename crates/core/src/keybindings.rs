@@ -17,7 +17,7 @@ const MAX_DEPTH: usize = 64;
 const GROUPS: [&str; 7] = ["Navigation", "Threads", "Composer", "Right Panel", "Usage", "Viewer", "Mark Up"];
 
 /// What the conditions can ask about the client. Any other name is false.
-pub const CONDITIONS: [&str; 14] = [
+pub const CONDITIONS: [&str; 15] = [
     "composerFocus",
     "editableFocus",
     "turnRunning",
@@ -32,11 +32,14 @@ pub const CONDITIONS: [&str; 14] = [
     "imageShown",
     "undoOffered",
     "dictating",
+    "terminalFocus",
 ];
 
 /// Every command, by group, in the order the settings list them.
 const COMMANDS: &[(&str, &str, usize)] = &[
     ("commandPalette.toggle", "Commands", 0),
+    ("filePicker.toggle", "Go to File", 0),
+    ("projectSearch.toggle", "Search Project Contents", 0),
     ("threadPicker.toggle", "Go to Thread", 0),
     ("search.focus", "Search Threads", 0),
     ("sidebar.toggle", "Show or Hide the Sidebar", 0),
@@ -44,6 +47,7 @@ const COMMANDS: &[(&str, &str, usize)] = &[
     ("usage.open", "Usage", 0),
     ("navigation.back", "Go Back", 0),
     ("navigation.forward", "Go Forward", 0),
+    ("appearance.choose", "Choose the Appearance", 0),
     ("appearance.cycle", "Switch the Theme", 0),
     ("window.new", "New Window", 0),
     ("chat.new", "New Thread", 1),
@@ -149,12 +153,14 @@ const DESKTOP_ONLY: [&str; 1] = ["window.new"];
 /// The keys every command has until the user changes them, in order of precedence.
 const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+k", "commandPalette.toggle", None),
-    ("mod+p", "threadPicker.toggle", None),
+    ("mod+p", "filePicker.toggle", None),
+    ("mod+shift+f", "projectSearch.toggle", None),
     ("mod+b", "sidebar.toggle", None),
     ("mod+,", "settings.open", None),
     ("mod+u", "usage.open", None),
     ("mod+[", "navigation.back", None),
     ("mod+]", "navigation.forward", None),
+    ("mod+alt+a", "appearance.choose", None),
     ("mod+alt+shift+a", "appearance.cycle", None),
     ("mod+alt+shift+n", "window.new", None),
     ("mod+n", "chat.new", None),
@@ -203,7 +209,6 @@ const DEFAULTS: &[(&str, &str, Option<&str>)] = &[
     ("mod+alt+shift+d", "dictation.send", None),
     ("escape", "dictation.cancel", Some("dictating")),
     ("mod+f", "find.open", None),
-    ("mod+shift+f", "search.focus", None),
     ("mod+g", "find.next", None),
     ("f3", "find.next", None),
     ("mod+shift+g", "find.previous", Some("findOpen")),
@@ -1198,8 +1203,8 @@ mod tests {
         assert_eq!(replacing["conflicts"], serde_json::json!([]));
         let elsewhere = keybindings.check("c", Some("composerFocus"), None);
         assert_eq!(elsewhere["conflicts"], serde_json::json!([]));
-        let unknown = keybindings.check("mod+j", Some("terminalFocus || composerFocus"), None);
-        assert_eq!(unknown["unknown"], serde_json::json!(["terminalFocus"]));
+        let unknown = keybindings.check("mod+j", Some("previewFocus || composerFocus"), None);
+        assert_eq!(unknown["unknown"], serde_json::json!(["previewFocus"]));
         assert_eq!(keybindings.check("mod+j", Some("a &&"), None)["valid"], false);
     }
 

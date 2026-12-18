@@ -161,6 +161,10 @@ struct MotileApp: App {
                     .disabled(menu.noProjects)
                 Button("Go to Thread") { store.openPanel(.threads) }
                     .shortcut("threadPicker.toggle", in: keys)
+                Button("Go to File") { store.openPanel(.files) }
+                    .shortcut("filePicker.toggle", in: keys)
+                Button("Search Project Contents") { store.openPanel(.contents) }
+                    .shortcut("projectSearch.toggle", in: keys)
                 Button("Commands") { store.openPanel(.commands) }
                     .shortcut("commandPalette.toggle", in: keys)
             }
@@ -355,7 +359,7 @@ private struct WindowOverlays: ViewModifier {
             .overlay {
                 if let page = store.panel {
                     CommandPanel(start: page)
-                        .id(page)
+                        .id(store.panelOpenings)
                 }
             }
             .overlay {

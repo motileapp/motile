@@ -24,6 +24,7 @@ pub mod mcp_servers;
 pub mod pages;
 pub mod preferences;
 mod project_moves;
+pub mod project_search;
 mod projects;
 pub mod pull_requests;
 mod questions;
@@ -262,6 +263,22 @@ pub enum PanelPage {
     Folder(String),
     /// The folders and images on the project's server, to choose its icon.
     Icon(String),
+    /// The files of the open thread's folder, to open one.
+    Files,
+    /// The lines of the open thread's files that have what is typed.
+    Contents,
+    /// System, light or dark.
+    Appearance,
+}
+
+/// What the core ranked for the command panel's search, for the panel opened as `session`.
+#[derive(Clone, PartialEq, Debug)]
+pub struct PanelRanking {
+    pub session: u64,
+    pub query: String,
+    pub sections: Vec<motile_core::palette::Section>,
+    /// Servers may still find messages.
+    pub searching: bool,
 }
 
 /// A project that a server is making or cloning.
@@ -409,6 +426,12 @@ pub struct Store {
     /// What a new worktree starts at, like `origin/main`, by `draft_worktree_key`.
     worktree_starts: HashMap<String, String>,
     pub panel: Option<PanelPage>,
+    /// Counts up each time the panel opens, so that it starts again on a page it already started on.
+    pub panel_opened: u64,
+    /// The page the panel shows now, which it may have gone on to from the one it opened on.
+    pub panel_shown: Option<PanelPage>,
+    /// What the core last ranked for the panel.
+    pub panel_ranking: Option<Rc<PanelRanking>>,
     /// What a server refused while the panel was adding a project.
     pub panel_notice: Option<String>,
     /// Whether GitHub can be used on each server, as last heard.
@@ -693,6 +716,9 @@ impl Store {
             restoring_bots: HashSet::new(),
             worktree_starts: HashMap::new(),
             panel: None,
+            panel_opened: 0,
+            panel_shown: None,
+            panel_ranking: None,
             panel_notice: None,
             github: HashMap::new(),
             repos: HashMap::new(),
@@ -1237,8 +1263,11 @@ impl Store {
             Event::Copy { text, .. } => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             Event::Keybindings { keybindings } => self.shortcuts = keybindings.into(),
             Event::SkillsChanged { server_id, project_id } => self.skills_changed(&server_id, &project_id, cx),
-            Event::ThreadSearch { query, searching, matches } => {
-                self.apply_thread_search(sidebar::MessageSearch::new(query, searching, matches))
+            Event::ThreadSearch { query, searching, chats, matches } => {
+                self.apply_thread_search(sidebar::MessageSearch::new(query, searching, chats, matches))
+            }
+            Event::Panel { session, query, sections, searching } => {
+                self.panel_ranking = Some(Rc::new(PanelRanking { session, query, sections, searching }))
             }
             Event::Gateway { gateway } => self.apply_gateway(*gateway),
             Event::Found { thread_id, query, count, current, rows, .. } => {

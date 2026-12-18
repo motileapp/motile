@@ -77,20 +77,31 @@ pub fn query_from(selected: Option<String>) -> Option<String> {
 
 /// The runs of a line with the range in `color`.
 pub fn recolor(runs: Vec<TextRun>, range: &Range<usize>, color: Hsla) -> Vec<TextRun> {
-    let mut recolored = Vec::with_capacity(runs.len() + 2);
+    restyle(runs, range, |run| TextRun { color, ..run.clone() })
+}
+
+/// The runs of a line with the range on a fill of `color`.
+pub fn backed(runs: Vec<TextRun>, range: &Range<usize>, color: Hsla) -> Vec<TextRun> {
+    restyle(runs, range, |run| TextRun { background_color: Some(color), ..run.clone() })
+}
+
+fn restyle(runs: Vec<TextRun>, range: &Range<usize>, lit: impl Fn(&TextRun) -> TextRun) -> Vec<TextRun> {
+    let mut restyled = Vec::with_capacity(runs.len() + 2);
     let mut at = 0;
     for run in runs {
         let (start, end) = (at, at + run.len);
         at = end;
         let lit_start = range.start.clamp(start, end);
         let lit_end = range.end.clamp(lit_start, end);
-        for (len, color) in [(lit_start - start, run.color), (lit_end - lit_start, color), (end - lit_end, run.color)] {
+        for (len, style) in
+            [(lit_start - start, run.clone()), (lit_end - lit_start, lit(&run)), (end - lit_end, run.clone())]
+        {
             if len > 0 {
-                recolored.push(TextRun { len, color, ..run.clone() });
+                restyled.push(TextRun { len, ..style });
             }
         }
     }
-    recolored
+    restyled
 }
 
 /// The matches found, in the document's order, and which of them are on each line.

@@ -140,8 +140,10 @@ fun SearchResultRow(
                     is SearchResult.Group -> GroupFaces(result.group.faces, iconSize(text = TextSize.Sm))
                     else -> ProjectIcon(project, Modifier.opacity(Opacity.Disabled, on = isDone && !lit), size = iconSize(text = TextSize.Sm))
                 }
+                val named = result.titleParts
                 Text(
-                    title, Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
+                    if (named != null) matchedText(named, SpanStyle(color = palette.foreground, fontWeight = FontWeight.SemiBold)) else AnnotatedString(title),
+                    Modifier.weight(1f).padding(start = 6.dp, end = 6.dp), size = TextSize.Sm, weight = FontWeight.Medium, maxLines = 1,
                     color = rowText(unlit = if (isDone) palette.mutedStrongerForeground else palette.mutedForeground),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -190,6 +192,13 @@ private fun ResultStatus(result: SearchResult, jump: String?) {
         }
         is SearchResult.Bot -> if (jump != null) CompositionLocalProvider(LocalForeground provides palette.foreground) { KeyCaps(listOf(jump)) } else BotStatus(result.bot)
         is SearchResult.Group -> if (jump != null) CompositionLocalProvider(LocalForeground provides palette.foreground) { KeyCaps(listOf(jump)) } else GroupStatus(result.group)
+    }
+}
+
+/** The parts in one string, what fits the search in the `matched` style. */
+fun matchedText(parts: List<MessageMatch.Part>, matched: SpanStyle): AnnotatedString = buildAnnotatedString {
+    for (part in parts) {
+        if (part.matched) withStyle(matched) { append(part.text) } else append(part.text)
     }
 }
 

@@ -33,6 +33,7 @@ pub mod pacing;
 pub mod pages;
 pub mod platform;
 pub mod pricing;
+pub mod project_search;
 pub mod pull_request_commands;
 pub mod pull_requests;
 pub mod relocate;

@@ -506,6 +506,9 @@ private final class Demo {
         store.openPanel(.threads)
         await wait(0.6)
         await shoot("09-panel-threads")
+        store.openPanel(.files)
+        await wait(1)
+        await shoot("09-panel-files")
         store.closePanel()
 
         // Archiving the first thread moves it to the Archived shelf.

@@ -3,7 +3,9 @@ package app.motile.commandpanel
 import app.motile.platform.Symbol
 import app.motile.core.Project as ProjectInfo
 import app.motile.core.BotInfo
+import app.motile.core.FoundContents
 import app.motile.core.GroupInfo
+import app.motile.core.MessageMatch
 import app.motile.core.ProjectImage
 
 internal class PanelSection(val title: String, val items: List<PanelItem>)
@@ -16,6 +18,15 @@ internal sealed interface PanelIcon {
     data class Image(val image: ProjectImage, val project: ProjectInfo) : PanelIcon
     data class Bot(val bot: BotInfo) : PanelIcon
     data class Group(val group: GroupInfo) : PanelIcon
+}
+
+/** What a search found besides the title: words before it, then the parts with what fits set off. */
+internal class FoundDetail(val lead: String, val parts: List<MessageMatch.Part>, val cutInMiddle: Boolean = false)
+
+/** A row of what a search through the files' contents found: a file's heading, or one of its lines. */
+internal sealed interface ContentRow {
+    data class Heading(val file: FoundContents.File) : ContentRow
+    data class Line(val line: FoundContents.Line) : ContentRow
 }
 
 internal class PanelItem(
@@ -44,8 +55,15 @@ internal class PanelItem(
     var busy = false
     /** Stands in for a row that is on its way, with as many lines of text. */
     var placeholderLines = 0
+    /** The title with what fits the search set off, in place of `title`. */
+    var titleParts: List<MessageMatch.Part>? = null
+    /** Shown in place of the detail. */
+    var found: FoundDetail? = null
+    /** Words it is found by that it doesn't show. */
+    var keywords: List<String> = emptyList()
+    var content: ContentRow? = null
 
-    val selectable: Boolean get() = !off && placeholderLines == 0
+    val selectable: Boolean get() = !off && placeholderLines == 0 && content !is ContentRow.Heading
 
     companion object {
         fun placeholder(position: Int, lines: Int) = PanelItem("placeholder-$position", "", "", PanelIcon.Glyph(Symbol.Folder)) {}.apply {

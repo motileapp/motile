@@ -424,16 +424,7 @@ private enum SidebarItem: Identifiable {
 }
 #endif
 
-/// Whether a thread's title, project or pull request matches what is being searched for.
 extension AppStore {
-    func matches(_ thread: ThreadInfo, search: String) -> Bool {
-        guard !search.isEmpty else { return true }
-        let project = project(thread.projectID)
-        let pullRequest = project?.pullRequest(of: thread)
-        let names = [thread.title, project?.name, pullRequest.map { "#\($0.number)" }, pullRequest?.title, pullRequest?.url]
-        return names.contains { $0?.localizedCaseInsensitiveContains(search) == true }
-    }
-
     /// The drafts whose text or project matches what is being searched for.
     func searched(_ drafts: [ListedDraft], for search: String) -> [ListedDraft] {
         guard !search.isEmpty else { return drafts }

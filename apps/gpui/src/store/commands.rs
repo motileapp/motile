@@ -110,9 +110,7 @@ impl Store {
         if !self.is_searching_threads() {
             return self.top_threads().next().is_some();
         }
-        let search = self.sidebar.search.trim();
-        let found = &self.sidebar.message_search.matches;
-        self.all_threads().any(|thread| found.contains_key(&thread.id) || self.matches(thread, search))
+        self.found_threads()
     }
 
     /// The keys that open the thread at `index` among `jump_threads`, drawn on its row while
@@ -190,6 +188,9 @@ impl Store {
             "dictation.cancel" if self.dictation_shown() => self.cancel_dictation(),
             "commandPalette.toggle" => return self.toggle_panel(PanelPage::Commands),
             "threadPicker.toggle" => return self.toggle_panel(PanelPage::Threads),
+            "filePicker.toggle" => return self.toggle_panel(PanelPage::Files),
+            "projectSearch.toggle" => return self.toggle_panel(PanelPage::Contents),
+            "appearance.choose" => return self.toggle_panel(PanelPage::Appearance),
             "search.focus" => {
                 if self.panel.is_some() {
                     return false;
@@ -415,9 +416,9 @@ impl Store {
         true
     }
 
-    /// Opens the command panel on the page, or closes it when it is already there.
+    /// Opens the command panel on the page, or closes it when it shows that page.
     fn toggle_panel(&mut self, page: PanelPage) -> bool {
-        if self.panel.as_ref() == Some(&page) {
+        if self.panel_shown.as_ref() == Some(&page) {
             self.close_panel();
             return true;
         }

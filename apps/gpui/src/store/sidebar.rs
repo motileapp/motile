@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use motile_core::api::{Command, Section};
-use motile_core::search::MatchView;
+use motile_core::palette::{Row, RowKind};
+use motile_core::search::{MatchView, Part};
 use motile_protocol::wire::{Agent, ThreadChange};
 use serde::{Deserialize, Serialize};
 
@@ -63,19 +64,22 @@ pub struct SidebarState {
     undo_ends_at: Option<Instant>,
 }
 
-/// What the servers found in the threads' messages for the search, by thread.
+/// The threads, bots and group chats whose names have what is searched for, and what the
+/// servers found in the threads' messages, by thread.
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct MessageSearch {
     pub query: String,
     /// Some server may still answer.
     pub searching: bool,
+    /// Found by their names, best first, as the core ranks them.
+    pub chats: Vec<Row>,
     pub matches: HashMap<String, MatchView>,
     /// The threads found, best first, then what servers that answered later found.
     pub order: Vec<String>,
 }
 
 impl MessageSearch {
-    pub fn new(query: String, searching: bool, matches: Vec<MatchView>) -> Self {
+    pub fn new(query: String, searching: bool, chats: Vec<Row>, matches: Vec<MatchView>) -> Self {
         let mut found = HashMap::new();
         let mut order = Vec::new();
         for matched in matches {
@@ -84,37 +88,37 @@ impl MessageSearch {
                 found.insert(matched.thread_id.clone(), matched);
             }
         }
-        Self { query, searching, matches: found, order }
+        Self { query, searching, chats, matches: found, order }
     }
 }
 
-/// A draft or a thread the search found, with the message it was found by when its title, its
-/// project and its pull request don't have what was searched for.
+/// A draft or a thread the search found: with its title's parts, what fits set off, when found by
+/// its name, or with the message it was found by.
 #[derive(Clone, Debug)]
 pub enum SearchResult {
     Draft(ListedDraft),
-    Thread(Box<ThreadInfo>, Option<MatchView>),
+    Thread(Box<ThreadInfo>, Option<MatchView>, Vec<Part>),
 }
 
 impl SearchResult {
     pub fn id(&self) -> String {
         match self {
             SearchResult::Draft(listed) => format!("draft:{}", listed.draft.id),
-            SearchResult::Thread(thread, _) => thread.id.clone(),
+            SearchResult::Thread(thread, ..) => thread.id.clone(),
         }
     }
 
     pub fn selection(&self) -> Selection {
         match self {
             SearchResult::Draft(listed) => Selection::Draft(listed.draft.id.clone()),
-            SearchResult::Thread(thread, _) => Selection::Thread(thread.id.clone()),
+            SearchResult::Thread(thread, ..) => Selection::Thread(thread.id.clone()),
         }
     }
 
     pub fn thread(&self) -> Option<&ThreadInfo> {
         match self {
             SearchResult::Draft(_) => None,
-            SearchResult::Thread(thread, _) => Some(thread.as_ref()),
+            SearchResult::Thread(thread, ..) => Some(thread.as_ref()),
         }
     }
 }
@@ -148,21 +152,16 @@ impl Store {
         !self.trimmed_search().is_empty()
     }
 
-    /// Whether a thread's title, project or pull request matches what is being searched for.
-    pub fn matches(&self, thread: &ThreadInfo, search: &str) -> bool {
-        if search.is_empty() {
-            return true;
-        }
-        let project = self.project(Some(&thread.project_id));
-        let pull_request = project.and_then(|project| project.pull_request(thread));
-        let names = [
-            Some(thread.title.clone()),
-            project.map(|project| project.name.clone()),
-            pull_request.as_ref().map(|pull_request| format!("#{}", pull_request.number)),
-            pull_request.as_ref().map(|pull_request| pull_request.title.clone()),
-            pull_request.as_ref().map(|pull_request| pull_request.url.clone()),
-        ];
-        names.into_iter().flatten().any(|name| contains(&name, search))
+    /// The thread of a chat the search found by its name: the thread's own, or a bot's or a
+    /// group chat's chat.
+    pub fn found_chat_thread(&self, row: &Row) -> Option<&ThreadInfo> {
+        let thread_id = match row.kind {
+            RowKind::Thread => row.id.as_str(),
+            RowKind::Bot => self.bot(&row.id)?.bot.chat_id.as_str(),
+            RowKind::Group => self.group(&row.id)?.group.chat_id.as_str(),
+            RowKind::Item => return None,
+        };
+        self.threads.get(thread_id)
     }
 
     /// The drafts whose text or project matches what is being searched for.
@@ -180,30 +179,47 @@ impl Store {
     }
 
     /// What the sidebar lists while it searches, in one list: the drafts, the threads and the bots'
-    /// and group chats' chats found by their title, project or pull request, active before done,
-    /// then the ones found by a message. What the servers find later only ever comes below.
+    /// and group chats' chats found by their names, as the core ranks them, then the ones found by
+    /// a message. What the servers find later only ever comes below.
     pub fn search_results(&self) -> Vec<SearchResult> {
         let search = self.trimmed_search();
         if search.is_empty() {
             return Vec::new();
         }
         let threads = || self.all_threads().chain(self.sleeping_chats());
-        let named: Vec<&ThreadInfo> = threads().filter(|thread| self.matches(thread, search)).collect();
-        let message_search = &self.sidebar.message_search;
-        let found = &message_search.matches;
         let by_id: HashMap<&str, &ThreadInfo> = threads().map(|thread| (thread.id.as_str(), thread)).collect();
+        let message_search = &self.sidebar.message_search;
+        let named: Vec<(&ThreadInfo, &Row)> = message_search
+            .chats
+            .iter()
+            .filter_map(|row| Some((*by_id.get(self.found_chat_thread(row)?.id.as_str())?, row)))
+            .collect();
+        let found = &message_search.matches;
         let by_message = message_search
             .order
             .iter()
-            .filter(|id| !named.iter().any(|named| &named.id == *id))
+            .filter(|id| !named.iter().any(|(named, _)| &named.id == *id))
             .filter_map(|id| by_id.get(id.as_str()).copied());
         let mut results: Vec<SearchResult> =
             self.searched(self.listed_drafts(), search).into_iter().map(SearchResult::Draft).collect();
-        results.extend(named.iter().map(|thread| SearchResult::Thread(Box::new((*thread).clone()), None)));
         results.extend(
-            by_message.map(|thread| SearchResult::Thread(Box::new(thread.clone()), found.get(&thread.id).cloned())),
+            named
+                .iter()
+                .map(|(thread, row)| SearchResult::Thread(Box::new((*thread).clone()), None, row.title.clone())),
+        );
+        results.extend(
+            by_message.map(|thread| {
+                SearchResult::Thread(Box::new(thread.clone()), found.get(&thread.id).cloned(), Vec::new())
+            }),
         );
         results
+    }
+
+    /// Whether the search found any thread, without listing them.
+    pub fn found_threads(&self) -> bool {
+        let message_search = &self.sidebar.message_search;
+        let named = message_search.chats.iter().any(|row| self.found_chat_thread(row).is_some());
+        named || message_search.order.iter().any(|id| self.threads.contains_key(id))
     }
 
     /// Opens what the search found and ends the search, then shows it in the sidebar. A thread
@@ -213,7 +229,7 @@ impl Store {
         self.select(result.selection(), cx);
         self.set_thread_search(String::new());
         self.sidebar.revealed_thread_id = result.thread().map(|thread| thread.id.clone());
-        let SearchResult::Thread(_, Some(found)) = result else { return };
+        let SearchResult::Thread(_, Some(found), _) = result else { return };
         let item_id = Some(found.item_id.clone()).filter(|item_id| !item_id.is_empty());
         self.light_found(search, item_id, cx);
     }

@@ -6,6 +6,23 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.motile.core.AppStore
+import app.motile.core.Appearance
+import app.motile.core.BotInfo
+import app.motile.core.ChipFile
+import app.motile.core.ContentOptions
+import app.motile.core.FoundContents
+import app.motile.core.FoundPaths
+import app.motile.core.GroupInfo
+import app.motile.core.PanelRanking
+import app.motile.core.SettingsEntry
+import app.motile.core.SettingsSection
+import app.motile.core.lightFound
+import app.motile.core.panelPicked
+import app.motile.core.rankPanel
+import app.motile.core.searchContents
+import app.motile.core.searchPaths
+import app.motile.core.searchedFolder
+import app.motile.panel.FileSymbol
 import app.motile.core.FolderListing
 import app.motile.core.GitHubState
 import app.motile.core.PanelPage
@@ -67,6 +84,22 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         private set
     /** What closes the panel in a stack: leaves it for the page it was pushed from. */
     var leave: () -> Unit = {}
+    /** The panel's number with the core, which ranks what it offers. */
+    private val session = ++sessions
+    /** What the core ranked for the page, kept while it ranks what is typed since. */
+    var ranking by mutableStateOf<PanelRanking?>(null)
+        private set
+    /** The files whose paths fit the search on Go to File. Missing while they are asked for. */
+    var paths by mutableStateOf<FoundPaths?>(null)
+        private set
+    /** The lines of the files that fit the search on Search Project Contents. */
+    var contents by mutableStateOf<FoundContents?>(null)
+        private set
+    var options by mutableStateOf(ContentOptions())
+        private set
+    /** A server is asked for what is listed, and hasn't answered yet. */
+    var waiting by mutableStateOf(false)
+        private set
 
     val page: PanelPage get() = pages.lastOrNull() ?: PanelPage.Commands
 
@@ -78,6 +111,13 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         highlighted = startIndex
         if (store.panelNotice != null) store.panelNotice = null
         if (store.projectTaken != null) store.projectTaken = null
+        browse()
+        rank()
+    }
+
+    fun changeOptions(new: ContentOptions) {
+        if (new == options) return
+        options = new
         browse()
     }
 
@@ -126,6 +166,9 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         copied = false
         listing = null
         images = null
+        paths = null
+        contents = null
+        ranking = null
         browseError = null
         val page = page
         val start = if (page is PanelPage.Folder) "~/" else ""
@@ -136,6 +179,38 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         }
         query = start
         browse()
+        rank()
+    }
+
+    /** Asks the core to rank what the page offers for the search, with the chats. */
+    private fun rank() {
+        val page = page
+        if (!ranks(page)) return
+        val items = offered(page).map { it.json }
+        val current = store.selectedBot?.id ?: store.selectedGroup?.id ?: store.selectedThread?.id
+        store.rankPanel(session, query, items, if (page == PanelPage.Commands) "recent" else "all", current)
+    }
+
+    /** Takes what the core ranked, when it is for this panel and what is typed now. The highlight starts over for a new search. */
+    fun ranked(new: PanelRanking) {
+        if (new.session != session || new.query != query || !ranks(page)) return
+        val fresh = ranking?.query != new.query
+        ranking = new
+        if (fresh) highlighted = startIndex
+    }
+
+    /** Runs the selectable row at `number`, from 1. */
+    fun runNumber(number: Int) {
+        val item = sections(page).flatMap { it.items }.firstOrNull { it.selectable && it.index == number - 1 } ?: return
+        run(item)
+    }
+
+    /** Tab on the folder page goes into the highlighted folder, as Enter does. Whether the page takes it. */
+    fun complete(): Boolean {
+        if (page !is PanelPage.Folder) return false
+        val item = sections(page).flatMap { it.items }.firstOrNull { it.index == highlighted && it.selectable } ?: return true
+        if (item.keepsOpen) run(item)
+        return true
     }
 
     fun steer(step: Int) {
@@ -144,9 +219,13 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         steered = true
     }
 
-    /** The highlight starts on the first project, past "No project". */
+    /** The highlight starts on the first project, past "No project", or on the appearance chosen. */
     private val startIndex: Int
-        get() = sections(page).flatMap { it.items }.firstOrNull { it.selectable && !it.oneLine }?.index ?: 0
+        get() {
+            val items = sections(page).flatMap { it.items }
+            val first = if (page == PanelPage.Appearance) items.firstOrNull { it.note != null } else items.firstOrNull { it.selectable && !it.oneLine }
+            return first?.index ?: 0
+        }
 
     fun runHighlighted() {
         val item = sections(page).flatMap { it.items }.firstOrNull { it.index == highlighted } ?: return
@@ -155,28 +234,50 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     fun run(item: PanelItem) {
         if (!item.selectable) return
+        if (ranks(page) && query.isNotBlank()) store.panelPicked(query, item.id)
         if (!item.keepsOpen) close()
         item.action()
     }
 
-    /** Asks for the folders under the typed path, or the images that fit the search. Placeholders take the place of what is shown when the answer takes a while. */
+    /**
+     * Asks for the folders under the typed path, the images, the files or the lines that fit the
+     * search. Placeholders take the place of what is shown when the answer takes a while, but the
+     * lines, which stay while their search says it goes on.
+     */
     private fun browse() {
         if (!lists(page)) return
         browsesAsked += 1
         val asked = browsesAsked
+        val folder = store.searchedFolder
         when (val page = page) {
             is PanelPage.Folder -> store.browse(page.serverID, query) { result -> answered(asked, result) { listing = it } }
             is PanelPage.Icon -> {
                 val project = store.project(page.projectID) ?: return
                 store.images(project, query) { result -> answered(asked, result) { images = it } }
             }
+            PanelPage.Files -> {
+                folder ?: return
+                store.searchPaths(folder, query) { result -> answered(asked, result) { paths = it } }
+            }
+            PanelPage.Contents -> {
+                if (folder == null || query.isEmpty()) {
+                    browsesAnswered = asked
+                    waiting = false
+                    contents = null
+                    browseError = null
+                    return
+                }
+                store.searchContents(folder, query, options) { result -> answered(asked, result) { contents = it } }
+            }
             else -> return
         }
+        waiting = true
         scope.launch {
-            delay(150)
-            if (asked != browsesAsked || browsesAnswered >= asked) return@launch
+            delay(if (page == PanelPage.Files || page == PanelPage.Contents) 400 else 150)
+            if (asked != browsesAsked || browsesAnswered >= asked || page == PanelPage.Contents) return@launch
             listing = null
             images = null
+            paths = null
             browseError = null
         }
     }
@@ -185,6 +286,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     private fun <Found> answered(asked: Int, result: Result<Found>, keep: (Found?) -> Unit) {
         if (asked != browsesAsked) return
         browsesAnswered = asked
+        waiting = false
         result.onSuccess {
             keep(it)
             browseError = null
@@ -196,7 +298,11 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     /** Whether the page lists what a server answers as the search changes. */
-    fun lists(page: PanelPage): Boolean = page is PanelPage.Folder || page is PanelPage.Icon
+    fun lists(page: PanelPage): Boolean =
+        page is PanelPage.Folder || page is PanelPage.Icon || page == PanelPage.Files || page == PanelPage.Contents
+
+    /** Whether the core ranks what the page offers, with the chats. */
+    fun ranks(page: PanelPage): Boolean = page == PanelPage.Commands || page == PanelPage.Threads
 
     // What is shown
 
@@ -212,6 +318,9 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         is PanelPage.Folder -> "Local Folder"
         is PanelPage.Icon -> "Project Icon"
         PanelPage.NewBot -> "New Bot"
+        PanelPage.Files -> "Go to File"
+        PanelPage.Contents -> "Search Contents"
+        PanelPage.Appearance -> "Appearance"
     }
 
     fun prompt(page: PanelPage): String = when (page) {
@@ -227,6 +336,9 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         is PanelPage.Folder -> "Path on ${serverName(page.serverID)}"
         is PanelPage.Icon -> "Search the images in ${store.project(page.projectID)?.name ?: "the project"}"
         PanelPage.NewBot -> "Bot name"
+        PanelPage.Files -> "Search files by name"
+        PanelPage.Contents -> "Search in files"
+        PanelPage.Appearance -> "Choose an appearance"
     }
 
     /** What a server refused, or why it couldn't list the repositories again. */
@@ -235,12 +347,47 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         return store.panelNotice ?: store.repoErrors[page.serverID]
     }
 
-    fun emptyText(page: PanelPage): String = when (page) {
+    /** What an empty page says, nothing while what it lists is still on its way. */
+    fun emptyText(page: PanelPage): String? = when (page) {
         is PanelPage.Folder -> browseError ?: "No folders found"
         is PanelPage.Icon -> browseError ?: "No images found"
         is PanelPage.GitHub -> store.repoErrors[page.serverID] ?: "No repository found"
+        PanelPage.Commands, PanelPage.Threads -> when {
+            ranking == null -> null
+            query.trimStart().startsWith(">") -> "No matching commands."
+            page == PanelPage.Commands -> "No matching commands, projects or threads."
+            else -> "Nothing found"
+        }
+        PanelPage.Files -> when {
+            store.searchedFolder == null -> NO_FOLDER
+            browseError != null -> browseError
+            query.isEmpty() -> "No files found."
+            else -> "No matching files."
+        }
+        PanelPage.Contents -> when {
+            store.searchedFolder == null -> NO_FOLDER
+            query.isEmpty() -> "Type to search across your project."
+            browseError != null -> browseError
+            contents == null -> null
+            else -> "No results found."
+        }
         else -> "Nothing found"
     }
+
+    /** Whether there is something to type in: Go to File and Search Project Contents need a folder to search. */
+    fun canType(page: PanelPage): Boolean = (page != PanelPage.Files && page != PanelPage.Contents) || store.searchedFolder != null
+
+    /** What the search through the files' contents found, or that it goes on. */
+    val contentStatus: ContentStatus?
+        get() {
+            if (page != PanelPage.Contents || query.isEmpty() || store.searchedFolder == null) return null
+            if (waiting) return ContentStatus.Searching
+            val found = contents ?: return null
+            if (found.invalidRegex) return ContentStatus.InvalidRegex
+            val results = "${found.matches}${if (found.truncated) "+" else ""} ${if (found.matches == 1 && !found.truncated) "result" else "results"}"
+            val files = found.files.size
+            return ContentStatus.Counted("$results in $files ${if (files == 1) "file" else "files"}")
+        }
 
     // What is offered
 
@@ -255,19 +402,19 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 PanelSection("Without a Project", noProjectItems { store.setNewThreadProject(it.id) }),
                 PanelSection("Projects", projectItems { store.setNewThreadProject(it.id) } + addProject),
             )
-            PanelPage.Threads -> listOf(PanelSection("Chats and Threads", botItems + groupItems + threadItems))
-            // The sheet hides the thread, so its actions stay on the thread's screen. Searching from here looks through everything.
-            PanelPage.Commands -> buildList {
-                add(PanelSection("This Bot", botCommands))
-                add(PanelSection("This Group", groupCommands))
-                add(PanelSection("Commands", commands))
-                if (query.isEmpty()) return@buildList
-                add(PanelSection("Bots", botItems))
-                add(PanelSection("Group Chats", groupItems))
-                add(PanelSection("Threads", threadItems))
-                add(PanelSection("Start a Thread In", projectItems { store.startNewThread(it) }))
-                add(PanelSection("Without a Project", noProjectItems { store.startNewThread(it) }))
+            PanelPage.Commands, PanelPage.Threads -> {
+                narrows = false
+                rankedSections(page)
             }
+            PanelPage.Files -> {
+                narrows = false
+                listOf(PanelSection(folderName, fileItems))
+            }
+            PanelPage.Contents -> {
+                narrows = false
+                listOf(PanelSection(folderName, contentItems))
+            }
+            PanelPage.Appearance -> listOf(PanelSection("Appearance", appearanceItems))
             PanelPage.Servers -> listOf(PanelSection("Servers", serverItems))
             is PanelPage.Sources -> {
                 val title = if (store.servers.size > 1) "Add a Project on ${serverName(page.serverID)}" else "Add a Project"
@@ -310,6 +457,55 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 index += 1
             }
             PanelSection(section.title, items)
+        }
+    }
+
+    /** What the page offers the core to rank, each with its kind and the section it is listed in. */
+    private fun offered(page: PanelPage): List<Offered> {
+        if (page != PanelPage.Commands) return emptyList()
+        fun List<PanelItem>.offered(kind: String, section: String) = map { Offered(it, kind, section) }
+        // The sheet hides the thread, so its actions stay on the thread's screen. Searching from here looks through everything.
+        return botCommands.offered("command", "This Bot") +
+            groupCommands.offered("command", "This Group") +
+            commands.offered("command", "Commands") +
+            projectItems { store.startNewThread(it) }.offered("project", "Start a Thread In") +
+            noProjectItems { store.startNewThread(it) }.offered("project", "Without a Project") +
+            suggestions.offered("suggestion", "Suggestions") +
+            settingItems.offered("setting", "Settings")
+    }
+
+    /** The sections the core ranked, each row the page's item or the chat it names. One that is gone is left out. */
+    private fun rankedSections(page: PanelPage): List<PanelSection> {
+        val ranking = ranking ?: return emptyList()
+        val offered = offered(page).associate { it.item.id to it.item }
+        return ranking.sections.map { section -> PanelSection(section.title, section.rows.mapNotNull { rankedItem(it, offered) }) }
+    }
+
+    private fun rankedItem(row: PanelRanking.Row, offered: Map<String, PanelItem>): PanelItem? {
+        val item = when (row.kind) {
+            PanelRanking.Kind.Item -> offered[row.id]
+            PanelRanking.Kind.Thread -> store.anyThread(row.id)?.let(::threadItem)
+            PanelRanking.Kind.Bot -> store.bots[row.id]?.let(::botItem)
+            PanelRanking.Kind.Group -> store.groups[row.id]?.let(::groupItem)
+        } ?: return null
+        item.titleParts = row.title
+        val message = row.message
+        val hint = row.hint
+        item.found = when {
+            message != null -> FoundDetail(if (message.byUser) "You: " else "Agent: ", message.parts)
+            hint != null -> FoundDetail("${hint.label} · ", hint.parts)
+            row.detail.isNotEmpty() -> FoundDetail("", row.detail)
+            else -> null
+        }
+        if (message == null || row.kind == PanelRanking.Kind.Item) return item
+        val opens = item.action
+        val searched = query.trim()
+        return PanelItem(item.id, item.title, item.detail, item.icon) {
+            opens()
+            store.lightFound(searched, message.itemID)
+        }.apply {
+            titleParts = item.titleParts
+            found = item.found
         }
     }
 
@@ -507,30 +703,98 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 .joinToString(" · ") { (count, word) -> "$count $word${if (count == 1) "" else "s"}" }
         }
 
-    /** The bots, awake first, each with what it said last. */
-    private val botItems: List<PanelItem>
-        get() = (store.activeBots + store.workingBots + store.sleepingBots).map { bot ->
-            val state = when {
-                bot.isAsleep -> "resting"
-                bot.needsYou -> "needs you"
-                bot.chat.working -> "working"
-                else -> bot.lastAt?.let { Time.ago(it) } ?: "new"
-            }
-            val said = bot.preview.ifEmpty { "Bot" }
-            PanelItem("bot-${bot.id}", bot.name, "$said · $state", PanelIcon.Bot(bot)) { store.reveal(bot.chatID) }.apply { detailParts = listOf(said, state) }
+    /** A bot, with what it said last. */
+    private fun botItem(bot: BotInfo): PanelItem {
+        val state = when {
+            bot.isAsleep -> "resting"
+            bot.needsYou -> "needs you"
+            bot.chat.working -> "working"
+            else -> bot.lastAt?.let { Time.ago(it) } ?: "new"
+        }
+        val said = bot.preview.ifEmpty { "Bot" }
+        return PanelItem(bot.id, bot.name, "$said · $state", PanelIcon.Bot(bot)) { store.reveal(bot.chatID) }.apply { detailParts = listOf(said, state) }
+    }
+
+    /** A group chat, with who said what last. */
+    private fun groupItem(group: GroupInfo): PanelItem {
+        val state = when {
+            group.isAsleep -> "resting"
+            group.needsYou -> "needs you"
+            group.chat.working -> "working"
+            else -> group.lastAt?.let { Time.ago(it) } ?: "new"
+        }
+        val said = group.preview.ifEmpty { group.subtitle }
+        return PanelItem(group.id, group.title, "$said · $state", PanelIcon.Group(group)) { store.reveal(group.chatID) }.apply { detailParts = listOf(said, state) }
+    }
+
+    /** The name of the folder Go to File and Search Project Contents look through. */
+    private val folderName: String
+        get() {
+            val folder = store.searchedFolder ?: return "Files"
+            return store.project(folder.projectID)?.takeIf { !it.noProject }?.name ?: folder.name
         }
 
-    /** The group chats, awake first, each with who said what last. */
-    private val groupItems: List<PanelItem>
-        get() = (store.activeGroups + store.workingGroups + store.sleepingGroups).map { group ->
-            val state = when {
-                group.isAsleep -> "resting"
-                group.needsYou -> "needs you"
-                group.chat.working -> "working"
-                else -> group.lastAt?.let { Time.ago(it) } ?: "new"
+    private val fileItems: List<PanelItem>
+        get() {
+            if (store.searchedFolder == null) return emptyList()
+            val listed = paths ?: return if (browseError == null) (0 until 8).map { PanelItem.placeholder(it, lines = 2) } else emptyList()
+            return listed.files.map { file ->
+                PanelItem("file:${file.path}", file.name.joinToString("") { it.text }, "", PanelIcon.Glyph(FileSymbol.symbol(file.path))) {
+                    store.openLinkedFile(ChipFile(file.path))
+                }.apply {
+                    titleParts = file.name
+                    if (file.folder.isNotEmpty()) found = FoundDetail("", file.folder, cutInMiddle = true)
+                }
             }
-            val said = group.preview.ifEmpty { group.subtitle }
-            PanelItem("group-${group.id}", group.title, "$said · $state", PanelIcon.Group(group)) { store.reveal(group.chatID) }.apply { detailParts = listOf(said, state) }
+        }
+
+    /** Each file's heading, then its lines that fit. */
+    private val contentItems: List<PanelItem>
+        get() {
+            val listed = contents?.takeIf { store.searchedFolder != null && query.isNotEmpty() } ?: return emptyList()
+            return listed.files.flatMap { file ->
+                val heading = PanelItem("file:${file.path}", file.name, file.folder, PanelIcon.Glyph(FileSymbol.symbol(file.path))) {}.apply {
+                    content = ContentRow.Heading(file)
+                }
+                listOf(heading) + file.lines.map { line ->
+                    PanelItem("line:${file.path}:${line.line}", line.text, file.path, PanelIcon.Glyph(Symbol.File)) {
+                        store.openLinkedFile(ChipFile(file.path, line.line))
+                    }.apply { content = ContentRow.Line(line) }
+                }
+            }
+        }
+
+    private val appearanceItems: List<PanelItem>
+        get() = Appearance.entries.map { appearance ->
+            PanelItem("appearance-${appearance.raw}", appearance.label, "", PanelIcon.Glyph(appearance.symbol)) { Appearance.choose(appearance) }.apply {
+                oneLine = true
+                note = if (appearance == Appearance.chosen) "Current" else null
+            }
+        }
+
+    /** A page's choices offered at the top, only to a search: the appearances, and adding a project on each server when there are several. */
+    private val suggestions: List<PanelItem>
+        get() {
+            val appearances = Appearance.entries.map { appearance ->
+                PanelItem("appearance-${appearance.raw}", "Appearance: ${appearance.label}", "", PanelIcon.Glyph(appearance.symbol)) { Appearance.choose(appearance) }.apply {
+                    note = if (appearance == Appearance.chosen) "Current" else null
+                }
+            }
+            val connected = store.servers.filter { it.state == Server.State.Connected }
+            if (connected.size < 2) return appearances
+            return appearances + connected.map { server ->
+                PanelItem("add-project-on-${server.id}", "Add a Project on ${server.shortName}", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
+                    open(PanelPage.Sources(server.id))
+                }
+            }
+        }
+
+    /** Every group of the settings, found by its words and its section's title. */
+    private val settingItems: List<PanelItem>
+        get() = SettingsEntry.all.filter { it.section in SettingsSection.shown }.map { entry ->
+            PanelItem("setting-${entry.id}", entry.title, entry.section.title, PanelIcon.Glyph(entry.section.symbol)) { store.openFoundSetting(entry) }.apply {
+                keywords = entry.keywords.split(" ").filter { it.isNotEmpty() } + entry.section.title
+            }
         }
 
     /** A bot named as typed, on each server it can be made on, and the sheet that picks its face. */
@@ -605,13 +869,6 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             return items
         }
 
-    /** The threads, then the ones agents started, each saying which thread started it, and the side chats, each saying whose it is. */
-    private val threadItems: List<PanelItem>
-        get() {
-            val started = store.startedThreads.values.sortedByDescending { it.updatedAt }
-            return (store.allThreads + started).map(::threadItem)
-        }
-
     private fun threadItem(thread: ThreadInfo): PanelItem {
         val project = store.project(thread.projectID)
         val name = project?.name ?: ServerPath.name(thread.cwd)
@@ -627,7 +884,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             thread.monitoring -> "monitoring"
             else -> thread.interruption?.word ?: Time.ago(thread.updatedAt)
         }
-        return PanelItem("thread-${thread.id}", thread.title, "$name$from · $state", PanelIcon.Project(project)) {
+        return PanelItem(thread.id, thread.title, "$name$from · $state", PanelIcon.Project(project)) {
             if (thread.side) store.openSideChat(thread.id) else store.reveal(thread.id)
         }
     }
@@ -664,6 +921,19 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 PanelItem("go-to-thread", "Go To", goToDetail, PanelIcon.Glyph(Symbol.MessageSquareText), keepsOpen = true) {
                     open(PanelPage.Threads)
                 }.keyed("threadPicker.toggle"),
+                store.searchedFolder?.let {
+                    PanelItem("go-to-file", "Go to File", "Open a file of this thread's folder", PanelIcon.Glyph(Symbol.FileSearch), keepsOpen = true) {
+                        open(PanelPage.Files)
+                    }.keyed("filePicker.toggle")
+                },
+                store.searchedFolder?.let {
+                    PanelItem("search-contents", "Search Project Contents", "Find text in this thread's files", PanelIcon.Glyph(Symbol.TextSearch), keepsOpen = true) {
+                        open(PanelPage.Contents)
+                    }.keyed("projectSearch.toggle")
+                },
+                PanelItem("appearance", "Appearance", "System, light or dark", PanelIcon.Glyph(Symbol.SunMoon), keepsOpen = true) {
+                    open(PanelPage.Appearance)
+                }.keyed("appearance.choose"),
                 addProject,
                 PanelItem("add-server", "Add a Server", "A machine that runs your agents", PanelIcon.Glyph(Symbol.Server)) {
                     store.showsAddServer = true
@@ -711,8 +981,32 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
 
     private companion object {
         val repoName = Regex("""[\w.-]+/[\w.-]+""")
+        const val NO_FOLDER = "Open a thread to search its files."
+        /** The panels opened so far, which number each one's session with the core. */
+        var sessions = 0L
     }
 }
+
+/** An item the core ranks, as it is sent. */
+private class Offered(val item: PanelItem, val kind: String, val section: String) {
+    val json: Map<String, Any?>
+        get() = mapOf("id" to item.id, "kind" to kind, "section" to section, "title" to item.title, "keywords" to item.keywords, "detail" to item.detail)
+}
+
+/** What the status line of Search Project Contents says. */
+internal sealed interface ContentStatus {
+    data object Searching : ContentStatus
+    data object InvalidRegex : ContentStatus
+    data class Counted(val text: String) : ContentStatus
+}
+
+/** The symbol of an appearance, as the settings' choice shows it. */
+internal val Appearance.symbol: Symbol
+    get() = when (this) {
+        Appearance.System -> Symbol.Monitor
+        Appearance.Light -> Symbol.Sun
+        Appearance.Dark -> Symbol.Moon
+    }
 
 /** The server whose repositories the page lists. */
 internal val PanelPage.githubID: String? get() = (this as? PanelPage.GitHub)?.serverID
@@ -720,3 +1014,7 @@ internal val PanelPage.githubID: String? get() = (this as? PanelPage.GitHub)?.se
 /** It asks for something to be typed rather than searched. */
 internal val PanelPage.isTyped: Boolean
     get() = this is PanelPage.NewProject || this is PanelPage.Folder || this == PanelPage.NewBot
+
+/** The keyboard comes by itself: the page asks for something to be typed, or searches the files. */
+internal val PanelPage.takesKeyboard: Boolean
+    get() = isTyped || this == PanelPage.Files || this == PanelPage.Contents

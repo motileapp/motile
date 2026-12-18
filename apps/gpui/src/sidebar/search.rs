@@ -4,7 +4,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::search::MatchView;
+use motile_core::search::{MatchView, Part};
 use motile_protocol::wire::Speaker;
 
 use super::bots::FoundChat;
@@ -12,7 +12,7 @@ use super::rows::{quieted, thread_status};
 use super::{BOTTOM_PADDING, FIRST_LINE_HEIGHT, ROW_PADDING, Sidebar, TOP_PADDING, row_margin};
 use crate::models::{ago, last_component};
 use crate::store::SearchResult;
-use crate::theme::{IconSize, Radius, TextSize, colors};
+use crate::theme::{Colors, IconSize, Radius, TextSize, colors};
 use crate::ui::logos::{self, PullRequestLabel};
 use crate::ui::{Highlight, KeyCaps, icons};
 
@@ -41,6 +41,28 @@ fn excerpt(found: &MatchView, agent: &str, cx: &App) -> StyledText {
     StyledText::new(text).with_highlights(runs)
 }
 
+/// The title with what the search found in it set off, when the parts the core sent are of it.
+fn marked_title(title: String, parts: &[Part], c: &Colors) -> AnyElement {
+    let marked = parts.iter().any(|part| part.matched);
+    if !marked || parts.iter().map(|part| part.text.as_str()).collect::<String>() != title {
+        return title.into_any_element();
+    }
+    let mut runs = Vec::new();
+    let mut at = 0;
+    for part in parts {
+        if part.matched {
+            let style = HighlightStyle {
+                color: Some(c.foreground),
+                font_weight: Some(FontWeight::SEMIBOLD),
+                ..Default::default()
+            };
+            runs.push((at..at + part.text.len(), style));
+        }
+        at += part.text.len();
+    }
+    StyledText::new(title).with_highlights(runs).into_any_element()
+}
+
 impl Sidebar {
     /// A result, lit while it is the highlighted one, which the pointer moves as the arrow keys do.
     pub(super) fn result_row(
@@ -57,7 +79,7 @@ impl Sidebar {
             SearchResult::Draft(listed) => {
                 (store.project(listed.draft.project_id.as_deref()).cloned(), listed.preview.clone())
             }
-            SearchResult::Thread(thread, _) => {
+            SearchResult::Thread(thread, ..) => {
                 (store.project(Some(&thread.project_id)).map(|project| project.seen(thread)), thread.title.clone())
             }
         };
@@ -68,6 +90,10 @@ impl Sidebar {
             Some(FoundChat { face, status, preview, speaker }) => (Some(face), Some(status), Some(preview), speaker),
             None => (None, None, None, "Agent".to_string()),
         };
+        let title_parts: &[Part] = match result {
+            SearchResult::Thread(_, _, parts) => parts,
+            SearchResult::Draft(_) => &[],
+        };
         let done = result.thread().is_some_and(|thread| thread.is_archived());
         let title_color = if highlighted {
             c.foreground
@@ -77,7 +103,7 @@ impl Sidebar {
             c.muted_foreground
         };
         let status = match result {
-            SearchResult::Thread(_, _) if chat_status.is_some() => match (jump.clone(), chat_status.take()) {
+            SearchResult::Thread(..) if chat_status.is_some() => match (jump.clone(), chat_status.take()) {
                 (Some(jump), _) => div().text_color(c.foreground).child(KeyCaps::new([jump])),
                 (None, status) => div().children(status),
             },
@@ -88,7 +114,7 @@ impl Sidebar {
                 .text_color(c.muted_foreground)
                 .child(icons::symbol("file", IconSize::Sm))
                 .child(div().text_size(TextSize::Xs).font_weight(FontWeight::MEDIUM).child("Draft")),
-            SearchResult::Thread(thread, _) => {
+            SearchResult::Thread(thread, ..) => {
                 let read_only = store.on_removed_server(thread);
                 let pull_request =
                     project.as_ref().and_then(|project| project.pull_request(thread)).filter(|_| !read_only);
@@ -119,7 +145,7 @@ impl Sidebar {
             }
         };
         let detail = match result {
-            SearchResult::Thread(_, Some(found)) => div().child(excerpt(found, &agent, cx)),
+            SearchResult::Thread(_, Some(found), _) => div().child(excerpt(found, &agent, cx)),
             _ if chat_preview.is_some() => div().text_color(c.muted_stronger_foreground).children(chat_preview),
             _ => {
                 let name = project
@@ -178,7 +204,7 @@ impl Sidebar {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(title_color)
                                     .truncate()
-                                    .child(title),
+                                    .child(marked_title(title, title_parts, c)),
                             )
                             .child(div().flex_1().min_w(px(6.)))
                             .child(div().flex_shrink_0().child(status)),

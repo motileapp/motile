@@ -80,6 +80,7 @@ final class TerminalView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        if window == nil { terminals.focused = false }
         watch()
     }
 
@@ -148,12 +149,14 @@ private final class TerminalCanvas: NSView, NSTextInputClient, NSMenuItemValidat
 
     override func becomeFirstResponder() -> Bool {
         sheet.focused = true
+        terminals?.focused = true
         needsDisplay = true
         return true
     }
 
     override func resignFirstResponder() -> Bool {
         sheet.focused = false
+        terminals?.focused = false
         needsDisplay = true
         return true
     }

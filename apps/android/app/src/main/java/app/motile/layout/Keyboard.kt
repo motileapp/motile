@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalDensity
 import app.motile.core.AppStore
 import app.motile.core.ComposerScope
 import app.motile.core.closeFind
+import app.motile.core.panelCommands
 import app.motile.core.perform
 import app.motile.core.shortcutContext
 import kotlinx.coroutines.delay
@@ -115,6 +116,19 @@ fun AppStore.handleShortcut(event: KeyEvent): Boolean {
         names, command = event.isMetaPressed, control = event.isCtrlPressed, option = event.isAltPressed, shift = event.isShiftPressed, context = context,
     ) ?: return false
     if (command == "dictation.toggle" || command == "dictation.send") return dictationPressed(event, sends = command == "dictation.send")
+    return perform(command)
+}
+
+/** The command panel takes its own keys, but those of the commands that open its pages. */
+fun AppStore.handlePanelShortcut(event: KeyEvent): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val names = keyNames(event)
+    if (names.isEmpty()) return false
+    val context = shortcutContext(KeyboardFocus.composer, KeyboardFocus.editable)
+    val command = shortcuts.command(
+        names, command = event.isMetaPressed, control = event.isCtrlPressed, option = event.isAltPressed, shift = event.isShiftPressed, context = context,
+    ) ?: return false
+    if (command !in panelCommands) return false
     return perform(command)
 }
 

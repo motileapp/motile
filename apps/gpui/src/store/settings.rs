@@ -282,7 +282,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 47] = [
 ];
 
 impl SettingsEntry {
-    fn groups() -> impl Iterator<Item = SettingsEntry> {
+    pub fn groups() -> impl Iterator<Item = SettingsEntry> {
         ENTRIES.iter().map(|(id, title, section, keywords)| SettingsEntry {
             id: id.to_string(),
             title: title.to_string(),
