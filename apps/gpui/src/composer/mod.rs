@@ -867,12 +867,11 @@ impl Composer {
         let connecting = matches!(state, Some(State::Connecting | State::Disconnected));
         let off = state == Some(State::Off);
         let stop_waits = connecting && !sends;
-        let send_variant =
-            match (connecting, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
-                (true, _) => Variant::Waiting,
-                (false, Some(Hold::Send)) => Variant::Stop,
-                (false, _) => Variant::Primary,
-            };
+        let send_variant = match (connecting, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
+            (true, _) => Variant::Waiting,
+            (false, Some(Hold::Send)) => Variant::Stop,
+            (false, _) => Variant::Primary,
+        };
         let steers = store.steers();
         let side_chats = self.scope == ComposerScope::Main && store.starts_side_chats();
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
