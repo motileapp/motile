@@ -113,6 +113,9 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -281,6 +284,9 @@ private class Follower {
     var wasPinned = false
     /** The row that opened or closed and how far below the viewport's start it stood, which it keeps once the core's rows come. */
     var kept: Pair<String, Int>? = null
+    /** The row a reveal placed and how far below the viewport's start it stood, which it keeps as rows come in above it until the user moves the rows, and the entries it was kept for last. */
+    var revealed: Pair<String, Int>? = null
+    var revealedIn: List<Any>? = null
     /** The view has come to rest on the end once since the rows were replaced, and is shown. */
     var settled by mutableStateOf(false)
     var loadingEarlier = false
@@ -459,6 +465,7 @@ fun TranscriptView(
     }
 
     actions.holding = { keeping ->
+        follower.revealed = null
         follower.wasPinned = follower.pinned
         follower.pinned = false
         follower.hold = if (keeping != null) model.version + 1 else model.version
@@ -469,6 +476,18 @@ fun TranscriptView(
         val (id, offset) = follower.kept ?: return@SideEffect
         if (model.version < (follower.hold ?: return@SideEffect)) return@SideEffect
         follower.kept = null
+        val index = entries.indexOfFirst { (it as? RowModel)?.id == id }
+        if (index >= 0) state.requestScrollToItem(index, -offset)
+    }
+    // So does a revealed row as rows come in above it, as the turns of a gap there do.
+    SideEffect {
+        val (id, offset) = follower.revealed ?: return@SideEffect
+        if (follower.pinned) {
+            follower.revealed = null
+            return@SideEffect
+        }
+        if (entries === follower.revealedIn) return@SideEffect
+        follower.revealedIn = entries
         val index = entries.indexOfFirst { (it as? RowModel)?.id == id }
         if (index >= 0) state.requestScrollToItem(index, -offset)
     }
@@ -505,6 +524,7 @@ fun TranscriptView(
         follower.pinned = false
         follower.userScrolling = false
         follower.hold = null
+        follower.revealed = null
         val threadID = model.threadID
         if (ofAgent || !model.earlier || threadID == null) {
             scope.launch { state.scrollToItem(0) }
@@ -528,13 +548,15 @@ fun TranscriptView(
         var last = 0L
         val least = with(density) { 2.dp.toPx() }
         while (true) {
+            if (!follower.pinned || follower.userScrolling) return
             val remaining = state.remaining() ?: return state.scrollToEnd()
-            if (remaining <= 0.5f || !follower.pinned || follower.userScrolling) return
+            if (remaining <= 0.5f) return
             val sixtieths = withFrameNanos { now ->
                 val passed = if (last == 0L) 1f else max(0.25f, (now - last) / 1e9f * 60f)
                 last = now
                 passed
             }
+            if (!follower.pinned || follower.userScrolling) return
             val step = max(least * sixtieths, remaining * (1 - 0.78f.pow(sixtieths)))
             state.scrollBy(min(remaining.toFloat(), step))
         }
@@ -568,6 +590,10 @@ fun TranscriptView(
         snapshotFlow { Triple(state.remaining(), state.layoutInfo.totalItemsCount, model.version) }.collectLatest { follow() }
     }
     val shownEntries by rememberUpdatedState(entries)
+    fun holdRevealed(id: String) {
+        follower.revealed = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == id }?.let { id to it.offset }
+        follower.revealedIn = shownEntries
+    }
     val revealing = model.revealing
     val revealIndex = revealing?.let { request -> entries.indexOfFirst { (it as? RowModel)?.id == request.rowID } } ?: -1
     LaunchedEffect(revealing?.serial, revealIndex >= 0) {
@@ -575,9 +601,11 @@ fun TranscriptView(
         // The turns loaded for the row come after; they aren't trimmed away as the end is followed.
         follower.pinned = false
         follower.hold = null
+        follower.revealed = null
         if (revealIndex < 0) return@LaunchedEffect
         actions.revealing = request.rowID
-        reveal(state, shownEntries, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() })
+        reveal(state, shownEntries, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() }) { holdRevealed(request.rowID) }
+        holdRevealed(request.rowID)
         actions.revealing = null
         model.light(request)
         model.revealed(request.serial)
@@ -623,6 +651,7 @@ fun TranscriptView(
         val hook = {
             scope.launch {
                 follower.pinned = false
+                follower.revealed = null
                 state.scrollToItem(0)
             }
             Unit
@@ -650,6 +679,7 @@ fun TranscriptView(
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
                 follower.userScrolling = true
                 follower.hold = null
+                follower.revealed = null
                 // Scrolling up, by however little, stops following the end.
                 if (available.y > 0.5f) follower.pinned = false
                 return Offset.Zero
@@ -811,6 +841,7 @@ fun TranscriptView(
             JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom))) {
                 follower.pinned = true
                 follower.userScrolling = false
+                follower.revealed = null
                 scope.launch {
                     state.scrollToEnd()
                     trimEarlierIfFar()
@@ -1069,7 +1100,7 @@ private fun ContextFromLine(title: String) {
  * Scrolls to the row, and to the current match in it in the middle of what shows, unless it is in
  * sight already below the room the first row has above it at rest, under the bars and the find bar.
  * Without a range, the row's top comes into sight, and a reply it outlines, `reach` around it, whole
- * when it fits.
+ * when it fits. Once the row is placed, `placed` holds it there.
  */
 private suspend fun reveal(
     state: LazyListState,
@@ -1078,12 +1109,16 @@ private suspend fun reveal(
     actions: TranscriptActions,
     listTop: Float,
     outlineReach: Float,
+    placed: () -> Unit,
 ) {
     val index = entries.indexOfFirst { (it as? RowModel)?.id == request.rowID }.takeIf { it >= 0 } ?: return
+    // The layout is one with the rows that came with the row.
+    withFrameNanos {}
     if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
         state.scrollToItem(index)
         state.scrollBy(-state.layoutInfo.viewportSize.height * 0.35f)
     }
+    placed()
     repeat(3) { withFrameNanos {} }
     val info = state.layoutInfo
     val outlines = request.lit == RevealLight.Reply
@@ -1101,5 +1136,10 @@ private suspend fun reveal(
         else -> return
     }
     if (top >= shownTop && bottom <= shownBottom) return
-    state.animateScrollBy((top + bottom) / 2 - (shownTop + shownBottom) / 2)
+    try {
+        state.animateScrollBy((top + bottom) / 2 - (shownTop + shownBottom) / 2)
+    } catch (stopped: CancellationException) {
+        // A scroll that stops it, as holding the row does, ends the reveal there.
+        currentCoroutineContext().ensureActive()
+    }
 }

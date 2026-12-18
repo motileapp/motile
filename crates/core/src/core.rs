@@ -5196,11 +5196,37 @@ impl Core {
         let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
         let item = open.transcript.item(item_id).cloned().or_else(cached);
         let Some(item) = item else { return self.fetch_around(thread_id, item_id, None) };
+        if row_id.is_none() && self.find_in_searched(thread_id, &item) {
+            return;
+        }
+        let Some(open) = self.open.get(thread_id) else { return };
         let row_id = row_id
             .or_else(|| crate::render::rows::rendered(&item, open.transcript.cwd()).first().map(|row| row.id.clone()));
         let Some(row_id) = row_id else { return };
         self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None, lit: None });
         self.show_row(thread_id, &item.id, item.seq, &row_id, None);
+    }
+
+    /// The message a search opened the thread at, once it came from the server after the thread
+    /// was searched: its matches are searched now, and its first is brought into sight as the
+    /// current one. False when the search has none there.
+    fn find_in_searched(&mut self, thread_id: &str, item: &Item) -> bool {
+        let Some(open) = self.open.get_mut(thread_id) else { return false };
+        let (cwd, changes_hidden) = (open.transcript.cwd().to_string(), open.transcript.changes_hidden());
+        let Some(find) = open.find.as_mut().filter(|find| find.item.as_deref() == Some(item.id.as_str())) else {
+            return false;
+        };
+        for row in crate::render::rows::searched_rows(item, &cwd, changes_hidden) {
+            find.update(item.seq, &row);
+        }
+        let query = find.query().to_string();
+        find.search(&query, None, Some(&item.id));
+        if find.current().is_none() {
+            return false;
+        }
+        self.emit_found(thread_id);
+        self.reveal_found(thread_id);
+        true
     }
 
     /// Brings the reply a quote's or an answer's chip points at into sight and has it lit: the words
