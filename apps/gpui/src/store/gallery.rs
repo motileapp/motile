@@ -65,10 +65,6 @@ pub struct Finding {
     pub shown_at: Option<Instant>,
 }
 
-/// How long the viewer waits for the place of what it opens among the thread's before it opens
-/// without them.
-const THREAD_MEDIA_WAIT: Duration = Duration::from_millis(300);
-
 impl Finding {
     const SHOW_AFTER: Duration = Duration::from_millis(150);
     /// So that it doesn't flash when the row comes just after it shows.
@@ -108,32 +104,29 @@ pub fn summary(total: usize, videos: usize) -> String {
 }
 
 impl Store {
-    /// Opens an image or a video the thread shows among all of its images and videos, as its
-    /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
-    pub fn view_in_thread(&mut self, media: Vec<ViewedMedia>, index: usize, thread_id: &str, cx: &mut Context<Self>) {
+    /// Opens an image or a video at once among `media`, and goes on among all of the thread's
+    /// images and videos, as its Media tab has them, once the core says where it is among them.
+    pub fn view_in_thread(&mut self, media: Vec<ViewedMedia>, index: usize, thread_id: &str) {
         let Some(opened) = media.get(index).filter(|opened| opened.shown_in.is_some()).cloned() else {
             return self.view(media, index);
         };
         let (MediaSource::Media(id), Some(shown_in)) = (&opened.source, &opened.shown_in) else {
             return self.view(media, index);
         };
+        let at = MediaAt::Shown { item: shown_in.item.clone(), media: id.clone() };
+        self.view(media, index);
         let opening = uuid::Uuid::new_v4();
         self.viewer_opening = Some(opening);
-        let at = MediaAt::Shown { item: shown_in.item.clone(), media: id.clone() };
-        let (fallback, thread_id) = (media.clone(), thread_id.to_string());
+        let thread_id = thread_id.to_string();
         self.ask(Command::MediaAround { thread_id: thread_id.clone(), at }, move |store, answer, cx| {
-            let found = answer.ok().and_then(|answer| store.counted(&thread_id, &answer));
-            let viewing = match found {
-                Some(place) => {
-                    Viewing { among: Among::Thread { thread_id, opened: Some((place, opened)) }, index: place }
-                }
-                None => Viewing { among: Among::Listed(fallback), index },
-            };
-            store.open_viewer(opening, viewing);
+            let Some(place) = answer.ok().and_then(|answer| store.counted(&thread_id, &answer)) else { return };
+            if store.viewer_opening != Some(opening) || store.viewed().as_ref() != Some(&opened) {
+                return;
+            }
+            let among = Among::Thread { thread_id, opened: Some((place, opened)) };
+            store.show_viewer(Viewing { among, index: place });
             cx.notify();
         });
-        let viewing = Viewing { among: Among::Listed(media), index };
-        self.after(THREAD_MEDIA_WAIT, cx, move |store| store.open_viewer(opening, viewing));
     }
 
     /// Opens the image or video at the place among all of the thread's.
@@ -143,13 +136,6 @@ impl Store {
             index: place,
         });
         self.want_media(thread_id, place);
-    }
-
-    fn open_viewer(&mut self, opening: uuid::Uuid, viewing: Viewing) {
-        if self.viewer_opening != Some(opening) {
-            return;
-        }
-        self.show_viewer(viewing);
     }
 
     /// Keeps how many images and videos the thread has, from the core's answer, and gives the

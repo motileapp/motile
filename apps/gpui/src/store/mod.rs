@@ -533,7 +533,8 @@ pub struct Store {
     attachments_by_key: HashMap<String, Vec<Attachment>>,
     /// The images and videos the viewer has open over the window.
     pub viewing: Option<Viewing>,
-    /// The viewer waits to open until the core says what else the thread shows.
+    /// The viewer goes on among all of the thread's images and videos once the core says where the
+    /// one it opened is among them.
     viewer_opening: Option<uuid::Uuid>,
     /// How far each image or video that is being fetched has arrived.
     pub media_progress: HashMap<String, f64>,

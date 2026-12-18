@@ -644,7 +644,7 @@ class AppStore(private val context: Context) {
     /** The images and videos the viewer has open over the window. */
     var viewing by mutableStateOf<Viewing?>(null)
         private set
-    /** The viewer waits to open until the core says where the thread shows what it opens. */
+    /** The viewer goes on among all of the thread's images and videos once the core says where the one it opened is among them. */
     private var viewerOpening: Any? = null
     /** An HtmlView's page open over the window. */
     var expandedPage by mutableStateOf<ExpandedPage?>(null)
@@ -4521,27 +4521,25 @@ class AppStore(private val context: Context) {
     }
 
     /**
-     * Opens an image or a video the thread shows among all of its images and videos, as its Media
-     * tab has them, or among `media` when it isn't one of them or the core is slow to say.
+     * Opens an image or a video at once among `media`, and goes on among all of the thread's images
+     * and videos, as its Media tab has them, once the core says where it is among them.
      */
     fun view(media: List<ViewedMedia>, index: Int, threadID: String) {
         val opened = media.getOrNull(index)
         val shownIn = opened?.shownIn ?: return view(media, index)
         val source = opened.source as? ViewedMedia.Source.Media ?: return view(media, index)
+        view(media, index)
         val opening = Any()
         viewerOpening = opening
-        val open = { shown: Viewing ->
-            if (viewerOpening == opening) show(shown)
-        }
         val at = json("at" to "shown", "item" to shownIn.item, "media" to source.id)
         core.send("media_around", json("thread_id" to threadID, "at" to at)) { result ->
-            val reply = result.getOrNull()
-            val place = reply?.optionalInt("index")
-            val total = reply?.int("total") ?: 0
-            val thread = place?.takeIf { it < total }?.let { Viewing.ofThread(threadID, threadMedia[threadID], total, it, opened) }
-            open(thread ?: Viewing(media, index))
+            if (viewerOpening != opening || viewing?.item != opened) return@send
+            val reply = result.getOrNull() ?: return@send
+            val place = reply.optionalInt("index") ?: return@send
+            val total = reply.int("total")
+            if (place >= total) return@send
+            show(Viewing.ofThread(threadID, threadMedia[threadID], total, place, opened))
         }
-        Handler(Looper.getMainLooper()).postDelayed({ open(Viewing(media, index)) }, THREAD_MEDIA_WAIT)
     }
 
     /** Opens the thread's image or video at the place among all of the thread's. */
@@ -4600,7 +4598,6 @@ class AppStore(private val context: Context) {
         const val THREADS_EXPANDED_KEY = "sidebar.threadsExpanded"
         /** How long the offer to undo lasts, in milliseconds. */
         private const val UNDO_FOR = 10_000L
-        private const val THREAD_MEDIA_WAIT = 300L
         /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. A thread the cache doesn't have yet shows the rows before until its own come. */
         private const val OPENING_WAIT_MILLIS = 150L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
