@@ -53,12 +53,12 @@ import app.motile.theme.Theme
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
 import app.motile.ui.AgentIcon
-import app.motile.ui.DropdownCard
+import app.motile.ui.InfoCard
+import app.motile.ui.InfoSection
 import app.motile.ui.Icon
 import app.motile.ui.ProjectIcon
 import app.motile.ui.GatewayMark
 import app.motile.ui.Text
-import app.motile.ui.ThemeDivider
 import app.motile.ui.color
 import app.motile.ui.dotted
 import app.motile.ui.proxied
@@ -81,17 +81,12 @@ fun ThreadCard(threadID: String, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val thread = store.anyThread(threadID) ?: return
     val project = store.project(thread.projectID)?.seen(thread)
-    val palette = Theme.colors
-    DropdownCard(modifier.widthIn(max = ThreadCard.maxWidth)) {
-        Column(Modifier.padding(12.dp)) {
-            Text(thread.title, size = TextSize.Sm, weight = FontWeight.Medium, color = palette.foreground, maxLines = 1)
-            WorkLines(
-                Modifier.padding(top = 10.dp), thread, thread.agent, thread.agentAccount, thread.model, thread.effort ?: "", thread.serverID,
-            )
-            val pullRequest = project?.pullRequest(thread) ?: return@Column
-            ThemeDivider(Modifier.padding(vertical = 10.dp))
-            PullRequestLine(pullRequest)
+    InfoCard(thread.title, modifier.widthIn(max = ThreadCard.maxWidth)) {
+        InfoSection {
+            WorkLines(Modifier, thread, thread.agent, thread.agentAccount, thread.model, thread.effort ?: "", thread.serverID)
         }
+        val pullRequest = project?.pullRequest(thread) ?: return@InfoCard
+        InfoSection { PullRequestLine(pullRequest) }
     }
 }
 

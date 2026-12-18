@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What an @mention's chip of a bot says of it: how it is, its model and its next routine.
+/// What an @mention's chip of a bot says of it on iOS: how it is, its model, its server and its next routine.
 struct BotFacts {
     struct Row: Identifiable {
         let label: String
@@ -15,8 +15,8 @@ struct BotFacts {
     @MainActor init(bot: BotInfo, store: AppStore) {
         var rows = [Row(label: "State", value: Self.state(of: bot), tone: Self.tone(of: bot))]
         rows.append(Row(label: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), tone: .themeForeground))
-        if let access = store.server(bot.serverID)?.access, !access.controlsText.isEmpty {
-            rows.append(Row(label: "Controls", value: access.controlsText, tone: .themeForeground))
+        if let server = store.server(bot.serverID) {
+            rows.append(Row(label: "Server", value: server.shortName, tone: .themeForeground))
         }
         if let next = Self.nextRoutine(of: bot) { rows.append(Row(label: "Next", value: next, tone: .themeForeground)) }
         self.rows = rows
@@ -53,74 +53,45 @@ extension AppStore {
 }
 
 #if os(macOS)
-/// A bot's card, hung under its chip in a message: its face, name and what it is for, how it is,
-/// the way to its chat, and its settings in the corner.
+/// A bot's card, hung under its chip in a message, as a model's chip hangs the model's: its face,
+/// name and what it is for, how it is, the lines of its sidebar card, its routine, and the way to
+/// its chat.
 struct BotChipCard: View {
     private static let width: CGFloat = 300
-    private static let edge: CGFloat = 14
-    /// The settings button's room from the top and the side, where its corners follow the card's.
-    private static let cornerInset = DropdownList.padding
 
     @Environment(AppStore.self) private var store
     let botID: String
 
     var body: some View {
         if let bot = store.bot(botID) {
-            VStack(alignment: .leading, spacing: 0) {
-                header(bot)
-                    .padding(.leading, Self.edge)
-                    .padding(.vertical, Self.edge)
-                    .padding(.trailing, Self.cornerInset + ControlSize.regular.height + 8)
-                Rectangle()
-                    .fill(Color.themeBorderPopover)
-                    .frame(height: 1)
-                VStack(spacing: 8) {
-                    ForEach(BotFacts(bot: bot, store: store).rows) { row in
-                        HStack(spacing: 8) {
-                            Text(row.label)
-                                .foregroundStyle(Color.themeMutedForeground)
-                            Spacer(minLength: 8)
-                            Text(row.value)
-                                .fontWeight(.medium)
-                                .foregroundStyle(row.tone)
-                        }
-                        .font(.ui(.sm))
-                        .lineLimit(1)
+            InfoCard(title: bot.name, subtitle: bot.description.isEmpty ? "Bot" : bot.description, width: Self.width) {
+                BotFace(bot: bot, size: .xxl, moving: true)
+            } sections: {
+                InfoSection {
+                    state(of: bot)
+                    BotLines(bot: bot, server: store.server(bot.serverID))
+                }
+                if let routine = BotLines.routine(of: bot) {
+                    InfoSection {
+                        CardLine(text: routine, wraps: true) { Image(.repeat, size: ThreadCard.iconSize) }
                     }
                 }
-                .padding(Self.edge)
-                ActionButton("Open Chat", icon: .messageSquare, variant: .primary, fills: true) {
-                    HungDropdown.shared.close()
-                    store.openChat(of: bot)
+                InfoSection {
+                    ActionButton("Open Chat", icon: .messageSquare, fills: true) {
+                        HungDropdown.shared.close()
+                        store.openChat(of: bot)
+                    }
                 }
-                .padding(.horizontal, Self.edge)
-                .padding(.bottom, Self.edge)
             }
-            .overlay(alignment: .topTrailing) {
-                ActionButton(icon: .slidersHorizontal, help: "\(bot.name)'s settings") {
-                    HungDropdown.shared.close()
-                    store.openBotSettings(bot)
-                }
-                .padding(Self.cornerInset)
-            }
-            .frame(width: Self.width, alignment: .leading)
-            .dropdownCard()
         }
     }
 
-    private func header(_ bot: BotInfo) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            BotFace(bot: bot, size: .xxl, moving: true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(bot.name)
-                    .font(.ui(.sm, weight: .semibold))
-                    .foregroundStyle(bot.color.color)
-                Text(bot.description.isEmpty ? "Bot" : bot.description)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedStrongerForeground)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+    /// How the bot is, where it isn't simply idle: its routine's line says what it runs.
+    @ViewBuilder private func state(of bot: BotInfo) -> some View {
+        if bot.isAsleep {
+            CardLine(text: "Resting") { Image(.moon, size: ThreadCard.iconSize) }
+        } else if bot.needsYou {
+            CardLine(text: "Needs you") { Image(.hand, size: ThreadCard.iconSize).foregroundStyle(Color.themeWarning) }
         }
     }
 }

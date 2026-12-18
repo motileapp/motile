@@ -15,24 +15,17 @@ struct ThreadCard: View {
     }
 
     private func card(_ thread: ThreadInfo, project: Project?) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(thread.title)
-                .font(.ui(.sm, weight: .medium))
-                .foregroundStyle(Color.themeForeground)
-                .lineLimit(1)
-            WorkLines(
-                thread: thread, agent: thread.agent, account: thread.agentAccount, model: thread.model,
-                effort: thread.effort ?? "", serverID: thread.serverID
-            )
-            .padding(.top, 10)
+        InfoCard(title: thread.title) {
+            InfoSection {
+                WorkLines(
+                    thread: thread, agent: thread.agent, account: thread.agentAccount, model: thread.model,
+                    effort: thread.effort ?? "", serverID: thread.serverID
+                )
+            }
             if let pullRequest = project?.pullRequest(of: thread) {
-                ThemeDivider()
-                    .padding(.vertical, 10)
-                PullRequestLine(pullRequest: pullRequest)
+                InfoSection { PullRequestLine(pullRequest: pullRequest) }
             }
         }
-        .padding(12)
-        .dropdownCard()
     }
 }
 

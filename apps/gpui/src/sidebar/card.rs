@@ -15,11 +15,11 @@ use motile_protocol::wire::Agent;
 use super::{ROW_INSET, Sidebar, row_margin};
 use crate::composer::{access_symbol, effort_label, effort_symbol};
 use crate::models::{ThreadInfo, access_label, last_component, shortened};
-use crate::theme::{Colors, IconSize, Surface, TextSize, colors};
+use crate::theme::{Colors, IconSize, TextSize, colors};
 use crate::ui::bot_face::{Mood, bot_face, face_color, moving_face};
 use crate::ui::control::dotted;
 use crate::ui::logos;
-use crate::ui::{GatewayMark, divider_on, dropdown_card, icons, proxied_dotted};
+use crate::ui::{GatewayMark, icons, info_card, info_line, info_section, proxied_dotted};
 
 const MAX_WIDTH: f32 = 320.;
 /// Every line's icon, beside its 12-point text.
@@ -59,22 +59,14 @@ fn card_line(text: String, middle: bool, mark: GatewayMark, icon: AnyElement, c:
         .into_any_element()
 }
 
-fn line(text: String, icon: AnyElement, c: &Colors) -> AnyElement {
-    card_line(text, false, GatewayMark::Hidden, icon, c)
-}
-
-/// The card around what it shows, under its title on one line.
-fn framed(title: String, cx: &App) -> Div {
-    let c = colors(cx);
-    dropdown_card(div(), cx).max_w(px(MAX_WIDTH)).p(px(12.)).flex().flex_col().child(
-        div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).text_color(c.foreground).truncate().child(title),
-    )
+fn line(text: String, icon: impl IntoElement, cx: &App) -> AnyElement {
+    info_line(text, icon, false, cx).into_any_element()
 }
 
 /// The server's line: its symbol and its short name.
 fn server_line(store: &crate::store::Store, server_id: &str, cx: &App) -> Option<AnyElement> {
     let server = store.server(Some(server_id))?;
-    Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON).into_any_element(), colors(cx)))
+    Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON), cx))
 }
 
 /// The card shown, beside the row it is for.
@@ -184,17 +176,12 @@ impl Sidebar {
             server_id: &thread.server_id,
             server_name: None,
         };
-        framed(thread.title.clone(), cx).child(work_lines(store, lines, cx).pt(px(10.))).when_some(
-            pull_request,
-            |card, pull_request| {
-                card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(logos::pull_request_line(
-                    &pull_request,
-                    ICON,
-                    false,
-                    cx,
-                ))
-            },
-        )
+        info_card(thread.title.clone(), None, None, cx)
+            .max_w(px(MAX_WIDTH))
+            .child(info_section([work_lines(store, lines, cx)], cx))
+            .when_some(pull_request, |card, pull_request| {
+                card.child(info_section([logos::pull_request_line(&pull_request, ICON, false, cx)], cx))
+            })
     }
 }
 
@@ -234,17 +221,15 @@ pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
                 card_line(folder, true, GatewayMark::Hidden, icons::symbol("folder", ICON).into_any_element(), c)
             }
         };
-        [line(name, logos::project_icon(project.as_ref(), ICON, cx), c), checkout]
+        [line(name, logos::project_icon(project.as_ref(), ICON, cx), cx), checkout]
     });
     let (agent, account, server_id) = (work.agent, work.account, work.server_id);
     let model = store.label_of_model(work.model, account, agent, server_id);
     let mark = store.gateway_mark_of(account, agent, server_id);
     let effort = work.effort.and_then(|effort| store.effort_of(Some(effort), work.model, account, agent, server_id));
     let server = match store.server(Some(server_id)) {
-        Some(server) => Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON).into_any_element(), c)),
-        None => {
-            work.server_name.map(|name| line(name.to_string(), icons::symbol("server", ICON).into_any_element(), c))
-        }
+        Some(server) => Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON), cx)),
+        None => work.server_name.map(|name| line(name.to_string(), icons::symbol("server", ICON), cx)),
     };
     div()
         .flex()
@@ -253,7 +238,7 @@ pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
         .children(place.into_iter().flatten())
         .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
         .when_some(effort, |lines, effort| {
-            lines.child(line(effort_label(&effort), icons::symbol(effort_symbol(&effort), ICON).into_any_element(), c))
+            lines.child(line(effort_label(&effort), icons::symbol(effort_symbol(&effort), ICON), cx))
         })
         .children(server)
 }
@@ -262,111 +247,61 @@ pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
 /// with, its server, and the routine it runs or runs next. Its home folder is a name only Motile
 /// uses.
 fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
+    let description = Some(bot.bot.description.clone()).filter(|description| !description.is_empty());
+    let face = moving_face(&bot.drawing, face_color(bot.color, cx), BOT_FACE.side(), Mood::of(bot));
+    info_card(bot.bot.name.clone(), description, Some(face.into_any_element()), cx)
+        .max_w(px(MAX_WIDTH))
+        .child(info_section([bot_lines(bot, store, cx)], cx))
+        .when_some(bot_routine(bot), |card, routine| card.child(info_section([routine_line(routine, cx)], cx)))
+}
+
+/// A bot's lines in its cards: the model, effort and access it runs with, and its server.
+pub fn bot_lines(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let c = colors(cx);
     let (agent, account) = (bot.bot.agent, &bot.bot.agent_account);
     let model = store.label_of_model(bot.bot.model.as_deref(), account, agent, &bot.server_id);
     let mark = store.gateway_mark_of(account, agent, &bot.server_id);
     let effort = store.effort_of(bot.bot.effort.as_deref(), bot.bot.model.as_deref(), account, agent, &bot.server_id);
     let access = bot.bot.access;
-    let routine = match (&bot.working, bot.bot.running) {
+    let server = server_line(store, &bot.server_id, cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
+        .when_some(effort, |lines, effort| {
+            lines.child(line(effort_label(&effort), icons::symbol(effort_symbol(&effort), ICON), cx))
+        })
+        .child(line(access_label(access).to_string(), icons::symbol(access_symbol(access), ICON), cx))
+        .children(server)
+}
+
+/// "Running Daily digest" while a routine runs, else the one that runs next.
+pub fn bot_routine(bot: &BotView) -> Option<String> {
+    match (&bot.working, bot.bot.running) {
         (Some(working), true) => Some(format!("Running {working}")),
         _ => crate::transcript::mention_cards::next_routine(bot),
-    };
-    let described = !bot.bot.description.is_empty();
-    let names = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap(px(4.))
-        .child(
-            div()
-                .text_size(TextSize::Sm)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c.foreground)
-                .truncate()
-                .child(bot.bot.name.clone()),
-        )
-        .when(described, |names| {
-            names.child(
-                div()
-                    .text_size(TextSize::Xs)
-                    .text_color(c.muted_foreground)
-                    .line_clamp(2)
-                    .child(bot.bot.description.clone()),
-            )
-        });
-    let header = div()
-        .flex()
-        .gap(px(10.))
-        .map(|header| if described { header.items_start() } else { header.items_center() })
-        .child(moving_face(&bot.drawing, face_color(bot.color, cx), BOT_FACE.side(), Mood::of(bot)))
-        .child(names);
-    dropdown_card(div(), cx)
-        .max_w(px(MAX_WIDTH))
-        .p(px(12.))
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(
-            div()
-                .pt(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(card_line(model, false, mark, logos::agent_icon(agent, ICON, cx), c))
-                .when_some(effort, |lines, effort| {
-                    lines.child(line(
-                        effort_label(&effort),
-                        icons::symbol(effort_symbol(&effort), ICON).into_any_element(),
-                        c,
-                    ))
-                })
-                .child(line(
-                    access_label(access).to_string(),
-                    icons::symbol(access_symbol(access), ICON).into_any_element(),
-                    c,
-                ))
-                .children(server_line(store, &bot.server_id, cx)),
-        )
-        .when_some(routine, |card, routine| {
-            card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(line(
-                routine,
-                icons::symbol("repeat", ICON).into_any_element(),
-                c,
-            ))
-        })
+    }
+}
+
+/// The line of the routine a bot runs or runs next.
+pub fn routine_line(routine: String, cx: &App) -> AnyElement {
+    info_line(routine, icons::symbol("repeat", ICON), true, cx).into_any_element()
 }
 
 /// What a group chat is: its bots in the order they answer, whether it is closed, and its server.
 fn group_card(group: &GroupView, store: &crate::store::Store, cx: &App) -> Div {
-    let c = colors(cx);
-    let members = group.faces.iter().take(MEMBERS_SHOWN).map(|face| {
-        let face_icon = bot_face(&face.drawing, face_color(face.color, cx), ICON.side()).into_any_element();
-        line(face.name.clone(), face_icon, c)
-    });
+    let members = group
+        .faces
+        .iter()
+        .take(MEMBERS_SHOWN)
+        .map(|face| line(face.name.clone(), bot_face(&face.drawing, face_color(face.color, cx), ICON.side()), cx));
     let more = group.faces.len().saturating_sub(MEMBERS_SHOWN);
+    let more = (more > 0).then(|| line(format!("{more} more"), icons::symbol("users", ICON), cx));
     let closed = group.group.closed.then(|| {
-        div()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .text_size(TextSize::Xs)
-            .text_color(c.muted_foreground)
-            .child(div().flex_shrink_0().child(icons::symbol("lock", ICON)))
-            .child(div().min_w_0().child("Fewer than two bots are left, so it can only be read."))
+        info_line("Fewer than two bots are left, so it can only be read.", icons::symbol("lock", ICON), true, cx)
+            .into_any_element()
     });
-    framed(group.group.title.clone(), cx).child(
-        div()
-            .pt(px(10.))
-            .flex()
-            .flex_col()
-            .gap(px(10.))
-            .children(members)
-            .when(more > 0, |lines| {
-                lines.child(line(format!("{more} more"), icons::symbol("users", ICON).into_any_element(), c))
-            })
-            .children(closed)
-            .children(server_line(store, &group.server_id, cx)),
-    )
+    let lines = members.chain(more).chain(closed).chain(server_line(store, &group.server_id, cx));
+    info_card(group.group.title.clone(), None, None, cx).max_w(px(MAX_WIDTH)).child(info_section(lines, cx))
 }

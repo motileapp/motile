@@ -1,8 +1,4 @@
-import {
-  FolderGit2Icon,
-  GitBranchIcon,
-  GitPullRequestIcon,
-} from "lucide-react"
+import { FolderGit2Icon, GitBranchIcon, GitPullRequestIcon } from "lucide-react"
 import { useRef, useState, type ReactNode, type RefObject } from "react"
 import { Dotted } from "./composer"
 import { AgentIcon, EffortIcon, ProjectIcon, ServerMark } from "./icons"
@@ -38,7 +34,10 @@ export function useThreadPeek(demoWindow: RefObject<HTMLDivElement | null>) {
   const hiddenAt = useRef(0)
   const waiting = useRef<number | undefined>(undefined)
 
-  const point = (thread: CardThread | ShelvedThread | null, row?: HTMLElement) => {
+  const point = (
+    thread: CardThread | ShelvedThread | null,
+    row?: HTMLElement
+  ) => {
     clearTimeout(waiting.current)
     const frame = demoWindow.current
     if (!thread || !row || !frame) {
@@ -95,14 +94,14 @@ function ThreadCard({
   return (
     <div
       className={cn(
-        "max-w-[320px] shrink-0 rounded-lg border border-border-popover bg-popover p-3 shadow-md",
+        "max-w-[320px] shrink-0 rounded-lg border border-border-popover bg-popover shadow-md",
         className
       )}
     >
-      <p className="truncate text-(length:--type-sm) font-medium text-foreground">
+      <p className="truncate px-3 py-2.5 text-(length:--type-sm) font-medium text-foreground">
         {thread.title}
       </p>
-      <div className="flex flex-col gap-2.5 pt-2.5">
+      <div className="flex flex-col gap-2.5 border-t border-border-popover p-3">
         <Line icon={<ProjectIcon project={thread.project} size={14} />}>
           {thread.project.name}
         </Line>
@@ -116,20 +115,17 @@ function ThreadCard({
         </Line>
       </div>
       {thread.pullRequest && (
-        <>
-          <div className="my-2.5 h-px bg-border-popover" />
-          <p className="flex items-center gap-2 text-(length:--type-xs)">
-            <span className="flex w-3.5 justify-center text-success">
-              <GitPullRequestIcon className="size-3.5" />
-            </span>
-            <span className="font-medium text-muted-stronger-foreground tabular-nums">
-              #{thread.pullRequest.number}
-            </span>
-            <span className="min-w-0 truncate text-muted-foreground">
-              {thread.pullRequest.title}
-            </span>
-          </p>
-        </>
+        <p className="flex items-center gap-2 border-t border-border-popover p-3 text-(length:--type-xs)">
+          <span className="flex w-3.5 justify-center text-success">
+            <GitPullRequestIcon className="size-3.5" />
+          </span>
+          <span className="font-medium text-muted-stronger-foreground tabular-nums">
+            #{thread.pullRequest.number}
+          </span>
+          <span className="min-w-0 truncate text-muted-foreground">
+            {thread.pullRequest.title}
+          </span>
+        </p>
       )}
     </div>
   )

@@ -11,47 +11,36 @@ struct SenderCard: View {
 
     var body: some View {
         Hugging {
-            VStack(alignment: .leading, spacing: 0) {
-                if let agent = avatar.agent { agentLines(agent) }
-            }
-            .padding(12)
-            .dropdownCard()
+            if let agent = avatar.agent { card(agent) }
         }
     }
 
-    @ViewBuilder private func agentLines(_ agent: Agent) -> some View {
+    /// Who sent it, the lines of its thread, what it did and the way to another server's thread.
+    private func card(_ agent: Agent) -> some View {
         let sending = store.anyThread(sender.threadID)
-        title(sending?.title ?? agent.name)
-        VStack(alignment: .leading, spacing: 10) {
-            if sending == nil, sender.serverID == nil {
-                CardLine(text: "Its thread was deleted") { Image(.trash2, size: ThreadCard.iconSize) }
+        return InfoCard(title: sending?.title ?? agent.name) {
+            InfoSection {
+                if sending == nil, sender.serverID == nil {
+                    CardLine(text: "Its thread was deleted") { Image(.trash2, size: ThreadCard.iconSize) }
+                }
+                WorkLines(
+                    thread: sending, agent: agent, account: sender.account, model: sender.model, effort: sender.effort,
+                    serverID: sender.serverID ?? store.anyThread(threadID)?.serverID ?? "", serverName: sender.server
+                )
             }
-            WorkLines(
-                thread: sending, agent: agent, account: sender.account, model: sender.model, effort: sender.effort,
-                serverID: sender.serverID ?? store.anyThread(threadID)?.serverID ?? "", serverName: sender.server
-            )
-        }
-        .padding(.top, 10)
-        if !sender.note.isEmpty || sender.serverID != nil {
-            ThemeDivider()
-                .padding(.vertical, 10)
-            VStack(alignment: .leading, spacing: 10) {
-                if !sender.note.isEmpty {
+            if !sender.note.isEmpty {
+                InfoSection {
                     CardLine(text: sender.note, wraps: true) { Image(.messageSquareText, size: ThreadCard.iconSize) }
                 }
-                if let serverID = sender.serverID {
-                    ActionButton("Open Thread", icon: .squareArrowOutUpRight, size: .small) {
+            }
+            if let serverID = sender.serverID {
+                InfoSection {
+                    ActionButton("Open Thread", icon: .squareArrowOutUpRight, fills: true) {
                         store.openThread(sender.threadID, on: serverID)
                     }
                 }
             }
         }
-    }
-
-    private func title(_ text: String) -> some View {
-        Text(text)
-            .font(.ui(.sm, weight: .medium))
-            .foregroundStyle(Color.themeForeground)
     }
 }
 

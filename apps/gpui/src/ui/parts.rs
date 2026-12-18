@@ -763,6 +763,63 @@ pub fn dropdown_card(element: Div, cx: &App) -> Div {
     popover_card(element, list::RADIUS, cx)
 }
 
+/// A card of what something is, as `InfoCard.swift`: its icon beside its title and subtitle, then
+/// the `info_section`s its caller adds, each under a full line.
+pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon: Option<AnyElement>, cx: &App) -> Div {
+    let c = colors(cx);
+    let names = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .child(
+            div()
+                .text_size(TextSize::Sm)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.foreground)
+                .truncate()
+                .child(title.into()),
+        )
+        .when_some(subtitle, |names, subtitle| {
+            names.child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(subtitle))
+        });
+    let header = div()
+        .px(px(12.))
+        .py(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .when_some(icon, |header, icon| header.child(div().flex_none().child(icon)))
+        .child(names);
+    dropdown_card(div(), cx).flex().flex_col().child(header)
+}
+
+/// A part of an `info_card`, under a full line: its lines, 10 apart.
+pub fn info_section(lines: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
+    div()
+        .child(crate::ui::divider_on(Surface::Popover, cx))
+        .child(div().p(px(12.)).flex().flex_col().gap(px(10.)).children(lines))
+}
+
+/// A line of an `info_card`: its icon, level with its first line, and its words, cut at their end
+/// unless it `wraps`.
+pub fn info_line(text: impl Into<SharedString>, icon: impl IntoElement, wraps: bool, cx: &App) -> Div {
+    div()
+        .min_w_0()
+        .flex()
+        .items_start()
+        .gap(px(8.))
+        .text_size(TextSize::Xs)
+        .line_height(px(INFO_LINE))
+        .text_color(colors(cx).muted_foreground)
+        .child(div().flex_none().h(px(INFO_LINE)).flex().items_center().child(icon))
+        .child(div().min_w_0().when(!wraps, |text| text.truncate()).child(text.into()))
+}
+
+/// The height of an `info_line`'s first line.
+const INFO_LINE: f32 = 16.;
+
 /// `dropdown_card` with corners of `radius`, as a chart's tooltip has.
 pub fn popover_card(element: Div, radius: f32, cx: &App) -> Div {
     let c = colors(cx);

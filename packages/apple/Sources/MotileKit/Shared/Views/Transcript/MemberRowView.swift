@@ -438,9 +438,21 @@ final class BotFaceView: LayerView {
     }
 }
 
-/// A member's face beside its run of bubbles, in a circle outlined as its bubbles are.
+/// A member's face beside its run of bubbles, in a circle outlined as its bubbles are. With
+/// `onOpen` it is a button that drops its bot's card, filled in its outline's colour while the
+/// pointer is on it or the card is open.
 final class RunFaceView: LayerView {
     private let face = BotFaceView()
+    /// The bot's card, asked for each time it opens.
+    var onOpen: (() -> AnyView?)? {
+        didSet {
+            #if os(iOS)
+            isUserInteractionEnabled = onOpen != nil
+            #endif
+        }
+    }
+    private var hovered = false { didSet { if hovered != oldValue { repaint() } } }
+    private var open = false { didSet { if open != oldValue { repaint() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -449,16 +461,35 @@ final class RunFaceView: LayerView {
         isUserInteractionEnabled = false
         face.isUserInteractionEnabled = false
         #endif
+        onHover = { [weak self] point in self?.hovered = point != nil }
+        onPress = { [weak self] _ in self?.toggle() }
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
     #if os(macOS)
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard onOpen != nil, frame.contains(point) else { return nil }
+        return self
+    }
     #endif
 
-    func show(_ drawing: FaceDrawing, color: BotColor) {
+    func show(_ drawing: FaceDrawing, color: BotColor, name: String? = nil) {
         face.show(drawing, color: color)
+        tip = name
+        if let name { describe(name, button: true) }
+    }
+
+    private func toggle() {
+        guard let card = onOpen?() else { return }
+        HungDropdown.shared.toggle(from: self, content: card) { [weak self] in self?.open = false }
+        open = HungDropdown.shared.isOpen(from: self)
+    }
+
+    /// Puts its card away, as the face leaves the screen.
+    func closeCard() {
+        guard HungDropdown.shared.isOpen(from: self) else { return }
+        HungDropdown.shared.close()
     }
 
     override func paint(_ layer: CALayer) {
@@ -466,6 +497,7 @@ final class RunFaceView: LayerView {
         layer.cornerCurve = .circular
         layer.borderColor = resolved(Theme.border)
         layer.borderWidth = 1
+        layer.backgroundColor = hovered || open ? resolved(Theme.border) : nil
     }
 
     override func layoutNow() {
