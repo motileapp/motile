@@ -359,15 +359,17 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
         let coordinator = context.coordinator
         let recounted = coordinator.pager.count != count
         coordinator.pager = self
+        let shown = pager.viewControllers?.first as? PageController
+        if recounted, let shown, shown.index != index { coordinator.move(shown, to: index) }
         coordinator.refresh()
         pager.dataSource = swipes && count > 1 ? coordinator : nil
         // Set again when the count changes, too, for the pages beside to be asked for again.
-        guard let shown = pager.viewControllers?.first as? PageController, shown.index != index || recounted else { return }
+        guard let shown, shown.index != index || recounted else { return }
         pager.setViewControllers([coordinator.controller(at: index)], direction: index >= shown.index ? .forward : .reverse, animated: false)
     }
 
     final class PageController: UIHostingController<Page> {
-        let index: Int
+        var index: Int
 
         init(index: Int, page: Page) {
             self.index = index
@@ -393,6 +395,15 @@ private struct MediaPager<Page: View>: UIViewControllerRepresentable {
             let page = PageController(index: index, page: pager.page(index))
             pages.setObject(page, forKey: index as NSNumber)
             return page
+        }
+
+        /// Moves the shown page to its place in a list counted again, so that what it shows isn't
+        /// made again when it is the same.
+        func move(_ page: PageController, to index: Int) {
+            pages.removeObject(forKey: page.index as NSNumber)
+            page.index = index
+            page.rootView = pager.page(index)
+            pages.setObject(page, forKey: index as NSNumber)
         }
 
         func refresh() {

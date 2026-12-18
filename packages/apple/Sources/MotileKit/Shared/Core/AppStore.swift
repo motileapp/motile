@@ -666,9 +666,9 @@ final class AppStore {
     var attachmentsByKey: [String: [Attachment]] = [:]
     /// The images and videos the viewer has open over the window.
     private(set) var viewing: Viewing?
-    /// The viewer waits to open until the core says what else the thread shows.
+    /// The viewer goes on among all of the thread's images and videos once the core says where the
+    /// one it opened is among them.
     @ObservationIgnored private var viewerOpening: UUID?
-    private static let threadMediaWait: TimeInterval = 0.3
     /// Told as soon as the viewer opens, so that it starts moving in the frame after the tap.
     @ObservationIgnored var opensViewer: (() -> Void)?
     /// An HtmlView's page open over the window.
@@ -4583,28 +4583,26 @@ final class AppStore {
         show(Viewing(items: media, index: index))
     }
 
-    /// Opens an image or a video the thread shows among all of its images and videos, as its
-    /// Media tab has them, or among `media` when it isn't one of them or the core is slow to say.
+    /// Opens an image or a video at once among `media`, and goes on among all of the thread's
+    /// images and videos, as its Media tab has them, once the core says where it is among them.
     func view(_ media: [ViewedMedia], at index: Int, among threadID: String) {
         guard media.indices.contains(index), let shownIn = media[index].shownIn, case .media(let id) = media[index].source else {
             return view(media, at: index)
         }
         let opened = media[index]
+        view(media, at: index)
         let opening = UUID()
         viewerOpening = opening
         let at: [String: Any] = ["at": "shown", "item": shownIn.item, "media": id]
         core.send("media_around", ["thread_id": threadID, "at": at]) { [weak self] result in
-            guard let self, self.viewerOpening == opening else { return }
+            guard let self, self.viewerOpening == opening, self.viewing?.item == opened else { return }
             guard case .success(let reply) = result, let place = (reply["index"] as? NSNumber)?.intValue, place < reply.int("total") else {
-                return self.view(media, at: index)
+                return
             }
             var known = (self.threadMedia[threadID]?.known ?? [:]).mapValues(\.viewed)
             known[place] = opened
-            self.show(Viewing(threadID: threadID, count: reply.int("total"), index: place, known: known))
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.threadMediaWait) { [weak self] in
-            guard let self, self.viewerOpening == opening else { return }
-            self.view(media, at: index)
+            self.viewerOpening = nil
+            self.viewing = Viewing(threadID: threadID, count: reply.int("total"), index: place, known: known)
         }
     }
 

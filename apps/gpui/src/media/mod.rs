@@ -487,7 +487,7 @@ pub struct Shown<'a> {
 fn view_from_row(store: &Entity<Store>, thread_id: Option<&str>, media: Vec<ViewedMedia>, index: usize, cx: &mut App) {
     store.update(cx, |store, cx| {
         match thread_id {
-            Some(thread_id) => store.view_in_thread(media, index, thread_id, cx),
+            Some(thread_id) => store.view_in_thread(media, index, thread_id),
             None => store.view(media, index),
         }
         cx.notify();
