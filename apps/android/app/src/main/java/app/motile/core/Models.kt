@@ -1157,6 +1157,8 @@ data class ThreadInfo(
     val long: Boolean = false,
     /** The system dialogs open on its server's screen that may hold up its agent's commands. */
     val dialogs: List<ScreenDialog> = emptyList(),
+    /** The id of the server group it was started from. */
+    val serverGroup: String? = null,
 ) {
     val isArchived: Boolean get() = archivedAt != null
 
@@ -1245,6 +1247,7 @@ data class ThreadInfo(
                 outOfReach = json.bool("out_of_reach"),
                 long = json.bool("long"),
                 dialogs = json.objects("dialogs").map(::ScreenDialog),
+                serverGroup = json.optionalString("server_group"),
             )
         }
 

@@ -267,7 +267,7 @@ impl RicracView {
                 });
                 menu.when_some(workspace.clone(), |menu, workspace| {
                     let (store, server) = (store.clone(), target.server_id.clone());
-                    menu.danger_item(format!("Disconnect {}", workspace.workspace), move |_, cx| {
+                    menu.item(format!("Disconnect {}", workspace.workspace), move |_, cx| {
                         store.update(cx, |store, cx| {
                             store.ricrac_disconnect(&workspace.id, &server);
                             cx.notify();

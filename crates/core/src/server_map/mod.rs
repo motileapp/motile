@@ -27,6 +27,8 @@ use motile_protocol::wire::ServerMap;
 use serde::Deserialize;
 use serde_json::json;
 
+use crate::server_groups::ServerGroup;
+
 pub use canvas::{Activity, Button, Canvas, Insets, Modifiers, Phase, Server};
 pub use frame::{Command, Direction, Frame, Tool};
 
@@ -68,6 +70,8 @@ enum Ask {
         #[serde(default)]
         links: Vec<ServerLink>,
         #[serde(default)]
+        groups: Vec<ServerGroup>,
+        #[serde(default)]
         map: Option<ServerMap>,
         #[serde(default)]
         activity: Vec<Activity>,
@@ -93,6 +97,8 @@ enum Ask {
         servers: Option<Vec<Server>>,
         #[serde(default)]
         links: Option<Vec<ServerLink>>,
+        #[serde(default)]
+        groups: Option<Vec<ServerGroup>>,
         #[serde(default)]
         map: Option<ServerMap>,
         #[serde(default)]
@@ -212,8 +218,20 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
         | Ask::Shown { id }
         | Ask::Close { id } => *id,
     };
-    if let Ask::Open { width, height, scale, appearance, touch, insets, servers, links, map, activity, reduce_motion } =
-        ask
+    if let Ask::Open {
+        width,
+        height,
+        scale,
+        appearance,
+        touch,
+        insets,
+        servers,
+        links,
+        groups,
+        map,
+        activity,
+        reduce_motion,
+    } = ask
     {
         let open = canvas::Open {
             size: Vec2::new(width, height),
@@ -223,6 +241,7 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
             insets,
             servers,
             links,
+            groups,
             map,
             activity,
             reduce_motion,
@@ -249,6 +268,7 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
             insets,
             servers,
             links,
+            groups,
             map,
             activity,
             reduce_motion,
@@ -259,7 +279,7 @@ fn answer(ask: Ask, time: f64, now: f64) -> Result<Option<Frame>, &'static str> 
                 (width, height) => Some(Vec2::new(width.unwrap_or(canvas.size.x), height.unwrap_or(canvas.size.y))),
             };
             let dark = appearance.map(|appearance| appearance == Appearance::Dark);
-            canvas.update(size, scale, dark, touch, insets, servers, links, map, activity, reduce_motion);
+            canvas.update(size, scale, dark, touch, insets, servers, links, groups, map, activity, reduce_motion);
         }
         Ask::Pointer { phase, x, y, button, modifiers, touch, .. } => {
             canvas.pointer(phase, Point::new(x, y), button, modifiers, touch)

@@ -268,7 +268,7 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
         Menu::new()
             .item_if(!running, "Run Now", act(&menu_store, move |store, _| store.run_routine(&run_bot, &run_routine)))
             .when(!built_in, |menu| {
-                menu.danger_item("Delete", act(&menu_store, move |store, _| store.delete_routine(&bot_id, &routine_id)))
+                menu.item("Delete", act(&menu_store, move |store, _| store.delete_routine(&bot_id, &routine_id)))
             })
             .show(event.position, window, cx);
     })

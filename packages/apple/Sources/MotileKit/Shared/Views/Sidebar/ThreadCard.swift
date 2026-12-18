@@ -59,7 +59,9 @@ struct WorkLines: View {
                 }
             }
             if let server {
-                CardLine(text: server.shortName) { Image(server.icon.symbol, size: ThreadCard.iconSize) }
+                CardLine(text: thread.map { store.serverLabel(of: $0, server: server) } ?? server.shortName) {
+                    Image(server.icon.symbol, size: ThreadCard.iconSize)
+                }
             } else if let serverName {
                 CardLine(text: serverName) { Image(.server, size: ThreadCard.iconSize) }
             }

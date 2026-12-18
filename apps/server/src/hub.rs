@@ -2708,6 +2708,7 @@ impl Hub {
             parent: None,
             moved_to: None,
             moved_from: None,
+            server_group: new_thread.server_group.clone(),
             terminals,
             dialogs: Vec::new(),
             rev: 0,

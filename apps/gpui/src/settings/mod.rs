@@ -6,6 +6,7 @@
 mod account_sheet;
 mod agent_gateway;
 mod backup_sheet;
+mod group_sheet;
 mod keybindings;
 pub mod layout;
 pub mod links;

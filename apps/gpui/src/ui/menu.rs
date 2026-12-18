@@ -25,7 +25,6 @@ enum Entry {
         label: SharedString,
         enabled: bool,
         checked: bool,
-        danger: bool,
         icon: Option<MenuIcon>,
         tooltip: Option<SharedString>,
         /// A second line under the label, in a taller row.
@@ -70,7 +69,6 @@ impl Menu {
             label: label.into(),
             enabled,
             checked: false,
-            danger: false,
             icon: None,
             tooltip: None,
             detail: None,
@@ -100,15 +98,7 @@ impl Menu {
         let Entry::Item { label, enabled, icon, tooltip, detail, run, .. } = Self::entry(label, true, run) else {
             unreachable!()
         };
-        self.push(Entry::Item { label, enabled, checked, danger: false, icon, tooltip, detail, run })
-    }
-
-    /// An item for what can't be taken back, in the danger colour.
-    pub fn danger_item(self, label: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
-        let Entry::Item { label, enabled, icon, tooltip, detail, run, .. } = Self::entry(label, true, run) else {
-            unreachable!()
-        };
-        self.push(Entry::Item { label, enabled, checked: false, danger: true, icon, tooltip, detail, run })
+        self.push(Entry::Item { label, enabled, checked, icon, tooltip, detail, run })
     }
 
     /// An item with a second line under its label that says more of it.
@@ -121,7 +111,7 @@ impl Menu {
     ) -> Self {
         let Entry::Item { label, icon, tooltip, run, .. } = Self::entry(label, enabled, run) else { unreachable!() };
         let detail = Some(detail.into());
-        self.push(Entry::Item { label, enabled, checked: false, danger: false, icon, tooltip, detail, run })
+        self.push(Entry::Item { label, enabled, checked: false, icon, tooltip, detail, run })
     }
 
     /// An item with an image in front, and what the pointer resting on it says.
@@ -137,7 +127,6 @@ impl Menu {
             label: label.into(),
             enabled,
             checked: false,
-            danger: false,
             icon: Some(icon),
             tooltip,
             detail: None,
@@ -146,16 +135,16 @@ impl Menu {
     }
 
     /// An item as a menu that comes from elsewhere describes it: its symbol, if it has one, and
-    /// whether it can be picked, is checked or can't be taken back.
+    /// whether it can be picked and is checked.
     pub fn described_item(
         self,
         label: impl Into<SharedString>,
         icon: Option<MenuIcon>,
-        (enabled, checked, danger): (bool, bool, bool),
+        (enabled, checked): (bool, bool),
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         let label = label.into();
-        self.push(Entry::Item { label, enabled, checked, danger, icon, tooltip: None, detail: None, run: Rc::new(run) })
+        self.push(Entry::Item { label, enabled, checked, icon, tooltip: None, detail: None, run: Rc::new(run) })
     }
 
     /// One of the things to choose from, with a check mark when it is the one in use.
@@ -171,7 +160,6 @@ impl Menu {
             label: label.into(),
             enabled: true,
             checked,
-            danger: false,
             icon,
             tooltip,
             detail: None,
@@ -187,25 +175,6 @@ impl Menu {
         run: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         self.icon_item(label, MenuIcon::Symbol(symbol.into()), true, None, run)
-    }
-
-    /// An item with a symbol in front, for what can't be taken back, in the danger colour.
-    pub fn danger_symbol_item(
-        self,
-        label: impl Into<SharedString>,
-        symbol: &'static str,
-        run: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        self.push(Entry::Item {
-            label: label.into(),
-            enabled: true,
-            checked: false,
-            danger: true,
-            icon: Some(MenuIcon::Symbol(symbol.into())),
-            tooltip: None,
-            detail: None,
-            run: Rc::new(run),
-        })
     }
 
     /// A row that opens `menu` beside it, as the Mac's submenus do.
@@ -855,7 +824,7 @@ fn card(
                 pick(level, index, window, cx)
             })
             .into_any_element(),
-        Entry::Item { label, enabled, checked, danger, icon, tooltip, detail, .. } => {
+        Entry::Item { label, enabled, checked, icon, tooltip, detail, .. } => {
             let words = div().flex_1().min_w_0().whitespace_nowrap().overflow_hidden().text_ellipsis();
             let words = match detail {
                 Some(detail) => div().flex_1().min_w_0().flex().flex_col().child(words.child(label.clone())).child(
@@ -872,7 +841,7 @@ fn card(
             };
             row(index, highlighted == Some(index) && *enabled)
                 .when(detail.is_some(), |row| row.h(px(DETAILED_ROW_HEIGHT)))
-                .text_color(if *danger { c.destructive } else { c.foreground })
+                .text_color(c.foreground)
                 .when(!*enabled, |row| row.opacity(c.opacity(Opacity::Disabled)))
                 .when(any_checked, |row| row.child(check_column(*checked)))
                 .when_some(icon.as_ref(), |row, icon| {

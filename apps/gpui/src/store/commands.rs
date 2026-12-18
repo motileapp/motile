@@ -314,8 +314,9 @@ impl Store {
                 self.send_as_side_chat();
             }
             "composer.server" | "composer.cycleServer" => {
-                let Some(next) = self.next_draft_copy().map(|copy| copy.id.clone()) else { return false };
-                self.set_new_thread_project(Some(next), cx);
+                if !self.cycle_server(cx) {
+                    return false;
+                }
             }
             "composer.branch" => {
                 let Some(project) =

@@ -160,7 +160,7 @@ fun AppStore.perform(command: String): Boolean {
             if (draftProjectCopies.isEmpty()) return false
             showsThreadSettings = !showsThreadSettings
         }
-        "composer.cycleServer" -> setNewThreadProject(nextDraftCopy?.id ?: return false)
+        "composer.cycleServer" -> if (!cycleServer()) return false
         "dictation.toggle", "dictation.send" -> {
             if (!dictation.available && !dictation.busy) return false
             if (dictation.busy) dictation.stop(send = command == "dictation.send") else dictation.pressed(ComposerScope.Main)

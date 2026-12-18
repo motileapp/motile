@@ -511,6 +511,9 @@ class AppStore(private val context: Context) {
     /** The bot a chip that @mentions it shows, in a sheet of its own. */
     var chipBotID by mutableStateOf<String?>(null)
 
+    /** The thread whose details its menu's Details opened. */
+    var detailsThreadID by mutableStateOf<String?>(null)
+
     /** A thread by its id, a listed one, one an agent started, a bot's chat or a group chat's. */
     fun anyThread(id: String): ThreadInfo? =
         threads[id] ?: startedThreads[id] ?: botIDsByChat[id]?.let { bots[it]?.chat } ?: groupIDsByChat[id]?.let { groups[it]?.chat }
@@ -1565,8 +1568,12 @@ class AppStore(private val context: Context) {
         return servers.mapNotNull { server -> all.firstOrNull { it.serverID == server.id } }
     }
 
-    /** The copy of the project a new thread starts in: the one the open thread or draft is in, then the one last picked, on a connected server before one that isn't. */
+    /**
+     * The copy of the project a new thread starts in: the one its group picks when a group was picked last, the one the open thread or
+     * draft is in, then the one last picked, on a connected server before one that isn't.
+     */
     fun preferredCopy(key: String): Project? {
+        pickedGroup(key)?.let { group -> groupCopy(group, key, staying = composerProject?.serverID)?.let { return it } }
         val copies = copies(key)
         composerProject?.let { here -> copies.firstOrNull { it.id == here.id }?.let { return it } }
         val picked = preferences.string(AccountPreferences.newServer(key))
@@ -1580,15 +1587,6 @@ class AppStore(private val context: Context) {
             if (selectedThread != null) return emptyList()
             val project = project(selectedDraft?.projectID) ?: return emptyList()
             return copies(project.key).takeIf { it.size > 1 } ?: emptyList()
-        }
-
-    /** The open draft's project on the next server that has it, after the last the first. */
-    val nextDraftCopy: Project?
-        get() {
-            val copies = draftProjectCopies
-            val index = copies.indexOfFirst { it.id == selectedDraft?.projectID }
-            if (index < 0) return null
-            return copies[(index + 1) % copies.size]
         }
 
     /** What Ctrl+Shift+N and Ctrl+Alt+N open: the project on the server picked for it, or the next server that has it while an empty draft is open there, so that pressing again goes through the servers. */
@@ -2067,7 +2065,8 @@ class AppStore(private val context: Context) {
 
     /** A draft that starts with what the last one was set to. */
     private fun addDraft(): ThreadDraft {
-        val draft = applyLastSettings(ThreadDraft(projectID = preferences.string(AccountPreferences.NEW_PROJECT)))
+        val projectID = preferences.string(AccountPreferences.NEW_PROJECT)
+        val draft = applyLastSettings(ThreadDraft(projectID = groupPlacement(projectID, staying = false) ?: projectID))
         threadDrafts = threadDrafts + draft
         saveThreadDrafts()
         return draft
@@ -2121,7 +2120,8 @@ class AppStore(private val context: Context) {
     private fun emptyDraft(): ThreadDraft {
         val index = threadDrafts.indexOfLast { preview(it) == null && !isSending(it) }
         if (index >= 0) {
-            val empty = applyLastSettings(threadDrafts[index].copy(from = null))
+            val draft = threadDrafts[index]
+            val empty = applyLastSettings(draft.copy(from = null, projectID = groupPlacement(draft.projectID, staying = true) ?: draft.projectID))
             threadDrafts = threadDrafts.toMutableList().also { it[index] = empty }
             saveThreadDrafts()
             return empty
@@ -2466,6 +2466,11 @@ class AppStore(private val context: Context) {
     /** Keeps where the servers sit on the links canvas, on every server. One that can't be reached gets it once it can. */
     fun setServerMap(map: JSON) {
         core.send("set_server_map", mapOf("map" to map))
+    }
+
+    /** Keeps the account's server groups, on every device. */
+    fun setServerGroups(groups: List<ServerGroup>) {
+        preferences.set(AccountPreferences.SERVER_GROUPS, groups.map { it.json })
     }
 
     /** The servers a thread of `serverID` can move to: the account's others, new enough to link. */
@@ -3662,6 +3667,7 @@ class AppStore(private val context: Context) {
                 val base = draftBase
                 if (draftUsesWorktree && base != null) put("worktree", mapOf("base" to base))
                 draft.from?.let { put("from", mapOf("origin" to it.origin, "thread_id" to it.threadID)) }
+                draftServerGroup?.let { put("server_group", it.id) }
                 put("id", draft.id)
             }
             command["server_id"] = project.serverID

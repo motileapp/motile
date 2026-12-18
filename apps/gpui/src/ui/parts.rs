@@ -563,16 +563,44 @@ pub fn edge_fade(top: bool, hidden: f32, length: f32, color: Hsla) -> Div {
         .bg(linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
 }
 
+/// `edge_fade` over a sideways scroll's leading or trailing side.
+pub fn side_fade(leading: bool, hidden: f32, length: f32, color: Hsla) -> Div {
+    let shown = color.opacity((hidden / length).clamp(0., 1.));
+    let (from, to) = if leading { (shown, color.opacity(0.)) } else { (color.opacity(0.), shown) };
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .w(px(length))
+        .when(leading, |fade| fade.left_0())
+        .when(!leading, |fade| fade.right_0())
+        .bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
+}
+
 /// How much of a scroll's content its handle hides above it and below it.
 pub fn hidden_edges(handle: &ScrollHandle) -> (Pixels, Pixels) {
     let above = (-handle.offset().y).max(px(0.));
     (above, (handle.max_offset().y - above).max(px(0.)))
 }
 
+/// How much of a sideways scroll's content its handle hides before it and after it.
+pub fn hidden_sides(handle: &ScrollHandle) -> (Pixels, Pixels) {
+    let before = (-handle.offset().x).max(px(0.));
+    (before, (handle.max_offset().x - before).max(px(0.)))
+}
+
 /// Lays an `edge_fade` over each edge of `scroll` that hides some of its content, into `fill`,
 /// and draws them again as it scrolls. `scroll` is what holds the scroll, positioned.
 pub fn with_edge_fades(scroll: Div, hidden: (Pixels, Pixels), fill: Hsla) -> Div {
     with_edge_fades_of(scroll.on_scroll_wheel(|_, window, _| window.refresh()), hidden, EDGE_FADE, fill)
+}
+
+/// `with_edge_fades` for a scroll that goes sideways.
+pub fn with_side_fades(scroll: Div, (before, after): (Pixels, Pixels), fill: Hsla) -> Div {
+    scroll
+        .on_scroll_wheel(|_, window, _| window.refresh())
+        .when(before > px(0.), |scroll| scroll.child(side_fade(true, f32::from(before), EDGE_FADE, fill)))
+        .when(after > px(0.), |scroll| scroll.child(side_fade(false, f32::from(after), EDGE_FADE, fill)))
 }
 
 fn with_edge_fades_of(scroll: Div, (above, below): (Pixels, Pixels), length: f32, fill: Hsla) -> Div {

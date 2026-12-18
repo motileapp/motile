@@ -14,9 +14,9 @@ pub const ROWS: usize = 6;
 /// The least room kept between cards a force layout pushed together.
 const MARGIN: f64 = 40.0;
 /// The room arranging leaves between neighbours in a row when the view has it.
-pub const GAP: f64 = CARD_WIDTH * 1.5;
+pub const GAP: f64 = 330.0;
 /// The least it tightens to before the cards have to be shown smaller.
-pub const LEAST_GAP: f64 = CARD_WIDTH;
+pub const LEAST_GAP: f64 = 220.0;
 /// Rows are closer together than cards in a row: what links them is shorter and steeper.
 pub const ROW_SHARE: f64 = 0.45;
 

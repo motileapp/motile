@@ -203,6 +203,7 @@ fun MenuBuilder.threadMenu(store: AppStore, thread: ThreadInfo, rename: (ThreadI
     item("Rename") { rename(thread) }
     if (store.canMove(thread)) item("Move to Server") { store.chooseMove(thread) }
     projectItems(store, thread)
+    item("Details") { store.detailsThreadID = thread.id }
     divider()
     item("Delete", destructive = true) { delete(thread) }
 }

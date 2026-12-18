@@ -237,6 +237,8 @@ for tests. `api.rs` is the JSON the client and the core exchange.
   the dictionaries and the fillers every engine's text goes through.
 - `gallery.rs`: a thread's images and videos, for the panel's Media tab.
 - `server_links.rs`: the links between the account's servers and where the canvas places them.
+  `server_groups.rs`: the groups the canvas makes of them, which share their links, and which
+  member a thread started from a group goes to: the one running the fewest threads.
   `server_map/` is the canvas the links are drawn and changed on: a client passes the pointer in
   and paints the scene that comes back, as with `markup.rs`.
 - `preferences.rs`: the settings alike on every device, the newest of each, which every server

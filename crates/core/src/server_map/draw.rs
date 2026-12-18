@@ -9,9 +9,9 @@ use kurbo::{Affine, Point, Rect, Vec2};
 use serde_json::Value;
 
 use super::canvas::{
-    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, Gesture, HANDLE_GROW,
-    HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE, PULSE, RETRACT, SOCKET_RADIUS, Server,
-    TRAIL_FADE, Target,
+    BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, GROUP_HEAD, GROUP_INSET,
+    GROUP_RADIUS, Gesture, HANDLE_GROW, HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE,
+    PULSE, Pressed, RETRACT, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -20,6 +20,7 @@ use crate::render::openui::canvas::{
     Anchor, Color, Font, Grid, Item, Paint, PathBuilder, Scene, Shadow, Stroke, Text, Weight, round,
 };
 use crate::render::openui::tree::icons;
+use crate::server_groups::{self, ServerGroup};
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
 
 const LINK_WIDTH: f64 = 1.5;
@@ -34,12 +35,21 @@ const NAME_BASELINE: f64 = 15.0;
 const STATUS_BASELINE: f64 = NAME_BASELINE + 16.0;
 const DOT_INSET: f64 = PAD;
 const DOT_ROOM: f64 = 12.0;
-const HAIRLINE: f64 = geometry::CARD_HEIGHT - 36.0;
-const LINKS_BASELINE: f64 = ((PAD + TILE + HAIRLINE) / 2.0 + CAP_MIDDLE).round();
-const SPECS_BASELINE: f64 = ((HAIRLINE + geometry::CARD_HEIGHT) / 2.0 + CAP_MIDDLE).round();
+const SPECS_ROW: f64 = 36.0;
+const LINKS_BASELINE: f64 = ((PAD + TILE + geometry::CARD_HEIGHT - SPECS_ROW) / 2.0 + CAP_MIDDLE).round();
 /// The system's mark before the specs: its size, the gap after it, and the middle of the specs' capitals
 /// above their baseline, which it is centred on.
 const MARK: f64 = 11.0;
+/// A server's name and a group's, alike.
+const NAME_SIZE: f64 = 13.0;
+/// A card's footer while its server hasn't told its machine's specs.
+const NO_SPECS: &str = "Details show once it connects";
+/// A group's header: its words as far from the frame's side as from its top and from its cards,
+/// the baselines of its name and its links, and its settings icon's size.
+const GROUP_TEXT_INSET: f64 = 16.0;
+const GROUP_NAME_BASELINE: f64 = 26.0;
+const GROUP_LINKS_BASELINE: f64 = 41.0;
+const GROUP_SETTINGS_ICON: f64 = 16.0;
 const MARK_GAP: f64 = 5.0;
 const CAP_MIDDLE: f64 = 11.0 * 0.36;
 /// The marks' own box, 24 × 24.
@@ -80,6 +90,7 @@ pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
         items: Vec::new(),
         ends: Vec::new(),
     };
+    painter.groups();
     painter.ghost();
     painter.fades();
     painter.links(lines);
@@ -97,7 +108,7 @@ pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
 
 fn grid(canvas: &Canvas) -> Grid {
     let zoom = canvas.zoom.value;
-    let spacing = if GRID * zoom < 12.0 { GRID * 2.0 * zoom } else { GRID * zoom };
+    let spacing = GRID * zoom;
     let origin = canvas.pan.value() + GRID_ORIGIN * zoom;
     Grid {
         x: round(origin.x.rem_euclid(spacing)),
@@ -254,15 +265,16 @@ impl Painter<'_> {
             Some(Hit::Link(dir) | Hit::End { dir, .. }) if canvas.gesture.is_none() => Some(dir.clone()),
             _ => None,
         };
+        let chosen = canvas.selected_link.as_ref().map(|dir| canvas.line_of(dir));
         let mut lines: Vec<&Line> = lines.iter().filter(|line| Some(line.dir()) != moving).collect();
         lines.sort_by_key(|line| {
             let dir = line.dir();
-            (Some(&dir) == canvas.selected_link.as_ref(), Some(&dir) == hovered.as_ref())
+            (Some(&dir) == chosen.as_ref(), Some(&dir) == hovered.as_ref())
         });
         for line in lines {
             let dir = line.dir();
             let used = canvas.in_use(&line.from, &line.to);
-            let selected = canvas.selected_link.as_ref() == Some(&dir);
+            let selected = chosen.as_ref() == Some(&dir);
             let hover = hovered.as_ref() == Some(&dir);
             let speed = if used { BUSY } else { IDLE };
             let (look, dot, end, pace) = match () {
@@ -277,7 +289,7 @@ impl Painter<'_> {
                     IDLE,
                 ),
             };
-            let drawn = match canvas.draws.iter().find(|draw| draw.dir == dir) {
+            let drawn = match canvas.draws.iter().find(|draw| canvas.line_of(&draw.dir) == dir) {
                 Some(draw) if self.time < draw.start => continue,
                 Some(draw) => ease_out((self.time - draw.start) / DRAW_IN).max(0.001),
                 None => 1.0,
@@ -375,6 +387,96 @@ impl Painter<'_> {
         }
     }
 
+    /// A frame behind each group's cards, concentric with them, its header above them: its icon
+    /// and name, its links under them, and its settings button at the right. Its
+    /// edge is in the primary colour while its servers are the ones selected, ringed while a line
+    /// snaps to it.
+    fn groups(&mut self) {
+        let canvas = self.canvas;
+        let z = self.zoom;
+        for group in &canvas.groups {
+            let Some(world) = canvas.group_rect(group) else { continue };
+            let rect = self.snapped(view_rect(self, world));
+            let selected = group.members.len() == canvas.selected.len()
+                && group.members.iter().all(|id| canvas.selected.contains(id));
+            let edge = if selected { "primary" } else { "border-card" };
+            let paint = Paint {
+                stroke: Some(Stroke::new(Color::token(edge), if selected { 1.5 } else { 1.0 })),
+                ..Paint::fill(Color::token("background-secondary"))
+            };
+            let radius = GROUP_RADIUS * z;
+            self.items.push(rounded(rect, radius, paint));
+            let ring =
+                group.members.iter().filter_map(|id| canvas.card(id)).map(|card| card.ring.value).fold(0.0, f64::max);
+            if ring > 0.01 {
+                let paint =
+                    Paint { opacity: round(ring.min(1.0)), ..Paint::stroke(Stroke::new(Color::token("primary"), 2.5)) };
+                self.items.push(rounded(rect.inflate(4.0, 4.0), radius + 4.0, paint));
+            }
+            self.group_header(group, rect);
+        }
+    }
+
+    fn group_header(&mut self, group: &ServerGroup, rect: Rect) {
+        let canvas = self.canvas;
+        let z = self.zoom;
+        let left = rect.x0 + GROUP_TEXT_INSET * z;
+        let button = canvas.group_settings(group).map(|button| self.snapped(view_rect(self, button)));
+        let right = button.map_or(rect.x1 - GROUP_TEXT_INSET * z, |button| button.x0 - TILE_GAP * z);
+        let room = (right - left).max(0.0);
+        let head = canvas.group_cards(group).map_or(GROUP_HEAD, |cards| super::canvas::group_head(cards.height()));
+        let middled = rect.y0 + (head - GROUP_HEAD) / 2.0 * z;
+        let name_baseline = middled + GROUP_NAME_BASELINE * z;
+        let icon_center = Point::new(left + NAME_SIZE / 2.0 * z, name_baseline - NAME_SIZE * 0.36 * z);
+        self.server_icon(server_groups::icon(group), icon_center, NAME_SIZE * z, 1.0);
+        let indent = (NAME_SIZE + MARK_GAP) * z;
+        self.items.push(text(
+            canvas.group_label(group),
+            left + indent,
+            name_baseline,
+            NAME_SIZE * z,
+            Weight::Semibold,
+            "foreground",
+            Anchor::Start,
+            Some((room - indent).max(0.0)),
+        ));
+        let counts = canvas.link_counts(&Canvas::group_node(group));
+        self.links_row(counts, left, room, middled + GROUP_LINKS_BASELINE * z, z, 1.0);
+        if let Some(button) = button {
+            self.group_settings(group, button);
+        }
+    }
+
+    /// The header's settings button, concentric with the frame's corner, lit under the pointer and
+    /// the moment a finger lands on it.
+    fn group_settings(&mut self, group: &ServerGroup, button: Rect) {
+        let canvas = self.canvas;
+        let z = self.zoom;
+        let hovered = canvas.hover == Some(Hit::GroupSettings(group.id.clone()));
+        let pressed = matches!(
+            &canvas.gesture,
+            Some(Gesture::Press { pressed: Pressed::GroupSettings(id), .. }) if *id == group.id
+        );
+        let fill = match (pressed, hovered) {
+            (true, _) => Some("background-secondary-accent-stronger"),
+            (false, true) => Some("background-secondary-accent"),
+            _ => None,
+        };
+        if let Some(fill) = fill {
+            self.items.push(rounded(button, (GROUP_RADIUS - GROUP_INSET) * z, Paint::fill(Color::token(fill))));
+        }
+        let Some(glyph) = icons::glyph("settings") else { return };
+        let color = if fill.is_some() { "foreground" } else { "muted-foreground" };
+        self.items.push(Item::Icon {
+            glyph: glyph.glyph,
+            x: round(button.center().x),
+            y: round(button.center().y),
+            size: round(GROUP_SETTINGS_ICON * z),
+            color: Color::token(color),
+            opacity: 1.0,
+        });
+    }
+
     fn cards(&mut self) {
         let canvas = self.canvas;
         let mut order: Vec<&Card> = canvas.cards.iter().collect();
@@ -399,7 +501,7 @@ impl Painter<'_> {
             y: round((1.5 + 4.5 * lift) * z),
             blur: round((6.0 + 12.0 * lift) * z),
         };
-        let selected = canvas.selected.contains(&server.id);
+        let selected = !card.grouped && canvas.selected.contains(&server.id);
         let border = if selected { "primary" } else { "border-card" };
         self.items.push(rounded(
             rect,
@@ -410,7 +512,7 @@ impl Painter<'_> {
                 ..Paint::fill(Color::token("card"))
             },
         ));
-        if card.ring.value > 0.01 {
+        if card.ring.value > 0.01 && !card.grouped {
             let ring = Paint {
                 opacity: round(card.ring.value.min(1.0)),
                 ..Paint::stroke(Stroke::new(Color::token("primary"), 2.5))
@@ -435,7 +537,7 @@ impl Painter<'_> {
             (
                 server.name.clone(),
                 tile_top + NAME_BASELINE,
-                13.0,
+                NAME_SIZE,
                 Weight::Semibold,
                 "foreground",
                 right - (pad + DOT_ROOM * unit),
@@ -452,23 +554,30 @@ impl Painter<'_> {
             self.items.push(line);
         }
         self.status_dot(server, right - DOT_INSET * unit, top + DOT_INSET * unit, unit);
-        self.links_line(server, rect, unit, dim);
+        if !card.grouped {
+            let counts = canvas.link_counts(&server.id);
+            let pad = PAD * unit;
+            self.links_row(counts, rect.x0 + pad, rect.width() - 2.0 * pad, rect.y0 + LINKS_BASELINE * unit, unit, dim);
+        }
         self.machine(card, rect, unit, dim);
     }
 
-    /// Between the top row and the hairline: how many servers it controls and how many control it,
-    /// its icon and words in the columns of the specs'.
-    fn links_line(&mut self, server: &Server, rect: Rect, unit: f64, dim: f64) {
-        let links = &self.canvas.links;
-        let controls = links.iter().filter(|(from, _)| *from == server.id).count();
-        let controlled_by = links.iter().filter(|(_, to)| *to == server.id).count();
+    /// How many servers (or groups) it controls and how many control it, its icon and words in the
+    /// columns of the specs': a card's between its top row and its hairline, a group's under its cards.
+    fn links_row(
+        &mut self,
+        (controls, controlled_by): (usize, usize),
+        left: f64,
+        width: f64,
+        baseline: f64,
+        unit: f64,
+        dim: f64,
+    ) {
         let (icon, words) = super::text::links(controls, controlled_by);
-        let (left, pad) = (rect.x0, PAD * unit);
-        let baseline = rect.y0 + LINKS_BASELINE * unit;
         if let Some(glyph) = icons::glyph(icon) {
             self.items.push(Item::Icon {
                 glyph: glyph.glyph,
-                x: round(left + pad + MARK / 2.0 * unit),
+                x: round(left + MARK / 2.0 * unit),
                 y: round(baseline - CAP_MIDDLE * unit),
                 size: round(MARK * unit),
                 color: Color::token("muted-foreground"),
@@ -476,17 +585,9 @@ impl Painter<'_> {
             });
         }
         let indent = (MARK + MARK_GAP) * unit;
-        let room = Some(rect.width() - 2.0 * pad - indent);
-        let mut line = text(
-            words,
-            left + pad + indent,
-            baseline,
-            11.0 * unit,
-            Weight::Regular,
-            "muted-foreground",
-            Anchor::Start,
-            room,
-        );
+        let room = Some((width - indent).max(0.0));
+        let mut line =
+            text(words, left + indent, baseline, 11.0 * unit, Weight::Regular, "muted-foreground", Anchor::Start, room);
         if let Item::Text(text) = &mut line {
             text.opacity = dim as f32;
             text.dots = Some(Color::token("muted-stronger-foreground"));
@@ -511,8 +612,9 @@ impl Painter<'_> {
     fn machine(&mut self, card: &Card, rect: Rect, unit: f64, dim: f64) {
         let server = &card.server;
         let (left, top, pad) = (rect.x0, rect.y0, PAD * unit);
+        let specs_top = card.height() - SPECS_ROW;
         let hairline = 1.0;
-        let line_y = self.snap(top + HAIRLINE * unit);
+        let line_y = self.snap(top + specs_top * unit);
         let line = Rect::new(left + pad, line_y, rect.x1 - pad, line_y + hairline);
         self.items.push(Item::Rect {
             x: round(line.x0),
@@ -524,10 +626,25 @@ impl Painter<'_> {
             paint: Paint::fill(Color::token("border-card")),
         });
         let specs = super::text::specs(server.os.as_deref(), server.cores, server.memory);
+        let baseline = top + ((specs_top + card.height()) / 2.0 + CAP_MIDDLE).round() * unit;
         if specs.is_empty() {
+            let room = Some(rect.width() - 2.0 * pad);
+            let mut line = text(
+                NO_SPECS.to_owned(),
+                left + pad,
+                baseline,
+                11.0 * unit,
+                Weight::Regular,
+                "muted-foreground",
+                Anchor::Start,
+                room,
+            );
+            if let Item::Text(text) = &mut line {
+                text.opacity = dim as f32;
+            }
+            self.items.push(line);
             return;
         }
-        let baseline = top + SPECS_BASELINE * unit;
         let mark = Rect::from_origin_size(
             (left + pad, baseline - (CAP_MIDDLE + MARK / 2.0) * unit),
             (MARK * unit, MARK * unit),
@@ -642,14 +759,14 @@ impl Painter<'_> {
             return;
         };
         let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
-        self.socket(card, card.nearest_side(canvas.world_of(pointer)));
+        self.socket(card, super::canvas::nearest_side(canvas.end_rect(card), canvas.world_of(pointer)));
     }
 
     /// A socket to draw a line from, as Blender's nodes have them: on the middle of the card's
     /// `side`, half over it, a ring a little heavier than a line's in the accent, whose hole closes
     /// as it grows while the pointer is on it.
     fn socket(&mut self, card: &Card, side: Side) {
-        let at = self.view(card.handle(side));
+        let at = self.view(super::canvas::handle(self.canvas.end_rect(card), side));
         let filled = card.socket.value.max(0.0);
         let scale = self.canvas.socket_scale();
         let outer = (HANDLE_RADIUS + SOCKET_STROKE / 2.0) * scale * (1.0 + HANDLE_GROW * filled);

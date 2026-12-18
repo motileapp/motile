@@ -140,9 +140,12 @@ extension AppStore {
             guard typingIn == .main, startsSideChats, canSend else { return false }
             sendAsSideChat()
         case "composer.server", "composer.cycleServer":
-            guard let next = nextDraftCopy else { return false }
+            guard let next = nextDraftPlace else { return false }
             guard command == "composer.cycleServer" || !performOnThisSystem(command) else { return true }
-            setNewThreadProject(next.id)
+            switch next {
+            case .server(let copy): setNewThreadServer(copy)
+            case .group(let group): setNewThreadGroup(group)
+            }
         case "composer.branch":
             guard let project = composerProject, canSwitchBranches(of: project) else { return false }
             showBranches(of: project)

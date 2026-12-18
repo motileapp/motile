@@ -1138,7 +1138,7 @@ impl PullRequestView {
                 let run = move |_: &mut Window, cx: &mut App| {
                     let _ = this.update(cx, |view, cx| view.run(button.clone(), true, &target, number, cx));
                 };
-                menu = if danger && enabled { menu.danger_item(label, run) } else { menu.item_if(enabled, label, run) };
+                menu = if danger && enabled { menu.item(label, run) } else { menu.item_if(enabled, label, run) };
             }
             if extended {
                 menu = menu.separator();

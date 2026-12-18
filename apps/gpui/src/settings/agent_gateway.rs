@@ -220,7 +220,7 @@ impl AgentGatewayPage {
                 .submenu(account.priority_text.clone(), priorities)
                 .symbol_item("Sign In Again", "log-in", sign_in)
                 .separator()
-                .danger_symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
+                .symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
         })
     }
 
@@ -674,7 +674,7 @@ impl GatewayHeader {
             Menu::new()
                 .symbol_item("Replace with a New Gateway", "refresh-cw", move |window, cx| open(window, cx))
                 .separator()
-                .danger_symbol_item("Remove Gateway", "trash-2", move |_, cx| {
+                .symbol_item("Remove Gateway", "trash-2", move |_, cx| {
                     let _ = header.update(cx, |header, cx| {
                         header.removal = Some(removed.clone());
                         cx.notify();

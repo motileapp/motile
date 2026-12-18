@@ -1265,6 +1265,8 @@ struct ThreadInfo: Equatable, Identifiable {
     let terminals: [String]
     /// Where it went on on another server, or else came from.
     let moved: MovedThread?
+    /// The id of the server group it was started from.
+    let serverGroup: String?
     /// It went on on another server and is kept here to read: it has no composer.
     let readOnly: Bool
     /// Its server is out of reach: this is how it was when the client last reached it.
@@ -1314,6 +1316,7 @@ struct ThreadInfo: Equatable, Identifiable {
         children = json.object("children").map(ThreadChildren.init(json:))
         terminals = json.strings("terminals")
         moved = json.object("moved").map(MovedThread.init(json:))
+        serverGroup = json.optionalString("server_group")
         readOnly = json.bool("read_only")
         outOfReach = json.bool("out_of_reach")
         long = json.bool("long")

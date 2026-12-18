@@ -552,8 +552,8 @@ impl SettingsPage {
                         let _ = page.update(cx, |page, cx| page.open_server_icon_sheet(server_id.clone(), cx));
                     })
                     .separator()
-                    .danger_symbol_item("Unlink Server", "unlink", move |window, cx| remove(window, cx))
-                    .danger_symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
+                    .symbol_item("Unlink Server", "unlink", move |window, cx| remove(window, cx))
+                    .symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
             })
             .margin(beside(half, 0.));
             let availability = availability(&self.store, index, server).margin(beside(half, half));
@@ -613,7 +613,7 @@ impl SettingsPage {
             let reset = Self::ask_removal(&cx.weak_entity(), Removal::Relay);
             let menu = more("relay-menu", "What to do with the relay", move |_, _| {
                 let reset = reset.clone();
-                Menu::new().danger_symbol_item("Reset to Default", "undo-2", move |window, cx| reset(window, cx))
+                Menu::new().symbol_item("Reset to Default", "undo-2", move |window, cx| reset(window, cx))
             })
             .margin(beside(half, 0.));
             div().flex().items_center().child(open.margin(beside(0., half))).child(menu).into_any_element()
@@ -664,7 +664,7 @@ impl SettingsPage {
             let turn_off = Self::ask_removal(&cx.weak_entity(), Removal::Backup);
             let menu = more("backup-menu", "What to do with the backup", move |_, _| {
                 let turn_off = turn_off.clone();
-                Menu::new().danger_symbol_item("Turn Off", "ban", move |window, cx| turn_off(window, cx))
+                Menu::new().symbol_item("Turn Off", "ban", move |window, cx| turn_off(window, cx))
             })
             .margin(beside(half, 0.));
             div().flex().items_center().child(open.margin(beside(0., half))).child(menu).into_any_element()
@@ -712,11 +712,8 @@ impl SettingsPage {
                         })
                     });
                 }
-                menu.when(!takers.is_empty(), Menu::separator).danger_symbol_item(
-                    "Delete",
-                    "trash-2",
-                    move |window, cx| delete(window, cx),
-                )
+                menu.when(!takers.is_empty(), Menu::separator)
+                    .symbol_item("Delete", "trash-2", move |window, cx| delete(window, cx))
             });
             let restoring = self.store.read(cx).restoring_bots.contains(&server.id);
             let trailing = if server.deleting {
@@ -1242,8 +1239,7 @@ impl SettingsPage {
                         menu.symbol_item("Make Default", "circle-check", move |window, cx| make_default(window, cx))
                     })
                     .when(editable, |menu| {
-                        menu.separator()
-                            .danger_symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
+                        menu.separator().symbol_item("Remove Account", "trash-2", move |window, cx| remove(window, cx))
                     })
             })
         });
@@ -1333,7 +1329,7 @@ impl SettingsPage {
                         let _ = words_page.update(cx, |page, cx| page.open_project_words(project, window, cx));
                     })
                     .separator()
-                    .danger_symbol_item("Remove Project", "trash-2", move |window, cx| remove(window, cx))
+                    .symbol_item("Remove Project", "trash-2", move |window, cx| remove(window, cx))
             });
             let leading = vec![
                 logos::project_icon(Some(project), IconSize::Md, cx),

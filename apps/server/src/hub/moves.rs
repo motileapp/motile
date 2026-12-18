@@ -263,6 +263,7 @@ impl Hub {
             worktree: None,
             from: None,
             side_chat_of: None,
+            server_group: None,
         };
         let mut stored = self.new_thread(new_thread, &source.title, &[], Some(folder)).await?;
         stored.thread.title = source.title.clone();

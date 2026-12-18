@@ -1,9 +1,16 @@
 package app.motile.settings
 
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -19,29 +26,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import android.os.Handler
-import android.os.Looper
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerIcon
@@ -53,8 +59,8 @@ import androidx.compose.ui.input.pointer.isAltPressed
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.isMetaPressed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
-import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.isShiftPressed
+import androidx.compose.ui.input.pointer.isTertiaryPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -67,40 +73,42 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import app.motile.core.LinksCanvas
 import app.motile.core.Countdown
+import app.motile.core.LinksCanvas
 import app.motile.core.LinksFrame
 import app.motile.core.json
+import app.motile.panel.ChatTab
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
-import app.motile.theme.floatingHeight
 import app.motile.theme.IconSize
 import app.motile.theme.LocalDark
 import app.motile.theme.LocalPalette
 import app.motile.theme.Radius
 import app.motile.theme.Surface
 import app.motile.theme.TextSize
+import app.motile.theme.floatingHeight
 import app.motile.transcript.canvas.SceneColors
 import app.motile.transcript.canvas.SceneFont
-import app.motile.transcript.canvas.style
 import app.motile.transcript.canvas.paintScene
+import app.motile.transcript.canvas.style
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.DropdownCard
 import app.motile.ui.MenuBuilder
 import app.motile.ui.MenuPopup
 import app.motile.ui.Segmented
-import app.motile.ui.Text
-import app.motile.ui.floatingSurface
 import app.motile.ui.SwipeEdge
+import app.motile.ui.Text
+import app.motile.ui.ToastTravel
+import app.motile.ui.fadesHiddenSides
+import app.motile.ui.floatingSurface
 import app.motile.ui.rememberMenuState
 import app.motile.ui.rememberSwipeAway
 import app.motile.ui.swipeAway
-import app.motile.ui.ToastTravel
 import app.motile.ui.toastExitTween
 import app.motile.ui.toastTween
 import kotlin.math.hypot
@@ -373,31 +381,56 @@ val LINKS_TOOLBAR_HEIGHT = floatingHeight
 /** Each toolbar button's room out to the bar's edges; toward a neighbour it has none, so that the two touch. */
 private val TOOLBAR_ROOM = (LINKS_TOOLBAR_HEIGHT - ControlSize.Large.height) / 2
 
-/** The bar floating at the bottom of the full-screen canvas: its buttons and toggles in groups, a line between groups. It scrolls where the screen is narrower. */
+/**
+ * The bar floating at the bottom of the full-screen canvas: its buttons and toggles in groups, a line between groups. Where they don't
+ * all fit, the tools scroll, faded at a side with more past it, and Undo and Redo stay at its end.
+ */
 @Composable
 fun LinksToolbar(items: List<LinksFrame.ToolbarItem>, canvas: LinksCanvas, modifier: Modifier = Modifier) {
-    if (items.isEmpty()) return
-    val palette = LocalPalette.current
-    Row(
-        modifier.floatingSurface(CircleShape).horizontalScroll(rememberScrollState()).height(LINKS_TOOLBAR_HEIGHT),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        items.forEachIndexed { index, item ->
-            if (index > 0 && items[index - 1].group != item.group) {
-                Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(ControlSize.Large.height / 2).background(palette.popoverAccentStronger))
-            }
-            val margin = PaddingValues(
-                start = if (index == 0) TOOLBAR_ROOM else 0.dp, top = TOOLBAR_ROOM,
-                end = if (index == items.lastIndex) TOOLBAR_ROOM else 0.dp, bottom = TOOLBAR_ROOM,
-            )
-            ActionButton(
-                icon = Symbol.lucide(item.symbol) ?: Symbol.Circle, help = item.title, variant = ButtonVariant.Ghost,
-                size = ControlSize.Large, symbolSize = IconSize.Lg,
-                selected = item.selected == true, disabled = !item.enabled, margin = margin,
-                modifier = Modifier.semantics { item.selected?.let { stateDescription = if (it) "On" else "Off" } },
-            ) { canvas.command(item.command) }
+    val lastGroup = items.lastOrNull()?.group ?: return
+    val split = items.indexOfLast { it.group != lastGroup } + 1
+    val scroll = rememberScrollState()
+    Row(modifier.floatingSurface(CircleShape).height(LINKS_TOOLBAR_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+        if (split > 0) {
+            Row(
+                Modifier.weight(1f, fill = false).fadesHiddenSides(scroll, ChatTab.fade, ramp = ChatTab.fadeRamp).horizontalScroll(scroll),
+                verticalAlignment = Alignment.CenterVertically,
+            ) { LinksTools(items, 0 until split, canvas) }
+            LinksToolbarDivider()
         }
+        LinksTools(items, split until items.size, canvas)
     }
+}
+
+/** The toolbar's items at `range`, a line between two groups. The tool in use scrolls clear of the fades. */
+@Composable
+private fun LinksTools(items: List<LinksFrame.ToolbarItem>, range: IntRange, canvas: LinksCanvas) {
+    for (index in range) {
+        val item = items[index]
+        if (index > range.first && items[index - 1].group != item.group) LinksToolbarDivider()
+        val margin = PaddingValues(
+            start = if (index == 0) TOOLBAR_ROOM else 0.dp, top = TOOLBAR_ROOM,
+            end = if (index == items.lastIndex) TOOLBAR_ROOM else 0.dp, bottom = TOOLBAR_ROOM,
+        )
+        val requester = remember { BringIntoViewRequester() }
+        var width by remember { mutableIntStateOf(0) }
+        val fade = with(LocalDensity.current) { ChatTab.fade.toPx() }
+        LaunchedEffect(item.selected, width) {
+            if (item.selected == true && width > 0) requester.bringIntoView(Rect(-fade, 0f, width + fade, 1f))
+        }
+        ActionButton(
+            icon = Symbol.lucide(item.symbol) ?: Symbol.Circle, help = item.title, variant = ButtonVariant.Ghost,
+            size = ControlSize.Large, symbolSize = IconSize.Lg,
+            selected = item.selected == true, disabled = !item.enabled, margin = margin,
+            modifier = Modifier.bringIntoViewRequester(requester).onSizeChanged { width = it.width }
+                .semantics { item.selected?.let { stateDescription = if (it) "On" else "Off" } },
+        ) { canvas.command(item.command) }
+    }
+}
+
+@Composable
+private fun LinksToolbarDivider() {
+    Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(ControlSize.Large.height / 2).background(LocalPalette.current.popoverAccentStronger))
 }
 
 /** The toast of what the canvas just did, with Undo where it can be undone, for as long as it says. */

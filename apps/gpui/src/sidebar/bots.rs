@@ -213,7 +213,7 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
                 menu.separator().item("New Group Chat", group)
             })
             .separator()
-            .danger_item("Delete", act(store, id, |store, id, _| store.bots.deleting = Some(id.to_string())));
+            .item("Delete", act(store, id, |store, id, _| store.bots.deleting = Some(id.to_string())));
         return Some(menu);
     }
     let group = state.group_of_chat(chat_id)?;
@@ -232,7 +232,7 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
         )
         .item("Settings", act(store, id, |store, id, _| store.open_group_settings(id)))
         .separator()
-        .danger_item("Delete", act(store, id, |store, id, _| store.bots.deleting_group = Some(id.to_string())));
+        .item("Delete", act(store, id, |store, id, _| store.bots.deleting_group = Some(id.to_string())));
     Some(menu)
 }
 

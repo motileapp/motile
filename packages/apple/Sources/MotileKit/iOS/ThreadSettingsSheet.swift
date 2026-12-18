@@ -125,13 +125,50 @@ struct ThreadSettingsSheet: View {
     /// The thread's server, which a new thread whose project is on more than one picks.
     @ViewBuilder private func server(_ project: Project) -> some View {
         let copies = store.draftProjectCopies
+        let groups = store.draftServerGroups
         if !copies.isEmpty {
-            ServerPicker(servers: copies.compactMap { store.server($0.serverID) }, selected: project.serverID) { id in
-                store.setNewThreadProject(copies.first { $0.serverID == id }?.id)
+            let picked = store.draftServerGroup.map { "group:\($0.id)" } ?? project.id
+            let shown = store.draftServerGroup.map { store.label(of: $0) } ?? store.server(project.serverID)?.shortName ?? ""
+            let shownSymbol = store.draftServerGroup?.symbol ?? store.server(project.serverID)?.icon.symbol ?? .server
+            LabeledContent("Server") {
+                Menu {
+                    Picker("Server", selection: Binding(get: { picked }, set: { choose($0, among: copies, groups: groups) })) {
+                        Section {
+                            ForEach(copies) { copy in
+                                if let server = store.server(copy.serverID) {
+                                    Label(server.shortName, symbol: server.icon.symbol).tag(copy.id)
+                                }
+                            }
+                        }
+                        if !groups.isEmpty {
+                            Section {
+                                ForEach(groups) { group in
+                                    Label(store.label(of: group), symbol: group.symbol).tag("group:\(group.id)")
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 4) {
+                        SymbolValue(shown, symbol: shownSymbol)
+                        Image(.chevronsUpDown, size: .sm)
+                    }
+                    .foregroundStyle(Color.themePrimary)
+                }
+                .tint(Color.themeForeground)
+            }
+            if store.draftServerGroup != nil {
+                LabeledContent("Starts on", value: store.server(project.serverID)?.shortName ?? "")
             }
         } else if let server = store.server(project.serverID) {
             LabeledContent("Server", value: server.shortName)
         }
+    }
+
+    /// Starts the draft on a server, or from one of its groups, tagged "group:<id>".
+    private func choose(_ tag: String, among copies: [Project], groups: [ServerLinks.Group]) {
+        if let group = groups.first(where: { "group:\($0.id)" == tag }) { return store.setNewThreadGroup(group) }
+        if let copy = copies.first(where: { $0.id == tag }) { store.setNewThreadServer(copy) }
     }
 
     /// Where the thread works: the folder or a worktree of its own, and the branch

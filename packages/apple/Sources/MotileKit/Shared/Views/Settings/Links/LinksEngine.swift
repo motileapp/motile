@@ -64,10 +64,23 @@ struct LinksFrame: Decodable {
     let pairs: [Pair]
     let hint: Hint?
     let openServer: String?
+    let editGroup: EditGroup?
     let handled: Bool
     let zoom: Double
     let tool: String
     let selection: Selection
+
+    /// A group to name and give an icon, which comes once: `name` is blank while it is called by its
+    /// members' names, `placeholder`.
+    struct EditGroup: Decodable, Identifiable {
+        let group: String
+        let title: String
+        let name: String
+        let placeholder: String
+        let icon: String
+
+        var id: String { group }
+    }
 
     struct Toolbar: Decodable, Equatable {
         let items: [Item]
@@ -141,6 +154,21 @@ struct LinksFrame: Decodable {
     struct Changes: Decodable {
         let links: [Link]?
         let map: Map?
+        let groups: [Group]?
+    }
+
+    struct Group: Decodable {
+        let id: String
+        let name: String?
+        let icon: String?
+        let members: [String]
+
+        var json: JSON {
+            var json: JSON = ["id": id, "members": members]
+            if let name, !name.isEmpty { json["name"] = name }
+            if let icon, !icon.isEmpty { json["icon"] = icon }
+            return json
+        }
     }
 
     struct Link: Decodable {

@@ -441,7 +441,7 @@ impl Sidebar {
                 }
                 let (store, draft) = (menu_store.clone(), menu_draft.clone());
                 Menu::new()
-                    .danger_item("Discard Draft", move |_, cx| {
+                    .item("Discard Draft", move |_, cx| {
                         store.update(cx, |store, cx| {
                             store.discard(&draft, cx);
                             cx.notify();

@@ -53,6 +53,7 @@ import app.motile.transcript.canvas.CanvasText
 import app.motile.ui.ActionButton
 import app.motile.ui.GlassButton
 import app.motile.ui.GlassSize
+import app.motile.ui.Modal
 import app.motile.ui.SheetBar
 import app.motile.ui.Text
 import app.motile.ui.floatingSurface
@@ -81,6 +82,7 @@ fun rememberLinksCanvas(): LinksCanvas {
     canvas.onChanges = { changes ->
         changes.links?.let(store::setServerLinks)
         changes.map?.let(store::setServerMap)
+        changes.groups?.let(store::setServerGroups)
     }
     canvas.onOpenServer = { id ->
         canvas.fullScreen = false
@@ -102,13 +104,14 @@ fun rememberLinksCanvas(): LinksCanvas {
     return canvas
 }
 
-/** What the canvas shows of the account: its servers, with the agents working in each one's threads, and the links. */
+/** What the canvas shows of the account: its servers, with the agents working in each one's threads, the links and the groups. */
 private fun canvasInput(store: AppStore): Map<String, Any?> {
     val links = store.serverLinks
     val servers = CanvasServer.of(store.servers, links, store.threads.values + store.startedThreads.values)
     return mapOf(
         "servers" to servers.map { it.json },
         "links" to links.links.map { it.json },
+        "groups" to links.groups.map { it.json },
         "map" to links.map,
         "activity" to links.activity.map { it.json },
     )
@@ -193,6 +196,7 @@ fun LinksFullScreen(canvas: LinksCanvas) {
                     LinksToolbar(canvas.frame?.toolbar ?: emptyList(), canvas, Modifier.align(Alignment.BottomCenter).padding(start = 12.dp, end = 12.dp, bottom = 12.dp))
                 }
             }
+            Modal(canvas.editingGroup, onDismiss = { canvas.editingGroup = null }) { EditGroupSheet(it, canvas) }
         }
     }
 }

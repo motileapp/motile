@@ -262,6 +262,7 @@ private enum RootSheet: Identifiable {
     case newGroup
     case groupSettings(GroupInfo)
     case botCard(BotInfo)
+    case threadDetails(ThreadInfo)
 
     var id: String {
         switch self {
@@ -283,6 +284,7 @@ private enum RootSheet: Identifiable {
         case .newGroup: "new-group"
         case .groupSettings(let group): "group-settings-\(group.id)"
         case .botCard(let bot): "bot-card-\(bot.id)"
+        case .threadDetails(let thread): "thread-details-\(thread.id)"
         }
     }
 }
@@ -354,6 +356,8 @@ struct RootView: View {
                     GroupSettingsView(group: group)
                 case .botCard(let bot):
                     BotChipSheet(bot: bot)
+                case .threadDetails(let thread):
+                    ThreadDetailsSheet(thread: thread)
                 }
             }
             .sheetSurface()
@@ -405,6 +409,7 @@ struct RootView: View {
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
             if let bot = store.bot(store.chipBotID) { return .botCard(bot) }
+            if let thread = store.detailsThreadID.flatMap(store.anyThread) { return .threadDetails(thread) }
             if let mentioned = store.mentionedModel { return .model(mentioned) }
             return nil
         } set: { new in
@@ -425,6 +430,7 @@ struct RootView: View {
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }
             if store.chipBotID != nil { return store.chipBotID = nil }
+            if store.detailsThreadID != nil { return store.detailsThreadID = nil }
             if store.mentionedModel != nil { return store.mentionedModel = nil }
             store.showsThreadSettings = false
             store.showsBranches = false

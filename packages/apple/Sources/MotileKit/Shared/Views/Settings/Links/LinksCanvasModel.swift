@@ -32,7 +32,7 @@ struct LinksInput: Equatable {
             server["memory"] = machine.memoryTotal
             return server
         }
-        return ["servers": servers, "links": links.linksJSON, "map": links.mapJSON, "activity": links.activityJSON]
+        return ["servers": servers, "links": links.linksJSON, "groups": links.groupsJSON, "map": links.mapJSON, "activity": links.activityJSON]
     }
 }
 
@@ -68,8 +68,10 @@ final class LinksCanvasModel {
     private(set) var opened = false
 
     /// What the user committed: the whole set of links, and the cards' places.
-    @ObservationIgnored var commit: ((_ links: [JSON]?, _ map: JSON?) -> Void)?
+    @ObservationIgnored var commit: ((_ links: [JSON]?, _ map: JSON?, _ groups: [JSON]?) -> Void)?
     @ObservationIgnored var openServer: ((String) -> Void)?
+    /// The group whose name and icon are being chosen.
+    var editingGroup: LinksFrame.EditGroup?
     @ObservationIgnored let touch: Bool
     /// The canvas view on screen, which frames are painted in and the frame clock follows. A model
     /// can be shown by one view after another, as the Mac's settings and its full screen do.
@@ -262,6 +264,7 @@ final class LinksCanvasModel {
         if let menu = frame.menu { view?.present(menu) }
         if let changes = frame.changes { commit(changes) }
         if let server = frame.openServer { openServer?(server) }
+        if let group = frame.editGroup { editingGroup = group }
         if frame.accessibility != elements {
             let named = frame.accessibility.map(\.id) != elements.map(\.id)
             elements = frame.accessibility
@@ -306,7 +309,8 @@ final class LinksCanvasModel {
     private func commit(_ changes: LinksFrame.Changes) {
         let links = changes.links.map { $0.map { ["from": $0.from, "to": $0.to] as JSON } }
         let map = changes.map.map { ["positions": $0.positions, "changed_at": $0.changedAt] as JSON }
-        commit?(links, map)
+        let groups = changes.groups.map { $0.map(\.json) }
+        commit?(links, map, groups)
     }
 
     // MARK: The frame clock

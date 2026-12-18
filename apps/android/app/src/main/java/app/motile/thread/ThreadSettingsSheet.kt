@@ -47,6 +47,11 @@ import app.motile.core.ModelContext
 import app.motile.core.ModelInfo
 import app.motile.core.Preferences
 import app.motile.core.Project
+import app.motile.core.draftServerGroup
+import app.motile.core.draftServerGroups
+import app.motile.core.labelOf
+import app.motile.core.setNewThreadGroup
+import app.motile.core.setNewThreadServer
 import app.motile.platform.Symbol
 import app.motile.layout.handleShortcut
 import app.motile.theme.IconSize
@@ -111,7 +116,10 @@ fun ThreadSettingsSheet() {
                 options = {
                     store.composerProject(scope)?.let { project ->
                         when {
-                            store.draftProjectCopies.isNotEmpty() -> add { ServerPicker(project) }
+                            store.draftProjectCopies.isNotEmpty() -> {
+                                add { ServerPicker(project) }
+                                if (store.draftServerGroup != null) add { Labeled("Starts on", store.server(project.serverID)?.shortName ?: "") }
+                            }
                             else -> store.server(project.serverID)?.let { server -> add { Labeled("Server", server.shortName) } }
                         }
                     }
@@ -338,25 +346,37 @@ private fun branchRow(store: AppStore, project: Project): (@Composable () -> Uni
     return { Labeled(title, { store.showBranches(project) }) { Text(value, size = rowText, color = Theme.colors.mutedForeground, maxLines = 1) } }
 }
 
-/** The server a new thread whose project is on more than one starts on. */
+/** The server a new thread whose project is on more than one starts on, or the group it starts from. */
 @Composable
 private fun ServerPicker(project: Project) {
     val store = LocalStore.current
     val palette = Theme.colors
+    val picked = store.draftServerGroup
     ListRow {
         Text("Server", Modifier.weight(1f), size = rowText)
         Menu(
             items = {
-                store.draftProjectCopies.forEach { copy ->
-                    val server = store.server(copy.serverID)
-                    toggle(server?.shortName ?: "", isOn = copy.id == project.id, symbol = server?.icon?.symbol) { store.setNewThreadProject(copy.id) }
+                section {
+                    store.draftProjectCopies.forEach { copy ->
+                        val server = store.server(copy.serverID) ?: return@forEach
+                        toggle(server.shortName, isOn = picked == null && copy.id == project.id, symbol = server.icon.symbol) { store.setNewThreadServer(copy) }
+                    }
+                }
+                val groups = store.draftServerGroups
+                if (groups.isNotEmpty()) {
+                    section {
+                        groups.forEach { group ->
+                            toggle(store.labelOf(group), isOn = group.id == picked?.id, symbol = group.symbol) { store.setNewThreadGroup(group) }
+                        }
+                    }
                 }
             },
         ) {
             val server = store.server(project.serverID)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                server?.let { Icon(it.icon.symbol, rowSymbol, color = palette.primary) }
-                Text(server?.shortName ?: "", size = rowText, color = palette.primary)
+                val symbol = picked?.symbol ?: server?.icon?.symbol
+                symbol?.let { Icon(it, rowSymbol, color = palette.primary) }
+                Text(picked?.let(store::labelOf) ?: server?.shortName ?: "", size = rowText, color = palette.primary)
                 Icon(Symbol.ChevronDown, rowChevron, color = palette.primary)
             }
         }

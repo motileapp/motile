@@ -251,9 +251,6 @@ extension NSMenu {
             made.state = item.checked == true ? .on : .off
             made.image = item.symbol.flatMap(Symbol.init(lucide:)).map { .symbol($0, size: .md) }
             if let children = item.children, !children.isEmpty { made.submenu = NSMenu(items: children, send: send) }
-            if item.destructive == true {
-                made.attributedTitle = NSAttributedString(string: made.title, attributes: [.foregroundColor: Theme.destructive])
-            }
             addItem(made)
         }
     }

@@ -469,7 +469,7 @@ impl KeybindingsPage {
                         })
                     })
                     .when(has_key, |menu| {
-                        menu.separator().danger_symbol_item("Remove", "trash-2", move |_, cx| {
+                        menu.separator().symbol_item("Remove", "trash-2", move |_, cx| {
                             store_remove.update(cx, |store, _| store.remove_shortcut(&removed))
                         })
                     })

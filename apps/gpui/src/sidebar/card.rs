@@ -228,7 +228,13 @@ pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
     let mark = store.gateway_mark_of(account, agent, server_id);
     let effort = work.effort.and_then(|effort| store.effort_of(Some(effort), work.model, account, agent, server_id));
     let server = match store.server(Some(server_id)) {
-        Some(server) => Some(line(server.short_name.clone(), icons::symbol(server.icon, ICON), cx)),
+        Some(server) => {
+            let name = match work.thread {
+                Some(thread) => store.server_label(thread, &server.short_name),
+                None => server.short_name.clone(),
+            };
+            Some(line(name, icons::symbol(server.icon, ICON), cx))
+        }
         None => work.server_name.map(|name| line(name.to_string(), icons::symbol("server", ICON), cx)),
     };
     div()

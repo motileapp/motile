@@ -117,6 +117,8 @@ enum class Symbol(val character: String?) {
     KeyboardOff("\uE5DE"),
     Laptop("\uE1CD"),
     Layers("\uE529"),
+    Group("\uE464"),
+    Ungroup("\uE467"),
     LayoutDashboard("\uE1C1"),
     /** The systems' marks, Simple Icons' (CC0), which Lucide doesn't have. */
     Linux(null),
@@ -274,6 +276,9 @@ enum class Symbol(val character: String?) {
             "undo-2" -> Undo2
             "redo-2" -> Redo2
             "trash-2" -> Trash2
+            "group" -> Group
+            "pencil" -> Pencil
+            "ungroup" -> Ungroup
             else -> null
         }
     }

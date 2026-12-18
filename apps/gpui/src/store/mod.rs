@@ -31,6 +31,7 @@ mod questions;
 mod quotes;
 pub mod ricrac;
 pub mod screen;
+pub mod server_groups;
 pub mod server_stats;
 pub mod settings;
 pub mod shortcuts;
@@ -1529,11 +1530,18 @@ impl Store {
             .collect()
     }
 
-    /// The copy of the project a new thread starts in: the one the open thread or draft is in,
-    /// then the one last picked, on a connected server before one that isn't.
+    /// The copy of the project a new thread starts in: the one its group picks when a group was
+    /// picked last, the one the open thread or draft is in, then the one last picked, on a connected
+    /// server before one that isn't.
     pub fn preferred_copy(&self, key: &str) -> Option<&Project> {
-        let copies = self.copies(key);
         let here = self.composer_project_id();
+        if let Some(group) = self.picked_group(key) {
+            let staying = self.project(here).map(|project| project.server_id.as_str());
+            if let Some(copy) = self.group_copy(group, key, staying) {
+                return Some(copy);
+            }
+        }
+        let copies = self.copies(key);
         if let Some(copy) = copies.iter().find(|copy| Some(copy.id.as_str()) == here) {
             return Some(copy);
         }
@@ -1563,14 +1571,6 @@ impl Store {
         };
         let copies = self.copies(&project.key);
         if copies.len() > 1 { copies } else { Vec::new() }
-    }
-
-    /// The open draft's project on the next server that has it, after the last the first.
-    pub fn next_draft_copy(&self) -> Option<&Project> {
-        let copies = self.draft_project_copies();
-        let current = self.selected_draft().and_then(|draft| draft.project_id.as_deref());
-        let index = copies.iter().position(|copy| Some(copy.id.as_str()) == current)?;
-        Some(copies[(index + 1) % copies.len()])
     }
 
     /// What ⌘⇧N and ⌘⌥N open: the project on the server picked for it, or the next server that has
@@ -1816,6 +1816,7 @@ impl Store {
     fn add_draft(&mut self) -> ThreadDraft {
         let mut draft = ThreadDraft::new();
         draft.project_id = self.preferences.string(preferences::NEW_PROJECT);
+        draft.project_id = self.group_placement(draft.project_id.as_deref(), false).or(draft.project_id);
         self.apply_last_settings(&mut draft);
         self.thread_drafts.push(draft.clone());
         self.save_thread_drafts();
@@ -1896,6 +1897,7 @@ impl Store {
         if let Some(index) = empty {
             let mut draft = self.thread_drafts[index].clone();
             draft.from = None;
+            draft.project_id = self.group_placement(draft.project_id.as_deref(), true).or(draft.project_id);
             self.apply_last_settings(&mut draft);
             self.thread_drafts[index] = draft.clone();
             self.save_thread_drafts();

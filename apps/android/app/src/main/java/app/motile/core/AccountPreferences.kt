@@ -85,6 +85,8 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         fun newEffort(serverID: String) = "new.effort-$serverID"
         fun newAgentAccount(serverID: String) = "new.agentAccount-$serverID"
         fun newServer(projectKey: String) = "new.server-$projectKey"
+        fun newServerGroup(projectKey: String) = "new.serverGroup-$projectKey"
+        const val SERVER_GROUPS = "servers.groups"
 
         private val bools = setOf(
             STEERS, "providerLimits.manageNewThreads", WORKING_SHELF, TURN_CHANGES, "integration.linear", "integration.ricrac", NEW_WORKTREE,

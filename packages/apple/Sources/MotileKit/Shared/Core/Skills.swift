@@ -183,6 +183,9 @@ extension Symbol {
         case "arrow-left": self = .arrowLeft
         case "arrow-right-left": self = .arrowRightLeft
         case "settings": self = .settings
+        case "group": self = .group
+        case "ungroup": self = .ungroup
+        case "pencil": self = .pencil
         default: return nil
         }
     }

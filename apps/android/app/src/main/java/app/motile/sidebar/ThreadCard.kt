@@ -45,6 +45,7 @@ import app.motile.LocalStore
 import app.motile.core.Agent
 import app.motile.core.PullRequest
 import app.motile.core.ThreadInfo
+import app.motile.core.serverLabel
 import app.motile.platform.Symbol
 import app.motile.theme.TextSize
 import app.motile.theme.iconSize
@@ -123,7 +124,7 @@ fun WorkLines(
         }
         val server = store.server(serverID)
         if (server != null) {
-            CardLine(server.shortName) { Icon(server.icon.symbol, ThreadCard.iconSize) }
+            CardLine(thread?.let { store.serverLabel(it, server.shortName) } ?: server.shortName) { Icon(server.icon.symbol, ThreadCard.iconSize) }
         } else if (serverName.isNotEmpty()) {
             CardLine(serverName) { Icon(Symbol.Server, ThreadCard.iconSize) }
         }

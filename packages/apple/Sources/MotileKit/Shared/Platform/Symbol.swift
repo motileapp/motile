@@ -118,6 +118,8 @@ enum Symbol: String {
     case keyboard = "\u{e284}"
     case keyboardOff = "\u{e5de}"
     case layers = "\u{e529}"
+    case group = "\u{e464}"
+    case ungroup = "\u{e467}"
     /// The systems' marks, Simple Icons' (CC0), which Lucide doesn't have.
     case linux = "linux"
     case macOS = "macOS"

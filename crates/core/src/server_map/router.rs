@@ -138,11 +138,13 @@ struct Candidate {
 fn candidates(cards: &[Rect], connection: &Connection) -> Vec<Candidate> {
     let (a, b) = (cards[connection.a], cards[connection.b]);
     let (xs, ys) = (channels(cards, true), channels(cards, false));
+    let own = |index: usize| index == connection.a || index == connection.b;
+    let around_an_end = |card: &Rect| [a, b].iter().any(|end| card.union(*end) == *card);
     let blocked = |route: &Route| {
         runs(route).any(|(p, q)| {
-            cards.iter().enumerate().any(|(index, card)| {
-                let own = index == connection.a || index == connection.b;
-                hits(p, q, if own { card.inset(-0.5) } else { card.inflate(CLEAR, CLEAR) })
+            cards.iter().enumerate().any(|(index, card)| match own(index) {
+                true => hits(p, q, card.inset(-0.5)),
+                false => !around_an_end(card) && hits(p, q, card.inflate(CLEAR, CLEAR)),
             })
         })
     };
@@ -233,7 +235,8 @@ fn holds(card: Rect, side: Side) -> usize {
     1 + ((high - low - pair).max(0.0) / (route::PORT_GAP + pair)).floor() as usize
 }
 
-/// The route of each connection: the one that, with the others', costs least.
+/// The route of each connection: the one that, with the others', costs least. `cards` are the
+/// cards and the groups' frames; a frame around either end of a connection isn't in its way.
 pub fn route_all(cards: &[Rect], connections: &[Connection]) -> Vec<Choice> {
     let bounds = cards.iter().copied().reduce(|a, b| a.union(b)).unwrap_or_default();
     let options: Vec<Vec<Candidate>> = connections.iter().map(|connection| candidates(cards, connection)).collect();
