@@ -348,10 +348,13 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                                 Text(" · ", style = Theme.uiDigits(TextSize.Xs), maxLines = 1)
                                 Holding(total.shapes, null, Alignment.TopEnd)
                             }
-                            Text(
-                                dotted("$totalLabel · $totalValue", palette.mutedStrongerForeground),
-                                style = Theme.uiDigits(TextSize.Xs), color = palette.mutedForeground, maxLines = 1,
-                            )
+                            Row {
+                                Text(
+                                    dotted("$totalLabel · ", palette.mutedStrongerForeground),
+                                    style = Theme.uiDigits(TextSize.Xs), color = palette.mutedForeground, maxLines = 1,
+                                )
+                                Text(totalValue, style = Theme.uiDigits(TextSize.Xs), color = palette.mutedForeground, maxLines = 1)
+                            }
                         }
                     }
                     else -> Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {

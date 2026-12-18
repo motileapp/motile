@@ -450,7 +450,7 @@ impl ActivityView {
             .child(holding(&labels, None))
             .child(" · ")
             .child(holding(&totals.shapes, None));
-        let shown = dotted_in(format!("{label} · {total}"), c.muted_stronger_foreground);
+        let shown = div().flex().child(dotted_in(format!("{label} · "), c.muted_stronger_foreground)).child(total);
         div()
             .flex()
             .items_start()

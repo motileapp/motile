@@ -459,7 +459,8 @@ private struct ActivityOverTime: View {
     }
 
     /// The time pointed at, or the whole period, with all the work in it, as one line at the end of
-    /// the room of the widest it can be.
+    /// the room of the widest it can be. The amount is a text of its own, so that it stays put while
+    /// the label before it changes width.
     private func pointedTime(at index: Int?) -> some View {
         let line = totalLine
         let dot = Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongerForeground)
@@ -474,10 +475,10 @@ private struct ActivityOverTime: View {
                 }
             }
             .hidden()
-            Text(dotted: [
-                Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total"),
-                Text(index.flatMap { line.points[safe: $0] } ?? line.total),
-            ], dot: .themeMutedStrongerForeground)
+            HStack(spacing: 0) {
+                Text(index.flatMap { report.pointedLabels[safe: $0] } ?? "Total") + dot
+                Text(index.flatMap { line.points[safe: $0] } ?? line.total)
+            }
         }
         .font(.ui(.xs))
         .monospacedDigit()
