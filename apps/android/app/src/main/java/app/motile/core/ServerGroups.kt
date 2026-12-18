@@ -96,6 +96,12 @@ val AppStore.draftServerGroup: ServerGroup?
         return group.takeIf { project.serverID in it.members }
     }
 
+/** Where the composer says its thread goes: the group the open draft starts from until it is sent, then the server. */
+fun AppStore.composerPlace(scope: ComposerScope): String? {
+    if (scope == ComposerScope.Main) draftServerGroup?.let { return labelOf(it) }
+    return composerServer(scope)?.shortName
+}
+
 /** The threads working or monitoring on the server, and the new ones on their way to it. */
 fun AppStore.runningThreads(serverID: String): Int =
     threads.values.count { it.serverID == serverID && it.busy } + sendingDrafts.values.count { it.serverID == serverID }

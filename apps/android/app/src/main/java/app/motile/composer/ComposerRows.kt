@@ -43,6 +43,7 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 import app.motile.core.AppStore
 import app.motile.core.ComposerScope
+import app.motile.core.composerPlace
 import app.motile.core.selectedChat
 
 private val sideInset = 14.dp
@@ -142,7 +143,7 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean,
     val inert = compactness > 0f
     Box(if (inert) Modifier else Modifier.semantics { contentDescription = "Thread settings" }) {
         ActionButton(
-            title, picture = logo, detail = effort, detailMark = ring, place = store.composerServer(scope)?.shortName?.takeIf { server },
+            title, picture = logo, detail = effort, detailMark = ring, place = store.composerPlace(scope)?.takeIf { server },
             proxied = store.composerProxied(scope), pinned = store.composerPinned(scope), variant = ButtonVariant.Ghost, gap = 5.dp,
             compactness = compactness, inert = inert,
         ) { store.openThreadSettings(scope) }

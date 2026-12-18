@@ -127,24 +127,18 @@ struct ThreadSettingsSheet: View {
         let copies = store.draftProjectCopies
         let groups = store.draftServerGroups
         if !copies.isEmpty {
-            let picked = store.draftServerGroup.map { "group:\($0.id)" } ?? project.id
-            let shown = store.draftServerGroup.map { store.label(of: $0) } ?? store.server(project.serverID)?.shortName ?? ""
-            let shownSymbol = store.draftServerGroup?.symbol ?? store.server(project.serverID)?.icon.symbol ?? .server
+            let picked = store.draftServerGroup
+            let shown = picked.map { store.label(of: $0) } ?? store.server(project.serverID)?.shortName ?? ""
+            let shownSymbol = picked?.symbol ?? store.server(project.serverID)?.icon.symbol ?? .server
             LabeledContent("Server") {
                 Menu {
-                    Picker("Server", selection: Binding(get: { picked }, set: { choose($0, among: copies, groups: groups) })) {
-                        Section {
-                            ForEach(copies) { copy in
-                                if let server = store.server(copy.serverID) {
-                                    Label(server.shortName, symbol: server.icon.symbol).tag(copy.id)
-                                }
-                            }
-                        }
-                        if !groups.isEmpty {
-                            Section {
-                                ForEach(groups) { group in
-                                    Label(store.label(of: group), symbol: group.symbol).tag("group:\(group.id)")
-                                }
+                    if groups.isEmpty {
+                        serverChoices(copies, chosen: picked == nil ? project.id : nil)
+                    } else {
+                        Section("Server") { serverChoices(copies, chosen: picked == nil ? project.id : nil) }
+                        Section("Server Group") {
+                            ForEach(groups) { group in
+                                choice(store.label(of: group), symbol: group.symbol, chosen: group.id == picked?.id) { store.setNewThreadGroup(group) }
                             }
                         }
                     }
@@ -157,18 +151,24 @@ struct ThreadSettingsSheet: View {
                 }
                 .tint(Color.themeForeground)
             }
-            if store.draftServerGroup != nil {
-                LabeledContent("Starts on", value: store.server(project.serverID)?.shortName ?? "")
-            }
         } else if let server = store.server(project.serverID) {
             LabeledContent("Server", value: server.shortName)
         }
     }
 
-    /// Starts the draft on a server, or from one of its groups, tagged "group:<id>".
-    private func choose(_ tag: String, among copies: [Project], groups: [ServerLinks.Group]) {
-        if let group = groups.first(where: { "group:\($0.id)" == tag }) { return store.setNewThreadGroup(group) }
-        if let copy = copies.first(where: { $0.id == tag }) { store.setNewThreadServer(copy) }
+    private func serverChoices(_ copies: [Project], chosen: String?) -> some View {
+        ForEach(copies) { copy in
+            if let server = store.server(copy.serverID) {
+                choice(server.shortName, symbol: server.icon.symbol, chosen: copy.id == chosen) { store.setNewThreadServer(copy) }
+            }
+        }
+    }
+
+    /// A row of the Server menu, checked when it is where the draft starts.
+    private func choice(_ title: String, symbol: Symbol, chosen: Bool, pick: @escaping () -> Void) -> some View {
+        Toggle(isOn: Binding(get: { chosen }, set: { _ in pick() })) {
+            Label(title, symbol: symbol)
+        }
     }
 
     /// Where the thread works: the folder or a worktree of its own, and the branch

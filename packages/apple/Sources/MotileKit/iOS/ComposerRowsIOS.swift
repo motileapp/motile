@@ -124,7 +124,7 @@ struct ComposerSettingsButton: View {
         let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: compact ? Color.themeMutedStrongerForeground : fill.tone.color, size: ControlSize.regular.smallSymbol)) }
         ActionButton(
             title, picture: logo, detail: effort ? effortSymbol : nil, detailMark: ring,
-            place: server ? store.composerServer(scope)?.shortName : nil, proxied: store.composerProxied(scope),
+            place: server ? store.composerPlace(scope) : nil, proxied: store.composerProxied(scope),
             pinned: store.composerPinned(scope), variant: .ghost, gap: 5, compact: compact
         ) {
             store.threadSettingsScope = scope
