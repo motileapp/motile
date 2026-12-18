@@ -116,10 +116,7 @@ fun ThreadSettingsSheet() {
                 options = {
                     store.composerProject(scope)?.let { project ->
                         when {
-                            store.draftProjectCopies.isNotEmpty() -> {
-                                add { ServerPicker(project) }
-                                if (store.draftServerGroup != null) add { Labeled("Starts on", store.server(project.serverID)?.shortName ?: "") }
-                            }
+                            store.draftProjectCopies.isNotEmpty() -> add { ServerPicker(project) }
                             else -> store.server(project.serverID)?.let { server -> add { Labeled("Server", server.shortName) } }
                         }
                     }
@@ -356,15 +353,15 @@ private fun ServerPicker(project: Project) {
         Text("Server", Modifier.weight(1f), size = rowText)
         Menu(
             items = {
-                section {
+                val groups = store.draftServerGroups
+                section(if (groups.isEmpty()) null else "Server") {
                     store.draftProjectCopies.forEach { copy ->
                         val server = store.server(copy.serverID) ?: return@forEach
                         toggle(server.shortName, isOn = picked == null && copy.id == project.id, symbol = server.icon.symbol) { store.setNewThreadServer(copy) }
                     }
                 }
-                val groups = store.draftServerGroups
                 if (groups.isNotEmpty()) {
-                    section {
+                    section("Server Group") {
                         groups.forEach { group ->
                             toggle(store.labelOf(group), isOn = group.id == picked?.id, symbol = group.symbol) { store.setNewThreadGroup(group) }
                         }

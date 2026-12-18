@@ -36,6 +36,13 @@ extension AppStore {
         return group.members.contains(project.serverID) ? group : nil
     }
 
+    /// Where the composer says its thread goes: the group the open draft starts from until it is sent,
+    /// then the server.
+    func composerPlace(_ scope: ComposerScope) -> String? {
+        if scope == .main, let group = draftServerGroup { return label(of: group) }
+        return composerServer(scope)?.shortName
+    }
+
     /// The threads working or monitoring on the server, and the new ones on their way to it.
     func runningThreads(on serverID: String) -> Int {
         threads.values.filter { $0.serverID == serverID && $0.busy }.count
