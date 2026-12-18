@@ -10,13 +10,12 @@ struct ModelCard: View {
 
     var body: some View {
         let offer = ModelOffer(mention, on: store.server(serverID))
-        VStack(alignment: .leading, spacing: 12) {
-            header(offer)
-            VStack(alignment: .leading, spacing: 8) {
+        InfoCard(title: offer.name, subtitle: mention.agent.name, width: Self.width) {
+            AgentIcon(agent: mention.agent, size: .xxl)
+        } sections: {
+            InfoSection {
                 if offer.model == nil {
-                    CardLine(text: offer.missing, wraps: true) {
-                        Image(.circleAlert, size: ThreadCard.iconSize)
-                    }
+                    CardLine(text: offer.missing, wraps: true) { Image(.circleAlert, size: ThreadCard.iconSize) }
                 }
                 if let efforts = offer.efforts {
                     CardLine(text: efforts, wraps: true) { Image(.gauge, size: ThreadCard.iconSize) }
@@ -27,36 +26,12 @@ struct ModelCard: View {
                 if let accounts = offer.accounts {
                     CardLine(text: accounts, wraps: true) { Image(.userRound, size: ThreadCard.iconSize) }
                 }
-                CardLine(text: mention.written, middle: true) {
-                    Image(.code, size: ThreadCard.iconSize)
-                }
+                CardLine(text: mention.written, middle: true) { Image(.code, size: ThreadCard.iconSize) }
             }
         }
-        .padding(12)
-        .frame(width: Self.width, alignment: .leading)
-        .dropdownCard()
     }
 
     private static let width: CGFloat = scaled(300)
-
-    private func header(_ offer: ModelOffer) -> some View {
-        HStack(spacing: 10) {
-            AgentIcon(agent: mention.agent, size: .lg)
-                .frame(width: Self.logoBox, height: Self.logoBox)
-                .background(Color.themeBackgroundSecondary, in: RoundedRectangle(cornerRadius: Radius.md, style: .continuous))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(offer.name)
-                    .font(.ui(.sm, weight: .medium))
-                    .foregroundStyle(Color.themeForeground)
-                    .lineLimit(1)
-                Text(mention.agent.name)
-                    .font(.ui(.xs))
-                    .foregroundStyle(Color.themeMutedForeground)
-            }
-        }
-    }
-
-    private static let logoBox: CGFloat = scaled(32)
 }
 
 /// What the server of a thread makes of a model a message names: its name, and the efforts,

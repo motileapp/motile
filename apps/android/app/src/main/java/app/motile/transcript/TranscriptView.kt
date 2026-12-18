@@ -697,6 +697,7 @@ fun TranscriptView(
         val side = max(padding.value, ((maxWidth - column) / 2).value).dp
         val start = side + contentPadding.calculateStartPadding(direction)
         val faces = actions.facesColumn
+        val faceSpots = remember { FaceSpots() }
         val topFade = if (inPanel) Theme.panelComposerPadding else TranscriptView.topFade
         val bottomFade = max(0f, ((bottom - TranscriptView.composerGap) / 2).value).dp
         CompositionLocalProvider(LocalTranscript provides actions, LocalTranscriptMoves provides moves) {
@@ -705,7 +706,7 @@ fun TranscriptView(
                     .fillMaxSize()
                     .alpha(if (follower.settled || entries.isEmpty()) 1f else 0f)
                     .fades(top, topFade, bottomFade)
-                    .memberFaces(state, entries, palette, start, ChatBubbleView.faceCircle, direction, shown = faces > 0.dp)
+                    .memberFaces(state, entries, palette, start, ChatBubbleView.faceCircle, direction, shown = faces > 0.dp, faceSpots, store)
                     .onGloballyPositioned { listTop[0] = it.positionInWindow().y }
                     .nestedScroll(userScroll),
                 state = state,
@@ -907,14 +908,40 @@ private suspend fun LazyListState.scrollToEnd() {
     remaining()?.takeIf { it > 0 }?.let { scrollBy(it.toFloat()) }
 }
 
+/** Where the members' faces were drawn, by the row of the bubble each stands beside, and the one a finger presses. */
+private class FaceSpots {
+    class Spot(val key: String, val botID: String, val circle: Rect)
+
+    var spots: List<Spot> = emptyList()
+    var pressed by mutableStateOf<String?>(null)
+
+    fun at(point: Offset): Spot? = spots.lastOrNull { it.circle.contains(point) }
+}
+
 /**
  * Stands each member's face, in an outlined circle `circle` wide, in the column at `start` beside the last bubble of its run, as Telegram does its avatars: it rides
  * the composer's top, as far over it as the jump to the end, held between the top of the run's first bubble and the bottom of its
- * last. The parts of a run out of sight lie past the viewport's ends.
+ * last. The parts of a run out of sight lie past the viewport's ends. A face is a button that opens its bot's card, filled in its
+ * outline's colour the moment a finger lands on it and while the card is open.
  */
-private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palette: Palette, start: Dp, circle: Dp, direction: LayoutDirection, shown: Boolean): Modifier {
+private fun Modifier.memberFaces(
+    state: LazyListState, entries: List<Any>, palette: Palette, start: Dp, circle: Dp, direction: LayoutDirection, shown: Boolean,
+    faceSpots: FaceSpots, store: AppStore,
+): Modifier {
     if (!shown) return this
-    return drawWithContent {
+    return pointerInput(faceSpots) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val spot = faceSpots.at(down.position) ?: return@awaitEachGesture
+            down.consume()
+            faceSpots.pressed = spot.key
+            val up = waitForUpOrCancellation()
+            faceSpots.pressed = null
+            if (up == null || !spot.circle.contains(up.position)) return@awaitEachGesture
+            up.consume()
+            store.chipBotID = spot.botID
+        }
+    }.drawWithContent {
         drawContent()
         val info = state.layoutInfo
         val laid = info.visibleItemsInfo.associateBy { it.index }
@@ -928,6 +955,7 @@ private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palet
         val x = if (direction == LayoutDirection.Ltr) start.toPx() else size.width - start.toPx() - side
         val bubbleAt = { index: Int -> (entries.getOrNull(index) as? RowModel)?.bubble }
         var next = 0
+        val spots = mutableListOf<FaceSpots.Spot>()
         for (item in info.visibleItemsInfo) {
             if (item.index < next || bubbleAt(item.index)?.member == null) continue
             var first = item.index
@@ -942,9 +970,13 @@ private fun Modifier.memberFaces(state: LazyListState, entries: List<Any>, palet
             if (top >= line) continue
             val bottom = laid[last]?.let { it.offset + shift + it.size } ?: Float.POSITIVE_INFINITY
             val y = floor(ChatBubbleView.faceTop(top, bottom, line, side) + 0.001f)
+            val key = (entries[last] as RowModel).id
+            if (faceSpots.pressed == key || store.chipBotID == member.botID) drawCircle(palette.border, side / 2, Offset(x + side / 2, y + side / 2))
             drawCircle(palette.border, (side - outline.width) / 2, Offset(x + side / 2, y + side / 2), style = outline)
             drawFace(member.drawing, member.color.color(palette), Offset(x + inset, y + inset), face)
+            spots += FaceSpots.Spot(key, member.botID, Rect(Offset(x, y), Size(side, side)))
         }
+        faceSpots.spots = spots
     }
 }
 

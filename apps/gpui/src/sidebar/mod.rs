@@ -34,7 +34,7 @@ use self::search::RESULT_ROW_HEIGHT;
 /// An awake bot's or group chat's row: as tall as what the search finds.
 const CHAT_ROW_HEIGHT: f32 = RESULT_ROW_HEIGHT;
 pub use self::bots::chat_menu;
-pub use self::card::{Work, work_lines};
+pub use self::card::{Work, bot_lines, bot_routine, routine_line, work_lines};
 pub use self::stats::{mark_symbol, show_stats, stats_card};
 pub use self::update_by_hand::UpdateByHandSheet;
 pub use self::updates::{AppUpdateRow, ServerUpdateStatus};

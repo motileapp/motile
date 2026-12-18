@@ -15,25 +15,21 @@ use motile_protocol::wire::{Agent, ModelInfo};
 
 use crate::models::{ModelInfoExt, agent_name};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{IconSize, Surface, colors};
 use crate::ui::bot_face::{Mood, face_color, moving_face};
+
 use crate::ui::dropdown::{backdrop, drop_from, over_content, room};
-use crate::ui::{dropdown_card, icons, logos};
+use crate::ui::{icons, info_card, info_line, info_section, logos};
 
 pub const MODEL_SCHEME: &str = "motile://model/";
 /// What a group chat member's @mention chip stands for, by its bot.
 pub const MEMBER_SCHEME: &str = "motile-member:";
 
 const WIDTH: f32 = 300.;
-const LOGO_BOX: f32 = 32.;
+/// The agent's logo or the bot's face beside a card's name.
+const HEADER_ICON: IconSize = IconSize::Xxl;
 /// Every line's icon, beside its 12-point text.
 const ICON: IconSize = IconSize::Sm;
-const MEMBER_CARD_WIDTH: f32 = 300.;
-const MEMBER_EDGE: f32 = 14.;
-const MEMBER_FACT_GAP: f32 = 8.;
-const MEMBER_DESCRIPTION_LINES: usize = 3;
-const MEMBER_FACE: IconSize = IconSize::Xxl;
-const SETTINGS_SIZE: ControlSize = ControlSize::Regular;
 
 #[derive(Default)]
 struct MentionCards {
@@ -193,23 +189,12 @@ pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyEleme
 }
 
 fn details(store: &Store, server_id: Option<&str>, agent: Agent, model: &str, cx: &App) -> Div {
-    let c = colors(cx);
     let server = store.server(server_id);
     let offers: Vec<&ModelInfo> = server
         .map(|server| server.models.iter().filter(|offer| offer.agent == agent && offer.named(Some(model))).collect())
         .unwrap_or_default();
-    let line = |text: String, symbol: &'static str, wraps: bool| {
-        div()
-            .min_w_0()
-            .flex()
-            .items_start()
-            .gap(px(8.))
-            .text_size(TextSize::Xs)
-            .text_color(c.muted_foreground)
-            .child(div().h(px(16.)).flex().items_center().child(icons::symbol(symbol, ICON)))
-            .child(div().min_w_0().line_height(px(16.)).when(!wraps, |text| text.truncate()).child(text))
-    };
-    let mut lines: Vec<Div> = Vec::new();
+    let line = |text: String, symbol: &'static str, wraps: bool| line(text, symbol, wraps, cx);
+    let mut lines = Vec::new();
     match offers.first() {
         Some(offer) => {
             if !offer.efforts.is_empty() {
@@ -237,141 +222,38 @@ fn details(store: &Store, server_id: Option<&str>, agent: Agent, model: &str, cx
     }
     lines.push(line(written(agent, model), "code", false));
     let name = offers.first().map_or_else(|| model.to_string(), |offer| offer.name.clone());
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .child(
-            div()
-                .size(px(LOGO_BOX))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(Radius::MD))
-                .bg(c.background_secondary)
-                .child(logos::agent_icon(agent, IconSize::Lg, cx)),
-        )
-        .child(
-            div()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(TextSize::Sm)
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.foreground)
-                        .truncate()
-                        .child(name),
-                )
-                .child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).child(agent_name(agent))),
-        );
-    dropdown_card(div(), cx)
-        .w(px(WIDTH))
-        .p(px(12.))
-        .flex()
-        .flex_col()
-        .gap(px(12.))
-        .child(header)
-        .child(div().flex().flex_col().gap(px(8.)).children(lines))
+    let logo = logos::agent_icon(agent, HEADER_ICON, cx).into_any_element();
+    info_card(name, Some(agent_name(agent).to_string()), Some(logo), cx).w(px(WIDTH)).child(info_section(lines, cx))
 }
 
-/// A bot's card, as the Mac's `BotChipCard`: its face, name and what it is for, a line, how it
-/// is, its model and its next routine, and the ways to its settings and its chat.
+/// A line of a card: its symbol, and its words, cut at their end unless it `wraps`.
+fn line(text: String, symbol: &'static str, wraps: bool, cx: &App) -> Div {
+    info_line(text, icons::symbol(symbol, ICON), wraps, cx)
+}
+
+/// A bot's card, as the Mac's `BotChipCard`: its face, name and what it is for, how it is, the
+/// lines of its sidebar card, its routine, and the way to its chat.
 fn member_details(store: &Store, bot: &motile_core::bots::BotView, cx: &App) -> Div {
-    let c = colors(cx);
-    let tint = face_color(bot.color, cx);
-    let (state, state_color) = member_state(bot, cx);
-    let model = store.label_of_model(bot.bot.model.as_deref(), &bot.bot.agent_account, bot.bot.agent, &bot.server_id);
-    let controls = store
-        .server(Some(&bot.server_id))
-        .map(|server| server.access.controls_text.clone())
-        .filter(|text| !text.is_empty());
-    let next = next_routine(bot);
-    let fact =
-        |label: &'static str, value: String, tone: Hsla| {
-            div()
-                .flex()
-                .gap(px(MEMBER_FACT_GAP))
-                .text_size(TextSize::Sm)
-                .whitespace_nowrap()
-                .child(div().flex_none().text_color(c.muted_foreground).child(label))
-                .child(
-                    div().flex_1().min_w_0().flex().justify_end().child(
-                        div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).text_color(tone).child(value),
-                    ),
-                )
-        };
+    let face = moving_face(&bot.drawing, face_color(bot.color, cx), HEADER_ICON.side(), Mood::of(bot));
     let description = if bot.bot.description.is_empty() { "Bot".to_string() } else { bot.bot.description.clone() };
-    let header = div()
-        .p(px(MEMBER_EDGE))
-        // The settings button lies in its corner.
-        .pr(px(settings_inset() + SETTINGS_SIZE.height() + 8.))
-        .flex()
-        .items_start()
-        .gap(px(10.))
-        .child(moving_face(&bot.drawing, tint, MEMBER_FACE.side(), Mood::of(bot)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .text_size(TextSize::Sm)
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(tint)
-                        .truncate()
-                        .child(bot.bot.name.clone()),
-                )
-                .child(
-                    div()
-                        .text_size(TextSize::Xs)
-                        .text_color(c.muted_stronger_foreground)
-                        .line_clamp(MEMBER_DESCRIPTION_LINES)
-                        .child(description),
-                ),
-        );
-    let facts = div()
-        .p(px(MEMBER_EDGE))
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(fact("State", state, state_color))
-        .child(fact("Model", model, c.foreground))
-        .when_some(controls, |facts, controls| facts.child(fact("Controls", controls, c.foreground)))
-        .when_some(next, |facts, next| facts.child(fact("Next", next, c.foreground)));
-    let (bot_id, url) = (bot.bot.id.clone(), bot_url(&bot.server_id, &bot.bot.id));
-    let help = format!("{}'s settings", bot.bot.name);
-    let settings = crate::ui::ActionButton::icon("member-card-settings", "sliders-horizontal", help)
-        .size(SETTINGS_SIZE)
-        .surface(Surface::Popover)
-        .on_click(card_action(move |store, _| store.open_bot_settings(&bot_id)));
+    let state = member_state(bot, cx);
+    let url = bot_url(&bot.server_id, &bot.bot.id);
     let open = crate::ui::ActionButton::new("member-card-open", "Open Chat")
         .symbol("message-square")
-        .primary()
-        .size(ControlSize::Regular)
         .fills(true)
+        .surface(Surface::Popover)
         .on_click(card_action(move |store, cx| store.open_link(&url, cx)));
-    crate::ui::dropdown_card(div(), cx)
-        .relative()
-        .w(px(MEMBER_CARD_WIDTH))
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(crate::ui::divider_on(Surface::Popover, cx))
-        .child(facts)
-        .child(div().px(px(MEMBER_EDGE)).pb(px(MEMBER_EDGE)).child(open))
-        .child(div().absolute().top(px(settings_inset())).right(px(settings_inset())).child(settings))
-}
-
-/// How far the settings button stands from the card's top and right, concentric with its corner.
-fn settings_inset() -> f32 {
-    crate::ui::dropdown_list::RADIUS - SETTINGS_SIZE.radius()
+    let routine =
+        crate::sidebar::bot_routine(bot).map(|routine| info_section([crate::sidebar::routine_line(routine, cx)], cx));
+    let lines = state
+        .map(IntoElement::into_any_element)
+        .into_iter()
+        .chain([crate::sidebar::bot_lines(bot, store, cx).into_any_element()]);
+    info_card(bot.bot.name.clone(), Some(description), Some(face.into_any_element()), cx)
+        .w(px(WIDTH))
+        .child(info_section(lines, cx))
+        .children(routine)
+        .child(info_section([open], cx))
 }
 
 /// A button of the card: it closes the card and does `action` to the store.
@@ -388,7 +270,6 @@ fn card_action(
     }
 }
 
-/// What the bot does now, in the colour the Mac's card says it in.
 /// The routine the bot runs soonest, and when: "Daily digest · tomorrow at 9:00".
 pub fn next_routine(bot: &motile_core::bots::BotView) -> Option<String> {
     bot.routines
@@ -401,18 +282,12 @@ pub fn next_routine(bot: &motile_core::bots::BotView) -> Option<String> {
         })
 }
 
-fn member_state(bot: &motile_core::bots::BotView, cx: &App) -> (String, Hsla) {
-    let c = colors(cx);
+/// How the bot is, where it isn't simply idle: its routine's line says what it runs.
+fn member_state(bot: &motile_core::bots::BotView, cx: &App) -> Option<Div> {
     if bot.bot.asleep_at.is_some() {
-        return ("Resting".to_string(), c.muted_foreground);
+        return Some(line("Resting".to_string(), "moon", false, cx));
     }
-    if bot.needs_you {
-        return ("Needs you".to_string(), c.warning);
-    }
-    if !bot.bot.running {
-        return ("Idle".to_string(), c.foreground);
-    }
-    (bot.working.as_ref().map_or("Working".to_string(), |routine| format!("Running {routine}")), c.process)
+    bot.needs_you.then(|| line("Needs you".to_string(), "hand", false, cx).text_color(colors(cx).warning))
 }
 
 #[cfg(test)]

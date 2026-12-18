@@ -26,14 +26,14 @@ import app.motile.theme.TextSize
 import app.motile.ui.BotFace
 import app.motile.ui.Text
 
-/** What an @mention's chip of a bot says of it: how it is, its model and its next routine, each in the list's value colour but a state that asks to be seen. */
+/** What an @mention's chip of a bot says of it: how it is, its model, its server and its next routine, each in the list's value colour but a state that asks to be seen. */
 class BotFacts(bot: BotInfo, store: AppStore, palette: Palette) {
     class Row(val label: String, val value: String, val tone: Color? = null)
 
     val rows: List<Row> = listOfNotNull(
         Row("State", state(bot), tone(bot, palette)),
         Row("Model", store.modelLabel(bot.chat)),
-        store.server(bot.serverID)?.access?.controlsText?.takeIf { it.isNotEmpty() }?.let { Row("Controls", it) },
+        store.server(bot.serverID)?.let { Row("Server", it.shortName) },
         nextRoutine(bot)?.let { Row("Next", it) },
     )
 

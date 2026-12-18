@@ -14,19 +14,17 @@ use motile_protocol::wire::Agent;
 use crate::models::agent_name;
 use crate::sidebar::{Work, work_lines};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, Layer, Surface, TextSize, colors};
+use crate::theme::{IconSize, Layer, Surface, colors};
 use crate::transcript::mention_cards;
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, divider_on, dropdown_card, icons, logos, overlay_opened, tooltip};
+use crate::ui::{ActionButton, icons, info_card, info_line, info_section, logos, overlay_opened, tooltip};
 
 const MAX_WIDTH: f32 = 320.;
 /// The logo or the face in the avatar's circle.
 pub const AVATAR_FACE: IconSize = IconSize::Lg;
 const ICON: IconSize = IconSize::Sm;
-/// Each line's height, which its icon stands level with when its words go on to more lines.
-const LINE: f32 = 16.;
 
 #[derive(IntoElement)]
 pub struct SenderAvatar {
@@ -181,20 +179,10 @@ pub fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
     }
 }
 
+/// Who sent it, the lines of its thread, what it did and the way to another server's thread, each
+/// apart from the next.
 fn sender_card(agent: Agent, sender: &MessageSender, thread_id: Option<&str>, store: &Entity<Store>, cx: &App) -> Div {
-    let card = dropdown_card(div(), cx).max_w(px(MAX_WIDTH)).p(px(12.)).flex().flex_col();
-    agent_lines(card, agent, sender, thread_id, store, cx)
-}
-
-fn agent_lines(
-    card: Div,
-    agent: Agent,
-    sender: &MessageSender,
-    thread_id: Option<&str>,
-    store: &Entity<Store>,
-    cx: &App,
-) -> Div {
-    let store_handle = store;
+    let open = open_thread(sender, store);
     let store = store.read(cx);
     let sending = store.threads.get(&sender.thread_id);
     let server_id = match sender.server_id.as_str() {
@@ -205,7 +193,7 @@ fn agent_lines(
     };
     // Another server's thread may only be out of reach.
     let deleted = (sending.is_none() && sender.server_id.is_empty())
-        .then(|| line("Its thread was deleted".into(), icons::symbol("trash-2", ICON).into_any_element(), cx));
+        .then(|| info_line("Its thread was deleted", icons::symbol("trash-2", ICON), true, cx));
     let work = Work {
         thread: sending,
         agent,
@@ -216,16 +204,14 @@ fn agent_lines(
         server_name: Some(sender.server.as_str()).filter(|name| !name.is_empty()),
     };
     let note = (!sender.note.is_empty())
-        .then(|| line(sender.note.clone(), icons::symbol("message-square-text", ICON).into_any_element(), cx));
-    let open = open_thread(sender, store_handle);
-    let below =
-        (note.is_some() || open.is_some()).then(|| div().flex().flex_col().gap(px(10.)).children(note).children(open));
+        .then(|| info_line(sender.note.clone(), icons::symbol("message-square-text", ICON), true, cx));
     let title = sending.map(|thread| thread.title.clone()).unwrap_or_else(|| agent_name(agent).to_string());
-    card.child(title_text(title, cx))
-        .child(div().pt(px(10.)).flex().flex_col().gap(px(10.)).children(deleted).child(work_lines(store, work, cx)))
-        .when_some(below, |card, below| {
-            card.child(div().py(px(10.)).child(divider_on(Surface::Popover, cx))).child(below)
-        })
+    let lines = deleted.into_iter().chain([work_lines(store, work, cx)]);
+    info_card(title, None, None, cx)
+        .max_w(px(MAX_WIDTH))
+        .child(info_section(lines, cx))
+        .children(note.map(|note| info_section([note], cx)))
+        .children(open.map(|open| info_section([open], cx)))
 }
 
 /// Opens the sending agent's thread on its server, below what the card says of it.
@@ -237,7 +223,7 @@ fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> Option<ActionBu
     Some(
         ActionButton::new("sender-open-thread", "Open Thread")
             .symbol("square-arrow-out-up-right")
-            .size(ControlSize::Small)
+            .fills(true)
             .on_click(move |_, _, cx| {
                 store.update(cx, |store, cx| {
                     store.open_thread_on(&server_id, &thread_id, cx);
@@ -245,26 +231,4 @@ fn open_thread(sender: &MessageSender, store: &Entity<Store>) -> Option<ActionBu
                 })
             }),
     )
-}
-
-fn title_text(text: String, cx: &App) -> Div {
-    div().text_size(TextSize::Sm).font_weight(FontWeight::MEDIUM).text_color(colors(cx).foreground).child(text)
-}
-
-/// A line of the card: its icon, level with its first line, and its words, which wrap.
-fn line(text: String, icon: AnyElement, cx: &App) -> Div {
-    line_of(div().min_w_0().child(text), icon, cx)
-}
-
-fn line_of(words: Div, icon: AnyElement, cx: &App) -> Div {
-    div()
-        .min_w_0()
-        .flex()
-        .items_start()
-        .gap(px(8.))
-        .text_size(TextSize::Xs)
-        .line_height(px(LINE))
-        .text_color(colors(cx).muted_foreground)
-        .child(div().flex_none().h(px(LINE)).flex().items_center().child(icon))
-        .child(words)
 }

@@ -1281,54 +1281,97 @@ pub(crate) fn keep_held_row_in_sight(
     .size_0()
 }
 
+/// A member's face where `chat_faces` stands it: the circle, the pointer's room over it, and what
+/// its card is opened from.
+struct PlacedFace {
+    member: ChipMember,
+    circle: Bounds<Pixels>,
+    hitbox: Hitbox,
+    owner: ElementId,
+}
+
 /// The faces of a group chat's members over the rows, each in a circle outlined as its bubbles are,
 /// beside the last bubble of its run, in the column `width` wide. As Telegram's avatars, a face
 /// rides the composer's top, as far over it as the jump to the end, held beside its run's bubbles.
-/// The composer starts `COMPOSER_GAP` into `bottom`.
+/// The composer starts `COMPOSER_GAP` into `bottom`. A face is a button that drops its bot's card,
+/// filled in its outline's colour under the pointer or while the card is open.
 fn chat_faces(
     list: ListState,
     items: Rc<Vec<Item>>,
     rows: Rc<Vec<Arc<RowModel>>>,
     width: f32,
     bottom: f32,
-) -> Canvas<()> {
+) -> Canvas<Vec<PlacedFace>> {
+    let side = px(rows::CHAT_FACE);
     canvas(
-        |_, _, _| {},
-        move |bounds, _, window, cx| {
+        move |bounds, window, _| {
             let over_composer = if bottom > 0. { crate::thread::COMPOSER_GAP - JUMP_BUTTON_GAP } else { 0. };
             let line = f32::from(bounds.bottom()) - bottom + over_composer;
             let left = bounds.center().x - px(width / 2.);
             let scale = window.scale_factor();
-            let border = colors(cx).border;
-            let (side, inset) = (px(rows::CHAT_FACE), px((rows::CHAT_FACE - AVATAR_FACE.side()) / 2.));
-            window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                for (member, top) in placed_faces(&list, &items, &rows, line) {
+            placed_faces(&list, &items, &rows, line)
+                .into_iter()
+                .map(|(member, row_id, top)| {
                     let top = ((top + 0.001) * scale).floor() / scale;
                     let circle = Bounds::new(point(left, px(top)), size(side, side));
-                    window.paint_quad(quad(circle, side / 2., transparent_black(), px(1.), border, BorderStyle::Solid));
-                    let face = Bounds::new(
-                        circle.origin + point(inset, inset),
+                    let hitbox = window.insert_hitbox(circle.intersect(&bounds), HitboxBehavior::Normal);
+                    let owner = ElementId::Name(format!("chat-face-{row_id}").into());
+                    PlacedFace { member: member.clone(), circle, hitbox, owner }
+                })
+                .collect()
+        },
+        move |bounds, faces: Vec<PlacedFace>, window, cx| {
+            let border = colors(cx).border;
+            let inset = px((rows::CHAT_FACE - AVATAR_FACE.side()) / 2.);
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                for face in &faces {
+                    let url = super::mention_cards::member_url(&face.member.bot_id);
+                    let lit = face.hitbox.is_hovered(window) || super::mention_cards::holds(&face.owner, &url, cx);
+                    let fill = if lit { border } else { transparent_black() };
+                    window.paint_quad(quad(face.circle, side / 2., fill, px(1.), border, BorderStyle::Solid));
+                    let drawn = Bounds::new(
+                        face.circle.origin + point(inset, inset),
                         size(px(AVATAR_FACE.side()), px(AVATAR_FACE.side())),
                     );
-                    let color = crate::ui::bot_face::face_color(&member.color, cx);
-                    crate::ui::bot_face::paint_face_in(&member.drawing, color, face, window);
+                    let color = crate::ui::bot_face::face_color(&face.member.color, cx);
+                    crate::ui::bot_face::paint_face_in(&face.member.drawing, color, drawn, window);
                 }
             });
+            for face in faces {
+                let (hover, hovered) = (face.hitbox.clone(), face.hitbox.is_hovered(window));
+                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, _| {
+                    if phase == DispatchPhase::Bubble && hover.is_hovered(window) != hovered {
+                        window.refresh();
+                    }
+                });
+                window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Bubble
+                        || event.button != MouseButton::Left
+                        || !face.hitbox.is_hovered(window)
+                    {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let url = super::mention_cards::member_url(&face.member.bot_id);
+                    super::mention_cards::toggle_at(face.owner.clone(), face.circle, &url, window, cx);
+                });
+            }
         },
     )
     .absolute()
     .inset_0()
 }
 
-/// Each face to show beside the last bubble of a run whose rows reach above `line`, with its top
-/// in the window, held between the top of the run's first bubble and the bottom of its last. The
-/// parts of a run the list hasn't laid out are above or below the viewport.
+/// Each face to show beside the last bubble of a run whose rows reach above `line`, with the id of
+/// that bubble's row and its top in the window, held between the top of the run's first bubble and
+/// the bottom of its last. The parts of a run the list hasn't laid out are above or below the
+/// viewport.
 fn placed_faces<'a>(
     list: &ListState,
     items: &[Item],
     rows: &'a [Arc<RowModel>],
     line: f32,
-) -> Vec<(&'a ChipMember, f32)> {
+) -> Vec<(&'a ChipMember, &'a str, f32)> {
     let part = |index: usize| match items.get(index) {
         Some(Item::Row(row)) => rows.get(*row).and_then(|model| Some((model.as_ref(), model.row.bubble.as_ref()?))),
         _ => None,
@@ -1351,11 +1394,13 @@ fn placed_faces<'a>(
             last += 1;
         }
         index = last + 1;
-        let Some(member) = part(last).and_then(|(_, bubble)| bubble.member.as_ref().filter(|_| bubble.last)) else {
+        let Some((model, member)) =
+            part(last).and_then(|(model, bubble)| Some((model, bubble.member.as_ref().filter(|_| bubble.last)?)))
+        else {
             continue;
         };
         let bottom = list.bounds_for_item(last).map_or(f32::INFINITY, |bounds| f32::from(bounds.bottom()));
-        faces.push((member, rows::chat_face_top(top, bottom, line)));
+        faces.push((member, model.row.id.as_str(), rows::chat_face_top(top, bottom, line)));
     }
     faces
 }

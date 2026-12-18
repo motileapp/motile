@@ -1184,6 +1184,7 @@ final class TranscriptView: FlippedView, RowOwner {
         var shown = Set<String>()
         defer {
             for (id, face) in faces where !shown.contains(id) {
+                face.closeCard()
                 face.isHidden = true
                 faces[id] = nil
                 sparedFaces.append(face)
@@ -1215,7 +1216,11 @@ final class TranscriptView: FlippedView, RowOwner {
             let fresh = faces[id] == nil
             faces[id] = face
             shown.insert(id)
-            if fresh { face.show(member.drawing, color: member.color) }
+            if fresh {
+                face.show(member.drawing, color: member.color, name: member.name)
+                let mention = MemberMention(botID: member.botID, name: member.name, color: member.color)
+                face.onOpen = { [weak self] in self?.openMention(.member(mention)) }
+            }
             let side = ChatBubble.faceSide
             let top = rowTop(first) + (rows[first].bubble?.above ?? 0)
             let bottom = rowTop(last) + heights[last]
