@@ -79,6 +79,8 @@ pub async fn codex(environment: &Environment, requests: &[(&str, Value)]) -> any
 /// `agy acp`, asked one request at a time once it has signed in with the account's Google sign-in.
 pub struct Acp {
     _child: Child,
+    /// Ends what it started too once it is dropped, as a launcher on Windows leaves its program running.
+    _group: crate::platform::Group,
     stdin: ChildStdin,
     lines: Lines<BufReader<ChildStdout>>,
     asked: u64,
@@ -92,19 +94,19 @@ impl Acp {
         let mut command = crate::platform::command(executable);
         command.arg("acp");
         super::antigravity::prepare(&mut command, environment);
-        crate::service::lower_child_priority(&mut command);
-        let mut child = command
+        command
             .current_dir(std::env::temp_dir())
             .env_clear()
             .envs(&environment.variables)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        crate::service::lower_child_priority(&mut command);
+        let (mut child, group) = crate::platform::spawn_group(&mut command)?;
         let stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
-        let mut acp = Self { _child: child, stdin, lines: BufReader::new(stdout).lines(), asked: 0 };
+        let mut acp = Self { _child: child, _group: group, stdin, lines: BufReader::new(stdout).lines(), asked: 0 };
         acp.ask("initialize", json!({"protocolVersion": 1, "clientCapabilities": {}})).await?;
         let signed_in = acp.ask("authenticate", json!({"methodId": "oauth-personal"})).await?;
         Ok((acp, signed_in))
@@ -154,7 +156,8 @@ async fn converse(
         .stderr(Stdio::null())
         .kill_on_drop(true);
     crate::service::lower_child_priority(&mut command);
-    let mut child = command.spawn()?;
+    // In a group, so that what it started ends with it, as a launcher on Windows leaves its program running.
+    let (mut child, _group) = crate::platform::spawn_group(&mut command)?;
     let mut stdin = child.stdin.take().ok_or_else(|| anyhow::anyhow!("no stdin"))?;
     let stdout = child.stdout.take().ok_or_else(|| anyhow::anyhow!("no stdout"))?;
     let input: String = requests.iter().map(|request| format!("{request}\n")).collect();
