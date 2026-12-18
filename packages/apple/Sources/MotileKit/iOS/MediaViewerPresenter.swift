@@ -293,6 +293,7 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             MediaSources.hide(source, true)
             checkerOnBackdrop(true)
         case .changed:
+            guard pull.numberOfTouches == 1 else { return giveWay(to: pull) }
             let scale = max(0.5, 1 - distance * Self.shrink)
             stage.transform = CGAffineTransform(translationX: moved.x, y: moved.y).scaledBy(x: scale, y: scale)
             backdrop.alpha = 1 - min(1, max(0, (distance - Self.fadeStart) / Self.fadeLength))
@@ -301,21 +302,33 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             let speed = abs(pull.velocity(in: view).y)
             let closes = pull.state == .ended && (distance > Self.closeDistance || speed > Self.closeSpeed)
             guard !closes else { return store.closeViewer() }
-            let animator = UIViewPropertyAnimator(duration: Self.duration, dampingRatio: 0.9) { [self] in
-                stage.transform = .identity
-                backdrop.alpha = 1
-            }
-            animator.addCompletion { [self] _ in
-                MediaSources.hide(source, false)
-                checkerOnBackdrop(false)
-            }
-            animator.startAnimation()
-            presentation.closing = false
+            springBack()
         }
     }
 
+    /// A second finger landed to pinch: the pull lets go of the picture, which springs back.
+    private func giveWay(to pull: UIPanGestureRecognizer) {
+        pull.isEnabled = false
+        pull.isEnabled = true
+        springBack()
+    }
+
+    private func springBack() {
+        let animator = UIViewPropertyAnimator(duration: Self.duration, dampingRatio: 0.9) { [self] in
+            stage.transform = .identity
+            backdrop.alpha = 1
+        }
+        animator.addCompletion { [self] _ in
+            MediaSources.hide(source, false)
+            checkerOnBackdrop(false)
+        }
+        animator.startAnimation()
+        presentation.closing = false
+    }
+
+    /// Only one finger pulls; two pinch.
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard let pull = gesture as? UIPanGestureRecognizer, !presentation.holds, !closing else { return false }
+        guard let pull = gesture as? UIPanGestureRecognizer, pull.numberOfTouches == 1, !presentation.holds, !closing else { return false }
         let velocity = pull.velocity(in: view)
         return abs(velocity.y) > abs(velocity.x)
     }
