@@ -113,6 +113,8 @@ indirect enum UiKind {
     case button(Button)
     case iconButton(IconButton)
     case pressable(Pressable)
+    /// A choice's checkbox, where many can be picked: a `PickMark` box centred on a body line.
+    case choiceMark(ChoiceMark)
     case input(Input)
     case textArea(TextArea)
     case select(Select)
@@ -202,6 +204,8 @@ indirect enum UiKind {
             self = .iconButton(IconButton(json: json))
         case "Pressable":
             self = .pressable(Pressable(json: json))
+        case "ChoiceMark":
+            self = .choiceMark(ChoiceMark(json: json))
         case "Input":
             self = .input(Input(json: json))
         case "TextArea":
@@ -613,23 +617,40 @@ indirect enum UiKind {
     struct Pressable {
         let children: [UiNode]
         let padding: Double
+        let spacing: [Double]
         let background: UiColor?
         let innerSurface: Bool
+        /// The Card that was its only child: the card's face, its content on the card's surface.
+        let card: UiCardFace?
         let radius: UiRadius
         let selected: Bool?
-        /// Selected, and its only child isn't a Row: the ring and the picked mark.
-        let ring: Bool
+        /// A choice: a border at rest, `primary` once picked. A lone Row shows
+        /// its own state and isn't one.
+        let choice: Bool
+        /// A choice its press toggles in a list (`@Toggle`): many can be picked.
+        let multiple: Bool
         let disabled: UiDisabled?
 
         init(json: JSON) {
             children = (json["children"] as? [Any] ?? []).compactMap { UiNode(json: $0 as? JSON ?? [:]) }
             padding = (json["padding"] as? NSNumber)?.doubleValue ?? 0
+            spacing = (json["spacing"] as? [Any] ?? []).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
             background = UiColor(json: json["background"])
             innerSurface = json["inner_surface"] as? Bool ?? false
+            card = (json["card"] as? String).flatMap(UiCardFace.init(rawValue:))
             radius = UiRadius(json: json["radius"] as? JSON ?? [:])
             selected = json["selected"] as? Bool
-            ring = json["ring"] as? Bool ?? false
+            choice = json["choice"] as? Bool ?? false
+            multiple = json["multiple"] as? Bool ?? false
             disabled = (json["disabled"] as? String).flatMap(UiDisabled.init(rawValue:))
+        }
+    }
+
+    struct ChoiceMark {
+        let picked: Bool
+
+        init(json: JSON) {
+            picked = json["picked"] as? Bool ?? false
         }
     }
 
@@ -1393,6 +1414,11 @@ enum UiDisabled: String {
     case streaming
     /// It runs a tool, which the thread's server can't.
     case noTools = "no_tools"
+}
+
+enum UiCardFace: String {
+    case outline
+    case soft
 }
 
 struct UiChoice {

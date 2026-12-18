@@ -726,3 +726,101 @@ fn an_html_view_is_a_document_unless_it_is_an_app() {
     assert_eq!(flow("children/3"), (true, None), "a document is as tall as its content");
     assert_eq!(flow("children/4"), (false, None), "a page from before modes that loops is an app");
 }
+
+#[test]
+fn a_choice_of_many_takes_its_card_and_a_checkbox_beside_the_content() {
+    let program = r#"$pick = [1]
+root = Col([Pressable([Card([Image("https://a.b/c.png", "c"), Title("One"), Text("Body")], "soft")], @Set($pick, @Toggle($pick, 1)), @Includes($pick, 1))])"#;
+    let one = tree(program);
+    let UiKind::Pressable { children, card, padding, choice, multiple, .. } = &at(&one, "children/0").kind else {
+        panic!()
+    };
+    assert_eq!((*card, *padding, *choice, *multiple), (Some(CardFace::Soft), 16.0, true, true));
+    assert!(matches!(children[0].kind, UiKind::Image { .. }));
+    let UiKind::Row { children: lane, .. } = &children[1].kind else { panic!() };
+    assert_eq!(lane[0].kind, UiKind::ChoiceMark { picked: true });
+    let UiKind::Col { children: content, .. } = &lane[1].kind else { panic!() };
+    assert_eq!(
+        content.iter().map(|child| child.id.as_str()).collect::<Vec<_>>(),
+        ["children/0/children/0/children/1", "children/0/children/0/children/2"]
+    );
+    let a11y = at(&one, "children/0").a11y.clone().unwrap();
+    assert_eq!((a11y.role, a11y.on, a11y.label.as_deref()), (Role::Checkbox, Some(true), Some("One Body")));
+    let padded = tree(
+        r#"$pick = []
+root = Col([Pressable([Card([Text("A")], "outline")], @Set($pick, @Toggle($pick, 2)), @Includes($pick, 2), 0), Pressable([Card([Text("B")])], @Set($pick, @Toggle($pick, 3)), @Includes($pick, 3), 2)])"#,
+    );
+    let faces = ["children/0", "children/1"].map(|id| match &at(&padded, id).kind {
+        UiKind::Pressable { card, padding, .. } => (*card, *padding),
+        _ => panic!(),
+    });
+    assert_eq!(faces, [(Some(CardFace::Outline), 16.0), (Some(CardFace::Outline), 24.0)]);
+}
+
+#[test]
+fn a_choice_of_pictures_has_its_checkbox_under_them_and_a_card_to_press_keeps_its_frame() {
+    let tree = tree(
+        r#"$k = []
+root = Col([Pressable([SearchImage("Porto")], @Set($k, @Toggle($k, "p")), @Includes($k, "p"))])"#,
+    );
+    let a11y = at(&tree, "children/0").a11y.clone().unwrap();
+    assert_eq!((a11y.role, a11y.label.as_deref()), (Role::Checkbox, Some("Porto")));
+    let UiKind::Pressable { children, multiple, .. } = at(&tree, "children/0").kind.clone() else { panic!() };
+    assert!(multiple && matches!(children[0].kind, UiKind::SearchImage { .. }));
+    let UiKind::Row { children: lane, .. } = &children[1].kind else { panic!() };
+    assert_eq!(lane.iter().map(|node| node.kind.clone()).collect::<Vec<_>>(), [UiKind::ChoiceMark { picked: false }]);
+    let UiKind::Pressable { card, choice, children, .. } =
+        kind(r#"root = Col([Pressable([Card([Text("Open")])], @Set($a, 1))])"#, "children/0")
+    else {
+        panic!()
+    };
+    assert_eq!((card, choice), (None, false));
+    assert!(matches!(children[0].kind, UiKind::Card { .. }));
+}
+
+#[test]
+fn a_picture_with_no_radius_is_concentric_with_the_frame_around_it() {
+    let tree = tree(
+        r#"root = Col([pic, Pressable([pic], @Set($a, 1), null, 2), Pressable([pic], @Set($a, 1), null, 0), Box([pic], null, null, 1, "surface", "xl"), Box([pic], null, null, 1, "surface", 0), Card([pic, Box([pic], null, null, 2)]), Pressable([SearchImage("Porto", 1, "md")], @Set($a, 1), null, 2), Box([pic], null, null, 1, "surface", "full")])
+pic = SearchImage("Porto")"#,
+    );
+    let corner = |id: &str| match &at(&tree, id).kind {
+        UiKind::SearchImage { radius, .. } => radius.points,
+        other => panic!("{other:?}"),
+    };
+    let ids = [
+        "children/0",
+        "children/1/children/0",
+        "children/2/children/0",
+        "children/3/children/0",
+        "children/4/children/0",
+        "children/5/children/0",
+        "children/5/children/1/children/0",
+        "children/6/children/0",
+        "children/7/children/0",
+    ];
+    assert_eq!(ids.map(corner), [12.0, 4.0, 12.0, 12.0, 4.0, 4.0, 4.0, 8.0, 12.0]);
+    let UiKind::Pressable { spacing, .. } =
+        kind(r#"root = Col([Pressable([SearchImage("Porto"), Text("Porto")], @Set($a, 1))])"#, "children/0")
+    else {
+        panic!()
+    };
+    assert_eq!(spacing, [0.0, 8.0]);
+}
+
+#[test]
+fn a_choice_of_one_has_no_checkbox_and_a_lone_row_shows_its_own() {
+    let one = kind(r#"root = Col([Pressable([Text("A")], @Set($pick, "a"), $pick == "a", 2)])"#, "children/0");
+    let UiKind::Pressable { children, choice, multiple, .. } = one else { panic!() };
+    assert_eq!((choice, multiple, children.len()), (true, false, 1));
+    let row = kind(
+        r#"root = Col([Pressable([Row([Text("A")])], @Set($got, @Toggle($got, "a")), @Includes($got, "a"))])"#,
+        "children/0",
+    );
+    let UiKind::Pressable { choice, multiple, .. } = row else { panic!() };
+    assert_eq!((choice, multiple), (false, false));
+    let UiKind::Pressable { choice, .. } = kind(r#"root = Col([Pressable([Text("A")])])"#, "children/0") else {
+        panic!()
+    };
+    assert!(!choice);
+}

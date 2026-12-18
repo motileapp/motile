@@ -149,6 +149,9 @@ pub(super) struct Cx {
     /// What a raw background around it makes its text.
     pub ink: Option<Ink>,
     pub part: Part,
+    /// The corner, in points, a block in it takes when it gives none: the frame around it's, less
+    /// that frame's padding.
+    pub corner: Option<u16>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -359,16 +362,23 @@ impl Pass<'_, '_> {
         };
         let mut node = self.leaf(kind);
         if let Some(a11y) = &mut node.a11y
-            && a11y.role == Role::Button
+            && matches!(a11y.role, Role::Button | Role::Checkbox)
             && a11y.label.is_none()
         {
-            a11y.label = Some(spoken(&node.kind)).filter(|label| !label.is_empty());
+            a11y.label = Some(spoken(&node.kind)).filter(|label| !label.is_empty()).or_else(|| pictured(&node.kind));
         }
         node
     }
 
     /// A column's children with what their places decide, and the spacing between them.
-    fn column(&mut self, element: &Element, prop: &str, gap: Option<f32>, kind: Column, cx: Cx) -> (Nodes, Vec<f32>) {
+    pub(super) fn column(
+        &mut self,
+        element: &Element,
+        prop: &str,
+        gap: Option<f32>,
+        kind: Column,
+        cx: Cx,
+    ) -> (Nodes, Vec<f32>) {
         let items = items(element.prop(prop));
         let flow = gap.is_none() && kind != Column::Form;
         let inner = Cx {
@@ -380,6 +390,7 @@ impl Pass<'_, '_> {
             media: cx.media && kind == Column::Plain,
             ink: cx.ink,
             part: Part::Plain,
+            corner: cx.corner,
         };
         let parts = parts(&items, kind == Column::Card, cx.title_row);
         let nodes = self.items(prop, &items, |index| Cx {
@@ -440,7 +451,16 @@ impl Pass<'_, '_> {
         let ink = background_value.and_then(color::ink_on).or(cx.ink);
         let background = background_value.and_then(|value| color::background(value, cx.ink));
         let inner_surface = background.as_ref().is_some_and(color::is_theme);
-        let inner = Cx { ink, ..cx };
+        let padding = steps(element.prop("padding")).unwrap_or(0.0);
+        let radius = element
+            .prop("radius")
+            .map(|value| radius(value).unwrap_or(Radius { kind: RadiusKind::Points, points: 0.0 }));
+        let framed = background.is_some() || flag(element, "border");
+        let corner = match radius {
+            Some(radius) if framed => inner_corner(radius, padding),
+            _ => cx.corner,
+        };
+        let inner = Cx { ink, corner, ..cx };
         let gap = steps(element.prop("gap"));
         let (children, spacing, sizing, media_row) = if row {
             let (children, sizing, media) = self.row_children(element, inner);
@@ -456,12 +476,10 @@ impl Pass<'_, '_> {
             gap: if media_row { 16.0 } else { gap.unwrap_or(0.0) },
             spacing,
             sizing,
-            padding: steps(element.prop("padding")).unwrap_or(0.0),
+            padding,
             background,
             inner_surface,
-            radius: element
-                .prop("radius")
-                .map(|value| radius(value).unwrap_or(Radius { kind: RadiusKind::Points, points: 0.0 })),
+            radius,
             border: flag(element, "border"),
             width: element.prop("width").and_then(length).filter(|_| !cx.media),
             height: element.prop("height").and_then(length).filter(|_| !cx.media),
@@ -488,10 +506,12 @@ impl Pass<'_, '_> {
 
     fn card(&mut self, element: &Element, cx: Cx) -> UiKind {
         let gap = steps(element.prop("gap"));
-        let (children, spacing) = self.column(element, "children", gap, Column::Card, cx);
         let padding = steps(element.prop("padding")).or(cx.card.then_some(16.0));
+        let radius = block_radius(cx, Radius::LG);
+        let inner = Cx { corner: inner_corner(radius, padding.unwrap_or(16.0)), ..cx };
+        let (children, spacing) = self.column(element, "children", gap, Column::Card, inner);
         let soft = string(element, "variant") == "soft";
-        UiKind::Card { children, soft, nested: cx.card, padding, spacing, radius: block_radius(cx, Radius::LG) }
+        UiKind::Card { children, soft, nested: cx.card, padding, spacing, radius }
     }
 
     fn carousel(&mut self, element: &Element, cx: Cx) -> UiKind {
@@ -664,7 +684,7 @@ impl Pass<'_, '_> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Column {
+pub(super) enum Column {
     Plain,
     Card,
     Form,
@@ -944,6 +964,16 @@ pub(super) fn spoken(kind: &UiKind) -> String {
     collapsed.chars().take(120).collect()
 }
 
+/// What the first picture in a node shows, for a node with no text to be called by.
+fn pictured(kind: &UiKind) -> Option<String> {
+    match kind {
+        UiKind::Image { alt: name, .. } | UiKind::SearchImage { query: name, .. } => {
+            Some(name.clone()).filter(|name| !name.is_empty())
+        }
+        kind => children_of(kind).iter().find_map(|child| pictured(&child.kind)),
+    }
+}
+
 fn children_of(kind: &UiKind) -> &[Arc<UiNode>] {
     match kind {
         UiKind::Col { children, .. }
@@ -985,7 +1015,9 @@ fn a11y_of(kind: &UiKind) -> Option<A11y> {
         UiKind::Math { canvas } => A11y { label: canvas.props.get("tex").map(js::to_string), ..a11y(Role::Image) },
         UiKind::Button { label, .. } => A11y { label: Some(label.clone()), ..a11y(Role::Button) },
         UiKind::IconButton { label, .. } => A11y { label: Some(label.clone()), ..a11y(Role::Button) },
+        UiKind::Pressable { selected, multiple: true, .. } => A11y { on: *selected, ..a11y(Role::Checkbox) },
         UiKind::Pressable { selected, .. } => A11y { on: *selected, ..a11y(Role::Button) },
+        UiKind::ChoiceMark { .. } => a11y(Role::Hidden),
         UiKind::Input { label, placeholder, .. } | UiKind::TextArea { label, placeholder, .. } => {
             A11y { label: label.clone().or_else(|| placeholder.clone()), ..a11y(Role::TextField) }
         }
@@ -1131,9 +1163,19 @@ pub(super) fn length(value: &Value) -> Option<Length> {
     }
 }
 
-/// The corner of something drawn as a block: `xs` inside a card, so that it fits the card's.
+/// The corner of something drawn as a block that gives none: the one the frame around it leaves,
+/// or `outside` when nothing frames it.
 pub(super) fn block_radius(cx: Cx, outside: Radius) -> Radius {
-    if cx.card { Radius::XS } else { outside }
+    cx.corner.map_or(outside, |points| Radius::of(f32::from(points)))
+}
+
+/// The corner a frame rounded by `radius` leaves the blocks `padding` inside it: concentric with
+/// its own, and never under `Radius.xs`. A round frame leaves them their own.
+pub(super) fn inner_corner(radius: Radius, padding: f32) -> Option<u16> {
+    if radius.kind == RadiusKind::Full {
+        return None;
+    }
+    Some((radius.points - padding).max(Radius::XS.points).round() as u16)
 }
 
 /// A Radius prop: a token, `full`, or points.

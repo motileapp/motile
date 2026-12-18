@@ -326,6 +326,7 @@ enum ProgramViews {
         switch node.kind {
         case .col, .row, .box, .grid, .card, .form, .list: ProgramStackView()
         case .pressable: ProgramPressableView()
+        case .choiceMark: ProgramChoiceMarkView()
         case .carousel: ProgramCarouselView()
         case .popover: ProgramPopoverView()
         case .divider: ProgramDividerView()
@@ -385,6 +386,7 @@ enum ProgramViews {
         case .button: "button"
         case .iconButton: "iconButton"
         case .pressable: "pressable"
+        case .choiceMark: "choiceMark"
         case .input: "input"
         case .textArea: "textArea"
         case .select: "select"
@@ -468,18 +470,19 @@ final class ProgramStackView: ProgramNodeView {
     }
 }
 
-/// A Pressable: a column that takes presses as a whole, lit as Motile's rows are.
+/// A Pressable: a column that takes presses as a whole, lit as Motile's rows are. A choice has a
+/// border over its content, `primary` once picked.
 final class ProgramPressableView: ProgramNodeView {
     private let face = SurfaceView()
     private let wash = SurfaceView()
     private let ring = SurfaceView()
-    private let mark = PickMarkView(multiple: false)
+    private let over = ProgramOverlayView()
     private var lit = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        for view in [face, wash, ring] as [PlatformView] { addSubview(view) }
-        addSubview(mark)
+        for view in [face, wash, over] as [PlatformView] { addSubview(view) }
+        over.addSubview(ring)
         focusable = true
         onPress = { [weak self] _ in
             guard let self, case .pressable(let node) = box?.node.kind, node.disabled == nil else { return }
@@ -498,9 +501,6 @@ final class ProgramPressableView: ProgramNodeView {
         let radius = ProgramStyle.radius(node.radius, side: min(box.size.width, box.size.height))
         for view in [face, wash, ring] { view.radius = radius }
         clip(radius: CGFloat(node.padding) < radius ? radius : nil)
-        ring.stroke = node.ring ? Theme.borderAccent : nil
-        mark.picked = true
-        mark.isHidden = !node.ring
         opacity = node.disabled == nil ? 1 : Opacity.disabled.fixed
         paint()
     }
@@ -508,13 +508,23 @@ final class ProgramPressableView: ProgramNodeView {
     private func paint() {
         guard let box, case .pressable(let node) = box.node.kind else { return }
         let lit = self.lit && node.disabled == nil
-        if let background = node.background {
+        let picked = node.choice && node.selected == true
+        let rowPicked = !node.choice && node.selected == true
+        switch (node.card, node.background) {
+        case (.outline, _):
+            face.fill = lit ? Surface.card.platform(.row) : Theme.card
+            wash.fill = .clear
+        case (.soft, _):
+            face.fill = box.surface.platform(.box)
+            wash.fill = lit ? box.surface.inBox.platform(.row) : .clear
+        case (nil, let background?):
             face.fill = ProgramStyle.color(background, on: box.surface)
             wash.fill = lit ? Theme.thinned(Theme.foreground, .colorTint) : .clear
-        } else {
-            face.fill = node.selected == true ? box.surface.platform(.rowSelected) : lit ? box.surface.platform(.row) : .clear
-            wash.fill = .clear
+        case (nil, nil):
+            face.fill = .clear
+            wash.fill = rowPicked ? box.surface.platform(.rowSelected) : lit ? box.surface.platform(.row) : .clear
         }
+        ring.stroke = picked ? Theme.primary : node.choice ? (node.card == .outline ? Theme.borderCard : box.surface.platformBorder) : nil
     }
 
     /// A press on a control inside it is the control's.
@@ -525,15 +535,53 @@ final class ProgramPressableView: ProgramNodeView {
     override var focusShape: (rect: CGRect, radius: CGFloat) { (bounds, face.radius) }
 
     override func layoutNow() {
-        for view in [face, wash, ring] { view.frame = bounds }
-        let side = PickMarkView.side
-        mark.frame = CGRect(x: bounds.width - 8 - side, y: 8, width: side, height: side)
+        for view in [face, wash, over] as [PlatformView] { view.frame = bounds }
+        ring.frame = over.bounds
         #if os(macOS)
-        mark.removeFromSuperview()
-        addSubview(mark)
+        over.removeFromSuperview()
+        addSubview(over)
         #else
-        bringSubviewToFront(mark)
+        bringSubviewToFront(over)
         #endif
+    }
+}
+
+/// What lies over a view's content, such as its border, and never takes a press.
+final class ProgramOverlayView: FlippedView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        #if os(iOS)
+        isUserInteractionEnabled = false
+        #endif
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    #if os(macOS)
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    #endif
+}
+
+/// A choice's checkbox, centred on its first line.
+final class ProgramChoiceMarkView: ProgramNodeView {
+    static let size = CGSize(width: PickMarkView.side, height: scaled(20))
+    private let mark = PickMarkView(multiple: true)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(mark)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ box: ProgramBox) {
+        guard case .choiceMark(let node) = box.node.kind else { return }
+        mark.picked = node.picked
+    }
+
+    override func layoutNow() {
+        let side = PickMarkView.side
+        mark.frame = CGRect(x: 0, y: ((bounds.height - side) / 2).rounded(), width: side, height: side)
     }
 }
 
@@ -933,11 +981,17 @@ enum ProgramAccess {
             view.setAccessibilityRole(.button)
             view.setAccessibilityLabel(label)
             view.setAccessibilityValue(a11y.on.map { $0 ? 1 : 0 })
+        case .checkbox:
+            guard view is ProgramPressableView else { return }
+            view.setAccessibilityElement(true)
+            view.setAccessibilityRole(.checkBox)
+            view.setAccessibilityLabel(label)
+            view.setAccessibilityValue(a11y.on == true ? 1 : 0)
         case .timer:
             view.setAccessibilityElement(true)
             view.setAccessibilityRole(.group)
             view.setAccessibilityLabel([a11y.label, a11y.value].compactMap { $0 }.joined(separator: ", "))
-        case .textField, .popUpButton, .radioGroup, .adjustable, .checkbox:
+        case .textField, .popUpButton, .radioGroup, .adjustable:
             break
         }
         #else
@@ -954,6 +1008,11 @@ enum ProgramAccess {
             view.isAccessibilityElement = true
             view.accessibilityLabel = label
             view.accessibilityTraits = a11y.on == true ? [.button, .selected] : .button
+        case .checkbox where view is ProgramPressableView:
+            view.isAccessibilityElement = true
+            view.accessibilityLabel = label
+            view.accessibilityTraits = .toggleButton
+            view.accessibilityValue = a11y.on == true ? "1" : "0"
         case .timer:
             view.isAccessibilityElement = false
             view.accessibilityLabel = [a11y.label, a11y.value].compactMap { $0 }.joined(separator: ", ")

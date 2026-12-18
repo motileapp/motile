@@ -203,6 +203,7 @@ fn sized(element: Stateful<Div>, sizing: &Sizing, width: Option<f32>) -> Statefu
         (Basis::Zero, _) => grown(element.flex_basis(px(0.)), sizing.grow),
         (Basis::Row, _) => element.flex_basis(relative(1.)),
         (Basis::Length | Basis::Media, Some(width)) => element.w(px(width)).flex_basis(px(width)),
+        (Basis::Content, _) if sizing.grow > 0. => element.flex_grow(sizing.grow),
         _ => element,
     };
     match sizing.shrink {

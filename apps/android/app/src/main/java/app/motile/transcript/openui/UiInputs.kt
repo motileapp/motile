@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.core.UiAlign
 import app.motile.core.UiBasis
 import app.motile.core.UiButtonVariant
+import app.motile.core.UiCardFace
 import app.motile.core.UiControlSize
 import app.motile.core.UiJustify
 import app.motile.core.UiKind
@@ -62,6 +64,7 @@ import app.motile.theme.Surface
 import app.motile.theme.opacity
 import app.motile.theme.symbolSide
 import app.motile.theme.wash
+import app.motile.platform.scaled
 import app.motile.ui.ActionButton
 import app.motile.ui.ButtonVariant
 import app.motile.ui.DateField
@@ -165,8 +168,8 @@ fun UiIconButton(node: UiNode, kind: UiKind.IconButton) {
 }
 
 /**
- * Its children in a column that takes a press: Motile's row light behind it, or a wash over its
- * own background. Selected, the ring and the picked mark, unless it holds a Row that shows its own.
+ * Its children in a column that takes a press, lit with the row of the card it took or the surface it
+ * lies on, or a wash over a background of its own. A choice has a border, `primary` once picked.
  */
 @Composable
 fun UiPressable(node: UiNode, kind: UiKind.Pressable) {
@@ -178,21 +181,47 @@ fun UiPressable(node: UiNode, kind: UiKind.Pressable) {
     val pressed by interaction.collectIsPressedAsState()
     val enabled = kind.disabled == null
     val shape = RoundedCornerShape(UiStyle.radius(kind.radius))
-    val background = kind.background?.color()
+    val face = when (kind.card) {
+        UiCardFace.Outline -> palette.card
+        UiCardFace.Soft -> surface.color(Surface.Layer.Box)
+        null -> kind.background?.color()
+    }
+    val picked = kind.choice && kind.selected == true
     val lit = enabled && (hovered || pressed)
+    val inner = when (kind.card) {
+        UiCardFace.Outline -> Surface.Card
+        UiCardFace.Soft -> surface.inBox
+        null -> if (kind.innerSurface) surface.inBox else surface
+    }
     val light by animateColorAsState(
         when {
-            background != null -> if (lit) palette.foreground.wash() else Color.Transparent
-            pressed || kind.selected == true -> surface.color(Surface.Layer.RowSelected)
+            kind.card != null -> when {
+                pressed -> inner.color(Surface.Layer.RowSelected)
+                lit -> inner.color(Surface.Layer.Row)
+                else -> Color.Transparent
+            }
+            kind.background != null -> if (lit) palette.foreground.wash(pressed) else Color.Transparent
+            pressed || (!kind.choice && kind.selected == true) -> surface.color(Surface.Layer.RowSelected)
             lit -> surface.color(Surface.Layer.Row)
             else -> Color.Transparent
         },
         tween(120), label = "light",
     )
-    val press = Modifier.pressesAtOnce(interaction, enabled).then(if (kind.selected != null) {
-        Modifier.selectable(kind.selected, interaction, indication = null, enabled = enabled, role = Role.Button) { host?.send(node.id, "press") }
-    } else {
-        Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button) { host?.send(node.id, "press") }
+    val edge by animateColorAsState(
+        when {
+            picked -> palette.primary
+            kind.card == UiCardFace.Outline -> palette.borderCard
+            else -> surface.border
+        },
+        tween(120), label = "edge",
+    )
+    val role = if (kind.multiple) Role.Checkbox else Role.Button
+    val press = Modifier.pressesAtOnce(interaction, enabled).then(when {
+        kind.selected != null && kind.multiple ->
+            Modifier.toggleable(kind.selected, interaction, indication = null, enabled = enabled, role = role) { host?.send(node.id, "press") }
+        kind.selected != null ->
+            Modifier.selectable(kind.selected, interaction, indication = null, enabled = enabled, role = role) { host?.send(node.id, "press") }
+        else -> Modifier.clickable(interaction, indication = null, enabled = enabled, role = role) { host?.send(node.id, "press") }
     })
     val label = node.a11y?.label
     Box(
@@ -200,26 +229,27 @@ fun UiPressable(node: UiNode, kind: UiKind.Pressable) {
             .uiNode(node)
             .opacity(Opacity.Disabled, on = !enabled)
             .clip(shape)
-            .then(if (background != null) Modifier.background(background, shape) else Modifier)
-            .background(if (background == null) light else Color.Transparent, shape)
+            .then(if (face != null) Modifier.background(face, shape) else Modifier)
+            .background(light, shape)
             .arrowPointer()
             .hoverable(interaction, enabled)
             .then(press)
-            .semantics { if (label != null) contentDescription = label }
-            .drawWithContent {
-                drawContent()
-                if (background != null) drawRect(light)
-            },
+            .semantics { if (label != null) contentDescription = label },
     ) {
-        CompositionLocalProvider(LocalSurface provides if (kind.innerSurface) surface.inBox else surface) {
-            UiColumnLayout(kind.children.map { 0f }, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.fillMaxWidth().padding(kind.padding.dp)) {
+        CompositionLocalProvider(LocalSurface provides inner) {
+            UiColumnLayout(kind.spacing, UiAlign.Stretch, kind.children.map(::keepsWidth), Modifier.fillMaxWidth().padding(kind.padding.dp)) {
                 kind.children.forEach { UiNodeView(it) }
             }
         }
-        if (kind.ring) {
-            Box(Modifier.matchParentSize().border(1.dp, palette.borderAccent, shape))
-            PickMark(true, multiple = false, Modifier.align(Alignment.TopEnd).padding(top = 8.dp, end = 8.dp))
-        }
+        if (kind.choice) Box(Modifier.matchParentSize().border(1.dp, edge, shape))
+    }
+}
+
+/** A choice's checkbox, centred on its first line. */
+@Composable
+fun UiChoiceMark(node: UiNode, kind: UiKind.ChoiceMark) {
+    Box(Modifier.uiNode(node).size(PickMark.size, scaled(20f).dp), contentAlignment = Alignment.CenterStart) {
+        PickMark(kind.picked, multiple = true)
     }
 }
 

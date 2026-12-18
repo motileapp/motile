@@ -1,0 +1,9 @@
+root = Col([head, list, photos, footer])
+$pick = [2, 4]
+$keep = ["Lisbon"]
+head = Col([Title("3 reviews to answer", "lg"), Caption("Tap a card to include it or leave it out")], 1)
+reviews = [{n: 2, stars: "★☆☆☆☆", who: "user_3441 · level 9", when: "Dec 16, 20:03", model: "Towel Hook · Double-sided Tape", said: "The part prints fine but the towels don't stay in it.", reply: "Thousands printed it and rated it 4.9/5. How to hang a towel is in the description, in bold."}, {n: 3, stars: "★★★☆☆", who: "Kreativ · level 14", when: "Dec 16, 18:40", model: "Cable Organizer · Small", said: "Nice, but fiddly to wind the cable in.", reply: "Wind the cable before closing the lid, as the third photo shows."}, {n: 4, stars: "★★☆☆☆", who: "user_1568 · level 5", when: "Dec 14, 04:16", model: "Towel Hook · Screw Mount", said: "Didn't hold any weight.", reply: "Use the screws from the description; tape alone holds up to 1 kg."}]
+list = Col(@Each(reviews, "r", Pressable([Card([Row([Badge("#" + r.n), Text(r.stars, "md", "warning"), Spacer(), Caption(r.when)], 2), Col([Title(r.model, "md"), Row([Badge(r.who, null, "user")], 1)], 2), Text(r.said, "sm"), Quote(r.reply)], "outline")], @Set($pick, @Toggle($pick, r.n)), @Includes($pick, r.n), 0)), 3)
+cities = ["Lisbon", "Porto", "Madrid"]
+photos = Col([Title("Cities to add", "md"), Grid(@Each(cities, "c", Pressable([SearchImage(c + " old town", 1.33), Text(c, "sm", null, "medium")], @Set($keep, @Toggle($keep, c)), @Includes($keep, c), 2)), 3, 120, 3)], 3)
+footer = Row([Text(@Plural(@Count($pick), "review") + " picked", "sm", "muted"), Spacer(), Button("Send replies", @ToAssistant("Send the picked replies", {ids: $pick}), "solid", null, null, "send", @Count($pick) == 0)], 3)

@@ -1,0 +1,1243 @@
+{
+  "id": "",
+  "component": "Col",
+  "children": [
+    {
+      "id": "children/0",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/0/children/0",
+          "a11y": {
+            "role": "heading",
+            "level": 2
+          },
+          "component": "Title",
+          "text": {
+            "text": "3 reviews to answer",
+            "runs": [],
+            "links": []
+          },
+          "style": "title_lg",
+          "color": "foreground"
+        },
+        {
+          "id": "children/0/children/1",
+          "a11y": {
+            "role": "text"
+          },
+          "component": "Caption",
+          "text": {
+            "text": "Tap a card to include it or leave it out",
+            "runs": [],
+            "links": []
+          },
+          "style": "caption",
+          "color": "muted-foreground"
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        4.0
+      ]
+    },
+    {
+      "id": "children/1",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/1/children/0",
+          "a11y": {
+            "role": "checkbox",
+            "label": "#2 ★☆☆☆☆ Dec 16, 20:03 Towel Hook · Double-sided Tape user_3441 · level 9 The part prints fine but the towels don't stay",
+            "on": true
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/1/children/0/choice",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/1/children/0/choice/mark",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "ChoiceMark",
+                  "picked": true
+                },
+                {
+                  "id": "children/1/children/0/choice/content",
+                  "component": "Col",
+                  "children": [
+                    {
+                      "id": "children/1/children/0/children/0/children/0",
+                      "component": "Row",
+                      "children": [
+                        {
+                          "id": "children/1/children/0/children/0/children/0/children/0",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Badge",
+                          "text": "#2",
+                          "tone": null,
+                          "icon": null
+                        },
+                        {
+                          "id": "children/1/children/0/children/0/children/0/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "★☆☆☆☆",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "body_card",
+                          "color": "warning",
+                          "weight": "regular",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        },
+                        {
+                          "id": "children/1/children/0/children/0/children/0/children/2",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Spacer"
+                        },
+                        {
+                          "id": "children/1/children/0/children/0/children/0/children/3",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Caption",
+                          "text": {
+                            "text": "Dec 16, 20:03",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "caption",
+                          "color": "muted-foreground"
+                        }
+                      ],
+                      "gap": 8.0,
+                      "align": "center",
+                      "justify": "start",
+                      "wrap": false,
+                      "sizing": [
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        },
+                        {
+                          "basis": "zero",
+                          "length": null,
+                          "grow": 1.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        }
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/0/children/0/children/1",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/1/children/0/children/0/children/1/children/0",
+                          "a11y": {
+                            "role": "heading",
+                            "level": 3
+                          },
+                          "component": "Title",
+                          "text": {
+                            "text": "Towel Hook · Double-sided Tape",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "title_md",
+                          "color": "foreground"
+                        },
+                        {
+                          "id": "children/1/children/0/children/0/children/1/children/1",
+                          "component": "Row",
+                          "children": [
+                            {
+                              "id": "children/1/children/0/children/0/children/1/children/1/children/0",
+                              "a11y": {
+                                "role": "text"
+                              },
+                              "component": "Badge",
+                              "text": "user_3441 · level 9",
+                              "tone": null,
+                              "icon": {
+                                "name": "user",
+                                "glyph": ""
+                              }
+                            }
+                          ],
+                          "gap": 4.0,
+                          "align": "center",
+                          "justify": "start",
+                          "wrap": false,
+                          "sizing": [
+                            {
+                              "basis": "content",
+                              "length": null,
+                              "grow": 0.0,
+                              "shrink": false
+                            }
+                          ]
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0,
+                        8.0
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/0/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "The part prints fine but the towels don't stay in it.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/0/children/0/children/3",
+                      "a11y": {
+                        "role": "blockquote"
+                      },
+                      "component": "Quote",
+                      "text": {
+                        "text": "Thousands printed it and rated it 4.9/5. How to hang a towel is in the description, in bold.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "cite": null
+                    }
+                  ],
+                  "align": "stretch",
+                  "spacing": [
+                    0.0,
+                    12.0,
+                    12.0,
+                    12.0
+                  ]
+                }
+              ],
+              "gap": 10.0,
+              "align": "start",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": true
+                }
+              ]
+            }
+          ],
+          "padding": 16.0,
+          "spacing": [
+            0.0
+          ],
+          "background": null,
+          "inner_surface": false,
+          "card": "outline",
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": true,
+          "choice": true,
+          "multiple": true,
+          "disabled": null
+        },
+        {
+          "id": "children/1/children/1",
+          "a11y": {
+            "role": "checkbox",
+            "label": "#3 ★★★☆☆ Dec 16, 18:40 Cable Organizer · Small Kreativ · level 14 Nice, but fiddly to wind the cable in. Wind the cable ",
+            "on": false
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/1/children/1/choice",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/1/children/1/choice/mark",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "ChoiceMark",
+                  "picked": false
+                },
+                {
+                  "id": "children/1/children/1/choice/content",
+                  "component": "Col",
+                  "children": [
+                    {
+                      "id": "children/1/children/1/children/0/children/0",
+                      "component": "Row",
+                      "children": [
+                        {
+                          "id": "children/1/children/1/children/0/children/0/children/0",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Badge",
+                          "text": "#3",
+                          "tone": null,
+                          "icon": null
+                        },
+                        {
+                          "id": "children/1/children/1/children/0/children/0/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "★★★☆☆",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "body_card",
+                          "color": "warning",
+                          "weight": "regular",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        },
+                        {
+                          "id": "children/1/children/1/children/0/children/0/children/2",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Spacer"
+                        },
+                        {
+                          "id": "children/1/children/1/children/0/children/0/children/3",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Caption",
+                          "text": {
+                            "text": "Dec 16, 18:40",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "caption",
+                          "color": "muted-foreground"
+                        }
+                      ],
+                      "gap": 8.0,
+                      "align": "center",
+                      "justify": "start",
+                      "wrap": false,
+                      "sizing": [
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        },
+                        {
+                          "basis": "zero",
+                          "length": null,
+                          "grow": 1.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        }
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/1/children/0/children/1",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/1/children/1/children/0/children/1/children/0",
+                          "a11y": {
+                            "role": "heading",
+                            "level": 3
+                          },
+                          "component": "Title",
+                          "text": {
+                            "text": "Cable Organizer · Small",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "title_md",
+                          "color": "foreground"
+                        },
+                        {
+                          "id": "children/1/children/1/children/0/children/1/children/1",
+                          "component": "Row",
+                          "children": [
+                            {
+                              "id": "children/1/children/1/children/0/children/1/children/1/children/0",
+                              "a11y": {
+                                "role": "text"
+                              },
+                              "component": "Badge",
+                              "text": "Kreativ · level 14",
+                              "tone": null,
+                              "icon": {
+                                "name": "user",
+                                "glyph": ""
+                              }
+                            }
+                          ],
+                          "gap": 4.0,
+                          "align": "center",
+                          "justify": "start",
+                          "wrap": false,
+                          "sizing": [
+                            {
+                              "basis": "content",
+                              "length": null,
+                              "grow": 0.0,
+                              "shrink": false
+                            }
+                          ]
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0,
+                        8.0
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/1/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "Nice, but fiddly to wind the cable in.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/1/children/0/children/3",
+                      "a11y": {
+                        "role": "blockquote"
+                      },
+                      "component": "Quote",
+                      "text": {
+                        "text": "Wind the cable before closing the lid, as the third photo shows.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "cite": null
+                    }
+                  ],
+                  "align": "stretch",
+                  "spacing": [
+                    0.0,
+                    12.0,
+                    12.0,
+                    12.0
+                  ]
+                }
+              ],
+              "gap": 10.0,
+              "align": "start",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": true
+                }
+              ]
+            }
+          ],
+          "padding": 16.0,
+          "spacing": [
+            0.0
+          ],
+          "background": null,
+          "inner_surface": false,
+          "card": "outline",
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": false,
+          "choice": true,
+          "multiple": true,
+          "disabled": null
+        },
+        {
+          "id": "children/1/children/2",
+          "a11y": {
+            "role": "checkbox",
+            "label": "#4 ★★☆☆☆ Dec 14, 04:16 Towel Hook · Screw Mount user_1568 · level 5 Didn't hold any weight. Use the screws from the desc",
+            "on": true
+          },
+          "component": "Pressable",
+          "children": [
+            {
+              "id": "children/1/children/2/choice",
+              "component": "Row",
+              "children": [
+                {
+                  "id": "children/1/children/2/choice/mark",
+                  "a11y": {
+                    "role": "hidden"
+                  },
+                  "component": "ChoiceMark",
+                  "picked": true
+                },
+                {
+                  "id": "children/1/children/2/choice/content",
+                  "component": "Col",
+                  "children": [
+                    {
+                      "id": "children/1/children/2/children/0/children/0",
+                      "component": "Row",
+                      "children": [
+                        {
+                          "id": "children/1/children/2/children/0/children/0/children/0",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Badge",
+                          "text": "#4",
+                          "tone": null,
+                          "icon": null
+                        },
+                        {
+                          "id": "children/1/children/2/children/0/children/0/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "★★☆☆☆",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "body_card",
+                          "color": "warning",
+                          "weight": "regular",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        },
+                        {
+                          "id": "children/1/children/2/children/0/children/0/children/2",
+                          "a11y": {
+                            "role": "hidden"
+                          },
+                          "component": "Spacer"
+                        },
+                        {
+                          "id": "children/1/children/2/children/0/children/0/children/3",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Caption",
+                          "text": {
+                            "text": "Dec 14, 04:16",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "caption",
+                          "color": "muted-foreground"
+                        }
+                      ],
+                      "gap": 8.0,
+                      "align": "center",
+                      "justify": "start",
+                      "wrap": false,
+                      "sizing": [
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        },
+                        {
+                          "basis": "zero",
+                          "length": null,
+                          "grow": 1.0,
+                          "shrink": false
+                        },
+                        {
+                          "basis": "content",
+                          "length": null,
+                          "grow": 0.0,
+                          "shrink": true
+                        }
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/2/children/0/children/1",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/1/children/2/children/0/children/1/children/0",
+                          "a11y": {
+                            "role": "heading",
+                            "level": 3
+                          },
+                          "component": "Title",
+                          "text": {
+                            "text": "Towel Hook · Screw Mount",
+                            "runs": [],
+                            "links": []
+                          },
+                          "style": "title_md",
+                          "color": "foreground"
+                        },
+                        {
+                          "id": "children/1/children/2/children/0/children/1/children/1",
+                          "component": "Row",
+                          "children": [
+                            {
+                              "id": "children/1/children/2/children/0/children/1/children/1/children/0",
+                              "a11y": {
+                                "role": "text"
+                              },
+                              "component": "Badge",
+                              "text": "user_1568 · level 5",
+                              "tone": null,
+                              "icon": {
+                                "name": "user",
+                                "glyph": ""
+                              }
+                            }
+                          ],
+                          "gap": 4.0,
+                          "align": "center",
+                          "justify": "start",
+                          "wrap": false,
+                          "sizing": [
+                            {
+                              "basis": "content",
+                              "length": null,
+                              "grow": 0.0,
+                              "shrink": false
+                            }
+                          ]
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0,
+                        8.0
+                      ]
+                    },
+                    {
+                      "id": "children/1/children/2/children/0/children/2",
+                      "a11y": {
+                        "role": "text"
+                      },
+                      "component": "Text",
+                      "text": {
+                        "text": "Didn't hold any weight.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "inlines": [],
+                      "style": "small",
+                      "color": "foreground",
+                      "weight": "regular",
+                      "italic": false,
+                      "strike": false,
+                      "digits": false,
+                      "max_lines": null
+                    },
+                    {
+                      "id": "children/1/children/2/children/0/children/3",
+                      "a11y": {
+                        "role": "blockquote"
+                      },
+                      "component": "Quote",
+                      "text": {
+                        "text": "Use the screws from the description; tape alone holds up to 1 kg.",
+                        "runs": [],
+                        "links": []
+                      },
+                      "cite": null
+                    }
+                  ],
+                  "align": "stretch",
+                  "spacing": [
+                    0.0,
+                    12.0,
+                    12.0,
+                    12.0
+                  ]
+                }
+              ],
+              "gap": 10.0,
+              "align": "start",
+              "justify": "start",
+              "wrap": false,
+              "sizing": [
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 0.0,
+                  "shrink": false
+                },
+                {
+                  "basis": "content",
+                  "length": null,
+                  "grow": 1.0,
+                  "shrink": true
+                }
+              ]
+            }
+          ],
+          "padding": 16.0,
+          "spacing": [
+            0.0
+          ],
+          "background": null,
+          "inner_surface": false,
+          "card": "outline",
+          "radius": {
+            "kind": "lg",
+            "points": 12.0
+          },
+          "selected": true,
+          "choice": true,
+          "multiple": true,
+          "disabled": null
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        12.0,
+        12.0
+      ]
+    },
+    {
+      "id": "children/2",
+      "component": "Col",
+      "children": [
+        {
+          "id": "children/2/children/0",
+          "a11y": {
+            "role": "heading",
+            "level": 3
+          },
+          "component": "Title",
+          "text": {
+            "text": "Cities to add",
+            "runs": [],
+            "links": []
+          },
+          "style": "title_md",
+          "color": "foreground"
+        },
+        {
+          "id": "children/2/children/1",
+          "component": "Grid",
+          "children": [
+            {
+              "id": "children/2/children/1/children/0",
+              "a11y": {
+                "role": "checkbox",
+                "label": "Lisbon",
+                "on": true
+              },
+              "component": "Pressable",
+              "children": [
+                {
+                  "id": "children/2/children/1/children/0/children/0",
+                  "a11y": {
+                    "role": "image",
+                    "label": "Lisbon old town"
+                  },
+                  "component": "SearchImage",
+                  "query": "Lisbon old town",
+                  "aspect_ratio": 1.33,
+                  "radius": {
+                    "kind": "xs",
+                    "points": 4.0
+                  },
+                  "fit": "cover",
+                  "photos": {
+                    "state": "waiting",
+                    "media": []
+                  }
+                },
+                {
+                  "id": "children/2/children/1/children/0/choice",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/2/children/1/children/0/choice/mark",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "ChoiceMark",
+                      "picked": true
+                    },
+                    {
+                      "id": "children/2/children/1/children/0/choice/content",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/2/children/1/children/0/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "Lisbon",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "small",
+                          "color": "foreground",
+                          "weight": "medium",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0
+                      ]
+                    }
+                  ],
+                  "gap": 10.0,
+                  "align": "start",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "padding": 8.0,
+              "spacing": [
+                0.0,
+                8.0
+              ],
+              "background": null,
+              "inner_surface": false,
+              "card": null,
+              "radius": {
+                "kind": "lg",
+                "points": 12.0
+              },
+              "selected": true,
+              "choice": true,
+              "multiple": true,
+              "disabled": null
+            },
+            {
+              "id": "children/2/children/1/children/1",
+              "a11y": {
+                "role": "checkbox",
+                "label": "Porto",
+                "on": false
+              },
+              "component": "Pressable",
+              "children": [
+                {
+                  "id": "children/2/children/1/children/1/children/0",
+                  "a11y": {
+                    "role": "image",
+                    "label": "Porto old town"
+                  },
+                  "component": "SearchImage",
+                  "query": "Porto old town",
+                  "aspect_ratio": 1.33,
+                  "radius": {
+                    "kind": "xs",
+                    "points": 4.0
+                  },
+                  "fit": "cover",
+                  "photos": {
+                    "state": "waiting",
+                    "media": []
+                  }
+                },
+                {
+                  "id": "children/2/children/1/children/1/choice",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/2/children/1/children/1/choice/mark",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "ChoiceMark",
+                      "picked": false
+                    },
+                    {
+                      "id": "children/2/children/1/children/1/choice/content",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/2/children/1/children/1/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "Porto",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "small",
+                          "color": "foreground",
+                          "weight": "medium",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0
+                      ]
+                    }
+                  ],
+                  "gap": 10.0,
+                  "align": "start",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "padding": 8.0,
+              "spacing": [
+                0.0,
+                8.0
+              ],
+              "background": null,
+              "inner_surface": false,
+              "card": null,
+              "radius": {
+                "kind": "lg",
+                "points": 12.0
+              },
+              "selected": false,
+              "choice": true,
+              "multiple": true,
+              "disabled": null
+            },
+            {
+              "id": "children/2/children/1/children/2",
+              "a11y": {
+                "role": "checkbox",
+                "label": "Madrid",
+                "on": false
+              },
+              "component": "Pressable",
+              "children": [
+                {
+                  "id": "children/2/children/1/children/2/children/0",
+                  "a11y": {
+                    "role": "image",
+                    "label": "Madrid old town"
+                  },
+                  "component": "SearchImage",
+                  "query": "Madrid old town",
+                  "aspect_ratio": 1.33,
+                  "radius": {
+                    "kind": "xs",
+                    "points": 4.0
+                  },
+                  "fit": "cover",
+                  "photos": {
+                    "state": "waiting",
+                    "media": []
+                  }
+                },
+                {
+                  "id": "children/2/children/1/children/2/choice",
+                  "component": "Row",
+                  "children": [
+                    {
+                      "id": "children/2/children/1/children/2/choice/mark",
+                      "a11y": {
+                        "role": "hidden"
+                      },
+                      "component": "ChoiceMark",
+                      "picked": false
+                    },
+                    {
+                      "id": "children/2/children/1/children/2/choice/content",
+                      "component": "Col",
+                      "children": [
+                        {
+                          "id": "children/2/children/1/children/2/children/1",
+                          "a11y": {
+                            "role": "text"
+                          },
+                          "component": "Text",
+                          "text": {
+                            "text": "Madrid",
+                            "runs": [],
+                            "links": []
+                          },
+                          "inlines": [],
+                          "style": "small",
+                          "color": "foreground",
+                          "weight": "medium",
+                          "italic": false,
+                          "strike": false,
+                          "digits": false,
+                          "max_lines": null
+                        }
+                      ],
+                      "align": "stretch",
+                      "spacing": [
+                        0.0
+                      ]
+                    }
+                  ],
+                  "gap": 10.0,
+                  "align": "start",
+                  "justify": "start",
+                  "wrap": false,
+                  "sizing": [
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 0.0,
+                      "shrink": false
+                    },
+                    {
+                      "basis": "content",
+                      "length": null,
+                      "grow": 1.0,
+                      "shrink": true
+                    }
+                  ]
+                }
+              ],
+              "padding": 8.0,
+              "spacing": [
+                0.0,
+                8.0
+              ],
+              "background": null,
+              "inner_surface": false,
+              "card": null,
+              "radius": {
+                "kind": "lg",
+                "points": 12.0
+              },
+              "selected": false,
+              "choice": true,
+              "multiple": true,
+              "disabled": null
+            }
+          ],
+          "columns": 3,
+          "min_child_width": 120.0,
+          "gap": 12.0
+        }
+      ],
+      "align": "stretch",
+      "spacing": [
+        0.0,
+        12.0
+      ]
+    },
+    {
+      "id": "children/3",
+      "component": "Row",
+      "children": [
+        {
+          "id": "children/3/children/0",
+          "a11y": {
+            "role": "text"
+          },
+          "component": "Text",
+          "text": {
+            "text": "2 reviews picked",
+            "runs": [],
+            "links": []
+          },
+          "inlines": [],
+          "style": "small",
+          "color": "muted-foreground",
+          "weight": "regular",
+          "italic": false,
+          "strike": false,
+          "digits": false,
+          "max_lines": null
+        },
+        {
+          "id": "children/3/children/1",
+          "a11y": {
+            "role": "hidden"
+          },
+          "component": "Spacer"
+        },
+        {
+          "id": "children/3/children/2",
+          "a11y": {
+            "role": "button",
+            "label": "Send replies"
+          },
+          "component": "Button",
+          "label": "Send replies",
+          "variant": "primary",
+          "tint": null,
+          "size": "regular",
+          "icon": {
+            "name": "send",
+            "glyph": ""
+          },
+          "block": false,
+          "disabled": null
+        }
+      ],
+      "gap": 12.0,
+      "align": "center",
+      "justify": "start",
+      "wrap": false,
+      "sizing": [
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": true
+        },
+        {
+          "basis": "zero",
+          "length": null,
+          "grow": 1.0,
+          "shrink": false
+        },
+        {
+          "basis": "content",
+          "length": null,
+          "grow": 0.0,
+          "shrink": false
+        }
+      ]
+    }
+  ],
+  "align": "stretch",
+  "spacing": [
+    0.0,
+    24.0,
+    24.0,
+    24.0
+  ]
+}

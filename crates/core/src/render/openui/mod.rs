@@ -139,27 +139,30 @@ pub fn child(path: &[Step], step: Step) -> Path {
 /// The changes that turn the tree `before` into `after`, nodes matched by id.
 pub fn diff(before: Option<&Value>, after: Option<&Value>, ops: &mut Vec<UiOp>) {
     match (before, after) {
-        (Some(before), Some(after)) => diff_node(before, after, ops),
-        (None, None) => {}
+        (Some(before), Some(after)) if !diff_node(before, after, ops) => ops.push(whole("", after)),
+        (Some(_), Some(_)) | (None, None) => {}
         (_, after) => ops.push(UiOp::Root { node: after.cloned() }),
     }
 }
 
-fn diff_node(before: &Value, after: &Value, ops: &mut Vec<UiOp>) {
+/// Pushes the ops that turn `before` into `after`. False when the clients can't reach the change
+/// through this node's id, and what holds it is sent whole.
+fn diff_node(before: &Value, after: &Value, ops: &mut Vec<UiOp>) -> bool {
     if before == after {
-        return;
+        return true;
     }
     let id = after[ID].as_str().unwrap_or_default().to_string();
-    let (Some(old), Some(new)) = (before.as_object(), after.as_object()) else { return };
-    if before[ID] != after[ID] || before[COMPONENT] != after[COMPONENT] {
-        ops.push(match id.is_empty() {
-            true => UiOp::Root { node: Some(after.clone()) },
-            false => UiOp::Replace { id, node: after.clone() },
-        });
-        return;
+    let (Some(old), Some(new)) = (before.as_object(), after.as_object()) else { return true };
+    if before[ID] != after[ID] || !within(before, &id) || !within(after, &id) {
+        return false;
+    }
+    if before[COMPONENT] != after[COMPONENT] {
+        ops.push(whole(&id, after));
+        return true;
     }
     let mut set = Map::new();
     let mut inner = Vec::new();
+    let mut reached = true;
     for (key, value) in new.iter().filter(|(key, _)| *key != ID) {
         let Some(previous) = old.get(key) else {
             set.insert(key.clone(), value.clone());
@@ -167,11 +170,11 @@ fn diff_node(before: &Value, after: &Value, ops: &mut Vec<UiOp>) {
         };
         match (nodes(previous), nodes(value)) {
             _ if previous == value => {}
-            _ if is_node(previous) && is_node(value) => diff_node(previous, value, &mut inner),
+            _ if is_node(previous) && is_node(value) => reached &= diff_node(previous, value, &mut inner),
             (Some(old), Some(new)) => {
                 let shared = old.len().min(new.len());
                 for (before, after) in old.iter().zip(new) {
-                    diff_node(before, after, &mut inner);
+                    reached &= diff_node(before, after, &mut inner);
                 }
                 for (index, node) in new.iter().enumerate().skip(shared) {
                     let (parent, key, node) = (id.clone(), key.clone(), node.clone());
@@ -186,11 +189,42 @@ fn diff_node(before: &Value, after: &Value, ops: &mut Vec<UiOp>) {
             }
         }
     }
+    if !reached {
+        ops.push(whole(&id, after));
+        return true;
+    }
     let unset: Vec<String> = old.keys().filter(|key| !new.contains_key(*key)).cloned().collect();
     if !set.is_empty() || !unset.is_empty() {
         ops.push(UiOp::Props { id, set, unset });
     }
     ops.extend(inner);
+    true
+}
+
+fn whole(id: &str, node: &Value) -> UiOp {
+    match id.is_empty() {
+        true => UiOp::Root { node: Some(node.clone()) },
+        false => UiOp::Replace { id: id.to_string(), node: node.clone() },
+    }
+}
+
+/// Whether every node in `value` has an id under `id`: the clients only look for a node under
+/// those whose ids lead to it, and forget what they measured the same way.
+fn within(value: &Value, id: &str) -> bool {
+    match value {
+        _ if id.is_empty() => true,
+        Value::Array(items) => items.iter().all(|item| within(item, id)),
+        Value::Object(map) => {
+            let own = map.get(ID).and_then(Value::as_str).filter(|_| is_node(value));
+            own.is_none_or(|own| leads(id, own)) && map.values().all(|child| within(child, id))
+        }
+        _ => true,
+    }
+}
+
+/// Whether `id` is `ancestor` or lies under it.
+fn leads(ancestor: &str, id: &str) -> bool {
+    ancestor.is_empty() || id == ancestor || id.strip_prefix(ancestor).is_some_and(|rest| rest.starts_with('/'))
 }
 
 fn is_node(value: &Value) -> bool {
