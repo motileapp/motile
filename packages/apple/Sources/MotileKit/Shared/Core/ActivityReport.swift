@@ -74,12 +74,8 @@ struct ActivityReport {
     /// days of weeks a row a weekday, split into four hours for up to thirty days.
     struct Heatmap {
         struct Cell {
-            /// When it is: "Wed, Nov 11, 17:00–18:00", "Wed, Nov 11, 16:00–20:00" or "Wed, Nov 11".
-            let label: String
-            let messages: Int
-            let turns: Int
-            /// The user's time in it, or empty: "42m".
-            let time: String
+            /// What it says when chosen, part by part: "Wed, Nov 11, 17:00–18:00", "42m", "12 messages", "3 turns".
+            let said: [String]
             /// From 0, nothing, to 4, by the user's time in it next to the cell with the most.
             let timeLevel: Int
             /// From 0 to 4, by its messages next to the cell with the most.
@@ -103,6 +99,8 @@ struct ActivityReport {
         let latest: Int
         /// What a cell is: "an hour", "four hours" or "a day".
         let unit: String
+        /// Every shape each part of the cells' `said` takes, which the caption keeps the room of.
+        let saidShapes: [[String]]
 
         var rowCount: Int { columns == 0 ? 0 : cells.count / columns }
 
@@ -112,12 +110,11 @@ struct ActivityReport {
             axis = json.objects("axis").map { AxisLabel(column: $0.int("column"), label: $0.string("label")) }
             cells = (json["cells"] as? [Any] ?? []).map { cell in
                 guard let cell = cell as? JSON else { return nil }
-                return Cell(
-                    label: cell.string("label"), messages: cell.int("messages"), turns: cell.int("turns"),
-                    time: cell.string("time"), timeLevel: cell.int("time_level"), messageLevel: cell.int("message_level"))
+                return Cell(said: cell.strings("said"), timeLevel: cell.int("time_level"), messageLevel: cell.int("message_level"))
             }
             latest = json.int("latest")
             unit = json.string("unit")
+            saidShapes = (json["said_shapes"] as? [[String]]) ?? []
         }
     }
 
@@ -205,7 +202,7 @@ struct ActivityReport {
         pointedLabels = starts.map {
             hourly ? $0.formatted(.dateTime.weekday().hour()) : $0.formatted(.dateTime.weekday().month(.abbreviated).day())
         }
-        pointedShapes = Array(Set(pointedLabels.map { String($0.map { $0.isASCII && $0.isNumber ? "0" : $0 }) })).sorted()
+        pointedShapes = pointedLabels.shapes
         tiles = json.objects("tiles").map { Tile(label: $0.string("label"), value: $0.string("value"), detail: $0.string("detail")) }
         sources = json.objects("sources").map(Self.source)
         let byProject = json.object("project_sources") ?? [:]
@@ -284,5 +281,12 @@ struct ActivityReport {
         case "bot": .bot
         default: .monitorSmartphone
         }
+    }
+}
+
+extension Sequence<String> {
+    /// Every shape these take, their digits as zeros.
+    var shapes: [String] {
+        Array(Set(map { String($0.map { $0.isASCII && $0.isNumber ? "0" : $0 }) })).sorted()
     }
 }

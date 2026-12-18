@@ -1052,7 +1052,8 @@ private struct ActivityHeatmap: View {
     }
 
     /// What the chosen cell holds and the key to the colours: beside each other, or the key under it
-    /// where they don't fit.
+    /// where they don't fit. Each part of what the cell says holds the room of the widest it can be,
+    /// so neither the parts nor the key move as the cell changes.
     private var caption: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) {
@@ -1073,13 +1074,21 @@ private struct ActivityHeatmap: View {
         if loading {
             PlaceholderBar(width: 220, size: .xxs)
         } else if let cell = heatmap.cells[safe: shown] ?? nil {
-            let time = cell.time.isEmpty ? [] : [Text(verbatim: cell.time)]
-            Text(dotted: [Text(verbatim: cell.label)] + time + [
-                Text(cell.messages == 1 ? "1 message" : "\(cell.messages.formatted()) messages"),
-                Text(cell.turns == 1 ? "1 turn" : "\(cell.turns.formatted()) turns"),
-            ], dot: .themeMutedStrongerForeground)
+            HStack(spacing: 0) {
+                ForEach(heatmap.saidShapes.indices, id: \.self) { part in
+                    if part > 0 {
+                        Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongerForeground)
+                    }
+                    ZStack(alignment: .leading) {
+                        ForEach(heatmap.saidShapes[part], id: \.self) { Text(verbatim: $0).hidden() }
+                        Text(verbatim: cell.said[safe: part] ?? "")
+                    }
+                }
+            }
             .foregroundStyle(Color.themeMutedForeground)
+            .lineLimit(1)
             .fixedSize()
+            .accessibilityRepresentation { Text(verbatim: cell.said.joined(separator: " · ")) }
         }
     }
 

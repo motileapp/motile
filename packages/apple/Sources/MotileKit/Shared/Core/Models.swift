@@ -2419,6 +2419,9 @@ struct UsageReport {
         let tokens: Int
         let costPoints: [Double]
         let tokenPoints: [Double]
+        /// Every shape its total and its points take in dollars and in tokens, which the legend keeps the room of.
+        let costShapes: [String]
+        let tokenShapes: [String]
 
         var id: Agent { agent }
     }
@@ -2450,6 +2453,10 @@ struct UsageReport {
     let writingCostUSD: Double
     let writingTokens: Int
     let starts: [Date]
+    /// The time of each start as the legend says it when pointed at: "Wed 5 PM" or "Wed, Nov 11".
+    let pointedLabels: [String]
+    /// Every shape those take, their digits as zeros.
+    let pointedShapes: [String]
     let agents: [Series]
     let kinds: [Line]
     let models: [Line]
@@ -2467,11 +2474,20 @@ struct UsageReport {
         writingCostUSD = json.double("writing_cost_usd")
         writingTokens = json.int("writing_tokens")
         starts = (json["starts"] as? [NSNumber] ?? []).map { Date(timeIntervalSince1970: $0.doubleValue) }
+        let hourly = starts.count > 1 && starts[1].timeIntervalSince(starts[0]) < 86_400
+        pointedLabels = starts.map {
+            hourly ? $0.formatted(.dateTime.weekday().hour()) : $0.formatted(.dateTime.weekday().month(.abbreviated).day())
+        }
+        pointedShapes = pointedLabels.shapes
         agents = json.objects("agents").map { series in
             let points = { (key: String) in (series[key] as? [NSNumber] ?? []).map(\.doubleValue) }
+            let (costUSD, tokens) = (series.double("cost_usd"), series.int("tokens"))
+            let (costPoints, tokenPoints) = (points("cost_points"), points("token_points"))
             return Series(
-                agent: Agent(rawValue: series.string("agent")) ?? .claude, costUSD: series.double("cost_usd"),
-                tokens: series.int("tokens"), costPoints: points("cost_points"), tokenPoints: points("token_points"))
+                agent: Agent(rawValue: series.string("agent")) ?? .claude, costUSD: costUSD, tokens: tokens,
+                costPoints: costPoints, tokenPoints: tokenPoints,
+                costShapes: ([costUSD] + costPoints).map(SpendingView.cost).shapes,
+                tokenShapes: ([tokens] + tokenPoints.map { Int($0) }).map(SpendingView.count).shapes)
         }
         let line = { (line: JSON, share: Double?) in
             Line(

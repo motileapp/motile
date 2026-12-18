@@ -10,10 +10,10 @@ use gpui_kit::*;
 use motile_core::activity::{duration, number};
 use serde::{Deserialize, Serialize};
 
-use super::placeholder_bar;
 use super::spending::{
     CAPTION, CHART_HEIGHT, X_GUTTER, Y_GUTTER, axis_label, axis_ticks, caption, dot, ticks, time_axis,
 };
+use super::{holding, placeholder_bar, shapes};
 use crate::format;
 use crate::models::ago;
 use crate::store::Store;
@@ -249,8 +249,8 @@ struct Prepared {
     row_labels: f32,
     /// The key to the heatmap's colours.
     key: f32,
-    /// What the heatmap's chosen cell says, and how wide: by the cell.
-    said: Option<(usize, String, f32)>,
+    /// How wide what a heatmap's cell says is, each part in the room of its widest.
+    said: f32,
 }
 
 impl ActivityView {
@@ -268,7 +268,7 @@ impl ActivityView {
         }
     }
 
-    /// Works out again what `Prepared` keeps, once the report or the period changed, and what the shown cell says.
+    /// Works out again what `Prepared` keeps, once the report or the period changed.
     fn prepare(&mut self, report: &Arc<ActivityReport>, window: &mut Window) {
         let period = self.period;
         let current = self
@@ -285,6 +285,14 @@ impl ActivityView {
             let words = |text: &str, window: &mut Window| text_width(text, TextSize::Xxs, FontWeight::NORMAL, window);
             let row_labels = report.heatmap.rows.iter().map(|row| words(row, window)).fold(0., f32::max).ceil();
             let key = words("Less", window) + words("More", window) + 2. * 3. + 5. * 10. + 6. * HEATMAP_GAP;
+            let digits =
+                |text: &str, window: &mut Window| tabular_text_width(text, TextSize::Xxs, FontWeight::NORMAL, window);
+            let parts = &report.heatmap.said_shapes;
+            let said = parts
+                .iter()
+                .map(|shapes| shapes.iter().map(|shape| digits(shape, window)).fold(0., f32::max))
+                .sum::<f32>()
+                + parts.len().saturating_sub(1) as f32 * digits(" · ", window);
             self.prepared = Some(Prepared {
                 report: report.clone(),
                 period,
@@ -293,17 +301,9 @@ impl ActivityView {
                 axis,
                 row_labels,
                 key,
-                said: None,
+                said,
             });
         }
-        let shown = self.shown(&report.heatmap);
-        let Some(prepared) = self.prepared.as_mut() else { return };
-        if prepared.said.as_ref().is_some_and(|(index, ..)| *index == shown) {
-            return;
-        }
-        let said = said(&report.heatmap, shown);
-        let width = tabular_text_width(&said, TextSize::Xxs, FontWeight::NORMAL, window);
-        prepared.said = Some((shown, said, width));
     }
 
     fn beside(&self) -> bool {
@@ -819,7 +819,7 @@ impl ActivityView {
             .flex_col()
             .gap(px(12.))
             .child(grid)
-            .child(self.heatmap_caption(prepared, loading, inner, cx))
+            .child(self.heatmap_caption(heatmap, prepared, loading, inner, cx))
             .into_any_element()
     }
 
@@ -836,14 +836,18 @@ impl ActivityView {
     }
 
     /// What the chosen cell holds and the key to the colours: beside each other, or the key under it
-    /// where they don't fit.
-    fn heatmap_caption(&self, prepared: &Prepared, loading: bool, room: f32, cx: &App) -> Div {
+    /// where they don't fit. Each part of what the cell says holds the room of the widest it can be,
+    /// so neither the parts nor the key move as the cell changes.
+    fn heatmap_caption(
+        &self,
+        heatmap: &ActivityHeatmap,
+        prepared: &Prepared,
+        loading: bool,
+        room: f32,
+        cx: &App,
+    ) -> Div {
         let c = colors(cx);
-        let (said, said_width) = match (&prepared.said, loading) {
-            (_, true) => (String::new(), SAID_PLACEHOLDER_WIDTH),
-            (Some((_, said, width)), false) => (said.clone(), *width),
-            (None, false) => (String::new(), 0.),
-        };
+        let said_width = if loading { SAID_PLACEHOLDER_WIDTH } else { prepared.said };
         let fits = said_width + 8. + prepared.key <= room;
         let said = match loading {
             true => placeholder_bar(
@@ -853,12 +857,15 @@ impl ActivityView {
                 Surface::Background,
                 cx,
             ),
-            false => div()
-                .min_w_0()
-                .overflow_hidden()
-                .text_ellipsis()
-                .text_color(c.muted_foreground)
-                .child(dotted_in(said, c.muted_stronger_foreground)),
+            false => {
+                let cell = heatmap.cells.get(self.shown(heatmap)).and_then(Option::as_ref);
+                let parts = heatmap.said_shapes.iter().enumerate().flat_map(|(part, shapes)| {
+                    let shown = cell.and_then(|cell| cell.said.get(part)).cloned();
+                    let dot = (part > 0).then(|| div().text_color(c.muted_stronger_foreground).child(" · "));
+                    dot.into_iter().chain([holding(shapes, shown).flex_shrink_0()])
+                });
+                div().min_w_0().overflow_hidden().flex().text_color(c.muted_foreground).children(parts)
+            }
         };
         let key = div()
             .flex_shrink_0()
@@ -1407,35 +1414,6 @@ fn symbol_name(name: &str) -> &'static str {
         "bot" => "bot",
         _ => "monitor-smartphone",
     }
-}
-
-/// `shown` in the room of the widest of `shapes`, which lie under it unseen.
-fn holding(shapes: &[String], shown: Option<String>) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .children(shapes.iter().map(|shape| div().h_0().invisible().child(shape.clone())))
-        .children(shown)
-}
-
-/// Every shape the labels take, their digits as zeros.
-fn shapes(labels: &[String]) -> Vec<String> {
-    let mut shapes: Vec<String> =
-        labels.iter().map(|label| label.chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect()).collect();
-    shapes.sort();
-    shapes.dedup();
-    shapes
-}
-
-/// What a heatmap's cell holds: when it is, your time in it, its messages and its turns.
-fn said(heatmap: &ActivityHeatmap, index: usize) -> String {
-    let Some(cell) = heatmap.cells.get(index).and_then(Option::as_ref) else { return String::new() };
-    let messages = if cell.messages == 1 { "1 message".into() } else { format!("{} messages", number(cell.messages)) };
-    let turns = if cell.turns == 1 { "1 turn".into() } else { format!("{} turns", number(cell.turns)) };
-    if cell.time.is_empty() {
-        return format!("{} · {messages} · {turns}", cell.label);
-    }
-    format!("{} · {} · {messages} · {turns}", cell.label, cell.time)
 }
 
 /// Where the heatmap's cells lie: each in a slot `pitch` wide and `row_pitch` tall, which holds

@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -220,23 +222,37 @@ private fun AgentPlaceholder() {
     }
 }
 
-/** The agents with what each spent: in all, or at the time the finger is on. */
+/** The agents with what each spent: in all, or at the time the finger is on. Every text holds the room of the widest it can show, so the legend never moves with the finger. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Legend(report: UsageReport, measure: Measure, period: UsageModel.Period, pointed: Int?) {
     val palette = LocalPalette.current
     val index = pointed?.takeIf { it in report.starts.indices }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        for (series in report.agents) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Dot(series.agent.color(palette))
-                Text(series.agent.title, size = TextSize.Xs, color = palette.foreground, maxLines = 1)
-                val value = index?.let { series.points(measure).getOrElse(it) { 0.0 } } ?: if (measure == Measure.Cost) series.costUSD else series.tokens.toDouble()
-                Text(amount(value, measure), style = Theme.uiDigits(TextSize.Xs), color = palette.mutedForeground, maxLines = 1)
+    val total = { series: UsageReport.Series -> if (measure == Measure.Cost) series.costUSD else series.tokens.toDouble() }
+    val amountShapes = remember(report, measure) {
+        report.agents.map { series -> shapes((listOf(total(series)) + series.points(measure)).map { amount(it, measure) }) }
+    }
+    val times = remember(report.starts, period) { report.starts.map { legendTime(it, period) } }
+    val timeShapes = remember(times) { shapes(times) }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+        FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            report.agents.forEachIndexed { order, series ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Dot(series.agent.color(palette))
+                    Text(series.agent.title, size = TextSize.Xs, color = palette.foreground, maxLines = 1)
+                    val value = index?.let { series.points(measure).getOrElse(it) { 0.0 } } ?: total(series)
+                    Holding(amountShapes.getOrElse(order) { emptyList() }, amount(value, measure), Alignment.TopStart)
+                }
             }
         }
-        Spacer(Modifier.weight(1f))
-        if (index != null) Text(legendTime(report.starts[index], period), size = TextSize.Xs, color = palette.mutedForeground, maxLines = 1)
+        Holding(timeShapes, index?.let { times.getOrNull(it) }, Alignment.TopEnd)
     }
+}
+
+/** Every shape the texts take, their digits as zeros. */
+fun shapes(texts: List<String>): List<String> {
+    val digit = Regex("\\d")
+    return texts.map { it.replace(digit, "0") }.distinct()
 }
 
 @Composable

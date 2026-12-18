@@ -36,6 +36,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -338,10 +341,7 @@ private fun OverTime(report: ActivityReport, period: UsageModel.Period, beside: 
                         FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             for (source in shown) LegendItem(source, measure, index, apart = false)
                         }
-                        val pointedShapes = remember(pointedLabels) {
-                            val digit = Regex("\\d")
-                            pointedLabels.map { it.replace(digit, "0") }.distinct() + "Total"
-                        }
+                        val pointedShapes = remember(pointedLabels) { shapes(pointedLabels) + "Total" }
                         Box(contentAlignment = Alignment.TopEnd) {
                             Row(Modifier.alpha(0f)) {
                                 Holding(pointedShapes, null, Alignment.TopEnd)
@@ -742,13 +742,13 @@ private fun Heatmap(heatmap: ActivityReport.Heatmap, measure: HourMeasure, loadi
         ) {
             if (loading) PlaceholderBar(220.dp, Theme.uiDigits(TextSize.Xxs), Modifier.padding(end = 8.dp).align(Alignment.CenterVertically))
             chosen?.let { heatmap.cells.getOrNull(it) }?.let { shown ->
-                val text = listOf(shown.label, shown.time, messages(shown.messages), turns(shown.turns)).filter { it.isNotEmpty() }.joinToString(" · ")
-                Text(
-                    dotted(text, palette.mutedStrongerForeground),
-                    Modifier.padding(end = 8.dp).align(Alignment.CenterVertically),
-                    style = Theme.uiDigits(TextSize.Xxs),
-                    color = palette.mutedForeground,
-                )
+                val said = shown.said.joinToString(" · ")
+                Row(Modifier.padding(end = 8.dp).align(Alignment.CenterVertically).clearAndSetSemantics { text = AnnotatedString(said) }) {
+                    heatmap.saidShapes.forEachIndexed { part, shapes ->
+                        if (part > 0) Text(" · ", style = Theme.uiDigits(TextSize.Xxs), color = palette.mutedStrongerForeground, maxLines = 1)
+                        Holding(shapes, shown.said.getOrNull(part) ?: "", Alignment.TopStart, TextSize.Xxs)
+                    }
+                }
             }
             Row(Modifier.align(Alignment.CenterVertically), horizontalArrangement = Arrangement.spacedBy(cellGap), verticalAlignment = Alignment.CenterVertically) {
                 Text("Less", Modifier.padding(end = 3.dp), size = TextSize.Xxs, color = palette.mutedForeground, maxLines = 1)
@@ -782,17 +782,13 @@ private fun Palette.outcome(name: String): Color = when (name) {
     else -> destructive
 }
 
-private fun messages(count: Int): String = if (count == 1) "1 message" else "${count.grouped} messages"
-
-private fun turns(count: Int): String = if (count == 1) "1 turn" else "${count.grouped} turns"
-
 /** [shown] in the room of the widest of [shapes], which lie under it unseen. */
 @Composable
-private fun Holding(shapes: List<String>, shown: String?, alignment: Alignment) {
-    val style = Theme.uiDigits(TextSize.Xs)
+fun Holding(shapes: List<String>, shown: String?, alignment: Alignment, size: TextSize = TextSize.Xs) {
+    val style = Theme.uiDigits(size)
     val color = LocalPalette.current.mutedForeground
     Box(contentAlignment = alignment) {
-        for (shape in shapes) Text(shape, Modifier.alpha(0f), style = style, color = color, maxLines = 1)
+        for (shape in shapes) Text(shape, Modifier.alpha(0f).clearAndSetSemantics {}, style = style, color = color, maxLines = 1)
         if (shown != null) Text(shown, style = style, color = color, maxLines = 1)
     }
 }

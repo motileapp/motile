@@ -221,6 +221,9 @@ pub struct ActivityHeatmap {
     pub latest: usize,
     /// What a cell is: "an hour", "four hours" or "a day".
     pub unit: String,
+    /// Every shape each part of the cells' `said` takes, which the caption keeps the room of.
+    #[serde(default)]
+    pub said_shapes: Vec<Vec<String>>,
 }
 
 /// What a chosen cell stays chosen for: its columns, its cells and the cell of now.
@@ -245,12 +248,9 @@ pub struct ActivityAxisLabel {
 
 #[derive(Clone, PartialEq, Debug, Deserialize)]
 pub struct ActivityCell {
-    /// When it is: "Wed, Nov 11, 17:00–18:00", "Wed, Nov 11, 16:00–20:00" or "Wed, Nov 11".
-    pub label: String,
-    pub messages: u32,
-    pub turns: u32,
-    /// The user's time in it, or empty: "42m".
-    pub time: String,
+    /// What it says when chosen, part by part: "Wed, Nov 11, 17:00–18:00", "42m", "12 messages", "3 turns".
+    #[serde(default)]
+    pub said: Vec<String>,
     /// From 0, nothing, to 4, by the user's time in it next to the slice with the most.
     pub time_level: u8,
     /// From 0 to 4, by its messages next to the slice with the most.
@@ -871,11 +871,18 @@ mod tests {
                         time: "42m".into(),
                         time_level: 4,
                         message_level: 2,
+                        said: vec![
+                            "Wed, Nov 11, 15:00–16:00".into(),
+                            "42m".into(),
+                            "3 messages".into(),
+                            "1 turn".into(),
+                        ],
                     }),
                     None,
                 ],
                 latest: 0,
                 unit: "an hour".into(),
+                said_shapes: vec![vec!["Wed, Nov 00, 00:00–00:00".into()], vec!["00m".into()]],
             },
             busiest_time: Some("Tuesdays".into()),
             outcomes: vec![Line {
@@ -899,7 +906,8 @@ mod tests {
         let heatmap = &report.heatmap;
         assert_eq!((heatmap.row_count(), heatmap.axis[0].column, heatmap.unit.as_str()), (1, 0, "an hour"));
         let cell = heatmap.cells[0].as_ref().unwrap();
-        assert_eq!((cell.label.as_str(), cell.time_level, cell.time.as_str()), ("Wed, Nov 11, 15:00–16:00", 4, "42m"));
+        assert_eq!((cell.said[..2].join(" · "), cell.time_level), ("Wed, Nov 11, 15:00–16:00 · 42m".into(), 4));
+        assert_eq!(heatmap.said_shapes[1], ["00m"]);
         assert_eq!(heatmap.cells[1], None);
         assert_eq!(report.outcomes[0].agent, Some(Agent::Codex));
     }
