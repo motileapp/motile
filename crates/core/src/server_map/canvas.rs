@@ -149,6 +149,9 @@ pub const END_HANDLE: f64 = 18.0;
 pub const SOCKET_RADIUS: f64 = 3.0;
 /// How far either lane of a two-way pair runs from the pair's middle, in world points.
 pub const LANE: f64 = 4.5;
+/// How many times the links are routed again with bends where a straight run planned for them
+/// couldn't stay straight once the ends were spread along their sides.
+const LEVEL_RETRIES: usize = 3;
 /// The bends of a two-way pair's middle, so that its inner lane still bends round.
 const PAIR_BEND: f64 = 10.0;
 /// The radius of the socket a line is drawn from, in view points at 100%, and how much it grows filled.
@@ -1202,29 +1205,30 @@ impl Canvas {
         let widths: Vec<f64> = pairs.iter().map(|(a, b)| if both(a, b) { LANE } else { 0.0 }).collect();
         let frames = self.groups.iter().map(|group| self.group_rect(group).unwrap_or_default());
         let cards: Vec<Rect> = self.cards.iter().map(|card| card.shape(0.0).rect()).chain(frames).collect();
-        let connections: Vec<router::Connection> = pairs
+        let mut connections: Vec<router::Connection> = pairs
             .iter()
             .zip(&widths)
-            .map(|((a, b), width)| router::Connection { a: self.node_index(a), b: self.node_index(b), width: *width })
-            .collect();
-        let choices = router::route_all(&cards, &connections);
-        let sides: Vec<(Side, Side)> = choices.iter().map(|choice| (choice.from, choice.to)).collect();
-        let ways: Vec<Route> = pairs
-            .iter()
-            .zip(&choices)
-            .zip(&widths)
-            .map(|(((a, b), choice), width)| {
-                let (from, to) = (choice.from, choice.to);
-                let (ra, rb) = (rect(a), rect(b));
-                let level = route::straight(ra, from, rb, to, *width).filter(|_| choice.shape == router::Shape::Level);
-                let (start, end) = match level {
-                    Some(level) => (route::anchor(ra, from, level), route::anchor(rb, to, level)),
-                    None => (route::middle(ra, from), route::middle(rb, to)),
-                };
-                router::build(start, from, end, to, choice.shape).unwrap_or_else(|| Route::new(vec![start, end]))
+            .map(|((a, b), width)| router::Connection {
+                a: self.node_index(a),
+                b: self.node_index(b),
+                width: *width,
+                level: true,
             })
             .collect();
-        let (mut along, straight, _) = self.ports(&pairs, &sides, &ways, &widths);
+        let mut tries = 0;
+        let (choices, sides, ways, mut along, straight) = loop {
+            let choices = router::route_all(&cards, &connections);
+            let sides: Vec<(Side, Side)> = choices.iter().map(|choice| (choice.from, choice.to)).collect();
+            let ways = self.planned_ways(&pairs, &choices, &widths);
+            let (along, straight, _) = self.ports(&pairs, &sides, &ways, &widths);
+            let bent: Vec<usize> =
+                (0..pairs.len()).filter(|&i| choices[i].shape == router::Shape::Level && !straight[i]).collect();
+            tries += 1;
+            if bent.is_empty() || tries > LEVEL_RETRIES {
+                break (choices, sides, ways, along, straight);
+            }
+            bent.into_iter().for_each(|index| connections[index].level = false);
+        };
         let ends = self.side_ends(&pairs, &sides, &ways);
         for index in 0..pairs.len() {
             let [at_a, at_b] = along[index];
@@ -1260,6 +1264,27 @@ impl Canvas {
                 let route =
                     router::build(start, from, end, to, shape).unwrap_or_else(|| route::step(start, from, end, 0.5));
                 Wire { a, b, route }
+            })
+            .collect()
+    }
+
+    /// Each pair's route as the router chose it, from the middles of its sides or level where it runs
+    /// straight.
+    fn planned_ways(&self, pairs: &[Dir], choices: &[router::Choice], widths: &[f64]) -> Vec<Route> {
+        let rect = |id: &str| self.node_rect(id).unwrap_or_default();
+        pairs
+            .iter()
+            .zip(choices)
+            .zip(widths)
+            .map(|(((a, b), choice), width)| {
+                let (from, to) = (choice.from, choice.to);
+                let (ra, rb) = (rect(a), rect(b));
+                let level = route::straight(ra, from, rb, to, *width).filter(|_| choice.shape == router::Shape::Level);
+                let (start, end) = match level {
+                    Some(level) => (route::anchor(ra, from, level), route::anchor(rb, to, level)),
+                    None => (route::middle(ra, from), route::middle(rb, to)),
+                };
+                router::build(start, from, end, to, choice.shape).unwrap_or_else(|| Route::new(vec![start, end]))
             })
             .collect()
     }

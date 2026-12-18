@@ -157,7 +157,11 @@ enum DemoDriver {
         switch verb {
         case "sidebar": drawer.isOpen = rest == "open"
         case "swipe": store.swipeStep = store.allThreads.first { $0.title == rest }?.id
-        case "details": store.detailsThreadID = store.allThreads.first { $0.title == rest }?.id
+        case "details":
+            (store.chipBotID, store.detailsGroupID, store.detailsThreadID) = (nil, nil, nil)
+            if let bot = store.bots.values.first(where: { $0.name == rest }) { return store.chipBotID = bot.id }
+            if let group = store.groups.values.first(where: { $0.title == rest }) { return store.detailsGroupID = group.id }
+            store.detailsThreadID = store.allThreads.first { $0.title == rest }?.id
         case "expand", "collapse": UserDefaults.standard.set(verb == "expand", forKey: "sidebar.\(rest == "archived" ? "done" : rest)Expanded")
         case "thread":
             let all = Array(store.threads.values) + Array(store.startedThreads.values)
@@ -414,6 +418,8 @@ enum DemoDriver {
                 store.showsAddServer = false
                 store.showsThreadSettings = false
                 store.chipBotID = nil
+                store.detailsThreadID = nil
+                store.detailsGroupID = nil
                 store.committingProject = nil
                 store.newBot = nil
                 store.editingBotID = nil

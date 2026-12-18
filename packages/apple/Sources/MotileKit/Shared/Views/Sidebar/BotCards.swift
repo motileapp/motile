@@ -63,6 +63,7 @@ struct BotLines: View {
 struct GroupCard: View {
     /// The most bots it lists by name.
     private static let shown = 5
+    static let closedNote = "Fewer than two bots are left, so it can only be read."
     @Environment(AppStore.self) private var store
     let groupID: String
 
@@ -77,7 +78,7 @@ struct GroupCard: View {
                         CardLine(text: "\(group.faces.count - Self.shown) more") { Image(.users, size: ThreadCard.iconSize) }
                     }
                     if group.closed {
-                        CardLine(text: "Fewer than two bots are left, so it can only be read.", wraps: true) {
+                        CardLine(text: Self.closedNote, wraps: true) {
                             Image(.lock, size: ThreadCard.iconSize)
                         }
                     }

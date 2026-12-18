@@ -630,10 +630,15 @@ extension AppStore {
         let sleep = bot.isAsleep ? RowAction(title: "Wake") { self.wake(bot) } : RowAction(title: "Rest") { self.sleep(bot, fromSidebar: true) }
         let mute = RowAction(title: bot.muted ? "Unmute" : "Mute") { self.setMuted(bot, !bot.muted) }
         let settings = RowAction(title: "Settings") { self.openBotSettings(bot) }
+        #if os(iOS)
+        let first = [sleep, mute, settings, RowAction(title: "Details") { self.chipBotID = bot.id }]
+        #else
+        let first = [sleep, mute, settings]
+        #endif
         let delete = [RowAction(title: "Delete", destructive: true) { self.deletingBot = bot }]
-        guard groupableBots(on: bot.serverID).count >= 2 else { return [[sleep, mute, settings], delete] }
+        guard groupableBots(on: bot.serverID).count >= 2 else { return [first, delete] }
         let group = RowAction(title: "New Group Chat") { self.openNewGroup(with: bot) }
-        return [[sleep, mute, settings], [group], delete]
+        return [first, [group], delete]
     }
 }
 

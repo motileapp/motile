@@ -7,9 +7,10 @@
 # Ricrac, to connect a workspace of yours, MOTILE_DEV_CUA=real downloads the real driver,
 # MOTILE_DEV_ANTIGRAVITY=real runs the real `agy` signed in to your ~/.gemini, and its screen
 # is a moving stand-in (build/dev/screen) unless MOTILE_DEV_SCREEN=real shows the Mac's own; each
-# takes hold when the server starts, so stop the stack first. It lives in apps/macos/build/dev and is left
-# running, so the Mac's and the iOS dev app in one tree share it. Sourced by their dev-app.sh;
-# `start_stack` brings it up.
+# takes hold when the server starts, so stop the stack first. MOTILE_DEV_SERVERS="vibe spark" sets up
+# more servers of those names in build/dev/servers, for the links canvas; once set up, each runs with
+# the stack until its folder is deleted. It lives in apps/macos/build/dev and is left running, so the
+# Mac's and the iOS dev app in one tree share it. Sourced by their dev-app.sh; `start_stack` brings it up.
 
 STACK_HOME="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$(cd "$STACK_HOME/../.." && pwd)"
@@ -37,7 +38,26 @@ if [ -n "${PG_PORT:-}" ] && [ "$PORTS" != "$KEPT" ]; then PORTS_MOVED=1; fi
 echo "$PORTS" > "$DEV/ports"
 # shellcheck disable=SC1091
 source "$DEV/ports"
-release_ports "$PG_PORT" "$AUTH_PORT" "$SERVER_PORT" "$LINEAR_PORT" "$RICRAC_PORT" "$GATEWAY_PORT" "$UPSTREAM_PORT" "$S3_PORT" "$WORKSHOP_PORT"
+
+# The extra servers, those set up before and those MOTILE_DEV_SERVERS names, each on a port of its own.
+mkdir -p "$DEV/servers"
+EXTRA_SERVERS="$({ find "$DEV/servers" -mindepth 1 -maxdepth 1 -type d ! -name '*.*' -exec basename {} \;
+    printf '%s\n' ${MOTILE_DEV_SERVERS:-}; } | grep . | sort -u)"
+TAKEN="$SERVER_PORT $GATEWAY_PORT $WORKSHOP_PORT"
+EXTRA_MOVED=0
+for name in $EXTRA_SERVERS; do
+    kept="$(cat "$DEV/servers/$name.port" 2>/dev/null || true)"
+    port="${kept:-47620}"
+    while true; do
+        port="$(claim_port UDP "$port")"
+        case " $TAKEN " in *" $port "*) port=$((port + 1)) ;; *) break ;; esac
+    done
+    [ "$port" = "$kept" ] || EXTRA_MOVED=1
+    echo "$port" > "$DEV/servers/$name.port"
+    TAKEN="$TAKEN $port"
+done
+# shellcheck disable=SC2086
+release_ports "$PG_PORT" "$AUTH_PORT" "$LINEAR_PORT" "$RICRAC_PORT" "$UPSTREAM_PORT" "$S3_PORT" $TAKEN
 AUTH_URL="http://127.0.0.1:$AUTH_PORT"
 
 # A pid file holds the process and the version of the program it runs.
@@ -127,16 +147,23 @@ start_gateway() {
 server_key() { MOTILE_DATA_DIR="$1" "$BIN/motile" status 2>/dev/null | sed -n 's/^Key: *//p'; }
 
 # Every device at its own address, for the clients and for the servers, which dial each other over
-# their links: the gateway, studio and workshop.
+# their links: the gateway, studio, workshop and the extra servers.
 export_addresses() {
     [ -f "$DEV/server.key" ] || server_key "$DEV/server" > "$DEV/server.key"
     [ -f "$DEV/workshop.key" ] || server_key "$DEV/workshop" > "$DEV/workshop.key"
-    export MOTILE_SERVER_ADDRS="$(cat "$DEV/gateway.key" 2>/dev/null)=$MOTILE_GATEWAY_ADDR,$(cat "$DEV/server.key")=127.0.0.1:$SERVER_PORT,$(cat "$DEV/workshop.key")=127.0.0.1:$WORKSHOP_PORT"
+    local addresses name
+    addresses="$(cat "$DEV/gateway.key" 2>/dev/null)=$MOTILE_GATEWAY_ADDR,$(cat "$DEV/server.key")=127.0.0.1:$SERVER_PORT,$(cat "$DEV/workshop.key")=127.0.0.1:$WORKSHOP_PORT"
+    for name in $EXTRA_SERVERS; do
+        [ -f "$DEV/servers/$name.key" ] || server_key "$DEV/servers/$name" > "$DEV/servers/$name.key"
+        addresses="$addresses,$(cat "$DEV/servers/$name.key")=127.0.0.1:$(cat "$DEV/servers/$name.port")"
+    done
+    export MOTILE_SERVER_ADDRS="$addresses"
 }
 
 stop_stack() {
     stop server
     stop workshop
+    for name in $EXTRA_SERVERS; do stop "servers/$name"; done
     stop gateway
     stop upstream
     stop linear
@@ -190,6 +217,20 @@ start_stack() {
         MOTILE_DATA_DIR="$DEV/workshop.new" "$BIN/motile" setup "$token" --name workshop --no-service --yes --no-install
         mv "$DEV/workshop.new" "$DEV/workshop"
     fi
+    for name in $EXTRA_SERVERS; do
+        [ ! -d "$DEV/servers/$name" ] || continue
+        echo "▸ Setting up ${name}…"
+        token="$(post /api/enroll-tokens -X POST -H "authorization: Bearer $(dev_session)" | field token)"
+        rm -rf "$DEV/servers/$name.new"
+        MOTILE_DATA_DIR="$DEV/servers/$name.new" "$BIN/motile" setup "$token" --name "$name" --no-service --yes --no-install
+        mv "$DEV/servers/$name.new" "$DEV/servers/$name"
+    done
+    # The servers learn each other's addresses as they start.
+    if [ "$EXTRA_MOVED" = 1 ]; then
+        stop server
+        stop workshop
+        for name in $EXTRA_SERVERS; do stop "servers/$name"; done
+    fi
 
     start_gateway
     export_addresses
@@ -212,7 +253,7 @@ start_stack() {
     mkdir -p "$DEV/agents"
     for cli in claude codex agy; do ln -sf "$ROOT/scripts/fake-agent" "$DEV/agents/$cli"; done
     [ -f "$DEV/agent-latest.json" ] || echo '{"claude": "2.1.284", "codex": "0.177.3", "antigravity": "1.5.30"}' > "$DEV/agent-latest.json"
-    for name in server workshop; do
+    for name in server workshop $(printf 'servers/%s ' $EXTRA_SERVERS); do
         [ -f "$DEV/$name-agents.json" ] || echo '{"claude": "2.1.284", "codex": "0.176.0", "antigravity": "1.5.30"}' > "$DEV/$name-agents.json"
     done
     local claude="$DEV/agents/claude" codex="$DEV/agents/codex"
@@ -266,6 +307,16 @@ start_stack() {
             nohup "$BIN/motile" run --local --port "$WORKSHOP_PORT" > "$DEV/workshop.log" 2>&1 &
         started workshop $! "$BIN/motile"
     fi
+    for name in $EXTRA_SERVERS; do
+        current "servers/$name" "$BIN/motile" && continue
+        echo "▸ Starting ${name}…"
+        stop "servers/$name"
+        MOTILE_DATA_DIR="$DEV/servers/$name" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/servers/$name-agents.json" \
+            MOTILE_GH_PATH="$ROOT/scripts/fake-gh" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 \
+            CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
+            nohup "$BIN/motile" run --local --port "$(cat "$DEV/servers/$name.port")" > "$DEV/servers/$name.log" 2>&1 &
+        started "servers/$name" $! "$BIN/motile"
+    done
 
     # The server starts out connected to the stand-ins' workspaces.
     if [ -n "$linear_url" ]; then

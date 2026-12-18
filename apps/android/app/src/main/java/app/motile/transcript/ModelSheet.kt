@@ -17,20 +17,17 @@ import app.motile.settings.SettingsBar
 import app.motile.settings.SettingsLabeled
 import app.motile.settings.SettingsList
 import app.motile.thread.effortLabel
-import app.motile.ui.AgentIcon
 
 /**
  * What a model's chip opens, as a server's chip opens the server's sheet: the model as the thread's server runs it, in the
- * settings' grouped list, in a sheet titled with its agent's logo and its name, and as tall as the list.
+ * settings' grouped list, in a sheet titled with its name, and as tall as the list.
  */
 @Composable
 fun ModelSheet(mentioned: MentionedModel) {
     val mention = mentioned.mention
     val offer = ModelOffer(mention, LocalStore.current.server(mentioned.serverID))
     Column(Modifier.fillMaxWidth()) {
-        CompositionLocalProvider(LocalBarBack provides null) {
-            SettingsBar(offer.name, icon = { AgentIcon(mention.agent, size = it) })
-        }
+        CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(offer.name) }
         SettingsList(fits = true) {
             group {
                 for ((title, value) in offer.rows(mention)) row {

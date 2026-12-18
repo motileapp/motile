@@ -20,6 +20,8 @@ const OUTSIDE_TRACKS: usize = 4;
 /// The least room between two connections' lanes running side by side: twice a pair's own gap, so
 /// that a pair reads as one.
 const NEAR: f64 = 2.0 * 2.0 * super::canvas::LANE;
+/// How far an end may move along its side once the ends sharing it are spread apart.
+const SPREAD: f64 = route::PORT_GAP / 2.0;
 /// What makes a route dear: running beside another connection's run, crossing it, each bend, each
 /// point of length, sharing a side, a side holding more than it can.
 const BESIDE: f64 = 1000.0;
@@ -57,11 +59,13 @@ pub struct Choice {
     pub shape: Shape,
 }
 
-/// A pair of cards (by index) to join, its lanes reaching `width` either side of its route.
+/// A pair of cards (by index) to join, its lanes reaching `width` either side of its route; one
+/// that may not run `level` takes a route with bends.
 pub struct Connection {
     pub a: usize,
     pub b: usize,
     pub width: f64,
+    pub level: bool,
 }
 
 /// The route from `start` out of `from` to `end` into `to` as `shape` says; none when it would
@@ -153,7 +157,8 @@ fn candidates(cards: &[Rect], connection: &Connection) -> Vec<Candidate> {
         for to in Side::ALL {
             let (start, end) = (route::middle(a, from), route::middle(b, to));
             let mut shapes = vec![(Shape::Ell, start, end)];
-            if from.out() + to.out() == kurbo::Vec2::ZERO
+            if connection.level
+                && from.out() + to.out() == kurbo::Vec2::ZERO
                 && let Some(level) = route::straight(a, from, b, to, connection.width)
             {
                 shapes.push((Shape::Level, route::anchor(a, from, level), route::anchor(b, to, level)));
@@ -185,7 +190,7 @@ fn fixed(route: &Route, run: usize, ends: [(usize, Side); 2]) -> [Option<(usize,
 
 /// What two connections' routes cost together: running beside each other within `NEAR` of their
 /// lanes, and crossing. Runs fixed to the same side of a card are spread apart along it later and
-/// don't count.
+/// don't count; a run fixed to a side may move `SPREAD` along it.
 fn together(one: (&Route, f64, [(usize, Side); 2]), other: (&Route, f64, [(usize, Side); 2])) -> f64 {
     let mut cost = 0.0;
     for (i, (p, q)) in runs(one.0).enumerate() {
@@ -202,7 +207,9 @@ fn together(one: (&Route, f64, [(usize, Side); 2]), other: (&Route, f64, [(usize
                     false => (p.y.min(q.y), p.y.max(q.y), r.y.min(s.y), r.y.max(s.y), (p.x - r.x).abs()),
                 };
                 let shared = a1.min(b1) - a0.max(b0);
-                if shared > 1.0 && apart < NEAR + one.1 + other.1 {
+                let slack =
+                    SPREAD * [&here, &there].iter().filter(|ends| ends.iter().any(Option::is_some)).count() as f64;
+                if shared > 1.0 && apart < NEAR + one.1 + other.1 + slack {
                     cost += BESIDE + shared;
                 }
                 continue;

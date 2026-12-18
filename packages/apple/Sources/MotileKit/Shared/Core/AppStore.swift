@@ -464,6 +464,8 @@ final class AppStore {
     var mentionedModel: MentionedModel?
     /// The thread whose details sheet is open, on iOS.
     var detailsThreadID: String?
+    /// The group chat whose details sheet is open, on iOS.
+    var detailsGroupID: String?
     /// The servers whose dropdown is open.
     @ObservationIgnored private var watchedStats: Set<String> = []
     /// Every server's projects as the core sent them, the removed servers' too.

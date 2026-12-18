@@ -1,11 +1,12 @@
 import SwiftUI
 
-/// What an @mention's chip of a bot says of it on iOS: how it is, its model, its server and its next routine.
+/// What a bot's sheet says of it on iOS: how it is, the model, effort and access it runs with, its server and its next routine.
 struct BotFacts {
     struct Row: Identifiable {
         let label: String
         let value: String
         let tone: Color
+        var symbol: Symbol?
 
         var id: String { label }
     }
@@ -15,8 +16,12 @@ struct BotFacts {
     @MainActor init(bot: BotInfo, store: AppStore) {
         var rows = [Row(label: "State", value: Self.state(of: bot), tone: Self.tone(of: bot))]
         rows.append(Row(label: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), tone: .themeForeground))
+        if let effort = store.effort(bot.effort, of: bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID) {
+            rows.append(Row(label: "Reasoning", value: ComposerView.effortLabel(effort), tone: .themeForeground))
+        }
+        rows.append(Row(label: "Access", value: bot.access.label, tone: .themeForeground))
         if let server = store.server(bot.serverID) {
-            rows.append(Row(label: "Server", value: server.shortName, tone: .themeForeground))
+            rows.append(Row(label: "Server", value: server.shortName, tone: .themeForeground, symbol: server.icon.symbol))
         }
         if let next = Self.nextRoutine(of: bot) { rows.append(Row(label: "Next", value: next, tone: .themeForeground)) }
         self.rows = rows
@@ -96,9 +101,9 @@ struct BotChipCard: View {
     }
 }
 #else
-/// A bot's sheet, from its chip in a message, as a model's chip opens the model's: its face and
-/// name in the bar, what it is for under it, how it is, and the way to its chat and its settings,
-/// as tall as what it shows.
+/// A bot's sheet, from its chip in a message or its Details, as a model's chip opens the model's:
+/// its name in the bar with what it is for under it (under its facts before iOS 26), what its card on
+/// the Mac says, and the way to its chat and its settings, as tall as what it shows.
 struct BotChipSheet: View {
     private static let listMargin: CGFloat = 24
     private static let sectionGap: CGFloat = 24
@@ -108,39 +113,31 @@ struct BotChipSheet: View {
     private static let rowPadding: CGFloat = 22
     private static let rowMinimum: CGFloat = 44
     private static let valueGap: CGFloat = 16
-    /// What it is for stands under the bar as plain words, not in a box.
-    private static let descriptionInsets = EdgeInsets(top: 0, leading: 20, bottom: 0, trailing: 20)
-    /// The list's sides and the description's insets, which the description is measured inside.
-    private static let sides: CGFloat = 2 * 20 + 2 * 20
+    private static let valueIconGap: CGFloat = 6
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
+    @State private var listHeight: CGFloat?
     let bot: BotInfo
 
     var body: some View {
         let facts = BotFacts(bot: bot, store: store)
         NavigationStack {
             SettingsList {
-                if !bot.description.isEmpty {
-                    Section {
-                        Text(bot.description)
-                            .foregroundStyle(Color.themeMutedForeground)
-                            .frame(maxWidth: .infinity)
-                            .multilineTextAlignment(.center)
-                            .listRowInsets(Self.descriptionInsets)
-                            .listRowBackground(Color.clear)
-                    }
-                }
                 Section {
                     ForEach(facts.rows) { row in
                         HStack(spacing: Self.valueGap) {
                             Text(row.label).layoutPriority(1)
                             Spacer(minLength: 0)
-                            Text(row.value)
-                                .lineLimit(1)
-                                .foregroundStyle(row.tone)
+                            HStack(spacing: Self.valueIconGap) {
+                                if let symbol = row.symbol { Image(symbol, size: .md) }
+                                Text(row.value).lineLimit(1)
+                            }
+                            .foregroundStyle(row.tone)
                         }
                     }
+                } footer: {
+                    if !BarSubtitle.shown && !bot.description.isEmpty { Text(bot.description) }
                 }
                 Section {
                     Button { store.openChat(of: bot) } label: {
@@ -157,14 +154,13 @@ struct BotChipSheet: View {
             }
             .listSectionSpacing(Self.sectionGap)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
+            .measuresListHeight($listHeight)
             .navigationTitle(bot.name)
+            .barSubtitle(bot.description)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                SheetTitle(title: bot.name) { BotFace(bot: bot, size: .md, moving: true) }
-            }
+            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(height(rows: facts.rows.count + 2))])
+        .presentationDetents([.height(listHeight ?? height(rows: facts.rows.count + 2))])
         .presentationDragIndicator(.visible)
     }
 
@@ -172,20 +168,10 @@ struct BotChipSheet: View {
         (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
     }
 
-    /// As tall as its list, known before it opens, as the model's sheet is.
+    /// As tall as its list is likely to be, before the list is laid out.
     private func height(rows: Int) -> CGFloat {
         let row = max(Self.rowMinimum, bodyLine + Self.rowPadding)
-        return Self.barHeight + 2 * Self.listMargin + CGFloat(rows) * row + Self.sectionGap + description
-    }
-
-    private var description: CGFloat {
-        guard !bot.description.isEmpty else { return 0 }
-        let width = (UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.bounds.width ?? 390) - Self.sides
-        let text = (bot.description as NSString).boundingRect(
-            with: CGSize(width: width, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin],
-            attributes: [.font: UIFont.preferredFont(forTextStyle: .body)], context: nil
-        )
-        return max(Self.rowMinimum, (text.height * displayScale).rounded(.up) / displayScale) + Self.sectionGap
+        return Self.barHeight + 2 * Self.listMargin + CGFloat(rows) * row + Self.sectionGap
     }
 }
 #endif

@@ -299,7 +299,12 @@ extension AppStore {
         let sleep = group.isAsleep ? RowAction(title: "Wake") { self.wake(group) } : RowAction(title: "Rest") { self.sleep(group, fromSidebar: true) }
         let mute = RowAction(title: group.muted ? "Unmute" : "Mute") { self.updateGroup(group, ["muted": !group.muted]) }
         let settings = RowAction(title: "Settings") { self.openGroupSettings(group) }
-        return [[sleep, mute, settings], [RowAction(title: "Delete", destructive: true) { self.deletingGroup = group }]]
+        #if os(iOS)
+        let first = [sleep, mute, settings, RowAction(title: "Details") { self.detailsGroupID = group.id }]
+        #else
+        let first = [sleep, mute, settings]
+        #endif
+        return [first, [RowAction(title: "Delete", destructive: true) { self.deletingGroup = group }]]
     }
 }
 
