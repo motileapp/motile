@@ -336,16 +336,19 @@ object MemberRowFace {
     val below = scaled(4f).dp
     /** At work, its name stands a little further from its face's circle, which is bigger than the bare face. */
     val workingNameGap = scaled(2f).dp
+    /** What its line says beside its name once it had nothing to add. */
+    const val QUIET_NOTE = "Nothing to add"
 }
 
 /**
  * Who of a group chat answers from here: its face, a little smaller, in the column of the faces, centred on its name, and its
  * name in its colour as high as its first bubble's will be. That bubble takes its place. While the member works before anything
- * of its turn shows, its face stands in its circle, as tall as a bubble of one line, and the working line follows its name after a dot.
+ * of its turn shows, or once it had nothing to add, its face stands in its circle, as tall as a bubble of one line, and the
+ * working line, or that it had nothing to add, follows its name after a dot.
  */
 @Composable
-fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, activity: Activity? = null) {
-    if (working) return WorkingMemberRow(member, underLine, activity)
+fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, quiet: Boolean = false, activity: Activity? = null) {
+    if (working || quiet) return AloneMemberRow(member, underLine, activity, quiet)
     val palette = LocalPalette.current
     val nameTop = (if (underLine) 0.dp else ChatBubble.speakerGap.dp) + ChatText.room(LocalDensity.current).nameTop
     val column = ChatBubbleView.facesColumn
@@ -364,7 +367,7 @@ fun MemberRow(member: GroupFace, underLine: Boolean, working: Boolean, activity:
 }
 
 @Composable
-private fun WorkingMemberRow(member: GroupFace, underLine: Boolean, activity: Activity?) {
+private fun AloneMemberRow(member: GroupFace, underLine: Boolean, activity: Activity?, quiet: Boolean) {
     val palette = LocalPalette.current
     val column = ChatBubbleView.facesColumn
     val circle = ChatBubbleView.faceCircle
@@ -380,7 +383,10 @@ private fun WorkingMemberRow(member: GroupFace, underLine: Boolean, activity: Ac
                 member.name, Modifier.weight(1f, fill = false).alignByBaseline(), style = ChatBubbleView.nameStyle,
                 color = member.color.color(palette), maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            if (activity != null) {
+            if (quiet) {
+                Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongestForeground, maxLines = 1)
+                Text(MemberRowFace.QUIET_NOTE, Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongerForeground, maxLines = 1)
+            } else if (activity != null) {
                 Text(" · ", Modifier.alignByBaseline(), style = Theme.ui(TextSize.Sm), color = palette.mutedStrongestForeground, maxLines = 1)
                 WorkingWords(activity, Modifier.alignByBaseline())
             }

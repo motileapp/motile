@@ -15,10 +15,17 @@ struct MemberLine {
     let color: BotColor
     /// It works now and nothing of its turn shows yet.
     let working: Bool
+    /// It had nothing to add, which its line says beside its name.
+    let quiet: Bool
+    /// Its line stands alone, with no bubble under it: its face in its circle, the name centred on it.
+    var alone: Bool { working || quiet }
+
+    static let quietNote = "Nothing to add"
 
     init(json: JSON) {
         botID = json.string("bot_id")
         working = json.bool("working")
+        quiet = json.bool("quiet")
         name = json.string("name")
         drawing = FaceDrawing(json: json.object("drawing") ?? [:])
         color = BotColor(rawValue: json.string("color").replacingOccurrences(of: "bot-", with: "")) ?? .blue
@@ -268,20 +275,21 @@ final class BubbleChrome: FlippedView {
 
 /// Who of a group chat answers from here: its face, a little smaller, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be. That bubble takes its
-/// place at once. While the member works before anything of its turn shows, its face stands in its
-/// circle, as tall as a bubble of one line, with its name and the working line centred on it.
+/// place at once. While the member works before anything of its turn shows, or once it had nothing
+/// to add, its face stands in its circle, as tall as a bubble of one line, with its name and the
+/// working line, or that it had nothing to add, centred on it.
 final class MemberRowView: RowView {
     /// Under a row that keeps the speaker's gap, the name keeps none of its own, as its bubble won't.
     private static func gap(underLine: Bool) -> CGFloat { underLine ? 0 : ProseRowView.speakerGap }
     private static func nameY(_ member: MemberLine, underLine: Bool) -> CGFloat {
-        guard member.working else { return gap(underLine: underLine) + ChatBubble.nameTop }
+        guard member.alone else { return gap(underLine: underLine) + ChatBubble.nameTop }
         return (gap(underLine: underLine) + ChatBubble.faceSide / 2 - lineMiddle).rounded()
     }
     /// The middle of the name's line, which the face is centred on, as `levelWithFirstLine` centres an icon.
     private static let lineMiddle = (ChatBubble.nameFont.ascender - ChatBubble.nameFont.descender) / 2
 
     static func height(_ member: MemberLine, underLine: Bool) -> CGFloat {
-        guard member.working else { return (nameY(member, underLine: underLine) + lineMiddle + scaled(11) + 2).rounded() }
+        guard member.alone else { return (nameY(member, underLine: underLine) + lineMiddle + scaled(11) + 2).rounded() }
         return gap(underLine: underLine) + ChatBubble.faceSide
     }
     /// Where the name's baseline is, from the row's top, which the working line beside it shares.
@@ -289,7 +297,7 @@ final class MemberRowView: RowView {
         nameY(member, underLine: underLine) + ChatBubble.nameBaseline
     }
     /// At work, its name stands a little further from its face's circle, which is bigger than the bare face.
-    private static func nameX(_ member: MemberLine) -> CGFloat { member.working ? scaled(2) : 0 }
+    private static func nameX(_ member: MemberLine) -> CGFloat { member.alone ? scaled(2) : 0 }
     /// Where the working line beside the name starts: after the name and the dot.
     static func besideName(_ member: MemberLine) -> CGFloat {
         nameX(member) + NameLineView.line(member.name, color: Theme.foreground, dotted: true).size().width.rounded()
@@ -317,10 +325,11 @@ final class MemberRowView: RowView {
         self.member = member
         face.show(member.drawing, color: member.color)
         circled.show(member.drawing, color: member.color)
-        face.isHidden = member.working
-        circled.isHidden = !member.working
+        face.isHidden = member.alone
+        circled.isHidden = !member.alone
         name.name = member.name
-        name.dotted = member.working
+        name.dotted = member.alone
+        name.note = member.quiet ? MemberLine.quietNote : nil
         name.color = Theme.named(member.color.token) ?? Theme.foreground
     }
 
@@ -340,17 +349,22 @@ final class MemberRowView: RowView {
 }
 
 /// A member's name atop its bubble: one line in its colour, cut short to fit, with its baseline
-/// where `ChatBubble` measures from. While the member works the working line follows it, after a dot.
+/// where `ChatBubble` measures from. While the member works the working line follows it, after a
+/// dot, and once it had nothing to add, its `note` does, as the working line's words were.
 final class NameLineView: FlippedView {
     var name = "" { didSet { redraw() } }
     var color = Theme.foreground { didSet { redraw() } }
     var dotted = false { didSet { redraw() } }
+    var note: String? { didSet { redraw() } }
 
-    static func line(_ name: String, color: PlatformColor, dotted: Bool) -> NSAttributedString {
+    static func line(_ name: String, color: PlatformColor, dotted: Bool, note: String? = nil) -> NSAttributedString {
         let line = NSMutableAttributedString(string: name, attributes: [.font: ChatBubble.nameFont, .foregroundColor: color])
         guard dotted else { return line }
         let dot: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedStrongestForeground.drawn]
         line.append(NSAttributedString(string: " · ", attributes: dot))
+        guard let note else { return line }
+        let words: [NSAttributedString.Key: Any] = [.font: PlatformFont.ui(.sm), .foregroundColor: Theme.mutedStrongerForeground.drawn]
+        line.append(NSAttributedString(string: note, attributes: words))
         return line
     }
 
@@ -371,7 +385,7 @@ final class NameLineView: FlippedView {
 
     override func draw(_ rect: CGRect) {
         guard let context = Platform.drawing, !name.isEmpty else { return }
-        let line = CTLineCreateWithAttributedString(Self.line(name, color: color.drawn, dotted: dotted))
+        let line = CTLineCreateWithAttributedString(Self.line(name, color: color.drawn, dotted: dotted, note: note))
         let attributes: [NSAttributedString.Key: Any] = [.font: ChatBubble.nameFont, .foregroundColor: color.drawn]
         let ellipsis = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
         context.saveGState()

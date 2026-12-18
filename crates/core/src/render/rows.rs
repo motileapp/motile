@@ -353,6 +353,9 @@ pub enum RowKind {
         /// It works now and nothing of its turn shows yet: the line says so beside its name.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         working: bool,
+        /// It had nothing to add: the line, all that shows of its turn, says so beside its name.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        quiet: bool,
     },
     /// A message the server sent the agent by itself, as a line across the transcript that opens
     /// onto what the agent read: "Server restarted". `opens_screen` when it is of the server's screen.
@@ -1735,9 +1738,9 @@ fn present_turn<'a>(
     {
         return;
     }
-    // A member of a group chat that had nothing to add leaves nothing of its turn.
+    // A member of a group chat that had nothing to add leaves only its line, which says so.
     if matches!(items[0].kind, ItemKind::MemberTurn { quiet: true, .. }) {
-        return;
+        return shown.extend(rendered[0].iter().map(Cow::Borrowed));
     }
     let starts = |item: &Item| {
         matches!(
@@ -2413,7 +2416,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
             };
             vec![row(0, kind)]
         }
-        ItemKind::MemberTurn { bot_id, name, face, .. } => vec![row(
+        ItemKind::MemberTurn { bot_id, name, face, quiet } => vec![row(
             0,
             RowKind::Member {
                 bot_id: bot_id.clone(),
@@ -2421,6 +2424,7 @@ fn render(item: &Item, cwd: &str, started: &Started, streaming: Option<&mut Hash
                 drawing: crate::bots::drawing(face.shape),
                 color: face.color.token(),
                 working: false,
+                quiet: *quiet,
             },
         )],
         ItemKind::Notice { notice, .. } => {
@@ -2943,11 +2947,11 @@ fn as_chat(shown: &mut Vec<Cow<'_, Row>>, items: &[Item], members: &[MemberView]
     let running = running_turn(items, speaking);
     shown.retain(|row| {
         let item = row.item.as_str();
-        let RowKind::Member { .. } = row.kind else { return true };
-        !answered.contains(item) && (shows.contains(item) || running == Some(item))
+        let RowKind::Member { quiet, .. } = row.kind else { return true };
+        quiet || (!answered.contains(item) && (shows.contains(item) || running == Some(item)))
     });
     for row in shown.iter_mut() {
-        let RowKind::Member { working: false, .. } = row.kind else { continue };
+        let RowKind::Member { working: false, quiet: false, .. } = row.kind else { continue };
         if !shows.contains(row.item.as_str()) {
             let RowKind::Member { working, .. } = &mut row.to_mut().kind else { continue };
             *working = true;
@@ -4145,6 +4149,7 @@ mod tests {
                 format!("routine {name} · {detail}{}", if *open { " open" } else { "" })
             }
             RowKind::Page { slug, title, text, .. } => format!("page {slug}: {title} · {text}"),
+            RowKind::Member { name, quiet: true, .. } => format!("member {name} quiet"),
             RowKind::Member { name, .. } => format!("member {name}"),
             RowKind::Time { .. } => "time".to_string(),
             _ => "other".to_string(),
@@ -4489,7 +4494,7 @@ mod tests {
     }
 
     #[test]
-    fn each_member_of_a_group_chat_answers_under_its_face_and_one_with_nothing_to_add_leaves_nothing() {
+    fn each_member_of_a_group_chat_answers_under_its_face_and_one_with_nothing_to_add_leaves_its_line() {
         use motile_protocol::wire::{BotColor, BotFace, BotShape};
         let member = |id: &str, seq, bot_id: &str, name: &str, quiet| {
             let face = BotFace { shape: BotShape::Square, color: BotColor::Amber };
@@ -4514,15 +4519,24 @@ mod tests {
         ]);
         assert_eq!(
             outline(&transcript),
-            ["user", "member Scout", "Scout: all green.", "end", "member Ledger", "Ledger: two are due.", "end"]
+            [
+                "user",
+                "member Scout",
+                "Scout: all green.",
+                "end",
+                "member Nap quiet",
+                "member Ledger",
+                "Ledger: two are due.",
+                "end"
+            ]
         );
-        let RowKind::Member { bot_id, color, drawing, .. } = &transcript.rows()[4].kind else { panic!() };
+        let RowKind::Member { bot_id, color, drawing, .. } = &transcript.rows()[5].kind else { panic!() };
         assert_eq!((bot_id.as_str(), *color), ("ledger", "bot-amber"));
         assert_eq!(*drawing, crate::bots::drawing(BotShape::Square));
     }
 
     #[test]
-    fn a_member_s_line_stays_while_it_works_or_its_turn_shows_something_and_goes_once_stopped_with_nothing() {
+    fn a_member_s_line_stays_while_it_works_its_turn_shows_something_or_it_had_nothing_to_add() {
         use motile_protocol::wire::{BotColor, BotFace, BotShape, TurnSummary};
         let member = |id: &str, seq, bot_id: &str, name: &str| {
             let face = BotFace { shape: BotShape::Square, color: BotColor::Amber };
@@ -4598,6 +4612,33 @@ mod tests {
             "a turn stopped before its reply keeps the line over what it did"
         );
         let RowKind::Member { working: false, .. } = did_something.rows()[4].kind else { panic!("it works no more") };
+
+        let quiet = item(
+            "m2",
+            5,
+            ItemKind::MemberTurn {
+                bot_id: "ledger".into(),
+                name: "Ledger".into(),
+                face: BotFace { shape: BotShape::Square, color: BotColor::Amber },
+                quiet: true,
+            },
+        );
+        let nothing_new = call("t2", 6, "mcp__motile__nothing_new", serde_json::json!({}), ToolStatus::Succeeded);
+        let said_nothing = vec![
+            quiet,
+            nothing_new,
+            assistant("a2", 7, "Nothing to add."),
+            item("e2", 8, ItemKind::TurnEnd { summary: summary() }),
+        ];
+        let had_nothing = chat(said_nothing, None);
+        assert_eq!(
+            outline(&had_nothing),
+            ["time", "user", "\u{a0}Ledger, over to you.", "fold", "member Ledger quiet", "user"],
+            "a member with nothing to add keeps only its line"
+        );
+        let RowKind::Member { working: false, quiet: true, .. } = had_nothing.rows()[4].kind else {
+            panic!("it says it had nothing to add")
+        };
     }
 
     #[test]
