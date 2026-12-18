@@ -178,7 +178,7 @@ private fun RowOfKind(row: RowModel) {
         is RowModel.Kind.Moved -> MovedRow(row, kind.moved)
         is RowModel.Kind.Routine -> RoutineRow(row, kind.run)
         is RowModel.Kind.Page -> PageCardRow(row, kind.card)
-        is RowModel.Kind.Member -> MemberRow(kind.member, row.underLine, kind.working)
+        is RowModel.Kind.Member -> MemberRow(kind.member, row.underLine, kind.working, kind.quiet)
         is RowModel.Kind.TimeLine -> TimeRow(kind.label)
         RowModel.Kind.Gap -> GapRow(row)
         RowModel.Kind.Unknown -> {}

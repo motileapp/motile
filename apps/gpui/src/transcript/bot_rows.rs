@@ -146,62 +146,76 @@ fn working_gap(under_line: bool) -> f32 {
     if under_line { 0. } else { CHAT_SPEAKER_GAP }
 }
 
-/// The top of a member's name's line: as high as its first bubble's name will be, or at work
-/// centred on its face's circle.
-fn name_line_top(under_line: bool, working: bool, cx: &App) -> f32 {
-    match working {
+/// The top of a member's name's line: as high as its first bubble's name will be, or on a line
+/// `alone`, at work or with nothing to add, centred on its face's circle.
+fn name_line_top(under_line: bool, alone: bool, cx: &App) -> f32 {
+    match alone {
         true => working_gap(under_line) + ((CHAT_FACE - NAME_LINE) / 2.).round(),
         false => first_name_top(under_line, cx),
     }
 }
 
-/// How tall a member's line is: at work, as tall as a bubble of one line.
-pub(super) fn member_height(under_line: bool, working: bool, cx: &App) -> f32 {
-    match working {
+/// How tall a member's line is: `alone`, as tall as a bubble of one line.
+pub(super) fn member_height(under_line: bool, alone: bool, cx: &App) -> f32 {
+    match alone {
         true => working_gap(under_line) + CHAT_FACE,
         false => first_name_top(under_line, cx) + NAME_LINE / 2. + MEMBER_BELOW,
     }
 }
 
 /// Where a member's name's baseline is, from its line's top.
-pub(super) fn member_name_baseline(under_line: bool, working: bool, cx: &App) -> f32 {
+pub(super) fn member_name_baseline(under_line: bool, alone: bool, cx: &App) -> f32 {
     let system = cx.text_system();
     let id = system.resolve_font(&super::rows::font(crate::theme::UI_FONT, FontWeight::SEMIBOLD, false));
     let size = px(NAME_SIZE.points());
     let ascent = f32::from(system.ascent(id, size));
     let descent = f32::from(system.descent(id, size)).abs();
-    name_line_top(under_line, working, cx) + (NAME_LINE - ascent - descent) / 2. + ascent
+    name_line_top(under_line, alone, cx) + (NAME_LINE - ascent - descent) / 2. + ascent
 }
+
+/// What a member's line says beside its name once it had nothing to add.
+const QUIET_NOTE: &str = "Nothing to add";
 
 /// Who of a group chat answers from here: its face, without its circle, in the column of the faces,
 /// centred on its name, and its name in its colour as high as its first bubble's will be.
-/// That bubble takes its place. While the member works before anything of its turn shows, its face
-/// stands in its circle, as tall as a bubble of one line, and the working line follows its name
-/// after a dot.
+/// That bubble takes its place. While the member works before anything of its turn shows, or once
+/// it had nothing to add, its face stands in its circle, as tall as a bubble of one line, and the
+/// working line, or that it had nothing to add, follows its name after a dot.
 pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, cx: &App) -> AnyElement {
-    let RowKind::Member { name, drawing, color, working, .. } = &model.row.kind else {
+    let RowKind::Member { name, drawing, color, working, quiet, .. } = &model.row.kind else {
         return div().into_any_element();
     };
     let c = colors(cx);
     let color = face_color(color, cx);
     let under_line = model.row.under_line;
-    let top = if *working { working_gap(under_line) } else { first_name_top(under_line, cx) };
+    let alone = *working || *quiet;
+    let top = if alone { working_gap(under_line) } else { first_name_top(under_line, cx) };
     let face = div().flex_none().size(px(CHAT_FACE)).flex().items_center().justify_center();
-    let face = match working {
+    let face = match alone {
         true => face.rounded_full().border_1().border_color(c.border),
         false => face,
     };
+    let dot = || {
+        div()
+            .flex_none()
+            .ml(px(-CHAT_FACE_GAP))
+            .text_size(NAME_SIZE)
+            .line_height(px(NAME_LINE))
+            .text_color(c.muted_strongest_foreground)
+            .whitespace_nowrap()
+            .child("\u{a0}·\u{a0}")
+    };
     div()
         .pt(px(top))
-        .when(!*working, |row| row.pb(px(MEMBER_BELOW - NAME_LINE / 2.)))
-        .h(px(member_height(under_line, *working, cx)))
+        .when(!alone, |row| row.pb(px(MEMBER_BELOW - NAME_LINE / 2.)))
+        .h(px(member_height(under_line, alone, cx)))
         .flex()
         .items_center()
         .gap(px(CHAT_FACE_GAP))
         .child(face.child(bot_face(drawing, color, MEMBER_FACE)))
         .child(
             div()
-                .when(*working, |name| name.ml(px(WORKING_NAME_GAP)))
+                .when(alone, |name| name.ml(px(WORKING_NAME_GAP)))
                 .min_w_0()
                 .truncate()
                 .text_size(NAME_SIZE)
@@ -211,15 +225,18 @@ pub fn member_row(model: &RowModel, activity: Option<&crate::models::Activity>, 
                 .child(name.clone()),
         )
         .when_some(activity.filter(|_| *working), |row, activity| {
-            let dot = div()
+            row.child(dot()).child(div().ml(px(-CHAT_FACE_GAP)).child(super::rows::working_beside_name(activity, cx)))
+        })
+        .when(*quiet, |row| {
+            let note = div()
                 .flex_none()
                 .ml(px(-CHAT_FACE_GAP))
                 .text_size(NAME_SIZE)
                 .line_height(px(NAME_LINE))
-                .text_color(c.muted_strongest_foreground)
+                .text_color(c.muted_stronger_foreground)
                 .whitespace_nowrap()
-                .child("\u{a0}·\u{a0}");
-            row.child(dot).child(div().ml(px(-CHAT_FACE_GAP)).child(super::rows::working_beside_name(activity, cx)))
+                .child(QUIET_NOTE);
+            row.child(dot()).child(note)
         })
         .into_any_element()
 }

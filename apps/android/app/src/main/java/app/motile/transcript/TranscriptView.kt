@@ -750,7 +750,7 @@ fun TranscriptView(
                                     }
                                     val atWork = (row.kind as? RowModel.Kind.Member)?.takeIf { it.working && entries.getOrNull(index + 1) is Working }
                                     CompositionLocalProvider(LocalRowTexts provides texts) {
-                                        if (atWork != null) MemberRow(atWork.member, row.underLine, true, model.activity) else TranscriptRow(row)
+                                        if (atWork != null) MemberRow(atWork.member, row.underLine, working = true, activity = model.activity) else TranscriptRow(row)
                                     }
                                 }
                                 entry is StartedBy && entry.end && topInSight -> Box(Modifier.height(ControlSize.Large.height))
