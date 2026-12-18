@@ -504,6 +504,9 @@ impl Composer {
         if server.state == State::ServerOutdated {
             return format!("Update {} to continue", server.short_name);
         }
+        if server.state == State::Off {
+            return format!("{} is off", server.short_name);
+        }
         if !server.connected() {
             return format!("Waiting for {}", server.short_name);
         }
@@ -865,7 +868,7 @@ impl Composer {
         let off = state == Some(State::Off);
         let stop_waits = connecting && !sends;
         let send_variant =
-            match (connecting || off, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
+            match (connecting, store.dictation.hold.filter(|_| dictation == Some(Phase::Recording))) {
                 (true, _) => Variant::Waiting,
                 (false, Some(Hold::Send)) => Variant::Stop,
                 (false, _) => Variant::Primary,
@@ -875,7 +878,7 @@ impl Composer {
         let stop_help = store.shortcuts.help("Stop", "thread.stop");
         let help = store.attachments_hold(&self.scope).map(String::from).unwrap_or_else(|| {
             if let Some(server) = server.filter(|_| off) {
-                return format!("Sends when {} is back", server.short_name);
+                return format!("{} is off", server.short_name);
             }
             if !running {
                 return "Send".into();
@@ -1404,7 +1407,7 @@ impl Render for Composer {
         let skill_menu_open = store.skills.scope == self.scope && (store.skills.menu.is_some() || store.skills.loading);
         let unlinked = store.open_thread_removed_server().cloned().filter(|_| main);
         let moved = thread.as_ref().filter(|thread| main && thread.read_only).and_then(|thread| thread.moved.clone());
-        let offline = parent.filter(|thread| thread.out_of_reach && (thread.unfinished() || activity.busy()));
+        let offline = parent.filter(|thread| thread.out_of_reach);
         let answering = store.skills.answering.clone().filter(|_| main).and_then(|answering| {
             let faces = store.selected_group()?.faces.iter().filter(|face| answering.bots.contains(&face.bot_id));
             let faces: Vec<MemberView> = faces.cloned().collect();
