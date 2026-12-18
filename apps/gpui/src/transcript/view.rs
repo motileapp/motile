@@ -186,6 +186,7 @@ impl TranscriptView {
                         cx.notify();
                     }
                     view.set_glide(None, cx);
+                    view.let_revealed_go(cx);
                     let top = view.scroll_offsets(cx).0;
                     if top != view.scrolled.0 {
                         view.scrolled = (top, Some(Instant::now()));
@@ -527,6 +528,7 @@ impl TranscriptView {
 
     /// Opens or closes a tool call's detail, keeping the row where it is.
     pub fn toggle_expanded(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        self.let_revealed_go(cx);
         if !self.expanded.remove(row_id) {
             self.expanded.insert(row_id.to_string());
             self.load_whole(row_id, cx);
@@ -564,6 +566,18 @@ impl TranscriptView {
         self.store.update(cx, |store, _| store.send(Command::LoadGap { thread_id, row_id }));
     }
 
+    /// Keeps the revealed row where it is as rows come in above it, as the turns of a gap there do.
+    fn hold_revealed(&mut self, row_id: &str, cx: &mut Context<Self>) {
+        self.model.update(cx, |model, _| model.revealed = Some(row_id.to_string()));
+    }
+
+    /// The user moved the rows, or opened one: what is in view stays as the list keeps it.
+    fn let_revealed_go(&mut self, cx: &mut Context<Self>) {
+        if self.model.read(cx).revealed.is_some() {
+            self.model.update(cx, |model, _| model.revealed = None);
+        }
+    }
+
     /// Opening a row shouldn't drag the view to the end: the rows on screen stay where they are,
     /// and the view follows the end again once it is back there.
     fn hold_still(&mut self, cx: &mut Context<Self>) {
@@ -576,6 +590,7 @@ impl TranscriptView {
     pub fn toggle_in_core(&mut self, row_id: &str, cx: &mut Context<Self>) {
         let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
         self.hold_still(cx);
+        self.let_revealed_go(cx);
         let row_id = row_id.to_string();
         self.model.update(cx, |model, _| model.toggled = Some(row_id.clone()));
         self.store.update(cx, |store, _| store.send(Command::ToggleRow { thread_id, row_id }));
@@ -585,12 +600,14 @@ impl TranscriptView {
     pub fn toggle_folder(&mut self, entry_id: &str, cx: &mut Context<Self>) {
         let Some(thread_id) = self.model.read(cx).thread_id.clone() else { return };
         self.hold_still(cx);
+        self.let_revealed_go(cx);
         let row_id = entry_id.to_string();
         self.store.update(cx, |store, _| store.send(Command::ToggleRow { thread_id, row_id }));
     }
 
     pub fn scroll_to_end(&mut self, cx: &mut Context<Self>) {
         self.set_glide(None, cx);
+        self.let_revealed_go(cx);
         let list = self.list(cx);
         list.set_follow_mode(FollowMode::Tail);
         list.scroll_to_end();
@@ -605,6 +622,7 @@ impl TranscriptView {
             return;
         }
         self.hold_still(cx);
+        self.let_revealed_go(cx);
         let model = self.model.read(cx);
         let Some(thread_id) = model.thread_id.clone().filter(|_| model.earlier && !self.agent) else {
             return self.show_start(cx);
@@ -691,6 +709,7 @@ impl TranscriptView {
         let row_in_sight = row.is_some_and(|row| row.bottom() > shown_top && row.top() < shown_bottom);
         if !reveal.placed {
             self.hold_still(cx);
+            self.hold_revealed(&reveal.row_id, cx);
             reveal.placed = true;
             if !row_in_sight {
                 list.scroll_to(ListOffset { item_ix: item, offset_in_item: px(0.) });
@@ -726,6 +745,7 @@ impl TranscriptView {
             && painted.bottom() > row.bottom() - px(CUT_ROOM)
         {
             self.toggle_expanded(&reveal.row_id.clone(), cx);
+            self.hold_revealed(&reveal.row_id, cx);
             crate::ui::rich_text::forget_current_match();
             self.revealing = Some(reveal);
             cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
@@ -1034,6 +1054,7 @@ impl Render for TranscriptView {
             })
         };
         let placed = self.selection_bar_placed.clone();
+        let lets_revealed_go = cx.listener(|this, _, _, cx| this.let_revealed_go(cx));
         let watch = self.quotes_replies().then(|| self.watch_around_selection_bar(cx));
 
         let list = list(list_state.clone(), move |index, window, cx| {
@@ -1207,6 +1228,7 @@ impl Render for TranscriptView {
         div()
             .size_full()
             .relative()
+            .capture_any_mouse_down(lets_revealed_go)
             .child(held)
             .child(list)
             .children(faces)

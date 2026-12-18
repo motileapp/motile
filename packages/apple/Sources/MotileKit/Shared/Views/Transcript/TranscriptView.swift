@@ -334,6 +334,9 @@ final class TranscriptView: FlippedView, RowOwner {
     private var heldAnchor: Anchor?
     /// Where the transcript was left, which the viewport goes to once it has a size.
     private var placed: Anchor?
+    /// The row a reveal brought into sight, which stays where it was put while the turns around it
+    /// load, until the user scrolls.
+    private var revealedAnchor: Anchor?
     /// Rows that just arrived in a streaming reply; they fade in.
     private var fresh: Set<String> = []
     /// The lines of group chat members whose bubbles took their place, which stay until those
@@ -584,7 +587,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     private func currentAnchor() -> Anchor? {
-        pinned ? nil : placed ?? viewportAnchor()
+        pinned ? nil : placed ?? revealedAnchor ?? viewportAnchor()
     }
 
     /// Where the viewport shows the rows, nil while it follows the end.
@@ -709,6 +712,7 @@ final class TranscriptView: FlippedView, RowOwner {
         loadingStart = false
         trimming = false
         heldAnchor = nil
+        revealedAnchor = nil
         spliced = nil
         toggled = nil
         fresh.removeAll()
@@ -809,16 +813,19 @@ final class TranscriptView: FlippedView, RowOwner {
         } else {
             // Many splices come at once while a thread streams: the rows are laid out once after them.
             spliced = (anchor, start)
-            DispatchQueue.main.async { [weak self] in
-                guard let self, let (anchor, start) = self.spliced else { return }
-                self.spliced = nil
-                // Rows put in front of the ones shown don't move the viewport, so there is nothing to glide to.
-                self.updateVisible(anchor: anchor, glides: start > 0)
-                self.showSpliced(anchor: anchor, start: start)
-            }
+            DispatchQueue.main.async { [weak self] in self?.layOutSpliced() }
         }
         guard new.contains(where: { $0.measured?.width != columnWidth }) else { return }
         measureRows()
+    }
+
+    /// Lays out the rows spliced in since the last layout, with the viewport where it was.
+    private func layOutSpliced() {
+        guard let (anchor, start) = spliced else { return }
+        spliced = nil
+        // Rows put in front of the ones shown don't move the viewport, so there is nothing to glide to.
+        updateVisible(anchor: anchor, glides: start > 0)
+        showSpliced(anchor: anchor, start: start)
     }
 
     /// What follows laying the rows out after a splice.
@@ -910,6 +917,7 @@ final class TranscriptView: FlippedView, RowOwner {
         guard !loadingStart else { return }
         stopGlide()
         pinned = false
+        revealedAnchor = nil
         userScrolling = false
         placed = nil
         guard hasEarlier, let onNeedStart else { return showStart() }
@@ -936,6 +944,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// Follows the end from now on, whatever the user was doing with the viewport.
     private func pin() {
         pinned = true
+        revealedAnchor = nil
         userScrolling = false
         bounceEnd = nil
         placed = nil
@@ -1015,6 +1024,7 @@ final class TranscriptView: FlippedView, RowOwner {
     /// near the end follows it again. The way back from a bounce past an edge is neither.
     private func scrolled() {
         guard !updating else { return }
+        revealedAnchor = nil
         let y = scroller.offsetY
         let end = endY
         let rising = y < lastScrollY - 0.5
@@ -1573,10 +1583,13 @@ final class TranscriptView: FlippedView, RowOwner {
             pinned = false
             return
         }
+        // Rows still to be laid out would put the viewport back where it was once they are.
+        layOutSpliced()
         stopGlide()
         pinned = false
         placed = nil
         defer {
+            revealedAnchor = views[rowID].map { Anchor(id: rowID, delta: scroller.offsetY - $0.frame.minY) }
             onRevealed?(rowID)
             switch lit {
             case .range: if let range { light(rowID: rowID, range: range) }
@@ -1637,6 +1650,7 @@ final class TranscriptView: FlippedView, RowOwner {
     }
 
     func rowToggledExpansion(id: String) {
+        revealedAnchor = nil
         if !expanded.insert(id).inserted { expanded.remove(id) }
         guard let index = rows.firstIndex(where: { $0.id == id }) else { return }
         loadWholeIfOpen(rows[index])

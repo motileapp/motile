@@ -326,6 +326,9 @@ pub struct Transcript {
     pub found: Rc<HashMap<String, Marks>>,
     /// The row to scroll to, the part of its text and what to light there, which the view takes.
     pub revealing: Option<(String, Option<[u32; 2]>, Option<Lit>)>,
+    /// The row a reveal placed, which stays where it is as rows come in above it, until the user
+    /// scrolls, opens a row or goes to either end.
+    pub revealed: Option<String>,
     /// The words a quote's chip lit in a row, until they fade, and how many were lit so far.
     lit_words: Option<(String, Marks)>,
     lights: u64,
@@ -360,6 +363,7 @@ impl Transcript {
             version: 0,
             found: Rc::default(),
             revealing: None,
+            revealed: None,
             lit_words: None,
             lights: 0,
         }
@@ -527,6 +531,7 @@ impl Transcript {
         self.thread_id = thread_id;
         self.found = Rc::default();
         self.revealing = None;
+        self.revealed = None;
         self.lit_words = None;
         self.pending.clear();
         self.time_after = None;
@@ -645,6 +650,7 @@ impl Transcript {
             self.lit_words = Some((row_id.clone(), Marks { ranges: vec![range], current: Some(0) }));
         }
         self.revealing = Some((row_id, range, lit));
+        self.revealed = None;
         self.lights
     }
 
@@ -724,6 +730,7 @@ impl Transcript {
             }
             self.rows = Rc::new(rows);
             self.resets += 1;
+            self.revealed = None;
             self.end_of_running_turn = None;
             self.fresh.clear();
             self.grown.clear();
@@ -738,11 +745,14 @@ impl Transcript {
             return;
         }
         // The rows around the clicked one can change with it, as a reply above a fold does; it
-        // stays where it was all the same.
+        // stays where it was all the same. So does a revealed row as the turns above it load.
         let opening = self.toggled.take_if(|id| rows.iter().any(|row| row.row.id == *id));
-        let held = opening.as_ref().and_then(|id| {
-            let top = self.list.bounds_for_item(self.item_of(id)?)?.top() - self.list.viewport_bounds().top();
-            Some((id.clone(), top))
+        if self.gliding || self.list.is_following_tail() {
+            self.revealed = None;
+        }
+        let held = opening.clone().or_else(|| self.revealed.clone()).and_then(|id| {
+            let top = self.list.bounds_for_item(self.item_of(&id)?)?.top() - self.list.viewport_bounds().top();
+            Some((id, top))
         });
         if self.animates() && opening.is_none() {
             self.mark_fresh(start, remove, &rows);
@@ -821,6 +831,7 @@ impl Transcript {
         }
         self.sync_with(&HashSet::new(), true);
         if !self.pending.is_empty() {
+            self.revealed = None;
             self.list.scroll_to_end();
         }
     }
