@@ -27,6 +27,8 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
     var moved: (Item, Int) -> Void = { _, _ in }
     /// The pointer came to rest on a row, its rect in the view given, or left the rows.
     var pointed: (Item?, CGRect, NSView) -> Void = { _, _, _ in }
+    /// Told where the list is scrolled, and given the way to its top and bottom.
+    var jumps: ListJumps?
     @ViewBuilder let row: (Item) -> Row
     @Environment(AppStore.self) private var store
 
@@ -83,6 +85,21 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
         if let first = items.first { table.rowHeight = height(first) }
         coordinator.show(in: table)
         coordinator.scroll(scroll, table: table, to: scrollTarget)
+        (scroll as? FadingScrollView)?.scrolled = { [weak coordinator] above, below, screen in
+            coordinator?.list?.jumps?.update(above: above, below: below, screen: screen)
+        }
+        jumps?.go = { [weak scroll] toBottom in
+            guard let scroll else { return }
+            Self.jump(scroll, toBottom: toBottom)
+        }
+    }
+
+    private static func jump(_ scroll: NSScrollView, toBottom: Bool) {
+        let clip = scroll.contentView
+        var bounds = clip.bounds
+        bounds.origin.y = toBottom ? (scroll.documentView?.frame.height ?? 0) + scroll.contentInsets.bottom - bounds.height : -scroll.contentInsets.top
+        clip.setBoundsOrigin(clip.constrainBoundsRect(bounds).origin)
+        scroll.reflectScrolledClipView(clip)
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
@@ -483,6 +500,9 @@ private final class FadingScrollView: NSScrollView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    /// Told how far there is to scroll above and below, and how tall a screen of rows is.
+    var scrolled: (_ above: CGFloat, _ below: CGFloat, _ screen: CGFloat) -> Void = { _, _, _ in }
+
     override func layout() {
         super.layout()
         updateFade()
@@ -498,6 +518,7 @@ private final class FadingScrollView: NSScrollView {
         let above = visible.minY + contentInsets.top
         let below = (documentView?.frame.height ?? 0) + contentInsets.bottom - visible.maxY
         fade.update(frame: bounds, above: above, below: below)
+        scrolled(above, below, visible.height - contentInsets.top - contentInsets.bottom)
     }
 }
 

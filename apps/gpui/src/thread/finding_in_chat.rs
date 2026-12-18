@@ -6,8 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::theme::{self, ControlSize, TextSize, colors};
-use crate::transcript::view::{JUMP_BUTTON_GAP, JUMP_BUTTON_SIDE};
 use crate::ui::Spinner;
+use crate::ui::jump_button::{JUMP_BUTTON_GAP, JUMP_BUTTON_SIDE};
 
 const HEIGHT: f32 = JUMP_BUTTON_SIDE;
 /// How far it slides down as it comes in.

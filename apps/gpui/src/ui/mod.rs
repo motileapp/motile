@@ -8,6 +8,7 @@ pub mod date_field;
 pub mod dropdown;
 pub mod dropdown_list;
 pub mod icons;
+pub mod jump_button;
 pub mod logos;
 pub mod menu;
 pub mod modal;

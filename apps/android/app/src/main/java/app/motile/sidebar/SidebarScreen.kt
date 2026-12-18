@@ -95,6 +95,7 @@ import app.motile.ui.Confirmation
 import app.motile.ui.ConfirmationDialog
 import app.motile.ui.GlassButton
 import app.motile.ui.GlassGroup
+import app.motile.ui.ListJumpButtons
 import app.motile.ui.HighlightButton
 import app.motile.ui.Highlight
 import app.motile.ui.Icon
@@ -456,126 +457,129 @@ fun SidebarScreen(underThread: Boolean) {
             .pointerInput(Unit) { detectTapGestures { Platform.endEditing() } },
     ) {
         Header(store)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = list, contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = gap) {
-            items(shown, key = { it.id }, contentType = { it::class }) { item ->
-                val lift = reorder.lift(item.id)
-                Box(Modifier.placed(this, reorder, item.id)) {
-                    when (item) {
-                        SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, open = ::open)
-                        is SidebarItem.Active -> {
-                            val thread = item.thread
-                            val row = @Composable {
-                                MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
-                                    ThreadRow(
-                                        thread, store.projectsByID[thread.projectID]?.seen(thread), selected = store.selection == Selection.Thread(thread.id),
-                                        modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = places[thread.id]?.let(store::jumpHint),
-                                        lift = lift, onLongClick = onLongClick, open = ::open,
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 12.dp), verticalArrangement = gap) {
+                items(shown, key = { it.id }, contentType = { it::class }) { item ->
+                    val lift = reorder.lift(item.id)
+                    Box(Modifier.placed(this, reorder, item.id)) {
+                        when (item) {
+                            SidebarItem.Drafts -> DraftRows(swipe = { swipe("draft:$it") }, open = ::open)
+                            is SidebarItem.Active -> {
+                                val thread = item.thread
+                                val row = @Composable {
+                                    MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
+                                        ThreadRow(
+                                            thread, store.projectsByID[thread.projectID]?.seen(thread), selected = store.selection == Selection.Thread(thread.id),
+                                            modifier = modifier.peeks(thread.id, peek), contentModifier = content, jump = places[thread.id]?.let(store::jumpHint),
+                                            lift = lift, onLongClick = onLongClick, open = ::open,
+                                        )
+                                    }
+                                }
+                                if (store.onRemovedServer(thread)) {
+                                    row()
+                                } else {
+                                    RowSwipe(swipeActions(thread), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange, content = row)
+                                }
+                            }
+                            is SidebarItem.Result -> {
+                                val result = item.result
+                                val thread = result.threadInfo
+                                val menu: (MenuBuilder.() -> Unit)? = when (result) {
+                                    is SearchResult.Bot -> ({ botMenu(store, result.bot) })
+                                    is SearchResult.Group -> ({ groupMenu(store, result.group) })
+                                    else -> thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
+                                }
+                                WithMenu(menu) { modifier, openMenu ->
+                                    SearchResultRow(
+                                        result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(null as Peeked?, peek),
+                                        jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
                                     )
                                 }
                             }
-                            if (store.onRemovedServer(thread)) {
-                                row()
-                            } else {
-                                RowSwipe(swipeActions(thread), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange, content = row)
-                            }
-                        }
-                        is SidebarItem.Result -> {
-                            val result = item.result
-                            val thread = result.threadInfo
-                            val menu: (MenuBuilder.() -> Unit)? = when (result) {
-                                is SearchResult.Bot -> ({ botMenu(store, result.bot) })
-                                is SearchResult.Group -> ({ groupMenu(store, result.group) })
-                                else -> thread?.takeIf { !it.deleting }?.let { found -> { threadMenu(store, found, ::beginRename) { deleting = it } } }
-                            }
-                            WithMenu(menu) { modifier, openMenu ->
-                                SearchResultRow(
-                                    result, highlighted = keyboardWithKeys && result.id == highlightedID, modifier = modifier.peeks(null as Peeked?, peek),
-                                    jump = places[result.id]?.let(store::jumpHint), onLongClick = openMenu, open = ::openSearchResult,
-                                )
-                            }
-                        }
-                        SidebarItem.Empty -> Box(Modifier.fillMaxWidth().padding(horizontal = sidebarEdge, vertical = 10.dp)) {
-                            if (searching) {
-                                SearchEmptyLine(TextSize.Sm)
-                            } else {
-                                Text(if (store.allThreads.isEmpty() && store.bots.isEmpty()) "No threads yet" else "No active threads", size = TextSize.Sm, color = Theme.colors.mutedStrongerForeground)
-                            }
-                        }
-                        SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
-                        SidebarItem.Gap -> Box(Modifier.fillMaxWidth().height(listDividerHeight))
-                        is SidebarItem.Header -> SectionHeader(item.section.title, item.count, expanded(item.section)) {
-                            setExpanded(item.section, !expanded(item.section))
-                        }
-                        is SidebarItem.TopHeader -> SectionHeader(item.shelf.title, item.count, expanded(item.shelf)) {
-                            setExpanded(item.shelf, !expanded(item.shelf))
-                        }
-                        is SidebarItem.Slim -> {
-                            val thread = item.thread
-                            val menuless = store.onRemovedServer(thread) || thread.deleting
-                            val row = @Composable {
-                                MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
-                                    SlimThreadRow(
-                                        thread, store.projectsByID[thread.projectID], selected = store.selection == Selection.Thread(thread.id),
-                                        modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), contentModifier = content,
-                                        lift = lift, onLongClick = onLongClick, open = ::open,
-                                    )
+                            SidebarItem.Empty -> Box(Modifier.fillMaxWidth().padding(horizontal = sidebarEdge, vertical = 10.dp)) {
+                                if (searching) {
+                                    SearchEmptyLine(TextSize.Sm)
+                                } else {
+                                    Text(if (store.allThreads.isEmpty() && store.bots.isEmpty()) "No threads yet" else "No active threads", size = TextSize.Sm, color = Theme.colors.mutedStrongerForeground)
                                 }
                             }
-                            val actions = swipeActions(thread)
-                            if (menuless || actions.isEmpty()) {
-                                row()
-                            } else {
-                                RowSwipe(actions, isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange, content = row)
+                            SidebarItem.NewThread -> NewThreadRow(Modifier.fillMaxWidth().height(lineHeight))
+                            SidebarItem.Gap -> Box(Modifier.fillMaxWidth().height(listDividerHeight))
+                            is SidebarItem.Header -> SectionHeader(item.section.title, item.count, expanded(item.section)) {
+                                setExpanded(item.section, !expanded(item.section))
                             }
-                        }
-                        is SidebarItem.Starting -> StartingRow(item.listed, Modifier.fillMaxWidth().height(lineHeight), open = ::open)
-                        is SidebarItem.Bot -> {
-                            val bot = item.bot
-                            RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
-                                MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
-                                    BotRow(
-                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.peeks(Peeked.Bot(bot.id), peek), places[bot.chatID]?.let(store::jumpHint), lift,
-                                        onLongClick, content, ::open,
-                                    )
+                            is SidebarItem.TopHeader -> SectionHeader(item.shelf.title, item.count, expanded(item.shelf)) {
+                                setExpanded(item.shelf, !expanded(item.shelf))
+                            }
+                            is SidebarItem.Slim -> {
+                                val thread = item.thread
+                                val menuless = store.onRemovedServer(thread) || thread.deleting
+                                val row = @Composable {
+                                    MovableRow(store, thread, item.id, !searching && store.moves(thread), reorder, moving(thread), ::beginRename, { deleting = it }) { modifier, content, onLongClick ->
+                                        SlimThreadRow(
+                                            thread, store.projectsByID[thread.projectID], selected = store.selection == Selection.Thread(thread.id),
+                                            modifier = modifier.fillMaxWidth().height(lineHeight).peeks(thread.id, peek), contentModifier = content,
+                                            lift = lift, onLongClick = onLongClick, open = ::open,
+                                        )
+                                    }
+                                }
+                                val actions = swipeActions(thread)
+                                if (menuless || actions.isEmpty()) {
+                                    row()
+                                } else {
+                                    RowSwipe(actions, isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange, content = row)
                                 }
                             }
-                        }
-                        is SidebarItem.SlimBot -> {
-                            val bot = item.bot
-                            RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
-                                MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
-                                    SlimBotRow(
-                                        bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Bot(bot.id), peek), lift, onLongClick,
-                                        content, ::open,
-                                    )
+                            is SidebarItem.Starting -> StartingRow(item.listed, Modifier.fillMaxWidth().height(lineHeight), open = ::open)
+                            is SidebarItem.Bot -> {
+                                val bot = item.bot
+                                RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                    MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
+                                        BotRow(
+                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.peeks(Peeked.Bot(bot.id), peek), places[bot.chatID]?.let(store::jumpHint), lift,
+                                            onLongClick, content, ::open,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        is SidebarItem.Group -> {
-                            val group = item.group
-                            RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
-                                MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
-                                    GroupRow(
-                                        group, store.selection == Selection.Thread(group.chatID), modifier.peeks(Peeked.Group(group.id), peek), places[group.chatID]?.let(store::jumpHint), lift,
-                                        onLongClick, content, ::open,
-                                    )
+                            is SidebarItem.SlimBot -> {
+                                val bot = item.bot
+                                RowSwipe(swipeActions(bot), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                    MovableChatRow(bot.chat, item.id, !searching && store.moves(bot.chat), reorder, moving(bot.chat), { botMenu(store, bot) }) { modifier, content, onLongClick ->
+                                        SlimBotRow(
+                                            bot, store.selection == Selection.Thread(bot.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Bot(bot.id), peek), lift, onLongClick,
+                                            content, ::open,
+                                        )
+                                    }
                                 }
                             }
-                        }
-                        is SidebarItem.SlimGroup -> {
-                            val group = item.group
-                            RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
-                                MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
-                                    SlimGroupRow(
-                                        group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Group(group.id), peek), lift, onLongClick,
-                                        content, ::open,
-                                    )
+                            is SidebarItem.Group -> {
+                                val group = item.group
+                                RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                    MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
+                                        GroupRow(
+                                            group, store.selection == Selection.Thread(group.chatID), modifier.peeks(Peeked.Group(group.id), peek), places[group.chatID]?.let(store::jumpHint), lift,
+                                            onLongClick, content, ::open,
+                                        )
+                                    }
+                                }
+                            }
+                            is SidebarItem.SlimGroup -> {
+                                val group = item.group
+                                RowSwipe(swipeActions(group), isOpen = swiped == item.id, onOpenChange = swipe(item.id).onOpenChange) {
+                                    MovableChatRow(group.chat, item.id, !searching && store.moves(group.chat), reorder, moving(group.chat), { groupMenu(store, group) }) { modifier, content, onLongClick ->
+                                        SlimGroupRow(
+                                            group, store.selection == Selection.Thread(group.chatID), modifier.fillMaxWidth().height(lineHeight).peeks(Peeked.Group(group.id), peek), lift, onLongClick,
+                                            content, ::open,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            ListJumpButtons(list)
         }
         val undo = store.undo
         val lastUndo = remember { arrayOf(undo) }

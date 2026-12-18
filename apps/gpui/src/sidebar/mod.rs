@@ -848,6 +848,7 @@ impl Sidebar {
             rows.push(place(layout, index, shift, element));
         }
         let element = self.list.element("threads", layout, rows, colors(cx).background);
+        let jumps = self.list.jumps(layout, cx);
         div()
             .relative()
             .flex_1()
@@ -862,6 +863,7 @@ impl Sidebar {
                 }),
             )
             .child(element)
+            .children(jumps)
             .into_any_element()
     }
 

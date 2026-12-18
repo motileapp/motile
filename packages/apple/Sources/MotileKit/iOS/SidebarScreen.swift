@@ -26,6 +26,7 @@ struct SidebarScreen: View {
     @State private var showsBusy = false
     /// The search's result the arrow keys are on, which return opens.
     @State private var highlighted = Highlight()
+    @State private var listJumps = ListJumps()
 
     var body: some View {
         let searching = store.isSearchingThreads
@@ -78,10 +79,12 @@ struct SidebarScreen: View {
                     ThreadPeek.shared.point(at: item?.peeked, row: row, in: view, store: store)
                 },
                 stretched: "gap",
-                stretchedLeast: ListDivider.height
+                stretchedLeast: ListDivider.height,
+                jumps: listJumps
             ) { item in
                 row(item, shown: shown)
             }
+            .overlay { ListJumpButtons(jumps: listJumps) }
             .onChange(of: store.swipeStep) { _, id in
                 guard let thread = id.flatMap({ store.anyThread($0) }) else { return }
                 swiped = thread.section == .active ? thread.id : "slim:\(thread.id)"

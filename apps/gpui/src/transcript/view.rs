@@ -22,17 +22,13 @@ use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
 use crate::store::Store;
 use crate::theme::{self, ControlSize, Radius, colors};
+use crate::ui::jump_button::{JUMP_BUTTON_GAP, jump_button};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
-use crate::ui::{Spinner, icons};
 
 /// Room above the first row, which the transcript fades out in.
 pub const TOP_PADDING: f32 = 20.;
 /// The room under the composer, which its box doesn't reach.
 const COMPOSER_BOTTOM_GAP: f32 = 16.;
-/// The jump button floats this far above the composer, or above the transcript's end without one,
-/// and the one to the top as far under the top bar.
-pub const JUMP_BUTTON_GAP: f32 = 10.;
-pub const JUMP_BUTTON_SIDE: f32 = 32.;
 /// How close to the end the viewport has to be to go to the end when the room under the rows grows.
 const NEAR_END: f32 = 80.;
 /// How long the rows still glide after the user's scroll last moved them: its events come every
@@ -1403,31 +1399,6 @@ fn placed_faces<'a>(
         faces.push((member, model.row.id.as_str(), rows::chat_face_top(top, bottom, line)));
     }
     faces
-}
-
-/// A round button over the rows with an arrow, which goes to their top or their end. It shows the
-/// spinner while it waits for the rows it goes to.
-fn jump_button(id: &'static str, symbol: &'static str, tip: &'static str, pending: bool, cx: &App) -> Stateful<Div> {
-    let c = colors(cx);
-    div()
-        .id(id)
-        .size(px(JUMP_BUTTON_SIDE))
-        .rounded_full()
-        .bg(c.popover)
-        .hover(|button| button.bg(c.border_popover))
-        .cursor_default()
-        .border_1()
-        .border_color(c.border_popover)
-        .shadow(c.shadow(theme::ShadowSize::Md, theme::Opacity::Shadow))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(c.foreground)
-        .map(|button| match pending {
-            true => button.child(Spinner::regular().render(cx)),
-            false => button.child(icons::symbol(symbol, ControlSize::Regular.symbol())),
-        })
-        .tooltip(crate::ui::tooltip(tip))
 }
 
 /// How many frames a reveal waits for its row to arrive and its match to be painted.

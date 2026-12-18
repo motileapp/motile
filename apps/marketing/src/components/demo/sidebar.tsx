@@ -1,5 +1,7 @@
 import {
   AlarmClockIcon,
+  ArrowDownIcon,
+  ArrowUpIcon,
   BotIcon,
   ChartColumnIcon,
   ChevronDownIcon,
@@ -66,6 +68,24 @@ export function Sidebar({
   const [highlighted, setHighlighted] = useState(0)
   /** The shelved thread opened from the search, which its shelf shows. */
   const [revealed, setRevealed] = useState<string | null>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const [jumps, setJumps] = useState({ top: false, bottom: false })
+  /** The newest rows are at the top, so this is the transcript's turned over: the way to the top shows once
+   * the list is a screen down, and the way to the bottom once it is three screens down, until the last screen. */
+  const measure = () => {
+    const view = list.current
+    if (!view) return
+    const screen = view.clientHeight
+    const above = view.scrollTop
+    const below = view.scrollHeight - above - screen
+    const top = screen > 0 && above >= screen
+    const bottom = screen > 0 && above >= screen * 3 && below >= screen
+    if (top !== jumps.top || bottom !== jumps.bottom) setJumps({ top, bottom })
+  }
+  const jump = (toBottom: boolean) => {
+    const view = list.current
+    if (view) view.scrollTop = toBottom ? view.scrollHeight : 0
+  }
   const query = normalized(search)
   const results = searchResults(threads, query, found)
   const active = threads.filter((thread) => !isWorking(thread))
@@ -146,9 +166,14 @@ export function Sidebar({
         </label>
         <div className="flex">{actions}</div>
       </div>
+      <div className="relative flex min-h-0 flex-1 flex-col">
       <div
+        ref={list}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-[3px]"
-        onScroll={() => onPoint(null)}
+        onScroll={() => {
+          onPoint(null)
+          measure()
+        }}
       >
         {query &&
           results.map((result, index) => (
@@ -290,6 +315,23 @@ export function Sidebar({
           </>
         )}
       </div>
+      {jumps.top && (
+        <JumpButton
+          icon={ArrowUpIcon}
+          label="Scroll to top"
+          className="top-2.5"
+          onClick={() => jump(false)}
+        />
+      )}
+      {jumps.bottom && (
+        <JumpButton
+          icon={ArrowDownIcon}
+          label="Scroll to bottom"
+          className="bottom-2.5"
+          onClick={() => jump(true)}
+        />
+      )}
+      </div>
       <div className="border-t">
         <button
           type="button"
@@ -337,6 +379,34 @@ export function Sidebar({
         </div>
       </div>
     </div>
+  )
+}
+
+/** A round button over the rows with an arrow, which goes to their top or their bottom. */
+function JumpButton({
+  icon: Icon,
+  label,
+  className,
+  onClick,
+}: {
+  icon: LucideIcon
+  label: string
+  className: string
+  onClick: () => void
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={cn(
+        "absolute left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border-popover bg-popover text-foreground shadow-md hover:bg-border-popover",
+        className
+      )}
+    >
+      <Icon className="size-4" />
+    </button>
   )
 }
 
