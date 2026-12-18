@@ -46,6 +46,7 @@ import app.motile.core.Project
 import app.motile.core.ProjectImage
 import app.motile.core.PullRequest
 import app.motile.core.Server
+import app.motile.core.ServerIcon
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -291,6 +292,9 @@ fun ServerSymbol(server: Server, size: IconSize = ControlSize.Regular.symbol) {
     val tint = server.stateTint.takeIf { server.state != Server.State.Connecting }
     Icon(server.icon.symbol, size, color = tint ?: LocalForeground.current)
 }
+
+/** The icon of the server of `id` among these, a plain server's if it isn't one of them. */
+fun List<Server>.symbol(id: String): Symbol = (firstOrNull { it.id == id }?.icon ?: ServerIcon.Server).symbol
 
 /** The colour of the server's state while it isn't connected. */
 val Server.stateTint: Color?

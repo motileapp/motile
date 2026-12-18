@@ -348,12 +348,15 @@ private fun ServerPicker(project: Project) {
         Menu(
             items = {
                 store.draftProjectCopies.forEach { copy ->
-                    toggle(store.server(copy.serverID)?.shortName ?: "", isOn = copy.id == project.id) { store.setNewThreadProject(copy.id) }
+                    val server = store.server(copy.serverID)
+                    toggle(server?.shortName ?: "", isOn = copy.id == project.id, symbol = server?.icon?.symbol) { store.setNewThreadProject(copy.id) }
                 }
             },
         ) {
+            val server = store.server(project.serverID)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(store.server(project.serverID)?.shortName ?: "", size = rowText, color = palette.primary)
+                server?.let { Icon(it.icon.symbol, rowSymbol, color = palette.primary) }
+                Text(server?.shortName ?: "", size = rowText, color = palette.primary)
                 Icon(Symbol.ChevronDown, rowChevron, color = palette.primary)
             }
         }
