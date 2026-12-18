@@ -273,10 +273,12 @@ impl Harness {
     }
 
     /// Serves the way to the account's gateway, as the server does, with the Gateway accounts' folders
-    /// in `gateway`.
+    /// in `gateway`, on the server's runtime, so that what it starts ends with the server.
     async fn serve_gateway(&self) {
-        let endpoint = self.endpoint.clone().unwrap();
-        self.hub.serve_gateway(endpoint, self.access.watch_gateway(), self.dir.path().join("gateway")).await.unwrap();
+        let (hub, endpoint) = (self.hub.clone(), self.endpoint.clone().unwrap());
+        let (key, folder) = (self.access.watch_gateway(), self.dir.path().join("gateway"));
+        let runtime = self.runtime.as_ref().unwrap();
+        runtime.spawn(async move { hub.serve_gateway(endpoint, key, folder).await }).await.unwrap().unwrap();
     }
 
     async fn connect_as(&self, key: &DeviceKey) -> Connection {
@@ -6924,6 +6926,13 @@ async fn a_servers_threads_are_copied_to_the_accounts_other_servers_and_their_de
     let deleted = send(&on_a, None, a.new_thread(&on_a, Agent::Claude).await, "Look again").await;
     let transcript = finished_transcript(&on_a, &kept).await;
     finished_transcript(&on_a, &deleted).await;
+    // Titled from the transcript once its turn ends, which would be a change after the last round.
+    let titled = || {
+        let stored = a.hub.store().load_threads().unwrap();
+        let ours = stored.iter().filter(|stored| [&kept, &deleted].contains(&&stored.thread.id));
+        ours.map(|stored| stored.title_source).eq([TitleSource::Generated; 2])
+    };
+    assert!(eventually(titled).await, "the titles weren't written");
 
     let round = relay::round(peers(&[&a, &b]).await, named(&[&a, &b]), false, |_| {}).await;
     assert!(round.changed.contains(&a.server_key.public()));

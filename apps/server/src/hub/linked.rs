@@ -473,6 +473,8 @@ impl Hub {
             Value::Array(states) => states.iter().collect(),
             state => vec![state],
         };
+        // Locked first, so that the thread counts its agents again before the link's use shows them gone.
+        let live = self.live(caller).await;
         let mut heard = Vec::new();
         for state in states {
             let (Some(child), Some(status)) = (state["id"].as_str(), state["status"].as_str()) else { continue };
@@ -492,7 +494,7 @@ impl Hub {
         if heard.is_empty() {
             return Ok(());
         }
-        let Some(mut live) = self.live(caller).await else { return Ok(()) };
+        let Some(mut live) = live else { return Ok(()) };
         for (started, event, summary) in heard {
             self.show_heard(&mut live, Some(started), event, summary)?;
         }
@@ -558,8 +560,9 @@ impl Hub {
         });
         let named: BTreeSet<&String> = named.map(|agent| &agent.thread_id).collect();
         let [gone] = &named.into_iter().collect::<Vec<_>>()[..] else { return };
+        let live = self.live(caller).await;
         let started = self.note_remote_agent(server, caller, gone, NoticeEvent::Stopped, None);
-        let Some(mut live) = self.live(caller).await else { return };
+        let Some(mut live) = live else { return };
         if let Err(error) = self.show_heard(&mut live, started, NoticeEvent::Stopped, None) {
             tracing::warn!(caller, "couldn't forget an agent whose thread is gone: {error:#}");
         }
@@ -1022,22 +1025,25 @@ impl Hub {
     async fn hear_notice(self: &Arc<Self>, from: &str, parent_thread_id: &str, heard: Heard) -> anyhow::Result<()> {
         let Heard { notice, text, turn, key } = heard;
         let notice = AgentNotice { server: Some(from.to_string()), ..notice };
+        const GONE: &str = "That thread is no longer on this server.";
         if notice.event == NoticeEvent::Working {
+            let live = self.live(parent_thread_id).await;
             let started =
                 self.note_remote_agent(from, parent_thread_id, &notice.thread_id, notice.event, Some(&notice));
-            let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+            let mut live = live.context(GONE)?;
             return self.show_heard(&mut live, started, notice.event, None);
         }
         if notice.journal_only {
             // Only for the journal: of a turn the agent that started it saw, or wasn't told of. What
             // this server keeps of the agent changes with what it is told.
-            let live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+            let live = self.live_or(parent_thread_id, GONE).await?;
             return self.journal_heard(&live, &notice, from, turn).await;
         }
         // Forgotten even when the parent is gone, as a deleted bot's chat is.
         let early = notice.bot.is_none().then_some(&notice);
+        let live = self.live(parent_thread_id).await;
         let started = self.note_remote_agent(from, parent_thread_id, &notice.thread_id, notice.event, early);
-        let mut live = self.live_or(parent_thread_id, "That thread is no longer on this server.").await?;
+        let mut live = live.context(GONE)?;
         self.show_heard(&mut live, started, notice.event, notice.summary.clone())?;
         // Kept for the journal before the agent is told: the whole notice comes again when it can't be.
         self.journal_heard(&live, &notice, from, turn).await?;
