@@ -750,8 +750,10 @@ class AppStore(private val context: Context) {
     val keptSelection: String get() = lastSelection ?: draftKey
     /** `lastSelection` was asked for from outside, by a widget or a notification, so it opens over any draft. */
     private var selectionAsked = false
-    /** The thread whose composer takes the keyboard once it shows, as a widget's box to write in asks. */
+    /** The thread whose composer takes the keyboard once it shows, as a bot's chat over the home screen asks. */
     var composeAsked by mutableStateOf<String?>(null)
+    /** Whether what the client opens on can show whole: the account's copy is read, and the thread it opens with its messages. */
+    val opensWhole: Boolean get() = ready && !selectionAsked && (selectedThread == null || !transcriptIsEmpty)
     /** The draft whose server wasn't known yet when it was given its server's last choices. */
     private var draftAwaitingServer: String? = null
     private var addServerCount = 0
