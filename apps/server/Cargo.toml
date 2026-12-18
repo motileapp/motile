@@ -24,7 +24,12 @@ base64.workspace = true
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap.workspace = true
 futures-lite.workspace = true
+globset = "0.4"
+grep-matcher = "0.1"
+grep-regex = "0.1"
+grep-searcher = "0.1"
 hex.workspace = true
+ignore = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 imagesize = "0.15"
 iroh.workspace = true
@@ -32,6 +37,7 @@ jiff = "1"
 libc.workspace = true
 lru = "0.18"
 notify = "9"
+nucleo-matcher = "0.3"
 object_store = { version = "0.14", default-features = false, features = ["aws-base", "reqwest", "ring", "tokio"] }
 pulldown-cmark = { version = "0.13", default-features = false }
 rand = "0.10"

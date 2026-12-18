@@ -289,6 +289,8 @@ enum Input {
     },
     /// What a server found for the search, and whether it was the last to answer.
     Searched {
+        /// The command panel's search, not the sidebar's.
+        panel: bool,
         query: String,
         asked: String,
         found: Vec<search::Found>,
@@ -833,6 +835,8 @@ struct Core {
     /// When the user last left the client, before which no press is told again.
     left_at: Option<Instant>,
     search: Search,
+    panel: panel::Panel,
+    file_searches: panel::FileSearches,
     relay: Relay,
     gateway: Gateway,
     backup: Backup,
@@ -919,7 +923,9 @@ struct Relay {
 
 type Skills = Arc<tokio::sync::Mutex<HashMap<(String, String), (Instant, Vec<AccountSkills>)>>>;
 
-/// The sidebar's search through the messages.
+mod panel;
+
+/// A search through the messages: the sidebar's or the command panel's.
 #[derive(Default)]
 struct Search {
     query: String,
@@ -1038,6 +1044,8 @@ pub fn start(config: Config, sink: EventSink) -> anyhow::Result<Handle> {
         auto_archived: HashMap::new(),
         deleting_servers: HashSet::new(),
         search: Search::default(),
+        panel: panel::Panel::default(),
+        file_searches: panel::FileSearches::default(),
         relay: Relay::default(),
         gateway: Gateway::default(),
         changes_hidden: false,
@@ -1566,15 +1574,16 @@ impl Core {
                 let Some((id, _)) = self.uploads.remove(&key) else { return };
                 self.reply(id, result);
             }
-            Input::Searched { query, asked, found, last } => {
-                if self.search.query != query {
+            Input::Searched { panel, query, asked, found, last } => {
+                let searched = if panel { &mut self.panel.search } else { &mut self.search };
+                if searched.query != query {
                     return;
                 }
-                search::merge(&mut self.search.found, &asked, found);
+                search::merge(&mut searched.found, &asked, found);
                 if last {
-                    self.search.asking = None;
+                    searched.asking = None;
                 }
-                self.emit_search(!last);
+                if panel { self.emit_panel() } else { self.emit_search(!last) }
             }
             Input::Keep { key, value } => {
                 self.cache.keep(&key, &value);
@@ -6179,7 +6188,20 @@ impl Core {
                 let events = self.replay();
                 (self.sink)(Event::Replayed { id, events });
             }
-            Command::SearchThreads { query } => self.search_threads(&query),
+            Command::SearchThreads { query } => self.search_threads_in(false, &query),
+            Command::RankPanel { session, query, items, chats, current } => {
+                self.rank_panel(session, query, items, chats, current)
+            }
+            Command::PanelPicked { query, id: picked } => {
+                self.panel_picked(&query, &picked);
+                self.reply(id, Ok(json!({})));
+            }
+            Command::SearchPaths { server_id, project_id, thread_id, query } => {
+                self.search_paths(id, &server_id, project_id, thread_id, query)
+            }
+            Command::SearchContents { server_id, project_id, thread_id, query, options } => {
+                self.search_contents(id, &server_id, project_id, thread_id, query, options)
+            }
             Command::MarkSeen { thread_id } => {
                 self.mark_seen(&thread_id);
                 self.reply(id, Ok(json!({})));
@@ -7764,19 +7786,10 @@ impl Core {
         }
     }
 
-    /// The turns let go stay in the cache, once their streamed text is there.
     /// Keeps what was found that still fits the search, and asks the servers again once it has
-    /// stayed as it is for a moment.
-    fn search_threads(&mut self, query: &str) {
+    /// stayed as it is for a moment: for the sidebar, or with `panel` for the command panel.
+    fn search_threads_in(&mut self, panel: bool, query: &str) {
         let query = search::normalized(query);
-        if query == self.search.query {
-            return;
-        }
-        if let Some(asking) = self.search.asking.take() {
-            asking.abort();
-        }
-        search::keep_fitting(&mut self.search.found, &query);
-        self.search.query = query.clone();
         let links: Vec<(String, Arc<Link>)> = self
             .servers
             .iter()
@@ -7784,11 +7797,19 @@ impl Core {
             .filter_map(|server| Some((server.device.public_key.clone(), server.link.clone()?)))
             .collect();
         let (removed, holder) = self.removed_and_holder();
-        if !search::searchable(&query) || links.is_empty() {
-            self.search.found.clear();
-            return self.emit_search(false);
+        let searched = if panel { &mut self.panel.search } else { &mut self.search };
+        if query == searched.query {
+            return;
         }
-        self.emit_search(true);
+        if let Some(asking) = searched.asking.take() {
+            asking.abort();
+        }
+        search::keep_fitting(&mut searched.found, &query);
+        searched.query = query.clone();
+        if !search::searchable(&query) || links.is_empty() {
+            searched.found.clear();
+            return if panel { self.emit_panel() } else { self.emit_search(false) };
+        }
         let inputs = self.inputs.clone();
         let asking = tokio::spawn(async move {
             tokio::time::sleep(SEARCH_DELAY).await;
@@ -7812,10 +7833,14 @@ impl Core {
             while let Some(answer) = asked.join_next().await {
                 let (server_id, found) = answer.unwrap_or_default();
                 let last = asked.is_empty();
-                let _ = inputs.send(Input::Searched { query: query.clone(), asked: server_id, found, last });
+                let _ = inputs.send(Input::Searched { panel, query: query.clone(), asked: server_id, found, last });
             }
         });
-        self.search.asking = Some(asking.abort_handle());
+        let searched = if panel { &mut self.panel.search } else { &mut self.search };
+        searched.asking = Some(asking.abort_handle());
+        if !panel {
+            self.emit_search(true);
+        }
     }
 
     /// The removed servers, and the connected server that answers for their threads.
@@ -7843,7 +7868,8 @@ impl Core {
     fn emit_search(&self, searching: bool) {
         let query = &self.search.query;
         let matches = self.search.found.iter().map(|found| search::view(found, query)).collect();
-        self.emit(Event::ThreadSearch { query: query.clone(), searching, matches });
+        let chats = self.chats_found(query);
+        self.emit(Event::ThreadSearch { query: query.clone(), searching, chats, matches });
     }
 
     fn keep_place(&mut self, thread_id: String, agent_id: Option<String>, at: Option<ScrollAt>) {

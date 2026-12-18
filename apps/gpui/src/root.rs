@@ -129,14 +129,15 @@ impl Root {
             self.apply_appearance(window, cx);
         }
         // A page asked for while the panel is open starts it again there.
-        let page = self.store.read(cx).panel.clone();
-        let shown = self.panel.as_ref().map(|panel| panel.read(cx).start.clone());
+        let page = self.store.read(cx).panel.clone().map(|page| (page, self.store.read(cx).panel_opened));
+        let shown = self.panel.as_ref().map(|panel| (panel.read(cx).start.clone(), panel.read(cx).opened));
         if page != shown {
             let store = self.store.clone();
             if page.is_some() {
                 crate::ui::overlay_opened(cx);
             }
-            self.panel = page.map(|page| cx.new(|cx| crate::command_panel::CommandPanel::new(store, page, window, cx)));
+            self.panel =
+                page.map(|(page, _)| cx.new(|cx| crate::command_panel::CommandPanel::new(store, page, window, cx)));
         }
         let wants_settings = self.store.read(cx).settings.section.is_some();
         if wants_settings && self.settings.is_none() {

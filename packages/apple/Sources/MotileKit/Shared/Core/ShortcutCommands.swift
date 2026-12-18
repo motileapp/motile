@@ -19,6 +19,7 @@ extension AppStore {
         if find.shown || codeFindWithKeys?.shown == true { context.insert("findOpen") }
         if undoTakesKeys { context.insert("undoOffered") }
         if dictation.shown { context.insert("dictating") }
+        if terminals.focused { context.insert("terminalFocus") }
         return context
     }
 
@@ -61,6 +62,9 @@ extension AppStore {
             composerPickerProviderStep = command == "modelPicker.nextProvider" ? 1 : -1
         case "commandPalette.toggle": return togglePanel(.commands)
         case "threadPicker.toggle": return togglePanel(.threads)
+        case "filePicker.toggle": return togglePanel(.files)
+        case "projectSearch.toggle": return togglePanel(.contents)
+        case "appearance.choose": return togglePanel(.appearance)
         case "search.focus":
             guard panel == nil else { return false }
             if settings != nil || showsUsage { closeRoute() }
@@ -74,9 +78,8 @@ extension AppStore {
             openUsage()
         case "appearance.cycle":
             let all = Appearance.allCases
-            let current = Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
-            let next = all[((all.firstIndex(of: current) ?? 0) + 1) % all.count]
-            UserDefaults.standard.set(next.rawValue, forKey: "appearance")
+            let next = all[((all.firstIndex(of: Appearance.current) ?? 0) + 1) % all.count]
+            Appearance.choose(next)
             flash(.theme(next))
         case "window.new":
             guard let opensWindow else { return false }
@@ -195,9 +198,12 @@ extension AppStore {
         ]
     }
 
-    /// Opens the command panel on the page, or closes it when it is already there.
+    /// The commands that open the command panel on a page, which it lets through while it is open.
+    static let panelCommands: Set<String> = ["commandPalette.toggle", "threadPicker.toggle", "filePicker.toggle", "projectSearch.toggle", "appearance.choose"]
+
+    /// Opens the command panel on the page, or closes it when it already shows it.
     private func togglePanel(_ page: PanelPage) -> Bool {
-        guard panel != page else {
+        guard panelShows != page else {
             closePanel()
             return true
         }

@@ -2255,6 +2255,26 @@ pub enum Request {
         thread_id: Option<String>,
         path: String,
     },
+    /// The files of the folder `ListFiles` lists whose paths fit `query`, best first, at most
+    /// `limit`; the most recently changed first for no query. `PathMatches` answers.
+    SearchPaths {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        query: String,
+        limit: u32,
+    },
+    /// The lines of that folder's files that have `query` in them, by file, at most `limit`.
+    /// `ContentMatches` answers.
+    SearchContents {
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        query: String,
+        #[serde(default)]
+        options: ContentOptions,
+        limit: u32,
+    },
     /// The file at `path` in that folder, or with `blob` the one git keeps under that name, as a
     /// diff calls it. `File` answers, and the bytes follow on the same stream.
     ReadFile {
@@ -4238,6 +4258,48 @@ pub enum DiffScope {
     Commit { sha: String },
 }
 
+/// A file whose path fits a search: its path inside the folder, and the characters of it that
+/// matched, counted in `char`s.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct PathMatch {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched: Vec<u32>,
+}
+
+/// How a search through the files' contents reads its query. Without `case_sensitive`, a query
+/// with a capital letter in it is.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ContentOptions {
+    #[serde(default)]
+    pub case_sensitive: bool,
+    #[serde(default)]
+    pub whole_word: bool,
+    #[serde(default)]
+    pub regex: bool,
+}
+
+/// A file with lines that fit a search: `count` of its matches, of which `lines` are sent.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ContentFile {
+    pub path: String,
+    pub count: u32,
+    pub lines: Vec<ContentLine>,
+}
+
+/// A line that fits, from 1, its text cut to `MAX_LINE` bytes, and where in that text each match
+/// is, in bytes.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ContentLine {
+    pub line: u32,
+    pub text: String,
+    pub ranges: Vec<[u32; 2]>,
+}
+
+impl ContentLine {
+    pub const MAX_LINE: usize = 512;
+}
+
 /// A file or a folder in a folder threads work in.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct FileEntry {
@@ -5102,6 +5164,19 @@ pub enum Message {
     },
     ThreadMatches {
         matches: Vec<ThreadMatch>,
+    },
+    PathMatches {
+        paths: Vec<PathMatch>,
+        /// More files fit than were sent, or the folder has more than are searched.
+        truncated: bool,
+    },
+    ContentMatches {
+        files: Vec<ContentFile>,
+        /// More lines fit than were sent, or the search ran out of time.
+        truncated: bool,
+        /// The regular expression doesn't parse, so it was searched for as plain text.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        invalid_regex: bool,
     },
     SignInLink {
         id: String,

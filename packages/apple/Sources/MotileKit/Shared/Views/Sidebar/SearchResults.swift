@@ -62,28 +62,42 @@ enum SearchResult: Identifiable {
 extension AppStore {
     var isSearchingThreads: Bool { !threadSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
-    /// What the sidebar lists while it searches, in one list: the drafts, the bots and the group
-    /// chats found by their name and the threads found by their title, project or pull request, active before archived,
-    /// then the ones found by a message. What the servers find later only ever comes below.
+    /// What the sidebar lists while it searches, in one list: the drafts, then the threads, bots and
+    /// group chats whose names fit, as the core ranks them, then the ones found by a message. What
+    /// the servers find later only ever comes below.
     var searchResults: [SearchResult] {
         let search = threadSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !search.isEmpty else { return [] }
-        let threads = allThreads
-        let allBots = activeBots + workingBots + sleepingBots
-        let named = threads.filter { matches($0, search: search) }
-        let allGroups = activeGroups + workingGroups + sleepingGroups
-        let namedBots = allBots.filter { $0.name.localizedCaseInsensitiveContains(search) }
-        let namedGroups = allGroups.filter { $0.title.localizedCaseInsensitiveContains(search) }
-        let namedIDs = Set(named.map(\.id) + namedBots.map(\.chatID) + namedGroups.map(\.chatID))
         let found = messageSearch.matches
+        let allBots = activeBots + workingBots + sleepingBots
+        let allGroups = activeGroups + workingGroups + sleepingGroups
+        let threads = allThreads.map { ($0.id, SearchResult.thread($0, found[$0.id])) }
         let chats = allBots.map { ($0.chatID, SearchResult.bot($0, found[$0.chatID])) } + allGroups.map { ($0.chatID, SearchResult.group($0, found[$0.chatID])) }
-        let byID = Dictionary(threads.map { ($0.id, SearchResult.thread($0, found[$0.id])) } + chats, uniquingKeysWith: { first, _ in first })
+        let byID = Dictionary(threads + chats, uniquingKeysWith: { first, _ in first })
+        let named: [SearchResult] = messageSearch.chats.compactMap { row in
+            switch row.kind {
+            case .thread: byID[row.id]?.thread.map { .thread($0, nil) }
+            case .bot: bot(row.id).flatMap { byID[$0.chatID]?.bot }.map { .bot($0, nil) }
+            case .group: group(row.id).flatMap { byID[$0.chatID]?.group }.map { .group($0, nil) }
+            case .item: nil
+            }
+        }
+        let namedIDs = Set(named.map(\.id))
         let byMessage = messageSearch.order.compactMap { namedIDs.contains($0) ? nil : byID[$0] }
-        return searched(listedDrafts, for: search).map(SearchResult.draft)
-            + namedBots.map { .bot($0, nil) }
-            + namedGroups.map { .group($0, nil) }
-            + named.map { .thread($0, nil) }
-            + byMessage
+        return searched(listedDrafts, for: search).map(SearchResult.draft) + named + byMessage
+    }
+
+    /// The parts of the title of a chat the search found by its name, with what fits set off.
+    func foundTitle(_ result: SearchResult) -> [FoundPart]? {
+        let key: (PanelRanking.Row.Kind, String)? =
+            switch result {
+            case .draft: nil
+            case .thread(let thread, _): (.thread, thread.id)
+            case .bot(let bot, _): (.bot, bot.id)
+            case .group(let group, _): (.group, group.id)
+            }
+        guard let key, result.found == nil else { return nil }
+        return messageSearch.chats.first { $0.kind == key.0 && $0.id == key.1 }?.title
     }
 
     /// Opens what the search found and ends the search, then shows it in the sidebar. A thread
@@ -181,7 +195,7 @@ struct SearchResultRow: View {
                     ProjectIcon(project: project, size: .md)
                         .modifier(FadedUnlit(faded: isDone))
                 }
-                Text(title)
+                Text(titleText)
                     .font(.ui(.sm, weight: .medium))
                     .lineLimit(1)
                     .rowText(unlit: isDone ? .themeMutedStrongerForeground : .themeMutedForeground)
@@ -228,6 +242,16 @@ struct SearchResultRow: View {
         case .thread(let thread, _): thread.title
         case .bot(let bot, _): bot.name
         case .group(let group, _): group.title
+        }
+    }
+
+    /// The title, with what the search found in it set off.
+    private var titleText: AttributedString {
+        guard let parts = store.foundTitle(result), parts.contains(where: \.matched) else { return AttributedString(title) }
+        return parts.reduce(into: AttributedString()) { line, part in
+            var piece = AttributedString(part.text)
+            if part.matched { piece.font = .ui(.sm, weight: .bold) }
+            line += piece
         }
     }
 

@@ -36,7 +36,7 @@ import UserNotifications
 ///     shell <command>|keyboard          runs a command in the terminal shown, or gives it the keyboard
 ///     change <path>                     opens what the latest turn changed in a file
 ///     code find [text]|next|previous|close  opens the code view's find with the text, or moves through what it found, or closes it
-///     sheet commands|projects|settings|usage|server|thread|update|close
+///     sheet commands|projects|threads|files|contents|appearance|settings|usage|server|thread|update|close
 ///     relay <url>|off                   sets the account's relay, or goes back to Motile's
 ///     settings <section>|search <text>|pick <group>|close
 ///     appearance light|dark|system
@@ -376,6 +376,9 @@ enum DemoDriver {
             case "commands": store.openPanel(.commands)
             case "projects": store.openPanel(.projects)
             case "threads": store.openPanel(.threads)
+            case "files": store.openPanel(.files)
+            case "contents": store.openPanel(.contents)
+            case "appearance": store.openPanel(.appearance)
             case "add": store.addProject()
             case "settings": store.openSettings()
             case "usage": store.openUsage()

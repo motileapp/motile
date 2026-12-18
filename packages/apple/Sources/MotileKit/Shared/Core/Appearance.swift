@@ -14,6 +14,22 @@ enum Appearance: String, CaseIterable, Identifiable {
         }
     }
 
+    var symbol: Symbol {
+        switch self {
+        case .system: .monitor
+        case .light: .sun
+        case .dark: .moon
+        }
+    }
+
+    static var current: Appearance {
+        Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
+    }
+
+    static func choose(_ appearance: Appearance) {
+        UserDefaults.standard.set(appearance.rawValue, forKey: "appearance")
+    }
+
     func apply() {
         #if os(macOS)
         switch self {

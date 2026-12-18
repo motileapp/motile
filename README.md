@@ -85,9 +85,10 @@ On the server, `motile status` shows its account, agents and service, `motile lo
 | --- | --- |
 | `↩` | Send |
 | `⇧↩` or `⌥↩` | New line |
-| `⌘K` | Command panel: commands, threads and projects |
+| `⌘K` | Command panel: commands, threads, projects, settings and messages; `>` for commands only |
 | `⌘N` | New thread: choose the project to start in |
-| `⌘P` | Go to a thread |
+| `⌘P` | Go to a file of the thread's folder |
+| `⇧⌘F` | Search the contents of the thread's files |
 | `⇧⌘D` | Mark done or undone |
 | `⌘.` | Stop the agent |
 | `⌃⌘S` | Toggle the sidebar |

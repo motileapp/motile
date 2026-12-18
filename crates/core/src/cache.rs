@@ -1,7 +1,7 @@
 //! The client's copy of what its servers hold, in SQLite, so the client shows where it left off before
 //! it has connected to anything.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Mutex;
@@ -320,6 +320,16 @@ impl Cache {
             .ok()
             .flatten()
             .flatten()
+    }
+
+    /// When each thread was last looked at on this device.
+    pub fn seen_all(&self) -> HashMap<String, f64> {
+        let connection = self.connection();
+        let Ok(mut statement) = connection.prepare("SELECT id, seen_at FROM threads WHERE seen_at IS NOT NULL") else {
+            return HashMap::new();
+        };
+        let rows = statement.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)));
+        rows.map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
     pub fn set_seen(&self, thread_id: &str, at: f64) {

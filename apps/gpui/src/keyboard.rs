@@ -16,6 +16,11 @@ use crate::store::skills::SkillKey;
 use crate::store::{ComposerScope, Store};
 use crate::thread::find_bar::FindHelp;
 
+/// The commands that open the command panel on a page, which also go from one page to another
+/// or close it while it is open.
+const PANEL_TOGGLES: [&str; 5] =
+    ["commandPalette.toggle", "threadPicker.toggle", "filePicker.toggle", "projectSearch.toggle", "appearance.choose"];
+
 /// The commands that run again while their keys are held.
 const REPEATING: [&str; 4] = ["thread.previous", "thread.next", "rightPanel.nextTab", "rightPanel.previousTab"];
 
@@ -105,9 +110,12 @@ fn handle(store: &Entity<Store>, event: &KeystrokeEvent, window: &mut Window, cx
     if crate::panel::code_view::with_keys(window, cx).is_some_and(|view| view.read(cx).finds()) {
         context.push("findOpen");
     }
+    if crate::panel::terminal::has_keyboard(window, cx) {
+        context.push("terminalFocus");
+    }
     let Some(command) = state.shortcuts.command_for(&press, &context).map(String::from) else { return false };
     // The command panel takes its own keys, the digits of its rows among them.
-    if state.panel.is_some() && command != "commandPalette.toggle" && command != "threadPicker.toggle" {
+    if state.panel.is_some() && !PANEL_TOGGLES.contains(&command.as_str()) {
         return false;
     }
     if is_repeat() && !REPEATING.contains(&command.as_str()) {

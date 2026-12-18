@@ -2403,6 +2403,8 @@ data class MessageSearch(
     val matches: Map<String, MessageMatch> = emptyMap(),
     /** The threads found, best first, then what servers that answered later found. */
     val order: List<String> = emptyList(),
+    /** The threads, bots and group chats whose names fit, best first. */
+    val chats: List<PanelRanking.Row> = emptyList(),
 ) {
     companion object {
         fun of(json: JSON): MessageSearch {
@@ -2412,6 +2414,7 @@ data class MessageSearch(
                 searching = json.bool("searching"),
                 matches = found.reversed().associate { it.string("thread_id") to MessageMatch(it) },
                 order = found.map { it.string("thread_id") }.distinct(),
+                chats = json.objects("chats").map { PanelRanking.Row(it) },
             )
         }
     }

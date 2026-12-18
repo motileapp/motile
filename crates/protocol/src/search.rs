@@ -253,11 +253,11 @@ pub fn fold_char(character: char) -> char {
     }
 }
 
-fn fold(text: &str) -> Vec<char> {
+pub fn fold(text: &str) -> Vec<char> {
     text.chars().map(fold_char).collect()
 }
 
-fn position(text: &[char], token: &[char], from: usize) -> Option<usize> {
+pub fn position(text: &[char], token: &[char], from: usize) -> Option<usize> {
     if token.is_empty() || token.len() > text.len() {
         return None;
     }
@@ -282,7 +282,7 @@ fn starts_word_by_itself(character: char) -> bool {
 
 /// Whether a word starts at `index`: after what isn't a letter or a digit, at a camelCase or a
 /// digit's edge, or at any Chinese or Japanese character, but not after an apostrophe in a word.
-fn starts_word(text: &[char], index: usize) -> bool {
+pub fn starts_word(text: &[char], index: usize) -> bool {
     let character = text[index];
     let previous = index.checked_sub(1).map(|at| text[at]);
     let before = index.checked_sub(2).map(|at| text[at]);
@@ -302,11 +302,11 @@ fn starts_word(text: &[char], index: usize) -> bool {
 
 /// Whether a word of the search found at `index` starts a word. One that opens with punctuation,
 /// like ".ts", brings its own edge.
-fn starts_word_at(text: &[char], index: usize) -> bool {
+pub fn starts_word_at(text: &[char], index: usize) -> bool {
     !starts_word_by_itself(text[index]) || starts_word(text, index)
 }
 
-fn ends_word_at(text: &[char], end: usize) -> bool {
+pub fn ends_word_at(text: &[char], end: usize) -> bool {
     end >= text.len() || !text[end].is_alphanumeric() || starts_word_at(text, end)
 }
 

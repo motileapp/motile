@@ -103,10 +103,16 @@ struct MotileCommands: Commands {
             Button("Next Server") { _ = store.perform("composer.cycleServer") }
                 .shortcut("composer.cycleServer", in: keys)
                 .disabled(store.draftProjectCopies.isEmpty)
-            Button("Go to Thread") { store.openPanel(.threads) }
+            Button("Go to Thread") { _ = store.perform("threadPicker.toggle") }
                 .shortcut("threadPicker.toggle", in: keys)
-            Button("Commands") { store.openPanel(.commands) }
+            Button("Go to File") { _ = store.perform("filePicker.toggle") }
+                .shortcut("filePicker.toggle", in: keys)
+            Button("Search Project Contents") { _ = store.perform("projectSearch.toggle") }
+                .shortcut("projectSearch.toggle", in: keys)
+            Button("Commands") { _ = store.perform("commandPalette.toggle") }
                 .shortcut("commandPalette.toggle", in: keys)
+            Button("Choose the Appearance") { _ = store.perform("appearance.choose") }
+                .shortcut("appearance.choose", in: keys)
         }
         CommandGroup(replacing: .sidebar) {
             Button(drawer.isOpen ? "Hide Sidebar" : "Show Sidebar") { drawer.isOpen.toggle() }
@@ -316,6 +322,7 @@ struct RootView: View {
                     .presentationDragIndicator(.visible)
                 case .panel(let page):
                     CommandPanel(start: page)
+                        .id(store.panelOpenings)
                 case .settings:
                     SettingsSheet()
                 case .usage:

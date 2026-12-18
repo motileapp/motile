@@ -147,6 +147,12 @@ sealed interface PanelPage {
     data class Folder(val serverID: String) : PanelPage
     /** The folders and images of the project's server, to make one its icon. */
     data class Icon(val projectID: String) : PanelPage
+    /** The files of the open thread's folder, to open one. */
+    data object Files : PanelPage
+    /** The lines of the open thread's folder's files that have what is typed. */
+    data object Contents : PanelPage
+    /** System, light or dark. */
+    data object Appearance : PanelPage
 }
 
 /** A project that a server is making or cloning. */
@@ -667,6 +673,8 @@ class AppStore(private val context: Context) {
         }
     var messageSearch by mutableStateOf(MessageSearch())
         private set
+    /** The open command panel, told what the core ranks for it. */
+    var panelRanked: ((PanelRanking) -> Unit)? = null
 
     val updater = AppUpdater()
     val rightPanel = RightPanel()
@@ -842,6 +850,10 @@ class AppStore(private val context: Context) {
             "thread_search" -> {
                 val search = MessageSearch.of(event)
                 return { if (messageSearch != search) messageSearch = search }
+            }
+            "panel" -> {
+                val ranking = PanelRanking.of(event)
+                return { panelRanked?.invoke(ranking) }
             }
             "account" -> {
                 val account = Account(event.obj("account") ?: EmptyJSON)

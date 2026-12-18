@@ -550,6 +550,47 @@ pub enum Command {
     SearchThreads {
         query: String,
     },
+    /// Ranks what the command panel offers for `query`: the client's `items`, with the chats
+    /// `chats` asks for and, for a search, the threads whose messages have it. `panel` events
+    /// answer, again as the servers find messages; there is no reply.
+    RankPanel {
+        /// A new number each time the panel opens: what is used and picked holds still until then.
+        session: u64,
+        query: String,
+        #[serde(default)]
+        items: Vec<crate::palette::Item>,
+        #[serde(default)]
+        chats: crate::palette::Chats,
+        /// The thread shown now, which Recent leaves out.
+        #[serde(default)]
+        current: Option<String>,
+    },
+    /// The user picked the row `id` after typing `query`: it ranks first for that search a while.
+    PanelPicked {
+        query: String,
+        id: String,
+    },
+    /// The files of the folder the thread works in, or the project's, whose paths fit `query`, a
+    /// moment after it stops changing. Answers with a `project_search::FoundPaths`; one asked for
+    /// since answers with an error.
+    SearchPaths {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        query: String,
+    },
+    /// The lines of that folder's files that fit `query`, as `SearchPaths` is asked. Answers with
+    /// a `project_search::FoundContents`.
+    SearchContents {
+        server_id: String,
+        project_id: String,
+        #[serde(default)]
+        thread_id: Option<String>,
+        query: String,
+        #[serde(default)]
+        options: motile_protocol::wire::ContentOptions,
+    },
     /// Markdown set for drawing, as `blocks`: what a description looks like before it is saved.
     /// A bot's `memory` has the files it names linked, `motile-memory:<path>`.
     Markdown {
@@ -1253,12 +1294,23 @@ pub enum Event {
     Badge {
         count: usize,
     },
-    /// The threads whose messages have `query` in them, as far as the servers have answered:
+    /// The threads whose names have `query`, and those whose messages have it, as far as the servers have answered:
     /// `searching` while some still may. What was found for a shorter search stays while it fits.
     ThreadSearch {
         query: String,
         searching: bool,
+        /// The threads, bots and group chats whose names fit, best first, as the command panel
+        /// ranks them.
+        chats: Vec<crate::palette::Row>,
         matches: Vec<MatchView>,
+    },
+    /// What the command panel shows for `query`, `searching` while servers may still find
+    /// messages.
+    Panel {
+        session: u64,
+        query: String,
+        sections: Vec<crate::palette::Section>,
+        searching: bool,
     },
     /// The keyboard shortcuts, at start and whenever they change.
     Keybindings {

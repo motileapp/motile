@@ -2632,6 +2632,8 @@ struct MessageSearch: Equatable {
     var matches: [String: MessageMatch] = [:]
     /// The threads found, best first, then what servers that answered later found.
     var order: [String] = []
+    /// The threads, bots and group chats whose names fit, best first.
+    var chats: [PanelRanking.Row] = []
 }
 
 extension MessageSearch {
@@ -2642,6 +2644,7 @@ extension MessageSearch {
         matches = Dictionary(found, uniquingKeysWith: { first, _ in first })
         var seen = Set<String>()
         order = found.map(\.0).filter { seen.insert($0).inserted }
+        chats = json.objects("chats").map(PanelRanking.Row.init(json:))
     }
 }
 

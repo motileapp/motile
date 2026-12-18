@@ -231,12 +231,9 @@ fn run(len: usize, font: Font, color: Hsla) -> TextRun {
     TextRun { len, font, color, background_color: None, underline: None, strikethrough: None }
 }
 
-/// The colours of a line, by byte range of its shown text.
-fn line_runs(line: &str, spans: Option<&Vec<u32>>, base: Hsla, c: &theme::Colors) -> Vec<TextRun> {
-    let text = shown(line);
-    let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
-    let Some(spans) = spans else { return vec![run(text.len(), mono, base)] };
-    // The spans count UTF-16 units of the line as it is, tabs and all.
+/// The byte of the line's shown text that each UTF-16 unit of the line as it is starts at, and
+/// its end.
+fn shown_offsets(line: &str) -> Vec<usize> {
     let mut map = Vec::with_capacity(line.len() + 1);
     let (mut at, mut column) = (0, 0);
     for character in line.chars() {
@@ -253,6 +250,29 @@ fn line_runs(line: &str, spans: Option<&Vec<u32>>, base: Hsla, c: &theme::Colors
         }
     }
     map.push(at);
+    map
+}
+
+/// A line found in a file, coloured as its code and with its `matches`, in UTF-16 units of the
+/// line, lit as the find bar lights its matches: its shown text and its runs.
+pub fn found_line(line: &str, spans: &[u32], matches: &[[u32; 2]], c: &theme::Colors) -> (SharedString, Vec<TextRun>) {
+    let spans = spans.to_vec();
+    let mut runs = line_runs(line, Some(&spans), c.foreground, c);
+    let map = shown_offsets(line);
+    for [start, end] in matches {
+        let (Some(&from), Some(&to)) = (map.get(*start as usize), map.get(*end as usize)) else { continue };
+        runs = code_find::backed(runs, &(from..to), c.find_match);
+    }
+    (SharedString::from(shown(line).into_owned()), runs)
+}
+
+/// The colours of a line, by byte range of its shown text.
+fn line_runs(line: &str, spans: Option<&Vec<u32>>, base: Hsla, c: &theme::Colors) -> Vec<TextRun> {
+    let text = shown(line);
+    let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+    let Some(spans) = spans else { return vec![run(text.len(), mono, base)] };
+    // The spans count UTF-16 units of the line as it is, tabs and all.
+    let map = shown_offsets(line);
     let mut runs = Vec::new();
     let mut done = 0;
     for span in spans.chunks(3) {

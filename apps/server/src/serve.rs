@@ -685,6 +685,12 @@ impl Server {
             Request::ListFiles { project_id, thread_id, path } => {
                 hub.list_files(&project_id, thread_id.as_deref(), &path).await
             }
+            Request::SearchPaths { project_id, thread_id, query, limit } => {
+                hub.search_paths(&project_id, thread_id.as_deref(), &query, limit).await
+            }
+            Request::SearchContents { project_id, thread_id, query, options, limit } => {
+                hub.search_contents(&project_id, thread_id.as_deref(), &query, options, limit).await
+            }
             Request::SetTextModel { model } => hub.set_writer(WriterPurpose::Text, model, None).map(|_| Message::Ok),
             Request::SetWriter { purpose, model, effort } => {
                 hub.set_writer(purpose, model, effort).map(|_| Message::Ok)

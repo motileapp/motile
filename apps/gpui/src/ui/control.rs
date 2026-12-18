@@ -2130,6 +2130,7 @@ pub struct InputField {
     /// panel is about.
     text_size: Option<TextSize>,
     stepper: Option<OnStep>,
+    disabled: bool,
 }
 
 /// What a field's stepper does: a step up is 1, a step down -1.
@@ -2148,12 +2149,19 @@ impl InputField {
             surface: Surface::Background,
             text_size: None,
             stepper: None,
+            disabled: false,
         }
     }
 
     /// Arrows at its end that step its value up and down, as the Up and Down keys do.
     pub fn stepper(mut self, on_step: impl Fn(i32, &mut Window, &mut App) + 'static) -> Self {
         self.stepper = Some(Rc::new(on_step));
+        self
+    }
+
+    /// Shown faded, and nothing can be typed in it.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -2225,6 +2233,7 @@ impl RenderOnce for InputField {
             .flex()
             .items_center()
             .gap(px(size.gap()))
+            .when(self.disabled, |field| field.opacity(c.opacity(Opacity::Disabled)))
             .cursor_text()
             .on_mouse_down(MouseButton::Left, move |_, window, cx| focus.focus(window, cx))
             .when(clears, |field| {
@@ -2243,6 +2252,7 @@ impl RenderOnce for InputField {
             .child(
                 div().flex_1().min_w_0().child(
                     component::input::Input::new(&self.state)
+                        .disabled(self.disabled)
                         .appearance(false)
                         .px_0()
                         .py_0()

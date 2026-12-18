@@ -20,7 +20,11 @@ fun AppStore.shortcutContext(composerFocus: Boolean, editableFocus: Boolean): Se
     if (find.shown || codeFindWithKeys?.shown == true) add("findOpen")
     if (undoTakesKeys) add("undoOffered")
     if (dictation.shown) add("dictating")
+    if (terminals.keys != null) add("terminalFocus")
 }
+
+/** The commands that open the command panel's pages, which the panel lets through while it is open. */
+val panelCommands = setOf("commandPalette.toggle", "threadPicker.toggle", "filePicker.toggle", "projectSearch.toggle", "appearance.choose")
 
 /** The threads the jump keys and the next and previous thread go through: the sidebar's, as it lists them, or what its search found. */
 val AppStore.jumpThreads: List<ThreadInfo>
@@ -62,6 +66,9 @@ fun AppStore.perform(command: String): Boolean {
         }
         "commandPalette.toggle" -> return togglePanel(PanelPage.Commands)
         "threadPicker.toggle" -> return togglePanel(PanelPage.Threads)
+        "filePicker.toggle" -> return togglePanel(PanelPage.Files)
+        "projectSearch.toggle" -> return togglePanel(PanelPage.Contents)
+        "appearance.choose" -> return togglePanel(PanelPage.Appearance)
         "search.focus" -> {
             if (panel != null) return false
             if (settings != null || showsUsage) closeRoute()

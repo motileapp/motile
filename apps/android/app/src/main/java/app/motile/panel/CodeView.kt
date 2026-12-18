@@ -549,7 +549,7 @@ private fun FindingInCode(
 }
 
 /** Where the unit at `offset` of the line is in the text drawn of it, whose tabs are spaces and which is cut where no screen shows. */
-private fun drawnOffset(line: String, offset: Int): Int {
+internal fun drawnOffset(line: String, offset: Int): Int {
     val cut = min(offset, min(line.length, CodeSheet.MOST_COLUMNS))
     if (line.indexOf('\t').let { it !in 0 until cut }) return cut
     var length = 0
@@ -788,7 +788,7 @@ private fun LineNumber(number: Int, width: Dp, style: TextStyle, modifier: Modif
 }
 
 /** The line's text in its colours, with each tab as far as the next stop of four columns. */
-private fun lineText(line: String, spans: IntArray?, palette: Palette): AnnotatedString {
+internal fun lineText(line: String, spans: IntArray?, palette: Palette): AnnotatedString {
     val cut = min(line.length, CodeSheet.MOST_COLUMNS)
     val tabbed = line.indexOf('\t').let { it in 0 until cut }
     // Where each unit of the line is in the text drawn.

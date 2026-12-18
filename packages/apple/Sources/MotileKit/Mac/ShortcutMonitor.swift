@@ -75,7 +75,7 @@ final class ShortcutMonitor {
         if ZoomingScrollView.takesKeys { context.insert(Shortcuts.imageShown) }
         guard let command = command(of: event, in: context) else { return false }
         // The command panel takes its own keys, the digits of its rows among them.
-        guard store.panel == nil || command == "commandPalette.toggle" || command == "threadPicker.toggle" else { return false }
+        guard store.panel == nil || AppStore.panelCommands.contains(command) else { return false }
         if event.isARepeat, !Self.repeating.contains(command) { return true }
         store.typingIn = composer?.scope ?? .main
         guard store.perform(command) else { return false }

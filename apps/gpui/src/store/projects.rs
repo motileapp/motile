@@ -440,7 +440,9 @@ impl Store {
         if !self.account.signed_in || self.servers.is_empty() {
             return;
         }
-        self.panel = Some(page);
+        self.panel = Some(page.clone());
+        self.panel_shown = Some(page);
+        self.panel_opened += 1;
         let servers: Vec<String> = self
             .servers
             .iter()
@@ -461,6 +463,8 @@ impl Store {
         if self.panel.take().is_none() {
             return;
         }
+        self.panel_shown = None;
+        self.panel_ranking = None;
         self.panel_notice = None;
         self.project_taken = None;
         self.composer_focus += 1;
