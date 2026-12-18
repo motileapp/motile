@@ -41,6 +41,7 @@ import app.motile.thread.ModelSettings
 import app.motile.composer.FirstThatFits
 import app.motile.ui.AgentIcon
 import app.motile.ui.Icon
+import app.motile.ui.symbol
 import app.motile.platform.Symbol
 import app.motile.theme.LocalForeground
 import app.motile.theme.iconSize
@@ -171,7 +172,7 @@ fun NewBotSheet() {
                     }
                     group(header = "Agent", footerContent = access?.let { { ServerAccessFooter(it) } }) {
                         if (servers.size > 1) {
-                            row { SettingsPicker("Server", servers.map { it.name to it.id }, new.serverID ?: "") { store.setNewBotServer(it) } }
+                            row { SettingsPicker("Server", servers.map { it.shortName to it.id }, new.serverID ?: "", symbol = servers::symbol) { store.setNewBotServer(it) } }
                         }
                         row {
                             SettingsLink({

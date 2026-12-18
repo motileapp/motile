@@ -126,12 +126,9 @@ struct ThreadSettingsSheet: View {
     @ViewBuilder private func server(_ project: Project) -> some View {
         let copies = store.draftProjectCopies
         if !copies.isEmpty {
-            Picker("Server", selection: Binding(get: { project.id }, set: { store.setNewThreadProject($0) })) {
-                ForEach(copies) { copy in
-                    Text(store.server(copy.serverID)?.shortName ?? "").tag(copy.id)
-                }
+            ServerPicker(servers: copies.compactMap { store.server($0.serverID) }, selected: project.serverID) { id in
+                store.setNewThreadProject(copies.first { $0.serverID == id }?.id)
             }
-            .tint(Color.themePrimary)
         } else if let server = store.server(project.serverID) {
             LabeledContent("Server", value: server.shortName)
         }

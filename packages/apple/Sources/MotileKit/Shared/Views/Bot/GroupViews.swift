@@ -225,9 +225,7 @@ struct NewGroupView: View {
                 }
                 if servers.count > 1 {
                     Section {
-                        Picker("Server", selection: Binding { new.serverID ?? "" } set: { pick(server: $0) }) {
-                            ForEach(servers) { Text($0.shortName).tag($0.id) }
-                        }
+                        ServerPicker(servers: servers, selected: new.serverID) { pick(server: $0) }
                     }
                 }
                 Section {

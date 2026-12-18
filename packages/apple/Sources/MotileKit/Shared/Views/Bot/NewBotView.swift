@@ -179,9 +179,7 @@ struct NewBotSheet: View {
                     }
                     Section {
                         if servers.count > 1 {
-                            Picker("Server", selection: Binding { new.serverID ?? servers.first?.id ?? "" } set: { store.setNewBotServer($0) }) {
-                                ForEach(servers) { Text($0.name).tag($0.id) }
-                            }
+                            ServerPicker(servers: servers, selected: new.serverID ?? servers.first?.id) { store.setNewBotServer($0) }
                         }
                         if let target = store.newBotPickerTarget(new) {
                             ModelSettingsRows(target: target)

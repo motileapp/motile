@@ -55,6 +55,7 @@ import app.motile.theme.Surface
 import app.motile.theme.TextSize
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
+import app.motile.ui.symbol
 import app.motile.ui.Text
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.text.font.FontWeight
@@ -173,7 +174,7 @@ fun NewGroupSheet() {
                 if (servers.size > 1) {
                     group {
                         row {
-                            SettingsPicker("Server", servers.map { it.name to it.id }, new.serverID ?: "") { id ->
+                            SettingsPicker("Server", servers.map { it.shortName to it.id }, new.serverID ?: "", symbol = servers::symbol) { id ->
                                 if (id != new.serverID) store.newGroup = store.newGroup?.copy(serverID = id, members = emptyList())
                             }
                         }
