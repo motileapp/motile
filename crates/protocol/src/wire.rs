@@ -1589,7 +1589,7 @@ pub enum Request {
     /// if the agent can.
     Send {
         thread_id: Option<String>,
-        new_thread: Option<NewThread>,
+        new_thread: Option<Box<NewThread>>,
         text: String,
         attachments: Vec<String>,
         #[serde(default)]
@@ -1605,6 +1605,9 @@ pub enum Request {
         /// The thread's side chats the message points the agent at, which it reads as it needs.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         side_chats: Vec<String>,
+        /// The client's IANA time zone, which the times the user writes read in.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        time_zone: Option<String>,
     },
     /// Whether the connection still carries requests. `Pong` answers at once.
     Ping,

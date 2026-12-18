@@ -1457,6 +1457,7 @@ mod tests {
             context: None,
             message_id: Some("m".to_string()),
             side_chats: Vec::new(),
+            time_zone: None,
         };
         let sent = link.request_within(&message, within);
         let failed =

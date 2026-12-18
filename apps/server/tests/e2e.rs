@@ -531,13 +531,14 @@ async fn thread_where(list: &mut Follow, mut wanted: impl FnMut(&Thread) -> bool
 async fn send(connection: &Connection, thread_id: Option<String>, new_thread: Option<NewThread>, text: &str) -> String {
     let request = Request::Send {
         thread_id,
-        new_thread,
+        new_thread: new_thread.map(Box::new),
         text: text.to_string(),
         attachments: Vec::new(),
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     match connection.request(&request).await.unwrap() {
         Message::Sent { thread_id } => thread_id,
@@ -903,13 +904,14 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
         let new_thread = Some(new_thread);
         let request = |thread_id: Option<String>, new_thread: Option<NewThread>| Request::Send {
             thread_id,
-            new_thread,
+            new_thread: new_thread.map(Box::new),
             text: "$compact".to_string(),
             attachments: Vec::new(),
             now: true,
             context: None,
             message_id: None,
             side_chats: Vec::new(),
+            time_zone: None,
         };
         let refused = connection.request(&request(None, new_thread.clone())).await.unwrap();
         assert!(
@@ -1607,13 +1609,14 @@ async fn a_thread_the_client_names_starts_once_however_often_it_is_sent() {
     let made_up = new_thread.map(|new_thread| NewThread { id: Some("../threads".to_string()), ..new_thread });
     let request = Request::Send {
         thread_id: None,
-        new_thread: made_up,
+        new_thread: made_up.map(Box::new),
         text: "Hello".to_string(),
         attachments: Vec::new(),
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { .. }), "{refused:?}");
@@ -1629,6 +1632,7 @@ fn outgoing(thread_id: &str, text: &str) -> Outgoing {
         attachments: Vec::new(),
         now: false,
         side_chats: Vec::new(),
+        time_zone: None,
         shown: serde_json::Value::Null,
         sent_at: 0.0,
         tries: 0,
@@ -2915,6 +2919,7 @@ async fn steer(connection: &Connection, thread_id: &str, text: &str) {
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.to_string() });
 }
@@ -5718,13 +5723,14 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
     let request = Request::Send {
         thread_id: None,
-        new_thread,
+        new_thread: new_thread.map(Box::new),
         text: "Look".to_string(),
         attachments,
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let transcript = finished_transcript(&connection, &thread_id).await;
@@ -5755,6 +5761,7 @@ async fn attached_files_are_kept_in_the_message_and_go_with_its_thread() {
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     assert!(matches!(connection.request(&gone).await.unwrap(), Message::Error { .. }));
 
@@ -5779,13 +5786,14 @@ async fn a_file_attached_before_files_were_kept_is_kept_once_the_server_starts()
     let new_thread = harness.new_thread(&connection, Agent::Claude).await;
     let request = Request::Send {
         thread_id: None,
-        new_thread,
+        new_thread: new_thread.map(Box::new),
         text: "Look".to_string(),
         attachments: vec![uploaded.clone()],
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let Message::Sent { thread_id } = connection.request(&request).await.unwrap() else { panic!("not sent") };
     let sent = finished_transcript(&connection, &thread_id).await.items.remove(0);
@@ -7099,13 +7107,14 @@ async fn a_removed_servers_thread_goes_on_on_another_server_with_its_history() {
     });
     let request = Request::Send {
         thread_id: None,
-        new_thread: missing,
+        new_thread: missing.map(Box::new),
         text: "Go on".into(),
         attachments: Vec::new(),
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     assert!(matches!(on_b.request(&request).await.unwrap(), Message::Error { .. }));
 }
@@ -7158,6 +7167,7 @@ async fn a_program_keeps_its_state_and_a_message_tells_the_agent_what_it_sent() 
         context: Some(context.clone()),
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     assert_eq!(connection.request(&request).await.unwrap(), Message::Sent { thread_id: thread_id.clone() });
     transcript.running = true;
@@ -8063,6 +8073,7 @@ async fn send_pointing_at(connection: &Connection, thread_id: &str, text: &str, 
         context: None,
         message_id: None,
         side_chats: side_chats.iter().map(|id| id.to_string()).collect(),
+        time_zone: None,
     };
     connection.request(&request).await.unwrap()
 }
@@ -8231,13 +8242,14 @@ async fn side_chats_go_with_their_thread_and_start_none_of_their_own() {
 
     let nested = Request::Send {
         thread_id: None,
-        new_thread: side_chat_of(&new_thread, &side_chat),
+        new_thread: side_chat_of(&new_thread, &side_chat).map(Box::new),
         text: "And this?".to_string(),
         attachments: Vec::new(),
         now: false,
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let refused = connection.request(&nested).await.unwrap();
     assert!(matches!(refused, Message::Error { message } if message.contains("can't start a side chat")));
@@ -8985,6 +8997,7 @@ async fn a_thread_moves_to_a_linked_server_with_its_commits_changes_and_new_file
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { message } if message.contains("moved to another server")));
@@ -9583,13 +9596,27 @@ async fn a_bot_makes_a_routine_that_runs_on_schedule_and_a_run_with_nothing_new_
     next(&mut list).await;
     let bot = quiet_bot(&connection, &mut list).await;
 
-    send(&connection, Some(bot.chat_id.clone()), None, "Check the deploys every morning at 9.").await;
+    let from_tokyo = Request::Send {
+        thread_id: Some(bot.chat_id.clone()),
+        new_thread: None,
+        text: "Check the deploys every morning at 9.".into(),
+        attachments: Vec::new(),
+        now: false,
+        context: None,
+        message_id: None,
+        side_chats: Vec::new(),
+        time_zone: Some("Asia/Tokyo".into()),
+    };
+    assert!(matches!(connection.request(&from_tokyo).await.unwrap(), Message::Sent { .. }));
     let made = bot_where(&mut list, |bot| routine_named(bot, "Check the deploys").is_some()).await;
     let daily = routine_named(&made, "Check the deploys").unwrap().clone();
     assert_eq!(
         (daily.trigger.clone(), daily.time_zone.as_str()),
-        (Trigger::Daily { at: "09:00".into() }, "Europe/Lisbon")
+        (Trigger::Daily { at: "09:00".into() }, "Asia/Tokyo"),
+        "a bot made in Lisbon reads 9 where the client that asked is"
     );
+    let tidy = routine_named(&made, "Tidy memory").unwrap();
+    assert_eq!(tidy.time_zone, "Europe/Lisbon", "a routine made before stays where it was");
     let asked = bot_where(&mut list, |bot| !bot.running).await;
 
     let due = daily.next_run_at.expect("a routine that is on runs next");
@@ -10145,6 +10172,7 @@ async fn a_group_chats_members_answer_in_turn_hand_over_and_keep_quiet_with_noth
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let refused = connection.request(&request).await.unwrap();
     assert!(matches!(refused, Message::Error { .. }), "a group chat of one bot takes no messages");
@@ -10208,6 +10236,7 @@ async fn a_bot_runs_its_own_skills_and_a_group_chat_sends_a_skill_to_the_members
         context: None,
         message_id: None,
         side_chats: Vec::new(),
+        time_zone: None,
     };
     let Message::Error { message, .. } = connection.request(&request).await.unwrap() else {
         panic!("no bot has both skills")

@@ -8237,13 +8237,14 @@ fn activity_uses(
 ) -> Vec<motile_protocol::activity::Use> {
     motile_protocol::activity::uses(&Request::Send {
         thread_id: thread_id.clone(),
-        new_thread: new_thread.clone(),
+        new_thread: new_thread.clone().map(Box::new),
         text: text.to_string(),
         attachments: Vec::new(),
         now,
         context: context.clone(),
         message_id: None,
         side_chats: side_chats.to_vec(),
+        time_zone: None,
     })
 }
 

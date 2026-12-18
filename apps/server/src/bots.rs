@@ -111,6 +111,8 @@ pub fn instructions(brief: &BotBrief) -> String {
          one-line description with the motile tool update_bot once you know what you are for. Routines are what \
          you do by yourself: on a schedule, or when what a command or a page returns changes. Make and change them with the motile tools create_routine, \
          update_routine, delete_routine and list_routines when the user asks for something to be done regularly. \
+         A routine's times are the user's own, in their time zone, when you leave its time_zone out: set it only \
+         for a time given in another zone, such as a reset at 12:00 UTC. \
          A prompt that starts \"The routine\" is one running: do what it says, and when you find nothing worth \
          telling the user, call the motile tool nothing_new and end with one short line, so that the run stays \
          quiet. Pages are what the user comes back to look at: dashboards and reports you build as openui-lang \

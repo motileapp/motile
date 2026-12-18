@@ -287,6 +287,34 @@ impl Hub {
         Ok(())
     }
 
+    /// Puts the bots of the chat on the time zone of the client the user wrote from, which the times
+    /// of the routines they make read in.
+    pub fn follow_user_zone(&self, chat_id: &str, time_zone: &str) {
+        if jiff::tz::TimeZone::get(time_zone).is_err() {
+            return;
+        }
+        let Some(slot) = self.slot(chat_id) else { return };
+        let bot_ids = match (slot.bot, slot.group) {
+            (Some(bot_id), _) => vec![bot_id],
+            (None, Some(group_id)) => {
+                self.lock_groups().get(&group_id).map(|state| state.group.members.clone()).unwrap_or_default()
+            }
+            (None, None) => return,
+        };
+        for bot_id in bot_ids {
+            let moved = self.lock_bots().get(&bot_id).is_some_and(|state| state.record.time_zone != time_zone);
+            let changed = moved.then(|| {
+                self.change_record(&bot_id, |record| {
+                    record.time_zone = time_zone.to_string();
+                    Ok(())
+                })
+            });
+            if let Some(Err(error)) = changed {
+                tracing::warn!("couldn't keep {bot_id} on the user's time zone: {error:#}");
+            }
+        }
+    }
+
     pub async fn sleep_bot(&self, bot_id: &str) -> anyhow::Result<()> {
         let chat_id = self.change_record(bot_id, |record| {
             record.asleep_at = record.asleep_at.or_else(|| Some(now()));
