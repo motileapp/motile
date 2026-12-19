@@ -1429,12 +1429,8 @@ impl Core {
             let Some(server) = self.servers.iter().find(|server| &server.device.public_key == server_id) else {
                 continue;
             };
-            let threads = server
-                .threads
-                .values()
-                .filter(|thread| !is_chat(thread))
-                .map(|thread| self.thread_view(server_id, thread));
-            self.emit(Event::Threads { server_id: server_id.clone(), threads: threads.collect() });
+            let threads = self.thread_views(server_id, server.threads.values().filter(|thread| !is_chat(thread)));
+            self.emit(Event::Threads { server_id: server_id.clone(), threads });
             self.emit_bots(server_id);
             self.emit_groups(server_id);
         }
@@ -2296,11 +2292,12 @@ impl Core {
             let cached = self.cache.threads(&server_id);
             let threads: HashMap<String, Thread> =
                 cached.iter().map(|cached| (cached.thread.id.clone(), cached.thread.clone())).collect();
+            let family = family_of(&threads);
             let views: Vec<ThreadView> = cached
                 .iter()
                 .filter(|cached| !is_chat(&cached.thread))
                 .map(|cached| {
-                    let children = children_of(&threads, &cached.thread.id);
+                    let children = children_in(&threads, &family, &cached.thread.id);
                     let moved = Moved::of(&cached.thread, |id| self.server_name(id));
                     view_of(&server_id, &cached.thread, cached.seen_at, children, moved, out_of_reach)
                 })
@@ -2913,12 +2910,13 @@ impl Core {
             else {
                 continue;
             };
+            let (family, seen) = (family_of(&server.threads), self.cache.seen_all());
             for thread in server.threads.values() {
                 if is_chat(thread) || self.open.contains_key(&thread.id) {
                     continue;
                 }
-                let children = children_of(&server.threads, &thread.id);
-                let seen_at = self.cache.seen_at(&thread.id);
+                let children = children_in(&server.threads, &family, &thread.id);
+                let seen_at = seen.get(&thread.id).copied();
                 if !archives_itself(thread, seen_at, children.as_ref(), after, at) {
                     continue;
                 }
@@ -3590,9 +3588,33 @@ impl Core {
     fn thread_view(&self, server_id: &str, thread: &Thread) -> ThreadView {
         let server = self.servers.iter().find(|server| server.device.public_key == server_id);
         let children = server.and_then(|server| children_of(&server.threads, &thread.id));
+        self.view_with(server, server_id, thread, self.cache.seen_at(&thread.id), children)
+    }
+
+    /// The views of many of the server's threads, with their children and when they were seen
+    /// read once for all of them.
+    fn thread_views<'a>(&self, server_id: &str, threads: impl IntoIterator<Item = &'a Thread>) -> Vec<ThreadView> {
+        let server = self.servers.iter().find(|server| server.device.public_key == server_id);
+        let family = server.map(|server| family_of(&server.threads)).unwrap_or_default();
+        let seen = self.cache.seen_all();
+        let view = |thread: &Thread| {
+            let children = server.and_then(|server| children_in(&server.threads, &family, &thread.id));
+            self.view_with(server, server_id, thread, seen.get(&thread.id).copied(), children)
+        };
+        threads.into_iter().map(view).collect()
+    }
+
+    fn view_with(
+        &self,
+        server: Option<&Server>,
+        server_id: &str,
+        thread: &Thread,
+        seen_at: Option<f64>,
+        children: Option<Children>,
+    ) -> ThreadView {
         let moved = Moved::of(thread, |id| self.server_name(id));
         let out_of_reach = server.is_some_and(|server| server.out_of_reach);
-        let view = view_of(server_id, thread, self.cache.seen_at(&thread.id), children, moved, out_of_reach);
+        let view = view_of(server_id, thread, seen_at, children, moved, out_of_reach);
         ThreadView { deleting: self.deleting.contains(&thread.id), ..view }
     }
 
@@ -4151,7 +4173,7 @@ impl Core {
             .collect();
         let Some(server) = self.server_mut(origin) else { return };
         server.threads = threads.iter().map(|thread| (thread.id.clone(), thread.clone())).collect();
-        let views = threads.iter().map(|thread| self.thread_view(origin, thread)).collect();
+        let views = self.thread_views(origin, &threads);
         self.emit(Event::Threads { server_id: origin.to_string(), threads: views });
         self.emit_projects(origin, projects);
         for thread_id in behind {
@@ -4454,7 +4476,7 @@ impl Core {
                 for bot_id in &bot_ids {
                     self.read_instructions(server_id, bot_id);
                 }
-                let views = threads.iter().map(|thread| self.thread_view(server_id, thread)).collect();
+                let views = self.thread_views(server_id, &threads);
                 let Some(server) = self.server_mut(server_id) else { return };
                 // Threads deleted while the client was away are no longer followed.
                 let known: HashSet<String> = server.threads.keys().cloned().collect();
@@ -8220,12 +8242,7 @@ impl Core {
     fn reach_changed(&mut self, server_id: &str) {
         let Some(server) = self.servers.iter().find(|server| server.device.public_key == server_id) else { return };
         let out_of_reach = server.out_of_reach;
-        let views = server
-            .threads
-            .values()
-            .filter(|thread| !is_chat(thread))
-            .map(|thread| self.thread_view(server_id, thread))
-            .collect();
+        let views = self.thread_views(server_id, server.threads.values().filter(|thread| !is_chat(thread)));
         self.emit(Event::Threads { server_id: server_id.to_string(), threads: views });
         self.emit_bots(server_id);
         self.emit_groups(server_id);
@@ -8468,10 +8485,11 @@ impl Core {
         };
         let holder = server.bots.values().find(|bot| bot.holds_screen).map(|bot| bot.name.as_str());
         let (out_of_reach, seen_at) = (self.out_of_reach(server_id), |bot: &Bot| self.cache.seen_at(&bot.chat_id));
+        let family = family_of(&server.threads);
         let view = |bot: &Bot| {
             let view = bots::view(server_id, bot, seen_at(bot), out_of_reach, holder);
             let instructions = server.instructions.get(&bot.id).cloned();
-            BotView { instructions, ..bots::with_children(view, children_of(&server.threads, &bot.chat_id)) }
+            BotView { instructions, ..bots::with_children(view, children_in(&server.threads, &family, &bot.chat_id)) }
         };
         server.bots.values().filter(|bot| shown(bot)).map(view).collect()
     }
@@ -8950,20 +8968,46 @@ fn descendants_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Vec<Str
     found
 }
 
-fn children_of(threads: &HashMap<String, Thread>, thread_id: &str) -> Option<Children> {
+/// Each thread's children by its id, to find the children of many threads at once.
+type Family<'a> = HashMap<&'a str, Vec<&'a Thread>>;
+
+fn family_of(threads: &HashMap<String, Thread>) -> Family<'_> {
+    let mut family = Family::new();
+    for thread in threads.values() {
+        let Some(parent) = &thread.parent else { continue };
+        family.entry(parent.thread_id.as_str()).or_default().push(thread);
+    }
+    family
+}
+
+fn children_of<'a>(threads: &'a HashMap<String, Thread>, thread_id: &'a str) -> Option<Children> {
+    let of = |parent: &str| -> Vec<&'a Thread> {
+        threads.values().filter(|thread| thread.parent.as_ref().is_some_and(|of| of.thread_id == parent)).collect()
+    };
+    children_with(threads, thread_id, of)
+}
+
+fn children_in<'a>(threads: &'a HashMap<String, Thread>, family: &Family<'a>, thread_id: &'a str) -> Option<Children> {
+    children_with(threads, thread_id, |parent| family.get(parent).cloned().unwrap_or_default())
+}
+
+fn children_with<'a>(
+    threads: &'a HashMap<String, Thread>,
+    thread_id: &'a str,
+    children: impl Fn(&str) -> Vec<&'a Thread>,
+) -> Option<Children> {
     let own = threads.get(thread_id).filter(|thread| thread.agents > 0);
     // Each with whether it is a side chat, or works for one: those the user keeps going beside it.
     let mut descendants: Vec<(&Thread, bool)> = Vec::new();
-    let mut parents = vec![(thread_id.to_string(), false)];
+    let mut known: HashSet<&str> = HashSet::new();
+    let mut parents = vec![(thread_id, false)];
     while let Some((parent, beside)) = parents.pop() {
-        let children =
-            threads.values().filter(|thread| thread.parent.as_ref().is_some_and(|of| of.thread_id == parent));
-        for child in children {
-            if descendants.iter().any(|(known, _)| known.id == child.id) || child.id == thread_id {
+        for child in children(parent) {
+            if child.id == thread_id || !known.insert(child.id.as_str()) {
                 continue;
             }
             let beside = beside || child.side_chat_of().is_some();
-            parents.push((child.id.clone(), beside));
+            parents.push((child.id.as_str(), beside));
             descendants.push((child, beside));
         }
     }
@@ -9812,5 +9856,36 @@ mod tests {
     fn a_monitoring_thread_never_opened_here_restores_from_its_flags() {
         let restored = restored_activity(&thread(false, true, false), None, false);
         assert_eq!(restored, Activity { monitoring: true, ..Activity::default() });
+    }
+
+    #[test]
+    fn the_thread_list_finds_the_same_children_as_one_thread_does() {
+        use motile_protocol::wire::ThreadParent;
+        let started_by = |id: &str, parent: &str, running: bool, side: bool| Thread {
+            id: id.into(),
+            parent: Some(ThreadParent { thread_id: parent.into(), server: None, tool_id: None, side }),
+            ..thread(running, false, id == "waits")
+        };
+        let lead = Thread { id: "lead".into(), agents: 1, ..thread(false, false, false) };
+        let threads: HashMap<String, Thread> = [
+            lead,
+            started_by("a", "lead", true, false),
+            started_by("b", "a", true, false),
+            started_by("waits", "b", false, false),
+            started_by("side", "lead", true, true),
+            started_by("loop", "loop2", false, false),
+            started_by("loop2", "loop", true, false),
+        ]
+        .into_iter()
+        .map(|thread| (thread.id.clone(), thread))
+        .collect();
+
+        let family = family_of(&threads);
+        for id in threads.keys() {
+            assert_eq!(children_in(&threads, &family, id), children_of(&threads, id), "{id}");
+        }
+        let lead = children_in(&threads, &family, "lead").unwrap();
+        assert_eq!((lead.running, lead.waiting.len(), lead.side_chats_work), (3, 1, true));
+        assert_eq!(children_in(&threads, &family, "loop").unwrap().running, 1);
     }
 }
