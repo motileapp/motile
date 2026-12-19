@@ -95,7 +95,6 @@ pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &
         id: id.to_string(),
         name: name.to_string(),
         icon: icon.to_string(),
-        own: *id == server_id,
     };
     let others = |linked: &dyn Fn(&str) -> bool| {
         let mut others: Vec<AccessServer> =
@@ -106,13 +105,8 @@ pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &
     let own = servers.iter().find(|(id, ..)| *id == server_id).map(server);
     let controls: Vec<AccessServer> = own.into_iter().chain(others(&|id| linked(links, server_id, id))).collect();
     let controlled_by = others(&|id| linked(links, id, server_id));
-    let names = |servers: &[AccessServer]| {
-        let named = servers.iter().map(|server| match server.own {
-            true => format!("{} (its server)", server.name),
-            false => server.name.clone(),
-        });
-        named.collect::<Vec<_>>().join(", ")
-    };
+    let names =
+        |servers: &[AccessServer]| servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>().join(", ");
     ServerAccess {
         controls_title: "Servers It Controls".to_string(),
         controls_text: names(&controls),
@@ -155,19 +149,15 @@ mod tests {
         let link = |from: &str, to: &str| ServerLink { from: from.into(), to: to.into() };
         let links = [link("s", "w"), link("s", "l"), link("o", "s"), link("p", "s"), link("w", "l")];
         let studio = access(&servers, &links, "s");
-        assert_eq!(studio.controls_text, "studio (its server), lab, workshop");
+        assert_eq!(studio.controls_text, "studio, lab, workshop");
         assert_eq!(studio.controlled_by_title, "Servers It's Controlled By");
         assert_eq!(studio.controlled_by_text, "laptop, office");
-        assert_eq!(studio.controls.iter().map(|server| server.own).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(
             studio.controlled_by.iter().map(|server| server.icon.as_str()).collect::<Vec<_>>(),
             ["laptop", "monitor"]
         );
         let lab = access(&servers, &links, "l");
-        assert_eq!(
-            (lab.controls_text.as_str(), lab.controlled_by_text.as_str()),
-            ("lab (its server)", "studio, workshop")
-        );
+        assert_eq!((lab.controls_text.as_str(), lab.controlled_by_text.as_str()), ("lab", "studio, workshop"));
     }
 
     fn info(protocol: u32, map: Option<ServerMap>, activity: Vec<LinkActivity>) -> ServerInfo {

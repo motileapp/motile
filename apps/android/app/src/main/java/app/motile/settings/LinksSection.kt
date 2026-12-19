@@ -51,8 +51,6 @@ import app.motile.theme.Radius
 import app.motile.theme.TextSize
 import app.motile.transcript.canvas.CanvasText
 import app.motile.ui.ActionButton
-import app.motile.ui.GlassButton
-import app.motile.ui.GlassSize
 import app.motile.ui.Modal
 import app.motile.ui.SheetBar
 import app.motile.ui.Text
@@ -163,9 +161,11 @@ private fun LinksCard(canvas: LinksCanvas) {
                 }
             },
     ) {
-        if (!canvas.fullScreen) LinksCanvasView(canvas, interactive = false, modifier = Modifier.fillMaxSize(), top = 28f)
-        canvas.frame?.hint?.let { Hint(it.text, Modifier.align(Alignment.TopCenter)) }
-        GlassButton(Symbol.Expand, "Open full screen", onClick = open, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp), size = GlassSize.Compact)
+        if (!canvas.fullScreen) LinksCanvasView(canvas, interactive = false, modifier = Modifier.fillMaxSize())
+        ActionButton(
+            icon = Symbol.Expand, help = "Open full screen", round = true, onClick = open,
+            modifier = Modifier.align(Alignment.TopEnd).padding(Radius.xxl - ControlSize.Regular.height / 2),
+        )
     }
 }
 

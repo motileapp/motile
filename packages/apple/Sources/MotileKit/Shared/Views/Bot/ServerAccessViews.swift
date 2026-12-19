@@ -23,7 +23,7 @@ private struct ServerAccessBlock: View {
                 ForEach(servers) { server in
                     HStack(spacing: 5) {
                         Image(server.icon.symbol, size: .sm)
-                        Text(server.own ? "\(server.name) (its server)" : server.name)
+                        Text(server.name)
                             .font(.ui(.sm))
                             .lineLimit(1)
                     }

@@ -9,38 +9,18 @@ struct ServerGroupCard: View {
     let group: ServerLinks.Group
 
     var body: some View {
-        Hugging(widths: Self.widths) {
-            InfoCard(title: store.label(of: group), subtitle: Self.kind) {
-                Image(group.symbol, size: .xxl)
-                    .foregroundStyle(Color.themeForeground)
-            } sections: {
-                InfoSection(scrolls: true) {
-                    ForEach(store.members(of: group)) { server in
-                        CardLine(text: "\(server.shortName) · \(server.groupLine)") {
-                            ServerSymbol(server: server, size: ThreadCard.iconSize)
-                        }
+        InfoCard(title: store.label(of: group), subtitle: Self.kind) {
+            Image(group.symbol, size: .xxl)
+                .foregroundStyle(Color.themeForeground)
+        } sections: {
+            InfoSection(scrolls: true) {
+                ForEach(store.members(of: group)) { server in
+                    CardLine(text: "\(server.shortName) · \(server.groupLine)") {
+                        ServerSymbol(server: server, size: ThreadCard.iconSize)
                     }
                 }
             }
         }
-    }
-
-    private static let widths: ClosedRange<CGFloat> = 160...ThreadCard.maxWidth
-}
-
-/// Lays the card out as wide as what it holds, within `widths`, and as tall as it is offered.
-private struct Hugging: Layout {
-    let widths: ClosedRange<CGFloat>
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let card = subviews.first else { return .zero }
-        let natural = card.sizeThatFits(.unspecified).width
-        let width = min(max(natural, widths.lowerBound), widths.upperBound, proposal.width ?? .infinity)
-        return card.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 

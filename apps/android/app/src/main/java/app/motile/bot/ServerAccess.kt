@@ -63,7 +63,7 @@ private fun Servers(servers: List<ServerAccess.Linked>, size: TextSize, iconSize
         servers.forEach { server ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Icon(server.icon.symbol, iconSize, color = muted)
-                Text(if (server.own) "${server.name} (its server)" else server.name, size = size, color = muted, maxLines = 1)
+                Text(server.name, size = size, color = muted, maxLines = 1)
             }
         }
     }

@@ -94,14 +94,14 @@ function ThreadCard({
   return (
     <div
       className={cn(
-        "max-w-[320px] shrink-0 rounded-lg border border-border-popover bg-popover shadow-md",
+        "max-w-[320px] min-w-[160px] shrink-0 rounded-lg border border-border-popover bg-popover shadow-md",
         className
       )}
     >
-      <p className="truncate px-3 py-2.5 text-(length:--type-sm) font-medium text-foreground">
+      <p className="truncate px-3 py-2.5 text-(length:--type-sm) leading-4 font-medium text-foreground">
         {thread.title}
       </p>
-      <div className="flex flex-col gap-2.5 border-t border-border-popover p-3">
+      <div className="flex flex-col gap-2.5 border-t border-border-popover px-3 py-2.5">
         <Line icon={<ProjectIcon project={thread.project} size={14} />}>
           {thread.project.name}
         </Line>
@@ -115,7 +115,7 @@ function ThreadCard({
         </Line>
       </div>
       {thread.pullRequest && (
-        <p className="flex items-center gap-2 border-t border-border-popover p-3 text-(length:--type-xs)">
+        <p className="flex items-center gap-2 border-t border-border-popover px-3 py-2.5 text-(length:--type-xs) leading-4">
           <span className="flex w-3.5 justify-center text-success">
             <GitPullRequestIcon className="size-3.5" />
           </span>

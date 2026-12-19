@@ -21,15 +21,13 @@ use crate::theme::{IconSize, Surface, colors};
 use crate::ui::bot_face::{Mood, face_color, moving_face};
 
 use crate::ui::dropdown::{backdrop, drop_from, over_content, room};
-use crate::ui::{icons, info_card, info_line, info_section, logos, scrolling_info_section};
+use crate::ui::{INFO_CARD_MAX_WIDTH, icons, info_card, info_line, info_section, logos, scrolling_info_section};
 
 pub const MODEL_SCHEME: &str = "motile://model/";
 /// What a group chat member's @mention chip stands for, by its bot.
 pub const MEMBER_SCHEME: &str = "motile-member:";
 
 const WIDTH: f32 = 300.;
-/// A server group's card hugs its lines, from this wide up to the sidebar cards' widest.
-const GROUP_MIN_WIDTH: f32 = 160.;
 /// The agent's logo or the bot's face beside a card's name.
 const HEADER_ICON: IconSize = IconSize::Xxl;
 /// Every line's icon, beside its 12-point text.
@@ -267,8 +265,7 @@ fn group_details(store: &Store, group: &ServerGroup, room: Pixels, cx: &App) -> 
         .text_color(c.foreground)
         .into_any_element();
     info_card(label, Some("Server Group".to_string()), Some(icon), cx)
-        .min_w(px(GROUP_MIN_WIDTH))
-        .max_w(px(crate::sidebar::CARD_MAX_WIDTH))
+        .max_w(px(INFO_CARD_MAX_WIDTH))
         .max_h(room)
         .child(scrolling_info_section("server-group-members", members, room, cx))
 }

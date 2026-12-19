@@ -389,14 +389,12 @@ struct ServerAccess: Equatable {
         let id: String
         let name: String
         let icon: ServerIcon
-        /// The server itself, first among those it controls.
-        let own: Bool
     }
 
     let controls: [Linked]
     /// "Servers It Controls".
     let controlsTitle: String
-    /// "studio (its server), lab, workshop".
+    /// "studio, lab, workshop".
     let controlsText: String
     let controlledBy: [Linked]
     /// "Servers It's Controlled By".
@@ -407,7 +405,7 @@ struct ServerAccess: Equatable {
     init(json: JSON) {
         let linked = { (key: String) in
             json.objects(key).map {
-                Linked(id: $0.string("id"), name: $0.string("name"), icon: ServerIcon(name: $0.string("icon")), own: $0.bool("own"))
+                Linked(id: $0.string("id"), name: $0.string("name"), icon: ServerIcon(name: $0.string("icon")))
             }
         }
         controls = linked("controls")

@@ -1,8 +1,16 @@
 import SwiftUI
 
+/// How wide an `InfoCard` without a width of its own is, and how tall its rows of one line are.
+enum InfoCardSize {
+    static let minWidth: CGFloat = 160
+    static let maxWidth: CGFloat = 320
+    /// The title's line, which a section of one line is as tall as.
+    static let lineHeight = ceil(PlatformFont.ui(.sm, weight: .medium).textLineHeight)
+}
+
 /// A card that says what something is, hung from its chip, its avatar or its row in the sidebar:
 /// its name, with an icon before it and words under it where it has them, then its sections, each
-/// under a line across the card. It is `width` wide, or as wide as it is offered.
+/// under a line across the card.
 struct InfoCard<Icon: View, Sections: View>: View {
     let title: String
     let subtitle: String?
@@ -22,6 +30,14 @@ struct InfoCard<Icon: View, Sections: View>: View {
     }
 
     var body: some View {
+        if width == nil {
+            FittedWidth { card }
+        } else {
+            card
+        }
+    }
+
+    private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 icon
@@ -39,12 +55,29 @@ struct InfoCard<Icon: View, Sections: View>: View {
                     }
                 }
             }
+            .frame(minHeight: InfoCardSize.lineHeight, alignment: .leading)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
             sections
         }
         .frame(minWidth: width, maxWidth: width ?? .infinity, alignment: .leading)
         .dropdownCard()
+    }
+}
+
+/// Lays out an `InfoCard` without a width of its own as wide as what it holds, from its narrowest
+/// to its widest, and never wider than the room it is given, nor taller, where a section scrolls.
+private struct FittedWidth: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let card = subviews.first else { return .zero }
+        let natural = card.sizeThatFits(.unspecified).width
+        let fitted = min(max(natural, InfoCardSize.minWidth), InfoCardSize.maxWidth)
+        let width = min(fitted, proposal.width ?? .infinity)
+        return card.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
@@ -57,7 +90,8 @@ extension InfoCard where Icon == EmptyView {
 /// One of an `InfoCard`'s sections: a line across the card, then its lines or its button. One that
 /// `scrolls` scrolls its lines where the window is too short, fading at the hidden ends.
 struct InfoSection<Content: View>: View {
-    private static var padding: CGFloat { 12 }
+    private static var side: CGFloat { 12 }
+    private static var end: CGFloat { 10 }
 
     var scrolls = false
     @ViewBuilder let content: () -> Content
@@ -66,14 +100,15 @@ struct InfoSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 0) {
             ThemeDivider()
             if scrolls {
-                FadingScroll(maxHeight: .infinity, padding: Self.padding) { lines }
+                FadingScroll(maxHeight: .infinity, padding: Self.end) { lines.padding(.horizontal, Self.side - Self.end) }
             } else {
-                lines.padding(Self.padding)
+                lines.padding(.horizontal, Self.side).padding(.vertical, Self.end)
             }
         }
     }
 
     private var lines: some View {
         VStack(alignment: .leading, spacing: 10) { content() }
+            .frame(minHeight: InfoCardSize.lineHeight, alignment: .leading)
     }
 }

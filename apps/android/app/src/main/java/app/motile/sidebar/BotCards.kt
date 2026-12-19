@@ -1,6 +1,5 @@
 package app.motile.sidebar
 
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.motile.LocalStore
@@ -27,7 +26,7 @@ fun BotCard(botID: String, modifier: Modifier = Modifier) {
     val bot = store.bots[botID] ?: return
     val server = store.server(bot.serverID)
     InfoCard(
-        bot.name, modifier.widthIn(max = ThreadCard.maxWidth), subtitle = bot.description.ifEmpty { null },
+        bot.name, modifier, subtitle = bot.description.ifEmpty { null },
         icon = { BotFace(bot, IconSize.Xxl, moving = true) },
     ) {
         InfoSection {
@@ -55,7 +54,7 @@ private const val SHOWN_MEMBERS = 5
 fun GroupCard(groupID: String, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val group = store.groups[groupID] ?: return
-    InfoCard(group.title, modifier.widthIn(max = ThreadCard.maxWidth)) {
+    InfoCard(group.title, modifier) {
         InfoSection {
             for (face in group.faces.take(SHOWN_MEMBERS)) {
                 CardLine(face.name) { BotFace(face.drawing, face.color, ThreadCard.iconSize) }

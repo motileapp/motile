@@ -19,10 +19,10 @@ use crate::panel::state::Loaded;
 use crate::settings::layout::{self, Cut};
 use crate::store::settings::SettingsSection;
 use crate::store::{ModelChoices, Store, model_choices};
-use crate::theme::{ControlSize, Surface, TextSize, colors};
+use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, InputField, Spinner, Switch, TextArea, Variant, divider_on, text_area_state};
+use crate::ui::{ActionButton, InputField, Spinner, Switch, TextArea, Variant, divider_on, icons, text_area_state};
 
 const FACE: f32 = 80.;
 /// How wide a row's field is, beside what the row is about.
@@ -451,7 +451,23 @@ impl BotSettingsRoute {
         .w_auto();
         let access = self.model.read(cx).draft.access;
         let label = layout::label("Model", Some(access_detail(access).into()), None, Cut::Wraps, cx);
-        let rows = vec![layout::row(vec![label], vec![model.into_any_element()]).into_any_element()];
+        let mut rows = vec![layout::row(vec![label], vec![model.into_any_element()]).into_any_element()];
+        let store = self.store.read(cx);
+        let server_id = store.bots.bots.get(&self.bot_id).map(|view| view.server_id.clone());
+        if let Some(server) = store.server(server_id.as_deref()) {
+            let c = colors(cx);
+            let value = div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .text_size(TextSize::Sm)
+                .text_color(c.muted_foreground)
+                .child(icons::symbol(server.icon, IconSize::text(TextSize::Sm)).text_color(c.muted_foreground))
+                .child(server.short_name.clone());
+            rows.push(divider_on(Surface::Card, cx).into_any_element());
+            let label = layout::label("Server", None, None, Cut::Wraps, cx);
+            rows.push(layout::row_with(vec![label], vec![value.into_any_element()], 0.).into_any_element());
+        }
         layout::group("bot.agent", "Agent", None, true, rows, cx)
     }
 

@@ -3,7 +3,6 @@ import SwiftUI
 /// What a thread is, beside its row in the sidebar: where it works, the model, effort and server it
 /// runs with as the composer shows them, and its pull request.
 struct ThreadCard: View {
-    static let maxWidth: CGFloat = 320
     static let iconSize = IconSize.sm
     @Environment(AppStore.self) private var store
     let threadID: String
@@ -180,7 +179,7 @@ final class ThreadPeek {
 /// where it would pass the window's bottom. The layer's margin leaves room for the card's shadow.
 struct ThreadCardLayer: View {
     static let margin: CGFloat = 16
-    static let width = ThreadCard.maxWidth + 2 * margin
+    static let width = InfoCardSize.maxWidth + 2 * margin
     /// Between the row's light and the card.
     private static let gap: CGFloat = 4
     let card: AnyView
