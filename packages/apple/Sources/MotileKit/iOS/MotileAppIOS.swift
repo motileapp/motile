@@ -254,6 +254,7 @@ private enum RootSheet: Identifiable {
     case signIn(ThreadSignIn)
     case updateByHand(UpdateByHand)
     case serverStats(Server)
+    case serverGroup(ServerLinks.Group)
     case model(MentionedModel)
     case moveThread(MoveThreadChoice)
     case newBot
@@ -277,6 +278,7 @@ private enum RootSheet: Identifiable {
         case .signIn(let request): "sign-in-\(request.id)"
         case .updateByHand(let request): "update-by-hand-\(request.id)"
         case .serverStats(let server): "server-stats-\(server.id)"
+        case .serverGroup(let group): "server-group-\(group.id)"
         case .model(let mentioned): "model-\(mentioned.id)"
         case .moveThread(let choice): "move-\(choice.id)"
         case .newBot: "new-bot"
@@ -342,6 +344,8 @@ struct RootView: View {
                     UpdateByHandSheet(request: request)
                 case .serverStats(let server):
                     ServerStatsSheet(server: server)
+                case .serverGroup(let group):
+                    ServerGroupSheet(group: group)
                 case .model(let mentioned):
                     ModelSheet(mentioned: mentioned)
                 case .moveThread(let choice):
@@ -412,6 +416,7 @@ struct RootView: View {
             if let request = store.signingInThread { return .signIn(request) }
             if let request = store.updatingByHand { return .updateByHand(request) }
             if let server = store.server(store.statsServerID) { return .serverStats(server) }
+            if let group = store.serverGroups.first(where: { $0.id == store.chipServerGroupID }) { return .serverGroup(group) }
             if let bot = store.bot(store.chipBotID) { return .botCard(bot) }
             if let thread = store.detailsThreadID.flatMap(store.anyThread) { return .threadDetails(thread) }
             if let group = store.group(store.detailsGroupID) { return .groupDetails(group) }
@@ -434,6 +439,7 @@ struct RootView: View {
             if store.signingInThread != nil { return store.signingInThread = nil }
             if store.updatingByHand != nil { return store.updatingByHand = nil }
             if store.statsServerID != nil { return store.statsServerID = nil }
+            if store.chipServerGroupID != nil { return store.chipServerGroupID = nil }
             if store.chipBotID != nil { return store.chipBotID = nil }
             if store.detailsThreadID != nil { return store.detailsThreadID = nil }
             if store.detailsGroupID != nil { return store.detailsGroupID = nil }

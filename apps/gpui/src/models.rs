@@ -16,6 +16,7 @@ use motile_core::render::rows::Waiting;
 use motile_core::server_stats::MachineView;
 use motile_protocol::auth_api::{DEFAULT_SERVER_ICON, server_icon};
 use motile_protocol::screen::ScreenState;
+use motile_protocol::server_groups::GROUP_ICON;
 use motile_protocol::wire::{
     Access, AccountSwitching, Agent, AgentAccount, AgentUpdate, Ask, ContinueSettings, GitStatus, Interruption,
     ModelContext, ModelInfo, PullRequest, PullRequestSettings, Queued, Thread, WorktreeCleanup, WriterPick,
@@ -43,6 +44,12 @@ pub fn agent_name(agent: Agent) -> &'static str {
 /// The server icon of that name, or the default one.
 pub fn server_icon_named(name: &str) -> &'static str {
     server_icon(name).unwrap_or(DEFAULT_SERVER_ICON)
+}
+
+/// The icon a server's or a group's mention shows: the server icon of that name, else the default
+/// one of a server or the group symbol.
+pub fn mention_icon(name: &str, group: bool) -> &'static str {
+    server_icon(name).unwrap_or(if group { GROUP_ICON } else { DEFAULT_SERVER_ICON })
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -550,6 +557,24 @@ impl Server {
         }
         match self.state {
             State::Connected => "Connected".into(),
+            State::Connecting => "Connecting".into(),
+            State::Disconnected => "Offline".into(),
+            State::Refused => "Refused".into(),
+            State::Off => self.off_label(),
+            State::ClientOutdated => "App outdated".into(),
+            State::ServerOutdated => "Outdated".into(),
+        }
+    }
+
+    /// How a group's card says the server is: its system while it answers, else why it doesn't.
+    pub fn group_line(&self) -> String {
+        match self.state {
+            State::Connected => self
+                .machine
+                .as_ref()
+                .map(|machine| machine.os.clone())
+                .filter(|os| !os.is_empty())
+                .unwrap_or("Online".into()),
             State::Connecting => "Connecting".into(),
             State::Disconnected => "Offline".into(),
             State::Refused => "Refused".into(),

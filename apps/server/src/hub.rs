@@ -79,6 +79,7 @@ mod moves;
 mod pages;
 mod restore;
 mod routines;
+mod server_groups;
 mod side_chats;
 mod skill_watch;
 mod threads;
@@ -1918,6 +1919,7 @@ impl Hub {
             return Ok(());
         }
         self.store.set_setting(PREFERENCES, Some(&serde_json::to_string(&kept)?))?;
+        self.share_groups();
         self.announce_server();
         Ok(())
     }

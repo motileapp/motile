@@ -1,15 +1,17 @@
-//! What a model's, a server's or a group chat member's chip opens under it. A model's, as the Mac's
-//! `ModelCard.swift`: the model with its agent's logo, what the open thread's server runs it with,
-//! and the mention that names it. A server's is the card its line in the sidebar opens, of what its
-//! machine does. A member's, as the Mac's `BotChipCard`, is its bot's. The chip stays lit while it
-//! is open.
+//! What a model's, a server's, a server group's or a group chat member's chip opens under it. A
+//! model's, as the Mac's `ModelCard.swift`: the model with its agent's logo, what the open thread's
+//! server runs it with, and the mention that names it. A server's is the card its line in the
+//! sidebar opens, of what its machine does. A server group's, as the Mac's `ServerGroupCard`, is its
+//! servers and how they are. A member's, as the Mac's `BotChipCard`, is its bot's. The chip stays lit
+//! while it is open.
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_core::render::rows::ChipMember;
+use motile_core::render::rows::{ChipMember, ChipServer};
+use motile_core::server_groups::{self, ServerGroup};
 use motile_protocol::bot_mentions;
 use motile_protocol::model_mentions::written;
-use motile_protocol::server_mentions::SCHEME as SERVER_SCHEME;
+use motile_protocol::server_mentions::{GROUP_SCHEME, SCHEME as SERVER_SCHEME};
 use motile_protocol::thread_links::bot_url;
 use motile_protocol::wire::{Agent, ModelInfo};
 
@@ -19,7 +21,7 @@ use crate::theme::{IconSize, Surface, colors};
 use crate::ui::bot_face::{Mood, face_color, moving_face};
 
 use crate::ui::dropdown::{backdrop, drop_from, over_content, room};
-use crate::ui::{icons, info_card, info_line, info_section, logos};
+use crate::ui::{INFO_CARD_MAX_WIDTH, icons, info_card, info_line, info_section, logos, scrolling_info_section};
 
 pub const MODEL_SCHEME: &str = "motile://model/";
 /// What a group chat member's @mention chip stands for, by its bot.
@@ -46,9 +48,10 @@ struct Open {
     focus: FocusHandle,
 }
 
-/// Whether the address is a model's, a server's or a member's chip's, which opens its card.
+/// Whether the address is a model's, a server's, a server group's or a member's chip's, which opens
+/// its card.
 pub fn opens(url: &str) -> bool {
-    url.starts_with(MODEL_SCHEME) || url.starts_with(SERVER_SCHEME) || is_member(url)
+    url.starts_with(MODEL_SCHEME) || url.starts_with(SERVER_SCHEME) || url.starts_with(GROUP_SCHEME) || is_member(url)
 }
 
 /// The address a member's chip opens its bot's card by.
@@ -81,13 +84,31 @@ pub fn server_url(server_id: &str) -> String {
     format!("{SERVER_SCHEME}{server_id}")
 }
 
+/// The address a server's or a server group's chip opens its card by.
+pub fn server_chip_url(server: &ChipServer) -> String {
+    match server.group {
+        true => format!("{GROUP_SCHEME}{}", server.id),
+        false => server_url(&server.id),
+    }
+}
+
 /// The server a server's chip's address names.
 fn server_of(url: &str) -> Option<&str> {
     url.strip_prefix(SERVER_SCHEME).filter(|id| !id.is_empty())
 }
 
-/// Opens the card of the model or the server whose chip the pointer is on, or closes it when it is
-/// open. A server's follows what its machine does while it is open.
+/// The server group a group's chip's address names.
+fn group_of(url: &str) -> Option<&str> {
+    url.strip_prefix(GROUP_SCHEME).filter(|id| !id.is_empty())
+}
+
+fn known_group<'a>(store: &'a Store, group_id: &str) -> Option<&'a ServerGroup> {
+    store.server_groups().iter().find(|group| group.id == group_id)
+}
+
+/// Opens the card of the model, the server or the server group whose chip the pointer is on, or
+/// closes it when it is open. A server's follows what its machine does while it is open; a server or
+/// a group the client doesn't know opens nothing.
 pub fn toggle(url: &str, window: &mut Window, cx: &mut App) {
     let Some((owner, chip)) = super::thread_links::pointed(url, cx) else { return };
     toggle_at(owner, chip, url, window, cx);
@@ -99,6 +120,12 @@ pub fn toggle_at(owner: ElementId, chip: Bounds<Pixels>, url: &str, window: &mut
     close(cx);
     if was_open {
         return;
+    }
+    if let Some(group_id) = group_of(url) {
+        let Some(store) = super::thread_links::store(cx) else { return };
+        if known_group(store.read(cx), group_id).is_none() {
+            return;
+        }
     }
     if let Some(server_id) = server_of(url) {
         let Some(store) = super::thread_links::store(cx) else { return };
@@ -157,20 +184,18 @@ fn parse(url: &str) -> Option<(Agent, &str)> {
 /// closes.
 pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyElement> {
     let open = cx.try_global::<MentionCards>()?.open.as_ref()?;
-    let member = member_of(&open.url);
-    let card = match (member, server_of(&open.url)) {
-        (Some((bot_id, _)), _) => {
-            let state = store.read(cx);
-            member_details(state, state.bot(bot_id)?, cx)
-        }
-        (None, Some(server_id)) => {
-            let state = store.read(cx);
+    let state = store.read(cx);
+    let card = match (member_of(&open.url), server_of(&open.url), group_of(&open.url)) {
+        (Some((bot_id, _)), _, _) => member_details(state, state.bot(bot_id)?, cx),
+        (None, Some(server_id), _) => {
             let server = state.server(Some(server_id)).filter(|_| shows_stats(state, server_id))?;
             crate::sidebar::stats_card(store, server, crate::sidebar::STATS_CHIP_WIDTH, room(open.chip, window), cx)
         }
-        (None, None) => {
+        (None, None, Some(group_id)) => {
+            group_details(state, known_group(state, group_id)?, room(open.chip, window), cx)
+        }
+        (None, None, None) => {
             let (agent, model) = parse(&open.url)?;
-            let state = store.read(cx);
             let server_id = state.selected_thread().map(|thread| thread.server_id.clone());
             details(state, server_id.as_deref(), agent, model, cx)
         }
@@ -224,6 +249,25 @@ fn details(store: &Store, server_id: Option<&str>, agent: Agent, model: &str, cx
     let name = offers.first().map_or_else(|| model.to_string(), |offer| offer.name.clone());
     let logo = logos::agent_icon(agent, HEADER_ICON, cx).into_any_element();
     info_card(name, Some(agent_name(agent).to_string()), Some(logo), cx).w(px(WIDTH)).child(info_section(lines, cx))
+}
+
+/// A server group's card, as the Mac's `ServerGroupCard`: the group with its icon, each of its
+/// servers with its icon and how it is, scrolling in a card at most `room` tall.
+fn group_details(store: &Store, group: &ServerGroup, room: Pixels, cx: &App) -> Div {
+    let c = colors(cx);
+    let members = group.members.iter().filter_map(|id| store.server(Some(id))).map(|server| {
+        let symbol =
+            icons::symbol(server.icon, ICON).when_some(server.down_tint(c), |symbol, tint| symbol.text_color(tint));
+        info_line(format!("{} · {}", server.short_name, server.group_line()), symbol, false, cx)
+    });
+    let label = store.group_label(group);
+    let icon = icons::symbol(crate::models::mention_icon(server_groups::icon(group), true), HEADER_ICON)
+        .text_color(c.foreground)
+        .into_any_element();
+    info_card(label, Some("Server Group".to_string()), Some(icon), cx)
+        .max_w(px(INFO_CARD_MAX_WIDTH))
+        .max_h(room)
+        .child(scrolling_info_section("server-group-members", members, room, cx))
 }
 
 /// A line of a card: its symbol, and its words, cut at their end unless it `wraps`.
@@ -296,7 +340,7 @@ mod tests {
 
     use motile_core::render::rows::ChipMember;
 
-    use super::{chip_url, member_of, member_url, parse, server_of};
+    use super::{chip_url, group_of, member_of, member_url, parse, server_chip_url, server_of};
 
     #[test]
     fn a_chip_s_address_names_the_agent_and_the_model() {
@@ -326,5 +370,20 @@ mod tests {
         assert_eq!(server_of("motile://server/ab12"), Some("ab12"));
         assert_eq!(server_of("motile://server/"), None);
         assert_eq!(server_of("motile://model/claude/claude-opus-5-5"), None);
+    }
+
+    #[test]
+    fn a_server_group_s_chip_s_address_names_the_group_not_a_server() {
+        let chip = |group: bool| motile_core::render::rows::ChipServer {
+            id: "5f1c-77ab".into(),
+            icon: "group".into(),
+            written: "[Minis](motile://server-group/5f1c-77ab)".into(),
+            group,
+        };
+        let url = server_chip_url(&chip(true));
+        assert_eq!((group_of(&url), server_of(&url)), (Some("5f1c-77ab"), None));
+        let url = server_chip_url(&chip(false));
+        assert_eq!((group_of(&url), server_of(&url)), (None, Some("5f1c-77ab")));
+        assert_eq!(group_of("motile://server-group/"), None);
     }
 }

@@ -341,7 +341,8 @@ impl Tools {
 
     /// The servers of the user's account: whether yours links to each, so that you can use it with
     /// `server` on the other tools, whether it answers, whether it is only on some of the time, and
-    /// how many of your server's agents work there now.
+    /// how many of your server's agents work there now. And its server groups with their members,
+    /// which start_agent and create_thread take as `server`.
     #[tool(name = "list_servers", annotations(title = "List servers", read_only_hint = true))]
     async fn list_servers(&self) -> CallToolResult {
         let listed = async { self.hub()?.list_servers().await };
@@ -408,7 +409,14 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<StartAgent>,
     ) -> CallToolResult {
-        answered(self.call(&parts, "start_agent", request.server.clone(), &request).await)
+        let started = async {
+            let mut request = request;
+            if let Some(placed) = self.hub()?.place_on_group(request.server.as_deref()).await? {
+                (request.server, request.server_group) = (placed.server, Some(placed.group));
+            }
+            self.call(&parts, "start_agent", request.server.clone(), &request).await
+        };
+        answered(started.await)
     }
 
     /// How the agents you started are doing, or any threads of your server, with the last reply of
@@ -516,7 +524,14 @@ impl Tools {
         Extension(parts): Extension<Parts>,
         Parameters(request): Parameters<CreateThread>,
     ) -> CallToolResult {
-        answered(self.call(&parts, "create_thread", request.server.clone(), &request).await)
+        let created = async {
+            let mut request = request;
+            if let Some(placed) = self.hub()?.place_on_group(request.server.as_deref()).await? {
+                (request.server, request.server_group) = (placed.server, Some(placed.group));
+            }
+            self.call(&parts, "create_thread", request.server.clone(), &request).await
+        };
+        answered(created.await)
     }
 
     /// Lists your server's threads, the last active first, or with `query` those whose messages
@@ -997,9 +1012,14 @@ pub struct UseLimitReset {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct StartAgent {
-    /// Another server of your account, by its name or key from list_servers, to do this there.
+    /// Another server of your account, by its name or key from list_servers, to do this there. Or
+    /// a server group, by its name or id, to start on the member that runs the fewest threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// The group `server` named, which the new thread was started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub server_group: Option<String>,
     /// Everything the agent needs to know to do the task. It sees nothing of your conversation.
     pub prompt: String,
     /// A few words its thread is called by.
@@ -1154,9 +1174,14 @@ pub struct StopAgent {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub struct CreateThread {
-    /// Another server of your account, by its name or key from list_servers, to do this there.
+    /// Another server of your account, by its name or key from list_servers, to do this there. Or
+    /// a server group, by its name or id, to start on the member that runs the fewest threads.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server: Option<String>,
+    /// The group `server` named, which the new thread was started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(skip)]
+    pub server_group: Option<String>,
     /// The thread's first message: everything its agent needs to know. It sees nothing of your
     /// conversation.
     pub prompt: String,

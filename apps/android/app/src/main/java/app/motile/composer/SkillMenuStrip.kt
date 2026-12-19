@@ -121,7 +121,7 @@ private fun SkillMenuRow(row: SkillRow) {
         when {
             member != null -> BotFace(member.drawing, member.color, iconSize(text = TextSize.Sm))
             row.mention is ModelMention -> AgentIcon(row.mention.agent, size = iconSize(text = TextSize.Sm))
-            row.mention is ServerMention -> Icon(row.mention.icon.symbol, iconSize(text = TextSize.Sm), color = palette.foreground)
+            row.mention is ServerMention -> Icon(row.mention.symbol, iconSize(text = TextSize.Sm), color = palette.foreground)
             thread != null -> ProjectIcon(store.project(thread.projectID), size = iconSize(text = TextSize.Sm))
             row.link != null -> Icon(row.symbol, iconSize(text = TextSize.Sm), color = palette.process)
             else -> Icon(if (skill) SkillChip.symbol else row.symbol, iconSize(text = TextSize.Sm), color = color)

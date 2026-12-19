@@ -34,26 +34,45 @@ struct ModelMention: Equatable {
     }
 }
 
-/// One of the account's servers a message names, `[studio](motile://server/<key>)`, which the core
-/// finds and the composer and the transcript show as a chip with the server's icon. In the
-/// transcript it opens the server's card.
+/// One of the account's servers a message names, `[studio](motile://server/<key>)`, or one of its
+/// server groups, `[Minis](motile://server-group/<id>)`, which the core finds and the composer and
+/// the transcript show as a chip with the server's or the group's icon. In the transcript it opens
+/// the server's or the group's card.
 struct ServerMention: Equatable {
+    /// The server's key, or the group's id.
     let id: String
-    let icon: ServerIcon
+    /// One of `ServerIcon`'s, or the group's own.
+    let icon: String
     /// The mention as the text writes it.
     let written: String
+    let group: Bool
 
     fileprivate static let prefix = "motile://server/"
+    fileprivate static let groupPrefix = "motile://server-group/"
 
-    init(id: String, icon: ServerIcon, written: String) {
+    init(id: String, icon: String, written: String, group: Bool) {
         self.id = id
         self.icon = icon
         self.written = written
+        self.group = group
     }
 
     init?(json: JSON?) {
         guard let json, !json.string("id").isEmpty else { return nil }
-        self.init(id: json.string("id"), icon: ServerIcon(name: json.string("icon")), written: json.string("written"))
+        self.init(id: json.string("id"), icon: json.string("icon"), written: json.string("written"), group: json.bool("group"))
+    }
+
+    var symbol: Symbol { ServerIcon(rawValue: icon)?.symbol ?? (group ? .group : .server) }
+
+    fileprivate var address: String { (group ? Self.groupPrefix : Self.prefix) + id + "/" + icon }
+
+    /// The server or the group a chip's address names, written as `written`.
+    fileprivate init?(address: String, written: String) {
+        let group = address.hasPrefix(Self.groupPrefix)
+        guard group || address.hasPrefix(Self.prefix) else { return nil }
+        let parts = address.dropFirst((group ? Self.groupPrefix : Self.prefix).count).split(separator: "/", maxSplits: 1)
+        guard parts.count == 2 else { return nil }
+        self.init(id: String(parts[0]), icon: String(parts[1]), written: written, group: group)
     }
 }
 
@@ -128,7 +147,7 @@ enum ChipMention: Equatable {
     var address: String {
         switch self {
         case .model(let model): model.address
-        case .server(let server): ServerMention.prefix + server.id + "/" + server.icon.rawValue
+        case .server(let server): server.address
         case .member(let member): MemberMention.prefix + member.botID
         }
     }
@@ -148,7 +167,7 @@ enum ChipMention: Equatable {
     var icon: SkillChip.Icon {
         switch self {
         case .model(let model): .picture(model.agent.logo(size: .sm))
-        case .server(let server): .symbol(server.icon.symbol)
+        case .server(let server): .symbol(server.symbol)
         case .member: .symbol(.botFace)
         }
     }
@@ -176,10 +195,8 @@ enum ChipMention: Equatable {
             self = .member(MemberMention(botID: String(address.dropFirst(MemberMention.prefix.count)), written: written))
             return
         }
-        guard address.hasPrefix(ServerMention.prefix) else { return nil }
-        let parts = address.dropFirst(ServerMention.prefix.count).split(separator: "/", maxSplits: 1)
-        guard parts.count == 2 else { return nil }
-        self = .server(ServerMention(id: String(parts[0]), icon: ServerIcon(name: String(parts[1])), written: written))
+        guard let server = ServerMention(address: address, written: written) else { return nil }
+        self = .server(server)
     }
 }
 

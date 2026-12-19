@@ -8791,6 +8791,32 @@ async fn an_agent_of_another_server_starts_a_thread_without_a_project_in_a_folde
 }
 
 #[tokio::test]
+async fn an_agent_given_a_server_group_starts_on_the_member_that_runs_the_fewest_threads() {
+    let (studio, workshop, connection, project) = linked_servers(&[]).await;
+    assert!(!studio.hub.links().unwrap().access.links_to(&studio.key(), &workshop.key()).await);
+    let group = json!([{"id": "g-1", "name": "Minis", "members": [studio.key(), workshop.key()]}]);
+    let groups = Preferences::from([("servers.groups".to_string(), Preference { value: group, changed_at: 1.0 })]);
+    for server in [&studio, &workshop] {
+        server.hub.set_preferences(groups.clone()).unwrap();
+        let access = &server.hub.links().unwrap().access;
+        assert!(access.links_to(&studio.key(), &workshop.key()).await, "members command each other unlinked");
+        assert!(access.links_to(&workshop.key(), &studio.key()).await);
+    }
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Watch the deploy").await;
+    thread_where(&mut list, |thread| thread.monitoring).await;
+
+    for named in ["Minis", "g-1"] {
+        let placed = studio.hub.place_on_group(Some(named)).await.unwrap().expect("it names the group");
+        assert_eq!((placed.server, placed.group.as_str()), (Some(workshop.key()), "g-1"));
+    }
+    assert!(studio.hub.place_on_group(Some("workshop")).await.unwrap().is_none(), "a server is no group");
+    let listed = studio.hub.list_servers().await.unwrap();
+    assert_eq!(listed["groups"], json!([{"id": "g-1", "name": "Minis", "members": ["studio", "workshop"]}]));
+}
+
+#[tokio::test]
 async fn an_agent_starts_an_agent_on_a_linked_server_and_waits_for_its_reply() {
     let (studio, workshop, connection, project) = linked_servers(&[(0, 1)]).await;
     let parent = send(&connection, None, new_thread_in(&project, AgentAccess::Full), "Ask another server").await;

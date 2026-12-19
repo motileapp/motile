@@ -46,6 +46,7 @@ import app.motile.commandpanel.CommandPanel
 import app.motile.core.AppStore
 import app.motile.core.LocalComposerScope
 import app.motile.core.MentionedModel
+import app.motile.core.serverGroup
 import app.motile.core.Appearance
 import app.motile.core.EngagedWindow
 import app.motile.core.CustomSnooze
@@ -76,6 +77,7 @@ import app.motile.theme.Theme
 import app.motile.sidebar.CustomSnoozeSheet
 import app.motile.sidebar.ServerStatsSheet
 import app.motile.transcript.ModelSheet
+import app.motile.transcript.ServerGroupSheet
 import app.motile.sidebar.UpdateByHandSheet
 import app.motile.thread.CommitSheet
 import app.motile.thread.MoveThreadSheet
@@ -121,6 +123,7 @@ private sealed interface RootSheet {
     data class SignIn(val request: ThreadSignIn) : RootSheet
     data class Update(val request: UpdateByHand) : RootSheet
     data class ServerStats(val server: Server) : RootSheet
+    data class ServerGroup(val group: app.motile.core.ServerGroup) : RootSheet
     data class Model(val mentioned: MentionedModel) : RootSheet
     data class MoveThread(val thread: ThreadInfo, val to: String?) : RootSheet
     data object NewBot : RootSheet
@@ -150,6 +153,7 @@ private val AppStore.sheet: RootSheet?
         signingInThread?.let { return RootSheet.SignIn(it) }
         updatingByHand?.let { return RootSheet.Update(it) }
         server(statsServerID)?.let { return RootSheet.ServerStats(it) }
+        chipServerGroup?.let { chip -> serverGroup(chip.id)?.let { return RootSheet.ServerGroup(it) } }
         mentionedModel?.let { return RootSheet.Model(it) }
         movingThread?.let { choice -> anyThread(choice.threadID)?.let { return RootSheet.MoveThread(it, choice.to) } }
         bot(chipBotID)?.let { return RootSheet.BotCard(it) }
@@ -174,6 +178,7 @@ private fun AppStore.closeSheet() {
         signingInThread != null -> signingInThread = null
         updatingByHand != null -> updatingByHand = null
         statsServerID != null -> statsServerID = null
+        chipServerGroup != null -> chipServerGroup = null
         mentionedModel != null -> mentionedModel = null
         movingThread != null -> movingThread = null
         chipBotID != null -> chipBotID = null
@@ -366,6 +371,7 @@ private fun Sheets(store: AppStore) {
                         is RootSheet.SignIn -> SignInAgainSheet(sheet.request)
                         is RootSheet.Update -> UpdateByHandSheet(sheet.request)
                         is RootSheet.ServerStats -> ServerStatsSheet(sheet.server)
+                        is RootSheet.ServerGroup -> ServerGroupSheet(sheet.group)
                         is RootSheet.Model -> ModelSheet(sheet.mentioned)
                         is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
                         RootSheet.NewBot -> NewBotSheet()

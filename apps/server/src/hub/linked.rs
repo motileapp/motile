@@ -37,7 +37,8 @@ const FIRST_RETRY: Duration = Duration::from_secs(1);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 const REASON_CHARS: usize = 300;
 const HOW_TO_USE: &str = "Give a motile tool `server`, a server's name or key, to use it on that server. A server \
-     this one doesn't link to asks the user to link them first.";
+     this one doesn't link to asks the user to link them first. Give start_agent or create_thread a group's name or id \
+     to start on the member that runs the fewest threads.";
 
 /// The agent that calls a `motile` tool: of one of this server's threads, or of a thread of the
 /// server `remote` names, which links to this one and calls over the link.
@@ -144,6 +145,7 @@ impl Hub {
         if self.links.set(links.clone()).is_err() {
             return;
         }
+        self.share_groups();
         tokio::spawn(self.clone().keep_link_use_told());
         tokio::spawn(self.clone().deliver_link_notices(links.clone()));
         tokio::spawn(self.clone().deliver_queued_updates(links.clone()));
@@ -342,6 +344,7 @@ impl Hub {
                 self.thread_queue(caller, request).await?
             }
             "list_projects" => self.projects_json().await,
+            super::server_groups::RUNNING_THREADS => json!({ "running": self.running_threads().await }),
             "add_project" => self.add_project_for(read(arguments)?).await?,
             "read_pull_request" => {
                 let mut request: ReadPullRequest = read(arguments)?;
@@ -780,7 +783,8 @@ impl Hub {
         Ok(())
     }
 
-    /// The account's servers, whether this one links to each, answers and has agents there.
+    /// The account's servers, whether this one links to each, answers and has agents there, and
+    /// its server groups.
     pub async fn list_servers(&self) -> anyhow::Result<Value> {
         let links = self.links().context(NO_LINKS)?;
         let me = links.me().to_string();
@@ -807,7 +811,11 @@ impl Hub {
                        "sometimes_off": server.sometimes_off, "agents": working.get(key).copied().unwrap_or(0)})
             })
             .collect();
-        Ok(json!({"servers": listed, "note": HOW_TO_USE}))
+        let groups = self.groups_json(&links).await;
+        if groups.is_empty() {
+            return Ok(json!({"servers": listed, "note": HOW_TO_USE}));
+        }
+        Ok(json!({"servers": listed, "groups": groups, "note": HOW_TO_USE}))
     }
 
     /// Has the thread wait for the user to move it to `server`; allowed, it moves once its turn ends.

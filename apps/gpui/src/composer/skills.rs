@@ -14,6 +14,7 @@ use gpui_kit::*;
 use motile_core::render::markdown::utf16_len;
 use motile_core::render::rows::{ChipMember, SkillChip};
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
+use motile_protocol::server_groups;
 
 use super::{Composer, strips};
 use crate::store::ComposerScope;
@@ -260,9 +261,11 @@ impl Composer {
                 let color = crate::ui::bot_face::face_color(&member.color, cx);
                 crate::ui::bot_face::bot_face(&member.drawing, color, size.side()).into_any_element()
             }
-            _ if let Some(server) = &row.server => icons::symbol(crate::models::server_icon_named(&server.icon), size)
-                .text_color(c.foreground)
-                .into_any_element(),
+            _ if let Some(server) = &row.server => {
+                icons::symbol(crate::models::mention_icon(&server.icon, server.group), size)
+                    .text_color(c.foreground)
+                    .into_any_element()
+            }
             (Some(model), _, _) => crate::ui::logos::agent_icon(model.agent, size, cx),
             (None, Some(link), _) => crate::transcript::thread_links::icon(&thread_address(link), size, c.process, cx),
             (None, None, "Motile") => icons::symbol(row.symbol.as_str(), size).text_color(c.process).into_any_element(),
@@ -453,7 +456,7 @@ pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
         return skill_chip::Kind::Model(mention.agent);
     }
     if let Some(mention) = motile_protocol::server_mentions::mentions(text).first().filter(|it| it.range.start == 0) {
-        return skill_chip::Kind::Server(server_icon(mention.key, cx));
+        return skill_chip::Kind::Server(server_icon(mention.key, mention.group, cx));
     }
     match text.chars().next() {
         Some('/') => skill_chip::Kind::Command,
@@ -464,10 +467,18 @@ pub(super) fn kind_of(token: &InlineToken, cx: &App) -> skill_chip::Kind {
     }
 }
 
-/// The icon of the account's server with that key, or the default one of a server it doesn't know.
-fn server_icon(key: &str, cx: &App) -> &'static str {
-    let store = crate::transcript::thread_links::store(cx);
-    store.and_then(|store| store.read(cx).server(Some(key)).map(|server| server.icon)).unwrap_or(DEFAULT_SERVER_ICON)
+/// The icon of the account's server with that key or of its group with that id, or the default one
+/// of what it doesn't know.
+fn server_icon(key: &str, group: bool, cx: &App) -> &'static str {
+    let Some(store) = crate::transcript::thread_links::store(cx) else {
+        return crate::models::mention_icon("", group);
+    };
+    let store = store.read(cx);
+    if group {
+        let icon = store.server_groups().iter().find(|it| it.id == key).map_or("", server_groups::icon);
+        return crate::models::mention_icon(icon, true);
+    }
+    store.server(Some(key)).map_or(DEFAULT_SERVER_ICON, |server| server.icon)
 }
 
 /// Makes chips of the `$name`s of `spans`, of the command and of the threads' links, that a space

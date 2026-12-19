@@ -439,7 +439,7 @@ fun MarkedText(
         drawFound(laid, found, style, palette)
         for (mark in marks) {
             val open = when (mark.tag) {
-                TextMarks.server -> store?.statsServerID == ServerMention.ofMark(mark.item)?.id
+                TextMarks.server -> ServerMention.ofMark(mark.item)?.let { (if (it.group) store?.chipServerGroup?.id else store?.statsServerID) == it.id } == true
                 TextMarks.model -> store?.mentionedModel?.mention == ModelMention.ofMark(mark.item)
                 TextMarks.member -> store?.chipBotID != null && store.chipBotID == (ChipMention.ofMark(mark.item) as? MemberMention)?.face?.botID
                 else -> false

@@ -66,14 +66,14 @@ struct InfoCard<Icon: View, Sections: View>: View {
 }
 
 /// Lays out an `InfoCard` without a width of its own as wide as what it holds, from its narrowest
-/// to its widest, and never wider than the room it is given.
+/// to its widest, and never wider than the room it is given, nor taller, where a section scrolls.
 private struct FittedWidth: Layout {
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let card = subviews.first else { return .zero }
         let natural = card.sizeThatFits(.unspecified).width
         let fitted = min(max(natural, InfoCardSize.minWidth), InfoCardSize.maxWidth)
         let width = min(fitted, proposal.width ?? .infinity)
-        return card.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        return card.sizeThatFits(ProposedViewSize(width: width, height: proposal.height))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -87,17 +87,28 @@ extension InfoCard where Icon == EmptyView {
     }
 }
 
-/// One of an `InfoCard`'s sections: a line across the card, then its lines or its button.
+/// One of an `InfoCard`'s sections: a line across the card, then its lines or its button. One that
+/// `scrolls` scrolls its lines where the window is too short, fading at the hidden ends.
 struct InfoSection<Content: View>: View {
+    private static var side: CGFloat { 12 }
+    private static var end: CGFloat { 10 }
+
+    var scrolls = false
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ThemeDivider()
-            VStack(alignment: .leading, spacing: 10) { content() }
-                .frame(minHeight: InfoCardSize.lineHeight, alignment: .leading)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
+            if scrolls {
+                FadingScroll(maxHeight: .infinity, padding: Self.end) { lines.padding(.horizontal, Self.side - Self.end) }
+            } else {
+                lines.padding(.horizontal, Self.side).padding(.vertical, Self.end)
+            }
         }
+    }
+
+    private var lines: some View {
+        VStack(alignment: .leading, spacing: 10) { content() }
+            .frame(minHeight: InfoCardSize.lineHeight, alignment: .leading)
     }
 }

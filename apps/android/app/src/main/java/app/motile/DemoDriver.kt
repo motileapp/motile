@@ -472,6 +472,7 @@ object DemoDriver {
                     store.showsThreadSettings = false
                     store.committingProject = null
                     store.statsServerID = null
+                    store.chipServerGroup = null
                     store.chipBotID = null
                     store.detailsThreadID = null
                     store.detailsGroupID = null

@@ -21,6 +21,7 @@ pub mod resets;
 pub mod screen;
 pub mod search;
 pub mod select;
+pub mod server_groups;
 pub mod server_mentions;
 pub mod skills;
 pub mod terminal;

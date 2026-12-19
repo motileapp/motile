@@ -180,6 +180,7 @@ const THREADS_LISTED: usize = 8;
 const THREAD_SYMBOL: &str = "message-square";
 const MODEL_SYMBOL: &str = "cpu";
 const SERVER_SYMBOL: &str = "server";
+const SERVER_GROUP_SYMBOL: &str = "group";
 const BOT_SYMBOL: &str = "bot";
 
 /// Motile's own commands, which start a side chat of the thread.
@@ -320,17 +321,21 @@ pub fn mention_menu(before_cursor: &str, offered: Mentionable<'_>) -> Option<Men
         }
     });
     let servers = server_mentions::fitting(&query, offered.servers).into_iter().map(|server| {
-        let written = motile_protocol::server_mentions::written(&server.id, &server.name);
+        let (source, symbol) = match server.group {
+            true => ("Server Group", SERVER_GROUP_SYMBOL),
+            false => ("Server", SERVER_SYMBOL),
+        };
+        let written = server.written();
         MenuRow {
             name: server.id.clone(),
             label: server.name.clone(),
-            description: server.os.clone(),
-            source: "Server".into(),
-            source_symbol: SERVER_SYMBOL,
-            symbol: SERVER_SYMBOL,
+            description: server.about.clone(),
+            source: source.into(),
+            source_symbol: symbol,
+            symbol,
             link: None,
             model: None,
-            server: Some(MenuServer { id: server.id.clone(), icon: server.icon.clone(), written }),
+            server: Some(MenuServer { id: server.id.clone(), icon: server.icon.clone(), written, group: server.group }),
             member: None,
         }
     });
@@ -670,7 +675,8 @@ mod tests {
             id: "ab12".into(),
             name: "studio".into(),
             icon: "mac-studio".into(),
-            os: "macOS 27.2".into(),
+            about: "macOS 27.2".into(),
+            group: false,
         }];
         let menu = mention_menu("run it on @stu", mentionable(&[], &[], &servers)).unwrap();
         assert_eq!(menu.typed, "@stu");
@@ -681,6 +687,25 @@ mod tests {
         );
         assert_eq!(server.written, "[studio](motile://server/ab12)");
         assert!(mention_menu("@", mentionable(&[], &[], &servers)).unwrap().rows.is_empty());
+    }
+
+    #[test]
+    fn an_at_lists_a_server_group_that_fits_and_picking_it_writes_the_group_s_link() {
+        let minis = KnownServer {
+            id: "g-1".into(),
+            name: "Minis".into(),
+            icon: "group".into(),
+            about: "ymini & ymini2".into(),
+            group: true,
+        };
+        let menu = mention_menu("run it on @min", mentionable(&[], &[], &[minis])).unwrap();
+        let row = &menu.rows[0];
+        let group = row.server.as_ref().unwrap();
+        assert_eq!(
+            (row.source.as_ref(), row.symbol, row.description.as_str(), group.group),
+            ("Server Group", "group", "ymini & ymini2", true)
+        );
+        assert_eq!(group.written, "[Minis](motile://server-group/g-1)");
     }
 
     #[test]

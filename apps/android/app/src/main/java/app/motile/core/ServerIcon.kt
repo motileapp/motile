@@ -17,6 +17,8 @@ enum class ServerIcon(val raw: String, val label: String, val symbol: Symbol) {
     Container("container", "Container", Symbol.Container);
 
     companion object {
-        fun of(raw: String): ServerIcon = entries.firstOrNull { it.raw == raw } ?: Server
+        fun of(raw: String): ServerIcon = named(raw) ?: Server
+
+        fun named(raw: String): ServerIcon? = entries.firstOrNull { it.raw == raw }
     }
 }

@@ -2670,6 +2670,9 @@ pub struct ChipServer {
     pub id: String,
     pub icon: String,
     pub written: String,
+    /// Whether it names a server group, whose id `id` is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group: bool,
 }
 
 /// The model a chip names: its agent and its id, the address that opens its card, and the mention
@@ -5289,7 +5292,7 @@ mod tests {
         );
 
         let workshop =
-            KnownServer { id: "w1".into(), name: "workshop".into(), icon: "pc-case".into(), os: String::new() };
+            KnownServer { id: "w1".into(), name: "workshop".into(), icon: "pc-case".into(), ..KnownServer::default() };
         assert!(transcript.set_places(Places { servers: vec![workshop], ..places(None, None) }).is_some());
         assert_eq!(
             (chip(&transcript)["label"].as_str(), chip(&transcript)["server"]["icon"].as_str()),

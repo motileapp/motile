@@ -101,7 +101,8 @@ data class SkillSpan(
         /** Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's or an answer's, or a model's, a server's or a bot's mention. */
         fun mayBeIn(text: String): Boolean =
             text.contains('$') || text.contains('@') || text.trimStart().startsWith('/') || text.contains(ThreadLink.SCHEME) || ChipQuote.mayBeIn(text) ||
-                text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://bot/")
+                text.contains("model:") || text.contains("](motile://server/") ||
+                text.contains("](motile://server-group/") || text.contains("](motile://bot/")
     }
 }
 

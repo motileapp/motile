@@ -93,6 +93,10 @@ struct TranscriptRepresentable {
             switch mention {
             case .model(let mentioned):
                 return AnyView(ModelCard(mention: mentioned, serverID: serverID).environment(store))
+            case .server(let mentioned) where mentioned.group:
+                return store.serverGroups.first { $0.id == mentioned.id }.map {
+                    AnyView(ServerGroupCard(group: $0).environment(store))
+                }
             case .server(let mentioned):
                 return store.server(mentioned.id).map { AnyView(ServerStatsCard(server: $0).environment(store)) }
             case .member(let mentioned):

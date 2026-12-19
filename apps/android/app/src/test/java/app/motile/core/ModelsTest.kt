@@ -2,6 +2,7 @@ package app.motile.core
 
 import app.motile.composer.ChipRange
 import app.motile.composer.SkillChip
+import app.motile.platform.Symbol
 import app.motile.settings.actionTitle
 import app.motile.settings.failureWarning
 import app.motile.settings.settingsDescription
@@ -461,7 +462,7 @@ class ModelsTest {
         )
         val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "Run it on $link", "skills" to listOf(chip)))?.kind as? RowModel.Kind.User
         val span = user?.text?.skills.orEmpty().single()
-        val server = ServerMention("ab12", ServerIcon.MacStudio, link)
+        val server = ServerMention("ab12", "mac-studio", link)
         assertEquals(ChipKind.Server, span.kind)
         assertEquals(server, span.mention)
         assertEquals(link, span.written)
@@ -469,6 +470,27 @@ class ModelsTest {
         assertEquals(TextMarks.server, TextMarks.of(span.kind))
         assertTrue(SkillSpan.mayBeIn("Run it on $link"))
         assertEquals(server, SkillRow(json("name" to "ab12", "label" to "studio", "server" to chip["server"])).mention)
+    }
+
+    @Test
+    fun aServerGroupAMessageNamesIsAChipWithItsIconThatKeepsItsLink() {
+        val id = "0b9f6c1e-4d2a-4f7e-9a3b-5c8d7e6f1a2b"
+        val link = "[Minis](motile://server-group/$id)"
+        val named = mapOf("id" to id, "icon" to "group", "written" to link, "group" to true)
+        val chip = mapOf("start" to 10, "len" to link.length, "name" to id, "label" to "Minis", "server" to named)
+        val user = RowModel.parse(json("id" to "u", "item" to "u", "kind" to "user", "text" to "Run it on $link", "skills" to listOf(chip)))?.kind as? RowModel.Kind.User
+        val span = user?.text?.skills.orEmpty().single()
+        val group = ServerMention(id, "group", link, group = true)
+        assertEquals(ChipKind.Server, span.kind)
+        assertEquals(group, span.mention)
+        assertEquals(Symbol.Group, group.symbol)
+        assertEquals("motile://server-group/$id/group $link", group.mark)
+        assertEquals(group, ChipMention.ofMark(group.mark))
+        assertTrue(SkillSpan.mayBeIn("Run it on $link"))
+        val mini = ServerMention(id, "mac-mini", link, group = true)
+        assertEquals(Symbol.MacMini, mini.symbol)
+        assertEquals(mini, ChipMention.ofMark(mini.mark))
+        assertEquals(mini, SkillRow(json("name" to id, "label" to "Minis", "server" to named + ("icon" to "mac-mini"))).mention)
     }
 
     @Test
