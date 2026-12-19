@@ -314,12 +314,11 @@ impl Cache {
     }
 
     pub fn seen_at(&self, thread_id: &str) -> Option<f64> {
-        self.connection()
-            .query_row("SELECT seen_at FROM threads WHERE id = ?1", [thread_id], |row| row.get(0))
-            .optional()
-            .ok()
-            .flatten()
-            .flatten()
+        let connection = self.connection();
+        let Ok(mut statement) = connection.prepare_cached("SELECT seen_at FROM threads WHERE id = ?1") else {
+            return None;
+        };
+        statement.query_row([thread_id], |row| row.get(0)).optional().ok().flatten().flatten()
     }
 
     /// When each thread was last looked at on this device.
