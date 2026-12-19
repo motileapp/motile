@@ -1138,6 +1138,120 @@ fn a_first_layout_of_three_to_six_keeps_cards_readable_on_a_mac_and_shown_on_a_p
     all_shown_apart(&board, 770.0, 440.0);
 }
 
+fn open_many(count: usize, width: f64, height: f64, map: Value) -> (Board, Value) {
+    let servers: Vec<Value> =
+        (0..count).map(|k| json!({ "id": format!("s{k}"), "name": format!("server {k}"), "online": true })).collect();
+    let links: Vec<Value> =
+        (1..count).map(|k| json!({ "from": format!("s{}", k - 1), "to": format!("s{k}") })).collect();
+    let open = json!({
+        "op": "open", "width": width, "height": height, "servers": servers, "links": links, "map": map,
+        "time": 0.0, "now": NOW,
+    });
+    let frame: Value = serde_json::from_str(&server_map_json(&open.to_string())).unwrap();
+    let mut board = Board { id: frame["id"].as_u64().unwrap(), time: 0.0 };
+    let frame = board.settle();
+    (board, frame)
+}
+
+#[test]
+fn any_number_of_servers_opens_and_arranges_with_every_card_in_view() {
+    for count in [5, 8, 12, 20] {
+        for (width, height) in [(770.0, 440.0), (402.0, 760.0), (360.0, 400.0)] {
+            let (mut board, frame) = open_many(count, width, height, Value::Null);
+            let zoom = frame["zoom"].as_f64().unwrap();
+            all_shown_apart(&board, width, height);
+            let readable = match (count, width > 700.0 || height > 700.0) {
+                (..=8, true) => 0.5,
+                (..=12, true) => 0.45,
+                (..=8, false) => 0.4,
+                _ => 0.2,
+            };
+            assert!(zoom >= readable, "{count} servers in {width} × {height} open at {zoom}");
+            board.command(json!({ "name": "arrange" }));
+            board.settle();
+            all_shown_apart(&board, width, height);
+        }
+    }
+}
+
+#[test]
+fn a_map_spread_too_far_still_fits_every_card_and_zooms_by_hand_as_far() {
+    let positions: serde_json::Map<String, Value> =
+        (0..8).map(|k| (format!("s{k}"), json!([k as f64 * 700.0, (k % 3) as f64 * 900.0]))).collect();
+    let (mut board, frame) = open_many(8, 402.0, 760.0, json!({ "positions": positions, "changed_at": NOW }));
+    let fitted = frame["zoom"].as_f64().unwrap();
+    assert!(fitted < 0.5, "{fitted}");
+    all_shown_apart(&board, 402.0, 760.0);
+    board.ask(json!({ "op": "pinch", "x": 200, "y": 300, "scale": 0.1 }));
+    assert!((board.settle()["zoom"].as_f64().unwrap() - fitted).abs() < 1e-6, "no further than fitting");
+    board.ask(json!({ "op": "pinch", "x": 200, "y": 300, "scale": 1.1 }));
+    assert!(board.settle()["zoom"].as_f64().unwrap() > fitted, "and back in without a jump");
+}
+
+#[test]
+fn a_new_server_joins_the_others_beside_them() {
+    let positions: serde_json::Map<String, Value> =
+        (0..7).map(|k| (format!("s{k}"), json!([(k % 2) as f64 * 480.0 - 240.0, (k / 2) as f64 * 220.0]))).collect();
+    let (board, _) = open_many(9, 402.0, 760.0, json!({ "positions": positions, "changed_at": NOW }));
+    all_shown_apart(&board, 402.0, 760.0);
+    let at = |id: &str| board.with(|canvas| canvas.card(id).unwrap().at.target());
+    for id in ["s7", "s8"] {
+        let nearest = (0..9)
+            .map(|k| format!("s{k}"))
+            .filter(|other| other != id)
+            .map(|other| (at(&other) - at(id)).hypot())
+            .fold(f64::MAX, f64::min);
+        assert!(nearest < 500.0, "{id} lies {nearest} from the nearest");
+    }
+}
+
+#[test]
+fn fitting_shows_the_links_that_go_round_the_cards_with_room_around_them() {
+    let servers = json!([
+        { "id": "a", "name": "a", "online": true }, { "id": "b", "name": "b", "online": true },
+        { "id": "c", "name": "c", "online": true }, { "id": "d", "name": "d", "online": true },
+    ]);
+    let links = json!([
+        { "from": "a", "to": "d" }, { "from": "d", "to": "a" }, { "from": "a", "to": "c" }, { "from": "b", "to": "d" },
+    ]);
+    let map = json!({
+        "positions": { "a": [0.0, -360.0], "b": [0.0, -120.0], "c": [0.0, 120.0], "d": [0.0, 360.0] },
+        "changed_at": NOW,
+    });
+    let (width, height) = (402.0, 1000.0);
+    let (mut board, _) = Board::open(servers, links, json!({ "width": width, "height": height, "map": map }));
+    let outside = |board: &Board| {
+        board.with(|canvas| {
+            let cards = canvas.cards.iter().map(|card| card.shape(0.0).rect()).reduce(|a, b| a.union(b)).unwrap();
+            canvas.lines().iter().flat_map(|line| line.route.points.clone()).any(|p| !cards.contains(p))
+        })
+    };
+    assert!(outside(&board), "some link goes round outside the cards");
+    let in_view = |board: &Board| {
+        board.with(|canvas| {
+            let padding = super::arrange::padding(width, height) - 1.0;
+            canvas.lines().iter().flat_map(|line| line.route.points.clone()).all(|p| {
+                let at = canvas.view_of(p);
+                at.x >= padding && at.x <= width - padding && at.y >= padding && at.y <= height - padding
+            })
+        })
+    };
+    assert!(in_view(&board), "opening shows every link with room around it");
+    board.ask(json!({ "op": "pinch", "x": 200, "y": 500, "scale": 3.0 }));
+    board.settle();
+    board.command(json!({ "name": "fit" }));
+    board.settle();
+    assert!(in_view(&board), "and so does Fit");
+    board.ask(json!({ "op": "scroll", "x": 200, "y": 500, "dx": 300, "dy": 0 }));
+    board.settle();
+    board.ask(json!({ "op": "shown" }));
+    board.settle();
+    assert!(in_view(&board), "and closing the full screen, back to the preview");
+    board.command(json!({ "name": "arrange" }));
+    board.settle();
+    assert!(in_view(&board), "and Arrange, once the cards come to rest");
+}
+
 fn grid_board() -> Board {
     let servers = json!([
         { "id": "s", "name": "studio", "online": true },

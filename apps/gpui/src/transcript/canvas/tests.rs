@@ -55,7 +55,7 @@ impl Render for Shot {
         div().size_full().bg(palette.surface.color(palette.colors)).child(
             canvas(
                 |_, _, _| {},
-                move |bounds, _, window, cx| paint_scene(&prepared, bounds.origin, &palette, hover, window, cx),
+                move |bounds, _, window, cx| paint_scene(&prepared, bounds.origin, &palette, hover, 0., window, cx),
             )
             .size_full(),
         )

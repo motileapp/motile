@@ -127,11 +127,13 @@ pub enum Button {
 }
 
 const HISTORY: usize = 100;
-pub const ZOOM_MIN: f64 = 0.5;
+pub const ZOOM_MIN: f64 = arrange::READABLE;
 pub const ZOOM_MAX: f64 = 2.0;
 const ZOOM_STEP: f64 = 1.25;
-/// Fitting never zooms in further.
+/// Fitting never zooms in further, and zooms out past `ZOOM_MIN` as far as this when every card
+/// needs it; zooming by hand then goes as far.
 const FIT_MAX: f64 = 1.0;
+const FIT_MIN: f64 = 0.02;
 /// The size of the bar over a selected link, which the client centres on its point.
 const LINK_BAR: Vec2 = Vec2::new(330.0, 36.0);
 /// Between the bar and the link, the cards and the view's free edges.
@@ -149,6 +151,8 @@ pub const END_HANDLE: f64 = 18.0;
 pub const SOCKET_RADIUS: f64 = 3.0;
 /// How far either lane of a two-way pair runs from the pair's middle, in world points.
 pub const LANE: f64 = 4.5;
+/// How far a line's sockets and heads reach beside its route, in world points.
+const LINE_REACH: f64 = 4.0;
 /// How many times the links are routed again with bends where a straight run planned for them
 /// couldn't stay straight once the ends were spread along their sides.
 const LEVEL_RETRIES: usize = 3;
@@ -894,11 +898,15 @@ impl Canvas {
             }
             return;
         }
-        for id in unplaced {
-            let placed: Vec<Point> =
-                self.cards.iter().filter(|card| card.server.id != id).map(|card| card.at.target()).collect();
-            let at = arrange::beside(&placed, self.tallest());
-            if let Some(card) = self.card_mut(&id) {
+        for (k, id) in unplaced.iter().enumerate() {
+            let placed: Vec<Point> = self
+                .cards
+                .iter()
+                .filter(|card| !unplaced[k..].contains(&card.server.id))
+                .map(|card| card.at.target())
+                .collect();
+            let at = arrange::beside(&placed, self.room(), self.tallest());
+            if let Some(card) = self.card_mut(id) {
                 card.at.set(on_grid(at));
             }
         }
@@ -1027,14 +1035,28 @@ impl Canvas {
         Some(Rect::new(self.size.x / 2.0 - half, 0.0, self.size.x / 2.0 + half, HINT_ROOM))
     }
 
-    /// Fitting the cards in `area` with its padding: the pan and the zoom.
+    /// What fitting shows: every card and group frame where it is going and, once the cards rest,
+    /// every link's lanes with their ends and heads.
+    fn shown_bounds(&self) -> Option<Rect> {
+        let blocks = self.blocks().into_iter().reduce(|bounds, rect| bounds.union(rect))?;
+        if self.cards.iter().any(|card| card.at.moving()) {
+            return Some(blocks);
+        }
+        let points = self.lines().into_iter().flat_map(|line| line.route.points);
+        let Some(lines) = points.map(|p| Rect::from_points(p, p)).reduce(|bounds, rect| bounds.union(rect)) else {
+            return Some(blocks);
+        };
+        Some(blocks.union(lines.inflate(LINE_REACH, LINE_REACH)))
+    }
+
+    /// Fitting the cards and their links in `area` with its padding: the pan and the zoom.
     fn fitting_in(&self, area: Rect) -> (Vec2, f64) {
-        let Some(bounds) = self.blocks().into_iter().reduce(|bounds, rect| bounds.union(rect)) else {
+        let Some(bounds) = self.shown_bounds() else {
             return (area.center().to_vec2(), 1.0);
         };
         let padding = arrange::padding(area.width(), area.height());
         let room = Vec2::new((area.width() - padding * 2.0).max(1.0), (area.height() - padding * 2.0).max(1.0));
-        let zoom = (room.x / bounds.width()).min(room.y / bounds.height()).clamp(ZOOM_MIN, FIT_MAX);
+        let zoom = (room.x / bounds.width()).min(room.y / bounds.height()).clamp(FIT_MIN, FIT_MAX);
         (area.center().to_vec2() - bounds.center().to_vec2() * zoom, zoom)
     }
 
@@ -1062,9 +1084,14 @@ impl Canvas {
         }
     }
 
+    /// The least zoom: `ZOOM_MIN`, or less when fitting every card takes less.
+    fn zoom_floor(&self) -> f64 {
+        self.fitting().1.min(ZOOM_MIN)
+    }
+
     /// Zooms by `factor` keeping the world under `at` (in the view) there.
     pub fn zoom_at(&mut self, at: Point, factor: f64) {
-        let zoom = (self.zoom.value * factor).clamp(ZOOM_MIN, ZOOM_MAX);
+        let zoom = (self.zoom.value * factor).clamp(self.zoom_floor(), ZOOM_MAX);
         let world = self.world_of(at);
         self.zoom.set(zoom);
         self.pan.set(at - world.to_vec2() * zoom);
@@ -1073,7 +1100,7 @@ impl Canvas {
 
     /// Springs to `zoom` about the middle of the view.
     fn zoom_to(&mut self, zoom: f64) {
-        let zoom = zoom.clamp(ZOOM_MIN, ZOOM_MAX);
+        let zoom = zoom.clamp(self.zoom_floor(), ZOOM_MAX);
         let middle = self.area().center();
         let world = (middle - self.pan.target()) / self.zoom.target;
         self.zoom.to(zoom);
@@ -1654,6 +1681,7 @@ impl Canvas {
     pub fn advance(&mut self, time: f64) {
         let seconds = (time - self.time).clamp(0.0, 0.1);
         self.time = self.time.max(time);
+        let settling = self.cards.iter().any(|card| card.at.moving());
         if seconds > 0.0 {
             self.pan.step(seconds);
             self.zoom.step(seconds);
@@ -1666,6 +1694,9 @@ impl Canvas {
             if let Some(Gesture::Connect { end, .. } | Gesture::Reconnect { end, .. }) = &mut self.gesture {
                 end.step(seconds);
             }
+        }
+        if settling && self.fitted && self.gesture.is_none() && !self.cards.iter().any(|card| card.at.moving()) {
+            self.fit(true);
         }
         let now = self.time;
         if self.retract.as_ref().is_some_and(|retract| now >= retract.start + RETRACT) {
@@ -3011,7 +3042,7 @@ impl Canvas {
         items.push(item(Command::UnlinkAll, "Disconnect all", "unlink", !self.links.is_empty(), 0));
         items.push(item(Command::Arrange, "Arrange", "layout-grid", self.cards.len() >= 2, 0));
         if !self.touch {
-            items.push(item(Command::ZoomOut, "Zoom out", "zoom-out", self.zoom.target > ZOOM_MIN + 1e-6, 1));
+            items.push(item(Command::ZoomOut, "Zoom out", "zoom-out", self.zoom.target > self.zoom_floor() + 1e-6, 1));
             items.push(item(Command::ZoomIn, "Zoom in", "zoom-in", self.zoom.target < ZOOM_MAX - 1e-6, 1));
         }
         items.push(item(Command::Fit, "Fit", "maximize", !self.cards.is_empty(), 1));

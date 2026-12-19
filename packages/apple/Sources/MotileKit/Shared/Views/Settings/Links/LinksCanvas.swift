@@ -8,12 +8,10 @@ struct LinksCanvas: View {
     let model: LinksCanvasModel
     /// Takes the pointer and fingers, with its toolbar; else it is a preview that only shows.
     var interactive = true
-    /// Opens the canvas over the whole screen, from a phone's preview of it.
+    /// Opens the canvas over the whole screen or window, from its preview.
     var expand: (() -> Void)?
     /// Closes the canvas that is over the whole screen.
     var close: (() -> Void)?
-    /// Opens the canvas over the whole window, from the Mac's settings.
-    var enlarge: (() -> Void)?
     /// The corners of the card it lies in, which its own view is cut to as well.
     var radius: CGFloat = 0
     /// It fills the window or the screen, where a mouse's wheel zooms it as with ⌘.
@@ -122,10 +120,6 @@ struct LinksCanvas: View {
             ActionButton(icon: .shrink, help: "Exit full screen", variant: .ghost, action: close)
                 .padding(6)
                 .control("close", of: model)
-        } else if let enlarge {
-            ActionButton(icon: .expand, help: "Full screen", variant: .ghost, action: enlarge)
-                .padding(6)
-                .control("enlarge", of: model)
         }
     }
 }
@@ -171,9 +165,9 @@ private struct LinksCanvasHost {
     func update(_ view: LinksCanvasView) {
         #if os(iOS)
         view.isUserInteractionEnabled = interactive
-        #endif
-        #if os(iOS)
         view.cellRadius = cellRadius
+        #else
+        view.takesInput = interactive
         #endif
         view.round(radius)
         view.wheelZooms = fills
@@ -432,7 +426,6 @@ struct LinksCard: View {
     let model: LinksCanvasModel
     let height: CGFloat
     var expand: (() -> Void)?
-    var enlarge: (() -> Void)?
     @State private var cornerRadius = Self.radius
 
     var body: some View {
@@ -443,7 +436,7 @@ struct LinksCard: View {
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             LinksCanvas(
-                model: model, interactive: expand == nil, expand: expand, enlarge: enlarge, radius: Self.radius,
+                model: model, interactive: expand == nil, expand: expand, radius: Self.radius,
                 cellRadius: { cornerRadius = $0 }
             )
                 .frame(height: height)
@@ -476,7 +469,7 @@ struct LinksPane: View {
                 .frame(height: height)
                 .card()
         } else {
-            LinksCard(model: store.linksCanvas, height: height, enlarge: { store.linksFullScreen = true })
+            LinksCard(model: store.linksCanvas, height: height, expand: { store.linksFullScreen = true })
         }
     }
 }

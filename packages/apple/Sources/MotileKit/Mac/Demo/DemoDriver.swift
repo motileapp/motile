@@ -707,8 +707,8 @@ private final class Demo {
         }
     }
 
-    /// Settings > Servers' links canvas, and with a second server, every state of it, the link
-    /// card in a thread and the move sheet. The account's links are put back as they were.
+    /// Settings > Servers' links canvas, and with a second server, every state of it over the whole
+    /// window, the link card in a thread and the move sheet. The account's links are put back as they were.
     private func links() async {
         store.openSettings(.servers, target: "links")
         await wait(1.5)
@@ -716,6 +716,8 @@ private final class Demo {
         let names = store.linkableServers.prefix(2).map(\.shortName)
         guard names.count == 2, LinksCanvasModel.shown != nil else { return }
         let kept = store.serverLinks.linksJSON
+        store.linksFullScreen = true
+        await wait(1)
         let pair = "\(names[0]) \(names[1])"
         let steps: [(step: String, shot: String?)] = [
             ("unlink", nil), ("drag \(pair)", "11-links-drag-snapped"), ("both", "11-links-drag-both-ways"),
@@ -728,6 +730,7 @@ private final class Demo {
             if let shot { await shoot(shot) }
         }
         store.setServerLinks(kept)
+        store.linksFullScreen = false
         await wait(0.5)
         guard let thread = store.selectedThread ?? store.allThreads.first else { return }
         store.closeSettings()
