@@ -7,6 +7,8 @@
 #   scripts/dev-app.sh           build, start what isn't running, open the client
 #   scripts/dev-app.sh --stop    shut the simulator down, stop the servers and PostgreSQL
 #
+# The Swift is optimized, the app's and MotileKit's, as in the shipped app, so that the client's speed
+# is close to what users get; the project's Debug configuration, for Xcode, stays unoptimized.
 # MOTILE_SIM names the simulator (default "iPhone 17"), as `xcrun simctl list devices` does.
 # Needs Xcode 26 or later, Rust with the aarch64-apple-ios-sim target, and PostgreSQL.
 set -euo pipefail
@@ -24,7 +26,7 @@ fi
 start_stack
 
 echo "▸ Building the client…"
-if ! xcodebuild -project Motile.xcodeproj -scheme Motile -configuration Debug \
+if ! xcodebuild -project Motile.xcodeproj -scheme Motile -configuration Debug SWIFT_OPTIMIZATION_LEVEL=-O \
     -destination "platform=iOS Simulator,name=$SIM" -derivedDataPath build/derived build > "$DEV/ios-build.log" 2>&1; then
     grep -E "error:" "$DEV/ios-build.log" | sort -u >&2
     exit 1
