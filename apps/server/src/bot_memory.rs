@@ -918,7 +918,7 @@ impl Store {
 
     /// The thread's turns a journal is yet to have, the first first.
     pub fn pending_journal(&self, thread_id: &str) -> rusqlite::Result<Vec<Pending>> {
-        let connection = self.connection();
+        let connection = self.reader();
         let mut statement = connection.prepare(
             "SELECT thread_id, turn_id, status, summary, ended_at FROM journal_outbox WHERE thread_id = ?1
              ORDER BY ended_at",

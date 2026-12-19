@@ -6169,6 +6169,10 @@ impl Hub {
         // usage limit stopped it all.
         let settles =
             events.iter().any(|event| matches!(event, AgentEvent::Completed { .. } | AgentEvent::Background(_)));
+        // Streamed text changes nothing the agent that started the thread sees, unless it starts a reply.
+        let streams_only = live.stored.thread.started_from().is_some()
+            && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. }));
+        let seen = streams_only.then(|| children::seen_by_parent(live)).flatten();
         for event in events {
             let ended = ended_tool(&event);
             if let Err(error) = self.apply_event(live, event) {
@@ -6184,7 +6188,7 @@ impl Hub {
         }
         self.answer_askers(live);
         self.read_changes(live);
-        if live.stored.thread.started_from().is_some() {
+        if live.stored.thread.started_from().is_some() && (seen.is_none() || seen != children::seen_by_parent(live)) {
             let _ = self.children_changed.send(thread_id.to_string());
         }
         if was_running && !live.stored.thread.running {
