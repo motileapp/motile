@@ -580,6 +580,25 @@ impl Place {
     }
 }
 
+/// The thread's items with the loaded ones in place of the cached, in order.
+fn loaded_over_cached(mut items: Vec<Item>, loaded: Vec<Item>) -> Vec<Item> {
+    let mut indices = HashMap::with_capacity(items.len() + loaded.len());
+    for (index, item) in items.iter().enumerate() {
+        indices.entry(item.id.clone()).or_insert(index);
+    }
+    for item in loaded {
+        match indices.get(&item.id) {
+            Some(&index) => items[index] = item,
+            None => {
+                indices.insert(item.id.clone(), items.len());
+                items.push(item);
+            }
+        }
+    }
+    items.sort_by_key(|item| item.seq);
+    items
+}
+
 /// Puts the cache's earlier pages in front of the transcript until it has the item at `seq`, or
 /// the cache has no more before a gap.
 fn load_back_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, earlier: &mut bool, seq: u64) {
@@ -5114,18 +5133,12 @@ impl Core {
         let find = match open.find.as_mut() {
             Some(find) => find,
             None => {
-                let mut items = self.cache.thread_items(thread_id);
-                for item in open.transcript.items() {
-                    match items.iter().position(|cached| cached.id == item.id) {
-                        Some(index) => items[index] = item.clone(),
-                        None => items.push(item.clone()),
-                    }
-                }
-                items.sort_by_key(|item| item.seq);
+                let (cached, loaded) = (self.cache.thread_items(thread_id), open.transcript.items().to_vec());
                 let (inputs, thread_id, cwd) =
                     (self.inputs.clone(), thread_id.to_string(), open.transcript.cwd().to_string());
                 let changes_hidden = open.transcript.changes_hidden();
                 tokio::task::spawn_blocking(move || {
+                    let items = loaded_over_cached(cached, loaded);
                     let entries = find::index(&items, &cwd, changes_hidden);
                     let _ = inputs.send(Input::FindIndexed { thread_id, entries });
                 });
@@ -9333,6 +9346,27 @@ fn runs_no_programs(info: Option<&ServerInfo>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finding_reads_the_loaded_items_over_the_cached_in_order() {
+        let item = |id: &str, seq: u64, text: &str| -> Item {
+            serde_json::from_value(json!({
+                "type": "user", "text": text, "attachments": [], "id": id, "seq": seq, "rev": seq, "created_at": 0.0,
+            }))
+            .unwrap()
+        };
+        let cached = vec![item("a", 1, "old"), item("c", 3, "old")];
+        let loaded = vec![item("c", 3, "new"), item("b", 2, "new"), item("d", 4, "new")];
+        let texts: Vec<(String, String)> = loaded_over_cached(cached, loaded)
+            .into_iter()
+            .map(|item| match item.kind {
+                ItemKind::User { text, .. } => (item.id, text),
+                _ => unreachable!(),
+            })
+            .collect();
+        let expected = [("a", "old"), ("b", "new"), ("c", "new"), ("d", "new")];
+        assert_eq!(texts, expected.map(|(id, text)| (id.to_string(), text.to_string())));
+    }
 
     #[test]
     fn a_server_shows_the_icon_chosen_for_it_else_the_one_its_machine_says_it_is() {

@@ -4,6 +4,9 @@
 //! Markdown, its code and its errors. So are the lines across a thread: where it compacted, where
 //! it went on with another model, and the files each turn changed.
 
+use std::cmp::Ordering;
+use std::collections::HashMap;
+
 use motile_protocol::search::{Folded, fold_char};
 use motile_protocol::wire::{Item, ItemKind, PLAN_TOOL};
 use serde::Serialize;
@@ -55,6 +58,8 @@ pub struct Find {
     query: String,
     phrase: Option<Folded>,
     entries: Vec<Entry>,
+    /// Each row's index in `entries`, by its id.
+    indices: HashMap<String, usize>,
     /// The current match by its row and start, which stays on it while what is around it changes.
     current: Option<(String, u32)>,
     /// Whether the thread's rows have been read.
@@ -69,7 +74,8 @@ pub fn index(items: &[Item], cwd: &str, changes_hidden: bool) -> Vec<Entry> {
     let mut entries = Vec::new();
     for item in items.iter().filter(|item| searched(item)) {
         for row in rows::searched_rows(item, cwd, changes_hidden) {
-            entries.extend(entry(item.seq, &row));
+            let Some(text) = rows::searched_text(&row) else { continue };
+            entries.push(entry(item.seq, &row, text.into_owned()));
         }
     }
     entries
@@ -88,9 +94,8 @@ fn searched(item: &Item) -> bool {
     }
 }
 
-fn entry(seq: u64, row: &Row) -> Option<Entry> {
-    let text = rows::searched_text(row)?.to_string();
-    Some(Entry {
+fn entry(seq: u64, row: &Row, text: String) -> Entry {
+    Entry {
         seq,
         block: block(&row.id),
         row_id: row.id.clone(),
@@ -98,7 +103,7 @@ fn entry(seq: u64, row: &Row) -> Option<Entry> {
         folded: Folded::new(&text),
         text,
         hits: Vec::new(),
-    })
+    }
 }
 
 /// Where `quote` is in `text`, whatever its case, accents and spaces, `[start, length]` in UTF-16
@@ -138,6 +143,10 @@ impl Find {
 
     /// Takes the thread's rows once they are read, and keeps the current match where it was.
     pub fn set_entries(&mut self, entries: Vec<Entry>) {
+        self.indices.clear();
+        for (index, entry) in entries.iter().enumerate() {
+            self.indices.entry(entry.row_id.clone()).or_insert(index);
+        }
         self.entries = entries;
         self.ready = true;
         self.match_all();
@@ -153,54 +162,58 @@ impl Find {
         self.query = query.to_string();
         self.phrase = Some(Folded::new(query.trim())).filter(|phrase| !phrase.is_empty());
         self.match_all();
-        let hits = self.hits();
         if let Some(item) = item {
-            let in_item = hits.iter().find(|hit| hit.item_id == item).filter(|_| self.ready);
-            self.current = in_item.map(|hit| (hit.row_id.clone(), hit.start));
+            let in_item = self.entries.iter().find(|entry| entry.item_id == item && !entry.hits.is_empty());
+            let in_item = in_item.filter(|_| self.ready);
+            self.current = in_item.map(|entry| (entry.row_id.clone(), entry.hits[0][0]));
             return self.current != before;
         }
-        let next = {
-            let from = from.unwrap_or((0, 0, 0));
-            let at = |hit: &&Hit| self.at_of(hit).is_some_and(|at| at >= from);
-            hits.iter().find(at).or(hits.first())
-        };
-        self.current = next.map(|hit| (hit.row_id.clone(), hit.start));
+        self.current = self.first_from(from);
         self.current != before
     }
 
     /// Moves to the next match, or with `back` the one before, round from either end.
     pub fn step(&mut self, back: bool) -> bool {
-        let hits = self.hits();
-        if hits.is_empty() {
+        let count = self.count();
+        if count == 0 {
             return false;
         }
-        let count = hits.len();
         let next = match self.current_index() {
             Some(at) if back => (at + count - 1) % count,
             Some(at) => (at + 1) % count,
             None if back => count - 1,
             None => 0,
         };
-        self.current = Some((hits[next].row_id.clone(), hits[next].start));
+        self.current = self.nth(next);
         true
     }
 
     /// Takes a row as it is now, after it grew or came in. The current match stays on its place.
     pub fn update(&mut self, seq: u64, row: &Row) {
-        let Some(mut new) = entry(seq, row) else { return };
+        let Some(text) = rows::searched_text(row) else { return };
+        let index = self.index_of(&row.id);
+        if index.and_then(|index| self.entries.get(index)).is_some_and(|entry| entry.text == text) {
+            return self.settle_current();
+        }
+        let mut new = entry(seq, row, text.into_owned());
         if let Some(phrase) = &self.phrase {
             new.hits = hits_in(&new.text, &new.folded, phrase);
         }
-        let key = (new.seq, new.block);
-        match self.entries.iter().position(|entry| entry.row_id == new.row_id) {
-            Some(index) if self.entries[index].text == new.text => {}
+        match index {
             Some(index) => self.entries[index] = new,
-            None => {
-                let at = self.entries.partition_point(|entry| (entry.seq, entry.block) < key);
-                self.entries.insert(at, new);
-            }
+            None => self.insert(new),
         }
         self.settle_current();
+    }
+
+    fn insert(&mut self, new: Entry) {
+        let key = (new.seq, new.block);
+        let at = self.entries.partition_point(|entry| (entry.seq, entry.block) < key);
+        if at < self.entries.len() {
+            self.indices.values_mut().filter(|index| **index >= at).for_each(|index| *index += 1);
+        }
+        self.indices.insert(new.row_id.clone(), at);
+        self.entries.insert(at, new);
     }
 
     /// Every match, in the thread's order.
@@ -223,19 +236,15 @@ impl Find {
 
     pub fn current_index(&self) -> Option<usize> {
         let (row_id, start) = self.current.as_ref()?;
-        let mut index = 0;
-        for entry in &self.entries {
-            if entry.row_id == *row_id {
-                return entry.hits.iter().position(|hit| hit[0] == *start).map(|at| index + at);
-            }
-            index += entry.hits.len();
-        }
-        None
+        let index = self.index_of(row_id)?;
+        let (before, from) = self.entries.split_at(index);
+        let at = from.first()?.hits.iter().position(|hit| hit[0] == *start)?;
+        Some(before.iter().map(|entry| entry.hits.len()).sum::<usize>() + at)
     }
 
     pub fn current(&self) -> Option<Hit> {
         let (row_id, start) = self.current.as_ref()?;
-        let entry = self.entries.iter().find(|entry| entry.row_id == *row_id)?;
+        let entry = self.entry(row_id)?;
         let [start, len] = *entry.hits.iter().find(|hit| hit[0] == *start)?;
         Some(Hit { row_id: row_id.clone(), item_id: entry.item_id.clone(), seq: entry.seq, start, len })
     }
@@ -268,33 +277,52 @@ impl Find {
 
     /// Keeps the current match on its place, or the first match after it once it is gone.
     fn settle_current(&mut self) {
-        let Some((row_id, start)) = self.current.clone() else { return };
-        let still = self
-            .entries
-            .iter()
-            .find(|entry| entry.row_id == row_id)
-            .is_some_and(|entry| entry.hits.iter().any(|hit| hit[0] == start));
-        if still {
+        let Some((row_id, start)) = self.current.as_ref() else { return };
+        let entry = self.entry(row_id);
+        if entry.is_some_and(|entry| entry.hits.iter().any(|hit| hit[0] == *start)) {
             return;
         }
-        let from = self.place_of(&row_id).map(|(seq, block)| (seq, block, start));
-        let hits = self.hits();
-        let after = |hit: &&Hit| from.is_none_or(|from| self.at_of(hit) >= Some(from));
-        let next = hits.iter().find(after).or(hits.first());
-        self.current = next.map(|hit| (hit.row_id.clone(), hit.start));
+        let from = entry.map(|entry| (entry.seq, entry.block, *start));
+        self.current = self.first_from(from);
+    }
+
+    /// The first match at or after `from` in the thread's order, else the first of all.
+    fn first_from(&self, from: Option<At>) -> Option<(String, u32)> {
+        let (seq, block, start) = from.unwrap_or((0, 0, 0));
+        let after = self.entries.iter().find_map(|entry| {
+            let hit = match (entry.seq, entry.block).cmp(&(seq, block)) {
+                Ordering::Less => None,
+                Ordering::Equal => entry.hits.iter().find(|hit| hit[0] >= start),
+                Ordering::Greater => entry.hits.first(),
+            }?;
+            Some((entry.row_id.clone(), hit[0]))
+        });
+        after.or_else(|| self.nth(0))
+    }
+
+    fn nth(&self, mut index: usize) -> Option<(String, u32)> {
+        for entry in &self.entries {
+            if let Some(hit) = entry.hits.get(index) {
+                return Some((entry.row_id.clone(), hit[0]));
+            }
+            index -= entry.hits.len();
+        }
+        None
     }
 
     fn current_at(&self) -> Option<At> {
         let (row_id, start) = self.current.as_ref()?;
-        self.place_of(row_id).map(|(seq, block)| (seq, block, *start))
+        self.entry(row_id).map(|entry| (entry.seq, entry.block, *start))
     }
 
-    fn at_of(&self, hit: &Hit) -> Option<At> {
-        self.place_of(&hit.row_id).map(|(seq, block)| (seq, block, hit.start))
+    fn entry(&self, row_id: &str) -> Option<&Entry> {
+        self.entries.get(self.index_of(row_id)?)
     }
 
-    fn place_of(&self, row_id: &str) -> Option<Place> {
-        self.entries.iter().find(|entry| entry.row_id == row_id).map(|entry| (entry.seq, entry.block))
+    /// The row's index in `entries`, only where that row still is.
+    fn index_of(&self, row_id: &str) -> Option<usize> {
+        let index = *self.indices.get(row_id)?;
+        self.entries.get(index).filter(|entry| entry.row_id == row_id).map(|_| index)
     }
 }
 
@@ -467,6 +495,32 @@ mod tests {
         find.update(2, &grown.remove(0));
         assert_eq!(find.count(), 3);
         assert_eq!(find.current().map(|hit| (hit.row_id, hit.start)), Some(("b/0".into(), 4)));
+    }
+
+    #[test]
+    fn starts_round_from_the_first_past_the_last_match() {
+        let items = [user("a", 1, "deploy"), user("b", 2, "deploy")];
+        let mut find = Find::default();
+        find.set_entries(index(&items, "/tmp", false));
+        find.search("deploy", Some((3, 0, 0)), None);
+        assert_eq!(find.current_index(), Some(0));
+    }
+
+    #[test]
+    fn keeps_the_current_match_as_rows_come_in_before_it() {
+        let mut find = find(&[user("a", 1, "deploy"), user("c", 3, "deploy")], "deploy");
+        find.step(false);
+        let mut earlier = rows::rendered(&user("b", 2, "deploy deploy"), "/tmp");
+        find.update(2, &earlier.remove(0));
+        assert_eq!((find.count(), find.current_index()), (4, Some(3)));
+        find.step(true);
+        assert_eq!(find.current().map(|hit| (hit.row_id, hit.start)), Some(("b/0".into(), 7)));
+        let mut gone = rows::rendered(&user("b", 2, "shipped"), "/tmp");
+        find.update(2, &gone.remove(0));
+        assert_eq!(find.current().map(|hit| hit.row_id), Some("c/0".into()), "the next match after it");
+        let mut gone = rows::rendered(&user("c", 3, "shipped"), "/tmp");
+        find.update(3, &gone.remove(0));
+        assert_eq!(find.current().map(|hit| hit.row_id), Some("a/0".into()), "round from the start");
     }
 
     #[test]
