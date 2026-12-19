@@ -195,10 +195,20 @@ impl Hub {
         caller.remote.is_none() && self.slot(&caller.thread_id).is_some_and(|slot| slot.is_chat())
     }
 
-    /// The project the caller names, or for a bot's agent that names none, "No project" by its folder.
+    /// The project the caller names, or for a caller with no repository that names none, "No project"
+    /// by its folder.
     pub(super) fn project_for(&self, caller: &Caller, named: Option<String>) -> Option<String> {
         let named = named.filter(|named| !named.trim().is_empty());
-        named.or_else(|| self.calls_from_chat(caller).then(|| self.no_project_folder.to_string_lossy().into_owned()))
+        named.or_else(|| self.has_no_repository(caller).then(|| self.no_project_folder.to_string_lossy().into_owned()))
+    }
+
+    /// Whether the caller works in no repository: a bot's agent, or another server's agent whose
+    /// thread is in no project or in one without a remote.
+    fn has_no_repository(&self, caller: &Caller) -> bool {
+        match &caller.remote {
+            Some((_, remote)) => remote.origin.is_none(),
+            None => self.calls_from_chat(caller),
+        }
     }
 
     /// Why the caller has no project to start in.
