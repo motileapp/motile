@@ -1611,6 +1611,8 @@ pub struct Chip {
     compact: bool,
     /// As tall as a compact one, with smaller words, for a label in a tight corner.
     small: bool,
+    /// Its words further from its ends, for a chip that ends a tall row.
+    wide: bool,
     /// The widest it gets, its words cut short past it.
     max_width: Option<f32>,
     /// The spinner in place of its symbol, while what it labels goes on.
@@ -1639,6 +1641,7 @@ impl Chip {
             muted: false,
             compact: false,
             small: false,
+            wide: false,
             max_width: None,
             spinning: false,
         }
@@ -1692,6 +1695,11 @@ impl Chip {
         self
     }
 
+    pub fn wide(mut self, wide: bool) -> Self {
+        self.wide = wide;
+        self
+    }
+
     pub fn max_width(mut self, width: f32) -> Self {
         self.max_width = Some(width);
         self
@@ -1739,7 +1747,7 @@ impl RenderOnce for Chip {
             .when(self.middle, |chip| chip.min_w_0())
             .when_some(self.max_width, |chip, width| chip.max_w(px(width)))
             .h(px(if self.compact || self.small { Self::COMPACT_HEIGHT } else { Self::HEIGHT }))
-            .px(px(if self.small { 6. } else { 7. }))
+            .px(px((if self.small { 6. } else { 7. }) + if self.wide { 2. } else { 0. }))
             .rounded_full()
             .bg(background)
             .when(self.tone.is_none() && !self.muted, |chip| chip.border_1().border_color(self.surface.border(c)))

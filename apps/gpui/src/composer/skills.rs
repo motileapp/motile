@@ -327,7 +327,8 @@ impl Composer {
                                     symbol => symbol.to_string(),
                                 })
                                 .surface(Surface::Composer)
-                                .row(lit.then_some(Layer::Row)),
+                                .row(lit.then_some(Layer::Row))
+                                .wide(true),
                         )
                     }),
             )

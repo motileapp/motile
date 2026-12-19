@@ -139,7 +139,7 @@ private struct SkillMenuRow: View {
             #endif
             Spacer(minLength: 8)
             if !row.source.isEmpty {
-                Chip(row.source, icon: Symbol(lucide: row.sourceSymbol), picture: row.sourceSymbol == "motile" ? AnyView(MarkSymbol(size: .xs)) : nil)
+                Chip(row.source, icon: Symbol(lucide: row.sourceSymbol), picture: row.sourceSymbol == "motile" ? AnyView(MarkSymbol(size: .xs)) : nil, wide: true)
                     .fixedSize()
             }
         }
