@@ -632,29 +632,29 @@ impl Hub {
         let mut listed = self.list_updates.subscribe();
         loop {
             let timed_out = deadline.is_some_and(|deadline| Instant::now() >= deadline);
-            let mut seen = Vec::new();
-            for id in ids {
-                let mut live = self.live_or(id, "Your server has no thread with that id.").await?;
-                let asked = live.activity.approvals.first().map(|approval| approval.id.clone());
-                seen.push((self.state_of(&mut live)?, asked, live.told_limit));
-            }
-            let settled = seen.iter().all(|(state, ..)| state.status.settled());
-            let asking = seen.iter().any(|(state, ..)| matches!(state.status, Status::Asking | Status::NeedsApproval));
-            // An agent that reached its usage limit is worth hearing of once, not waited for.
-            let limited =
-                seen.iter().any(|(state, _, told_limit)| state.status == Status::WaitingForUsageLimit && !told_limit);
-            if deadline.is_none() || timed_out || settled || asking || limited {
-                let mut states = Vec::new();
-                for (mut state, asked, _) in seen {
-                    state.wait_timed_out = timed_out && !settled && !asking && !limited;
-                    if own.contains(&state.id)
-                        && let Some(mut live) = self.live(&state.id).await
-                    {
-                        self.taken(&mut live, state.status, asked)?;
-                    }
-                    states.push(state);
+            if deadline.is_none() || timed_out || self.wait_answered_now(ids).await {
+                let mut seen = Vec::new();
+                for id in ids {
+                    let mut live = self.live_or(id, "Your server has no thread with that id.").await?;
+                    let asked = live.activity.approvals.first().map(|approval| approval.id.clone());
+                    seen.push((self.state_of(&mut live)?, asked, live.told_limit));
                 }
-                return Ok(states);
+                let statuses: Vec<(Status, bool)> =
+                    seen.iter().map(|(state, _, told_limit)| (state.status, *told_limit)).collect();
+                let answered = wait_answered(&statuses);
+                if deadline.is_none() || timed_out || answered {
+                    let mut states = Vec::new();
+                    for (mut state, asked, _) in seen {
+                        state.wait_timed_out = timed_out && !answered;
+                        if own.contains(&state.id)
+                            && let Some(mut live) = self.live(&state.id).await
+                        {
+                            self.taken(&mut live, state.status, asked)?;
+                        }
+                        states.push(state);
+                    }
+                    return Ok(states);
+                }
             }
             let Some(deadline) = deadline else { unreachable!("a call that doesn't wait has returned") };
             tokio::select! {
@@ -662,7 +662,22 @@ impl Hub {
                 _ = listed_of(&mut listed, &others) => {}
                 _ = tokio::time::sleep_until(deadline.into()) => {}
             }
+            // The states are read again as they are now, which takes in what was said until then.
+            drain(&mut told);
+            drain(&mut listed);
         }
+    }
+
+    /// `wait_answered` of the threads as they are, without reading their states whole. A thread
+    /// that is gone answers it, with the error reading its state gives.
+    async fn wait_answered_now(&self, ids: &[String]) -> bool {
+        let mut seen = Vec::new();
+        for id in ids {
+            let Some(live) = self.live(id).await else { return true };
+            // A turn that ended did so as finished, failed or stopped: settled, whichever it is.
+            seen.push((self.now_doing(&live).unwrap_or(Status::Stopped), live.told_limit));
+        }
+        wait_answered(&seen)
     }
 
     /// The caller's agent was told what this state says: it needn't be told again.
@@ -778,12 +793,17 @@ impl Hub {
         Ok(self.child_states(caller, &[id.to_string()], None).await?.remove(0))
     }
 
-    pub(super) fn state_of(&self, live: &mut Live) -> anyhow::Result<ChildState> {
-        // One the restart cut off that is about to go on still works.
+    /// What the thread's agent is doing now, or `None` once its turn has ended. One the restart cut
+    /// off that is about to go on still works.
+    fn now_doing(&self, live: &Live) -> Option<Status> {
         let goes_on = || {
             self.to_continue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&live.stored.thread.id)
         };
-        let now_doing = live_status(live).or_else(|| goes_on().then_some(Status::Running));
+        live_status(live).or_else(|| goes_on().then_some(Status::Running))
+    }
+
+    pub(super) fn state_of(&self, live: &mut Live) -> anyhow::Result<ChildState> {
+        let now_doing = self.now_doing(live);
         let work = self.work_of(live, now_doing)?;
         let thread = &live.stored.thread;
         let account = self.account_of(thread);
@@ -920,25 +940,8 @@ impl Hub {
     /// What a thread's agent did and does, as `Work` says it and with the state it is in.
     pub(super) fn work_of(&self, live: &mut Live, now_doing: Option<Status>) -> anyhow::Result<Work> {
         let tools = live.tool_count(&self.store)?;
+        let activity = activity_of(live, now_doing);
         let thread = &live.stored.thread;
-        let activity = match now_doing {
-            Some(Status::WaitingForUsageLimit) if limit_continues(thread) => {
-                Some("Waiting for its usage limit to reset".to_string())
-            }
-            Some(Status::WaitingForUsageLimit) => Some("Reached its usage limit".to_string()),
-            Some(_) if live.activity.compacting => Some("Compacting its context".to_string()),
-            Some(_) => {
-                live.open.values().filter(|item| item.parent.is_none()).max_by_key(|item| item.seq).and_then(|item| {
-                    match &item.kind {
-                        ItemKind::Tool { call } => Some(doing(call, &thread.cwd)),
-                        ItemKind::Thinking { .. } => Some("Thinking".to_string()),
-                        ItemKind::Assistant { .. } => Some("Writing its reply".to_string()),
-                        _ => None,
-                    }
-                })
-            }
-            None => None,
-        };
         let working = now_doing.is_some_and(|status| status != Status::WaitingForUsageLimit);
         Ok(Work {
             tools,
@@ -1290,6 +1293,24 @@ fn shows(call: &mut ToolCall, agent: Subagent) -> bool {
     true
 }
 
+/// Whether a call that waits for the threads, by their status and whether their agent was told
+/// they reached their usage limit, is answered: once all have ended, or one asks something. One
+/// that reached its usage limit is worth hearing of once, not waited for.
+fn wait_answered(seen: &[(Status, bool)]) -> bool {
+    seen.iter().all(|(status, _)| status.settled())
+        || seen.iter().any(|(status, told_limit)| {
+            matches!(status, Status::Asking | Status::NeedsApproval)
+                || (*status == Status::WaitingForUsageLimit && !told_limit)
+        })
+}
+
+fn drain<T: Clone>(updates: &mut broadcast::Receiver<T>) {
+    while !matches!(
+        updates.try_recv(),
+        Err(broadcast::error::TryRecvError::Empty | broadcast::error::TryRecvError::Closed)
+    ) {}
+}
+
 /// Waits until the agent that started one of the agents was told how it is doing.
 async fn told_of(told: &mut broadcast::Receiver<String>, ids: &[String]) {
     while let Ok(id) = told.recv().await {
@@ -1450,6 +1471,33 @@ fn compacted_text(before: Option<u64>, after: Option<u64>) -> String {
         (Some(before), None) => format!("It compacted its context of {before} tokens."),
         _ => "It compacted its context.".to_string(),
     }
+}
+
+/// What the thread's agent is doing now, as `Work` says it.
+fn activity_of(live: &Live, now_doing: Option<Status>) -> Option<String> {
+    let thread = &live.stored.thread;
+    match now_doing? {
+        Status::WaitingForUsageLimit if limit_continues(thread) => {
+            Some("Waiting for its usage limit to reset".to_string())
+        }
+        Status::WaitingForUsageLimit => Some("Reached its usage limit".to_string()),
+        _ if live.activity.compacting => Some("Compacting its context".to_string()),
+        _ => live.open.values().filter(|item| item.parent.is_none()).max_by_key(|item| item.seq).and_then(|item| {
+            match &item.kind {
+                ItemKind::Tool { call } => Some(doing(call, &thread.cwd)),
+                ItemKind::Thinking { .. } => Some("Thinking".to_string()),
+                ItemKind::Assistant { .. } => Some("Writing its reply".to_string()),
+                _ => None,
+            }
+        }),
+    }
+}
+
+/// What the agent that started the thread sees of it that doesn't come from the store, while its
+/// turn goes on; `None` once it has ended, when its reply is read from the store.
+pub(super) fn seen_by_parent(live: &Live) -> Option<(Status, Option<String>)> {
+    let status = live_status(live)?;
+    Some((status, activity_of(live, Some(status))))
 }
 
 /// From the thread's start until now while it works, or until its last turn ended.

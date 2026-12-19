@@ -400,7 +400,7 @@ impl Store {
 
     /// The thread's sessions, in each continuation it has run in.
     pub fn sessions(&self, thread_id: &str) -> rusqlite::Result<Vec<(Continuation, Session)>> {
-        let connection = self.connection();
+        let connection = self.reader();
         let mut statement = connection.prepare(
             "SELECT agent, sessions_folder, session_id, model, seen_through_seq, pending_through_seq, context_used,
                     context_window, last_turn_at, account, member, memory_seen
@@ -525,7 +525,7 @@ impl Store {
 
     /// The id of the thread's latest turn and when it ended, as it was kept then.
     pub fn last_turn_end(&self, thread_id: &str) -> rusqlite::Result<Option<(String, f64)>> {
-        self.connection()
+        self.reader()
             .query_row(
                 "SELECT id, ended_at FROM turns WHERE thread_id = ?1 ORDER BY ended_at DESC, rowid DESC LIMIT 1",
                 [thread_id],
@@ -725,7 +725,7 @@ impl Store {
 
     /// What the thread's agents spent on each model, with what they said it cost.
     pub fn thread_usage(&self, thread_id: &str) -> rusqlite::Result<Vec<ModelUsage>> {
-        let connection = self.connection();
+        let connection = self.reader();
         let mut statement = connection.prepare(
             "SELECT model, SUM(input), SUM(cache_read), SUM(cache_write), SUM(output), SUM(cost_usd)
              FROM usage WHERE thread_id = ?1 GROUP BY model",
@@ -867,7 +867,7 @@ impl Store {
     /// The thread's own items from its last message on: what its last turn did. The messages
     /// `later` start the turn after it.
     pub fn last_turn(&self, thread_id: &str, later: &[String]) -> rusqlite::Result<Vec<Item>> {
-        let connection = self.connection();
+        let connection = self.reader();
         let mut statement = connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 ORDER BY seq DESC")?;
         let mut rows = statement.query([thread_id])?;
         let mut items: Vec<Item> = Vec::new();
@@ -924,7 +924,7 @@ impl Store {
 
     /// How many tools the thread's own agent called.
     pub fn tool_count(&self, thread_id: &str) -> rusqlite::Result<u64> {
-        let connection = self.connection();
+        let connection = self.reader();
         let tools: i64 = connection.query_row(
             "SELECT COUNT(*) FROM items WHERE thread_id = ?1 AND json_extract(payload, '$.type') = 'tool'
                  AND json_extract(payload, '$.parent') IS NULL",
