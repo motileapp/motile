@@ -8791,6 +8791,25 @@ async fn an_agent_of_another_server_starts_a_thread_without_a_project_in_a_folde
 }
 
 #[tokio::test]
+async fn a_thread_in_no_project_starts_agents_in_no_project_on_another_server() {
+    let (studio, workshop, connection, _project) = linked_servers(&[(0, 1)]).await;
+    let thread_id =
+        send(&connection, None, new_thread_in(&no_project_of(&connection).await, AgentAccess::Full), "Say hello").await;
+    let root = workshop.dir.path().join("no-project");
+    for tool in ["start_agent", "create_thread"] {
+        let started = studio.hub.forward_tool(&thread_id, &workshop.key(), tool, json!({"prompt": "Say hello."})).await;
+        let thread = workshop.hub.thread(started.unwrap()["id"].as_str().unwrap()).await.unwrap();
+        assert_eq!(Path::new(&thread.cwd).parent(), Some(root.as_path()), "{tool}: {}", thread.cwd);
+    }
+
+    let without_remote =
+        tool_call(remote_caller(AgentAccess::Full, None), "start_agent", json!({"prompt": "Say hello."}));
+    let reply = studio.hub.links().unwrap().request(&workshop.key(), &without_remote).await.unwrap();
+    let LinkReply::Error { message } = reply else { panic!("a project with no remote names one: {reply:?}") };
+    assert!(message.contains("Name one with `project`"), "{message}");
+}
+
+#[tokio::test]
 async fn an_agent_given_a_server_group_starts_on_the_member_that_runs_the_fewest_threads() {
     let (studio, workshop, connection, project) = linked_servers(&[]).await;
     assert!(!studio.hub.links().unwrap().access.links_to(&studio.key(), &workshop.key()).await);
