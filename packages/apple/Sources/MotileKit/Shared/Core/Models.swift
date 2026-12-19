@@ -392,12 +392,12 @@ struct ServerAccess: Equatable {
     }
 
     let controls: [Linked]
-    /// "Servers It Controls".
+    /// "Controls".
     let controlsTitle: String
     /// "studio, lab, workshop".
     let controlsText: String
     let controlledBy: [Linked]
-    /// "Servers It's Controlled By".
+    /// "Controlled By".
     let controlledByTitle: String
     /// "laptop, office", or empty when none does.
     let controlledByText: String

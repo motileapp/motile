@@ -108,9 +108,9 @@ pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &
     let names =
         |servers: &[AccessServer]| servers.iter().map(|server| server.name.as_str()).collect::<Vec<_>>().join(", ");
     ServerAccess {
-        controls_title: "Servers It Controls".to_string(),
+        controls_title: "Controls".to_string(),
         controls_text: names(&controls),
-        controlled_by_title: "Servers It's Controlled By".to_string(),
+        controlled_by_title: "Controlled By".to_string(),
         controlled_by_text: names(&controlled_by),
         controls,
         controlled_by,
@@ -150,7 +150,7 @@ mod tests {
         let links = [link("s", "w"), link("s", "l"), link("o", "s"), link("p", "s"), link("w", "l")];
         let studio = access(&servers, &links, "s");
         assert_eq!(studio.controls_text, "studio, lab, workshop");
-        assert_eq!(studio.controlled_by_title, "Servers It's Controlled By");
+        assert_eq!(studio.controlled_by_title, "Controlled By");
         assert_eq!(studio.controlled_by_text, "laptop, office");
         assert_eq!(
             studio.controlled_by.iter().map(|server| server.icon.as_str()).collect::<Vec<_>>(),
