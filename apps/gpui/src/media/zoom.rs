@@ -1,7 +1,7 @@
 //! An image that fits its room until it is zoomed, as the Mac's `ZoomableImage` does: a double
 //! click, a pinch, ⌘ and a mouse wheel, or ⌘+, ⌘−, ⌘0 for its real size and ⌘9 to fit again.
 //! A double click and the keys zoom smoothly. Zoomed, it is moved by scrolling or by dragging
-//! anywhere, or only by scrolling while it is marked up, when dragging draws. The viewer shows
+//! it, or only by scrolling while it is marked up, when dragging draws. The viewer shows
 //! its images with it, and the right panel an image file.
 
 use std::cell::Cell;
@@ -62,9 +62,8 @@ pub struct ZoomableImage {
     /// A zoom on its way: the scale and the offset it set out from, and when.
     zooming: Option<(f32, Point<Pixels>, Instant)>,
     dragging: Option<Point<Pixels>>,
-    dragged: bool,
-    /// A press began on it, beside the picture or on it, not on what lies over it.
-    pressed: bool,
+    /// A press began on it beside the picture, not on the picture or on what lies over it.
+    pressed_beside: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Where the picture was drawn.
     picture_bounds: Rc<Cell<Bounds<Pixels>>>,
@@ -104,8 +103,7 @@ impl ZoomableImage {
             offset: Point::default(),
             zooming: None,
             dragging: None,
-            dragged: false,
-            pressed: false,
+            pressed_beside: false,
             bounds: Rc::default(),
             picture_bounds: Rc::default(),
             markup: None,
@@ -441,8 +439,8 @@ impl Render for ZoomableImage {
             .when(self.markup.is_some(), |zoomable| zoomable.cursor(CursorStyle::Crosshair))
             .when_some(checker, |zoomable, checker| zoomable.child(checker.viewer_board(c)))
             .child(tracked)
-            // A press anywhere drags the picture, or draws while it is marked up; a double click on
-            // it zooms, and a click beside it that didn't drag says so.
+            // A press on the picture drags it, or draws anywhere while it is marked up; a double
+            // click on it zooms, and a click beside it says so.
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -453,10 +451,12 @@ impl Render for ZoomableImage {
                             cx.notify();
                         });
                     }
+                    this.pressed_beside = !this.on_picture(event.position);
+                    if this.pressed_beside {
+                        return;
+                    }
                     this.dragging = Some(event.position);
-                    this.dragged = false;
-                    this.pressed = true;
-                    if event.click_count == 2 && this.on_picture(event.position) {
+                    if event.click_count == 2 {
                         let (_, points) = this.picture(cx);
                         let fit = this.fit(points);
                         let fitted = (this.scale.unwrap_or(fit) - fit).abs() < 0.001;
@@ -496,7 +496,6 @@ impl Render for ZoomableImage {
                 this.zooming = None;
                 this.offset += event.position - from;
                 this.dragging = Some(event.position);
-                this.dragged = true;
                 this.clamp_offset(points);
                 cx.notify();
             }))
@@ -506,10 +505,9 @@ impl Render for ZoomableImage {
                     if this.marking {
                         return this.end_marking(event.position, cx);
                     }
-                    let beside = this.pressed && !this.dragged && !this.on_picture(event.position);
+                    let beside = this.pressed_beside && !this.on_picture(event.position);
                     this.dragging = None;
-                    this.pressed = false;
-                    this.dragged = false;
+                    this.pressed_beside = false;
                     if beside && let Some(clicked) = this.clicked_beside.clone() {
                         clicked(window, cx);
                     }

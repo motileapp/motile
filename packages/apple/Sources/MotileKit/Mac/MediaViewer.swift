@@ -649,7 +649,7 @@ final class ZoomingScrollView: NSScrollView {
     private let picture = FlippedView()
     /// The checkerboard behind the picture, which stays put while the picture zooms and scrolls.
     private let grid = NSView()
-    private var dragged = false
+    private var pressedBeside = false
     private var canvas: MarkupCanvas?
 
     var markup: MarkupSession? {
@@ -781,15 +781,16 @@ final class ZoomingScrollView: NSScrollView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        dragged = false
+        pressedBeside = false
         if let marking = marking(event) { return marking.session.down(at: marking.point, slop: marking.slop) }
-        guard event.clickCount == 2, onPicture(event) else { return }
+        pressedBeside = !onPicture(event)
+        guard event.clickCount == 2, !pressedBeside else { return }
         toggleZoom(at: contentView.convert(event.locationInWindow, from: nil))
     }
 
     override func mouseDragged(with event: NSEvent) {
-        dragged = true
         if let marking = marking(event) { return marking.session.drag(to: marking.point) }
+        guard !pressedBeside else { return }
         var origin = contentView.bounds.origin
         origin.x -= event.deltaX / magnification
         origin.y -= event.deltaY / magnification
@@ -798,7 +799,7 @@ final class ZoomingScrollView: NSScrollView {
 
     override func mouseUp(with event: NSEvent) {
         if let marking = marking(event) { return marking.session.up(at: marking.point) }
-        guard !dragged, !onPicture(event) else { return }
+        guard pressedBeside, !onPicture(event) else { return }
         clickedBeside()
     }
 
