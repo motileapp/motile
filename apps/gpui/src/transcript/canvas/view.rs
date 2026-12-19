@@ -106,7 +106,7 @@ impl RenderOnce for SceneView {
                         pointer.shown = shown;
                     });
                     paint_legend(&arrangement, bounds.origin, &palette, window, cx);
-                    paint_scene(&prepared, origin, &palette, lit, window, cx);
+                    paint_scene(&prepared, origin, &palette, lit, 0., window, cx);
                 },
             )
             .absolute()

@@ -14,6 +14,8 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
     private var panning = false
     /// The pointer was over the canvas at its last move.
     private var inside = false
+    /// Takes the pointer, the wheel and the keys; a preview only shows, and a click on it is its card's.
+    var takesInput = true
 
     private static let events: NSEvent.EventTypeMask = [
         .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown, .otherMouseDown, .otherMouseDragged, .otherMouseUp,
@@ -31,7 +33,11 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
         }
     }
 
-    override var acceptsFirstResponder: Bool { true }
+    override var acceptsFirstResponder: Bool { takesInput }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        takesInput ? super.hitTest(point) : nil
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -64,7 +70,7 @@ final class LinksCanvasView: LinksSurface, CursorOwner {
 
     /// Hands the event to the model; says whether it was the canvas's, which keeps it from the views.
     private func handle(_ event: NSEvent) -> Bool {
-        guard let model, event.window === window else { return false }
+        guard takesInput, let model, event.window === window else { return false }
         let at = point(event)
         let modifiers = Self.modifiers(event.modifierFlags)
         switch event.type {

@@ -1,7 +1,5 @@
-//! Where cards go: in rows shaped to the view up to six, by a force layout beyond, and new ones
-//! beside the others, never on top of one another.
-
-use std::f64::consts::{PI, TAU};
+//! Where cards go: in rows shaped to the view, linked ones side by side, and new ones beside the
+//! others, never on top of one another.
 
 use kurbo::{Point, Rect, Vec2};
 
@@ -9,14 +7,16 @@ use kurbo::{Point, Rect, Vec2};
 use super::geometry::CARD_HEIGHT;
 use super::geometry::{CARD_WIDTH, segments_cross};
 
-/// The most cards set in rows.
-pub const ROWS: usize = 6;
-/// The least room kept between cards a force layout pushed together.
-const MARGIN: f64 = 40.0;
+/// The most cards whose slots are chosen from every way to place them; beyond, by swapping pairs.
+pub const EVERY_WAY: usize = 6;
 /// The room arranging leaves between neighbours in a row when the view has it.
 pub const GAP: f64 = 330.0;
 /// The least it tightens to before the cards have to be shown smaller.
 pub const LEAST_GAP: f64 = 220.0;
+/// How far it tightens further when the cards would otherwise be shown smaller than `READABLE`.
+const TIGHTEST_GAP: f64 = 100.0;
+/// The zoom a crowded layout tightens to keep, as far as `TIGHTEST_GAP` lets it.
+pub const READABLE: f64 = 0.5;
 /// Rows are closer together than cards in a row: what links them is shorter and steeper.
 pub const ROW_SHARE: f64 = 0.45;
 
@@ -27,6 +27,7 @@ pub fn gap(a: Point, b: Point, height: f64) -> f64 {
 }
 
 /// Whether two cards `height` tall centred on `a` and `b` come closer than `margin`.
+#[cfg(test)]
 pub fn overlap(a: Point, b: Point, margin: f64, height: f64) -> bool {
     (a.x - b.x).abs() < CARD_WIDTH + margin && (a.y - b.y).abs() < height + margin
 }
@@ -47,27 +48,22 @@ const COMPACT_GAP: f64 = 40.0;
 /// The least zoom a compact grid may need to be chosen over a column.
 const COMPACT_ZOOM: f64 = 0.8;
 
-/// `count` cards about the middle, for a view whose free part is `room` (in points at zoom 1):
-/// up to six in rows, each in the slot that keeps its links shortest and plainest, those `last`
-/// (offline or unlinked) towards the end; beyond, in a force layout that draws those of `links`
-/// (indices) together, starting from a ring in `chain`'s order.
+/// `count` cards about the middle, for a view whose free part is `room` (in points at zoom 1), in
+/// rows, each in the slot that keeps its links shortest and plainest, those `last` (offline or
+/// unlinked) towards the end.
 pub fn arrange(count: usize, links: &[(usize, usize)], room: Vec2, last: &[bool], height: f64) -> Vec<Point> {
-    match count {
-        0 => Vec::new(),
-        1 => vec![Point::ORIGIN],
-        n if n <= ROWS => {
-            let links: Vec<(usize, usize)> =
-                links.iter().filter(|(a, b)| *a < n && *b < n && a != b).copied().collect();
-            let (slots, slot_of) = rows(n, room, &links, last, height);
-            (0..n).map(|card| slots[slot_of[card]]).collect()
-        }
-        n => force(n, links, &chain(n, links, last), height),
+    if count < 2 {
+        return vec![Point::ORIGIN; count];
     }
+    let links: Vec<(usize, usize)> =
+        links.iter().filter(|(a, b)| *a < count && *b < count && a != b).copied().collect();
+    let (slots, slot_of) = rows(count, room, &links, last, height);
+    (0..count).map(|card| slots[slot_of[card]]).collect()
 }
 
-/// The cards in an order where linked ones follow each other: the most linked first, then again
-/// and again the one most linked to the last, those `last` at the end in their own order.
-pub fn chain(count: usize, links: &[(usize, usize)], last: &[bool]) -> Vec<usize> {
+/// The cards in an order where linked ones follow each other: `first`, or else the most linked, then
+/// again and again the one most linked to the last, those `last` at the end in their own order.
+fn chain(count: usize, links: &[(usize, usize)], last: &[bool], first: Option<usize>) -> Vec<usize> {
     let weight =
         |a: usize, b: usize| links.iter().filter(|(x, y)| (*x == a && *y == b) || (*x == b && *y == a)).count();
     let degree = |a: usize| links.iter().filter(|(x, y)| *x == a || *y == a).count();
@@ -76,7 +72,9 @@ pub fn chain(count: usize, links: &[(usize, usize)], last: &[bool]) -> Vec<usize
     let mut order = Vec::with_capacity(count);
     while !left.is_empty() {
         let next = match order.last() {
-            None => *left.iter().max_by_key(|a| (degree(**a), std::cmp::Reverse(**a))).unwrap_or(&left[0]),
+            None => first.filter(|first| left.contains(first)).unwrap_or_else(|| {
+                *left.iter().max_by_key(|a| (degree(**a), std::cmp::Reverse(**a))).unwrap_or(&left[0])
+            }),
             Some(&previous) => *left
                 .iter()
                 .max_by_key(|a| {
@@ -128,7 +126,7 @@ fn rows(count: usize, room: Vec2, links: &[(usize, usize)], last: &[bool], heigh
     let slots = widest_rows(count, room, height);
     let (slot_of, cost) = assign(&slots, links, last);
     let at: Vec<Point> = (0..count).map(|card| slots[slot_of[card]]).collect();
-    if count < 3 || skips(&at, links) == 0 {
+    if !(3..=EVERY_WAY).contains(&count) || skips(&at, links) == 0 {
         return (slots, slot_of);
     }
     let shape: Vec<usize> = (0..count.div_ceil(2)).map(|row| if row * 2 + 1 < count { 2 } else { 1 }).collect();
@@ -156,10 +154,12 @@ pub fn neighbours(slots: &[Point], a: Point, b: Point) -> bool {
     })
 }
 
-/// The slot each card takes: of every way to put the cards in the slots, the one whose links cost
-/// least, and that cost. A link costs its length in cards' widths, more when its cards aren't
-/// neighbours, and more again when its way crosses another's or shares its part; an offline or
-/// unlinked card costs more the earlier its slot. Ties go to the cards in their order.
+/// The slot each card takes, and what its links cost: of every way to put up to `EVERY_WAY` cards in
+/// the slots, the one that costs least; more cards follow `chain` along the rows, from each linked
+/// card in turn, and swap pairs while that costs less. A link costs its length in cards' widths,
+/// more when its cards aren't neighbours, and more again when its way crosses another's or shares
+/// its part; an offline or unlinked card costs more the earlier its slot. Ties go to the cards in
+/// their order.
 fn assign(slots: &[Point], links: &[(usize, usize)], last: &[bool]) -> (Vec<usize>, f64) {
     let count = slots.len();
     let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
@@ -198,6 +198,19 @@ fn assign(slots: &[Point], links: &[(usize, usize)], last: &[bool]) -> (Vec<usiz
         }
         cost + (0..count).filter(|card| late[*card]).map(|card| (count - 1 - slot_of[card]) as f64 * LATE).sum::<f64>()
     };
+    if count > EVERY_WAY {
+        let firsts: Vec<Option<usize>> =
+            std::iter::once(None).chain((0..count).filter(|card| !late[*card]).map(Some)).collect();
+        let most = (SWAP_WORK / (pairs.len().pow(2) + count) / firsts.len()).max(1);
+        let mut best = ((0..count).collect(), f64::MAX);
+        for first in firsts {
+            let found = swapped(along_rows(slots, &chain(count, links, last, first)), most, cost);
+            if found.1 < best.1 - 1e-9 {
+                best = found;
+            }
+        }
+        return best;
+    }
     let mut slot_of: Vec<usize> = (0..count).collect();
     let mut best = (slot_of.clone(), cost(&slot_of));
     while next_permutation(&mut slot_of) {
@@ -207,6 +220,58 @@ fn assign(slots: &[Point], links: &[(usize, usize)], last: &[bool]) -> (Vec<usiz
         }
     }
     best
+}
+
+/// The slot of each card when the cards of `order` take `slots` one after another, along the first
+/// row and back along the next, so that those next in `order` are neighbours.
+fn along_rows(slots: &[Point], order: &[usize]) -> Vec<usize> {
+    let mut tops: Vec<f64> = slots.iter().map(|slot| slot.y).collect();
+    tops.sort_by(f64::total_cmp);
+    tops.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    let row = |slot: &Point| tops.iter().position(|top| (slot.y - top).abs() < 1.0).unwrap_or(0);
+    let mut path: Vec<usize> = (0..slots.len()).collect();
+    path.sort_by(|a, b| {
+        let (a, b) = (slots[*a], slots[*b]);
+        let way = |p: Point| if row(&p) % 2 == 0 { p.x } else { -p.x };
+        row(&a).cmp(&row(&b)).then(way(a).total_cmp(&way(b)))
+    });
+    let mut slot_of = vec![0; slots.len()];
+    for (card, slot) in order.iter().zip(path) {
+        slot_of[*card] = slot;
+    }
+    slot_of
+}
+
+/// How many pairs of links' costs swapping may weigh, so that many cards with many links still
+/// arrange at once.
+const SWAP_WORK: usize = 4_000_000;
+
+/// Swaps the slots of two cards again and again while that costs less, trying at most `most` swaps,
+/// and what that costs.
+fn swapped(mut slot_of: Vec<usize>, most: usize, cost: impl Fn(&[usize]) -> f64) -> (Vec<usize>, f64) {
+    let mut least = cost(&slot_of);
+    let mut tried = 0;
+    loop {
+        let mut better = false;
+        for a in 0..slot_of.len() {
+            for b in a + 1..slot_of.len() {
+                tried += 1;
+                if tried > most {
+                    return (slot_of, least);
+                }
+                slot_of.swap(a, b);
+                let here = cost(&slot_of);
+                match here < least - 1e-9 {
+                    true => (least, better) = (here, true),
+                    false => slot_of.swap(a, b),
+                }
+            }
+        }
+        if !better {
+            break;
+        }
+    }
+    (slot_of, least)
 }
 
 /// Steps `items` to the next of their orders, in lexicographic order; false after the last.
@@ -220,14 +285,19 @@ fn next_permutation(items: &mut [usize]) -> bool {
 
 /// Of the ways to split `count` cards into rows, the one shown largest in `room`, fewer rows when
 /// two are alike; each with the widest gap that shows it at its largest, from `GAP` towards
-/// `LEAST_GAP`.
+/// `LEAST_GAP`, and on towards `TIGHTEST_GAP` while it is shown smaller than `READABLE`.
 fn widest_rows(count: usize, room: Vec2, height: f64) -> Vec<Point> {
+    let wide = (0..=5).map(|step| GAP - (GAP - LEAST_GAP) * step as f64 / 5.0);
+    let tight = (1..=4).map(|step| LEAST_GAP - (LEAST_GAP - TIGHTEST_GAP) * step as f64 / 4.0);
+    let gaps: Vec<f64> = wide.chain(tight).collect();
     let mut best: Option<(f64, Vec<Point>)> = None;
     for shape in &row_shapes(count) {
         let mut widest: Option<(f64, Vec<Point>)> = None;
-        for step in 0..=5 {
-            let between = GAP - (GAP - LEAST_GAP) * step as f64 / 5.0;
-            let points = place(shape, between, height);
+        for between in &gaps {
+            if *between < LEAST_GAP && widest.as_ref().is_some_and(|(zoom, _)| *zoom >= READABLE) {
+                break;
+            }
+            let points = place(shape, *between, height);
             let zoom = zoom_to_fit(&points, room, height);
             if widest.as_ref().is_none_or(|(most, _)| zoom > most + 1e-3) {
                 widest = Some((zoom, points));
@@ -244,15 +314,27 @@ fn widest_rows(count: usize, room: Vec2, height: f64) -> Vec<Point> {
     best.map(|(_, points)| points).unwrap_or_default()
 }
 
-/// Every way to split `count` into rows as even as can be, fewest rows first, the longer rows
-/// first or last.
+/// Every way to split `count` into rows, fewest rows first: up to `EVERY_WAY` cards as even as can
+/// be, the longer rows first or last; beyond, in a grid whose rows are full but the last.
 fn row_shapes(count: usize) -> Vec<Vec<usize>> {
     let mut shapes: Vec<Vec<usize>> = Vec::new();
     for rows in 1..=count {
-        let (base, extra) = (count / rows, count % rows);
-        let longer_first: Vec<usize> = (0..rows).map(|row| base + usize::from(row < extra)).collect();
-        let longer_last: Vec<usize> = longer_first.iter().rev().copied().collect();
-        for shape in [longer_first, longer_last] {
+        let candidates = match count > EVERY_WAY {
+            true => {
+                let across = count.div_ceil(rows);
+                if across * (rows - 1) >= count {
+                    continue;
+                }
+                vec![(0..rows).map(|row| if row + 1 < rows { across } else { count - across * row }).collect()]
+            }
+            false => {
+                let (base, extra) = (count / rows, count % rows);
+                let longer_first: Vec<usize> = (0..rows).map(|row| base + usize::from(row < extra)).collect();
+                let longer_last: Vec<usize> = longer_first.iter().rev().copied().collect();
+                vec![longer_first, longer_last]
+            }
+        };
+        for shape in candidates {
             if !shapes.contains(&shape) {
                 shapes.push(shape);
             }
@@ -261,9 +343,32 @@ fn row_shapes(count: usize) -> Vec<Vec<usize>> {
     shapes
 }
 
-/// Cards `height` tall in rows of `shape`, `between` apart in a row and `ROW_SHARE` of it between rows.
+/// Cards `height` tall in rows of `shape`, `between` apart in a row and `ROW_SHARE` of it between
+/// rows: each row centred up to `EVERY_WAY` cards, in the columns of a grid beyond.
 fn place(shape: &[usize], between: f64, height: f64) -> Vec<Point> {
-    place_apart(shape, between, between * ROW_SHARE, height)
+    match shape.iter().sum::<usize>() > EVERY_WAY {
+        true => place_grid(shape, between, between * ROW_SHARE, height),
+        false => place_apart(shape, between, between * ROW_SHARE, height),
+    }
+}
+
+/// Cards `height` tall in the columns of a grid as wide as `shape`'s first row, `across` apart in a
+/// row and `down` between rows. A shorter last row ends under the end of the row before, where
+/// `along_rows` comes into it.
+fn place_grid(shape: &[usize], across: f64, down: f64, height: f64) -> Vec<Point> {
+    let columns = shape.first().copied().unwrap_or(0);
+    let (across, down) = (CARD_WIDTH + across, height + down);
+    let (middle_column, middle_row) = ((columns as f64 - 1.0) / 2.0, (shape.len() as f64 - 1.0) / 2.0);
+    shape
+        .iter()
+        .enumerate()
+        .flat_map(|(row, &cards)| {
+            let first = if row % 2 == 1 { columns - cards } else { 0 };
+            (first..first + cards).map(move |column| {
+                Point::new((column as f64 - middle_column) * across, (row as f64 - middle_row) * down)
+            })
+        })
+        .collect()
 }
 
 /// Cards `height` tall in rows of `shape`, `across` apart in a row and `down` between rows.
@@ -291,95 +396,27 @@ fn crowded(points: &[Point], margin: f64) -> bool {
     points.iter().enumerate().any(|(i, a)| points[i + 1..].iter().any(|b| overlap(*a, *b, margin, CARD_HEIGHT)))
 }
 
-/// Cards push each other apart, links pull theirs together and all are drawn to the middle; then
-/// any still too close are moved apart.
-fn force(count: usize, links: &[(usize, usize)], order: &[usize], height: f64) -> Vec<Point> {
-    let spread = 60.0 * count as f64;
-    let mut points = vec![Point::ORIGIN; count];
-    for (i, card) in order.iter().enumerate() {
-        let angle = -PI / 2.0 + TAU * i as f64 / count as f64;
-        points[*card] = Point::new(spread * 1.6 * angle.cos(), spread * angle.sin());
-    }
-    let ideal = CARD_WIDTH + GAP;
-    let mut heat = 40.0;
-    for _ in 0..400 {
-        let mut push = vec![Vec2::ZERO; count];
-        for i in 0..count {
-            for j in i + 1..count {
-                let between = Vec2::new((points[i].x - points[j].x) / 1.6, points[i].y - points[j].y);
-                let d = between.hypot().max(1.0);
-                let force = between / d * (ideal * ideal / d);
-                push[i] += force;
-                push[j] -= force;
-            }
-        }
-        for &(a, b) in links.iter().filter(|(a, b)| a != b && *a < count && *b < count) {
-            let between = points[b] - points[a];
-            let d = between.hypot().max(1.0);
-            let force = between / d * ((d - ideal) * 0.5);
-            push[a] += force;
-            push[b] -= force;
-        }
-        for (point, push) in points.iter_mut().zip(&push) {
-            let toward = *push - point.to_vec2() * 0.15;
-            let length = toward.hypot();
-            if length > 1e-9 {
-                *point += toward / length * length.min(heat);
-            }
-        }
-        heat = (heat * 0.99).max(1.0);
-    }
-    separate(&mut points, height);
-    let middle = points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2()) / count as f64;
-    points.iter().map(|p| *p - middle).collect()
-}
-
-fn separate(points: &mut [Point], height: f64) {
-    for _ in 0..200 {
-        let mut moved = false;
-        for i in 0..points.len() {
-            for j in i + 1..points.len() {
-                let (a, b) = (points[i], points[j]);
-                if !overlap(a, b, MARGIN, height) {
-                    continue;
-                }
-                moved = true;
-                let over_x = CARD_WIDTH + MARGIN - (a.x - b.x).abs();
-                let over_y = height + MARGIN - (a.y - b.y).abs();
-                let nudge = match over_x < over_y {
-                    true => Vec2::new(over_x / 2.0 * if a.x < b.x { -1.0 } else { 1.0 }, 0.0),
-                    false => Vec2::new(0.0, over_y / 2.0 * if a.y < b.y { -1.0 } else { 1.0 }),
-                };
-                let nudge = if nudge.hypot() < 1e-9 { Vec2::new(1.0, 0.0) } else { nudge };
-                points[i] += nudge;
-                points[j] -= nudge;
-            }
-        }
-        if !moved {
-            return;
-        }
-    }
-}
-
-/// A place for one more card beside `placed`, cards `height` tall: on rings about their middle, the
-/// first `GAP` from them all.
-pub fn beside(placed: &[Point], height: f64) -> Point {
-    if placed.is_empty() {
-        return Point::ORIGIN;
-    }
-    let middle = (placed.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2()) / placed.len() as f64).to_point();
-    for ring in 1..40 {
-        let radius = 140.0 * ring as f64;
-        for step in 0..12 {
-            let angle = TAU * step as f64 / 12.0;
-            let candidate = middle + Vec2::new(radius * 1.6 * angle.cos(), radius * angle.sin());
-            if placed.iter().all(|p| gap(*p, candidate, height) >= GAP) {
-                return candidate;
-            }
-        }
-    }
-    let right = placed.iter().map(|p| p.x).fold(f64::MIN, f64::max);
-    Point::new(right + CARD_WIDTH + GAP, middle.y)
+/// A place for one more card beside `placed`, cards `height` tall: next to one of them in its row or
+/// its column, as far as arranging tightens rows, where all of them are shown largest in `room`, the
+/// one nearest their middle of those alike.
+pub fn beside(placed: &[Point], room: Vec2, height: f64) -> Point {
+    let Some(bounds) = bounds(placed, height) else { return Point::ORIGIN };
+    let (across, down) = (CARD_WIDTH + LEAST_GAP, height + LEAST_GAP * ROW_SHARE);
+    let steps = [Vec2::new(across, 0.0), Vec2::new(-across, 0.0), Vec2::new(0.0, down), Vec2::new(0.0, -down)];
+    let free = |at: &Point| placed.iter().all(|p| gap(*p, *at, height) >= LEAST_GAP * ROW_SHARE - 1e-6);
+    let shown = |at: Point| {
+        let mut all = placed.to_vec();
+        all.push(at);
+        zoom_to_fit(&all, room, height)
+    };
+    let away = |at: Point| (at - bounds.center()).hypot();
+    placed
+        .iter()
+        .flat_map(|p| steps.map(|step| *p + step))
+        .filter(free)
+        .map(|at| ((shown(at) * 1000.0).round(), at))
+        .max_by(|(a, at), (b, bt)| a.total_cmp(b).then_with(|| away(*bt).total_cmp(&away(*at))))
+        .map_or(Point::new(bounds.x1 + LEAST_GAP + CARD_WIDTH / 2.0, bounds.center().y), |(_, at)| at)
 }
 
 /// The box around cards `height` tall centred on `points`.
@@ -393,21 +430,104 @@ pub fn bounds(points: &[Point], height: f64) -> Option<Rect> {
 mod tests {
     use super::*;
 
+    /// The least room arranging ever leaves between cards.
+    const MARGIN: f64 = 40.0;
+
     const DESK: Vec2 = Vec2::new(770.0 - 64.0, 440.0 - 64.0);
     const PHONE: Vec2 = Vec2::new(360.0 - 57.6, 400.0 - 57.6);
+    const TALL_PHONE: Vec2 = Vec2::new(402.0 - 64.0, 700.0 - 64.0);
+    const ROOMS: [Vec2; 3] = [DESK, PHONE, TALL_PHONE];
+
+    /// No links, a chain through all, a hub linked to all, and every card linked to three others.
+    fn link_sets(count: usize) -> Vec<Vec<(usize, usize)>> {
+        let chain = (1..count).flat_map(|b| [(b - 1, b), (b, b - 1)]).collect();
+        let hub = (1..count).map(|b| (0, b)).collect();
+        let mesh = (0..count).flat_map(|a| (1..=3).map(move |k| (a, (a * 7 + k * 5) % count))).collect();
+        vec![Vec::new(), chain, hub, mesh]
+    }
+
+    /// The zoom that shows the most cards a crowded layout keeps at `READABLE`: rows `TIGHTEST_GAP`
+    /// apart, in the shape that suits `room` best.
+    fn best_possible(count: usize, room: Vec2) -> f64 {
+        row_shapes(count)
+            .iter()
+            .map(|shape| zoom_to_fit(&place(shape, TIGHTEST_GAP, CARD_HEIGHT), room, CARD_HEIGHT))
+            .fold(0.0, f64::max)
+    }
 
     #[test]
-    fn cards_never_overlap_and_a_force_layout_is_centred() {
-        for count in 1..=12 {
-            for room in [DESK, PHONE] {
-                let points = arrange(count, &[(0, 1), (1, 2), (2, 3)], room, &[], CARD_HEIGHT);
-                assert_eq!(points.len(), count);
-                assert!(!crowded(&points, MARGIN - 1.0), "{count} cards overlap: {points:?}");
+    fn any_number_of_cards_lands_in_a_compact_grid_that_never_overlaps() {
+        for count in 1..=30 {
+            for room in ROOMS {
+                for links in link_sets(count) {
+                    let points = arrange(count, &links, room, &[], CARD_HEIGHT);
+                    assert_eq!(points.len(), count);
+                    assert!(!crowded(&points, MARGIN - 1e-6), "{count} cards overlap: {points:?}");
+                    let bounds = bounds(&points, CARD_HEIGHT).unwrap();
+                    assert!(bounds.center().to_vec2().hypot() < 1e-6, "{count} about the middle: {bounds:?}");
+                    let zoom = zoom_to_fit(&points, room, CARD_HEIGHT);
+                    let best = best_possible(count, room);
+                    assert!(
+                        zoom >= best.min(READABLE) - 1e-6,
+                        "{count} in {room:?} shown at {zoom}, though {best} was possible"
+                    );
+                    let cell = (CARD_WIDTH + GAP) * (CARD_HEIGHT + GAP * ROW_SHARE);
+                    assert!(bounds.area() <= count as f64 * cell * 1.6, "{count} in {room:?} spread over {bounds:?}");
+                }
             }
         }
-        let mut middle = Vec2::ZERO;
-        arrange(9, &[], DESK, &[], CARD_HEIGHT).iter().for_each(|p| middle += p.to_vec2());
-        assert!(middle.hypot() < 1e-6);
+    }
+
+    #[test]
+    fn up_to_a_dozen_cards_are_readable_on_a_desk_and_a_tall_phone_and_more_only_shrink_slowly() {
+        for count in 1..=12 {
+            for room in [DESK, TALL_PHONE] {
+                for links in link_sets(count) {
+                    let zoom = zoom_to_fit(&arrange(count, &links, room, &[], CARD_HEIGHT), room, CARD_HEIGHT);
+                    assert!(zoom >= READABLE, "{count} in {room:?} at {zoom}");
+                }
+            }
+        }
+        for count in [8, 10] {
+            let zoom = zoom_to_fit(&arrange(count, &[], PHONE, &[], CARD_HEIGHT), PHONE, CARD_HEIGHT);
+            assert!(zoom >= 0.4, "{count} on a short phone at {zoom}");
+        }
+        let twenty = zoom_to_fit(&arrange(20, &[], DESK, &[], CARD_HEIGHT), DESK, CARD_HEIGHT);
+        assert!(twenty >= 0.35, "twenty on a desk at {twenty}");
+    }
+
+    #[test]
+    fn linked_cards_end_up_side_by_side_whatever_their_number() {
+        for count in [7, 10, 15, 20, 30] {
+            let chain: Vec<(usize, usize)> = (1..count).map(|b| (b - 1, b)).collect();
+            let shuffled: Vec<usize> = (0..count).map(|k| (k * 7 + 3) % count).collect();
+            let links: Vec<(usize, usize)> = chain.iter().map(|(a, b)| (shuffled[*a], shuffled[*b])).collect();
+            for room in ROOMS {
+                let points = arrange(count, &links, room, &[], CARD_HEIGHT);
+                let apart = links.iter().filter(|(a, b)| !neighbours(&points, points[*a], points[*b])).count();
+                assert_eq!(apart, 0, "{count} in {room:?}: {apart} links between cards that aren't neighbours");
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_with_three_links_takes_a_slot_with_three_neighbours() {
+        let links = [(0, 1), (1, 0), (1, 2), (2, 1), (0, 3), (3, 0), (4, 0), (5, 6), (6, 5)];
+        for room in ROOMS {
+            let points = arrange(8, &links, room, &[], CARD_HEIGHT);
+            let apart: Vec<_> = links.iter().filter(|(a, b)| !neighbours(&points, points[*a], points[*b])).collect();
+            assert!(apart.is_empty(), "{room:?}: {apart:?} apart in {points:?}");
+            let bottom = points.iter().map(|p| p.y).fold(f64::MIN, f64::max);
+            assert_eq!(points[7].y, bottom, "the unlinked card in the last row: {points:?}");
+        }
+    }
+
+    #[test]
+    fn many_heavily_linked_cards_arrange_at_once() {
+        let started = std::time::Instant::now();
+        let links: Vec<(usize, usize)> = (0..30).flat_map(|a| (0..30).map(move |b| (a, b))).collect();
+        arrange(30, &links, PHONE, &[], CARD_HEIGHT);
+        assert!(started.elapsed().as_secs_f64() < 10.0, "{:?}", started.elapsed());
     }
 
     #[test]
@@ -434,14 +554,34 @@ mod tests {
         let three = arrange(3, &[], PHONE, &[], CARD_HEIGHT);
         assert!(zoom_to_fit(&three, PHONE, CARD_HEIGHT) >= 0.6, "{}", zoom_to_fit(&three, PHONE, CARD_HEIGHT));
         let six = arrange(6, &[], PHONE, &[], CARD_HEIGHT);
-        assert!(zoom_to_fit(&six, PHONE, CARD_HEIGHT) >= 0.4);
+        assert!(zoom_to_fit(&six, PHONE, CARD_HEIGHT) >= READABLE);
     }
 
     #[test]
-    fn a_new_card_goes_where_there_is_room() {
-        let placed = arrange(5, &[], DESK, &[], CARD_HEIGHT);
-        let new = beside(&placed, CARD_HEIGHT);
-        assert!(placed.iter().all(|p| gap(*p, new, CARD_HEIGHT) >= GAP));
-        assert_eq!(beside(&[], CARD_HEIGHT), Point::ORIGIN);
+    fn a_new_card_goes_next_to_the_others_where_they_are_all_shown_largest() {
+        assert_eq!(beside(&[], DESK, CARD_HEIGHT), Point::ORIGIN);
+        for count in [1, 5, 9, 15, 20] {
+            for room in ROOMS {
+                let mut placed = arrange(count, &[], room, &[], CARD_HEIGHT);
+                for _ in 0..3 {
+                    let before = zoom_to_fit(&placed, room, CARD_HEIGHT);
+                    let new = beside(&placed, room, CARD_HEIGHT);
+                    assert!(placed.iter().all(|p| !overlap(*p, new, MARGIN, CARD_HEIGHT)), "{count}: {new:?}");
+                    let row = CARD_WIDTH + LEAST_GAP;
+                    let column = CARD_HEIGHT + LEAST_GAP * ROW_SHARE;
+                    assert!(
+                        placed.iter().any(|p| {
+                            let d = new - *p;
+                            ((d.x.abs() - row).abs() < 1e-6 && d.y.abs() < 1e-6)
+                                || ((d.y.abs() - column).abs() < 1e-6 && d.x.abs() < 1e-6)
+                        }),
+                        "{count}: {new:?} next to one of {placed:?}"
+                    );
+                    placed.push(new);
+                    let after = zoom_to_fit(&placed, room, CARD_HEIGHT);
+                    assert!(after >= before * 0.6, "{count} in {room:?}: {before} to {after}");
+                }
+            }
+        }
     }
 }

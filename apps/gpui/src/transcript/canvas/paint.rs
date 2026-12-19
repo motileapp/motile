@@ -107,17 +107,19 @@ impl Prepared {
 
 /// Paints the scene with its top left corner at `origin` and the hit `lit` lit, as the reference
 /// painter does: its items in order, the lit ones just before the item the hit names.
+/// Its grid's dots stay inside the corners of `radius`, those of the card it lies in.
 pub fn paint_scene(
     prepared: &Prepared,
     origin: Point<Pixels>,
     palette: &Palette,
     lit: Option<usize>,
+    radius: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
     let hit = lit.and_then(|index| Some((prepared.scene.hits.get(index)?.at as usize, prepared.lit.get(index)?)));
     if let Some(grid) = &prepared.scene.grid {
-        paint_grid(grid, &prepared.scene, origin, palette, window);
+        paint_grid(grid, &prepared.scene, origin, palette, radius, window);
     }
     for (index, marks) in prepared.items.iter().enumerate() {
         if let Some((_, lit)) = hit.filter(|(at, _)| *at == index) {
@@ -144,8 +146,8 @@ pub fn paint_stretched(prepared: &Prepared, bounds: Bounds<Pixels>, palette: &Pa
     }
 }
 
-/// A dot at every step of the grid inside the scene.
-fn paint_grid(grid: &Grid, scene: &Scene, origin: Point<Pixels>, palette: &Palette, window: &mut Window) {
+/// A dot at every step of the grid inside the scene, cut to its corners of `radius`.
+fn paint_grid(grid: &Grid, scene: &Scene, origin: Point<Pixels>, palette: &Palette, radius: f32, window: &mut Window) {
     if grid.spacing < 1. || grid.r <= 0. {
         return;
     }
@@ -155,12 +157,26 @@ fn paint_grid(grid: &Grid, scene: &Scene, origin: Point<Pixels>, palette: &Palet
     while y <= scene.height {
         let mut x = grid.x;
         while x <= scene.width {
+            if !within_corners(x, y, scene, radius, grid.r) {
+                x += grid.spacing;
+                continue;
+            }
             let at = point(origin.x + px(x - grid.r), origin.y + px(y - grid.r));
             window.paint_quad(fill(Bounds::new(at, size(side, side)), color).corner_radii(px(grid.r)));
             x += grid.spacing;
         }
         y += grid.spacing;
     }
+}
+
+/// Whether a dot of radius `r` at `x`, `y` lies wholly inside the scene with its corners rounded by `radius`.
+fn within_corners(x: f32, y: f32, scene: &Scene, radius: f32, r: f32) -> bool {
+    if radius <= 0. {
+        return true;
+    }
+    let dx = (radius - x).max(x - (scene.width - radius)).max(0.);
+    let dy = (radius - y).max(y - (scene.height - radius)).max(0.);
+    dx * dx + dy * dy <= (radius - r).max(0.).powi(2)
 }
 
 fn stretched(path: &Path<Pixels>, origin: Point<Pixels>, (x, y): (f32, f32)) -> Path<Pixels> {

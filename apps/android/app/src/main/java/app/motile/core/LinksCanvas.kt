@@ -29,8 +29,15 @@ class LinksCanvas(private val text: CanvasText) {
     /** The toast shown, until its time is up or the canvas takes it away. */
     var toast by mutableStateOf<LinksFrame.Toast?>(null)
         private set
-    /** The canvas is shown over the whole screen, and only there. */
-    var fullScreen by mutableStateOf(false)
+    private var shownFull by mutableStateOf(false)
+    /** The canvas is shown over the whole screen, and only there; its preview fits every card and link again once it closes. */
+    var fullScreen: Boolean
+        get() = shownFull
+        set(full) {
+            val closing = shownFull && !full
+            shownFull = full
+            if (closing && opened) op("shown", emptyMap())
+        }
 
     var onHaptic: (String) -> Unit = {}
     var onChanges: (LinksFrame.Changes) -> Unit = {}

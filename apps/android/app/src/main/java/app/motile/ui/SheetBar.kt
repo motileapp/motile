@@ -1,6 +1,5 @@
 package app.motile.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Column
@@ -16,10 +15,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.motile.platform.Symbol
-import app.motile.theme.LocalPalette
 import app.motile.theme.IconSize
+import app.motile.theme.LocalPalette
 import app.motile.theme.TextSize
-import app.motile.theme.iconSize
 import app.motile.theme.symbolSide
 
 /** How tall a sheet's bar is, as Android's top app bar. */
@@ -34,12 +32,9 @@ private val buttonOutset: Dp
 private val buttonEdge: Dp
     get() = (titleStart - buttonOutset).coerceAtLeast(0.dp)
 
-/** Between the icon of what a sheet shows and its title. */
-private val iconGap = 8.dp
-
 /**
- * A sheet's bar, as Android's: the way back when there is one, the title at the start, after the
- * `icon` of what the sheet shows when it has one, and the actions at the end, on no glass. A sheet closes by its handle, the back gesture or a press
+ * A sheet's bar, as Android's: the way back when there is one, the title at the start and the
+ * actions at the end, on no glass. A sheet closes by its handle, the back gesture or a press
  * outside it, so the bar has no button for that; what covers the whole screen `closes` by an X where the way back would be.
  */
 @Composable
@@ -49,7 +44,6 @@ fun SheetBar(
     subtitle: String? = null,
     back: (() -> Unit)? = null,
     closes: Boolean = false,
-    icon: (@Composable (IconSize) -> Unit)? = null,
     trailing: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -57,16 +51,9 @@ fun SheetBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         back?.let { GlassButton(if (closes) Symbol.X else Symbol.ArrowLeft, if (closes) "Close" else "Back", onClick = it, bare = true) }
-        Row(
-            Modifier.weight(1f).padding(start = if (back == null) 0.dp else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(iconGap),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            icon?.invoke(iconSize(text = titleSize))
-            Column {
-                Text(title, Modifier.semantics { heading() }, size = titleSize, weight = FontWeight.SemiBold, maxLines = 1)
-                subtitle?.let { Text(it, size = TextSize.Xs, color = LocalPalette.current.mutedForeground, maxLines = 1) }
-            }
+        Column(Modifier.weight(1f).padding(start = if (back == null) 0.dp else 8.dp)) {
+            Text(title, Modifier.semantics { heading() }, size = titleSize, weight = FontWeight.SemiBold, maxLines = 1)
+            subtitle?.let { Text(it, size = TextSize.Xs, color = LocalPalette.current.mutedForeground, maxLines = 1) }
         }
         trailing?.let { Row(verticalAlignment = Alignment.CenterVertically, content = it) }
     }

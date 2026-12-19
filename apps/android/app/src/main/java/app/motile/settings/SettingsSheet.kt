@@ -52,7 +52,6 @@ import app.motile.layout.KeyboardFocus
 import app.motile.layout.SIDEBAR_WIDTH
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.theme.Surface
 import app.motile.theme.TextSize
@@ -248,9 +247,9 @@ fun SettingsScreen(title: String, trailing: (@Composable () -> Unit)? = null, co
 }
 
 @Composable
-fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subtitle: String? = null, icon: (@Composable (IconSize) -> Unit)? = null) {
+fun SettingsBar(title: String, trailing: (@Composable () -> Unit)? = null, subtitle: String? = null) {
     val back = LocalBarBack.current
-    SheetBar(title, subtitle = subtitle, back = back, icon = icon, trailing = trailing?.let { { it() } })
+    SheetBar(title, subtitle = subtitle, back = back, trailing = trailing?.let { { it() } })
 }
 
 private val sectionGroups = listOf(

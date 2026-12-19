@@ -23,9 +23,10 @@ use super::group_sheet::{EditGroup, GroupSheet};
 use crate::countdown::Countdown;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
-use crate::theme::{self, ControlSize, Radius, Surface, TextSize, colors};
+use crate::theme::{self, ControlSize, IconSize, Radius, Surface, TextSize, colors};
 use crate::transcript::canvas::{Palette, Prepared, learn_icons, paint_scene};
 use crate::ui::control::Segmented;
+use crate::ui::icons;
 use crate::ui::menu::{Menu, MenuIcon};
 use crate::ui::modal::present_sheet;
 use crate::ui::parts::{hidden_sides, with_side_fades};
@@ -39,6 +40,8 @@ const EMPTY_HEIGHT: f32 = 96.;
 const BAR_INSET: f32 = 4.;
 const BAR_MARGIN: f32 = 12.;
 const BAR_RADIUS: f32 = Radius::LG;
+/// How far the preview's expand sign stands from its corner.
+const PREVIEW_SIGN_INSET: f32 = 14.;
 /// The toolbar's height: a regular control, the room around it and its border.
 const TOOLBAR_HEIGHT: f32 = ControlSize::Regular.height() + BAR_INSET * 2. + 2.;
 /// As wide as the bar of a link may be, which is laid out centred in this room.
@@ -216,6 +219,7 @@ struct Shown {
 #[derive(Default, PartialEq)]
 struct Given {
     size: (f32, f32),
+    full_screen: bool,
     scale: f32,
     dark: bool,
     still: bool,
@@ -429,8 +433,9 @@ impl LinksCanvas {
         if self.id.is_none() {
             return;
         }
-        let (size, scale, dark, still) = (self.given.size, self.given.scale, self.given.dark, self.given.still);
-        let given = Given { size, scale, dark, still, ..given(&self.store, cx) };
+        let (size, full_screen) = (self.given.size, self.given.full_screen);
+        let (scale, dark, still) = (self.given.scale, self.given.dark, self.given.still);
+        let given = Given { size, full_screen, scale, dark, still, ..given(&self.store, cx) };
         let mut update = json!({ "op": "update" });
         let mut changed = false;
         for (key, now, before) in [
@@ -459,10 +464,11 @@ impl LinksCanvas {
             return;
         }
         let (scale, dark, still) = (window.scale_factor(), theme::is_dark(cx), crate::media::native::reduces_motion());
-        let insets = json!({ "top": 0, "right": 0, "bottom": TOOLBAR_HEIGHT + BAR_MARGIN * 2., "left": 0 });
+        let bottom = if self.full_screen { TOOLBAR_HEIGHT + BAR_MARGIN * 2. } else { 0. };
+        let insets = json!({ "top": 0, "right": 0, "bottom": bottom, "left": 0 });
         let appearance = if dark { "dark" } else { "light" };
         if self.id.is_none() {
-            let given = Given { size, scale, dark, still, ..given(&self.store, cx) };
+            let given = Given { size, full_screen: self.full_screen, scale, dark, still, ..given(&self.store, cx) };
             let mut open = json!({
                 "op": "open", "width": size.0, "height": size.1, "scale": scale, "appearance": appearance,
                 "touch": false, "insets": insets, "servers": given.servers, "links": given.links,
@@ -473,11 +479,11 @@ impl LinksCanvas {
             self.run(open, Some(window), cx);
             return;
         }
-        let view = (size, scale, dark, still);
-        if view == (self.given.size, self.given.scale, self.given.dark, self.given.still) {
+        let view = (size, self.full_screen, scale, dark, still);
+        if view == (self.given.size, self.given.full_screen, self.given.scale, self.given.dark, self.given.still) {
             return;
         }
-        (self.given.size, self.given.scale, self.given.dark, self.given.still) = view;
+        (self.given.size, self.given.full_screen, self.given.scale, self.given.dark, self.given.still) = view;
         let update = json!({
             "op": "update", "width": size.0, "height": size.1, "scale": scale, "appearance": appearance,
             "insets": insets, "reduce_motion": still,
@@ -518,21 +524,25 @@ impl LinksCanvas {
         handled
     }
 
-    /// Lays the canvas over the whole window, or back in its place, its keys still its own.
+    /// Lays the canvas over the whole window, its keys its own, or back in its place as a preview
+    /// that fits every card and link again.
     fn set_full_screen(&mut self, full_screen: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.full_screen = full_screen;
         self.pressed = None;
-        window.focus(&self.focus, cx);
+        self.hovering = false;
+        match full_screen {
+            true => window.focus(&self.focus, cx),
+            false => {
+                self.run(json!({ "op": "shown" }), Some(window), cx);
+            }
+        }
         cx.notify();
     }
 
-    /// The button in the corner that lays the canvas over the whole window.
-    fn expand_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let expand = ActionButton::icon("links-expand", "expand", "Full screen")
-            .surface(Surface::Popover)
-            .on_click(cx.listener(|canvas, _, window, cx| canvas.set_full_screen(true, window, cx)));
-        let card = popover_card(div().p(px(BAR_INSET)).child(expand), BAR_RADIUS, cx).id("links-expand-card").occlude();
-        div().absolute().top(px(BAR_MARGIN)).right(px(BAR_MARGIN)).child(card).into_any_element()
+    /// The sign in the preview's corner that a click opens it over the whole window.
+    fn expand_sign(&self, cx: &App) -> AnyElement {
+        let sign = icons::symbol("expand", IconSize::Md).text_color(colors(cx).muted_foreground);
+        div().absolute().top(px(PREVIEW_SIGN_INSET)).right(px(PREVIEW_SIGN_INSET)).child(sign).into_any_element()
     }
 
     /// The canvas over the whole window, under a top bar that moves the window and has the way back
@@ -790,8 +800,10 @@ impl LinksCanvas {
         })
     }
 
-    /// Where the canvas paints and takes the pointer.
+    /// Where the canvas paints, and takes the pointer when it is over the whole window.
     fn surface(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let takes = self.full_screen;
+        let radius = if self.full_screen { 0. } else { Radius::XL };
         let canvas = cx.weak_entity();
         let (bounds, visible) = (self.bounds.clone(), self.visible.clone());
         let prepared = self.prepared.clone().filter(|_| !self.empty());
@@ -810,11 +822,13 @@ impl LinksCanvas {
                 visible.set(placed.intersects(&window.content_mask().bounds));
                 if let Some(prepared) = &prepared {
                     window.with_content_mask(Some(ContentMask { bounds: placed }), |window| {
-                        paint_scene(prepared, placed.origin, &palette, None, window, cx)
+                        paint_scene(prepared, placed.origin, &palette, None, radius, window, cx)
                     });
                 }
-                window.set_cursor_style(style, &hitbox);
-                listen(&canvas, &hitbox, &focus, window);
+                if takes {
+                    window.set_cursor_style(style, &hitbox);
+                    listen(&canvas, &hitbox, &focus, window);
+                }
             },
         )
         .absolute()
@@ -956,14 +970,19 @@ impl Render for LinksCanvas {
             .child(self.surface(cx))
             .children(self.accessible())
             .children(self.hint(empty, cx))
-            .when(shows_bars, |canvas| {
+            .when(shows_bars && full_screen, |canvas| {
                 canvas
                     .children(self.link_bar(cx))
                     .children(self.toolbar(cx))
                     .children(self.toast(window, cx))
                     .children(self.tip(cx))
             })
-            .when(shows_bars && !full_screen, |canvas| canvas.child(self.expand_button(cx)));
+            .when(shows_bars && !full_screen, |canvas| {
+                canvas
+                    .child(self.expand_sign(cx))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|canvas, _, window, cx| canvas.set_full_screen(true, window, cx)))
+            });
         let shown = if full_screen { self.cover(canvas, window, cx) } else { canvas.into_any_element() };
         let group_sheet = present_sheet(
             "group-sheet",

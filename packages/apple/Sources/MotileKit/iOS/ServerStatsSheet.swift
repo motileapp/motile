@@ -3,7 +3,7 @@ import SwiftUI
 
 /// What a server's machine does, as the Mac's dropdown shows it, as the system's grouped list in a
 /// sheet named after the server and as tall as the list: its uptime and update, then a row for
-/// each of its parts. Its title has the server's icon before its name.
+/// each of its parts.
 struct ServerStatsSheet: View {
     private static let sectionGap: CGFloat = 24
     /// Above the first group and below the last.
@@ -17,6 +17,7 @@ struct ServerStatsSheet: View {
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
+    @State private var listHeight: CGFloat?
     let server: Server
 
     var body: some View {
@@ -37,14 +38,12 @@ struct ServerStatsSheet: View {
             .listSectionSpacing(Self.sectionGap)
             .environment(\.defaultMinListRowHeight, 0)
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
+            .measuresListHeight($listHeight)
             .navigationTitle(server.name)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
-                SheetTitle(title: server.name) { ServerSymbol(server: server, size: .md) }
-            }
+            .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(height)])
+        .presentationDetents([.height(listHeight ?? height)])
         .presentationDragIndicator(.visible)
         .onAppear { store.watchStats(of: server.id, true) }
         .onDisappear { store.watchStats(of: server.id, false) }
@@ -66,8 +65,7 @@ struct ServerStatsSheet: View {
         (UIFont.preferredFont(forTextStyle: .body).lineHeight * displayScale).rounded(.up) / displayScale
     }
 
-    /// As tall as its list, known before it opens, so that it opens at its height instead of
-    /// measuring the list and resizing to it.
+    /// As tall as its list is likely to be, before the list is laid out.
     private var height: CGFloat {
         let insets = headerInsets
         let header = ServerStatsHeader.height(store.updateStep(of: server), line: bodyLine) + insets.top + insets.bottom
