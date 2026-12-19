@@ -135,6 +135,7 @@ private fun SkillMenuRow(row: SkillRow) {
                 row.source,
                 icon = Symbol.lucide(row.sourceSymbol),
                 picture = if (row.sourceSymbol == "motile") ({ MarkSymbol(IconSize.Xs, LocalForeground.current) }) else null,
+                wide = true,
             )
         }
     }

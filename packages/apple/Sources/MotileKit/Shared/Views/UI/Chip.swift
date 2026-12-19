@@ -22,10 +22,12 @@ struct Chip: View {
     var compact = false
     /// As tall as a compact one, with smaller words, for a label in a tight corner.
     var small = false
+    /// Its words further from its ends, for a chip that ends a tall row.
+    var wide = false
     @Environment(\.surface) private var surface
     @Environment(\.row) private var row
 
-    init(_ title: String, icon: Symbol? = nil, picture: AnyView? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false) {
+    init(_ title: String, icon: Symbol? = nil, picture: AnyView? = nil, dot: Color? = nil, tone: Color? = nil, monospaced: Bool = false, muted: Bool = false, compact: Bool = false, small: Bool = false, wide: Bool = false) {
         self.title = title
         self.icon = icon
         self.picture = picture
@@ -35,6 +37,7 @@ struct Chip: View {
         self.muted = muted
         self.compact = compact
         self.small = small
+        self.wide = wide
     }
 
     var body: some View {
@@ -54,7 +57,7 @@ struct Chip: View {
                 .lineLimit(1)
         }
         .foregroundStyle(muted ? Color.themeMutedForeground : dot == nil ? tone ?? Color.themeForeground : Color.themeForeground)
-        .padding(.horizontal, small ? 6 : 7)
+        .padding(.horizontal, (small ? 6 : 7) + (wide ? 2 : 0))
         .frame(height: compact || small ? Self.compactHeight : Self.height)
         .background(background, in: Capsule())
         .overlay {
