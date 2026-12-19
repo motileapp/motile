@@ -1,8 +1,9 @@
-//! The servers a message names: the `@` menu writes them, and the composer and the transcript show
-//! them as chips with the server's icon, which open its card.
+//! The servers and the server groups a message names: the `@` menu writes them, and the composer
+//! and the transcript show them as chips with the server's or the group's icon, which open its card.
 
 use motile_protocol::auth_api::DEFAULT_SERVER_ICON;
-use motile_protocol::server_mentions::Mention;
+use motile_protocol::server_groups::GROUP_ICON;
+use motile_protocol::server_mentions::{self as mentions, Mention};
 use serde::{Deserialize, Serialize};
 
 use crate::model_search;
@@ -12,14 +13,27 @@ use crate::render::rows::{ChipServer, SkillChip};
 /// The most servers the `@` menu lists.
 const SERVERS_LISTED: usize = 4;
 
-/// One of the account's servers, which names its mentions' chips.
-#[derive(Clone, PartialEq, Debug)]
+/// One of the account's servers or server groups, which names its mentions' chips.
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct KnownServer {
+    /// The server's key, or the group's id.
     pub id: String,
     pub name: String,
     pub icon: String,
-    /// Its system, as "macOS 27.2", which the `@` menu says it runs; empty until it says.
-    pub os: String,
+    /// What the `@` menu says of it: a server's system, as "macOS 27.2", empty until it says, or a
+    /// group's members.
+    pub about: String,
+    pub group: bool,
+}
+
+impl KnownServer {
+    /// What a message writes to name it.
+    pub fn written(&self) -> String {
+        match self.group {
+            true => mentions::written_group(&self.id, &self.name),
+            false => mentions::written(&self.id, &self.name),
+        }
+    }
 }
 
 /// The server's chip at `range`, by the name the text writes until it is named.
@@ -37,8 +51,9 @@ pub fn chip(text: &str, mention: &Mention<'_>) -> SkillChip {
         model: None,
         server: Some(ChipServer {
             id: mention.key.to_string(),
-            icon: DEFAULT_SERVER_ICON.to_string(),
+            icon: if mention.group { GROUP_ICON } else { DEFAULT_SERVER_ICON }.to_string(),
             written: text[mention.range.clone()].to_string(),
+            group: mention.group,
         }),
     }
 }
@@ -48,7 +63,9 @@ pub fn name(chips: &mut [SkillChip], servers: &[KnownServer]) -> bool {
     let mut changed = false;
     for chip in chips {
         let Some(server) = &mut chip.server else { continue };
-        let Some(known) = servers.iter().find(|known| known.id == server.id) else { continue };
+        let Some(known) = servers.iter().find(|known| known.id == server.id && known.group == server.group) else {
+            continue;
+        };
         if chip.label != known.name || server.icon != known.icon {
             chip.label = known.name.clone();
             server.icon = known.icon.clone();
@@ -58,15 +75,17 @@ pub fn name(chips: &mut [SkillChip], servers: &[KnownServer]) -> bool {
     changed
 }
 
-/// A server the `@` menu offers, and what picking it writes.
+/// A server or a server group the `@` menu offers, and what picking it writes.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 pub struct MenuServer {
     pub id: String,
     pub icon: String,
     pub written: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub group: bool,
 }
 
-/// The servers whose names fit `query`, what follows the `@`, as many as the menu lists. Nothing
+/// The servers and the groups whose names fit `query`, what follows the `@`, as many as the menu lists. Nothing
 /// typed fits none, which leaves the menu to the threads.
 pub fn fitting<'a>(query: &str, servers: &'a [KnownServer]) -> Vec<&'a KnownServer> {
     let words = model_search::words(query);
@@ -83,7 +102,7 @@ mod tests {
     use super::*;
 
     fn known(id: &str, name: &str, icon: &str) -> KnownServer {
-        KnownServer { id: id.into(), name: name.into(), icon: icon.into(), os: String::new() }
+        KnownServer { id: id.into(), name: name.into(), icon: icon.into(), ..KnownServer::default() }
     }
 
     #[test]
@@ -96,6 +115,21 @@ mod tests {
             chips.iter().map(|chip| (chip.label.as_str(), chip.server.as_ref().unwrap().icon.as_str())).collect();
         assert_eq!(shown, [("Studio", "mac-studio"), ("old", "server")]);
         assert!(!name(&mut chips, &[known("ab12", "Studio", "mac-studio")]));
+    }
+
+    #[test]
+    fn a_group_s_chip_takes_the_group_s_name_and_icon_not_a_server_s() {
+        let text = "run it on [Minis](motile://server-group/g-1)";
+        let mut chips: Vec<SkillChip> = mentions(text).iter().map(|mention| chip(text, mention)).collect();
+        let shown = |chips: &[SkillChip]| {
+            let server = chips[0].server.as_ref().unwrap();
+            (chips[0].label.clone(), server.icon.clone(), server.group)
+        };
+        assert_eq!(shown(&chips), ("Minis".to_string(), "group".to_string(), true));
+        assert!(!name(&mut chips, &[known("g-1", "A server", "pc-case")]));
+        let group = KnownServer { group: true, ..known("g-1", "Mac minis", "mac-mini") };
+        assert!(name(&mut chips, &[group]));
+        assert_eq!(shown(&chips), ("Mac minis".to_string(), "mac-mini".to_string(), true));
     }
 
     #[test]

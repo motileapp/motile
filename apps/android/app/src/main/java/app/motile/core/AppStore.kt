@@ -436,6 +436,8 @@ class AppStore(private val context: Context) {
     private var statsPlaceholders by mutableStateOf<ServerStats.Placeholders?>(null)
     /** The server whose sheet of what its machine does is open. */
     var statsServerID by mutableStateOf<String?>(null)
+    /** The server group whose sheet a chip opened, by the mention that named it. */
+    var chipServerGroup by mutableStateOf<ServerMention?>(null)
     /** The model whose sheet is open. */
     var mentionedModel by mutableStateOf<MentionedModel?>(null)
     /** The servers whose sheet is open. */
@@ -1606,12 +1608,13 @@ class AppStore(private val context: Context) {
     fun server(id: String?): Server? = servers.firstOrNull { it.id == id } ?: removedServers.firstOrNull { it.id == id }
 
     /**
-     * Opens the sheet of what a chip names: a server's of what its machine does, a model's as `serverID`, the thread's server,
-     * runs it, or a group chat member's of its bot. A server or a bot the client doesn't know opens nothing.
+     * Opens the sheet of what a chip names: a server's of what its machine does, a server group's, a model's as `serverID`, the
+     * thread's server, runs it, or a group chat member's of its bot. A server, a group or a bot the client doesn't know opens nothing.
      */
     fun showSheet(mention: ChipMention, serverID: String) {
         when (mention) {
             is ModelMention -> mentionedModel = MentionedModel(mention, serverID)
+            is ServerMention if mention.group -> chipServerGroup = mention.takeIf { serverGroup(it.id) != null }
             is ServerMention -> statsServerID = server(mention.id)?.id
             is MemberMention -> chipBotID = mention.face.botID
         }

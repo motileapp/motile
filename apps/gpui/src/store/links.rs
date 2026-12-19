@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use gpui_kit::*;
 use motile_core::api::Command;
+use motile_core::server_groups::together;
 use motile_core::server_links::{LinksView, linked};
 use motile_protocol::auth_api::ServerLink;
 use motile_protocol::wire::ServerMap;
@@ -149,7 +150,8 @@ impl Store {
             from_name: name(&thread.server_id),
             to: to.to_string(),
             to_name: name(to),
-            linked: linked(&self.server_links.links, &thread.server_id, to),
+            linked: linked(&self.server_links.links, &thread.server_id, to)
+                || together(&self.server_links.groups, &thread.server_id, to),
             no_project: self.project(Some(&thread.project_id)).is_some_and(|project| project.no_project),
         });
     }

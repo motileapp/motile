@@ -431,7 +431,7 @@ impl Hub {
             worktree,
             from: None,
             side_chat_of: None,
-            server_group: None,
+            server_group: start.server_group.clone(),
         };
         // A project named from another server is started in as the user starts one there: in its
         // folder, or a folder of its own without a project.

@@ -21,7 +21,7 @@ use crate::ui::control::dotted;
 use crate::ui::logos;
 use crate::ui::{GatewayMark, icons, info_card, info_line, info_section, proxied_dotted};
 
-const MAX_WIDTH: f32 = 320.;
+pub const MAX_WIDTH: f32 = 320.;
 /// Every line's icon, beside its 12-point text.
 const ICON: IconSize = IconSize::Sm;
 /// How long the pointer rests on a row before the first card comes up.

@@ -1,5 +1,7 @@
 package app.motile.core
 
+import app.motile.platform.Symbol
+
 /** A model, a server or a bot a message names, whose chip shows the agent's logo, the server's icon or the bot's face and opens its card. */
 sealed interface ChipMention {
     val kind: ChipKind
@@ -50,27 +52,39 @@ data class ModelMention(val agent: Agent, val id: String, override val written: 
 data class MentionedModel(val mention: ModelMention, val serverID: String)
 
 /**
- * One of the account's servers a message names, `[studio](motile://server/<key>)`, which the core finds and the composer and the
- * transcript show as a chip with the server's icon. In the transcript it opens what the server's machine does.
+ * One of the account's servers a message names, `[studio](motile://server/<key>)`, or one of its server groups,
+ * `[Minis](motile://server-group/<id>)`, which the core finds and the composer and the transcript show as a chip with the server's
+ * or the group's icon. In the transcript it opens what the server's machine does, or the group's sheet.
  */
-data class ServerMention(val id: String, val icon: ServerIcon, override val written: String) : ChipMention {
+data class ServerMention(
+    /** The server's key, or the group's id. */
+    val id: String,
+    /** One of the server icons' names, or the group's own. */
+    val icon: String,
+    override val written: String,
+    val group: Boolean = false,
+) : ChipMention {
     override val kind: ChipKind get() = ChipKind.Server
-    override val mark: String get() = "$PREFIX$id/${icon.raw} $written"
+    override val mark: String get() = "${if (group) GROUP_PREFIX else PREFIX}$id/$icon $written"
+
+    val symbol: Symbol get() = ServerIcon.named(icon)?.symbol ?: if (group) Symbol.Group else Symbol.Server
 
     companion object {
         private const val PREFIX = "motile://server/"
+        private const val GROUP_PREFIX = "motile://server-group/"
 
         fun of(json: JSON?): ServerMention? {
             json ?: return null
             val id = json.string("id").takeIf { it.isNotEmpty() } ?: return null
-            return ServerMention(id, ServerIcon.of(json.string("icon")), json.string("written"))
+            return ServerMention(id, json.string("icon"), json.string("written"), json.bool("group"))
         }
 
         fun ofMark(mark: String): ServerMention? {
-            if (!mark.startsWith(PREFIX)) return null
-            val address = mark.substringBefore(' ').removePrefix(PREFIX)
+            val group = mark.startsWith(GROUP_PREFIX)
+            if (!group && !mark.startsWith(PREFIX)) return null
+            val address = mark.substringBefore(' ').removePrefix(if (group) GROUP_PREFIX else PREFIX)
             if ('/' !in address) return null
-            return ServerMention(address.substringBefore('/'), ServerIcon.of(address.substringAfter('/')), mark.substringAfter(' ', ""))
+            return ServerMention(address.substringBefore('/'), address.substringAfter('/'), mark.substringAfter(' ', ""), group)
         }
     }
 }

@@ -76,10 +76,16 @@ fn models(text: &str) -> Vec<String> {
 fn servers(text: &str) -> Vec<String> {
     let mut named: Vec<String> = Vec::new();
     for mention in server_mentions::mentions(text) {
-        let line = format!(
-            "{} names the account's server {}. To work there, give `server` \"{}\" to the motile tools, as start_agent; move_thread moves this thread there.",
-            &text[mention.range], mention.name, mention.key
-        );
+        let line = match mention.group {
+            true => format!(
+                "{} names the account's server group {}. To work on it, give `server` \"{}\" to start_agent or create_thread, which start on the member that runs the fewest threads; list_servers lists its members.",
+                &text[mention.range], mention.name, mention.key
+            ),
+            false => format!(
+                "{} names the account's server {}. To work there, give `server` \"{}\" to the motile tools, as start_agent; move_thread moves this thread there.",
+                &text[mention.range], mention.name, mention.key
+            ),
+        };
         if !named.contains(&line) {
             named.push(line);
         }
@@ -185,6 +191,18 @@ mod tests {
             lines[1..],
             [
                 r#"[studio](motile://server/ab12) names the account's server studio. To work there, give `server` "ab12" to the motile tools, as start_agent; move_thread moves this thread there."#
+            ]
+        );
+    }
+
+    #[test]
+    fn a_server_group_a_message_names_is_told_how_to_start_on_it() {
+        let told = told("Run it on [Minis](motile://server-group/g-1)".into(), &[]);
+        let lines: Vec<&str> = told.lines().collect();
+        assert_eq!(
+            lines[1..],
+            [
+                r#"[Minis](motile://server-group/g-1) names the account's server group Minis. To work on it, give `server` "g-1" to start_agent or create_thread, which start on the member that runs the fewest threads; list_servers lists its members."#
             ]
         );
     }

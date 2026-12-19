@@ -101,7 +101,7 @@ impl Hub {
             worktree,
             from: None,
             side_chat_of: None,
-            server_group: None,
+            server_group: create.server_group.clone(),
         };
         let message = NewMessage::text(text, self.agent_actor(caller).await);
         let thread_id = self.send_started_by(None, Some(new_thread), message, Some(caller)).await?;

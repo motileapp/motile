@@ -62,6 +62,11 @@ data class ServerGroup(
 
 val AppStore.serverGroups: List<ServerGroup> get() = serverLinks.groups
 
+fun AppStore.serverGroup(id: String?): ServerGroup? = serverGroups.firstOrNull { it.id == id }
+
+/** The group's servers the client knows, in its order. */
+fun AppStore.members(group: ServerGroup): List<Server> = group.members.mapNotNull { server(it) }
+
 /** Its own name, or its members', "ymini & ymini2". */
 fun AppStore.labelOf(group: ServerGroup): String {
     if (group.name.isNotEmpty()) return group.name

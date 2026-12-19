@@ -1,6 +1,7 @@
 //! Which devices may connect: the clients linked to the server's account, as listed by the auth
 //! server, the account's gateway, which the server's agents may reach, and the account's other
-//! servers, which command each other's agents along the links the account has. The list is kept on
+//! servers, which command each other's agents along the links the account has and within its server
+//! groups. The list is kept on
 //! disk so the server still accepts its clients while the auth server is unreachable.
 
 use std::collections::{HashMap, HashSet};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 use motile_protocol::auth_api::{DeviceKind, Me, ServerLink, device_name};
 use motile_protocol::auth_client::AuthClient;
 use motile_protocol::identity::DeviceKey;
+use motile_protocol::server_groups::{self, ServerGroup};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, RwLock, watch};
 
@@ -36,6 +38,8 @@ pub struct Access {
     current: RwLock<HashMap<String, Named>>,
     /// Which of the account's servers command which.
     links: RwLock<Vec<ServerLink>>,
+    /// The account's server groups, whose members command each other.
+    groups: std::sync::RwLock<Vec<ServerGroup>>,
     /// The key of the account's gateway, while it has one.
     gateway: watch::Sender<Option<String>>,
     /// The account's own relay, while it has one.
@@ -79,6 +83,7 @@ impl Access {
             servers: RwLock::default(),
             current: RwLock::new(cached.servers),
             links: RwLock::new(cached.links),
+            groups: std::sync::RwLock::default(),
             gateway: watch::Sender::new(cached.gateway),
             relay: watch::Sender::new(cached.relay),
             account,
@@ -130,13 +135,23 @@ impl Access {
         self.current.read().await.contains_key(public_key)
     }
 
+    /// The account's links, with the members of each group linked both ways.
     pub async fn links(&self) -> Vec<ServerLink> {
-        self.links.read().await.clone()
+        server_groups::with_members_linked(&self.links.read().await, &self.groups())
     }
 
-    /// Whether the agents of `from` may command `to`.
+    /// Whether the agents of `from` may command `to`: a link says so, or they share a group.
     pub async fn links_to(&self, from: &str, to: &str) -> bool {
         self.links.read().await.iter().any(|link| link.from == from && link.to == to)
+            || server_groups::together(&self.groups(), from, to)
+    }
+
+    pub fn set_groups(&self, groups: Vec<ServerGroup>) {
+        *self.groups.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = groups;
+    }
+
+    fn groups(&self) -> Vec<ServerGroup> {
+        self.groups.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
     }
 
     /// The account's servers and links, as the auth server lists them. A server with no account

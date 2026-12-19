@@ -813,6 +813,7 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
             names.child(div().text_size(TextSize::Xs).text_color(c.muted_foreground).line_clamp(2).child(subtitle))
         });
     let header = div()
+        .flex_none()
         .px(px(12.))
         .py(px(10.))
         .flex()
@@ -825,9 +826,29 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
 
 /// A part of an `info_card`, under a full line: its lines, 10 apart.
 pub fn info_section(lines: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
+    div().child(crate::ui::divider_on(Surface::Popover, cx)).child(info_lines(lines).p(px(INFO_PADDING)))
+}
+
+/// An `info_section` whose lines scroll in a card at most `room` tall, fading at the hidden ends.
+pub fn scrolling_info_section(
+    id: impl Into<ElementId>,
+    lines: impl IntoIterator<Item = impl IntoElement>,
+    room: Pixels,
+    cx: &App,
+) -> Div {
+    let scroll = FadingScroll::new(id, f32::from(room)).shrinks().padding(INFO_PADDING).fill(colors(cx).popover);
     div()
+        .min_h_0()
+        .flex()
+        .flex_col()
         .child(crate::ui::divider_on(Surface::Popover, cx))
-        .child(div().p(px(12.)).flex().flex_col().gap(px(10.)).children(lines))
+        .child(scroll.child(info_lines(lines)))
+}
+
+const INFO_PADDING: f32 = 12.;
+
+fn info_lines(lines: impl IntoIterator<Item = impl IntoElement>) -> Div {
+    div().flex().flex_col().gap(px(10.)).children(lines)
 }
 
 /// A line of an `info_card`: its icon, level with its first line, and its words, cut at their end

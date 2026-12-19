@@ -437,15 +437,22 @@ impl Store {
 }
 
 /// Whether `text` may have chips: a `$name`, a command it starts with, a thread's link, a quote's
-/// or an answer's, or a model's, a server's or a bot's mention.
+/// or an answer's, or a model's, a server's, a server group's or a bot's mention.
 pub fn may_have_chips(text: &str) -> bool {
     use motile_protocol::{quotes, server_mentions, thread_links};
     text.contains('$')
         || text.contains("model:")
         || text.trim_start().starts_with('/')
-        || [thread_links::SCHEME, thread_links::BOT_SCHEME, quotes::QUOTE, quotes::REPLY, server_mentions::SCHEME]
-            .iter()
-            .any(|scheme| text.contains(scheme))
+        || [
+            thread_links::SCHEME,
+            thread_links::BOT_SCHEME,
+            quotes::QUOTE,
+            quotes::REPLY,
+            server_mentions::SCHEME,
+            server_mentions::GROUP_SCHEME,
+        ]
+        .iter()
+        .any(|scheme| text.contains(scheme))
 }
 
 /// The chips of `draft` where they are in `text`, the draft without the space around it.
@@ -496,6 +503,7 @@ mod tests {
         assert!(may_have_chips("[Fixed it](motile://reply/s1/t1/i1) why?"));
         assert!(may_have_chips("ask model:claude-code/claude-opus-5-5"));
         assert!(may_have_chips("run it on [studio](motile://server/ab12)"));
+        assert!(may_have_chips("run it on [Minis](motile://server-group/5f1c-77ab)"));
         assert!(may_have_chips("ask [Scout](motile://bot/ab12/b1)"));
         assert!(!may_have_chips("see https://motile.app and a/b"));
     }

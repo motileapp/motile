@@ -460,6 +460,8 @@ final class AppStore {
     private var statsPlaceholders: ServerStats.Placeholders?
     /// The server whose sheet of what its machine does is open, on iOS.
     var statsServerID: String?
+    /// The server group whose sheet a chip opened on iOS.
+    var chipServerGroupID: String?
     /// The model whose sheet is open, on iOS.
     var mentionedModel: MentionedModel?
     /// The thread whose details sheet is open, on iOS.
@@ -2432,6 +2434,7 @@ final class AppStore {
     func showSheet(of mention: ChipMention, serverID: String) {
         switch mention {
         case .model(let model): mentionedModel = MentionedModel(mention: model, serverID: serverID)
+        case .server(let server) where server.group: chipServerGroupID = serverGroups.first { $0.id == server.id }?.id
         case .server(let server): statsServerID = self.server(server.id)?.id
         case .member(let member): chipBotID = bot(member.botID)?.id
         }

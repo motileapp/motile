@@ -230,7 +230,7 @@ object SkillChip {
                 is MemberMention -> drawFace(mention.face.drawing, color, origin, side)
                 else -> {
                     val icon = when {
-                        mention is ServerMention -> ThreadIcon(mention.icon.symbol)
+                        mention is ServerMention -> ThreadIcon(mention.symbol)
                         kind == ChipKind.Thread -> name?.let(threadIcon)
                         else -> null
                     } ?: ThreadIcon(symbol(kind))

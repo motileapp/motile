@@ -201,7 +201,10 @@ enum DemoDriver {
         case "rename":
             guard let thread = store.selectedThread else { return }
             store.rename(thread, to: rest)
-        case "new": store.startNewThread(in: store.composerProject ?? store.projects.first)
+        case "new":
+            // "new", or "new api" for a thread in that project.
+            let named = store.projects.first { $0.name == rest && !$0.noProject }
+            store.startNewThread(in: named ?? store.composerProject ?? store.projects.first)
         case "continue": store.continueOnAnotherServer()
         case "type": store.draft = rest
         case "attach": store.attach(rest.split(separator: " ").map { URL(filePath: String($0)) })
@@ -369,6 +372,12 @@ enum DemoDriver {
             guard case .terminal(let id) = store.rightPanel.tabs.active else { return }
             store.terminals.type(id, rest + "\n")
         case "stats": store.statsServerID = store.servers.first { $0.shortName == rest }?.id
+        case "server-group":
+            // "server-group Minis studio workshop": the group's name, then its servers.
+            let words = rest.split(separator: " ").map(String.init)
+            guard words.count >= 3 else { return }
+            let members = words.dropFirst().compactMap { name in store.servers.first { $0.shortName == name }?.id }
+            store.setServerGroups([["id": UUID().uuidString.lowercased(), "name": words[0], "members": members]])
         case "issue":
             // "issue motile issue-1 ENG-1": the workspace, the issue's id and its identifier.
             let named = rest.split(separator: " ").map(String.init)

@@ -80,8 +80,10 @@ struct ServerLinks: Equatable {
         machines = (json["machines"] as? [String: JSON] ?? [:]).mapValues(Machine.init(json:))
     }
 
+    /// Whether `from` commands `to`: a link says so, or they share a group.
     func links(_ from: String, to: String) -> Bool {
         links.contains(Link(from: from, to: to))
+            || (from != to && groups.contains { $0.members.contains(from) && $0.members.contains(to) })
     }
 
     var linksJSON: [JSON] { links.map { ["from": $0.from, "to": $0.to] } }

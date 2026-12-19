@@ -486,12 +486,13 @@ impl Server {
             id: self.device.public_key.clone(),
             name: short_name(&self.device.name),
             icon: self.icon().to_string(),
-            os: self
+            about: self
                 .info
                 .as_ref()
                 .and_then(|info| info.machine.as_ref())
                 .map(|machine| machine.os.clone())
                 .unwrap_or_default(),
+            group: false,
         }
     }
 }
@@ -2787,7 +2788,7 @@ impl Core {
                 server.info.as_ref().and_then(|info| info.full_disk_access.as_ref()),
                 &server.device.name,
             ),
-            access: server_links::access(&named, self.current_links(), &server.device.public_key),
+            access: server_links::access(&named, &self.commanding_links(), &server.device.public_key),
             bot_takers: match restorable(server).is_empty() {
                 true => Vec::new(),
                 false => self.bot_takers(&server.device.public_key),
@@ -2808,12 +2809,22 @@ impl Core {
         self.links_given.as_ref().map_or(&self.me.links, |(_, links)| links)
     }
 
+    /// The links as they command: the account's, with the members of each group linked both ways.
+    fn commanding_links(&self) -> Vec<ServerLink> {
+        server_groups::with_members_linked(self.current_links(), &self.account_groups())
+    }
+
     fn emit_server_links(&self) {
         let servers = self.servers.iter().filter(|server| !server.removed);
         let known = servers.map(|server| (server.device.public_key.as_str(), server.info.as_ref()));
-        let ids: HashSet<&str> = known.clone().map(|(id, _)| id).collect();
-        let groups = server_groups::of_account(&self.account_preferences(), |id| ids.contains(id));
-        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), groups, known) });
+        self.emit(Event::ServerLinks { links: server_links::view(self.current_links(), self.account_groups(), known) });
+    }
+
+    /// The account's server groups of the servers it has.
+    fn account_groups(&self) -> Vec<server_groups::ServerGroup> {
+        let servers = self.servers.iter().filter(|server| !server.removed);
+        let ids: HashSet<&str> = servers.map(|server| server.device.public_key.as_str()).collect();
+        server_groups::of_account(&self.account_preferences(), |id| ids.contains(id))
     }
 
     /// The connected servers that link to others, which hear when the links or the relay change.
@@ -2874,7 +2885,7 @@ impl Core {
     /// The links with `from` linked to `to`, both ways where `from` doesn't link to it yet.
     fn links_to_move(&self, from: &str, to: &str) -> Vec<ServerLink> {
         let links = self.current_links();
-        match server_links::linked(links, from, to) {
+        match server_links::linked(&self.commanding_links(), from, to) {
             true => links.to_vec(),
             false => server_links::with_link(links, from, to, true),
         }
@@ -3651,10 +3662,33 @@ impl Core {
         KnownModel::of(servers.flat_map(|server| server.info.iter().flat_map(|info| &info.models)))
     }
 
-    /// The account's servers, which name the chips of the servers the messages name. Removed ones
-    /// too, as messages from before name them.
+    /// The account's servers and server groups, which name the chips of those the messages name.
+    /// Removed servers too, as messages from before name them.
     fn known_servers(&self) -> Vec<KnownServer> {
-        self.servers.iter().map(Server::known).collect()
+        let mut known: Vec<KnownServer> = self.servers.iter().map(Server::known).collect();
+        known.extend(self.known_server_groups());
+        known
+    }
+
+    /// The account's server groups, as the `@` menu offers them and their chips are named.
+    fn known_server_groups(&self) -> Vec<KnownServer> {
+        let names: HashMap<&str, String> = self
+            .servers
+            .iter()
+            .filter(|server| !server.removed)
+            .map(|server| (server.device.public_key.as_str(), short_name(&server.device.name)))
+            .collect();
+        let name_of = |id: &str| names.get(id).cloned().unwrap_or_default();
+        self.account_groups()
+            .iter()
+            .map(|group| KnownServer {
+                id: group.id.clone(),
+                name: server_groups::label(group, name_of),
+                icon: server_groups::icon(group).to_string(),
+                about: server_groups::joined(&group.members.iter().map(|id| name_of(id)).collect::<Vec<_>>()),
+                group: true,
+            })
+            .collect()
     }
 
     /// The account's bots, which name the chips of the bots the messages name.
@@ -3681,10 +3715,10 @@ impl Core {
 
     /// The servers a composer's agent on `server_id` reaches: its own and those it links to.
     fn reached(&self, server_id: &str) -> Vec<&Server> {
-        let links = self.current_links();
+        let links = self.commanding_links();
         let reached = self.servers.iter().filter(|server| {
             let key = server.device.public_key.as_str();
-            !server.removed && (key == server_id || server_links::linked(links, server_id, key))
+            !server.removed && (key == server_id || server_links::linked(&links, server_id, key))
         });
         reached.collect()
     }
@@ -6395,16 +6429,21 @@ impl Core {
                 let models = || if group { Vec::new() } else { self.known_models(Some(&server_id)) };
                 // A bot's chat names only the servers its server controls, where it can start agents.
                 let bot_chat = thread_id.as_deref().is_some_and(|thread| self.is_bot_chat(thread));
-                let links = self.current_links();
+                let links = self.commanding_links();
+                let controls = |key: &str| key == server_id || server_links::linked(&links, &server_id, key);
                 let servers = || {
+                    if group {
+                        return Vec::new();
+                    }
                     let others = self.servers.iter().filter(|server| {
                         let key = server.device.public_key.as_str();
-                        !server.removed
-                            && !group
-                            && key != server_id
-                            && (!bot_chat || server_links::linked(links, &server_id, key))
+                        !server.removed && key != server_id && (!bot_chat || controls(key))
                     });
-                    others.map(Server::known).collect::<Vec<_>>()
+                    let mut known: Vec<KnownServer> = others.map(Server::known).collect();
+                    let groups = self.account_groups().into_iter().zip(self.known_server_groups());
+                    let offered = groups.filter(|(of, _)| !bot_chat || of.members.iter().any(|key| controls(key)));
+                    known.extend(offered.map(|(_, group)| group));
+                    known
                 };
                 let offered = skills::Mentionable {
                     members: &members,

@@ -117,7 +117,7 @@ struct SkillSpan {
     /// quote's or an answer's, or a model's, a server's or a bot's mention.
     static func mayBeIn(_ text: String) -> Bool {
         text.contains("$") || text.contains("@") || text.drop { $0.isWhitespace }.hasPrefix("/") || ThreadLink.mayBeIn(text)
-            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://bot/")
+            || QuoteLink.mayBeIn(text) || text.contains("model:") || text.contains("](motile://server/") || text.contains("](motile://server-group/") || text.contains("](motile://bot/")
     }
 }
 

@@ -119,7 +119,7 @@ private struct SkillMenuRow: View {
             } else if case .model(let model) = row.mention {
                 AgentIcon(agent: model.agent, size: .md)
             } else if case .server(let server) = row.mention {
-                Image(server.icon.symbol, size: .md)
+                Image(server.symbol, size: .md)
                     .foregroundStyle(Color.themeForeground)
             } else if let thread {
                 ProjectIcon(project: store.project(thread.projectID), size: .md)

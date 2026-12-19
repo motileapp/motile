@@ -41,8 +41,10 @@ data class ServerLinks(
         }
     }
 
-    /** Whether `from` commands `to`. */
-    fun links(from: String, to: String): Boolean = links.any { it.from == from && it.to == to }
+    /** Whether `from` commands `to`: a link says so, or they share a group. */
+    fun links(from: String, to: String): Boolean =
+        links.any { it.from == from && it.to == to } ||
+            (from != to && groups.any { from in it.members && to in it.members })
 
     /** The links with `from` ⇄ `to` added, both ways. */
     fun linkingBothWays(from: String, to: String): List<ServerLink> =
