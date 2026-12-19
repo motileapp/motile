@@ -17,14 +17,13 @@ use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotView, FaceDrawing};
 use motile_core::palette::{self, Chats, ItemKind, RowKind};
 use motile_core::search::Part;
-use motile_protocol::wire::{BotColor, BotShape, ContentOptions, GitHubState, Repo, RestartWhen, Speaker};
+use motile_protocol::wire::{ContentOptions, GitHubState, Repo, RestartWhen, Speaker};
 
 use crate::models::{
     FolderListing, Project, ProjectImage, Server, ThreadInfo, ago, interruption_label, last_component, shortened,
     waiting_phrase,
 };
 use crate::panel::state::{PanelTab, file_symbol};
-use crate::store::bots::NewBotForm;
 use crate::store::project_search::{FoundContents, FoundLine, FoundPaths};
 use crate::store::settings::{SettingsEntry, SettingsSection};
 use crate::store::{AddingProject, ComposerScope, PanelPage, PanelRanking, Store};
@@ -1356,12 +1355,7 @@ impl CommandPanel {
             .map(|server| {
                 let on = if several { format!(" on {}", server.short_name) } else { String::new() };
                 let title = if name.is_empty() { "Name the Bot".to_string() } else { format!("Create {name}{on}") };
-                let form = NewBotForm::new(
-                    name.clone(),
-                    BotShape::ALL[random_below(BotShape::ALL.len())],
-                    BotColor::ALL[random_below(BotColor::ALL.len())],
-                    Some(server.id.clone()),
-                );
+                let form = self.store.read(cx).remembered_new_bot(name.clone(), Some(server.id.clone()));
                 let mut item = Item::new(
                     format!("create-bot-{}", server.id),
                     title,
@@ -2766,11 +2760,6 @@ fn chat_state(store: &Store, chat_id: &str, needs_you: bool, last_at: Option<f64
         return "working".into();
     }
     last_at.map_or_else(|| "new".into(), ago)
-}
-
-/// A number from 0 to `below`, for a new bot's face.
-fn random_below(below: usize) -> usize {
-    uuid::Uuid::new_v4().as_bytes()[0] as usize % below
 }
 
 fn divider(c: &Colors) -> Div {

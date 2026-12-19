@@ -171,13 +171,18 @@ val AppStore.botServers: List<Server>
         return servers.filter { it.state == Server.State.Connected }.sortedBy { if (it.id == current) 0 else 1 }
     }
 
-/** Opens the New Bot sheet. */
+/** Opens the New Bot sheet, on the server the last bot was made on. */
 fun AppStore.openNewBot(name: String = "") {
     closeRoute()
     closePanel()
     loadBotFaces()
-    newBot = NewBot(name = name, serverID = botServers.firstOrNull()?.id)
+    val last = preferences.string(AccountPreferences.NEW_BOT_SERVER)
+    newBot = rememberedNewBot(name, (botServers.firstOrNull { it.id == last } ?: botServers.firstOrNull())?.id)
 }
+
+/** A new bot on [serverID] with the access the last one was made with; it runs the last one's model there. */
+fun AppStore.rememberedNewBot(name: String, serverID: String?): NewBot =
+    NewBot(name = name, serverID = serverID, access = Access.of(preferences.string(AccountPreferences.NEW_BOT_ACCESS)) ?: Access.Auto)
 
 /** Makes the New Bot sheet's bot. */
 fun AppStore.createBot() {
@@ -198,16 +203,27 @@ fun AppStore.setNewBotServer(id: String) {
 val AppStore.newBotServer: Server? get() = server(newBot?.serverID ?: botServers.firstOrNull()?.id)
 
 /**
- * What a new bot runs: the model picked for it, else the composer's last on its server, else the server's first; the
- * account picked or last chosen when the model runs under it, else the first it runs under; and its effort.
+ * What a new bot runs: the model picked for it, else the last bot's on its server, else the composer's last there, else the
+ * server's first; the account picked or last chosen when the model runs under it, else the first it runs under; and its effort.
  */
 fun AppStore.newBotRuns(bot: NewBot, server: Server): BotRuns {
-    val named = bot.model ?: preferences.string(AccountPreferences.newModel(server.id))
+    fun last(own: String, composer: String) = preferences.string(own) ?: preferences.string(composer)
+    val id = server.id
+    val named = bot.model ?: last(AccountPreferences.newBotModel(id), AccountPreferences.newModel(id))
     val model = server.models.firstOrNull { it.named(named) } ?: server.models.firstOrNull() ?: return BotRuns(null, null, null)
-    val remembered = server.account(bot.agentAccount ?: preferences.string(AccountPreferences.newAgentAccount(server.id)), model.agent)
+    val remembered = server.account(bot.agentAccount ?: last(AccountPreferences.newBotAgentAccount(id), AccountPreferences.newAgentAccount(id)), model.agent)
     val account = remembered?.takeIf { model.runs(it) } ?: server.accounts(model.agent).firstOrNull { model.runs(it) }
-    val effort = if (model.efforts.isEmpty()) null else botEffort(bot.effort ?: preferences.string(AccountPreferences.newEffort(server.id)) ?: "", model)
+    val effort = if (model.efforts.isEmpty()) null else botEffort(bot.effort ?: last(AccountPreferences.newBotEffort(id), AccountPreferences.newEffort(id)) ?: "", model)
     return BotRuns(model, account, effort)
+}
+
+/** Keeps what a bot was made with for the next one: its server, its access, and its model, account and effort on that server. */
+private fun AppStore.rememberNewBot(bot: NewBot, server: Server, runs: BotRuns) {
+    preferences.set(AccountPreferences.NEW_BOT_SERVER, server.id)
+    preferences.set(AccountPreferences.NEW_BOT_ACCESS, bot.access.raw)
+    preferences.set(AccountPreferences.newBotModel(server.id), runs.model?.id)
+    preferences.set(AccountPreferences.newBotAgentAccount(server.id), runs.account?.id)
+    preferences.set(AccountPreferences.newBotEffort(server.id), runs.effort)
 }
 
 /** Makes the bot on its server with the model picked for it, and opens it once its server has it. Its greeting comes from the server. */
@@ -225,6 +241,7 @@ fun AppStore.createBot(bot: NewBot, done: (Boolean) -> Unit = {}) {
         result.onSuccess { answer ->
             val made = BotInfo.of(JsonObjectWith(answer.obj("bot") ?: EmptyJSON, "server_id", server.id))
             if (bots[made.id] == null) setBot(made)
+            rememberNewBot(bot, server, runs)
             done(true)
             show(Selection.Thread(made.chatID))
             focusComposer()

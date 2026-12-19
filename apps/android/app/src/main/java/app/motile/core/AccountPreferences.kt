@@ -86,6 +86,12 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         fun newAgentAccount(serverID: String) = "new.agentAccount-$serverID"
         fun newServer(projectKey: String) = "new.server-$projectKey"
         fun newServerGroup(projectKey: String) = "new.serverGroup-$projectKey"
+        /** The server the last bot was made on, its access, and the model, account and effort it runs there. */
+        const val NEW_BOT_SERVER = "newBot.server"
+        const val NEW_BOT_ACCESS = "newBot.access"
+        fun newBotModel(serverID: String) = "newBot.model-$serverID"
+        fun newBotEffort(serverID: String) = "newBot.effort-$serverID"
+        fun newBotAgentAccount(serverID: String) = "newBot.agentAccount-$serverID"
         const val SERVER_GROUPS = "servers.groups"
 
         private val bools = setOf(
