@@ -154,7 +154,7 @@ private fun MediaSquare(media: GalleryMedia, side: Dp, open: () -> Unit) {
     val lit = Opacity.LitPicture.value(LocalDark.current)
     ContextMenuArea(
         items = {
-            item("Show in Chat", Symbol.MessageSquareText) { store.showInChat(media.shownIn) }
+            item("Show in Chat", Symbol.MessageSquareText) { store.showInChat(media.viewed) }
             item("Add to Message", Symbol.Paperclip) { store.addToMessage(media.media, media.name) }
         },
         modifier = Modifier.aspectRatio(1f).semantics { contentDescription = media.name },

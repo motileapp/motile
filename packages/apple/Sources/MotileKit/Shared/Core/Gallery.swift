@@ -100,9 +100,9 @@ extension AppStore {
         core.send("want_media", ["thread_id": threadID, "index": place])
     }
 
-    /// Scrolls the open thread to where it shows the image or the video.
-    func showInChat(_ shownIn: ShownIn) {
-        guard let threadID = transcript.threadID else { return }
+    /// Scrolls the open thread to where it shows the image or the video, and lights its edge.
+    func showInChat(_ media: ViewedMedia) {
+        guard let threadID = transcript.threadID, let shownIn = media.shownIn else { return }
         uncoverThread()
         let looking = Finding(threadID: threadID, rowID: shownIn.row)
         finding = looking
@@ -114,7 +114,9 @@ extension AppStore {
             guard let self, self.finding?.rowID == looking.rowID else { return }
             self.finding = nil
         }
-        core.send("reveal_row", ["thread_id": threadID, "item_id": shownIn.item, "row_id": shownIn.row])
+        var fields = ["thread_id": threadID, "item_id": shownIn.item, "row_id": shownIn.row]
+        if case .media(let id) = media.source { fields["media"] = id }
+        core.send("reveal_row", fields)
     }
 
     /// The transcript brought the row into sight.

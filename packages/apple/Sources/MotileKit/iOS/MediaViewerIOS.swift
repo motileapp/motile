@@ -153,8 +153,8 @@ struct MediaViewer: View {
                 .glassButton(in: Circle())
                 .accessibilityLabel("Close")
                 .frame(maxWidth: .infinity, alignment: .leading)
-            if let item, let shownIn = item.shownIn {
-                more(item, shownIn: shownIn)
+            if let item, item.shownIn != nil {
+                more(item)
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
         }
@@ -164,9 +164,9 @@ struct MediaViewer: View {
     }
 
     /// What else can be done with an image or a video of the open thread.
-    private func more(_ item: ViewedMedia, shownIn: ShownIn) -> some View {
+    private func more(_ item: ViewedMedia) -> some View {
         Menu {
-            MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(shownIn) }
+            MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(item) }
             if case .media(let id) = item.source {
                 MenuItem("Add to Message", symbol: .paperclip) { store.addToMessage(id, name: item.name) }
             }

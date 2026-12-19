@@ -497,13 +497,18 @@ impl Server {
     }
 }
 
-/// What a quote's or an answer's chip lights once its reply is in sight.
+/// What a quote's or an answer's chip lights once its reply is in sight, or the row Show in Chat
+/// brings into sight and the image or the video it lights there.
 #[derive(Clone, Debug)]
 enum Pointed {
     /// The words it quotes.
     Words(String),
     /// The whole reply.
     Reply,
+    Shown {
+        row_id: String,
+        media: Option<String>,
+    },
 }
 
 struct OpenThread {
@@ -5214,7 +5219,7 @@ impl Core {
         let Some(find) = self.open.get(thread_id).and_then(|open| open.find.as_ref()) else { return };
         let item = find.item.clone().filter(|_| find.ready && find.current_index().is_none());
         if let Some(item) = item {
-            self.reveal_item(thread_id, &item, None);
+            self.reveal_item(thread_id, &item, None, None);
         } else if moved {
             self.reveal_found(thread_id);
         }
@@ -5258,17 +5263,22 @@ impl Core {
             row_id: hit.row_id.clone(),
             range: Some([hit.start, hit.len]),
             lit: None,
+            media: None,
         });
         self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id, None);
     }
 
-    /// Brings the row into sight, or without one the item's first, told before its rows come. An
-    /// item the cache doesn't have comes from the server with the turns around it.
-    fn reveal_item(&mut self, thread_id: &str, item_id: &str, row_id: Option<String>) {
+    /// Brings the row into sight, or without one the item's first, told before its rows come, and
+    /// lights the image or the video `media` in it. An item the cache doesn't have comes from the
+    /// server with the turns around it.
+    fn reveal_item(&mut self, thread_id: &str, item_id: &str, row_id: Option<String>, media: Option<String>) {
         let Some(open) = self.open.get(thread_id) else { return };
         let cached = || self.cache.item(thread_id, item_id).filter(|item| open.held.contains(item.seq));
         let item = open.transcript.item(item_id).cloned().or_else(cached);
-        let Some(item) = item else { return self.fetch_around(thread_id, item_id, None) };
+        let Some(item) = item else {
+            let shown = row_id.map(|row_id| Pointed::Shown { row_id, media });
+            return self.fetch_around(thread_id, item_id, shown);
+        };
         if row_id.is_none() && self.find_in_searched(thread_id, &item) {
             return;
         }
@@ -5276,7 +5286,8 @@ impl Core {
         let row_id = row_id
             .or_else(|| crate::render::rows::rendered(&item, open.transcript.cwd()).first().map(|row| row.id.clone()));
         let Some(row_id) = row_id else { return };
-        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None, lit: None });
+        let lit = media.is_some().then_some(Lit::Media);
+        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None, lit, media });
         self.show_row(thread_id, &item.id, item.seq, &row_id, None);
     }
 
@@ -5315,7 +5326,7 @@ impl Core {
                 let range = find::locate(&crate::render::rows::searched_text(row)?, words)?;
                 Some((row.id.clone(), range))
             }),
-            Pointed::Reply => None,
+            Pointed::Reply | Pointed::Shown { .. } => None,
         };
         let (row_id, range, lit) = match quoted {
             Some((row_id, range)) => (row_id, Some(range), Lit::Range),
@@ -5324,15 +5335,22 @@ impl Core {
                 None => return,
             },
         };
-        self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range, lit: Some(lit) });
+        self.emit(Event::Reveal {
+            thread_id: thread_id.to_string(),
+            row_id: row_id.clone(),
+            range,
+            lit: Some(lit),
+            media: None,
+        });
         self.show_row(thread_id, &item.id, item.seq, &row_id, Some(pointed));
     }
 
     /// Brings the item into sight once its page came, lit as its chip asked.
     fn reveal_again(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
         match pointed {
+            Some(Pointed::Shown { row_id, media }) => self.reveal_item(thread_id, item_id, Some(row_id), media),
             Some(pointed) => self.reveal_pointed(thread_id, item_id, pointed),
-            None => self.reveal_item(thread_id, item_id, None),
+            None => self.reveal_item(thread_id, item_id, None, None),
         }
     }
 
@@ -7828,8 +7846,8 @@ impl Core {
                 self.want_media(&thread_id, index);
                 self.reply(id, Ok(json!({})));
             }
-            Command::RevealRow { thread_id, item_id, row_id } => {
-                self.reveal_item(&thread_id, &item_id, Some(row_id));
+            Command::RevealRow { thread_id, item_id, row_id, media } => {
+                self.reveal_item(&thread_id, &item_id, Some(row_id), media);
                 self.reply(id, Ok(json!({})));
             }
             Command::QuoteLink { server_id, thread_id, item_id, text } => {

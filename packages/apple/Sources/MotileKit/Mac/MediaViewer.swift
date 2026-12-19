@@ -175,8 +175,8 @@ struct MediaViewer: View {
             ) { MediaFiles.copy(file, video: item.video, named: item.name) }
             pillButton(.download, help: help("Save as", "viewer.save"), last: item.shownIn == nil) { MediaFiles.save(file, named: item.name) }
         }
-        if let shownIn = item.shownIn {
-            moreMenu(item, shownIn: shownIn)
+        if item.shownIn != nil {
+            moreMenu(item)
         }
     }
 
@@ -406,8 +406,8 @@ struct MediaViewer: View {
     }
 
     /// What else can be done with an image or a video of the open thread.
-    private func moreMenu(_ item: ViewedMedia, shownIn: ShownIn) -> some View {
-        var items = [MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(shownIn) }]
+    private func moreMenu(_ item: ViewedMedia) -> some View {
+        var items = [MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(item) }]
         if case .media(let id) = item.source {
             items.append(MenuItem("Add to Message", symbol: .paperclip) { store.addToMessage(id, name: item.name) })
         }

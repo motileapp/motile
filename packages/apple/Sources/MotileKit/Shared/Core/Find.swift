@@ -40,9 +40,26 @@ extension FoundMarks {
 }
 
 /// What a reveal lights for a while: part of the row's text, as finding lights its current match,
-/// or the outline of the whole reply the row starts.
-enum RevealLight: String {
+/// the outline of the whole reply the row starts, or the edge of the image or the video Show in
+/// Chat brought into sight.
+enum RevealLight: Equatable {
     case range, reply
+    case media(String)
+
+    /// How long the outline and the edge stay lit before they fade, and how long they fade for.
+    static let hold: TimeInterval = 1.6
+    static let fade: TimeInterval = 0.8
+
+    init?(_ lit: String?, media: String?) {
+        switch lit {
+        case "range": self = .range
+        case "reply": self = .reply
+        case "media":
+            guard let media else { return nil }
+            self = .media(media)
+        default: return nil
+        }
+    }
 }
 
 /// Where finding in the thread starts: the first row that shows below the bars, and the first
@@ -182,7 +199,7 @@ extension AppStore {
     func takeReveal(_ event: JSON) -> (() -> Void)? {
         let (threadID, rowID) = (event.string("thread_id"), event.string("row_id"))
         let range = (event["range"] as? [NSNumber]).flatMap { $0.count == 2 ? NSRange(location: $0[0].intValue, length: $0[1].intValue) : nil }
-        let lit = event.optionalString("lit").flatMap(RevealLight.init(rawValue:))
+        let lit = RevealLight(event.optionalString("lit"), media: event.optionalString("media"))
         return { [weak self] in
             guard let self, self.transcript.threadID == threadID else { return }
             self.transcript.reveal(rowID: rowID, range: range, lit: lit)

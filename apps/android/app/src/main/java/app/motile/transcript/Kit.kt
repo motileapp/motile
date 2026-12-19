@@ -4,12 +4,15 @@ import app.motile.core.ChipKind
 import app.motile.core.ChipMention
 import app.motile.core.MemberMention
 import app.motile.core.ModelMention
+import app.motile.core.RevealLight
 import app.motile.core.ServerMention
 import app.motile.core.ViewedMedia
 import app.motile.media.hiddenUnderViewer
 import app.motile.composer.SkillChip
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseInOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -110,6 +113,7 @@ import app.motile.ui.Text
 import app.motile.ui.drawSymbol
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.delay
 
 /**
  * A button of words inside a row. A bordered one is drawn as a regular button is, with a line
@@ -155,12 +159,29 @@ fun PictureBox(
     surface: Surface = Surface.Secondary,
     /** Its picture is at opacity lit-picture, under a pointer or a finger. */
     lit: Boolean = false,
+    /** The number of the lighting that rings it find-current, as Show in Chat lights it: the ring grows out of its edge, holds, then shrinks back. */
+    edgeLit: Int? = null,
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
     val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(surface.color(palette), shape)
-    Box(modifier.clip(shape).then(behind).border(1.dp, surface.border(palette), shape)) {
+    val ring = remember { Animatable(0f) }
+    LaunchedEffect(edgeLit) {
+        ring.snapTo(0f)
+        if (edgeLit == null) return@LaunchedEffect
+        ring.animateTo(PictureBox.ring.value, tween(RevealLight.GROWS, easing = EaseInOut))
+        delay(RevealLight.HOLDS.toLong())
+        ring.animateTo(0f, tween(RevealLight.FADES, easing = EaseInOut))
+    }
+    val ringColor = palette.findCurrent
+    val ringed = Modifier.drawBehind {
+        val width = ring.value.dp.toPx()
+        if (width <= 0f) return@drawBehind
+        val reach = width / 2
+        drawRoundRect(ringColor, Offset(-reach, -reach), Size(size.width + width, size.height + width), CornerRadius(radius.toPx() + reach), style = Stroke(width))
+    }
+    Box(modifier.then(ringed).clip(shape).then(behind).border(1.dp, surface.border(palette), shape)) {
         val fill = drawn?.let { Modifier.align(Alignment.Center).sizeIn(maxWidth = it.width, maxHeight = it.height).fillMaxSize() } ?: Modifier.fillMaxSize()
         val shown = if (lit) Opacity.LitPicture.value(LocalDark.current) else 1f
         if (picture != null) Image(picture, null, fill.hiddenUnderViewer(viewed).alpha(shown), contentScale = ContentScale.Fit)
@@ -170,6 +191,8 @@ fun PictureBox(
 
 object PictureBox {
     val radius = Radius.lg
+    /** How wide the ring Show in Chat lights around a picture grows. */
+    val ring = 2.dp
 }
 
 /** What a picture's see-through parts show, as image editors do. */

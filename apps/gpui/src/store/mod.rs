@@ -1275,7 +1275,9 @@ impl Store {
             Event::Found { thread_id, query, count, current, rows, .. } => {
                 self.apply_found(thread_id, query, count, current, rows, cx)
             }
-            Event::Reveal { thread_id, row_id, range, lit } => self.apply_reveal(thread_id, row_id, range, lit, cx),
+            Event::Reveal { thread_id, row_id, range, lit, media } => {
+                self.apply_reveal(thread_id, row_id, range, lit, media, cx)
+            }
             Event::ThreadMedia { thread_id, total, videos, reset, start, media } => {
                 self.apply_thread_media(thread_id, total, videos, reset, start, media)
             }

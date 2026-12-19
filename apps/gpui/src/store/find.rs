@@ -162,13 +162,14 @@ impl Store {
     }
 
     /// Scrolls to the row, and lights what the reveal says: the words a quote's chip quotes stay lit
-    /// as long as what the sidebar searched does.
+    /// as long as what the sidebar searched does, and `media` is the image or the video lit.
     pub(super) fn apply_reveal(
         &mut self,
         thread_id: String,
         row_id: String,
         range: Option<[u32; 2]>,
         lit: Option<Lit>,
+        media: Option<String>,
         cx: &mut Context<Self>,
     ) {
         if self.transcript.read(cx).thread_id.as_deref() != Some(&thread_id) {
@@ -176,7 +177,7 @@ impl Store {
         }
         let lights = self.transcript.update(cx, |transcript, cx| {
             cx.notify();
-            transcript.reveal(row_id, range, lit)
+            transcript.reveal(row_id, range, lit, media)
         });
         if lit != Some(Lit::Range) {
             return;

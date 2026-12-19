@@ -1424,10 +1424,10 @@ final class TranscriptView: FlippedView, RowOwner {
         outline.opacity = 1
         placeOutline()
         let item = row.itemID
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineHold) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + RevealLight.hold) { [weak self] in
             guard let self, self.outlined == item else { return }
-            self.outline.fade(to: 0, duration: Self.outlineFade)
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.outlineFade) { [weak self] in
+            self.outline.fade(to: 0, duration: RevealLight.fade)
+            DispatchQueue.main.asyncAfter(deadline: .now() + RevealLight.fade) { [weak self] in
                 guard let self, self.outlined == item else { return }
                 self.outlined = nil
                 self.outline.isHidden = true
@@ -1563,8 +1563,6 @@ final class TranscriptView: FlippedView, RowOwner {
     /// How far the outline is from what the reply shows, on every side.
     private static let outlineReach: CGFloat = 8
     private static let outlineWidth: CGFloat = 1
-    private static let outlineHold: TimeInterval = 1.6
-    private static let outlineFade: TimeInterval = 0.8
 
     /// Lights the words a quote's or an answer's chip points at once the row is in sight, until
     /// they fade as what the sidebar's search found does.
@@ -1601,6 +1599,7 @@ final class TranscriptView: FlippedView, RowOwner {
             switch lit {
             case .range: if let range { light(rowID: rowID, range: range) }
             case .reply: outlineReply(startingAt: rowID)
+            case .media(let id): views[rowID]?.light(media: id)
             case nil: break
             }
         }

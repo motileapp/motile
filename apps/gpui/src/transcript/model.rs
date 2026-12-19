@@ -278,6 +278,15 @@ enum Key {
 /// How long a row that streams in takes to fade in.
 pub const FADE: Duration = Duration::from_millis(350);
 
+/// A row to scroll to: the part of its text and what to light there, and the image or the video
+/// it lights.
+pub struct Revealing {
+    pub row_id: String,
+    pub range: Option<[u32; 2]>,
+    pub lit: Option<Lit>,
+    pub media: Option<String>,
+}
+
 /// The rows of the open thread, and the list that shows them: a row for each of them, the line
 /// that says the agent works above the messages that wait for it, and the message on its way.
 pub struct Transcript {
@@ -324,8 +333,8 @@ pub struct Transcript {
     pub version: u64,
     /// What finding in the thread found, by row.
     pub found: Rc<HashMap<String, Marks>>,
-    /// The row to scroll to, the part of its text and what to light there, which the view takes.
-    pub revealing: Option<(String, Option<[u32; 2]>, Option<Lit>)>,
+    /// The row to scroll to and what to light there, which the view takes.
+    pub revealing: Option<Revealing>,
     /// The row a reveal placed, which stays where it is as rows come in above it, until the user
     /// scrolls, opens a row or goes to either end.
     pub revealed: Option<String>,
@@ -643,13 +652,14 @@ impl Transcript {
     }
 
     /// Scrolls to the row, and with `Lit::Range` lights that part of its text as finding lights its
-    /// current match. Says which light it is, for `unlight`.
-    pub fn reveal(&mut self, row_id: String, range: Option<[u32; 2]>, lit: Option<Lit>) -> u64 {
+    /// current match, or with `Lit::Media` the image or the video `media`. Says which
+    /// light it is, for `unlight`.
+    pub fn reveal(&mut self, row_id: String, range: Option<[u32; 2]>, lit: Option<Lit>, media: Option<String>) -> u64 {
         if let (Some(Lit::Range), Some(range)) = (lit, range) {
             self.lights += 1;
             self.lit_words = Some((row_id.clone(), Marks { ranges: vec![range], current: Some(0) }));
         }
-        self.revealing = Some((row_id, range, lit));
+        self.revealing = Some(Revealing { row_id, range, lit, media });
         self.revealed = None;
         self.lights
     }

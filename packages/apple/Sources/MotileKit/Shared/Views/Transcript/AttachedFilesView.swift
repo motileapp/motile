@@ -89,6 +89,12 @@ final class AttachedFilesView: FlippedView {
         }
     }
 
+    func light(media id: String) {
+        for (tile, file) in zip(tiles, files.filter(\.pictured)) where file.media == id {
+            tile.lightEdge()
+        }
+    }
+
     private func open(_ index: Int) {
         let viewed = files.filter(\.pictured).compactMap { $0.viewed(shownIn: shownIn) }
         owner?.view(viewed, at: index)
@@ -154,6 +160,7 @@ final class AttachedFilesView: FlippedView {
             MediaSources.mark(picture, as: file.viewed(shownIn: shownIn))
             playButton.isHidden = !file.video
             guard file != shown || picture.picture == nil else { return }
+            if file != shown { picture.unlightEdge() }
             shown = file
             guard let id = file.picture else {
                 picture.picture = nil
@@ -171,6 +178,8 @@ final class AttachedFilesView: FlippedView {
                 }
             }
         }
+
+        func lightEdge() { picture.lightEdge() }
 
         /// Shows the picture, on the checkerboard when it has parts that are seen through.
         private func show(_ image: CGImage?, key: String) {

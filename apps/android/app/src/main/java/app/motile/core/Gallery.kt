@@ -106,16 +106,18 @@ fun AppStore.wantMedia(threadID: String, place: Int) {
     core.send("want_media", json("thread_id" to threadID, "index" to place))
 }
 
-/** Scrolls the open thread to where it shows the image or the video, out from behind the viewer and the panel. */
-fun AppStore.showInChat(shownIn: ShownIn) {
+/** Scrolls the open thread to where it shows the image or the video, out from behind the viewer and the panel, and lights its edge. */
+fun AppStore.showInChat(media: ViewedMedia) {
     val threadID = transcript.threadID ?: return
+    val shownIn = media.shownIn ?: return
     uncoverThread()
     val looking = Finding(threadID, shownIn.row)
     finding = looking
     val main = Handler(Looper.getMainLooper())
     main.postDelayed({ if (finding == looking) finding = looking.copy(shownAt = SystemClock.uptimeMillis()) }, Finding.SHOW_AFTER)
     main.postDelayed({ if (finding?.rowID == looking.rowID) finding = null }, Finding.GIVE_UP_AFTER)
-    core.send("reveal_row", json("thread_id" to threadID, "item_id" to shownIn.item, "row_id" to shownIn.row))
+    val id = (media.source as? ViewedMedia.Source.Media)?.id
+    core.send("reveal_row", json("thread_id" to threadID, "item_id" to shownIn.item, "row_id" to shownIn.row, "media" to id))
 }
 
 /** The transcript brought the row into sight. */

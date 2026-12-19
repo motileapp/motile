@@ -535,6 +535,7 @@ class ModelsTest {
         assertTrue(SkillSpan.mayBeIn("see $quoted"))
         assertTrue(SkillSpan.mayBeIn("see $answered"))
         assertEquals(RevealLight.Reply, RevealLight.of("reply"))
+        assertEquals(RevealLight.Media, RevealLight.of("media"))
         assertNull(RevealLight.of(null))
     }
 

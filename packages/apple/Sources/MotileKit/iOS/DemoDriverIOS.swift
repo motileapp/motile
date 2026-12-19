@@ -557,7 +557,7 @@ enum DemoDriver {
                 let cell = words.last.flatMap(Int.init), let shown = media.known[media.place(ofCell: cell)]
             else { return }
             switch words.first {
-            case "show": store.showInChat(shown.shownIn)
+            case "show": store.showInChat(shown.viewed)
             case "add": store.addToMessage(shown.media, name: shown.name)
             default: store.view(threadMedia: threadID, at: shown.place)
             }

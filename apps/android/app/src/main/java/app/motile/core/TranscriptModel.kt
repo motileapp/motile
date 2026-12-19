@@ -79,11 +79,14 @@ class TranscriptModel {
         private set
 
     /** The row to scroll to, and what of it to light once it is in sight. */
-    class Revealing(val rowID: String, val range: IntRange?, val serial: Int, val lit: RevealLight? = null)
+    class Revealing(val rowID: String, val range: IntRange?, val serial: Int, val lit: RevealLight? = null, val media: String? = null)
     /** The words a quote's chip lit in a row, until they fade. */
     private var litWords by mutableStateOf<Pair<String, FoundMarks>?>(null)
     /** The reply a reply's chip outlined, until its outline fades. */
     var litReply by mutableStateOf<LitReply?>(null)
+        private set
+    /** The image or the video Show in Chat rang, until its ring shrinks away. */
+    var litMedia by mutableStateOf<LitMedia?>(null)
         private set
     /** Counts up whenever the rows change. */
     var version by mutableIntStateOf(0)
@@ -139,6 +142,7 @@ class TranscriptModel {
         revealing = null
         litWords = null
         litReply = null
+        litMedia = null
         keptActivity = Activity()
         keptLive = live
         keepsRows = keepingRows
@@ -291,16 +295,20 @@ class TranscriptModel {
         for ((id, mark) in marks) if (found[id] != mark) found[id] = mark
     }
 
-    fun reveal(rowID: String, range: IntRange?, lit: RevealLight? = null) {
-        revealing = Revealing(rowID, range, (revealing?.serial ?: 0) + 1, lit)
+    fun reveal(rowID: String, range: IntRange?, lit: RevealLight? = null, media: String? = null) {
+        revealing = Revealing(rowID, range, (revealing?.serial ?: 0) + 1, lit, media)
     }
+
+    /** The number of the ringing of the image or the video `media` in the row, while Show in Chat has it rung. */
+    fun edgeLit(shownIn: ShownIn?, media: String?): Int? =
+        litMedia?.takeIf { shownIn != null && it.rowID == shownIn.row && it.media == media }?.serial
 
     /** What finding found in the row, or else what a quote's chip lit there. */
     fun marks(rowID: String): FoundMarks? = found[rowID] ?: litWords?.takeIf { it.first == rowID }?.second
 
     /**
      * Lights what the reveal says once its row is in sight: the words of a quote until they fade as what the sidebar's search found
-     * does, or the outline of the reply the row starts, every row of it, which fades at once.
+     * does, the outline of the reply the row starts, every row of it, which fades at once, or a ring around an image or a video in it.
      */
     fun light(request: Revealing) {
         val fades = Handler(Looper.getMainLooper())
@@ -316,7 +324,13 @@ class TranscriptModel {
                 val itemID = from.firstOrNull()?.itemID ?: return
                 val lit = LitReply(from.takeWhile { it.itemID == itemID }.map { it.id }, request.serial)
                 litReply = lit
-                fades.postDelayed({ if (litReply === lit) litReply = null }, LitReply.SHOWN_FOR)
+                fades.postDelayed({ if (litReply === lit) litReply = null }, RevealLight.SHOWN_FOR)
+            }
+            RevealLight.Media -> {
+                val media = request.media ?: return
+                val lit = LitMedia(request.rowID, media, request.serial)
+                litMedia = lit
+                fades.postDelayed({ if (litMedia === lit) litMedia = null }, RevealLight.SHOWN_FOR)
             }
             null -> return
         }
