@@ -195,20 +195,10 @@ impl Hub {
         caller.remote.is_none() && self.slot(&caller.thread_id).is_some_and(|slot| slot.is_chat())
     }
 
-    /// The project the caller names, or for a caller with no repository that names none, "No project"
-    /// by its folder.
+    /// The project the caller names, or for a bot's agent that names none, "No project" by its folder.
     pub(super) fn project_for(&self, caller: &Caller, named: Option<String>) -> Option<String> {
         let named = named.filter(|named| !named.trim().is_empty());
-        named.or_else(|| self.has_no_repository(caller).then(|| self.no_project_folder.to_string_lossy().into_owned()))
-    }
-
-    /// Whether the caller works in no repository: a bot's agent, or another server's agent whose
-    /// thread is in no project or in one without a remote.
-    fn has_no_repository(&self, caller: &Caller) -> bool {
-        match &caller.remote {
-            Some((_, remote)) => remote.origin.is_none(),
-            None => self.calls_from_chat(caller),
-        }
+        named.or_else(|| self.calls_from_chat(caller).then(|| self.no_project_folder.to_string_lossy().into_owned()))
     }
 
     /// Why the caller has no project to start in.
@@ -290,6 +280,11 @@ impl Hub {
     async fn server_name(&self, links: &Links, key: &str) -> String {
         let servers = links.access.account_servers().await;
         servers.get(key).map(|server| server.name.clone()).unwrap_or_else(|| key.chars().take(8).collect())
+    }
+
+    async fn in_no_project(&self, project_id: &str) -> bool {
+        let projects = self.projects.lock().await;
+        projects.iter().any(|project| project.id == project_id && self.is_no_project(project))
     }
 
     async fn project_origin(&self, project_id: &str) -> Option<String> {
@@ -388,12 +383,13 @@ impl Hub {
         if ["start_agent", "ask_bot", "message_agent"].contains(&tool) {
             self.refuse_group_agents(&local)?;
         }
+        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
         let names_none = arguments["project"].as_str().is_none_or(|named| named.trim().is_empty());
-        if ["start_agent", "create_thread"].contains(&tool) && names_none && self.calls_from_chat(&local) {
+        let without_project = self.calls_from_chat(&local) || self.in_no_project(&own.project_id).await;
+        if ["start_agent", "create_thread"].contains(&tool) && names_none && without_project {
             arguments["project"] = Value::String(super::NO_PROJECT.to_string());
         }
         let links = self.links().context(NO_LINKS)?;
-        let own = self.thread(caller).await.context("Your thread is no longer on your server.")?;
         let name = self.server_name(&links, server).await;
         let routine = self.in_routine(&local).await;
         if !links.access.links_to(links.me(), server).await {
