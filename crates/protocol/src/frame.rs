@@ -12,6 +12,8 @@ const PACKED: u32 = 1 << 31;
 /// Smaller messages gain too little from compressing to be worth it.
 const PACK_FROM: usize = 512;
 const PACK_LEVEL: i32 = 3;
+/// Longer messages are compressed on a blocking thread, so that the runtime goes on meanwhile.
+const PACK_OFF_RUNTIME_FROM: usize = 64 * 1024;
 
 pub async fn write_frame<W: AsyncWrite + Unpin, T: Serialize>(writer: &mut W, message: &T) -> io::Result<()> {
     write_frame_packed(writer, message, false).await
@@ -24,9 +26,13 @@ pub async fn write_frame_packed<W: AsyncWrite + Unpin, T: Serialize>(
     pack: bool,
 ) -> io::Result<()> {
     let body = serde_json::to_vec(message)?;
-    let (body, packed) = match pack && body.len() >= PACK_FROM {
-        true => (zstd::bulk::compress(&body, PACK_LEVEL)?, PACKED),
-        false => (body, 0),
+    let (body, packed) = match (pack, body.len()) {
+        (true, PACK_OFF_RUNTIME_FROM..) => {
+            let packing = tokio::task::spawn_blocking(move || zstd::bulk::compress(&body, PACK_LEVEL));
+            (packing.await.map_err(io::Error::other)??, PACKED)
+        }
+        (true, PACK_FROM..) => (zstd::bulk::compress(&body, PACK_LEVEL)?, PACKED),
+        _ => (body, 0),
     };
     let length = u32::try_from(body.len()).ok().filter(|length| *length <= MAX_FRAME);
     let Some(length) = length else {
@@ -81,16 +87,18 @@ mod tests {
     #[tokio::test]
     async fn packed_and_plain_messages_read_back_the_same() {
         let long = serde_json::json!({"text": "all work and no play ".repeat(200)});
+        let longer = serde_json::json!({"text": "all work and no play ".repeat(20_000)});
         let short = serde_json::json!({"text": "hi"});
         let mut stream = Vec::new();
         write_frame_packed(&mut stream, &long, true).await.unwrap();
         let packed_length = stream.len();
         write_frame_packed(&mut stream, &short, true).await.unwrap();
         write_frame(&mut stream, &long).await.unwrap();
+        write_frame_packed(&mut stream, &longer, true).await.unwrap();
         assert!(packed_length < serde_json::to_vec(&long).unwrap().len() / 4);
 
         let mut reader = stream.as_slice();
-        for expected in [&long, &short, &long] {
+        for expected in [&long, &short, &long, &longer] {
             let read: serde_json::Value = read_frame(&mut reader).await.unwrap().unwrap();
             assert_eq!(&read, expected);
         }

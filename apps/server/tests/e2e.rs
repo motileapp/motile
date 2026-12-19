@@ -7968,6 +7968,80 @@ async fn an_agents_request_reaches_the_gateway_as_its_threads_and_streams_back()
     assert!(without.text().await.unwrap().contains("no gateway"));
 }
 
+/// A gateway on `alpn` that echoes a WebSocket's texts, packed when `alpn` takes them so, and says
+/// of each text it got whether it came packed.
+async fn echoing_gateway(alpn: &'static [u8]) -> (iroh::Endpoint, mpsc::UnboundedReceiver<bool>) {
+    let endpoint =
+        iroh::Endpoint::builder(iroh::endpoint::presets::Minimal).alpns(vec![alpn.to_vec()]).bind().await.unwrap();
+    let (got, packed) = mpsc::unbounded_channel();
+    let accepting = endpoint.clone();
+    tokio::spawn(async move {
+        let Some(incoming) = accepting.accept().await else { return };
+        let connection = incoming.await.unwrap();
+        let (mut send, mut recv) = connection.accept_bi().await.unwrap();
+        let _: GatewayRequest = read_frame(&mut recv).await.unwrap().unwrap();
+        write_frame(&mut send, &GatewayReply::WebSocketOpen { headers: vec![], account: None }).await.unwrap();
+        let packs = alpn == motile_protocol::GATEWAY_ALPN_PACKED;
+        loop {
+            let mut header = [0u8; 4];
+            if recv.read_exact(&mut header).await.is_err() {
+                break;
+            }
+            let header = u32::from_be_bytes(header);
+            let mut body = vec![0u8; (header & !(1 << 31)) as usize];
+            recv.read_exact(&mut body).await.unwrap();
+            let came_packed = header >> 31 == 1;
+            let json = if came_packed { zstd::stream::decode_all(body.as_slice()).unwrap() } else { body };
+            let WsMessage::Text { text } = serde_json::from_slice(&json).unwrap() else { break };
+            got.send(came_packed).unwrap();
+            let echo = WsMessage::Text { text };
+            motile_protocol::frame::write_frame_packed(&mut send, &echo, packs).await.unwrap();
+        }
+        let _ = send.finish();
+        connection.closed().await;
+    });
+    (endpoint, packed)
+}
+
+#[tokio::test]
+async fn a_codex_sockets_long_messages_go_packed_only_to_a_gateway_that_takes_them() {
+    let cases = [(motile_protocol::GATEWAY_ALPN_PACKED, true), (motile_protocol::GATEWAY_ALPN_ZSTD, false)];
+    for (alpn, packs) in cases {
+        let (gateway_endpoint, mut packed) = echoing_gateway(alpn).await;
+        let gateway_port = gateway_endpoint.bound_sockets().iter().find(|address| address.is_ipv4()).unwrap().port();
+        let options = BindOptions { local_only: true, ..BindOptions::default() };
+        let endpoint = motile_server::serve::bind(&DeviceKey::generate(), &options).await.unwrap();
+        let lookup = iroh::address_lookup::MemoryLookup::new();
+        lookup.add_endpoint_info(
+            iroh::EndpointAddr::new(gateway_endpoint.id()).with_ip_addr(([127, 0, 0, 1], gateway_port).into()),
+        );
+        endpoint.address_lookup().unwrap().add(lookup);
+        let (_gateway_key, key) = tokio::sync::watch::channel(Some(gateway_endpoint.id().to_string()));
+        let tokens = Arc::new(mcp::Tokens::default());
+        let token = tokens.mint("thread-1");
+        let folder = tempfile::tempdir().unwrap();
+        let tunnel = gateway::Tunnel::new(endpoint, key);
+        let port =
+            gateway::serve(tunnel, tokens, "own".to_string(), folder.path(), std::sync::Weak::new()).await.unwrap();
+
+        let mut request = format!("ws://127.0.0.1:{port}/codex/responses").into_client_request().unwrap();
+        request.headers_mut().insert("authorization", format!("Bearer {token}").parse().unwrap());
+        let (mut socket, _) =
+            tokio::time::timeout(TIMEOUT, tokio_tungstenite::connect_async(request)).await.unwrap().unwrap();
+        let file = "fn main() {\n    println!(\"hello, \\\"world\\\"\");\n}\n".repeat(40_000);
+        let input = json!([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": file}]}]);
+        let create = json!({"type": "response.create", "model": "gpt-5", "input": input}).to_string();
+        for text in [create.as_str(), "hi"] {
+            socket.send(WebSocketMessage::Text(text.into())).await.unwrap();
+            let echoed = tokio::time::timeout(TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(echoed, WebSocketMessage::Text(text.into()), "it arrives whole either way");
+        }
+        assert_eq!(packed.recv().await, Some(packs), "a long message goes packed only on {alpn:?}");
+        assert_eq!(packed.recv().await, Some(false), "a short one goes as it is");
+        socket.close(None).await.unwrap();
+    }
+}
+
 /// A gateway whose first `stalls` connections take requests and never answer, as one whose path died
 /// does until its idle timeout, and whose later connections answer an HTTP or MCP request after `slow`.
 async fn stalling_gateway(slow: Duration, stalls: usize) -> iroh::Endpoint {

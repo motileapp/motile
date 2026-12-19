@@ -13,7 +13,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use futures_util::{SinkExt, StreamExt};
 use iroh::endpoint::{RecvStream, SendStream};
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::gateway_wire::{GatewayReply, LogEntry, WsMessage};
 use motile_protocol::now;
 use motile_protocol::wire::Agent;
@@ -43,6 +43,7 @@ type Upstream = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsSt
 pub async fn serve(
     gateway: Arc<Gateway>,
     incoming: Incoming,
+    packs: bool,
     mut send: SendStream,
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
@@ -116,7 +117,7 @@ pub async fn serve(
                     }
                     _ => continue,
                 };
-                if write_frame(&mut send, &forward).await.is_err() {
+                if write_frame_packed(&mut send, &forward, packs).await.is_err() {
                     break;
                 }
             }
