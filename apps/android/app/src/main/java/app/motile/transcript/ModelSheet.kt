@@ -6,15 +6,16 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import app.motile.LocalStore
 import app.motile.core.MentionedModel
 import app.motile.core.ModelInfo
 import app.motile.core.ModelMention
 import app.motile.core.Server
+import app.motile.platform.Symbol
+import app.motile.settings.Detail
+import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
 import app.motile.settings.SettingsBar
-import app.motile.settings.SettingsLabeled
 import app.motile.settings.SettingsList
 import app.motile.thread.effortLabel
 
@@ -30,21 +31,19 @@ fun ModelSheet(mentioned: MentionedModel) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(offer.name) }
         SettingsList(fits = true) {
             group {
-                for ((title, value) in offer.rows(mention)) row {
-                    SelectionContainer { SettingsLabeled(title, value, TextOverflow.MiddleEllipsis) }
-                }
+                for (detail in offer.details(mention)) row { SelectionContainer { DetailRow(detail) } }
             }
         }
     }
 }
 
-private fun ModelOffer.rows(mention: ModelMention): List<Pair<String, String>> = buildList {
-    add("Agent" to mention.agent.title)
-    if (model == null) add("Runs" to missing)
-    efforts?.let { add("Reasoning" to it) }
-    contexts?.let { add("Context" to it) }
-    accounts?.let { add("Accounts" to it) }
-    add("Mention" to mention.written)
+private fun ModelOffer.details(mention: ModelMention): List<Detail> = buildList {
+    add(Detail("Agent", mention.agent.title, Detail.Icon.AgentOf(mention.agent)))
+    if (model == null) add(Detail("Runs", missing, Detail.Icon.Of(Symbol.CircleAlert)))
+    efforts?.let { add(Detail("Reasoning", it, Detail.Icon.Of(Symbol.Gauge))) }
+    contexts?.let { add(Detail("Context", it, Detail.Icon.Of(Symbol.Layers))) }
+    accounts?.let { add(Detail("Accounts", it, Detail.Icon.Of(Symbol.UserRound))) }
+    add(Detail("Mention", mention.written, Detail.Icon.Of(Symbol.Code)))
 }
 
 /**

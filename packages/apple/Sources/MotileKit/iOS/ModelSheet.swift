@@ -11,8 +11,6 @@ struct ModelSheet: View {
     /// A row's room above and below its line, as the system's list gives it.
     private static let rowPadding: CGFloat = 22
     private static let rowMinimum: CGFloat = 44
-    private static let valueGap: CGFloat = 16
-    private static let mentionTitle = "Mention"
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
@@ -21,21 +19,13 @@ struct ModelSheet: View {
 
     var body: some View {
         let offer = ModelOffer(mentioned.mention, on: store.server(mentioned.serverID))
-        let rows = rows(offer)
+        let details = details(offer)
         NavigationStack {
             SettingsList {
                 Section {
-                    ForEach(rows, id: \.title) { row in
-                        HStack(spacing: Self.valueGap) {
-                            Text(row.title).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            Text(row.value)
-                                .lineLimit(1)
-                                .truncationMode(row.title == Self.mentionTitle ? .middle : .tail)
-                                .textSelection(.enabled)
-                        }
-                    }
+                    ForEach(details) { DetailRow(detail: $0) }
                 }
+                .textSelection(.enabled)
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
             .measuresListHeight($listHeight)
@@ -43,18 +33,19 @@ struct ModelSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(listHeight ?? height(rows: rows.count))])
+        .presentationDetents([.height(listHeight ?? height(rows: details.count))])
         .presentationDragIndicator(.visible)
     }
 
-    private func rows(_ offer: ModelOffer) -> [(title: String, value: String)] {
-        var rows = [(title: "Agent", value: mentioned.mention.agent.name)]
-        if offer.model == nil { rows.append((title: "Runs", value: offer.missing)) }
-        if let efforts = offer.efforts { rows.append((title: "Reasoning", value: efforts)) }
-        if let contexts = offer.contexts { rows.append((title: "Context", value: contexts)) }
-        if let accounts = offer.accounts { rows.append((title: "Accounts", value: accounts)) }
-        rows.append((title: Self.mentionTitle, value: mentioned.mention.written))
-        return rows
+    private func details(_ offer: ModelOffer) -> [Detail] {
+        let mention = mentioned.mention
+        var details = [Detail(title: "Agent", value: mention.agent.name, icon: .agent(mention.agent))]
+        if offer.model == nil { details.append(Detail(title: "Runs", value: offer.missing, icon: .symbol(.circleAlert))) }
+        if let efforts = offer.efforts { details.append(Detail(title: "Reasoning", value: efforts, icon: .symbol(.gauge))) }
+        if let contexts = offer.contexts { details.append(Detail(title: "Context", value: contexts, icon: .symbol(.layers))) }
+        if let accounts = offer.accounts { details.append(Detail(title: "Accounts", value: accounts, icon: .symbol(.userRound))) }
+        details.append(Detail(title: "Mention", value: mention.written, icon: .symbol(.code)))
+        return details
     }
 
     /// As tall as its list is likely to be, before the list is laid out.

@@ -6,6 +6,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import app.motile.core.Access
 import app.motile.core.AgentAccount
 import app.motile.core.Agent
+import app.motile.core.MentionedModel
+import app.motile.core.ModelMention
 import app.motile.core.ComposerScope
 import app.motile.core.DictationModel
 import app.motile.core.VoiceTarget
@@ -285,6 +287,15 @@ object DemoDriver {
                 val serverID = store.groupServers.firstOrNull()?.id ?: return
                 store.newGroup = NewGroup(serverID, members = store.groupableBots(serverID).take(3).map { it.id })
                 store.createGroup()
+            }
+            "model" -> {
+                // Opens a model's sheet, as its chip in a message does: "model claude opus".
+                val words = rest.split(" ", limit = 2)
+                val agent = Agent.entries.firstOrNull { it.raw == words.first() }
+                val server = store.servers.firstOrNull()
+                store.mentionedModel = if (words.size == 2 && agent != null && server != null) {
+                    MentionedModel(ModelMention(agent, words[1], "@${words[1]}"), server.id)
+                } else null
             }
             "details" -> {
                 store.chipBotID = null

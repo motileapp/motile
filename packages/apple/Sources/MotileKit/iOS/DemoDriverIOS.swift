@@ -162,6 +162,11 @@ enum DemoDriver {
             if let bot = store.bots.values.first(where: { $0.name == rest }) { return store.chipBotID = bot.id }
             if let group = store.groups.values.first(where: { $0.title == rest }) { return store.detailsGroupID = group.id }
             store.detailsThreadID = store.allThreads.first { $0.title == rest }?.id
+        case "model":
+            // Opens a model's sheet, as its chip in a message does: "model claude opus".
+            let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            guard words.count == 2, let agent = Agent(rawValue: words[0]), let server = store.servers.first else { return store.mentionedModel = nil }
+            store.mentionedModel = MentionedModel(mention: ModelMention(agent: agent, id: words[1], written: "@\(words[1])"), serverID: server.id)
         case "expand", "collapse": UserDefaults.standard.set(verb == "expand", forKey: "sidebar.\(rest == "archived" ? "done" : rest)Expanded")
         case "thread":
             let all = Array(store.threads.values) + Array(store.startedThreads.values)

@@ -83,6 +83,10 @@ internal val ROW_TEXT = TextSize.Md
 internal val NOTE_TEXT = TextSize.Xs
 private val rowPadding = 16.dp
 
+/** A row's least height, and its room above and below what it holds. */
+internal const val ROW_HEIGHT = 38f
+internal val rowInset = 6.dp
+
 /** Between two rows of a group: Android draws each row as a tile of its own, with no line between them. */
 internal val tileGap = 2.dp
 
@@ -257,7 +261,7 @@ private fun GroupHeader(title: String) {
 @Composable
 fun SettingsRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = pressable(38f)).padding(horizontal = rowPadding, vertical = 6.dp),
+        modifier.fillMaxWidth().heightIn(min = pressable(ROW_HEIGHT)).padding(horizontal = rowPadding, vertical = rowInset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
@@ -442,7 +446,7 @@ fun SettingsField(
 fun FieldRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     val inset = (rowPadding - (ControlSize.Large.padding - fieldInset)).coerceAtLeast(0.dp)
     Row(
-        modifier.fillMaxWidth().heightIn(min = pressable(38f)).padding(start = inset, end = rowPadding, top = 6.dp, bottom = 6.dp),
+        modifier.fillMaxWidth().heightIn(min = pressable(ROW_HEIGHT)).padding(start = inset, end = rowPadding, top = rowInset, bottom = rowInset),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = content,

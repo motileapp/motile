@@ -1,44 +1,30 @@
 import SwiftUI
 
-/// What a bot's sheet says of it on iOS: how it is, the model, effort and access it runs with, its server and its next routine.
-struct BotFacts {
-    struct Row: Identifiable {
-        let label: String
-        let value: String
-        let tone: Color
-        var symbol: Symbol?
-
-        var id: String { label }
-    }
-
-    let rows: [Row]
-
-    @MainActor init(bot: BotInfo, store: AppStore) {
-        var rows = [Row(label: "State", value: Self.state(of: bot), tone: Self.tone(of: bot))]
-        rows.append(Row(label: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), tone: .themeForeground))
+/// What a bot's sheet says of it on iOS: how it is, the model, effort and access it runs with, its
+/// server and its next routine.
+enum BotFacts {
+    #if os(iOS)
+    @MainActor static func details(of bot: BotInfo, store: AppStore) -> [Detail] {
+        var details = [state(of: bot)]
+        details.append(Detail(title: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), icon: .agent(bot.agent)))
         if let effort = store.effort(bot.effort, of: bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID) {
-            rows.append(Row(label: "Reasoning", value: ComposerView.effortLabel(effort), tone: .themeForeground))
+            details.append(Detail(title: "Reasoning", value: ComposerView.effortLabel(effort), icon: .symbol(ComposerView.effortSymbol(effort))))
         }
-        rows.append(Row(label: "Access", value: bot.access.label, tone: .themeForeground))
+        details.append(Detail(title: "Access", value: bot.access.label, icon: .symbol(bot.access.symbol)))
         if let server = store.server(bot.serverID) {
-            rows.append(Row(label: "Server", value: server.shortName, tone: .themeForeground, symbol: server.icon.symbol))
+            details.append(Detail(title: "Server", value: server.shortName, icon: .symbol(server.icon.symbol)))
         }
-        if let next = Self.nextRoutine(of: bot) { rows.append(Row(label: "Next", value: next, tone: .themeForeground)) }
-        self.rows = rows
+        if let next = nextRoutine(of: bot) { details.append(Detail(title: "Next", value: next, icon: .symbol(.repeat))) }
+        return details
     }
 
-    private static func state(of bot: BotInfo) -> String {
-        if bot.isAsleep { return "Resting" }
-        if bot.needsYou { return "Needs you" }
-        guard bot.running else { return "Idle" }
-        return bot.working.map { "Running \($0)" } ?? "Working"
+    private static func state(of bot: BotInfo) -> Detail {
+        if bot.isAsleep { return Detail(title: "State", value: "Resting", icon: .symbol(.moon)) }
+        if bot.needsYou { return Detail(title: "State", value: "Needs you", icon: .symbol(.hand), tone: .themeWarning) }
+        guard bot.running else { return Detail(title: "State", value: "Idle", icon: .symbol(.circle)) }
+        return Detail(title: "State", value: "Working", icon: .symbol(.circleDashed), tone: .themeProcess)
     }
-
-    private static func tone(of bot: BotInfo) -> Color {
-        if bot.isAsleep { return .themeMutedForeground }
-        if bot.needsYou { return .themeWarning }
-        return bot.running ? .themeProcess : .themeForeground
-    }
+    #endif
 
     /// "Check the deploys · today at 9:00": the routine that runs soonest.
     static func nextRoutine(of bot: BotInfo) -> String? {
@@ -112,8 +98,6 @@ struct BotChipSheet: View {
     /// A row's room above and below its line, as the system's list gives it.
     private static let rowPadding: CGFloat = 22
     private static let rowMinimum: CGFloat = 44
-    private static let valueGap: CGFloat = 16
-    private static let valueIconGap: CGFloat = 6
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
@@ -121,21 +105,11 @@ struct BotChipSheet: View {
     let bot: BotInfo
 
     var body: some View {
-        let facts = BotFacts(bot: bot, store: store)
+        let details = BotFacts.details(of: bot, store: store)
         NavigationStack {
             SettingsList {
                 Section {
-                    ForEach(facts.rows) { row in
-                        HStack(spacing: Self.valueGap) {
-                            Text(row.label).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            HStack(spacing: Self.valueIconGap) {
-                                if let symbol = row.symbol { Image(symbol, size: .md) }
-                                Text(row.value).lineLimit(1)
-                            }
-                            .foregroundStyle(row.tone)
-                        }
-                    }
+                    ForEach(details) { DetailRow(detail: $0) }
                 } footer: {
                     if !BarSubtitle.shown && !bot.description.isEmpty { Text(bot.description) }
                 }
@@ -160,7 +134,7 @@ struct BotChipSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(listHeight ?? height(rows: facts.rows.count + 2))])
+        .presentationDetents([.height(listHeight ?? height(rows: details.count + 2))])
         .presentationDragIndicator(.visible)
     }
 

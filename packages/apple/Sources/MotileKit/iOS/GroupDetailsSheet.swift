@@ -12,8 +12,6 @@ struct GroupDetailsSheet: View {
     /// A row's room above and below its line, as the system's list gives it.
     private static let rowPadding: CGFloat = 22
     private static let rowMinimum: CGFloat = 44
-    private static let valueGap: CGFloat = 16
-    private static let serverIconGap: CGFloat = 6
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
@@ -39,15 +37,7 @@ struct GroupDetailsSheet: View {
                 }
                 if let server {
                     Section {
-                        HStack(spacing: Self.valueGap) {
-                            Text("Server").layoutPriority(1)
-                            Spacer(minLength: 0)
-                            HStack(spacing: Self.serverIconGap) {
-                                Image(server.icon.symbol, size: .md)
-                                Text(server.shortName).lineLimit(1)
-                            }
-                            .foregroundStyle(Color.themeMutedForeground)
-                        }
+                        DetailRow(detail: Detail(title: "Server", value: server.shortName, icon: .symbol(server.icon.symbol)))
                     }
                 }
             }
