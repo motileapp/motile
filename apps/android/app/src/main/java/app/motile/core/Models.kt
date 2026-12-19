@@ -565,11 +565,11 @@ data class ServerAccess(
     val controlledByTitle: String = "",
     val controlledByText: String = "",
 ) {
-    data class Linked(val id: String, val name: String, val icon: ServerIcon, val own: Boolean)
+    data class Linked(val id: String, val name: String, val icon: ServerIcon)
 
     companion object {
         fun of(json: JSON): ServerAccess {
-            fun linked(name: String) = json.objects(name).map { Linked(it.string("id"), it.string("name"), ServerIcon.of(it.string("icon")), it.bool("own")) }
+            fun linked(name: String) = json.objects(name).map { Linked(it.string("id"), it.string("name"), ServerIcon.of(it.string("icon"))) }
             return ServerAccess(
                 linked("controls"), json.string("controls_title"), json.string("controls_text"),
                 linked("controlled_by"), json.string("controlled_by_title"), json.string("controlled_by_text"),

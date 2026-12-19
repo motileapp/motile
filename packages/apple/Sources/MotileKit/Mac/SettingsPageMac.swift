@@ -920,6 +920,9 @@ func rowOutset(for height: CGFloat) -> CGFloat {
     settingsInset - (settingsRowHeight - height) / 2
 }
 
+/// What a row of text on its right gives as its control's height, which stands it at the row's inset.
+let settingsTextHeight = settingsRowHeight - 2 * settingsInset
+
 /// How a server's writer is told to name the branches it makes, to change and to put back.
 private struct BranchInstructionsEditor: View {
     @Environment(AppStore.self) private var store

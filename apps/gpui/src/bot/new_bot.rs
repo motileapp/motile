@@ -241,8 +241,8 @@ impl NewBotRoute {
                         .flex_col()
                         .gap(px(12.))
                         .child(InputField::new(&self.name).size(ControlSize::Large))
-                        .children(server)
                         .child(model)
+                        .children(server)
                         .children(access),
                 )
                 .child(

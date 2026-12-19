@@ -261,6 +261,19 @@ struct BotSettingsView: View {
                             ModelPickerField(target: modelTarget, size: .large, variant: .outline, trailing: true)
                                 .fixedSize()
                         }
+                        if let server = store.server(bot.serverID) {
+                            ThemeDivider()
+                            SettingsRow(control: settingsTextHeight) {
+                                SettingsLabel("Server")
+                            } trailing: {
+                                HStack(spacing: 6) {
+                                    Image(server.icon.symbol, size: .sm)
+                                    Text(server.shortName)
+                                        .font(.ui(.sm))
+                                }
+                                .foregroundStyle(Color.themeMutedForeground)
+                            }
+                        }
                     }
                     if let access = store.server(bot.serverID)?.access {
                         ServerAccessGroup(access: access, editLinks: changed ? nil : editLinks)
@@ -342,6 +355,9 @@ struct BotSettingsView: View {
                 }
                 Section {
                     ModelSettingsRows(target: modelTarget)
+                    if let server = store.server(bot.serverID) {
+                        LabeledContent("Server") { SymbolValue(server.shortName, symbol: server.icon.symbol) }
+                    }
                 } header: {
                     Text("Agent")
                 }
