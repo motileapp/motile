@@ -23,12 +23,12 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use futures_lite::StreamExt;
 use iroh::endpoint::{ConnectOptions, Connection, PathEvent, PathEventStream, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointAddr, EndpointId};
-use motile_protocol::frame::{read_frame, write_frame};
+use motile_protocol::frame::{read_frame, write_frame, write_frame_packed};
 use motile_protocol::gateway_wire::{
     GatewayAccount, GatewayReply, GatewayRequest, MCP_APPROVED, MCP_NEEDS_APPROVAL, WsMessage,
 };
 use motile_protocol::wire::{Agent, AgentLimits};
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD, now};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_PACKED, GATEWAY_ALPN_ZSTD, now};
 use tokio::sync::{Mutex, mpsc, watch};
 
 use crate::agent_accounts;
@@ -364,8 +364,9 @@ impl Tunnel {
             }
         };
         write_frame(&mut send, request).await?;
-        let compresses = connection.alpn() == GATEWAY_ALPN_ZSTD;
-        Ok(Opened { connection, send, recv, compresses })
+        let packs = connection.alpn() == GATEWAY_ALPN_PACKED;
+        let compresses = packs || connection.alpn() == GATEWAY_ALPN_ZSTD;
+        Ok(Opened { connection, send, recv, compresses, packs })
     }
 
     /// The connection to the gateway, dialled again when it closed or is `failed`, unless another
@@ -384,8 +385,9 @@ impl Tunnel {
         if let Some(direct) = std::env::var("MOTILE_GATEWAY_ADDR").ok().and_then(|direct| direct.parse().ok()) {
             address = address.with_ip_addr(direct);
         }
-        let options = ConnectOptions::new().with_additional_alpns(vec![GATEWAY_ALPN.to_vec()]);
-        let connecting = self.endpoint.connect_with_opts(address, GATEWAY_ALPN_ZSTD, options);
+        let older = vec![GATEWAY_ALPN_ZSTD.to_vec(), GATEWAY_ALPN.to_vec()];
+        let options = ConnectOptions::new().with_additional_alpns(older);
+        let connecting = self.endpoint.connect_with_opts(address, GATEWAY_ALPN_PACKED, options);
         let dialled = tokio::time::timeout(DIAL_WITHIN, async { anyhow::Ok(connecting.await?.await?) }).await;
         let connection = dialled.context("Your gateway didn't answer.")?.context("Your gateway can't be reached.")?;
         tokio::spawn(log_paths(connection.path_events()));
@@ -445,6 +447,8 @@ struct Opened {
     recv: RecvStream,
     /// Whether the gateway takes an HTTP request's body compressed with zstd.
     compresses: bool,
+    /// Whether the gateway takes a WebSocket's messages packed.
+    packs: bool,
 }
 
 /// The gateway's first answer on `recv`. While it doesn't come, the connection is asked every
@@ -761,7 +765,7 @@ fn refused(status: StatusCode, message: &str) -> Response {
 /// goes as it comes.
 async fn tunnel(tunnel: &Tunnel, thread: &str, request: GatewayRequest, body: Body) -> anyhow::Result<Response> {
     let is_http = matches!(request, GatewayRequest::Http { .. });
-    let Opened { connection, mut send, mut recv, compresses } = tunnel.open(&request).await?;
+    let Opened { connection, mut send, mut recv, compresses, .. } = tunnel.open(&request).await?;
     tokio::spawn(async move {
         if is_http && compresses {
             let compressed = match axum::body::to_bytes(body, MAX_HTTP_REQUEST).await {
@@ -845,7 +849,7 @@ async fn bridge(
     request: GatewayRequest,
     upgrade: WebSocketUpgrade,
 ) -> anyhow::Result<Response> {
-    let Opened { connection, send, mut recv, .. } = tunnel.open(&request).await?;
+    let Opened { connection, send, mut recv, packs, .. } = tunnel.open(&request).await?;
     let headers = match reply(&connection, &mut recv).await? {
         GatewayReply::WebSocketOpen { headers, account } => {
             tunnel.answered(thread, account);
@@ -854,12 +858,12 @@ async fn bridge(
         GatewayReply::Error { message } => return Ok(refused(StatusCode::BAD_GATEWAY, &message)),
         other => bail!("Your gateway answered {other:?}."),
     };
-    let mut response = upgrade.on_upgrade(move |socket| pass_messages(socket, send, recv));
+    let mut response = upgrade.on_upgrade(move |socket| pass_messages(socket, send, recv, packs));
     add_headers(response.headers_mut(), headers);
     Ok(response)
 }
 
-async fn pass_messages(mut socket: WebSocket, mut send: SendStream, mut recv: RecvStream) {
+async fn pass_messages(mut socket: WebSocket, mut send: SendStream, mut recv: RecvStream, packs: bool) {
     let (from_gateway, mut gateway_messages) = mpsc::channel(16);
     let reading = tokio::spawn(async move {
         while let Ok(Some(message)) = read_frame::<_, WsMessage>(&mut recv).await {
@@ -874,7 +878,7 @@ async fn pass_messages(mut socket: WebSocket, mut send: SendStream, mut recv: Re
                 let Some(Ok(message)) = message else { break };
                 let Some(message) = to_wire(message) else { continue };
                 let closing = matches!(message, WsMessage::Close { .. });
-                if write_frame(&mut send, &message).await.is_err() || closing {
+                if write_frame_packed(&mut send, &message, packs).await.is_err() || closing {
                     break;
                 }
             }

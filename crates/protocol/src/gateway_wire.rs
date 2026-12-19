@@ -32,10 +32,10 @@ pub enum GatewayRequest {
         pin: Option<String>,
     },
     /// A server's WebSocket for one of its threads (Codex). The gateway answers `WebSocketOpen` (or
-    /// `Error`); then both sides send `WsMessage` frames until either sends `Close` or finishes. A
-    /// refused upgrade is answered like `Http`: `HttpHead` and its body, 429 when every account is at
-    /// its limit. The gateway closes the socket when the thread moves to another account, and Codex opens
-    /// a new one. `pin` as for `Http`.
+    /// `Error`); then both sides send `WsMessage` frames, packed on `GATEWAY_ALPN_PACKED`, until either
+    /// sends `Close` or finishes. A refused upgrade is answered like `Http`: `HttpHead` and its body,
+    /// 429 when every account is at its limit. The gateway closes the socket when the thread moves to
+    /// another account, and Codex opens a new one. `pin` as for `Http`.
     WebSocket {
         thread: String,
         agent: Agent,

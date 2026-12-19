@@ -38,6 +38,9 @@ pub const PACKED_ALPN: &[u8] = b"motile/2";
 pub const GATEWAY_ALPN: &[u8] = b"motile-gateway/1";
 /// `GATEWAY_ALPN` where a server's HTTP requests come with their bodies compressed with zstd.
 pub const GATEWAY_ALPN_ZSTD: &[u8] = b"motile-gateway/2";
+/// `GATEWAY_ALPN_ZSTD` where a WebSocket's longer messages go compressed both ways
+/// (`frame::write_frame_packed`). The first gateways of `GATEWAY_ALPN_ZSTD` can't read them.
+pub const GATEWAY_ALPN_PACKED: &[u8] = b"motile-gateway/3";
 pub const PROTOCOL_VERSION: u32 = 63;
 /// The first protocol whose servers pick the account for new threads and switch accounts at usage
 /// limits themselves.

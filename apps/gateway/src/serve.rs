@@ -13,7 +13,7 @@ use motile_protocol::frame::{read_frame, write_frame};
 use motile_protocol::gateway_wire::{GatewayReply, GatewayRequest, Manage};
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_PACKED, GATEWAY_ALPN_ZSTD};
 
 use crate::access::{Access, Role};
 use crate::gateway::Gateway;
@@ -38,9 +38,11 @@ pub async fn bind(key: &DeviceKey, options: &BindOptions) -> anyhow::Result<Endp
         true => Endpoint::builder(presets::Minimal),
         false => Endpoint::builder(presets::N0).relay_mode(motile_protocol::relay::relay_mode(None)),
     };
-    let mut builder = builder
-        .secret_key(SecretKey::from_bytes(&key.to_bytes()))
-        .alpns(vec![GATEWAY_ALPN_ZSTD.to_vec(), GATEWAY_ALPN.to_vec()]);
+    let mut builder = builder.secret_key(SecretKey::from_bytes(&key.to_bytes())).alpns(vec![
+        GATEWAY_ALPN_PACKED.to_vec(),
+        GATEWAY_ALPN_ZSTD.to_vec(),
+        GATEWAY_ALPN.to_vec(),
+    ]);
     if let Some(port) = options.port {
         builder = builder.bind_addr(format!("0.0.0.0:{port}"))?;
     }
@@ -79,7 +81,8 @@ async fn handle_connection(gateway: Arc<Gateway>, access: Arc<Access>, connectio
         return;
     };
     tracing::info!(device, ?role, "connected");
-    let compressed = connection.alpn() == GATEWAY_ALPN_ZSTD;
+    let packs = connection.alpn() == GATEWAY_ALPN_PACKED;
+    let compressed = packs || connection.alpn() == GATEWAY_ALPN_ZSTD;
     tokio::spawn(log_paths(device.clone(), connection.path_events()));
     let mut recheck = tokio::time::interval(RECHECK_ACCESS_EVERY);
     loop {
@@ -89,7 +92,7 @@ async fn handle_connection(gateway: Arc<Gateway>, access: Arc<Access>, connectio
                 let gateway = gateway.clone();
                 let device = device.clone();
                 tokio::spawn(async move {
-                    if let Err(error) = handle_stream(gateway, role, device, compressed, send, recv).await {
+                    if let Err(error) = handle_stream(gateway, role, device, compressed, packs, send, recv).await {
                         tracing::debug!("stream ended: {error:#}");
                     }
                 });
@@ -111,6 +114,7 @@ async fn handle_stream(
     role: Role,
     device: String,
     compressed: bool,
+    packs: bool,
     mut send: SendStream,
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
@@ -126,7 +130,7 @@ async fn handle_stream(
         (GatewayRequest::WebSocket { thread, agent, path, headers, pin }, Role::Server) => {
             let method = "GET".into();
             let incoming = Incoming { server: device, thread, agent, method, path, headers, pin, compressed: false };
-            return websocket::serve(gateway, incoming, send, recv).await;
+            return websocket::serve(gateway, incoming, packs, send, recv).await;
         }
         (GatewayRequest::Mcp { thread, mcp_server, method, headers }, Role::Server) => {
             let incoming = McpIncoming { server: device, thread, mcp_server, method, headers };

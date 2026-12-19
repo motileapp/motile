@@ -30,7 +30,7 @@ use motile_protocol::gateway_wire::{
 };
 use motile_protocol::identity::DeviceKey;
 use motile_protocol::wire::Agent;
-use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_ZSTD};
+use motile_protocol::{GATEWAY_ALPN, GATEWAY_ALPN_PACKED, GATEWAY_ALPN_ZSTD};
 use serde_json::{Value, json};
 use tokio::sync::Notify;
 
@@ -316,8 +316,9 @@ async fn answer_socket(fake: Arc<Fake>, mut socket: WebSocket) {
         fake.see("ws response.create", &headers, text.as_bytes());
         let limits = json!({"type": "codex.rate_limits", "rate_limits": {
             "primary": {"used_percent": 7.0, "window_minutes": 300, "reset_at": now() + 3600}}});
-        let completed = json!({"type": "response.completed", "response": {"model": "gpt-5", "usage": {
-            "input_tokens": 300, "input_tokens_details": {"cached_tokens": 100}, "output_tokens": 30}}});
+        let input = serde_json::from_str::<Value>(&text).map(|create| create["input"].clone()).unwrap_or_default();
+        let completed = json!({"type": "response.completed", "response": {"model": "gpt-5", "output": input,
+            "usage": {"input_tokens": 300, "input_tokens_details": {"cached_tokens": 100}, "output_tokens": 30}}});
         for event in [limits, completed] {
             if socket.send(WsFrame::Text(event.to_string().into())).await.is_err() {
                 return;
@@ -973,6 +974,57 @@ async fn a_codex_account_signs_in_with_a_device_code_and_its_websocket_is_bridge
     assert_eq!((entry.input_tokens, entry.cache_read_tokens, entry.output_tokens), (200, 100, 30));
     let windows = harness.account(&harness.state().await, "acct-1").windows;
     assert_eq!((windows[0].label.as_str(), windows[0].used_percent), ("Session", 7.0));
+}
+
+/// The next message on `recv`, and whether it came packed.
+async fn read_packed(recv: &mut iroh::endpoint::RecvStream) -> (bool, WsMessage) {
+    let mut header = [0u8; 4];
+    tokio::time::timeout(TIMEOUT, recv.read_exact(&mut header)).await.unwrap().unwrap();
+    let header = u32::from_be_bytes(header);
+    let mut body = vec![0u8; (header & !(1 << 31)) as usize];
+    recv.read_exact(&mut body).await.unwrap();
+    let packed = header >> 31 == 1;
+    let json = if packed { zstd::stream::decode_all(body.as_slice()).unwrap() } else { body };
+    (packed, serde_json::from_slice(&json).unwrap())
+}
+
+#[tokio::test]
+async fn a_server_that_offers_packed_frames_sends_and_gets_a_codex_sockets_long_messages_packed() {
+    let harness = Harness::start().await;
+    harness.sign_in_codex().await;
+    let server = harness.connect_on(&harness.server_key, GATEWAY_ALPN_PACKED).await.unwrap();
+    assert_eq!(server.alpn(), GATEWAY_ALPN_PACKED);
+    let (mut send, mut recv) = server.open_bi().await.unwrap();
+    let open = GatewayRequest::WebSocket {
+        thread: "c1".into(),
+        agent: Agent::Codex,
+        path: "/responses".into(),
+        headers: vec![],
+        pin: None,
+    };
+    write_frame(&mut send, &open).await.unwrap();
+    let reply: GatewayReply = tokio::time::timeout(TIMEOUT, read_frame(&mut recv)).await.unwrap().unwrap().unwrap();
+    assert!(matches!(reply, GatewayReply::WebSocketOpen { .. }), "{reply:?}");
+
+    let file = "fn main() {\n    println!(\"hello, \\\"world\\\"\");\n}\n".repeat(40_000);
+    let input = json!([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": file}]}]);
+    let create = json!({"type": "response.create", "model": "gpt-5", "input": input}).to_string();
+    motile_protocol::frame::write_frame_packed(&mut send, &WsMessage::Text { text: create.clone() }, true)
+        .await
+        .unwrap();
+    let mut answers = Vec::new();
+    while answers.len() < 2 {
+        answers.push(read_packed(&mut recv).await);
+    }
+    let (limits_packed, _) = &answers[0];
+    let (completed_packed, WsMessage::Text { text: completed }) = &answers[1] else { panic!("text") };
+    assert!(!limits_packed, "a short message goes as it is");
+    assert!(completed_packed, "a long one goes packed");
+    assert_eq!(serde_json::from_str::<Value>(completed).unwrap()["response"]["output"], input);
+    write_frame(&mut send, &WsMessage::Close { code: 1000, reason: String::new() }).await.unwrap();
+
+    let seen = &harness.fake.seen("ws response.create")[0];
+    assert_eq!(seen.body, create, "the gateway passes the message on as Codex sent it");
 }
 
 #[tokio::test]
