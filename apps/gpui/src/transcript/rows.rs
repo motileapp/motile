@@ -2956,6 +2956,12 @@ pub(super) fn chat_working_top(under: Option<&Row>, cx: &App) -> f32 {
     (gap - (baseline - cap)).ceil()
 }
 
+/// How much closer a chat's working line stands to an answer's bubble right above it, as a fold
+/// does, keeping what comes under it where it was.
+pub(super) fn chat_working_closer(under: Option<&Row>) -> f32 {
+    if under.is_some_and(|row| row.bubble.is_some()) { CHAT_FOLD_CLOSER } else { 0. }
+}
+
 /// How tall the working line stands over a waiting message in a chat, which puts the message a
 /// speaker's gap under its words, as under a fold.
 pub(super) fn chat_working_over_queued(under: Option<&Row>, queued: &Row, cx: &App) -> f32 {

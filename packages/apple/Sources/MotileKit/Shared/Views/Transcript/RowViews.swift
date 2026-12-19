@@ -1299,7 +1299,7 @@ final class ToolRowView: RowView {
     private var underBubble = false
     /// How much closer a chat's fold stands to its answer's bubble right above it. A closed fold
     /// keeps it under its words instead, so that what comes after it stays where it was.
-    private static let closerToAnswer: CGFloat = 4
+    static let closerToAnswer: CGFloat = 4
 
     static func height(_ row: RowModel) -> CGFloat {
         guard !row.gapBelow else { return chatAbove(row) + titleBaseline + ProseRowView.speakerGap }
