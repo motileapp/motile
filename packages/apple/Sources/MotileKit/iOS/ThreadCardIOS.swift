@@ -21,7 +21,8 @@ final class ThreadCardWindow {
         let inWindow = view.convert(row, to: window)
         host.rootView = AnyView(ThreadCardLayer(card: card, rowTop: inWindow.minY))
         let x = ThreadCardLayer.left(besideRowEndingAt: inWindow.maxX)
-        host.view.frame = CGRect(x: x, y: 0, width: ThreadCardLayer.width, height: window.bounds.height)
+        let width = min(ThreadCardLayer.width, window.bounds.width - x)
+        host.view.frame = CGRect(x: x, y: 0, width: width, height: window.bounds.height)
         guard host.view.superview !== window else { return }
         hide()
         host.view.alpha = fading ? 0 : 1

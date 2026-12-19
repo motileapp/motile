@@ -32,6 +32,7 @@ struct DetailRow: View {
             HStack(alignment: .firstTextBaseline, spacing: Self.iconGap) {
                 icon.alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.firstLineMiddle }
                 Text(detail.value)
+                    .multilineTextAlignment(.trailing)
             }
             .foregroundStyle(detail.tone)
         }

@@ -19,9 +19,8 @@ use crate::theme::{Colors, IconSize, TextSize, colors};
 use crate::ui::bot_face::{Mood, bot_face, face_color, moving_face};
 use crate::ui::control::dotted;
 use crate::ui::logos;
-use crate::ui::{GatewayMark, icons, info_card, info_line, info_section, proxied_dotted};
+use crate::ui::{GatewayMark, INFO_CARD_MAX_WIDTH, icons, info_card, info_line, info_section, proxied_dotted};
 
-const MAX_WIDTH: f32 = 320.;
 /// Every line's icon, beside its 12-point text.
 const ICON: IconSize = IconSize::Sm;
 /// How long the pointer rests on a row before the first card comes up.
@@ -177,7 +176,7 @@ impl Sidebar {
             server_name: None,
         };
         info_card(thread.title.clone(), None, None, cx)
-            .max_w(px(MAX_WIDTH))
+            .max_w(px(INFO_CARD_MAX_WIDTH))
             .child(info_section([work_lines(store, lines, cx)], cx))
             .when_some(pull_request, |card, pull_request| {
                 card.child(info_section([logos::pull_request_line(&pull_request, ICON, false, cx)], cx))
@@ -256,7 +255,7 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let description = Some(bot.bot.description.clone()).filter(|description| !description.is_empty());
     let face = moving_face(&bot.drawing, face_color(bot.color, cx), BOT_FACE.side(), Mood::of(bot));
     info_card(bot.bot.name.clone(), description, Some(face.into_any_element()), cx)
-        .max_w(px(MAX_WIDTH))
+        .max_w(px(INFO_CARD_MAX_WIDTH))
         .child(info_section([bot_lines(bot, store, cx)], cx))
         .when_some(bot_routine(bot), |card, routine| card.child(info_section([routine_line(routine, cx)], cx)))
 }
@@ -309,5 +308,5 @@ fn group_card(group: &GroupView, store: &crate::store::Store, cx: &App) -> Div {
             .into_any_element()
     });
     let lines = members.chain(more).chain(closed).chain(server_line(store, &group.server_id, cx));
-    info_card(group.group.title.clone(), None, None, cx).max_w(px(MAX_WIDTH)).child(info_section(lines, cx))
+    info_card(group.group.title.clone(), None, None, cx).max_w(px(INFO_CARD_MAX_WIDTH)).child(info_section(lines, cx))
 }

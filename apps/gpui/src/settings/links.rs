@@ -23,10 +23,9 @@ use super::group_sheet::{EditGroup, GroupSheet};
 use crate::countdown::Countdown;
 use crate::store::Store;
 use crate::store::settings::SettingsSection;
-use crate::theme::{self, ControlSize, IconSize, Radius, Surface, TextSize, colors};
+use crate::theme::{self, ControlSize, Radius, Surface, TextSize, colors};
 use crate::transcript::canvas::{Palette, Prepared, learn_icons, paint_scene};
 use crate::ui::control::Segmented;
-use crate::ui::icons;
 use crate::ui::menu::{Menu, MenuIcon};
 use crate::ui::modal::present_sheet;
 use crate::ui::parts::{hidden_sides, with_side_fades};
@@ -40,8 +39,8 @@ const EMPTY_HEIGHT: f32 = 96.;
 const BAR_INSET: f32 = 4.;
 const BAR_MARGIN: f32 = 12.;
 const BAR_RADIUS: f32 = Radius::LG;
-/// How far the preview's expand sign stands from its corner.
-const PREVIEW_SIGN_INSET: f32 = 14.;
+/// The preview's corners, which its expand button is concentric with.
+const PREVIEW_RADIUS: f32 = Radius::XL;
 /// The toolbar's height: a regular control, the room around it and its border.
 const TOOLBAR_HEIGHT: f32 = ControlSize::Regular.height() + BAR_INSET * 2. + 2.;
 /// As wide as the bar of a link may be, which is laid out centred in this room.
@@ -539,10 +538,16 @@ impl LinksCanvas {
         cx.notify();
     }
 
-    /// The sign in the preview's corner that a click opens it over the whole window.
-    fn expand_sign(&self, cx: &App) -> AnyElement {
-        let sign = icons::symbol("expand", IconSize::Md).text_color(colors(cx).muted_foreground);
-        div().absolute().top(px(PREVIEW_SIGN_INSET)).right(px(PREVIEW_SIGN_INSET)).child(sign).into_any_element()
+    /// The button in the preview's corner that opens it over the whole window, as a click anywhere on it does.
+    fn expand_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let inset = PREVIEW_RADIUS - ControlSize::Regular.radius();
+        let expand = ActionButton::icon("links-expand", "expand", "Open full screen").on_click(cx.listener(
+            |canvas, _, window, cx| {
+                cx.stop_propagation();
+                canvas.set_full_screen(true, window, cx);
+            },
+        ));
+        div().absolute().top(px(inset)).right(px(inset)).child(expand).into_any_element()
     }
 
     /// The canvas over the whole window, under a top bar that moves the window and has the way back
@@ -803,7 +808,7 @@ impl LinksCanvas {
     /// Where the canvas paints, and takes the pointer when it is over the whole window.
     fn surface(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let takes = self.full_screen;
-        let radius = if self.full_screen { 0. } else { Radius::XL };
+        let radius = if self.full_screen { 0. } else { PREVIEW_RADIUS };
         let canvas = cx.weak_entity();
         let (bounds, visible) = (self.bounds.clone(), self.visible.clone());
         let prepared = self.prepared.clone().filter(|_| !self.empty());
@@ -960,7 +965,7 @@ impl Render for LinksCanvas {
             .size_full()
             .bg(c.background)
             .overflow_hidden()
-            .when(!full_screen, |canvas| canvas.rounded(px(Radius::XL)).border_1().border_color(c.border))
+            .when(!full_screen, |canvas| canvas.rounded(px(PREVIEW_RADIUS)).border_1().border_color(c.border))
             .track_focus(&self.focus)
             .on_key_up(cx.listener(|canvas, event: &KeyUpEvent, window, cx| {
                 if canvas.key(&event.keystroke, false, window, cx) {
@@ -969,7 +974,7 @@ impl Render for LinksCanvas {
             }))
             .child(self.surface(cx))
             .children(self.accessible())
-            .children(self.hint(empty, cx))
+            .children(self.hint(empty, cx).filter(|_| full_screen || empty))
             .when(shows_bars && full_screen, |canvas| {
                 canvas
                     .children(self.link_bar(cx))
@@ -979,7 +984,7 @@ impl Render for LinksCanvas {
             })
             .when(shows_bars && !full_screen, |canvas| {
                 canvas
-                    .child(self.expand_sign(cx))
+                    .child(self.expand_button(cx))
                     .cursor_pointer()
                     .on_click(cx.listener(|canvas, _, window, cx| canvas.set_full_screen(true, window, cx)))
             });

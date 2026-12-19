@@ -20,6 +20,13 @@ struct LinksCanvas: View {
     var cellRadius: ((CGFloat) -> Void)?
 
     static let toolbarGap: CGFloat = 12
+    /// The preview's expand button is round on iOS, where the card's corners are round enough to
+    /// hold it concentric close to them.
+    #if os(iOS)
+    private static let roundExpand = true
+    #else
+    private static let roundExpand = false
+    #endif
     private static var toolbarRoom: CGFloat { LinksToolbar.height + toolbarGap * 2 }
     /// Where the controls over the canvas are measured, the canvas's own points.
     static let space = "linksCanvas"
@@ -75,7 +82,7 @@ struct LinksCanvas: View {
     }
 
     @ViewBuilder private var caption: some View {
-        if let hint = model.hint, !hint.empty {
+        if interactive, let hint = model.hint, !hint.empty {
             Text(hint.text)
                 .font(.ui(.xs))
                 .foregroundStyle(Color.themeMutedForeground)
@@ -111,11 +118,9 @@ struct LinksCanvas: View {
     }
 
     @ViewBuilder private var corner: some View {
-        if expand != nil {
-            Image(.expand, size: .md)
-                .foregroundStyle(Color.themeMutedForeground)
-                .padding(14)
-                .accessibilityHidden(true)
+        if let expand {
+            ActionButton(icon: .expand, help: "Open full screen", variant: .ghost, round: Self.roundExpand, action: expand)
+                .padding(max(0, radius - (Self.roundExpand ? ControlSize.regular.height / 2 : ControlSize.regular.radius)))
         } else if let close {
             ActionButton(icon: .shrink, help: "Exit full screen", variant: .ghost, action: close)
                 .padding(6)
@@ -436,7 +441,7 @@ struct LinksCard: View {
         } else {
             let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
             LinksCanvas(
-                model: model, interactive: expand == nil, expand: expand, radius: Self.radius,
+                model: model, interactive: expand == nil, expand: expand, radius: cornerRadius,
                 cellRadius: { cornerRadius = $0 }
             )
                 .frame(height: height)

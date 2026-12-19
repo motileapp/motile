@@ -1,6 +1,5 @@
 package app.motile.transcript
 
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.motile.LocalStore
@@ -19,7 +18,7 @@ fun SenderCard(avatar: MessageAvatar, sender: MessageSender, threadID: String, c
     val store = LocalStore.current
     val agent = avatar.agent ?: return
     val sending = store.anyThread(sender.threadID)
-    InfoCard(sending?.title ?: agent.title, Modifier.widthIn(max = ThreadCard.maxWidth)) {
+    InfoCard(sending?.title ?: agent.title) {
         InfoSection {
             // Another server's thread may only be out of reach.
             if (sending == null && sender.serverID.isEmpty()) {
