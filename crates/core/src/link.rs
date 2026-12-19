@@ -46,7 +46,10 @@ const DIAL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Shorter dial timeouts right after a live connection drops or the server restarts, so an early
 /// dial that missed the new process doesn't sit in QUIC backoff for `DIAL_TIMEOUT`.
 const FAST_DIAL_TIMEOUTS: [Duration; 3] = [Duration::from_secs(3), Duration::from_secs(3), Duration::from_secs(5)];
-const FAST_REDIAL_WINDOW: Duration = Duration::from_secs(15);
+const FAST_REDIAL_WINDOW: Duration = if cfg!(test) { Duration::from_secs(2) } else { Duration::from_secs(15) };
+/// How long a server that said it restarts is dialed fast: a release's migration can keep it down
+/// a while, and its relay may only reach it some time after it serves.
+const RESTART_REDIAL_WINDOW: Duration = Duration::from_secs(120);
 /// A connection whose server hasn't sent its thread list by then is checked, and given up and
 /// dialed again unless the server still answers.
 const WELCOME_TIMEOUT: Duration = if cfg!(test) { Duration::from_secs(3) } else { Duration::from_secs(20) };
@@ -405,9 +408,12 @@ impl Link {
                 failures = 0;
                 continue;
             };
-            let dial_timeout = match fast_until.filter(|until| tokio::time::Instant::now() < *until) {
-                Some(_) => FAST_DIAL_TIMEOUTS.get(failures).copied().unwrap_or(DIAL_TIMEOUT),
-                None => DIAL_TIMEOUT,
+            let dialing_at = tokio::time::Instant::now();
+            let fast = fast_until.is_some_and(|until| dialing_at < until);
+            let dial_timeout = match (restarting_until.is_some_and(|until| dialing_at < until), fast) {
+                (true, _) => FAST_DIAL_TIMEOUTS[failures.min(FAST_DIAL_TIMEOUTS.len() - 1)],
+                (false, true) => FAST_DIAL_TIMEOUTS.get(failures).copied().unwrap_or(DIAL_TIMEOUT),
+                (false, false) => DIAL_TIMEOUT,
             };
             let started = SystemTime::now();
             let closed = tokio::select! {
@@ -431,9 +437,10 @@ impl Link {
             } else {
                 if had_connected {
                     fast_until = Some(now + FAST_REDIAL_WINDOW);
+                    restarting_until = None;
                 }
                 if closed.restarting {
-                    restarting_until = Some(now + FAST_REDIAL_WINDOW);
+                    restarting_until = Some(now + RESTART_REDIAL_WINDOW);
                 }
             }
             let restarting = !closed.refused && restarting_until.is_some_and(|until| now < until);
@@ -1734,6 +1741,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_restarting_server_stays_connecting_and_reconnects_promptly_on_the_same_port() {
+        restart_and_reconnect(Duration::from_millis(1200)).await;
+    }
+
+    #[tokio::test]
+    async fn a_server_down_longer_than_the_fast_redials_is_still_dialed_fast_until_it_is_back() {
+        restart_and_reconnect(FAST_REDIAL_WINDOW + Duration::from_secs(3)).await;
+    }
+
+    /// Restarts the server, back on the same port after `down`, and checks that the link shows it
+    /// as connecting all along and is connected again soon after.
+    async fn restart_and_reconnect(down: Duration) {
         let server_key = DeviceKey::generate();
         let start_server = |key: &DeviceKey, port: Option<u16>| {
             let secret = iroh::SecretKey::from_bytes(&key.to_bytes());
@@ -1781,18 +1799,18 @@ mod tests {
         }
         while heard.try_recv().is_ok() {}
 
-        // Simulate a planned restart: close with RESTARTING_CLOSE, drop the old server, then start
-        // the new one on the same port 1.2s later.
+        // A planned restart: closed with RESTARTING_CLOSE, the old server dropped, and the new one
+        // started on the same port `down` later.
         let restart_started = tokio::time::Instant::now();
         for connection in connections.lock().unwrap().drain(..) {
             connection.close(motile_protocol::RESTARTING_CLOSE.into(), b"Your server is restarting.");
         }
         first_endpoint.close().await;
         drop(first_endpoint);
-        tokio::time::sleep(Duration::from_millis(1200)).await;
+        tokio::time::sleep(down).await;
         let (second_endpoint, _, _) = start_server(&server_key, Some(port)).await;
 
-        let reconnected = tokio::time::timeout(Duration::from_secs(6), async {
+        let reconnected = tokio::time::timeout(down + Duration::from_secs(6), async {
             let mut states = Vec::new();
             while let Some((_, event)) = heard.recv().await {
                 if let LinkEvent::Status(status) = event {
@@ -1811,7 +1829,7 @@ mod tests {
             !reconnected.contains(&State::Off) && !reconnected.contains(&State::Disconnected),
             "restarting server flashed off/disconnected: {reconnected:?}"
         );
-        assert!(restart_started.elapsed() < Duration::from_secs(6));
+        assert!(restart_started.elapsed() < down + Duration::from_secs(6));
         link.shutdown();
         second_endpoint.close().await;
     }

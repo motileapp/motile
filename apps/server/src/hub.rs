@@ -153,6 +153,8 @@ const RESTING_PROCESS_STAYS: Duration = Duration::from_secs(2 * 60);
 const LINK_USE_TOLD_AFTER: Duration = Duration::from_secs(1);
 /// How many of the agents' `read_thread` calls read at once.
 const THREAD_READS: usize = 2;
+/// The threads' folders kept as they are at once, as many start their turns after a restart.
+const SNAPSHOTS_AT_ONCE: usize = 4;
 /// How long a new process of Claude Code holds its first prompt for its MCP servers to connect.
 const MCP_WAIT: Duration = Duration::from_secs(5);
 const MCP_ASK_EVERY: Duration = Duration::from_millis(250);
@@ -276,8 +278,8 @@ pub struct Hub {
     connected: std::sync::Mutex<HashMap<String, usize>>,
     /// Told when a client connects while none was.
     client_came: tokio::sync::Notify,
-    /// Held while a folder is kept as it is, so a thread's snapshots follow one another.
-    snapshotting: Mutex<()>,
+    /// The threads' folders being kept as they are, at most `SNAPSHOTS_AT_ONCE`.
+    snapshots: tokio::sync::Semaphore,
     list_updates: broadcast::Sender<Message>,
     list_changes: std::sync::Mutex<list::ListChanges>,
     /// The tokens of the threads whose agents may read threads, and the port they read them on
@@ -367,6 +369,8 @@ struct Slot {
     group: Option<String>,
     /// The thread as the clients were last told, for a list that doesn't wait while it works.
     announced: Arc<std::sync::Mutex<Thread>>,
+    /// Held while its folder is kept as it is, so that its snapshots follow one another.
+    snapshotting: Arc<Mutex<()>>,
 }
 
 impl Slot {
@@ -377,7 +381,8 @@ impl Slot {
         let bot = live.stored.bot_id.clone();
         let group = live.stored.group_id.clone();
         let announced = Arc::new(std::sync::Mutex::new(live.stored.thread.clone()));
-        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, bot, group, announced }
+        let snapshotting = Arc::default();
+        Self { live: Arc::new(Mutex::new(live)), parent, started_by, started_on, bot, group, announced, snapshotting }
     }
 
     /// The chat of a bot or of a group chat, which is never listed or used as a thread.
@@ -769,7 +774,7 @@ impl Hub {
             connected: std::sync::Mutex::default(),
             client_came: tokio::sync::Notify::new(),
             worktrees: std::sync::Mutex::new(worktrees),
-            snapshotting: Mutex::default(),
+            snapshots: tokio::sync::Semaphore::new(SNAPSHOTS_AT_ONCE),
             threads: std::sync::Mutex::new(threads),
             store: Arc::new(store),
             media,
@@ -5428,7 +5433,12 @@ impl Hub {
         if !git::in_repository(folder) {
             return None;
         }
-        let _one_at_a_time = self.snapshotting.lock().await;
+        let in_order = self.slot(thread_id).map(|slot| slot.snapshotting);
+        let _in_order = match in_order {
+            Some(snapshotting) => Some(snapshotting.lock_owned().await),
+            None => None,
+        };
+        let _few_at_once = self.snapshots.acquire().await.ok()?;
         match git::snapshot(folder, &self.environment, thread_id).await {
             Ok(snapshot) => Some(snapshot),
             Err(error) => {
