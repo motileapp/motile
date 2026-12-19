@@ -1761,12 +1761,12 @@ impl CopiedBotView {
 #[derive(Serialize, Clone, Debug, PartialEq, Default)]
 pub struct ServerAccess {
     pub controls: Vec<AccessServer>,
-    /// "Servers It Controls", over `controls_text`.
+    /// "Controls", over `controls_text`.
     pub controls_title: String,
     /// Their names on a line: "studio, lab, workshop".
     pub controls_text: String,
     pub controlled_by: Vec<AccessServer>,
-    /// "Servers It's Controlled By", over `controlled_by_text`.
+    /// "Controlled By", over `controlled_by_text`.
     pub controlled_by_title: String,
     /// "laptop, office", or empty when none does.
     pub controlled_by_text: String,
