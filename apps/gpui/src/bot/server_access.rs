@@ -62,16 +62,12 @@ pub fn fields(access: &ServerAccess, cx: &App) -> AnyElement {
 fn block(title: &str, servers: &[AccessServer], size: TextSize, cx: &App) -> Div {
     let c = colors(cx);
     let server = |server: &AccessServer| {
-        let name = match server.own {
-            true => format!("{} (its server)", server.name),
-            false => server.name.clone(),
-        };
         div()
             .flex()
             .items_center()
             .gap(px(5.))
             .child(icons::symbol(server_icon_named(&server.icon), IconSize::text(size)).text_color(c.muted_foreground))
-            .child(name)
+            .child(server.name.clone())
     };
     div()
         .flex()

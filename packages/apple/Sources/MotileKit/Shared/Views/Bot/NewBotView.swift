@@ -85,12 +85,12 @@ struct NewBotForm: View {
                 VStack(spacing: 12) {
                     InputField("Name", text: binding(\.name, new), size: .large, focus: $nameFocused)
                         .onReturn { store.createBot() }
+                    if let target = store.newBotPickerTarget(new) {
+                        ModelPickerField(target: target, size: .large)
+                    }
                     let servers = store.botServers
                     if servers.count > 1 {
                         ServerField(servers: servers, selected: new.serverID, size: .large) { store.setNewBotServer($0) }
-                    }
-                    if let target = store.newBotPickerTarget(new) {
-                        ModelPickerField(target: target, size: .large)
                     }
                     if let access = store.server(new.serverID ?? store.botServers.first?.id)?.access {
                         ServerAccessFields(access: access)
@@ -178,11 +178,11 @@ struct NewBotSheet: View {
                         Text("Name")
                     }
                     Section {
-                        if servers.count > 1 {
-                            ServerPicker(servers: servers, selected: new.serverID ?? servers.first?.id) { store.setNewBotServer($0) }
-                        }
                         if let target = store.newBotPickerTarget(new) {
                             ModelSettingsRows(target: target)
+                        }
+                        if servers.count > 1 {
+                            ServerPicker(servers: servers, selected: new.serverID ?? servers.first?.id) { store.setNewBotServer($0) }
                         }
                     } header: {
                         Text("Agent")

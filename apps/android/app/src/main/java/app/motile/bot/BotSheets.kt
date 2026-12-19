@@ -54,6 +54,8 @@ import app.motile.core.SettingsSection
 import app.motile.core.updateBot
 import app.motile.core.writeBotFile
 import app.motile.platform.scaled
+import app.motile.settings.Detail
+import app.motile.settings.DetailRow
 import app.motile.settings.RowText
 import app.motile.settings.SettingsScreen
 import app.motile.settings.SettingsBottomButton
@@ -171,14 +173,14 @@ fun NewBotSheet() {
                         row { SettingsField("Name", new.name, { store.newBot = store.newBot?.copy(name = it) }) }
                     }
                     group(header = "Agent", footerContent = access?.let { { ServerAccessFooter(it) } }) {
-                        if (servers.size > 1) {
-                            row { SettingsPicker("Server", servers.map { it.shortName to it.id }, new.serverID ?: "", symbol = servers::symbol) { store.setNewBotServer(it) } }
-                        }
                         row {
                             SettingsLink({
                                 modelPage = null
                                 pickingModel = true
                             }) { ModelSummary(settings) }
+                        }
+                        if (servers.size > 1) {
+                            row { SettingsPicker("Server", servers.map { it.shortName to it.id }, new.serverID ?: "", symbol = servers::symbol) { store.setNewBotServer(it) } }
                         }
                     }
                 }
@@ -417,6 +419,9 @@ fun BotSettingsSheet(bot: BotInfo) {
                                 modelPage = null
                                 pickingModel = true
                             }) { ModelSummary(modelSettings) }
+                        }
+                        store.server(bot.serverID)?.let { server ->
+                            row { DetailRow(Detail("Server", server.shortName, Detail.Icon.Of(server.icon.symbol))) }
                         }
                     }
                     access?.let { serverAccess(it, editLinks.takeIf { !changed }) }
