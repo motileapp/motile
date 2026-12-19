@@ -120,6 +120,8 @@ private struct CheckList: View {
 struct OpenDropdown: PreferenceKey {
     /// The room between a dropdown and its button's light.
     static let gap: CGFloat = 6
+    /// The least room a dropdown leaves between itself and the window's edges.
+    static let margin: CGFloat = 8
 
     struct Shown {
         let anchor: Anchor<CGRect>
@@ -421,7 +423,7 @@ private struct DropdownKeyCatcher: View {
 /// it, to scroll.
 private struct DropdownPlacement: Layout {
     private static let gap = OpenDropdown.gap
-    private static let margin: CGFloat = 8
+    private static let margin = OpenDropdown.margin
 
     let button: CGRect
     let up: Bool

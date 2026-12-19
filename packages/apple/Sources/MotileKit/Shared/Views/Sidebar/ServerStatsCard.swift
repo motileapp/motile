@@ -4,7 +4,8 @@ import SwiftUI
 /// the last minutes as bars, how full its disk is and its system, scrolling where the window is too
 /// short. It follows the machine while it is shown.
 struct ServerStatsCard: View {
-    static let width: CGFloat = 300
+    /// Hung from a server's line, it spans the sidebar within the dropdown's margins, within these.
+    private static let sidebarWidths: ClosedRange<CGFloat> = 280...360
     static let edge: CGFloat = 14
     private static let headerTop: CGFloat = 10
     private static let headerBottom: CGFloat = 10
@@ -13,6 +14,11 @@ struct ServerStatsCard: View {
 
     @Environment(AppStore.self) private var store
     let server: Server
+    var width: CGFloat = 300
+
+    static func width(inSidebar sidebar: CGFloat) -> CGFloat {
+        min(sidebarWidths.upperBound, max(sidebarWidths.lowerBound, sidebar - 2 * OpenDropdown.margin))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -31,7 +37,7 @@ struct ServerStatsCard: View {
                     .padding(.bottom, Self.edge)
             }
         }
-        .frame(width: Self.width, alignment: .leading)
+        .frame(width: width, alignment: .leading)
         .dropdownCard()
         .onAppear { store.watchStats(of: server.id, true) }
         .onDisappear { store.watchStats(of: server.id, false) }

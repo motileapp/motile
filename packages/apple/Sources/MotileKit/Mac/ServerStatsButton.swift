@@ -33,7 +33,7 @@ struct ServerStatsButton<Label: View>: View {
 
     private func toggle() {
         guard let view = anchor.view else { return }
-        let card = ServerStatsCard(server: server).environment(store)
+        let card = ServerStatsCard(server: server, width: ServerStatsCard.width(inSidebar: view.bounds.width)).environment(store)
         HungDropdown.shared.toggle(from: view, content: AnyView(card)) { open = false }
         open = HungDropdown.shared.isOpen(from: view)
     }

@@ -166,7 +166,7 @@ pub fn card(store: &Entity<Store>, window: &Window, cx: &App) -> Option<AnyEleme
         (None, Some(server_id)) => {
             let state = store.read(cx);
             let server = state.server(Some(server_id)).filter(|_| shows_stats(state, server_id))?;
-            crate::sidebar::stats_card(store, server, room(open.chip, window), cx)
+            crate::sidebar::stats_card(store, server, crate::sidebar::STATS_CHIP_WIDTH, room(open.chip, window), cx)
         }
         (None, None) => {
             let (agent, model) = parse(&open.url)?;
