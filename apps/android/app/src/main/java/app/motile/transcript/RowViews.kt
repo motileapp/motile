@@ -1486,9 +1486,10 @@ object WorkingLine {
     /**
      * How far below a chat's last bubble the line stands, which puts its words as far below it as the next speaker's bubble
      * would be, or right under a row that keeps its own room. A waiting message under it, which keeps [queuedAbove] above
-     * it, stands a speaker's gap under its words, as under a fold.
+     * it, stands a speaker's gap under its words, as under a fold. Right under an answer's bubble it stands closer to it,
+     * as a fold does, and what comes under it stays where it was.
      */
-    fun chatTop(underRoom: Boolean, queuedAbove: Dp?): Modifier = Modifier.layout { measurable, constraints ->
+    fun chatTop(underRoom: Boolean, underBubble: Boolean, queuedAbove: Dp?): Modifier = Modifier.layout { measurable, constraints ->
         val placeable = measurable.measure(constraints)
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = TextSize.Sm.fontSize.toPx() }
         val cap = android.graphics.Rect().also { paint.getTextBounds("H", 0, 1, it) }
@@ -1500,6 +1501,7 @@ object WorkingLine {
             null -> placeable.height + top
             else -> (top + baseline + speakerGap - queuedAbove.toPx()).roundToInt()
         }
-        layout(placeable.width, max(0, height)) { placeable.place(0, top) }
+        val closer = if (underBubble) ChatBubble.foldCloser.dp.roundToPx() else 0
+        layout(placeable.width, max(0, height)) { placeable.place(0, top - closer) }
     }
 }

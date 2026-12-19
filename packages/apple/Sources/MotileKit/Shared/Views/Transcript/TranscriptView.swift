@@ -481,6 +481,12 @@ final class TranscriptView: FlippedView, RowOwner {
         let gap = above?.keepsRoomBelow == true ? 0 : ProseRowView.speakerGap
         return (gap - working.capTop).rounded(.up)
     }
+    /// How much closer the working line stands to an answer's bubble right above it, as a fold does,
+    /// keeping what comes under it where it was.
+    private var workingCloser: CGFloat {
+        guard chat, workingBesideName == nil, workingIndex > 0, rows[workingIndex - 1].bubble != nil else { return 0 }
+        return ToolRowView.closerToAnswer
+    }
     /// The line of the member at work whose name the working line stands beside, which is right
     /// above it while nothing of its turn shows.
     private var workingBesideName: (index: Int, member: MemberLine)? {
@@ -1149,7 +1155,7 @@ final class TranscriptView: FlippedView, RowOwner {
         let workingY = firstLowered < offsets.count ? offsets[firstLowered] : 0
         working.chat = chat
         working.besideName = workingBesideName.map { MemberRowView.besideName($0.member) }
-        working.frame = CGRect(x: x, y: topPadding + workingY + workingTop, width: width, height: Self.workingHeight)
+        working.frame = CGRect(x: x, y: topPadding + workingY + workingTop - workingCloser, width: width, height: Self.workingHeight)
         working.isHidden = !showsWorking
         // The lines across reach over the faces' room, as the rows that span it do.
         lineageTop.frame = CGRect(x: x - facesColumn, y: topPadding - topLineage, width: width + facesColumn, height: LineageView.height)

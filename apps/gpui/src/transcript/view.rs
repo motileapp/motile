@@ -1147,7 +1147,8 @@ impl Render for TranscriptView {
                         div()
                             .pl(px(rows::chat_face_room(&ctx, cx) + if chat { rows::BUBBLE_PADDING } else { 0. }))
                             .when(chat, |line| {
-                                let line = line.pt(px(rows::chat_working_top(under, cx)));
+                                let closer = rows::chat_working_closer(under);
+                                let line = line.pt(px(rows::chat_working_top(under, cx) - closer)).pb(px(closer));
                                 match queued {
                                     Some(queued) => line.h(px(rows::chat_working_over_queued(under, queued, cx))),
                                     None => line,

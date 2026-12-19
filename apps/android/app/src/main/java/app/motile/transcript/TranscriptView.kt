@@ -790,11 +790,12 @@ fun TranscriptView(
                                 }
                                 // In a chat it starts where a bubble's text does, as a finished turn's fold.
                                 actions.chat -> {
-                                    val under = (entries.getOrNull(index - 1) as? RowModel)?.keepsRoomBelow == true
+                                    val above = entries.getOrNull(index - 1) as? RowModel
                                     val queued = (entries.getOrNull(index + 1) as? RowModel)?.takeIf { it.isQueued }
+                                    val top = WorkingLine.chatTop(above?.keepsRoomBelow == true, above?.bubble != null, queued?.let { QueuedRow.above(it, chat = true) })
                                     WorkingLine(
                                         model.activity,
-                                        Modifier.padding(start = ChatBubbleView.padding).then(WorkingLine.chatTop(under, queued?.let { QueuedRow.above(it, chat = true) })),
+                                        Modifier.padding(start = ChatBubbleView.padding).then(top),
                                     )
                                 }
                                 else -> WorkingLine(model.activity, Modifier.padding(top = 2.dp))
