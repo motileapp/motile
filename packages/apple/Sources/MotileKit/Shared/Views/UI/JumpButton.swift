@@ -48,6 +48,7 @@ private struct JumpFace<Label: View>: View {
             .background(Circle().fill(hovered || pressed ? Color.themeBorderPopover : Color.themePopover))
             .overlay(Circle().strokeBorder(Color.themeBorderPopover, lineWidth: 1))
             .shadow(.md)
+            .background(FloatingButtonMark())
             .contentShape(Circle())
             .onHover { hovered = $0 }
         #endif

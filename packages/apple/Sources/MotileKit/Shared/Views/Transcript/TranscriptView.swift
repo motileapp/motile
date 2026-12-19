@@ -1327,6 +1327,7 @@ final class TranscriptView: FlippedView, RowOwner {
         button.stroke = Theme.borderPopover
         button.onHover = { [weak button] point in button?.fill = point == nil ? Theme.popover : Theme.borderPopover }
         button.drop = (.md, .shadow)
+        FloatingButtons.add(button)
         let arrow = SymbolView(symbol, size: ControlSize.regular.symbol, tint: Theme.foreground)
         let arrowSide = ControlSize.regular.symbolSide
         let arrowParent = button
