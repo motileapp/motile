@@ -19,9 +19,10 @@ use crate::transcript::mention_cards;
 use crate::ui::bot_face::{bot_face, face_color};
 use crate::ui::dropdown::{backdrop, drop_from, over_content};
 use crate::ui::menu::Anchor;
-use crate::ui::{ActionButton, icons, info_card, info_line, info_section, logos, overlay_opened, tooltip};
+use crate::ui::{
+    ActionButton, INFO_CARD_MAX_WIDTH, icons, info_card, info_line, info_section, logos, overlay_opened, tooltip,
+};
 
-const MAX_WIDTH: f32 = 320.;
 /// The logo or the face in the avatar's circle.
 pub const AVATAR_FACE: IconSize = IconSize::Lg;
 const ICON: IconSize = IconSize::Sm;
@@ -208,7 +209,7 @@ fn sender_card(agent: Agent, sender: &MessageSender, thread_id: Option<&str>, st
     let title = sending.map(|thread| thread.title.clone()).unwrap_or_else(|| agent_name(agent).to_string());
     let lines = deleted.into_iter().chain([work_lines(store, work, cx)]);
     info_card(title, None, None, cx)
-        .max_w(px(MAX_WIDTH))
+        .max_w(px(INFO_CARD_MAX_WIDTH))
         .child(info_section(lines, cx))
         .children(note.map(|note| info_section([note], cx)))
         .children(open.map(|open| info_section([open], cx)))

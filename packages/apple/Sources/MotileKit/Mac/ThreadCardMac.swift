@@ -30,7 +30,8 @@ final class ThreadCardWindow {
         let frame = window.frame
         host.rootView = AnyView(ThreadCardLayer(card: card, rowTop: frame.maxY - onScreen.maxY))
         let x = ThreadCardLayer.left(besideRowEndingAt: onScreen.maxX)
-        panel.setFrame(CGRect(x: x, y: frame.minY, width: ThreadCardLayer.width, height: frame.height), display: true)
+        let room = (window.screen ?? NSScreen.main).map { $0.visibleFrame.maxX - x } ?? ThreadCardLayer.width
+        panel.setFrame(CGRect(x: x, y: frame.minY, width: min(ThreadCardLayer.width, room), height: frame.height), display: true)
         panel.appearance = window.effectiveAppearance
         guard panel.parent !== window else { return }
         hide()

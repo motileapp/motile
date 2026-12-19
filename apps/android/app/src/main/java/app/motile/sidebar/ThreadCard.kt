@@ -30,6 +30,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,7 +73,6 @@ import kotlin.math.min
 
 /** What a thread is, beside its row in the sidebar: where it works, the model, effort and server it runs with as the composer shows them, and its pull request. */
 object ThreadCard {
-    val maxWidth = 320.dp
     /** The icon of each line, beside its words. */
     val iconSize = iconSize(text = TextSize.Xs)
 }
@@ -82,7 +82,7 @@ fun ThreadCard(threadID: String, modifier: Modifier = Modifier) {
     val store = LocalStore.current
     val thread = store.anyThread(threadID) ?: return
     val project = store.project(thread.projectID)?.seen(thread)
-    InfoCard(thread.title, modifier.widthIn(max = ThreadCard.maxWidth)) {
+    InfoCard(thread.title, modifier) {
         InfoSection {
             WorkLines(Modifier, thread, thread.agent, thread.agentAccount, thread.model, thread.effort ?: "", thread.serverID)
         }
@@ -258,10 +258,11 @@ fun ThreadPeekCard(peek: ThreadPeek) {
             )
         }
     }
+    val room = with(density) { (LocalWindowInfo.current.containerSize.width - position.left).coerceAtLeast(0).toDp() }
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(Unit) { alpha.animateTo(1f, tween(100)) }
     Popup(popupPositionProvider = position, properties = PopupProperties(focusable = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
-        Box(Modifier.graphicsLayer { this.alpha = alpha.value }.padding(cardMargin)) {
+        Box(Modifier.graphicsLayer { this.alpha = alpha.value }.widthIn(max = room).padding(cardMargin)) {
             when (val peeked = shown.peeked) {
                 is Peeked.Thread -> ThreadCard(peeked.id)
                 is Peeked.Bot -> BotCard(peeked.id)

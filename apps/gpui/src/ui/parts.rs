@@ -798,8 +798,10 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
     let names = div()
         .flex_1()
         .min_w_0()
+        .min_h(px(INFO_LINE))
         .flex()
         .flex_col()
+        .justify_center()
         .gap(px(2.))
         .child(
             div()
@@ -820,14 +822,17 @@ pub fn info_card(title: impl Into<SharedString>, subtitle: Option<String>, icon:
         .gap(px(10.))
         .when_some(icon, |header, icon| header.child(div().flex_none().child(icon)))
         .child(names);
-    dropdown_card(div(), cx).flex().flex_col().child(header)
+    dropdown_card(div(), cx).min_w(px(INFO_CARD_MIN_WIDTH)).flex().flex_col().child(header)
 }
 
 /// A part of an `info_card`, under a full line: its lines, 10 apart.
 pub fn info_section(lines: impl IntoIterator<Item = impl IntoElement>, cx: &App) -> Div {
-    div()
-        .child(crate::ui::divider_on(Surface::Popover, cx))
-        .child(div().p(px(12.)).flex().flex_col().gap(px(10.)).children(lines))
+    div().child(crate::ui::divider_on(Surface::Popover, cx)).child(
+        div()
+            .px(px(12.))
+            .py(px(10.))
+            .child(div().min_h(px(INFO_LINE)).flex().flex_col().justify_center().gap(px(10.)).children(lines)),
+    )
 }
 
 /// A line of an `info_card`: its icon, level with its first line, and its words, cut at their end
@@ -845,8 +850,12 @@ pub fn info_line(text: impl Into<SharedString>, icon: impl IntoElement, wraps: b
         .child(div().min_w_0().when(!wraps, |text| text.truncate()).child(text.into()))
 }
 
-/// The height of an `info_line`'s first line.
+/// The height of an `info_line`'s first line, and of an `info_card`'s title and its sections of one
+/// line at the least, so that they are alike.
 const INFO_LINE: f32 = 16.;
+/// The narrowest an `info_card` is; `INFO_CARD_MAX_WIDTH` the widest one without a width of its own.
+const INFO_CARD_MIN_WIDTH: f32 = 160.;
+pub const INFO_CARD_MAX_WIDTH: f32 = 320.;
 
 /// `dropdown_card` with corners of `radius`, as a chart's tooltip has.
 pub fn popover_card(element: Div, radius: f32, cx: &App) -> Div {

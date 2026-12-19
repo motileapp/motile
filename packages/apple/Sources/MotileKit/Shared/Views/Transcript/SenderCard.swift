@@ -10,9 +10,7 @@ struct SenderCard: View {
     let threadID: String
 
     var body: some View {
-        Hugging {
-            if let agent = avatar.agent { card(agent) }
-        }
+        if let agent = avatar.agent { card(agent) }
     }
 
     /// Who sent it, the lines of its thread, what it did and the way to another server's thread.
@@ -64,18 +62,5 @@ struct PullRequestLine: View {
                 .foregroundStyle(Color.themeMutedForeground)
                 .lineLimit(wraps ? nil : 1)
         }
-    }
-}
-
-/// Lays the card out as wide as what it holds, up to the thread card's widest.
-private struct Hugging: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let card = subviews.first else { return .zero }
-        let width = min(card.sizeThatFits(.unspecified).width, ThreadCard.maxWidth)
-        return card.sizeThatFits(ProposedViewSize(width: width, height: nil))
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
