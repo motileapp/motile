@@ -208,9 +208,9 @@ impl Store {
         }
     }
 
-    /// Scrolls the open thread to where it shows the image or the video, out from behind the
-    /// viewer and the panel.
-    pub fn show_in_chat(&mut self, shown_in: &ShownIn, cx: &mut Context<Self>) {
+    /// Scrolls the open thread to where it shows the image or the video `media`, out from behind
+    /// the viewer and the panel, and lights it there.
+    pub fn show_in_chat(&mut self, shown_in: &ShownIn, media: Option<String>, cx: &mut Context<Self>) {
         let Some(thread_id) = self.transcript.read(cx).thread_id.clone() else { return };
         self.uncover_thread();
         let looking = Finding { thread_id: thread_id.clone(), row_id: shown_in.row.clone(), shown_at: None };
@@ -225,7 +225,12 @@ impl Store {
                 store.finding = None;
             }
         });
-        self.send(Command::RevealRow { thread_id, item_id: shown_in.item.clone(), row_id: shown_in.row.clone() });
+        self.send(Command::RevealRow {
+            thread_id,
+            item_id: shown_in.item.clone(),
+            row_id: shown_in.row.clone(),
+            media,
+        });
     }
 
     /// The transcript brought the row into sight.

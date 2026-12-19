@@ -431,6 +431,11 @@ final class MediaRowView: RowView {
         box.show(media, owner: owner, shownIn: ShownIn(item: row.itemID, row: row.id))
     }
 
+    override func light(media id: String) {
+        guard content?.id == id else { return }
+        box.lightEdge()
+    }
+
     override func layout(width: CGFloat) -> CGFloat {
         guard let content else { return 0 }
         let size = content.box(width: width)
@@ -473,6 +478,8 @@ final class MediaBox: FlippedView {
         get { picture.radius }
         set { picture.radius = newValue }
     }
+
+    func lightEdge() { picture.lightEdge() }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -532,6 +539,7 @@ final class MediaBox: FlippedView {
         }
         content = media
         file = nil
+        picture.unlightEdge()
         MediaSources.mark(picture, as: viewed)
         tip = media.alt.isEmpty ? nil : media.alt
         describe(media.alt.isEmpty ? media.name : media.alt)

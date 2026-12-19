@@ -242,15 +242,17 @@ fn square(
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             let (show_store, add_store, shown_in) = (menu_store.clone(), menu_store.clone(), shown_in.clone());
             let (media, name) = (menu_media.clone(), name.clone());
+            let added = media.clone();
             Menu::new()
                 .symbol_item("Show in Chat", "message-square-text", move |_, cx| {
+                    let media = media.clone();
                     show_store.update(cx, |store, cx| {
-                        store.show_in_chat(&shown_in, cx);
+                        store.show_in_chat(&shown_in, Some(media), cx);
                         cx.notify();
                     })
                 })
                 .symbol_item("Add to Message", "paperclip", move |_, cx| {
-                    add_store.update(cx, |store, cx| store.add_to_message(&media, &name, cx))
+                    add_store.update(cx, |store, cx| store.add_to_message(&added, &name, cx))
                 })
                 .show(event.position, window, cx);
         })

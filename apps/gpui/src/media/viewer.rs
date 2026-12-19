@@ -664,9 +664,10 @@ impl MediaViewer {
         };
         let menu = ActionMenu::icon("viewer-more", "ellipsis", "More", move |_, _| {
             let (show_store, shown_in) = (show_store.clone(), shown_in.clone());
+            let shown = added.as_ref().map(|(media, _)| media.clone());
             let menu = Menu::new().symbol_item("Show in Chat", "message-square-text", move |_, cx| {
                 show_store.update(cx, |store, cx| {
-                    store.show_in_chat(&shown_in, cx);
+                    store.show_in_chat(&shown_in, shown.clone(), cx);
                     cx.notify();
                 })
             });

@@ -31,23 +31,29 @@ fun FoundMarks?.within(offset: Int, length: Int): List<FoundSpan> {
     }
 }
 
-/** What a reveal lights for a while: part of the row's text, as finding lights its current match, or the outline of the reply the row starts. */
+/**
+ * What a reveal lights for a while: part of the row's text, as finding lights its current match, the outline of the reply the row starts,
+ * or a ring around the image or the video Show in Chat brought into sight. The ring grows over [GROWS]; the outline and the ring hold for
+ * [HOLDS], then fade or shrink over [FADES].
+ */
 enum class RevealLight {
-    Range, Reply;
+    Range, Reply, Media;
 
     companion object {
+        const val GROWS = 200
+        const val HOLDS = 1_600
+        const val FADES = 800
+        const val SHOWN_FOR = (GROWS + HOLDS + FADES).toLong()
+
         fun of(raw: String?): RevealLight? = entries.firstOrNull { it.name.lowercase() == raw }
     }
 }
 
-/** The rows of the reply a reply's chip outlined, with a number each time it is outlined again. It holds for [HOLDS], then fades out over [FADES]. */
-data class LitReply(val rowIDs: List<String>, val serial: Int) {
-    companion object {
-        const val HOLDS = 1_600
-        const val FADES = 800
-        const val SHOWN_FOR = (HOLDS + FADES).toLong()
-    }
-}
+/** The rows of the reply a reply's chip outlined, with a number each time it is outlined again. */
+data class LitReply(val rowIDs: List<String>, val serial: Int)
+
+/** The image or the video `media` in the row Show in Chat rang, with a number each time it is rung again. */
+data class LitMedia(val rowID: String, val media: String, val serial: Int)
 
 /** Where finding in the thread starts: the first row that shows below the bars, and the first character of its first whole line there, in UTF-16 units of the text the core sent. */
 data class FindFrom(val rowID: String, val offset: Int) {
@@ -191,8 +197,9 @@ internal fun AppStore.takeReveal(event: JSON): () -> Unit {
     val threadID = event.string("thread_id")
     val rowID = event.string("row_id")
     val range = event.ints("range").takeIf { it.size == 2 }?.let { it[0] until it[0] + it[1] }
-    val lit = RevealLight.of(event.optionalString("lit"))
+    val media = event.optionalString("media")
+    val lit = RevealLight.of(event.optionalString("lit")).takeUnless { it == RevealLight.Media && media == null }
     return {
-        if (transcript.threadID == threadID) transcript.reveal(rowID, range, lit)
+        if (transcript.threadID == threadID) transcript.reveal(rowID, range, lit, media)
     }
 }

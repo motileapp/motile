@@ -22,7 +22,7 @@ use super::kit::{GrowthFade, RowButton, Shimmer, Sideways, TailLine, dashed_outl
 use super::model::RowModel;
 use super::prose::{self, CodeBox, ParaStyle, ProseBlock, TableCell, TextPara};
 use super::sender::{BotAvatar, SenderAvatar, agent_of};
-use super::view::TranscriptView;
+use super::view::{LitMedia, TranscriptView};
 use crate::models::{AttachedFile, ShownIn, duration, elapsed};
 use crate::panel::state::PanelTab;
 use crate::store::Store;
@@ -111,6 +111,8 @@ pub struct RowContext {
     /// The row is drawn inside a chat message's bubble, as wide as its inside, which keeps the
     /// room around it.
     pub in_bubble: bool,
+    /// The image or the video Show in Chat lit, whose ring grows, holds, then shrinks away.
+    pub lit_media: Option<LitMedia>,
 }
 
 /// What the text of a row is known by, so that a selection keeps to the row.
@@ -133,6 +135,12 @@ impl RowContext {
     /// Whether the replies can be quoted and answered in the draft: not in a side chat's or an agent's.
     fn quotes_replies(&self) -> bool {
         !self.agent && self.side_chat.is_none()
+    }
+
+    /// Since when Show in Chat lit the image or the video `media` of the row.
+    pub fn media_lit_at(&self, row_id: &str, media: &str) -> Option<Instant> {
+        let lit = self.lit_media.as_ref().filter(|lit| lit.row_id == row_id && lit.media == media)?;
+        Some(lit.at)
     }
 }
 

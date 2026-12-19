@@ -13,6 +13,7 @@ pub mod zoom;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -25,9 +26,13 @@ use crate::theme::{ControlSize, Opacity, Radius, Surface, TextSize, colors};
 use crate::transcript::kit::RowButton;
 use crate::transcript::model::RowModel;
 use crate::transcript::rows::RowContext;
+use crate::transcript::view::{LIGHT_FADE, LIGHT_HOLD, RING_GROW};
 use crate::ui::menu::Menu;
+use crate::ui::motion::ease_in_out;
 use crate::ui::{ActionButton, Spinner};
 
+/// How wide the ring Show in Chat lights around a picture grows.
+const RING_WIDTH: f32 = 2.;
 /// The tallest an image or a video of a reply is shown.
 const MAX_HEIGHT: f32 = 480.;
 const GAP: f32 = 6.;
@@ -360,7 +365,8 @@ pub fn attached_files(
                     };
                     let play = open.clone();
                     let lit = c.opacity(Opacity::LitPicture);
-                    div()
+                    let lit_at = ctx.media_lit_at(row_id, &media);
+                    let tile = div()
                         .id(SharedString::from(format!("attached-{media}-{index}")))
                         .relative()
                         .size(px(TILE))
@@ -406,7 +412,8 @@ pub fn attached_files(
                         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
                             cx.stop_propagation();
                             media_menu(&menu_store, &menu_media, video, &menu_name).show(event.position, window, cx);
-                        })
+                        });
+                    ringed(tile, format!("attached-ring-{media}-{index}"), lit_at, Radius::LG, cx)
                 },
             )))
         })
@@ -520,6 +527,7 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
     };
     let loading = matches!(picture, Some(Picture::Loading));
     let caption = (video && poster.is_none()).then(|| format!("{name} · {}", file_size(size)));
+    let lit_at = shown_in.as_ref().and_then(|shown_in| ctx.media_lit_at(&shown_in.row, &media));
     let viewed = vec![ViewedMedia {
         name: name.clone(),
         video,
@@ -611,7 +619,7 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
                 })
         });
 
-    div()
+    let frame = div()
         .id(SharedString::from(format!("media-{row_id}")))
         .relative()
         .w_full()
@@ -663,8 +671,61 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
         .on_click(move |_, _, cx| open(cx))
         .on_mouse_down(MouseButton::Right, move |event, window, cx| {
             media_menu(&menu_store, &menu_media, video, &menu_name).show(event.position, window, cx);
-        })
+        });
+    let Some(at) = lit_at else { return frame.into_any_element() };
+    div()
+        .relative()
+        .w_full()
+        .max_w(px(box_width))
+        .child(frame)
+        .child(lit_ring(format!("media-ring-{row_id}"), at, radius, cx))
         .into_any_element()
+}
+
+/// A tile with the ring Show in Chat lit around it `at`, when it did.
+fn ringed(tile: impl IntoElement, id: String, at: Option<Instant>, radius: f32, cx: &App) -> AnyElement {
+    let Some(at) = at else { return tile.into_any_element() };
+    div().relative().child(tile).child(lit_ring(id, at, radius, cx)).into_any_element()
+}
+
+/// The ring around a picture's box `radius` round that Show in Chat lit `at`, find-current, from
+/// the box's edge outward: it grows, holds, then shrinks away.
+fn lit_ring(id: String, at: Instant, radius: f32, cx: &App) -> AnyElement {
+    let whole = RING_GROW + LIGHT_HOLD + LIGHT_FADE;
+    let (since, left) = (at.elapsed().min(whole), whole.saturating_sub(at.elapsed()));
+    div()
+        .absolute()
+        .border_color(colors(cx).find_current)
+        .with_animation(
+            SharedString::from(format!("{id}-{at:?}")),
+            Animation::new(left.max(Duration::from_millis(1))),
+            move |ring, delta| {
+                let width = px(ring_width(since + left.mul_f32(delta)));
+                ring.top(-width)
+                    .left(-width)
+                    .right(-width)
+                    .bottom(-width)
+                    .border_t(width)
+                    .border_b(width)
+                    .border_l(width)
+                    .border_r(width)
+                    .rounded(px(radius) + width)
+            },
+        )
+        .into_any_element()
+}
+
+/// How wide the ring Show in Chat lit is `since` it lit.
+fn ring_width(since: Duration) -> f32 {
+    let held = RING_GROW + LIGHT_HOLD;
+    let eased = if since < RING_GROW {
+        ease_in_out(since.as_secs_f32() / RING_GROW.as_secs_f32())
+    } else if since < held {
+        1.
+    } else {
+        1. - ease_in_out(((since - held).as_secs_f32() / LIGHT_FADE.as_secs_f32()).min(1.))
+    };
+    RING_WIDTH * eased
 }
 
 pub fn image_format(path: &Path) -> ImageFormat {
@@ -683,4 +744,21 @@ pub fn image_format(path: &Path) -> ImageFormat {
 pub fn plays_here(path: &Path) -> bool {
     let extension = path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_lowercase();
     PLAYED_HERE.contains(&extension.as_str())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{LIGHT_FADE, LIGHT_HOLD, RING_GROW, RING_WIDTH, ring_width};
+
+    #[test]
+    fn the_ring_grows_holds_then_shrinks_away() {
+        assert_eq!(ring_width(Duration::ZERO), 0.);
+        assert!(ring_width(RING_GROW / 4) < RING_WIDTH / 2.);
+        assert_eq!(ring_width(RING_GROW), RING_WIDTH);
+        assert_eq!(ring_width(RING_GROW + LIGHT_HOLD - Duration::from_millis(1)), RING_WIDTH);
+        assert!(ring_width(RING_GROW + LIGHT_HOLD + LIGHT_FADE / 2) > 0.);
+        assert_eq!(ring_width(RING_GROW + LIGHT_HOLD + LIGHT_FADE), 0.);
+    }
 }

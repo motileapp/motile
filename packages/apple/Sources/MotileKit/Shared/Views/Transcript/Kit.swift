@@ -320,11 +320,23 @@ final class PictureView: LayerView {
     var lit = false { didSet { repaint() } }
 
     private let image = CALayer()
+    /// Holds the picture inside the rounded box, so that the ring can lie outside it.
+    private let clip = CALayer()
+    /// The ring around the box that Show in Chat lights.
+    private let ring = CAShapeLayer()
+    private static let ringWidth: CGFloat = 2
+    private static let ringGrows: TimeInterval = 0.2
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         image.contentsGravity = .resizeAspect
         image.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull(), "opacity": NSNull()]
+        clip.actions = ["bounds": NSNull(), "position": NSNull(), "cornerRadius": NSNull()]
+        clip.masksToBounds = true
+        clip.addSublayer(image)
+        ring.actions = ["bounds": NSNull(), "position": NSNull(), "path": NSNull(), "strokeColor": NSNull()]
+        ring.fillColor = nil
+        ring.lineWidth = 0
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -341,21 +353,56 @@ final class PictureView: LayerView {
 
     override func layoutNow() {
         let size = drawn.map { CGSize(width: min($0.width, bounds.width), height: min($0.height, bounds.height)) } ?? bounds.size
+        clip.frame = bounds
+        ring.frame = bounds
+        ring.path = ringPath(width: 0)
         image.frame = CGRect(
             x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
             width: size.width, height: size.height)
     }
 
+    /// The ring `width` wide, from the box's edge outward.
+    private func ringPath(width: CGFloat) -> CGPath {
+        let reach = width / 2
+        return CGPath(roundedRect: bounds.insetBy(dx: -reach, dy: -reach), cornerWidth: radius + reach, cornerHeight: radius + reach, transform: nil)
+    }
+
+    /// Rings the box find-current, as Show in Chat lights the picture it brought into sight: the
+    /// ring grows from nothing, holds, then shrinks away.
+    func lightEdge() {
+        let whole = Self.ringGrows + RevealLight.hold + RevealLight.fade
+        let times = [0, Self.ringGrows / whole, (Self.ringGrows + RevealLight.hold) / whole, 1].map { NSNumber(value: $0) }
+        let widths = [0, Self.ringWidth, Self.ringWidth, 0]
+        let width = CAKeyframeAnimation(keyPath: "lineWidth")
+        width.values = widths
+        let path = CAKeyframeAnimation(keyPath: "path")
+        path.values = widths.map { ringPath(width: $0) }
+        let ringing = CAAnimationGroup()
+        ringing.animations = [width, path].map { keyframes in
+            keyframes.keyTimes = times
+            keyframes.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
+            return keyframes
+        }
+        ringing.duration = whole
+        ring.add(ringing, forKey: "ring")
+    }
+
+    func unlightEdge() { ring.removeAnimation(forKey: "ring") }
+
     override func paint(_ layer: CALayer) {
-        if image.superlayer !== layer { layer.addSublayer(image) }
+        if clip.superlayer !== layer { layer.addSublayer(clip) }
+        if ring.superlayer !== layer { layer.addSublayer(ring) }
         image.contents = picture
         image.opacity = Float(lit ? (Platform.isDark ? Opacity.litPicture.dark : Opacity.litPicture.light) : 1)
         layer.backgroundColor = resolved(picture == nil ? backdrop : tile)
         layer.cornerRadius = radius
         layer.cornerCurve = .continuous
-        layer.masksToBounds = true
+        layer.masksToBounds = false
+        clip.cornerRadius = radius
+        clip.cornerCurve = .continuous
         layer.borderColor = resolved(edge)
         layer.borderWidth = 1
+        ring.strokeColor = resolved(Theme.findCurrent)
     }
 }
 

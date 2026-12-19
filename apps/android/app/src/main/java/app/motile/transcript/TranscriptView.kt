@@ -7,7 +7,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
-import app.motile.core.LitReply
 import app.motile.core.quote
 import app.motile.core.reply
 import app.motile.core.sideChat
@@ -420,8 +419,8 @@ fun TranscriptView(
     val outline = remember(outlined?.serial) { Animatable(1f) }
     LaunchedEffect(outlined?.serial) {
         if (outlined == null) return@LaunchedEffect
-        delay(LitReply.HOLDS.toLong())
-        outline.animateTo(0f, tween(LitReply.FADES))
+        delay(RevealLight.HOLDS.toLong())
+        outline.animateTo(0f, tween(RevealLight.FADES))
     }
     val state = remember(model, resets) {
         placed?.let { (index, offset) -> LazyListState(index, offset) }

@@ -1009,11 +1009,14 @@ pub enum Command {
         thread_id: String,
         index: usize,
     },
-    /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`.
+    /// Brings the row of the item into sight, its turn loaded and its fold open, with `reveal`,
+    /// lighting the image or the video `media` in it.
     RevealRow {
         thread_id: String,
         item_id: String,
         row_id: String,
+        #[serde(default)]
+        media: Option<String>,
     },
     /// Answers with `link`, the link a message writes to quote `text` of the reply `item_id`.
     QuoteLink {
@@ -1264,12 +1267,13 @@ pub enum Command {
 }
 
 /// What a reveal lights for a while: part of the row's text, as finding lights its current match,
-/// or the outline of the whole reply the row starts.
+/// the outline of the whole reply the row starts, or the edge of an image or a video in the row.
 #[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 pub enum Lit {
     Range,
     Reply,
+    Media,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -1523,6 +1527,9 @@ pub enum Event {
         range: Option<[u32; 2]>,
         #[serde(skip_serializing_if = "Option::is_none")]
         lit: Option<Lit>,
+        /// The image or the video of the row a `media` lighting lights.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        media: Option<String>,
     },
     /// Whether the thread has caught up with its server, so that what arrives from now on is new.
     Live {

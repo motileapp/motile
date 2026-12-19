@@ -116,7 +116,6 @@ import app.motile.LocalStore
 import app.motile.core.MarkupSession
 import app.motile.core.MarkupTool
 import app.motile.core.Pictures
-import app.motile.core.ShownIn
 import app.motile.core.addToMessage
 import app.motile.core.showInChat
 import app.motile.core.uncoverThread
@@ -605,7 +604,7 @@ private fun Viewer(viewing: Viewing, closing: Boolean, onClosed: () -> Unit) {
                             }
                         }
                         GlassButton(Symbol.X, "Close", onClick = { store.closeViewer() }, symbolSize = IconSize.Xl)
-                        item?.let { shown -> shown.shownIn?.let { MoreMenu(shown, it, Modifier.align(Alignment.CenterEnd)) } }
+                        item?.takeIf { it.shownIn != null }?.let { MoreMenu(it, Modifier.align(Alignment.CenterEnd)) }
                     } else {
                         GlassButton(Symbol.X, "Cancel", onClick = { cancelMarkup() }, symbolSize = IconSize.Xl)
                         ActionButton(
@@ -696,13 +695,13 @@ private fun pulledScale(pulled: Float, height: Float): Float = max(0.5f, 1 - abs
 
 /** What else can be done with an image or a video of the open thread. */
 @Composable
-private fun MoreMenu(item: ViewedMedia, shownIn: ShownIn, modifier: Modifier) {
+private fun MoreMenu(item: ViewedMedia, modifier: Modifier) {
     val store = LocalStore.current
     val menu = rememberMenuState()
     Box(modifier) {
         GlassButton(Symbol.Ellipsis, "More", onClick = { menu.open() }, symbolSize = IconSize.Xl)
         MenuPopup(menu) {
-            item("Show in Chat", Symbol.MessageSquareText) { store.showInChat(shownIn) }
+            item("Show in Chat", Symbol.MessageSquareText) { store.showInChat(item) }
             val source = item.source as? ViewedMedia.Source.Media ?: return@MenuPopup
             item("Add to Message", Symbol.Paperclip) { store.addToMessage(source.id, item.name) }
         }

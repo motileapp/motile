@@ -16,7 +16,7 @@ use motile_core::api::{Command, Lit};
 
 use motile_core::render::rows::{ChipMember, RowKind};
 
-use super::model::{FADE, Item, RowModel, Transcript};
+use super::model::{FADE, Item, Revealing, RowModel, Transcript};
 use super::rows::{self, META_FADE, RowContext};
 use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
@@ -91,6 +91,8 @@ pub struct TranscriptView {
     revealing: Option<Reveal>,
     /// The first row of the reply a reply's chip outlined, and since when, until it has faded.
     outlined: Option<(String, Instant)>,
+    /// The image or the video Show in Chat lit, until its ring is gone.
+    lit_media: Option<LitMedia>,
     /// What a selection of a reply can do, over it, and where it was drawn last.
     selection_bar: Option<Selected>,
     selection_bar_placed: Rc<Cell<Option<Bounds<Pixels>>>>,
@@ -162,6 +164,7 @@ impl TranscriptView {
             place_settling: false,
             revealing: None,
             outlined: None,
+            lit_media: None,
             selection_bar: None,
             selection_bar_placed: Rc::default(),
             _ticks: ticks,
@@ -696,6 +699,10 @@ impl TranscriptView {
                 self.outlined = Some((row_id.clone(), Instant::now()));
                 cx.notify();
             }
+            if let (Some(Lit::Media), Some(media)) = (reveal.lit, reveal.media.clone()) {
+                self.lit_media = Some(LitMedia { row_id: row_id.clone(), media, at: Instant::now() });
+                cx.notify();
+            }
             self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
         }
         let list = self.list(cx);
@@ -957,10 +964,11 @@ impl Render for TranscriptView {
         if !self.needs_highlight.borrow().is_empty() {
             self.request_highlights(cx);
         }
-        if let Some((row_id, range, lit)) = self.model.update(cx, |model, _| model.revealing.take()) {
+        if let Some(Revealing { row_id, range, lit, media }) = self.model.update(cx, |model, _| model.revealing.take())
+        {
             // The turns loaded for the row come after; they aren't trimmed away as the end is followed.
             self.hold_still(cx);
-            self.revealing = Some(Reveal { row_id, range, lit, placed: false, frames: 0 });
+            self.revealing = Some(Reveal { row_id, range, lit, media, placed: false, frames: 0 });
             crate::ui::rich_text::forget_current_match();
             cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
         }
@@ -1001,6 +1009,7 @@ impl Render for TranscriptView {
         let fresh = Rc::new(model.fresh_rows());
         let grown = Rc::new(model.grown_rows());
         let removed = self.store.read(cx).open_thread_removed();
+        self.lit_media = self.lit_media.take().filter(|lit| lit.at.elapsed() < RING_GROW + LIGHT_HOLD + LIGHT_FADE);
         let ctx = RowContext {
             view: cx.entity().downgrade(),
             store: self.store.clone(),
@@ -1018,8 +1027,9 @@ impl Render for TranscriptView {
             side_chat: model.thread_id.clone().filter(|_| self.side_chat),
             found: model.marks(),
             in_bubble: false,
+            lit_media: self.lit_media.clone(),
         };
-        self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < OUTLINE_HOLD + OUTLINE_FADE);
+        self.outlined = self.outlined.take().filter(|(_, at)| at.elapsed() < LIGHT_HOLD + LIGHT_FADE);
         let outline = self.outlined.as_ref().and_then(|(row_id, at)| {
             let (first, last) = model.reply_items(row_id)?;
             Some((first, last, row_id.clone(), *at))
@@ -1430,19 +1440,23 @@ const REVEAL_FRAMES: u32 = 30;
 const CUT_ROOM: f32 = 60.;
 
 /// The match of finding in the thread being scrolled to: its row, where it is in the row's text
-/// and what is lit there, whether the row was brought into the viewport yet, and for how many
-/// frames it waited.
+/// and what is lit there, the image or the video it lights, whether the row was brought into the
+/// viewport yet, and for how many frames it waited.
 struct Reveal {
     row_id: String,
     range: Option<[u32; 2]>,
     lit: Option<Lit>,
+    media: Option<String>,
     placed: bool,
     frames: u32,
 }
 
-/// How long the outline of a reply its chip brought into sight holds, then how long it fades.
-const OUTLINE_HOLD: Duration = Duration::from_millis(1600);
-const OUTLINE_FADE: Duration = Duration::from_millis(800);
+/// How long what a reveal lights holds, the outline of a reply its chip brought into sight or the
+/// ring around a picture Show in Chat did, then how long it fades.
+pub const LIGHT_HOLD: Duration = Duration::from_millis(1600);
+pub const LIGHT_FADE: Duration = Duration::from_millis(800);
+/// How long the ring around a picture Show in Chat lit takes to grow before it holds.
+pub const RING_GROW: Duration = Duration::from_millis(200);
 /// How far the outline is from what the reply shows, on every side.
 const OUTLINE_REACH: f32 = 8.;
 const OUTLINE_WIDTH: f32 = 1.;
@@ -1452,10 +1466,10 @@ const OUTLINE_WIDTH: f32 = 1.;
 /// from the row's content, which `top` and `bottom` are inset by. It holds, then fades.
 fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instant, cx: &App) -> AnyElement {
     let c = colors(cx);
-    let whole = OUTLINE_HOLD + OUTLINE_FADE;
+    let whole = LIGHT_HOLD + LIGHT_FADE;
     let left = whole.saturating_sub(at.elapsed());
     let start = 1. - left.as_secs_f32() / whole.as_secs_f32();
-    let held = OUTLINE_HOLD.as_secs_f32() / whole.as_secs_f32();
+    let held = LIGHT_HOLD.as_secs_f32() / whole.as_secs_f32();
     let (radius, edge) = (px(Radius::LG), px(OUTLINE_WIDTH));
     div()
         .absolute()
@@ -1477,6 +1491,14 @@ fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instan
             },
         )
         .into_any_element()
+}
+
+/// The image or the video Show in Chat lit in a row, and since when.
+#[derive(Clone)]
+pub struct LitMedia {
+    pub row_id: String,
+    pub media: String,
+    pub at: Instant,
 }
 
 /// The list as its bounce sees it: at its top only once its first item is. The list counts the

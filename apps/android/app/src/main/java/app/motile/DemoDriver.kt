@@ -566,7 +566,7 @@ object DemoDriver {
                 val place = media.placeOfCell(rest.substringAfterLast(' ').toIntOrNull() ?: return)
                 val shown = media.known[place] ?: return
                 when (rest.substringBefore(' ')) {
-                    "show" -> store.showInChat(shown.shownIn)
+                    "show" -> store.showInChat(shown.viewed)
                     "add" -> store.addToMessage(shown.media, shown.name)
                     else -> store.viewThreadMedia(threadID, place)
                 }

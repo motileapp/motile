@@ -57,7 +57,7 @@ fun AttachedFiles(files: List<AttachedFile>, modifier: Modifier = Modifier, show
         if (pictured.isNotEmpty()) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(AttachedFiles.gap), verticalArrangement = Arrangement.spacedBy(AttachedFiles.gap)) {
                 pictured.forEachIndexed { index, file ->
-                    Tile(file, shownIn, surface) { actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, index) }
+                    Tile(file, shownIn, surface, actions.model.edgeLit(shownIn, file.media)) { actions.viewMedia(pictured.mapNotNull { it.viewed(shownIn) }, index) }
                 }
             }
         }
@@ -101,9 +101,9 @@ object AttachedFiles {
     val gap = 6.dp
 }
 
-/** One image or video: all of its picture, fitted in the tile, with a play sign on a video. */
+/** One image or video: all of its picture, fitted in the tile, with a play sign on a video, rung as Show in Chat's `edgeLit` rings it. */
 @Composable
-private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, open: () -> Unit) {
+private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, edgeLit: Int?, open: () -> Unit) {
     val store = LocalStore.current
     val scope = rememberCoroutineScope()
     val key = file.picture?.let { "tile:$it" }
@@ -126,7 +126,8 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, open: 
         val viewed = file.viewed(shownIn)
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
-        PictureBox(picture, Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false), checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed) {
+        val box = Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false)
+        PictureBox(picture, box, checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed, edgeLit = edgeLit) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }

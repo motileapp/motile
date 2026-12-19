@@ -133,7 +133,7 @@ private struct MediaSquare: View {
         }
         .onHover { hovering = $0 }
         .contextMenu {
-            MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(media.shownIn) }
+            MenuItem("Show in Chat", symbol: .messageSquareText) { store.showInChat(media.viewed) }
             MenuItem("Add to Message", symbol: .paperclip) { store.addToMessage(media.media, name: media.name) }
         }
         .tooltip(media.name)
