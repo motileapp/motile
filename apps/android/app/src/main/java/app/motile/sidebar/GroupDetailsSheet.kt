@@ -1,9 +1,7 @@
 package app.motile.sidebar
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -14,14 +12,14 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.GroupInfo
 import app.motile.platform.Symbol
+import app.motile.settings.Detail
+import app.motile.settings.DetailRow
 import app.motile.settings.LocalBarBack
 import app.motile.settings.RowText
 import app.motile.settings.SettingsBar
-import app.motile.settings.SettingsLabeled
 import app.motile.settings.SettingsList
 import app.motile.settings.SettingsRow
 import app.motile.settings.SettingsTile
-import app.motile.theme.IconSize
 import app.motile.theme.LocalPalette
 import app.motile.ui.BotFace
 import app.motile.ui.Icon
@@ -56,14 +54,7 @@ fun GroupDetailsSheet(group: GroupInfo) {
             }
             val server = store.server(group.serverID) ?: return@SettingsList
             group {
-                row {
-                    SettingsLabeled("Server") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Icon(server.icon.symbol, IconSize.Md, color = palette.mutedForeground)
-                            RowText(server.shortName, color = palette.mutedForeground, maxLines = 1)
-                        }
-                    }
-                }
+                row { DetailRow(Detail("Server", server.shortName, Detail.Icon.Of(server.icon.symbol))) }
             }
         }
     }

@@ -42,7 +42,7 @@ source "$DEV/ports"
 # The extra servers, those set up before and those MOTILE_DEV_SERVERS names, each on a port of its own.
 mkdir -p "$DEV/servers"
 EXTRA_SERVERS="$({ find "$DEV/servers" -mindepth 1 -maxdepth 1 -type d ! -name '*.*' -exec basename {} \;
-    printf '%s\n' ${MOTILE_DEV_SERVERS:-}; } | grep . | sort -u)"
+    printf '%s\n' ${MOTILE_DEV_SERVERS:-}; } | { grep . || true; } | sort -u)"
 TAKEN="$SERVER_PORT $GATEWAY_PORT $WORKSHOP_PORT"
 EXTRA_MOVED=0
 for name in $EXTRA_SERVERS; do

@@ -11,7 +11,6 @@ struct ThreadDetailsSheet: View {
     /// A row's room above and below its line, as the system's list gives it.
     private static let rowPadding: CGFloat = 22
     private static let rowMinimum: CGFloat = 44
-    private static let valueGap: CGFloat = 16
 
     @Environment(AppStore.self) private var store
     @Environment(\.displayScale) private var displayScale
@@ -20,20 +19,11 @@ struct ThreadDetailsSheet: View {
 
     var body: some View {
         let project = store.project(thread.projectID)?.seen(from: thread)
-        let rows = rows(project)
+        let details = details(project)
         NavigationStack {
             SettingsList {
                 Section {
-                    ForEach(rows, id: \.title) { row in
-                        HStack(spacing: Self.valueGap) {
-                            Text(row.title).layoutPriority(1)
-                            Spacer(minLength: 0)
-                            Text(row.value)
-                                .lineLimit(1)
-                                .truncationMode(row.middle ? .middle : .tail)
-                                .foregroundStyle(Color.themeMutedForeground)
-                        }
-                    }
+                    ForEach(details) { DetailRow(detail: $0) }
                 }
             }
             .contentMargins(.vertical, Self.listMargin, for: .scrollContent)
@@ -42,30 +32,30 @@ struct ThreadDetailsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
         }
-        .presentationDetents([.height(listHeight ?? height(rows: rows.count))])
+        .presentationDetents([.height(listHeight ?? height(rows: details.count))])
         .presentationDragIndicator(.visible)
     }
 
-    private func rows(_ project: Project?) -> [(title: String, value: String, middle: Bool)] {
-        var rows = [(title: "Project", value: project?.name ?? CoreBridge.pathName(thread.cwd), middle: false)]
-        if let branch = project?.branch {
-            rows.append((title: "Branch", value: branch, middle: true))
+    private func details(_ project: Project?) -> [Detail] {
+        var details = [Detail(title: "Project", value: project?.name ?? CoreBridge.pathName(thread.cwd), icon: .project(project))]
+        if let project, let branch = project.branch {
+            details.append(Detail(title: "Branch", value: branch, icon: .symbol(project.checkoutSymbol)))
         } else {
             let home = store.server(thread.serverID)?.home ?? ""
-            rows.append((title: "Folder", value: ThreadFolderLabel.shortened(thread.cwd, home: home), middle: true))
+            details.append(Detail(title: "Folder", value: ThreadFolderLabel.shortened(thread.cwd, home: home), icon: .symbol(.folder)))
         }
         let (model, account, agent, serverID) = (thread.model, thread.agentAccount, thread.agent, thread.serverID)
-        rows.append((title: "Model", value: store.modelLabel(model, account: account, of: agent, on: serverID), middle: false))
+        details.append(Detail(title: "Model", value: store.modelLabel(model, account: account, of: agent, on: serverID), icon: .agent(agent)))
         if let effort = store.effort(thread.effort ?? "", of: model, account: account, of: agent, on: serverID) {
-            rows.append((title: "Reasoning", value: ComposerView.effortLabel(effort), middle: false))
+            details.append(Detail(title: "Reasoning", value: ComposerView.effortLabel(effort), icon: .symbol(ComposerView.effortSymbol(effort))))
         }
         if let server = store.server(serverID) {
-            rows.append((title: "Server", value: store.serverLabel(of: thread, server: server), middle: false))
+            details.append(Detail(title: "Server", value: store.serverLabel(of: thread, server: server), icon: .symbol(server.icon.symbol)))
         }
         if let pullRequest = project?.pullRequest(of: thread) {
-            rows.append((title: "Pull Request", value: "#\(pullRequest.number)", middle: false))
+            details.append(Detail(title: "Pull Request", value: "#\(pullRequest.number)", icon: .symbol(pullRequest.state.symbol)))
         }
-        return rows
+        return details
     }
 
     /// As tall as its list is likely to be, before the list is laid out.
