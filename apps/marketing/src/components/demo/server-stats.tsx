@@ -17,7 +17,7 @@ const SLOTS = 100
 /** The samples the demo goes round, the last of the first window the ones it opens on. */
 const LOOP = 300
 const STEP_MS = 3000
-const CHART_WIDTH = 300 - 2 * 14
+const CHART_WIDTH = 280 - 2 * 14
 const CHART_HEIGHT = 12
 const GIB = 1024 ** 3
 
@@ -170,7 +170,7 @@ export function ServerStatsCard({ server }: { server: Server }) {
   const diskShare = machine.diskUsed / machine.diskTotal
 
   return (
-    <div className="w-[300px] overflow-hidden rounded-lg border border-border-popover bg-popover shadow-md">
+    <div className="w-[280px] overflow-hidden rounded-lg border border-border-popover bg-popover shadow-md">
       <div className="flex flex-col gap-0.5 pt-2.5 pr-3 pb-2.5 pl-3.5">
         <p className="flex items-center gap-1.5 text-(length:--type-sm) leading-4 font-medium text-foreground">
           <ServerMark server={server} />

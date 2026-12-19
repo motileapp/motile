@@ -20,7 +20,7 @@ type Run = Rc<dyn Fn(&mut Window, &mut App)>;
 /// The room between a dropdown and its button's light.
 pub const GAP: f32 = 6.;
 /// The least room a dropdown leaves between itself and the window's edges.
-const MARGIN: f32 = 8.;
+pub const MARGIN: f32 = 8.;
 /// A choice dropdown's width; a longer detail gives up its middle.
 const MIN_WIDTH: f32 = 200.;
 const MAX_WIDTH: f32 = 320.;

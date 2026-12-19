@@ -12,10 +12,13 @@ use crate::models::Server;
 use crate::store::Store;
 use crate::store::server_stats::ShownStats;
 use crate::theme::{ControlSize, IconSize, Surface, TextSize, colors};
-use crate::ui::dropdown::{backdrop, drop_from, over_content};
+use crate::ui::dropdown::{MARGIN, backdrop, drop_from, over_content};
 use crate::ui::{FadingScroll, Spinner, divider_on, dropdown_card, icons, limit_pill, tabular_numbers, tone_color};
 
-const WIDTH: f32 = 300.;
+/// Opened from a server's chip in a message.
+pub const CHIP_WIDTH: f32 = 300.;
+/// Hung from a server's line, it spans the sidebar within the dropdown's margins, within these.
+const SIDEBAR_WIDTHS: (f32, f32) = (280., 360.);
 const EDGE: f32 = 14.;
 const HEADER_TOP: f32 = 10.;
 const HEADER_BOTTOM: f32 = 10.;
@@ -93,7 +96,8 @@ impl Sidebar {
             }
         };
         let escape = close.clone();
-        let card = stats_card(&self.store, &server, crate::ui::dropdown::room(line, window), cx)
+        let width = (f32::from(line.size.width) - 2. * MARGIN).clamp(SIDEBAR_WIDTHS.0, SIDEBAR_WIDTHS.1);
+        let card = stats_card(&self.store, &server, width, crate::ui::dropdown::room(line, window), cx)
             .id("server-stats")
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
@@ -111,9 +115,9 @@ impl Sidebar {
     }
 }
 
-/// The card of what the server's machine does, at most `room` tall, which its line in the sidebar
-/// and its chip in a message open.
-pub fn stats_card(store: &Entity<Store>, server: &Server, room: Pixels, cx: &App) -> Div {
+/// The card of what the server's machine does, `width` wide and at most `room` tall, which its
+/// line in the sidebar and its chip in a message open.
+pub fn stats_card(store: &Entity<Store>, server: &Server, width: f32, room: Pixels, cx: &App) -> Div {
     let c = colors(cx);
     let rows = div()
         .px(px(EDGE))
@@ -121,7 +125,7 @@ pub fn stats_card(store: &Entity<Store>, server: &Server, room: Pixels, cx: &App
         .pb(px(EDGE))
         .child(stats_rows(store.read(cx).server_stats.of(&server.id), cx));
     dropdown_card(div(), cx)
-        .w(px(WIDTH))
+        .w(px(width))
         .max_h(room)
         .flex()
         .flex_col()
