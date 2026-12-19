@@ -47,7 +47,7 @@ extension Theme {
     static let botOrange = tone(0xab4f12, 0xff9f5a)
     static let botAmber = tone(0x896306, 0xffc857)
     static let botGreen = tone(0x167946, 0x75ffb3)
-    static let botTeal = tone(0x0a766c, 0x5ee6d0)
+    static let botTeal = tone(0x007688, 0x0bdee4)
     static let botBlue = tone(0x2a65ce, 0x6fa8ff)
     static let botPurple = tone(0x7a4ed3, 0xb48cff)
     static let botPink = tone(0xb7367e, 0xff85c8)
