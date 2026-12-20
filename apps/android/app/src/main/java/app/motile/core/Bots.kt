@@ -116,7 +116,7 @@ data class RoutineInfo(
     val triggerText: String,
     /** "Last: Monday · 1m 40s", "Checked 2m ago", "Check failed 2m ago", "Never run", "Off". */
     val statusText: String,
-    /** "Next: tomorrow at 9:00"; none while it is off or runs. */
+    /** "Next: Tomorrow at 9:00"; none while it is off or runs. */
     val nextText: String?,
     val nextAt: Double? = null,
     /** When it runs as its form shows it, its times on the device's clock. */
