@@ -121,13 +121,20 @@ struct RoutineForm: View {
 
     /// The intervals offered, with the routine's own when it is none of them.
     private var intervals: [(Int, String)] {
-        Self.offered.contains { $0.0 == minutes } ? Self.offered : Self.offered + [(minutes, "Every \(minutes) Min")]
+        Self.offered.contains { $0.0 == minutes } ? Self.offered : Self.offered + [(minutes, Self.label(minutes))]
+    }
+
+    /// "15 minutes", "1 hour", "3 days", "1 week".
+    private static func label(_ minutes: Int) -> String {
+        let (size, unit) = [(10_080, "week"), (1440, "day"), (60, "hour")].first { minutes % $0.0 == 0 } ?? (1, "minute")
+        let count = minutes / size
+        return "\(count) \(unit)\(count == 1 ? "" : "s")"
     }
 
     private var title: String { routine == nil ? "New Routine" : "Edit Routine" }
 
     private static let days = [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")]
-    private static let offered = [(15, "Every 15 Min"), (30, "Every 30 Min"), (60, "Every Hour"), (120, "Every 2 Hours"), (360, "Every 6 Hours"), (720, "Every 12 Hours"), (1440, "Every 24 Hours"), (2880, "Every 48 Hours"), (4320, "Every 72 Hours")]
+    private static let offered = [15, 30, 60, 120, 360, 720, 1440, 2880, 4320, 7200, 10_080].map { ($0, label($0)) }
 
     var body: some View {
         #if os(macOS)
@@ -227,7 +234,7 @@ struct RoutineForm: View {
     }
 
     private var intervalPicker: some View {
-        Picker("How often", selection: $minutes) {
+        Picker("Every", selection: $minutes) {
             ForEach(intervals, id: \.0) { Text($0.1).tag($0.0) }
         }
     }
@@ -266,12 +273,12 @@ struct RoutineForm: View {
             FormField("On") { daySegments }
             atField
         case .every:
-            FormField("How often") { intervalSelect }
+            FormField("Every") { intervalSelect }
         case .watch:
             FormField("Check", caption: "A command run in its home folder, or a web address. It runs when what this returns changes.") {
                 InputField("git log -1 --format=%h", text: $check, monospaced: true)
             }
-            FormField("How often") { intervalSelect }
+            FormField("Every") { intervalSelect }
         }
     }
 

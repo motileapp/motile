@@ -266,7 +266,7 @@ mod tests {
         assert_eq!(shown.working.as_deref(), Some("Check the deploys"));
         assert_eq!(
             (shown.routines[0].trigger_text.as_str(), shown.routines[0].status_text.as_str()),
-            ("Every 15 min", "Running now")
+            ("Every 15 minutes", "Running now")
         );
         let json = serde_json::to_value(&shown).unwrap();
         assert_eq!(json["routines"][0]["name"], "Check the deploys", "the views stand in for the bot's own");

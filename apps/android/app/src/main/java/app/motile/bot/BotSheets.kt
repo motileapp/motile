@@ -483,7 +483,14 @@ private enum class RoutineWhen(val title: String, val kind: String) {
 }
 
 private val weekDays = listOf("mon" to "Mon", "tue" to "Tue", "wed" to "Wed", "thu" to "Thu", "fri" to "Fri", "sat" to "Sat", "sun" to "Sun")
-private val intervals = listOf(15 to "Every 15 Min", 30 to "Every 30 Min", 60 to "Every Hour", 120 to "Every 2 Hours", 360 to "Every 6 Hours", 720 to "Every 12 Hours", 1440 to "Every 24 Hours", 2880 to "Every 48 Hours", 4320 to "Every 72 Hours")
+private val intervals = listOf(15, 30, 60, 120, 360, 720, 1440, 2880, 4320, 7200, 10_080).map { it to intervalLabel(it) }
+
+/** "15 minutes", "1 hour", "3 days", "1 week". */
+private fun intervalLabel(minutes: Int): String {
+    val (size, unit) = listOf(10_080 to "week", 1440 to "day", 60 to "hour").firstOrNull { minutes % it.first == 0 } ?: (1 to "minute")
+    val count = minutes / size
+    return "$count $unit${if (count == 1) "" else "s"}"
+}
 
 /** A routine of the bot, new or `routine` to change: its name, what the bot is told, and when it runs. */
 @Composable
@@ -541,9 +548,9 @@ fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
         creating = true
         store.updateRoutine(routine, bot, change, ::finished)
     }
-    val offered = if (intervals.any { it.first == minutes }) intervals else intervals + (minutes to "Every $minutes Min")
+    val offered = if (intervals.any { it.first == minutes }) intervals else intervals + (minutes to intervalLabel(minutes))
     val interval: SettingsRowsBuilder = {
-        row { SettingsPicker("How often", offered.map { it.second to it.first }, minutes) { minutes = it } }
+        row { SettingsPicker("Every", offered.map { it.second to it.first }, minutes) { minutes = it } }
     }
     SettingsScreen(if (routine == null) "New Routine" else "Edit Routine") {
         Column(Modifier.fillMaxSize()) {

@@ -15,7 +15,7 @@ pub struct RoutineView {
     pub routine: Routine,
     /// Its trigger with its times on the device's clock, as the form to change it shows them.
     pub shown_trigger: Trigger,
-    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 min", "When curl … changes · every 15 min".
+    /// "Every day at 2:00", "Mondays at 9:00", "Every 15 minutes", "When curl … changes · every 15 minutes".
     pub trigger_text: String,
     /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
     /// "Checked 2m ago", "Check failed just now".
@@ -129,12 +129,13 @@ fn short_day(day: Day) -> &'static str {
     ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][day.index()]
 }
 
-/// "15 min", "hour", "2 hours".
+/// "15 minutes", "hour", "2 hours", "3 days", "week".
 fn interval(minutes: u32) -> String {
-    match minutes {
-        60 => "hour".to_string(),
-        minutes if minutes > 60 && minutes.is_multiple_of(60) => format!("{} hours", minutes / 60),
-        minutes => format!("{minutes} min"),
+    const UNITS: [(u32, &str); 4] = [(10_080, "week"), (1440, "day"), (60, "hour"), (1, "minute")];
+    let (size, unit) = UNITS.into_iter().find(|(size, _)| minutes.is_multiple_of(*size)).unwrap_or((1, "minute"));
+    match minutes / size {
+        1 => unit.to_string(),
+        count => format!("{count} {unit}s"),
     }
 }
 
@@ -281,17 +282,19 @@ mod tests {
         assert_eq!(weekly(&[Day::Mon, Day::Tue, Day::Wed, Day::Thu, Day::Fri]), "Weekdays at 9:00");
         assert_eq!(weekly(&[Day::Sun, Day::Sat]), "Weekends at 9:00");
         assert_eq!(weekly(&Day::ALL), "Every day at 9:00");
-        assert_eq!(trigger_text(&Trigger::Every { minutes: 15 }, false), "Every 15 min");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 15 }, false), "Every 15 minutes");
         assert_eq!(trigger_text(&Trigger::Every { minutes: 60 }, false), "Every hour");
         assert_eq!(trigger_text(&Trigger::Every { minutes: 120 }, false), "Every 2 hours");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 4320 }, false), "Every 3 days");
+        assert_eq!(trigger_text(&Trigger::Every { minutes: 10_080 }, false), "Every week");
         let watch = |check| trigger_text(&Trigger::Watch { check, every_minutes: 15 }, false);
-        assert_eq!(watch(WatchCheck::Command("git log -1".into())), "When git log -1 changes · every 15 min");
+        assert_eq!(watch(WatchCheck::Command("git log -1".into())), "When git log -1 changes · every 15 minutes");
         assert_eq!(
             watch(WatchCheck::Url("https://example.com/status/".into())),
-            "When example.com/status changes · every 15 min"
+            "When example.com/status changes · every 15 minutes"
         );
         let long = watch(WatchCheck::Command("curl -s https://example.com/a/very/long/path/to/check".into()));
-        assert_eq!(long, "When curl -s https://example.com/a/very/long/… changes · every 15 min");
+        assert_eq!(long, "When curl -s https://example.com/a/very/long/… changes · every 15 minutes");
     }
 
     #[test]

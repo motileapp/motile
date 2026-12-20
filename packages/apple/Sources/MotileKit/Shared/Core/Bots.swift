@@ -66,7 +66,7 @@ struct RoutineInfo: Equatable, Identifiable {
     let builtIn: Bool
     let running: Bool
     let paused: Bool
-    /// "Every day at 2:00", "When git log changes · every 15 min".
+    /// "Every day at 2:00", "When git log changes · every 15 minutes".
     let triggerText: String
     /// "Last: Monday · 1m 40s", "Checked 2m ago", "Check failed 2m ago", "Never run", "Off".
     let statusText: String
