@@ -382,6 +382,7 @@ struct RootView: View {
             if let screenID = store.screen.fullScreen {
                 ScreenFullScreenCover(screenID: screenID)
                     .environment(store)
+                    .ignoresSafeArea(.keyboard)
             }
         }
         .alert(
