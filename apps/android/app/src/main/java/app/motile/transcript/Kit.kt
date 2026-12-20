@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
@@ -159,17 +160,24 @@ fun PictureBox(
     surface: Surface = Surface.Secondary,
     /** Its picture is at opacity lit-picture, under a pointer or a finger. */
     lit: Boolean = false,
-    /** The number of the lighting that rings it find-current, as Show in Chat lights it: the ring grows out of its edge, holds, then shrinks back. */
+    /**
+     * The number of the lighting that rings it find-current, as Show in Chat lights it: once it is `pictured`, the ring grows out of its
+     * edge, holds, then shrinks back, and `rung` is told it started.
+     */
     edgeLit: Int? = null,
+    pictured: Boolean = picture != null,
+    rung: (Int) -> Unit = {},
     content: @Composable BoxScope.() -> Unit = {},
 ) {
     val palette = LocalPalette.current
     val shape = RoundedCornerShape(radius)
     val behind = if (picture != null && checker != null) Modifier.checkerboard(checker) else Modifier.background(surface.color(palette), shape)
     val ring = remember { Animatable(0f) }
-    LaunchedEffect(edgeLit) {
+    val onRung by rememberUpdatedState(rung)
+    LaunchedEffect(edgeLit, pictured) {
         ring.snapTo(0f)
-        if (edgeLit == null) return@LaunchedEffect
+        if (edgeLit == null || !pictured) return@LaunchedEffect
+        onRung(edgeLit)
         ring.animateTo(PictureBox.ring.value, tween(RevealLight.GROWS, easing = EaseInOut))
         delay(RevealLight.HOLDS.toLong())
         ring.animateTo(0f, tween(RevealLight.FADES, easing = EaseInOut))

@@ -1,7 +1,7 @@
 use motile_protocol::wire::{Item, ItemKind, Media};
 use serde::{Deserialize, Serialize};
 
-use crate::render::rows::{Row, RowKind, file_name, rendered};
+use crate::render::rows::{file_name, rendered};
 
 /// An image or a video of a thread, as its Media tab shows it: one the user attached or one a
 /// reply showed. What tool calls showed their agent is left out.
@@ -37,7 +37,7 @@ pub fn of_item(item: &Item, cwd: &str) -> Vec<Shown> {
     }
     let rows = rendered(item, cwd);
     let row_of = |media: &Media| {
-        let row = rows.iter().find(|row| shows(row, &media.id)).or(rows.first());
+        let row = rows.iter().find(|row| row.shows_picture(&media.id)).or(rows.first());
         row.map_or_else(|| item.id.clone(), |row| row.id.clone())
     };
     item.media.iter().filter(|media| !media.file).map(|media| shown(item, row_of(media), media)).collect()
@@ -48,14 +48,6 @@ pub fn has_media(item: &Item) -> bool {
     item.parent.is_none()
         && matches!(item.kind, ItemKind::User { .. } | ItemKind::Assistant { .. })
         && item.media.iter().any(|media| !media.file)
-}
-
-fn shows(row: &Row, id: &str) -> bool {
-    match &row.kind {
-        RowKind::Media { media, .. } => media == id,
-        RowKind::User { attachments, .. } => attachments.iter().any(|attached| attached.media.as_deref() == Some(id)),
-        _ => false,
-    }
 }
 
 fn shown(item: &Item, row: String, media: &Media) -> Shown {

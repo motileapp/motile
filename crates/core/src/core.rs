@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -516,6 +517,8 @@ struct OpenThread {
     transcript: Transcript,
     /// Whether the thread has turns before the ones in the transcript, in the cache or on the server.
     earlier: bool,
+    /// The stretches of `seq` between the loaded turns that a jump went past, shown as gaps.
+    unloaded: Vec<Range<u64>>,
     /// What of the thread the cache has every item of. A change to an item outside it is left out:
     /// the item comes whole with its page.
     held: Held,
@@ -524,6 +527,8 @@ struct OpenThread {
     copy_from: Option<u64>,
     /// The item to bring into sight once its page is here, and what of it a quote's chip lights.
     reveal: Option<(String, Option<Pointed>)>,
+    /// The page the reveal waits for: no other one takes it.
+    reveal_page: Option<String>,
     /// The pages and tool calls being fetched, each with the commands that wait for it.
     fetching: HashMap<String, Waiting>,
     /// Whether the catch-up is done and updates now arrive in revision order.
@@ -605,46 +610,6 @@ fn loaded_over_cached(mut items: Vec<Item>, loaded: Vec<Item>) -> Vec<Item> {
     items
 }
 
-/// Puts the cache's earlier pages in front of the transcript until it has the item at `seq`, or
-/// the cache has no more before a gap.
-fn load_back_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, earlier: &mut bool, seq: u64) {
-    let mut first = transcript.first_seq();
-    let mut pages = Vec::new();
-    while *earlier && first.is_some_and(|first| first > seq) {
-        let page = cache.page(thread_id, first);
-        *earlier = page.earlier;
-        let Some(start) = page.items.first().map(|item| item.seq) else { break };
-        first = Some(start);
-        pages.push(page.items);
-    }
-    let items: Vec<Item> = pages.into_iter().rev().flatten().collect();
-    if !items.is_empty() {
-        transcript.prepend(items);
-    }
-}
-
-/// Loads the turns of the cache's run that has the item at `seq` when a gap parts it from the
-/// transcript's, from the run's end back to the item. Says whether there is more before them.
-fn load_run_to(cache: &Cache, thread_id: &str, transcript: &mut Transcript, held: &Held, seq: u64) -> Option<bool> {
-    if transcript.first_seq().is_none_or(|first| first <= seq) {
-        return None;
-    }
-    let range = held.range_of(seq)?;
-    let (mut before, mut earlier) = (range.end, range.start > 0);
-    let mut pages = Vec::new();
-    while before > seq {
-        let page = cache.page(thread_id, Some(before));
-        let Some(first) = page.items.first().map(|item| item.seq) else { break };
-        earlier = page.earlier;
-        pages.push(page.items);
-        before = first;
-    }
-    if !pages.is_empty() {
-        transcript.insert(pages.into_iter().rev().flatten().collect());
-    }
-    Some(earlier)
-}
-
 fn has_programs(rows: &[Row]) -> bool {
     rows.iter().any(|row| matches!(row.kind, RowKind::Ui { .. }))
 }
@@ -674,19 +639,65 @@ fn opening(mut rows: Vec<Row>, anchor: Option<usize>) -> Vec<Splice> {
     splices
 }
 
-/// Puts the turns the cache holds before the first loaded one in front of it.
-fn put_held_before(cache: &Cache, thread_id: &str, open: &mut OpenThread) -> Option<Splice> {
-    let first = open.transcript.first_seq()?;
-    open.transcript.insert(cache.held_before(thread_id, first))
+/// Places the turns the cache holds before the first loaded one in front of it, to be shown with
+/// their gaps.
+fn put_held_before(cache: &Cache, thread_id: &str, open: &mut OpenThread) {
+    let Some(first) = open.transcript.first_seq() else { return };
+    open.transcript.place(cache.held_before(thread_id, first));
 }
 
-/// Shows the gaps between the transcript's items, as the cache has them.
+/// Shows the gaps between the transcript's items: what the cache doesn't have, and what a jump
+/// went past.
 fn regap(open: &mut OpenThread) -> Option<Splice> {
-    let gaps = match (open.transcript.first_seq(), open.transcript.last_seq()) {
-        (Some(first), Some(last)) => open.held.gaps(first, last),
+    let (first, last) = (open.transcript.first_seq(), open.transcript.last_seq());
+    open.unloaded.retain(|range| first.is_some_and(|first| range.start > first) && !range.is_empty());
+    let gaps = match (first, last) {
+        (Some(first), Some(last)) => {
+            cache::merged(open.held.gaps(first, last).into_iter().chain(open.unloaded.clone()))
+        }
         _ => Vec::new(),
     };
     open.transcript.set_gaps(gaps)
+}
+
+/// The ranges without what `cut` covers.
+fn without(ranges: &[Range<u64>], cut: &Range<u64>) -> Vec<Range<u64>> {
+    if cut.is_empty() {
+        return ranges.to_vec();
+    }
+    ranges
+        .iter()
+        .flat_map(|range| [range.start..range.end.min(cut.start), range.start.max(cut.end)..range.end])
+        .filter(|range| !range.is_empty())
+        .collect()
+}
+
+/// Loads a page of turns before the item at `seq` and a page after it from the cache, which holds
+/// it, and not the turns between them and the loaded ones, which a gap row stands for until it is
+/// reached: going far back costs what is shown, not what lies between.
+fn load_around(
+    cache: &Cache,
+    thread_id: &str,
+    transcript: &mut Transcript,
+    unloaded: &mut Vec<Range<u64>>,
+    earlier: &mut bool,
+    seq: u64,
+) {
+    let items = transcript.items();
+    if items.binary_search_by_key(&seq, |item| item.seq).is_ok() {
+        return;
+    }
+    let floor = items.iter().rev().find(|item| item.seq < seq).map_or(0, |item| item.seq + 1);
+    let ceiling = items.iter().find(|item| item.seq > seq).map_or(u64::MAX, |item| item.seq);
+    let first = transcript.first_seq();
+    let before = cache.run_before(thread_id, seq + 1, floor);
+    let after = cache.run_after(thread_id, seq + 1, ceiling);
+    if first.is_none_or(|first| seq < first) {
+        *earlier = before.from > 0;
+        unloaded.extend(first.map(|first| after.to..first));
+    }
+    *unloaded = without(unloaded, &(before.from..after.to));
+    transcript.place(before.items.into_iter().chain(after.items).collect());
 }
 
 /// The threads the client `had`, with the ones that changed since and without the ones that were
@@ -4760,6 +4771,7 @@ impl Core {
                         transcript.clear();
                     }
                     open.earlier = false;
+                    open.unloaded.clear();
                     open.rev = 0;
                     open.unrendered.clear();
                     open.unsaved.clear();
@@ -4825,9 +4837,9 @@ impl Core {
                         agent_splices.extend(shown.and_then(|(_, transcript)| transcript.upsert(item.clone(), false)));
                         continue;
                     }
-                    // An item before the loaded turns only goes to the cache.
+                    // An item before the loaded turns, or in a stretch a jump went past, only goes to the cache.
                     let loaded = !open.earlier || open.transcript.first_seq().is_none_or(|first| item.seq >= first);
-                    if !loaded {
+                    if !loaded || open.unloaded.iter().any(|range| range.contains(&item.seq)) {
                         continue;
                     }
                     own.push(item.clone());
@@ -4876,7 +4888,8 @@ impl Core {
                     self.emit_rows(thread_id, false, Splice { start: 0, remove: 0, rows: Vec::new() });
                 }
                 self.emit(Event::Live { thread_id: thread_id.to_string(), live: true });
-                let reveal = self.open.get_mut(thread_id).and_then(|open| open.reveal.take());
+                let reveal =
+                    self.open.get_mut(thread_id).and_then(|open| open.reveal_page.take().and(open.reveal.take()));
                 if let Some((item_id, pointed)) = reveal {
                     self.reveal_again(thread_id, &item_id, pointed);
                 }
@@ -5377,16 +5390,19 @@ impl Core {
             .ok_or_else(|| "Nothing to answer.".into())
     }
 
-    /// Loads the turns back to the item at `seq` and opens the fold the row is in. Past a gap, the
-    /// turns around the item come from the server.
+    /// Loads the turns around the item at `seq`, from the cache or else the server, without those
+    /// between them and the loaded ones, and opens the fold the row is in.
     fn show_row(&mut self, thread_id: &str, item_id: &str, seq: u64, row_id: &str, pointed: Option<Pointed>) {
-        while self
-            .open
-            .get(thread_id)
-            .is_some_and(|open| open.earlier && open.transcript.first_seq().is_some_and(|first| first > seq))
-        {
-            if !self.load_cached_earlier(thread_id) {
-                return self.fetch_around(thread_id, item_id, pointed);
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        if open.transcript.item(item_id).is_none() && !open.held.contains(seq) {
+            return self.fetch_around(thread_id, item_id, pointed);
+        }
+        // What an earlier reveal still waits for from the server doesn't take the view back there.
+        (open.reveal, open.reveal_page) = (None, None);
+        if open.transcript.item(item_id).is_none() {
+            load_around(&self.cache, thread_id, &mut open.transcript, &mut open.unloaded, &mut open.earlier, seq);
+            if let Some(splice) = regap(open) {
+                self.emit_rows(thread_id, false, splice);
             }
         }
         let splice = self.open.get_mut(thread_id).and_then(|open| open.transcript.show_row(row_id));
@@ -8076,10 +8092,10 @@ impl Core {
             return self.load_earlier(thread_id, Waiting { ids: vec![id], all: true });
         }
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        let mut splices: Vec<Splice> = put_held_before(&self.cache, thread_id, open).into_iter().collect();
+        put_held_before(&self.cache, thread_id, open);
         let started = open.held.contains(0);
         open.earlier = !started;
-        splices.extend(regap(open));
+        let splices: Vec<Splice> = regap(open).into_iter().collect();
         let stop = open.transcript.first_seq();
         for splice in splices {
             self.emit_rows(thread_id, false, splice);
@@ -8088,22 +8104,6 @@ impl Core {
             return self.reply(id, Ok(json!({})));
         }
         self.fetch_page(thread_id, PageAt::Start { stop }, Waiting { ids: vec![id], all: false });
-    }
-
-    /// Puts the cache's turns before the first row in front of it, and says whether it had any.
-    fn load_cached_earlier(&mut self, thread_id: &str) -> bool {
-        let Some(open) = self.open.get_mut(thread_id).filter(|open| open.earlier) else { return false };
-        let page = self.cache.page(thread_id, open.transcript.first_seq());
-        if page.items.is_empty() {
-            return false;
-        }
-        open.earlier = page.earlier;
-        let splice = open.transcript.prepend(page.items);
-        let gapped = regap(open);
-        for splice in splice.into_iter().chain(gapped) {
-            self.emit_rows(thread_id, false, splice);
-        }
-        true
     }
 
     /// Asks the server for a page of the thread, once however many wait for it.
@@ -8138,7 +8138,9 @@ impl Core {
     fn page_fetched(&mut self, thread_id: &str, at: PageAt, result: Result<(Vec<Item>, u64, u64), String>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let waiting = open.fetching.remove(&fetch_key(&at)).unwrap_or_default();
+        let towards_reveal = open.reveal_page.as_ref() == Some(&fetch_key(&at));
         let mut splices = Vec::new();
+        let mut page_end = None;
         match result {
             Err(error) => {
                 tracing::debug!(thread_id, "couldn't fetch a page of the thread: {error}");
@@ -8148,42 +8150,39 @@ impl Core {
                     let page = self.cache.any_page(thread_id, seq);
                     splices.extend(open.transcript.prepend(page.items));
                 }
-                if matches!(at, PageAt::Around { .. }) {
-                    open.reveal = None;
+                if towards_reveal {
+                    (open.reveal, open.reveal_page) = (None, None);
                 }
             }
             Ok((items, from, to)) => {
+                page_end = (!items.is_empty()).then_some(to);
                 self.cache.save_items(thread_id, &items.iter().collect::<Vec<_>>(), None);
                 self.cache.hold(thread_id, from..to);
                 open.held = self.cache.held(thread_id);
                 let own: Vec<Item> = items.into_iter().filter(|item| item.parent.is_none()).collect();
                 let first = open.transcript.first_seq();
+                open.unloaded = without(&open.unloaded, &(from..to));
                 match at {
-                    // Below its run the transcript only has a gap, which the page's turns are then apart from.
+                    // The turns between the page and the loaded ones stay out, behind a gap.
                     PageAt::Around { .. } => {
-                        while open.earlier {
-                            let page = self.cache.page(thread_id, open.transcript.first_seq());
-                            if page.items.is_empty() {
-                                break;
-                            }
-                            open.earlier = page.earlier;
-                            splices.extend(open.transcript.prepend(page.items));
+                        if first.is_none_or(|first| from < first) {
+                            open.earlier = from > 0;
+                            open.unloaded.extend(first.map(|first| to..first));
                         }
-                        open.earlier |= from > 0 && first.is_none_or(|first| from < first);
-                        splices.extend(open.transcript.insert(own));
+                        open.transcript.place(own);
                     }
                     // With a gap row between the first turns and the loaded ones, as far as the cache has them.
                     PageAt::Start { .. } => {
                         open.earlier = false;
-                        splices.extend(put_held_before(&self.cache, thread_id, open));
+                        put_held_before(&self.cache, thread_id, open);
                     }
                     // A page that isn't next to the loaded turns stays in the cache until they reach it.
                     _ if first.is_some_and(|first| first > to) => {}
                     PageAt::Before { .. } if first.is_none_or(|first| from < first) => {
                         open.earlier = from > 0;
-                        splices.extend(open.transcript.insert(own));
+                        open.transcript.place(own);
                     }
-                    _ => splices.extend(open.transcript.insert(own)),
+                    _ => open.transcript.place(own),
                 }
             }
         }
@@ -8192,12 +8191,30 @@ impl Core {
         for splice in splices {
             self.emit_rows(thread_id, false, splice);
         }
-        let reveal = match at {
-            PageAt::Around { .. } => self.open.get_mut(thread_id).and_then(|open| open.reveal.take()),
-            _ => None,
-        };
+        let open = self.open.get_mut(thread_id).filter(|_| towards_reveal);
+        let reveal = open.and_then(|open| open.reveal_page.take().and(open.reveal.take()));
         if let Some((item_id, pointed)) = reveal {
-            self.reveal_again(thread_id, &item_id, pointed);
+            let held = |open: &OpenThread| {
+                self.cache.item(thread_id, &item_id).is_some_and(|item| open.held.contains(item.seq))
+            };
+            let reached = self.open.get(thread_id).is_some_and(held);
+            // Past what the copy has, and not into more of it, which may be newer than the server's page.
+            let next = self.open.get(thread_id).zip(page_end).map(|(open, end)| {
+                let from = open.held.range_of(end).map_or(end, |held| held.end);
+                (from, open.held.held_after(from.saturating_sub(1)))
+            });
+            match next.filter(|_| !reached) {
+                None => self.reveal_again(thread_id, &item_id, pointed),
+                // The page ended in a turn longer than a page, before the item: the next goes on to it.
+                Some((from, stop)) if (1..u64::MAX).contains(&from) => {
+                    let page = PageAt::After { seq: from - 1, stop };
+                    if let Some(open) = self.open.get_mut(thread_id) {
+                        (open.reveal, open.reveal_page) = (Some((item_id, pointed)), Some(fetch_key(&page)));
+                    }
+                    self.fetch_page(thread_id, page, Waiting::default());
+                }
+                Some(_) => {}
+            }
         }
         if waiting.all && matches!(at, PageAt::Before { .. }) {
             return self.load_earlier(thread_id, waiting);
@@ -8207,27 +8224,56 @@ impl Core {
         }
     }
 
-    /// Fetches the turns of the gap a gap row shows, a page from each side.
+    /// Loads the turns of the gap a gap row shows, a page from each side: from the cache where it
+    /// holds them, else from the server.
     fn load_gap(&mut self, thread_id: &str, row_id: &str) {
-        let Some(open) = self.open.get(thread_id) else { return };
-        let Some(gap) = open.transcript.gaps().iter().find(|gap| crate::render::rows::gap_row_id(gap) == row_id) else {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let Some(gap) =
+            open.transcript.gaps().iter().find(|gap| crate::render::rows::gap_row_id(gap) == row_id).cloned()
+        else {
             return;
         };
-        let (above, below) = (gap.start.saturating_sub(1), gap.end);
-        self.fetch_page(thread_id, PageAt::After { seq: above, stop: Some(below) }, Waiting::default());
-        self.fetch_page(thread_id, PageAt::Before { seq: below, stop: Some(above) }, Waiting::default());
+        let mut splices = Vec::new();
+        let mut fetch = Vec::new();
+        let mut low = gap.start;
+        if open.held.contains(gap.start) {
+            let run = self.cache.run_after(thread_id, gap.start, gap.end);
+            open.unloaded = without(&open.unloaded, &(run.from..run.to));
+            open.transcript.place(run.items);
+            low = run.to;
+        } else {
+            let stop = open.held.held_after(gap.start).map_or(gap.end, |start| start.min(gap.end));
+            fetch.push(PageAt::After { seq: gap.start.saturating_sub(1), stop: Some(stop) });
+        }
+        if low < gap.end && open.held.contains(gap.end - 1) {
+            let run = self.cache.run_before(thread_id, gap.end, low);
+            open.unloaded = without(&open.unloaded, &(run.from..run.to));
+            open.transcript.place(run.items);
+        } else if low < gap.end {
+            let stop =
+                open.held.held_below(gap.end).map_or(low.saturating_sub(1), |held| held.max(low.saturating_sub(1)));
+            fetch.push(PageAt::Before { seq: gap.end, stop: Some(stop) });
+        }
+        splices.extend(regap(open));
+        for splice in splices {
+            self.emit_rows(thread_id, false, splice);
+        }
+        for at in fetch {
+            self.fetch_page(thread_id, at, Waiting::default());
+        }
     }
 
     /// Brings the turns around the item in from the server, and the item into sight once they are
     /// here, with a gap between them and the loaded turns.
     fn fetch_around(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
-        open.reveal = Some((item_id.to_string(), pointed));
+        let page = PageAt::Around { item_id: item_id.to_string() };
+        (open.reveal, open.reveal_page) = (Some((item_id.to_string(), pointed)), Some(fetch_key(&page)));
         // A thread with no copy yet records where its copy starts first.
         if !open.live {
             return;
         }
-        self.fetch_page(thread_id, PageAt::Around { item_id: item_id.to_string() }, Waiting::default());
+        self.fetch_page(thread_id, page, Waiting::default());
     }
 
     /// Fetches the whole input and output of a tool call that came cut.
@@ -8351,11 +8397,8 @@ impl Core {
             let open = self.open.get_mut(thread_id).ok_or("The thread closed.")?;
             open.left = None;
             open.transcript.freeze(out_of_reach);
-            if let Some(seq) = place {
-                load_back_to(&self.cache, thread_id, &mut open.transcript, &mut open.earlier, seq);
-                if let Some(earlier) = load_run_to(&self.cache, thread_id, &mut open.transcript, &open.held, seq) {
-                    open.earlier = earlier;
-                }
+            if let Some(seq) = place.filter(|seq| open.held.contains(*seq)) {
+                load_around(&self.cache, thread_id, &mut open.transcript, &mut open.unloaded, &mut open.earlier, seq);
                 regap(open);
             }
             let activity =
@@ -8386,7 +8429,7 @@ impl Core {
         let link = server.link.clone();
         let removed = server.removed;
 
-        let Page { items, mut earlier } = self.cache.page(thread_id, None);
+        let Page { items, earlier } = self.cache.page(thread_id, None);
         let since = self.cache.synced_rev(thread_id);
         let agents = self.cache.agents(thread_id);
         let threads = self.children_states(server_id, thread_id);
@@ -8401,27 +8444,18 @@ impl Core {
         transcript.load(items);
         transcript.freeze(out_of_reach);
         let held = self.cache.held(thread_id);
-        if let Some(seq) = place {
-            load_back_to(&self.cache, thread_id, &mut transcript, &mut earlier, seq);
-            if let Some(before) = load_run_to(&self.cache, thread_id, &mut transcript, &held, seq) {
-                earlier = before;
-            }
-        }
-        if let (Some(first), Some(last)) = (transcript.first_seq(), transcript.last_seq()) {
-            transcript.set_gaps(held.gaps(first, last));
-        }
-        let activity = activity.map(|activity| activity_changed(thread_id, &mut transcript, activity, out_of_reach).1);
-        let rows = transcript.rows().to_vec();
-        let open = OpenThread {
+        let mut open = OpenThread {
             server_id: server_id.to_string(),
             transcript,
             agents: agents.clone(),
             threads: threads.clone(),
             agent: None,
             earlier,
+            unloaded: Vec::new(),
             held,
             copy_from,
             reveal: None,
+            reveal_page: None,
             fetching: HashMap::new(),
             live,
             rev: since,
@@ -8437,6 +8471,13 @@ impl Core {
             agents_sent: None,
             agents_due: false,
         };
+        if let Some(seq) = place.filter(|seq| open.held.contains(*seq)) {
+            load_around(&self.cache, thread_id, &mut open.transcript, &mut open.unloaded, &mut open.earlier, seq);
+        }
+        regap(&mut open);
+        let activity =
+            activity.map(|activity| activity_changed(thread_id, &mut open.transcript, activity, out_of_reach).1);
+        let rows = open.transcript.rows().to_vec();
         self.open.insert(thread_id.to_string(), open);
         if let Some(activity) = activity {
             self.emit(activity);
@@ -9818,7 +9859,7 @@ mod tests {
     }
 
     #[test]
-    fn a_thread_opens_with_the_turns_back_to_where_it_was_left() {
+    fn a_thread_opens_where_it_was_left_with_the_turns_around_it_and_a_gap_to_its_last() {
         let dir = tempfile::tempdir().unwrap();
         let cache = Cache::open(&dir.path().join("cache.sqlite")).unwrap();
         let kind = |seq: u64| match seq % 3 {
@@ -9856,8 +9897,10 @@ mod tests {
             transcript.rows().iter().find(|row| row.item == item).map(|row| row.id.clone())
         };
         assert_eq!(row_of(&transcript, "i201"), None);
+        let mut unloaded = Vec::new();
 
-        load_back_to(&cache, "t", &mut transcript, &mut earlier, 201);
+        load_around(&cache, "t", &mut transcript, &mut unloaded, &mut earlier, 201);
+        transcript.set_gaps(unloaded.clone());
 
         let row_id = row_of(&transcript, "i201").unwrap();
         let place = Place { at: ScrollAt { row_id: row_id.clone(), delta: 40.0 }, item: "i201".into(), seq: 201 };
@@ -9865,7 +9908,9 @@ mod tests {
         let gone = Place { at: ScrollAt { row_id: "i201/gone".into(), delta: 40.0 }, ..place };
         assert_eq!(gone.among(transcript.rows()), Some(ScrollAt { row_id, delta: 0.0 }));
         assert!(earlier);
-        assert_eq!(row_of(&transcript, "i99"), None);
+        let loaded = |seq: u64| transcript.item(&format!("i{seq}")).is_some();
+        assert!(!loaded(50) && loaded(51) && loaded(353) && !loaded(354) && !loaded(449) && loaded(450));
+        assert_eq!((unloaded.len(), unloaded.first()), (1, Some(&(354..450))));
     }
 
     #[test]

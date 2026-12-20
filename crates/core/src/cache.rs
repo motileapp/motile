@@ -65,12 +65,22 @@ pub struct Cache {
 /// bytes. A thread of any length then costs what is looked at.
 const PAGE_ITEMS: usize = 150;
 const PAGE_BYTES: usize = 1 << 20;
+/// As much as a page takes in a turn longer than a page, which it cuts.
+const MOST_ITEMS: usize = 4 * PAGE_ITEMS;
+const MOST_BYTES: usize = 4 * PAGE_BYTES;
 
 /// Some turns of a thread, in order, and whether the thread has items before them.
 #[derive(Default)]
 pub struct Page {
     pub items: Vec<Item>,
     pub earlier: bool,
+}
+
+/// Some turns of a thread, in order, and the stretch of `seq` they are all of, `from..to`.
+pub struct Run {
+    pub items: Vec<Item>,
+    pub from: u64,
+    pub to: u64,
 }
 
 /// The ranges of `seq` a thread's copy has every item of, in order and apart.
@@ -84,17 +94,8 @@ impl Default for Held {
 }
 
 impl Held {
-    pub fn new(mut ranges: Vec<Range<u64>>) -> Self {
-        ranges.retain(|range| !range.is_empty());
-        ranges.sort_by_key(|range| range.start);
-        let mut merged: Vec<Range<u64>> = Vec::new();
-        for range in ranges {
-            match merged.last_mut() {
-                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
-                _ => merged.push(range),
-            }
-        }
-        Self(merged)
+    pub fn new(ranges: Vec<Range<u64>>) -> Self {
+        Self(merged(ranges))
     }
 
     pub fn contains(&self, seq: u64) -> bool {
@@ -111,12 +112,31 @@ impl Held {
         self.0.iter().rev().find(|range| range.end <= seq).map(|range| range.end - 1)
     }
 
+    /// Where the first run held after `seq` starts.
+    pub fn held_after(&self, seq: u64) -> Option<u64> {
+        self.0.iter().find(|range| range.start > seq).map(|range| range.start)
+    }
+
     /// The ranges not held between the items at `first` and `last`.
     pub fn gaps(&self, first: u64, last: u64) -> Vec<Range<u64>> {
         let ends = self.0.iter().map(|range| range.end);
         let starts = self.0.iter().skip(1).map(|range| range.start);
         ends.zip(starts).filter(|(end, start)| *end > first && *start <= last).map(|(end, start)| end..start).collect()
     }
+}
+
+/// The ranges in order, those that touch or overlap made one, the empty ones left out.
+pub fn merged(ranges: impl IntoIterator<Item = Range<u64>>) -> Vec<Range<u64>> {
+    let mut ranges: Vec<Range<u64>> = ranges.into_iter().filter(|range| !range.is_empty()).collect();
+    ranges.sort_by_key(|range| range.start);
+    let mut merged: Vec<Range<u64>> = Vec::new();
+    for range in ranges {
+        match merged.last_mut() {
+            Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+            _ => merged.push(range),
+        }
+    }
+    merged
 }
 
 /// Whether the item at `seq` belongs in the copy: the stretch being copied, or what it holds.
@@ -373,6 +393,50 @@ impl Cache {
         page
     }
 
+    /// The turns right before the item at `before`, back no further than `floor`, in the run the
+    /// copy holds. A thread far back is read a page at a time from where it is looked at.
+    pub fn run_before(&self, thread_id: &str, before: u64, floor: u64) -> Run {
+        let held = self.held(thread_id);
+        let Some(range) = before.checked_sub(1).and_then(|last| held.range_of(last)) else {
+            return Run { items: Vec::new(), from: before, to: before };
+        };
+        let from = range.start.max(floor);
+        let page = self.read_page(thread_id, before, from);
+        let from = match (page.earlier, page.items.first()) {
+            (true, Some(first)) => first.seq,
+            _ => from,
+        };
+        Run { items: page.items, from, to: before }
+    }
+
+    /// The turns from the item at `from` on, as far as `until` and the run the copy holds.
+    pub fn run_after(&self, thread_id: &str, from: u64, until: u64) -> Run {
+        let held = self.held(thread_id);
+        let Some(range) = held.range_of(from) else { return Run { items: Vec::new(), from, to: from } };
+        let until = until.min(range.end);
+        let connection = self.connection();
+        let query = "SELECT payload FROM items
+                     WHERE thread_id = ?1 AND seq >= ?2 AND seq < ?3 AND json_extract(payload, '$.parent') IS NULL
+                     ORDER BY seq";
+        let Ok(mut statement) = connection.prepare(query) else { return Run { items: Vec::new(), from, to: from } };
+        let rows = statement.query_map(params![thread_id, to_sql(from), to_sql(until)], |row| row.get::<_, String>(0));
+        let Ok(rows) = rows else { return Run { items: Vec::new(), from, to: from } };
+        let (mut items, mut bytes, mut to) = (Vec::new(), 0, until);
+        for text in rows.flatten() {
+            let Ok(item) = serde_json::from_str::<Item>(&text) else { continue };
+            let ends_turn = matches!(item.kind, ItemKind::TurnEnd { .. });
+            bytes += text.len();
+            let seq = item.seq;
+            items.push(item);
+            let full = items.len() >= PAGE_ITEMS || bytes >= PAGE_BYTES;
+            if (full && ends_turn) || items.len() >= MOST_ITEMS || bytes >= MOST_BYTES {
+                to = seq + 1;
+                break;
+            }
+        }
+        Run { items, from, to }
+    }
+
     /// The thread's own items before `before` in the ranges the copy holds, the first first.
     pub fn held_before(&self, thread_id: &str, before: u64) -> Vec<Item> {
         let held = self.held(thread_id);
@@ -411,7 +475,8 @@ impl Cache {
             let Ok(item) = serde_json::from_str::<Item>(&text) else { continue };
             // The item that ends a turn is where the turn after it starts.
             let full = page.items.len() >= PAGE_ITEMS || bytes >= PAGE_BYTES;
-            if full && matches!(item.kind, ItemKind::TurnEnd { .. }) {
+            let most = page.items.len() >= MOST_ITEMS || bytes >= MOST_BYTES;
+            if (full && matches!(item.kind, ItemKind::TurnEnd { .. })) || most {
                 page.earlier = true;
                 break;
             }

@@ -76,6 +76,20 @@ pub struct Row {
     pub under_bubble: bool,
 }
 
+impl Row {
+    /// Whether the row shows the picture of the image or the video `media`, as itself or as a
+    /// message's tile.
+    pub fn shows_picture(&self, media: &str) -> bool {
+        match &self.kind {
+            RowKind::Media { media: shown, .. } => shown == media,
+            RowKind::User { attachments, .. } => {
+                attachments.iter().any(|file| !file.file && file.media.as_deref() == Some(media))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// A file attached to a message. An image or a video is shown: the client asks the core for the
 /// file `media` names, and for a video's `poster` until it plays. Any other `file` that `media`
 /// names is offered to download.
@@ -950,6 +964,11 @@ pub struct Transcript {
     merged: HashMap<String, (String, String, String)>,
     /// The ranges of `seq` between the loaded items that the client doesn't have.
     gaps: Vec<Range<u64>>,
+    /// Items were placed that the rows don't show yet.
+    unshown: bool,
+    /// The row last brought into sight, which a fold the rest of its turn makes as it loads
+    /// doesn't hide, until the user opens or closes something.
+    in_sight: Option<String>,
     /// In a chat, when a message sent from then on gets the time above it; see `time_after`.
     time_after: Option<f64>,
 }
@@ -1011,17 +1030,47 @@ impl Transcript {
         &self.cwd
     }
 
-    /// Opens the fold a row is hidden in, so that the row shows.
+    /// Opens the fold a row is hidden in, so that the row shows, and keeps it showing.
     pub fn show_row(&mut self, row_id: &str) -> Option<Splice> {
-        if self.rows.iter().any(|row| row.id == row_id) {
-            return None;
+        self.in_sight = Some(row_id.to_string());
+        let fold = self.fold_hiding(self.rows.iter(), row_id)?;
+        self.opened.insert(fold);
+        self.show()
+    }
+
+    /// The closed fold of its part of a turn that the row is hidden in among `rows`.
+    fn fold_hiding<'r>(&self, rows: impl Iterator<Item = &'r Row>, row_id: &str) -> Option<String> {
+        let item = &self.rendered.iter().flatten().find(|row| row.id == row_id)?.item;
+        let at = self.items.iter().position(|loaded| &loaded.id == item)?;
+        let fold = format!("{}/fold", self.items.get(work_start(&self.items, &self.gaps, at))?.id);
+        let mut hiding = None;
+        for row in rows {
+            if row.id == row_id {
+                return None;
+            }
+            if row.id == fold && matches!(row.kind, RowKind::Fold { open: false, .. }) {
+                hiding = Some(fold.clone());
+            }
         }
-        let item = self.rendered.iter().flatten().find(|row| row.id == row_id)?.item.clone();
-        let place = |id: &str| self.items.iter().position(|item| item.id == id);
-        let at = place(&item)?;
-        let mut closed = self.rows.iter().filter(|row| matches!(row.kind, RowKind::Fold { open: false, .. }));
-        let fold = closed.rfind(|row| place(&row.item).is_some_and(|start| start <= at))?.id.clone();
-        self.toggle(&fold)
+        hiding
+    }
+
+    /// Opens the fold that what was placed made around the row last brought into sight, for as
+    /// long as that row is loaded.
+    fn keep_in_sight(&mut self) {
+        let Some(row_id) = self.in_sight.clone() else { return };
+        if !self.rendered.iter().flatten().any(|row| row.id == row_id) {
+            self.in_sight = None;
+            return;
+        }
+        let fold = {
+            let chat = self.agents.chat.is_some();
+            let shown = present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat);
+            self.fold_hiding(shown.iter().map(|row| row.as_ref()), &row_id)
+        };
+        if let Some(fold) = fold {
+            self.opened.insert(fold);
+        }
     }
 
     /// An empty transcript for something else that happened in the same folder.
@@ -1155,8 +1204,9 @@ impl Transcript {
     }
 
     /// Takes the ranges between the loaded items that the client doesn't have, each shown as a row.
+    /// Shows the gaps, and the items placed since the rows were last shown.
     pub fn set_gaps(&mut self, gaps: Vec<Range<u64>>) -> Option<Splice> {
-        if gaps == self.gaps {
+        if gaps == self.gaps && !self.unshown {
             return None;
         }
         self.gaps = gaps;
@@ -1166,6 +1216,14 @@ impl Transcript {
     /// Puts the items among the loaded ones by their place in the thread, in place of those with
     /// the same ids.
     pub fn insert(&mut self, items: Vec<Item>) -> Option<Splice> {
+        self.place(items);
+        self.show()
+    }
+
+    /// Places the items as `insert` does, without showing them yet: the gaps they leave are set
+    /// first, so that the rows are made once, around the gaps they have.
+    pub fn place(&mut self, items: Vec<Item>) {
+        self.unshown = true;
         let loaded: HashMap<String, usize> =
             self.items.iter().enumerate().map(|(index, item)| (item.id.clone(), index)).collect();
         let mut added: Vec<(Item, Vec<Row>)> = Vec::new();
@@ -1185,7 +1243,25 @@ impl Transcript {
             merged.sort_by_key(|(item, _)| item.seq);
             (self.items, self.rendered) = merged.into_iter().unzip();
         }
-        self.show()
+    }
+
+    /// A fold opened on a turn whose start wasn't loaded stays open once more of the turn comes
+    /// in front of it, and so names the turn's work from its new first item.
+    fn carry_folds(&mut self) {
+        let moved: Vec<(String, String)> = self
+            .opened
+            .iter()
+            .filter_map(|id| {
+                let item_id = id.strip_suffix("/fold")?;
+                let at = self.items.iter().position(|item| item.id == item_id)?;
+                let start = work_start(&self.items, &self.gaps, at);
+                (start != at).then(|| (id.clone(), format!("{}/fold", self.items[start].id)))
+            })
+            .collect();
+        for (from, to) in moved {
+            self.opened.remove(&from);
+            self.opened.insert(to);
+        }
     }
 
     /// Lets go of the items before the one at `seq`.
@@ -1204,6 +1280,7 @@ impl Transcript {
         let rendered: Vec<Vec<Row>> = items.iter().map(|item| render(item, &self.cwd, &self.agents, None)).collect();
         self.rendered.splice(0..0, rendered);
         self.items.splice(0..0, items);
+        self.unshown = true;
         self.show()
     }
 
@@ -1248,6 +1325,8 @@ impl Transcript {
 
     fn put_at(&mut self, at: Result<usize, usize>, item: Item, live: bool) {
         self.queued.retain(|queued| queued.id != item.id);
+        // A turn that ends folds its work, which may hide the row in sight.
+        self.unshown |= matches!(item.kind, ItemKind::TurnEnd { .. });
         let index = match at {
             Ok(index) => {
                 self.items[index] = item;
@@ -1339,6 +1418,7 @@ impl Transcript {
 
     /// Opens or closes a group, a fold, or a folder of changed files.
     pub fn toggle(&mut self, row_id: &str) -> Option<Splice> {
+        self.in_sight = None;
         if !self.opened.remove(row_id) {
             self.opened.insert(row_id.to_string());
         }
@@ -1357,9 +1437,13 @@ impl Transcript {
 
     /// Works out the rows to show and returns how they differ from the ones shown before.
     fn show(&mut self) -> Option<Splice> {
+        if std::mem::take(&mut self.unshown) {
+            self.carry_folds();
+            self.keep_in_sight();
+        }
         self.link_programs();
         let chat = self.agents.chat.is_some();
-        let mut shown = present(&self.items, &self.rendered, &self.opened, self.settled, chat);
+        let mut shown = present(&self.items, &self.rendered, &self.opened, &self.gaps, self.settled, chat);
         if self.changes_hidden {
             shown.retain(|row| !matches!(row.kind, RowKind::Changes { .. }));
         }
@@ -1405,30 +1489,39 @@ impl Transcript {
         Some(splice)
     }
 
-    /// Merges each patch over the latest program before it, which it shows in its place.
+    /// Merges each patch over the latest program before it, which it shows in its place. Past a
+    /// gap, the latest program may be in the gap, so none is known.
     fn link_programs(&mut self) {
         let mut latest: Option<(String, String)> = None;
-        for row in self.rendered.iter_mut().flatten() {
-            let RowKind::Ui { ui } = &mut row.kind else { continue };
-            match latest.as_ref().filter(|_| ui.patch) {
-                Some((base, program)) => {
-                    let merged = match self.merged.get(&row.id) {
-                        Some((before, fence, merged)) if before == program && *fence == ui.fence => merged.clone(),
-                        _ => {
-                            let merged = motile_openui::merge(program, &ui.fence);
-                            self.merged.insert(row.id.clone(), (program.clone(), ui.fence.clone(), merged.clone()));
-                            merged
-                        }
-                    };
-                    ui.source = merged;
-                    ui.base = Some(base.clone());
-                }
-                None => {
-                    ui.source.clone_from(&ui.fence);
-                    ui.base = None;
-                }
+        let mut last_seq = None;
+        for (item, rows) in self.items.iter().zip(self.rendered.iter_mut()) {
+            let after_gap = |last: u64| self.gaps.iter().any(|gap| gap.start < item.seq && gap.end > last + 1);
+            if last_seq.is_some_and(after_gap) {
+                latest = None;
             }
-            latest = Some((row.id.clone(), ui.source.clone()));
+            last_seq = Some(item.seq);
+            for row in rows.iter_mut() {
+                let RowKind::Ui { ui } = &mut row.kind else { continue };
+                match latest.as_ref().filter(|_| ui.patch) {
+                    Some((base, program)) => {
+                        let merged = match self.merged.get(&row.id) {
+                            Some((before, fence, merged)) if before == program && *fence == ui.fence => merged.clone(),
+                            _ => {
+                                let merged = motile_openui::merge(program, &ui.fence);
+                                self.merged.insert(row.id.clone(), (program.clone(), ui.fence.clone(), merged.clone()));
+                                merged
+                            }
+                        };
+                        ui.source = merged;
+                        ui.base = Some(base.clone());
+                    }
+                    None => {
+                        ui.source.clone_from(&ui.fence);
+                        ui.base = None;
+                    }
+                }
+                latest = Some((row.id.clone(), ui.source.clone()));
+            }
         }
     }
 
@@ -1650,6 +1743,7 @@ fn present<'a>(
     items: &'a [Item],
     rendered: &'a [Vec<Row>],
     opened: &HashSet<String>,
+    gaps: &[Range<u64>],
     settled: bool,
     chat: bool,
 ) -> Vec<Cow<'a, Row>> {
@@ -1663,25 +1757,23 @@ fn present<'a>(
             start += 1;
             continue;
         }
+        // What is loaded on either side of a gap is never one part, as the rest of it isn't there.
+        let apart = |index: usize| index > 0 && gap_between(gaps, &items[index - 1], &items[index]);
         let next_turn = (start + 1..items.len()).find(|&index| {
-            matches!(
-                items[index].kind,
-                ItemKind::User { .. }
-                    | ItemKind::Notice { .. }
-                    | ItemKind::Handoff { .. }
-                    | ItemKind::RoutineRun { .. }
-                    | ItemKind::MemberTurn { .. }
-            ) || is_turn_end(&items[index - 1])
+            starts_turn(&items[index]) || is_handoff(&items[index]) || is_turn_end(&items[index - 1]) || apart(index)
         });
         let end = next_turn.unwrap_or(items.len());
         let went_on = !items[start..end].iter().any(is_turn_end);
         let part = Part {
-            took_message: start > 0 && !is_turn_end(&items[start - 1]) && !is_handoff(&items[start - 1]),
+            took_message: start > 0
+                && !is_turn_end(&items[start - 1])
+                && !is_handoff(&items[start - 1])
+                && !apart(start),
             last: end == items.len() && !settled,
             // The user said more while the agent worked, and the turn has ended since.
             ended_after: items[end..]
                 .first()
-                .filter(|next| went_on && !is_handoff(next) && items[end..].iter().any(is_turn_end)),
+                .filter(|next| went_on && !is_handoff(next) && !apart(end) && items[end..].iter().any(is_turn_end)),
             chat,
         };
         present_turn(&items[start..end], &rendered[start..end], part, opened, &mut shown);
@@ -1689,6 +1781,32 @@ fn present<'a>(
     }
     join(&mut shown);
     shown
+}
+
+/// Where the work of the part of a turn that has the item at `at` starts, as `present` splits
+/// them, among the loaded items up to the gap before it.
+fn work_start(items: &[Item], gaps: &[Range<u64>], at: usize) -> usize {
+    let is_after = |item: &Item| matches!(item.kind, ItemKind::TurnEnd { .. } | ItemKind::Handoff { .. });
+    let mut start = at;
+    while start > 0
+        && !starts_turn(&items[start])
+        && !is_after(&items[start - 1])
+        && !gap_between(gaps, &items[start - 1], &items[start])
+    {
+        start -= 1;
+    }
+    start + usize::from(starts_turn(&items[start]))
+}
+
+fn gap_between(gaps: &[Range<u64>], before: &Item, after: &Item) -> bool {
+    gaps.iter().any(|gap| gap.start > before.seq && gap.start < after.seq)
+}
+
+fn starts_turn(item: &Item) -> bool {
+    matches!(
+        item.kind,
+        ItemKind::User { .. } | ItemKind::Notice { .. } | ItemKind::RoutineRun { .. } | ItemKind::MemberTurn { .. }
+    )
 }
 
 /// Tells every prose row and work row what is right above it.
@@ -1743,13 +1861,7 @@ fn present_turn<'a>(
     if matches!(items[0].kind, ItemKind::MemberTurn { quiet: true, .. }) {
         return shown.extend(rendered[0].iter().map(Cow::Borrowed));
     }
-    let starts = |item: &Item| {
-        matches!(
-            item.kind,
-            ItemKind::User { .. } | ItemKind::Notice { .. } | ItemKind::RoutineRun { .. } | ItemKind::MemberTurn { .. }
-        )
-    };
-    let work_start = usize::from(starts(&items[0]));
+    let work_start = usize::from(starts_turn(&items[0]));
     for rows in &rendered[..work_start] {
         present_message(rows, opened, shown);
     }
@@ -4837,6 +4949,105 @@ mod tests {
 
         assert!(transcript.show_row("a2/0").is_some());
         assert_eq!(outline(&transcript)[..4], ["user", "fold open", "Looking.", "[Read 2 files and changed 1 file]"]);
+    }
+
+    #[test]
+    fn a_fold_opened_on_part_of_a_turn_stays_open_as_the_rest_of_it_loads() {
+        let mut whole = working_turn();
+        whole.upsert(assistant("a3", 8, "Fixed."), true);
+        let summary = motile_protocol::wire::TurnSummary::default();
+        whole.upsert(item("e", 9, ItemKind::TurnEnd { summary }), true);
+        let items = whole.items().to_vec();
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(items[5..].to_vec());
+        assert!(transcript.show_row("a2/0").is_some());
+
+        transcript.prepend(items[2..5].to_vec());
+        assert_eq!(outline(&transcript)[..3], ["fold open", "[Read 2 files and changed 1 file]", "Testing."]);
+        transcript.place(items[..2].to_vec());
+        transcript.show();
+        assert_eq!(outline(&transcript)[..3], ["user", "fold open", "Looking."]);
+    }
+
+    #[test]
+    fn a_fold_opened_after_a_gap_stays_with_its_turn_as_the_gap_fills() {
+        let read = |id: &str, seq| {
+            call(id, seq, "Read", serde_json::json!({"file_path": "/srv/api/a.rs"}), ToolStatus::Succeeded)
+        };
+        let end = |id: &str, seq| item(id, seq, ItemKind::TurnEnd { summary: Default::default() });
+        let items = vec![
+            item("u1", 0, said("Go")),
+            assistant("a1", 1, "Looking."),
+            read("t1", 2),
+            end("e1", 3),
+            item("u2", 4, said("Again")),
+            assistant("b1", 5, "Looking again."),
+            read("t2", 6),
+            assistant("b2", 7, "Testing."),
+            read("t3", 8),
+            assistant("b3", 9, "Fixed."),
+            end("e2", 10),
+        ];
+        let open_fold = |transcript: &Transcript| {
+            transcript
+                .rows()
+                .iter()
+                .find(|row| matches!(row.kind, RowKind::Fold { open: true, .. }))
+                .map(|row| row.id.clone())
+        };
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(items[7..].to_vec());
+        transcript.set_gaps(std::iter::once(0..7).collect());
+        transcript.show_row("b2/0");
+        assert_eq!(open_fold(&transcript).as_deref(), Some("b2/fold"));
+
+        transcript.place(items[..2].to_vec());
+        transcript.set_gaps(std::iter::once(2..7).collect());
+        assert_eq!(open_fold(&transcript).as_deref(), Some("b2/fold"), "the turn before the gap doesn't take it");
+        assert!(transcript.rows().iter().any(|row| row.id == "b2/0"));
+        transcript.place(items[2..7].to_vec());
+        transcript.set_gaps(Vec::new());
+        assert_eq!(open_fold(&transcript).as_deref(), Some("b1/fold"));
+    }
+
+    #[test]
+    fn a_row_brought_into_sight_stays_there_as_the_end_of_its_turn_loads() {
+        let read = |id: &str, seq| {
+            call(id, seq, "Read", serde_json::json!({"file_path": "/srv/api/a.rs"}), ToolStatus::Succeeded)
+        };
+        let mut transcript = Transcript::new("/srv/api");
+        transcript.load(vec![
+            item("u", 0, said("Go")),
+            assistant("a1", 1, "Looking."),
+            read("t1", 2),
+            assistant("a2", 3, "Here it is."),
+            read("t2", 4),
+        ]);
+        transcript.set_gaps(std::iter::once(5..8).collect());
+        assert!(transcript.show_row("a2/0").is_none(), "it shows already");
+
+        transcript.place(vec![
+            assistant("a3", 5, "Fixed."),
+            item("e", 6, ItemKind::TurnEnd { summary: Default::default() }),
+            item("u2", 7, said("Thanks")),
+        ]);
+        transcript.set_gaps(Vec::new());
+        assert_eq!(outline(&transcript)[..3], ["user", "fold open", "Looking."]);
+        assert!(transcript.rows().iter().any(|row| row.id == "a2/0"));
+
+        transcript.toggle("a1/fold");
+        transcript.place(vec![assistant("b1", 8, "Welcome.")]);
+        transcript.show();
+        assert_eq!(outline(&transcript)[..3], ["user", "fold", "Fixed."], "closed by hand, it stays closed");
+    }
+
+    #[test]
+    fn a_row_brought_into_sight_stays_there_as_its_turn_ends_live() {
+        let mut transcript = working_turn();
+        transcript.show_row("a2/0");
+        transcript.upsert(assistant("a3", 8, "Fixed."), true);
+        transcript.upsert(item("e", 9, ItemKind::TurnEnd { summary: Default::default() }), true);
+        assert_eq!(outline(&transcript)[..3], ["user", "fold open", "Looking."]);
     }
 
     #[test]

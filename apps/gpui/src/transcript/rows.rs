@@ -137,10 +137,17 @@ impl RowContext {
         !self.agent && self.side_chat.is_none()
     }
 
-    /// Since when Show in Chat lit the image or the video `media` of the row.
-    pub fn media_lit_at(&self, row_id: &str, media: &str) -> Option<Instant> {
+    /// Since when Show in Chat lit the image or the video `media` of the row. While it waits for the
+    /// picture, it lights once the picture is `shown`.
+    pub fn media_lit_at(&self, row_id: &str, media: &str, shown: bool, cx: &mut App) -> Option<Instant> {
         let lit = self.lit_media.as_ref().filter(|lit| lit.row_id == row_id && lit.media == media)?;
-        Some(lit.at)
+        if lit.at.is_none() && shown {
+            let (view, row_id, media) = (self.view.clone(), row_id.to_string(), media.to_string());
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |view, cx| view.picture_landed(&row_id, &media, cx));
+            });
+        }
+        lit.at
     }
 }
 

@@ -89,11 +89,19 @@ final class AttachedFilesView: FlippedView {
         }
     }
 
-    func light(media id: String) {
-        for (tile, file) in zip(tiles, files.filter(\.pictured)) where file.media == id {
-            tile.lightEdge()
+    /// Rings the tiles of the image or the video once their pictures are there, and then says it lit.
+    func light(media id: String, then lit: @escaping () -> Void) {
+        let pictured = zip(tiles, files.filter(\.pictured))
+        for (tile, file) in pictured where file.media != id { tile.forgetLighting() }
+        let lighting = pictured.filter { $0.1.media == id }.map(\.0)
+        guard !lighting.isEmpty else { return lit() }
+        for (index, tile) in lighting.enumerated() {
+            tile.lightEdge(then: index == 0 ? lit : {})
         }
     }
+
+    /// Another image or video is lit instead: none of the tiles rings for this one anymore.
+    func forgetLighting() { tiles.forEach { $0.forgetLighting() } }
 
     private func open(_ index: Int) {
         let viewed = files.filter(\.pictured).compactMap { $0.viewed(shownIn: shownIn) }
@@ -125,6 +133,8 @@ final class AttachedFilesView: FlippedView {
         private let picture = PictureView()
         private var playButton: OverlayButton!
         private var shown: AttachedFile?
+        /// Its picture is on its way, which a ring waits for.
+        private var loading = false
         private let surface: Surface
 
         init(surface: Surface) {
@@ -162,24 +172,39 @@ final class AttachedFilesView: FlippedView {
             guard file != shown || picture.picture == nil else { return }
             if file != shown { picture.unlightEdge() }
             shown = file
+            loading = false
             guard let id = file.picture else {
                 picture.picture = nil
                 return
             }
             let key = "tile:\(id)"
             show(Pictures.cached(key), key: key)
-            guard picture.picture == nil else { return }
+            guard picture.picture == nil, let owner else { return }
             let maxPixels = AttachedFilesView.tile.width * 2 * Platform.pixelsPerPoint
-            owner?.media(id: id) { [weak self] url in
-                guard let url else { return }
+            loading = true
+            owner.media(id: id) { [weak self] url in
+                guard let url else {
+                    guard let self, self.shown == file else { return }
+                    return self.loaded(nil, key: key)
+                }
                 Pictures.decode(url, id: key, maxPixels: maxPixels) { image in
                     guard let self, self.shown == file else { return }
-                    self.show(image, key: key)
+                    self.loaded(image, key: key)
                 }
             }
         }
 
-        func lightEdge() { picture.lightEdge() }
+        private func loaded(_ image: CGImage?, key: String) {
+            loading = false
+            show(image, key: key)
+            if image == nil { picture.pictureWontCome() }
+        }
+
+        func lightEdge(then lit: @escaping () -> Void) {
+            picture.lightEdge(coming: loading, then: lit)
+        }
+
+        func forgetLighting() { picture.forgetLighting() }
 
         /// Shows the picture, on the checkerboard when it has parts that are seen through.
         private func show(_ image: CGImage?, key: String) {

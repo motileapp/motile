@@ -603,12 +603,12 @@ fun TranscriptView(
         follower.revealed = null
         if (revealIndex < 0) return@LaunchedEffect
         actions.revealing = request.rowID
-        reveal(state, shownEntries, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() }) { holdRevealed(request.rowID) }
+        reveal(state, { shownEntries }, request, actions, listTop[0], with(density) { ReplyOutline.reach.toPx() }) { holdRevealed(request.rowID) }
         holdRevealed(request.rowID)
         actions.revealing = null
-        model.light(request)
+        val waits = model.light(request)
         model.revealed(request.serial)
-        if (ofThread) store.revealed(request.rowID)
+        if (ofThread && !waits) store.revealed(request.rowID)
     }
     LaunchedEffect(state) {
         snapshotFlow { Triple(state.firstVisibleItemIndex, model.earlier, model.version) }.collect { loadEarlierIfNear() }
@@ -1104,22 +1104,25 @@ private fun ContextFromLine(title: String) {
  */
 private suspend fun reveal(
     state: LazyListState,
-    entries: List<Any>,
+    shownEntries: () -> List<Any>,
     request: TranscriptModel.Revealing,
     actions: TranscriptActions,
     listTop: Float,
     outlineReach: Float,
     placed: () -> Unit,
 ) {
-    val index = entries.indexOfFirst { (it as? RowModel)?.id == request.rowID }.takeIf { it >= 0 } ?: return
+    fun indexNow() = shownEntries().indexOfFirst { (it as? RowModel)?.id == request.rowID }.takeIf { it >= 0 }
     // The layout is one with the rows that came with the row.
     withFrameNanos {}
-    if (state.layoutInfo.visibleItemsInfo.none { it.index == index }) {
-        state.scrollToItem(index)
+    val placing = indexNow() ?: return
+    if (state.layoutInfo.visibleItemsInfo.none { it.index == placing }) {
+        state.scrollToItem(placing)
         state.scrollBy(-state.layoutInfo.viewportSize.height * 0.35f)
     }
     placed()
     repeat(3) { withFrameNanos {} }
+    val entries = shownEntries()
+    val index = indexNow() ?: return
     val info = state.layoutInfo
     val outlines = request.lit == RevealLight.Reply
     val reach = if (outlines) outlineReach else 0f

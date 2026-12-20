@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -29,6 +31,7 @@ import app.motile.core.AppStore
 import app.motile.core.AttachedFile
 import app.motile.core.ShownIn
 import app.motile.core.ViewedMedia
+import app.motile.core.revealed
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalPalette
@@ -105,14 +108,17 @@ object AttachedFiles {
 @Composable
 private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, edgeLit: Int?, open: () -> Unit) {
     val store = LocalStore.current
+    val actions = LocalTranscript.current
     val scope = rememberCoroutineScope()
     val key = file.picture?.let { "tile:$it" }
     val maxPixels = with(LocalDensity.current) { (AttachedFiles.tile * 2).roundToPx() }
+    var pictured by remember(key) { mutableStateOf(key == null || PictureCache.cached(key) != null) }
     val picture by produceState(PictureCache.cached(key), key) {
         val id = file.picture ?: return@produceState
         if (value != null || key == null) return@produceState
-        val fetched = store.mediaFile(id) ?: return@produceState
-        value = PictureCache.decode(fetched, key, maxPixels)
+        val fetched = store.mediaFile(id)
+        value = fetched?.let { PictureCache.decode(it, key, maxPixels) }
+        pictured = true
     }
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -127,7 +133,10 @@ private fun Tile(file: AttachedFile, shownIn: ShownIn?, surface: Surface, edgeLi
         // A picture with see-through parts lies on the checkerboard, as an agent's does.
         val checker = PictureCache.ink(key)?.let { PictureCache.checker(it, LocalPalette.current) }
         val box = Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = PictureBox.radius, hides = false)
-        PictureBox(picture, box, checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed, edgeLit = edgeLit) {
+        val rung: (Int) -> Unit = { serial ->
+            if (actions.model.rung(serial)) shownIn?.let { store.revealed(it.row) }
+        }
+        PictureBox(picture, box, checker = checker, viewed = viewed, surface = surface, lit = hovered || pressed, edgeLit = edgeLit, pictured = pictured, rung = rung) {
             if (file.video) OverlayButton(Symbol.Play, "Play", ControlSize.Regular, Modifier.align(Alignment.Center), onClick = open)
         }
     }
