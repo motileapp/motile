@@ -68,16 +68,17 @@ pub struct NewBotForm {
 }
 
 impl NewBotForm {
-    pub fn new(name: String, shape: BotShape, color: BotColor, server_id: Option<String>) -> Self {
+    /// A bot of a face picked at random, made with `access`.
+    pub fn new(name: String, server_id: Option<String>, access: Access) -> Self {
         Self {
             name,
-            shape,
-            color,
+            shape: BotShape::ALL[pick(BotShape::ALL.len())],
+            color: BotColor::ALL[pick(BotColor::ALL.len())],
             server_id,
             model: None,
             agent_account: None,
             effort: None,
-            access: Access::Auto,
+            access,
             picking: false,
             creating: false,
         }
@@ -460,14 +461,22 @@ impl Store {
 
     // Making and changing bots
 
-    /// Opens the New Bot page, named as given.
+    /// Opens the New Bot page, named as given, on the server the last bot was made on.
     pub fn open_new_bot(&mut self, name: String) {
         self.close_route();
         self.set_panel_open(false);
-        let server_id = self.bot_servers().first().map(|server| server.id.clone());
-        let shape = BotShape::ALL[pick(BotShape::ALL.len())];
-        let color = BotColor::ALL[pick(BotColor::ALL.len())];
-        self.bots.new_bot = Some(NewBotForm::new(name, shape, color, server_id));
+        let last = self.preferences.string(preferences::NEW_BOT_SERVER);
+        let servers = self.bot_servers();
+        let server = servers.iter().find(|server| Some(&server.id) == last.as_ref()).or(servers.first());
+        let server_id = server.map(|server| server.id.clone());
+        self.bots.new_bot = Some(self.remembered_new_bot(name, server_id));
+    }
+
+    /// A new bot on `server_id` with the access the last one was made with; it runs the last one's
+    /// model there.
+    pub fn remembered_new_bot(&self, name: String, server_id: Option<String>) -> NewBotForm {
+        let access = self.preferences.get(preferences::NEW_BOT_ACCESS).unwrap_or(Access::Auto);
+        NewBotForm::new(name, server_id, access)
     }
 
     /// The server a new bot is made on: its own, or the first it can be made on.
@@ -476,15 +485,23 @@ impl Store {
         self.server(form.server_id.as_deref().or(first.as_deref()))
     }
 
-    /// What a new bot runs with on `server`: what was picked for it, else the composer's last
-    /// choices there, else the first model offered. It keeps the account only where its model
-    /// runs under it.
+    /// What a new bot runs with on `server`: what was picked for it, else the last bot's there,
+    /// else the composer's last choices there, else the first model offered. It keeps the account
+    /// only where its model runs under it.
     pub fn new_bot_runs(&self, form: &NewBotForm, server: &Server) -> Option<NewBotRuns> {
-        let remembered = |key: String| self.preferences.string(&key);
-        let model = form.model.clone().or_else(|| remembered(preferences::new_model(&server.id)));
-        let account = form.agent_account.clone().or_else(|| remembered(preferences::new_agent_account(&server.id)));
+        let remembered = |bot: String, composer: String| {
+            self.preferences.string(&bot).or_else(|| self.preferences.string(&composer))
+        };
+        let id = &server.id;
+        let model =
+            form.model.clone().or_else(|| remembered(preferences::new_bot_model(id), preferences::new_model(id)));
+        let account = form
+            .agent_account
+            .clone()
+            .or_else(|| remembered(preferences::new_bot_agent_account(id), preferences::new_agent_account(id)));
         let (model, account) = server.runs(model.as_deref(), account.as_deref())?;
-        let effort = form.effort.clone().or_else(|| remembered(preferences::new_effort(&server.id)));
+        let effort =
+            form.effort.clone().or_else(|| remembered(preferences::new_bot_effort(id), preferences::new_effort(id)));
         let effort = (!model.efforts.is_empty()).then(|| match effort {
             Some(effort) if model.efforts.contains(&effort) => effort,
             _ => model.default_effort.clone().unwrap_or_default(),
@@ -520,6 +537,7 @@ impl Store {
             time_zone: time_zone(),
         };
         let server_id = server.id.clone();
+        let made_with = bot.clone();
         self.request_then(&server.id, Request::CreateBot { bot }, move |store, reply: Reply, cx| {
             let made = reply.map(|answer| serde_json::from_value::<Bot>(answer["bot"].clone()));
             match made {
@@ -527,6 +545,7 @@ impl Store {
                     if !store.bots.bots.contains_key(&bot.id) {
                         store.put_bot(motile_core::bots::view(&server_id, &bot, None, false, None));
                     }
+                    store.remember_new_bot(&server_id, &made_with);
                     if from_page {
                         store.bots.new_bot = None;
                     }
@@ -545,6 +564,16 @@ impl Store {
             }
             cx.notify();
         });
+    }
+
+    /// Keeps what a bot was made with for the next one: its server, its access, and its model,
+    /// account and effort on that server.
+    fn remember_new_bot(&mut self, server_id: &str, bot: &NewBot) {
+        self.set_preference(preferences::NEW_BOT_SERVER, server_id);
+        self.set_preference(preferences::NEW_BOT_ACCESS, bot.access);
+        self.set_preference(&preferences::new_bot_model(server_id), &bot.model);
+        self.set_preference(&preferences::new_bot_agent_account(server_id), &bot.agent_account);
+        self.set_preference(&preferences::new_bot_effort(server_id), &bot.effort);
     }
 
     fn stop_creating_bot(&mut self, from_page: bool) {

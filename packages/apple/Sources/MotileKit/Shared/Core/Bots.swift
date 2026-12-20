@@ -431,10 +431,17 @@ extension AppStore {
         closeRoute()
         closePanel()
         loadBotFaces()
+        let remembered = preferences.string("newBot.server")
+        newBot = rememberedNewBot(named: name, on: botServers.first { $0.id == remembered }?.id ?? botServers.first?.id)
+    }
+
+    /// A new bot with the access the last one was made with, on `serverID`, whose last model it runs.
+    func rememberedNewBot(named name: String, on serverID: String?) -> NewBot {
         var bot = NewBot()
         bot.name = name
-        bot.serverID = botServers.first?.id
-        newBot = bot
+        bot.serverID = serverID
+        bot.access = Access(rawValue: preferences.string("newBot.access") ?? "") ?? .auto
+        return bot
     }
 
     /// Makes the new bot on another server, with that server's models.
@@ -446,15 +453,28 @@ extension AppStore {
         newBot?.effort = nil
     }
 
-    /// The model a new bot runs, its account and its effort: those picked for it, else the
-    /// composer's last on its server, else the server's first.
+    /// The model a new bot runs, its account and its effort: those picked for it, else the last
+    /// bot's on its server, else the composer's last there, else the server's first.
     func newBotRuns(_ bot: NewBot, on server: Server) -> (model: ModelInfo?, account: AgentAccount?, effort: String?) {
-        let named = bot.model ?? preferences.string("new.model-\(server.id)")
+        func last(_ name: String) -> String? {
+            preferences.string("newBot.\(name)-\(server.id)") ?? preferences.string("new.\(name)-\(server.id)")
+        }
+        let named = bot.model ?? last("model")
         guard let model = server.models.first(where: { $0.named(named) }) ?? server.models.first else { return (nil, nil, nil) }
-        let remembered = server.account(bot.agentAccount ?? preferences.string("new.agentAccount-\(server.id)"), of: model.agent)
+        let remembered = server.account(bot.agentAccount ?? last("agentAccount"), of: model.agent)
         let account = remembered.flatMap { model.runs(under: $0) ? $0 : nil } ?? server.accounts(of: model.agent).first { model.runs(under: $0) }
-        let effort = model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? preferences.string("new.effort-\(server.id)") ?? "", of: model)
+        let effort = model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? last("effort") ?? "", of: model)
         return (model, account, effort)
+    }
+
+    /// Keeps what the bot was made with for the next one: its server, its access, and its model,
+    /// account and effort on that server.
+    private func rememberNewBot(_ bot: NewBot, on server: Server, runs: (model: ModelInfo?, account: AgentAccount?, effort: String?)) {
+        preferences.set("newBot.server", server.id)
+        preferences.set("newBot.access", bot.access.rawValue)
+        preferences.set("newBot.model-\(server.id)", runs.model?.id)
+        preferences.set("newBot.agentAccount-\(server.id)", runs.account?.id)
+        preferences.set("newBot.effort-\(server.id)", runs.effort)
     }
 
     /// What the New Bot page's model picker chooses for: the bot it makes.
@@ -497,6 +517,7 @@ extension AppStore {
             case .success(let answer):
                 let made = BotInfo(json: (answer.object("bot") ?? [:]).merging(["server_id": server.id]) { kept, _ in kept })
                 if self.bots[made.id] == nil { self.setBot(made) }
+                self.rememberNewBot(bot, on: server, runs: runs)
                 if fromPage { self.newBot = nil }
                 self.show(.thread(made.chatID))
                 self.focusComposer()

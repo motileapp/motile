@@ -631,7 +631,7 @@ struct CommandPanel: View {
                 id: "create-bot-\(server.id)", title: name.isEmpty ? "Name the Bot" : "Create \(name)\(on)",
                 detail: "A face of its own, and its greeting once it is made", icon: .symbol(.botFace)
             ) {
-                store.createBot(NewBot(name: name, serverID: server.id))
+                store.createBot(store.rememberedNewBot(named: name, on: server.id))
             }
             item.off = name.isEmpty
             return item

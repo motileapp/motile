@@ -42,7 +42,7 @@ import app.motile.settings.offlineWord
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import app.motile.core.NewBot
+import app.motile.core.rememberedNewBot
 import app.motile.core.botServers
 import app.motile.core.createBot
 import app.motile.core.openNewBot
@@ -807,7 +807,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                 PanelItem(
                     "create-bot-${server.id}", if (name.isEmpty()) "Name the Bot" else "Create $name$on",
                     "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.BotFace),
-                ) { store.createBot(NewBot(name = name, serverID = server.id)) }.apply { off = name.isEmpty() }
+                ) { store.createBot(store.rememberedNewBot(name, server.id)) }.apply { off = name.isEmpty() }
             }
             return items + PanelItem("choose-face", "Choose a Face", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
                 store.openNewBot(name)

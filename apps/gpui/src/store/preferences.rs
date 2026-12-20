@@ -26,6 +26,9 @@ pub const PULL_REQUEST_METHODS: &str = "pullRequest.methods";
 pub const NEW_ACCESS: &str = "new.access";
 pub const NEW_WORKTREE: &str = "new.worktree";
 pub const NEW_PROJECT: &str = "new.project";
+/// The server the last bot was made on, and its access.
+pub const NEW_BOT_SERVER: &str = "newBot.server";
+pub const NEW_BOT_ACCESS: &str = "newBot.access";
 
 pub fn new_model(server_id: &str) -> String {
     format!("new.model-{server_id}")
@@ -37,6 +40,19 @@ pub fn new_effort(server_id: &str) -> String {
 
 pub fn new_agent_account(server_id: &str) -> String {
     format!("new.agentAccount-{server_id}")
+}
+
+/// The model, account and effort the last bot made on the server runs.
+pub fn new_bot_model(server_id: &str) -> String {
+    format!("newBot.model-{server_id}")
+}
+
+pub fn new_bot_effort(server_id: &str) -> String {
+    format!("newBot.effort-{server_id}")
+}
+
+pub fn new_bot_agent_account(server_id: &str) -> String {
+    format!("newBot.agentAccount-{server_id}")
 }
 
 pub fn new_server(project_key: &str) -> String {
