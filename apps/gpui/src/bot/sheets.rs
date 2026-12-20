@@ -6,7 +6,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::group_settings::names;
-use super::routine::{self, NewRoutineSheet};
+use super::routine::{self, RoutineSheet};
 use super::{MemberList, form_field, member_picker};
 use crate::store::Store;
 use crate::store::bots::NewGroupForm;
@@ -31,7 +31,7 @@ const NEW_GROUP_ORDER: Handlers<BotSheets, String> = Handlers {
 
 pub struct BotSheets {
     store: Entity<Store>,
-    routine: Option<Entity<NewRoutineSheet>>,
+    routine: Option<Entity<RoutineSheet>>,
     /// The new group chat's members, while it is made.
     group_members: MemberList,
     /// The server the new group chat's members were picked of.
@@ -75,11 +75,13 @@ impl BotSheets {
             }
         }
         let store = self.store.read(cx);
-        let routine = store.bots.new_routine.clone().filter(|id| store.bot(id).is_some());
-        let shown = self.routine.as_ref().map(|sheet| sheet.read(cx).bot_id.clone());
+        let bot_id = store.bots.routine_bot.clone().filter(|id| store.bot(id).is_some());
+        let routine = bot_id.map(|bot_id| (bot_id, store.bots.editing_routine.clone()));
+        let shown = self.routine.as_ref().map(|sheet| sheet.read(cx).shows());
         if routine != shown {
             let store = self.store.clone();
-            self.routine = routine.map(|bot_id| cx.new(|cx| NewRoutineSheet::new(store, bot_id, window, cx)));
+            self.routine = routine
+                .map(|(bot_id, routine_id)| cx.new(|cx| RoutineSheet::new(store, bot_id, routine_id, window, cx)));
         }
     }
 
@@ -240,7 +242,7 @@ impl Render for BotSheets {
         div()
             .absolute()
             .when_some(routine, |sheets, (sheet, leaving)| {
-                let close = self.closing(|store| store.bots.new_routine = None);
+                let close = self.closing(Store::close_routine_form);
                 sheets.child(modal("new-routine", sheet, close).width(routine::WIDTH).leaving(leaving))
             })
             .when_some(new_group, |sheets, (form, leaving)| {

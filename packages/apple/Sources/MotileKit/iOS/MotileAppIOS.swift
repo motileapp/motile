@@ -259,7 +259,7 @@ private enum RootSheet: Identifiable {
     case moveThread(MoveThreadChoice)
     case newBot
     case botSettings(BotInfo)
-    case newRoutine(BotInfo)
+    case routine(BotInfo, RoutineInfo?)
     case newGroup
     case groupSettings(GroupInfo)
     case botCard(BotInfo)
@@ -283,7 +283,7 @@ private enum RootSheet: Identifiable {
         case .moveThread(let choice): "move-\(choice.id)"
         case .newBot: "new-bot"
         case .botSettings(let bot): "bot-settings-\(bot.id)"
-        case .newRoutine(let bot): "new-routine-\(bot.id)"
+        case .routine(let bot, let routine): "routine-\(bot.id)-\(routine?.id ?? "new")"
         case .newGroup: "new-group"
         case .groupSettings(let group): "group-settings-\(group.id)"
         case .botCard(let bot): "bot-card-\(bot.id)"
@@ -354,8 +354,8 @@ struct RootView: View {
                     NewBotSheet()
                 case .botSettings(let bot):
                     BotSettingsView(bot: bot)
-                case .newRoutine(let bot):
-                    NewRoutineForm(bot: bot)
+                case .routine(let bot, let routine):
+                    RoutineForm(bot: bot, routine: routine)
                 case .newGroup:
                     NewGroupView()
                 case .groupSettings(let group):
@@ -404,7 +404,7 @@ struct RootView: View {
             if let choice = store.movingThread { return .moveThread(choice) }
             if store.newBot != nil { return .newBot }
             if let bot = store.bot(store.editingBotID) { return .botSettings(bot) }
-            if let bot = store.bot(store.newRoutineBotID) { return .newRoutine(bot) }
+            if let bot = store.bot(store.routineBotID) { return .routine(bot, bot.routines.first { $0.id == store.editingRoutineID }) }
             if store.newGroup != nil { return .newGroup }
             if let group = store.group(store.editingGroupID) { return .groupSettings(group) }
             if store.showsAddServer { return .addServer }
@@ -428,7 +428,7 @@ struct RootView: View {
             if store.movingThread != nil { return store.movingThread = nil }
             if store.newBot != nil { return store.newBot = nil }
             if store.editingBotID != nil { return store.editingBotID = nil }
-            if store.newRoutineBotID != nil { return store.newRoutineBotID = nil }
+            if store.routineBotID != nil { return store.closeRoutineForm() }
             if store.newGroup != nil { return store.newGroup = nil }
             if store.editingGroupID != nil { return store.editingGroupID = nil }
             if store.showsAddServer { return store.showsAddServer = false }

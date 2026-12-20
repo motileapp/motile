@@ -14,7 +14,7 @@ use crate::models::Server;
 use crate::store::bots::{NewBotForm, NewBotRuns};
 use crate::store::{ModelChoices, Store, model_choices};
 use crate::theme::{self, ControlSize, colors};
-use crate::ui::bot_face::{bot_face, face_color};
+use crate::ui::bot_face::{Mood, face_color, moving_face};
 use crate::ui::menu::Anchor;
 use crate::ui::{ActionButton, InputField};
 
@@ -232,7 +232,7 @@ impl NewBotRoute {
                 .flex_col()
                 .items_center()
                 .gap(px(24.))
-                .child(bot_face(&drawing(form.shape), tint, FACE))
+                .child(moving_face(&drawing(form.shape), tint, FACE, Mood::Eager))
                 .child(picker)
                 .child(
                     div()

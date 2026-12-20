@@ -1,31 +1,40 @@
-//! A routine made by hand: its name, what the bot is told, and when it runs. The Mac app's
-//! `NewRoutineForm`.
+//! A routine made or changed by hand: its name, what the bot is told, and when it runs. The Mac
+//! app's `RoutineForm`.
 
 use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_protocol::wire::{Day, MissedRuns, NewRoutine, Trigger, WatchCheck};
+use motile_core::bots::RoutineView;
+use motile_protocol::wire::{Day, MissedRuns, NewRoutine, RoutineChange, Trigger, WatchCheck};
 
 use super::form_field;
 use crate::store::Store;
+use crate::store::bots::time_zone;
 use crate::theme::TextSize;
+use crate::ui::modal::room;
+use crate::ui::parts::FadingScroll;
 use crate::ui::{ActionButton, InputField, Segmented, Select, TextArea, sharing, text_area_state};
 
 pub const WIDTH: f32 = 480.;
 const WHEN: [&str; 4] = ["Every Day", "Weekly", "Repeating", "Watch"];
-const INTERVALS: [(u32, &str); 6] = [
+const INTERVALS: [(u32, &str); 9] = [
     (15, "Every 15 Min"),
     (30, "Every 30 Min"),
     (60, "Every Hour"),
     (120, "Every 2 Hours"),
     (360, "Every 6 Hours"),
     (720, "Every 12 Hours"),
+    (1440, "Every 24 Hours"),
+    (2880, "Every 48 Hours"),
+    (4320, "Every 72 Hours"),
 ];
 
-pub struct NewRoutineSheet {
+pub struct RoutineSheet {
     store: Entity<Store>,
-    pub bot_id: String,
+    bot_id: String,
     bot_name: String,
+    /// The routine it changes, as it was when it opened; none when it makes a new one.
+    routine: Option<RoutineView>,
     name: Entity<InputState>,
     prompt: Entity<TextareaState>,
     time: Entity<InputState>,
@@ -47,13 +56,24 @@ fn clock(time: &str) -> Option<String> {
     (hour < 24 && minute < 60).then(|| format!("{hour:02}:{minute:02}"))
 }
 
-impl NewRoutineSheet {
-    pub fn new(store: Entity<Store>, bot_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let bot_name = store.read(cx).bot(&bot_id).map(|view| view.bot.name.clone()).unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Check the deploys"));
+impl RoutineSheet {
+    pub fn new(
+        store: Entity<Store>,
+        bot_id: String,
+        routine_id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let bot = store.read(cx).bot(&bot_id);
+        let bot_name = bot.map(|view| view.bot.name.clone()).unwrap_or_default();
+        let routine = routine_id.and_then(|id| bot?.routines.iter().find(|view| view.routine.id == id).cloned());
+        let shown = Shown::of(routine.as_ref());
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Check the deploys").default_value(&shown.name));
         let prompt = text_area_state("Check last night's deploys and tell me how they went.", 3, 8, window, cx);
-        let time = cx.new(|cx| InputState::new(window, cx).placeholder("9:00").default_value("09:00"));
-        let check = cx.new(|cx| InputState::new(window, cx).placeholder("git log -1 --format=%h"));
+        prompt.update(cx, |prompt, cx| prompt.set_value(shown.prompt.clone(), window, cx));
+        let time = cx.new(|cx| InputState::new(window, cx).placeholder("9:00").default_value(&shown.at));
+        let check =
+            cx.new(|cx| InputState::new(window, cx).placeholder("git log -1 --format=%h").default_value(&shown.check));
         name.update(cx, |name, cx| name.focus(window, cx));
         let mut subscriptions: Vec<Subscription> = [&name, &time, &check]
             .into_iter()
@@ -74,13 +94,14 @@ impl NewRoutineSheet {
             store,
             bot_id,
             bot_name,
+            routine,
             name,
             prompt,
             time,
             check,
-            when: 0,
-            days: vec![Day::Mon],
-            minutes: 60,
+            when: shown.when,
+            days: shown.days,
+            minutes: shown.minutes,
             creating: false,
             _subscriptions: subscriptions,
         }
@@ -117,35 +138,61 @@ impl NewRoutineSheet {
         Some(NewRoutine { id: None, name, prompt, trigger, time_zone: None, missed: MissedRuns::default() })
     }
 
+    /// The bot and the routine it shows, which the sheets compare with the store's.
+    pub fn shows(&self) -> (String, Option<String>) {
+        (self.bot_id.clone(), self.routine.as_ref().map(|view| view.routine.id.clone()))
+    }
+
+    /// What of the routine it changes differs, with the device's zone when its times do.
+    fn change(&self, made: NewRoutine) -> Option<RoutineChange> {
+        let view = self.routine.as_ref()?;
+        let was = &view.routine;
+        let moved = made.trigger != view.shown_trigger;
+        Some(RoutineChange {
+            name: (made.name != was.name).then_some(made.name),
+            prompt: (made.prompt != was.prompt).then_some(made.prompt),
+            time_zone: moved.then(time_zone),
+            trigger: moved.then_some(made.trigger),
+            ..Default::default()
+        })
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
         if self.creating {
             return;
         }
-        let Some(routine) = self.routine(cx) else { return };
+        let Some(made) = self.routine(cx) else { return };
+        let sheet = cx.weak_entity();
+        let done = move |store: &mut Store, done: bool, cx: &mut Context<Store>| {
+            let _ = sheet.update(cx, |sheet, cx| {
+                sheet.creating = false;
+                cx.notify();
+            });
+            if done {
+                store.close_routine_form();
+            }
+        };
+        let bot_id = self.bot_id.clone();
+        match self.change(made.clone()) {
+            None => self.store.update(cx, |store, _| store.create_routine(&bot_id, made, done)),
+            Some(change) if change == RoutineChange::default() => return self.close(cx),
+            Some(change) => {
+                let routine_id = self.shows().1.unwrap_or_default();
+                self.store.update(cx, |store, _| store.update_routine(&bot_id, &routine_id, change, done))
+            }
+        }
         self.creating = true;
-        let (bot_id, sheet) = (self.bot_id.clone(), cx.weak_entity());
-        self.store.update(cx, |store, _| {
-            store.create_routine(&bot_id, routine, move |store, made, cx| {
-                let _ = sheet.update(cx, |sheet, cx| {
-                    sheet.creating = false;
-                    cx.notify();
-                });
-                if made {
-                    store.bots.new_routine = None;
-                }
-            })
-        });
         cx.notify();
     }
 
     fn close(&self, cx: &mut App) {
         self.store.update(cx, |store, cx| {
-            store.bots.new_routine = None;
+            store.close_routine_form();
             cx.notify();
         });
     }
 
-    fn change<F: Fn(&mut Self, usize) + 'static>(
+    fn changing<F: Fn(&mut Self, usize) + 'static>(
         cx: &Context<Self>,
         change: F,
     ) -> impl Fn(usize, &mut Window, &mut App) + 'static + use<F> {
@@ -158,20 +205,31 @@ impl NewRoutineSheet {
         }
     }
 
+    /// The intervals offered, with the routine's own when it is none of them.
+    fn intervals(&self) -> Vec<(u32, String)> {
+        let mut intervals: Vec<(u32, String)> =
+            INTERVALS.iter().map(|(minutes, label)| (*minutes, label.to_string())).collect();
+        if !intervals.iter().any(|(minutes, _)| *minutes == self.minutes) {
+            intervals.push((self.minutes, format!("Every {} Min", self.minutes)));
+        }
+        intervals
+    }
+
     fn interval(&self, cx: &Context<Self>) -> Select {
-        let options = INTERVALS.iter().map(|(_, label)| SharedString::from(*label)).collect();
-        Select::new("routine-interval", options, INTERVALS.iter().position(|(minutes, _)| *minutes == self.minutes))
-            .on_select(Self::change(cx, |sheet, index| {
-                let Some((minutes, _)) = INTERVALS.get(index) else { return };
-                sheet.minutes = *minutes;
-            }))
+        let intervals = self.intervals();
+        let options = intervals.iter().map(|(_, label)| SharedString::from(label.clone())).collect();
+        let picked = intervals.iter().position(|(minutes, _)| *minutes == self.minutes);
+        Select::new("routine-interval", options, picked).on_select(Self::changing(cx, move |sheet, index| {
+            let Some((minutes, _)) = intervals.get(index) else { return };
+            sheet.minutes = *minutes;
+        }))
     }
 
     fn days(&self, cx: &Context<Self>) -> Segmented {
         let titles = Day::ALL.into_iter().map(|day| SharedString::from(day_title(day))).collect();
         let picked =
             Day::ALL.into_iter().enumerate().filter(|(_, day)| self.days.contains(day)).map(|(index, _)| index);
-        Segmented::many("routine-days", titles, picked.collect()).fills(true).on_select(Self::change(
+        Segmented::many("routine-days", titles, picked.collect()).fills(true).on_select(Self::changing(
             cx,
             |sheet, index| {
                 let Some(day) = Day::ALL.get(index).copied() else { return };
@@ -199,7 +257,45 @@ fn day_title(day: Day) -> &'static str {
     }
 }
 
-impl NewRoutineSheet {
+/// What the form starts with: the routine's own, or a new one's.
+struct Shown {
+    name: String,
+    prompt: String,
+    when: usize,
+    at: String,
+    days: Vec<Day>,
+    minutes: u32,
+    check: String,
+}
+
+impl Shown {
+    fn of(routine: Option<&RoutineView>) -> Self {
+        let mut shown = Self {
+            name: String::new(),
+            prompt: String::new(),
+            when: 0,
+            at: "09:00".into(),
+            days: vec![Day::Mon],
+            minutes: 60,
+            check: String::new(),
+        };
+        let Some(view) = routine else { return shown };
+        shown.name = view.routine.name.clone();
+        shown.prompt = view.routine.prompt.clone();
+        match &view.shown_trigger {
+            Trigger::Daily { at } => shown.at = at.clone(),
+            Trigger::Weekly { days, at } => (shown.when, shown.days, shown.at) = (1, days.clone(), at.clone()),
+            Trigger::Every { minutes } => (shown.when, shown.minutes) = (2, *minutes),
+            Trigger::Watch { check, every_minutes } => {
+                (shown.when, shown.check, shown.minutes) = (3, check.text().to_string(), *every_minutes)
+            }
+            Trigger::Unknown => {}
+        }
+        shown
+    }
+}
+
+impl RoutineSheet {
     /// The time of day, typed or stepped a quarter of an hour at a time, as a time picker does.
     fn time_field(&self, cx: &Context<Self>) -> Div {
         let sheet = cx.weak_entity();
@@ -227,12 +323,12 @@ fn stepped(time: &str, by: i32) -> String {
     format!("{:02}:{:02}", next / 60, next % 60)
 }
 
-impl Render for NewRoutineSheet {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl Render for RoutineSheet {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let when =
             Segmented::new("routine-when", WHEN.iter().map(|title| SharedString::from(*title)).collect(), self.when)
                 .fills(true)
-                .on_select(Self::change(cx, |sheet, index| sheet.when = index));
+                .on_select(Self::changing(cx, |sheet, index| sheet.when = index));
         let at = || form_field("At", None, self.time_field(cx), cx);
         let timing: Vec<AnyElement> = match self.when {
             0 => vec![at().into_any_element()],
@@ -254,12 +350,11 @@ impl Render for NewRoutineSheet {
         };
         let (cancel, create) = (cx.weak_entity(), cx.weak_entity());
         let ready = self.routine(cx).is_some();
-        div()
-            .p(px(20.))
+        let editing = self.routine.is_some();
+        let fields = div()
             .flex()
             .flex_col()
             .gap(px(16.))
-            .child(div().text_size(TextSize::Lg).font_weight(FontWeight::SEMIBOLD).child("New Routine"))
             .child(form_field("Name", None, InputField::new(&self.name), cx))
             .child(form_field(
                 format!("What {} does", self.bot_name),
@@ -268,7 +363,19 @@ impl Render for NewRoutineSheet {
                 cx,
             ))
             .child(form_field("When", None, when, cx))
-            .children(timing)
+            .children(timing);
+        div()
+            .p(px(20.))
+            .max_h(room(window))
+            .flex()
+            .flex_col()
+            .gap(px(16.))
+            .child(div().text_size(TextSize::Lg).font_weight(FontWeight::SEMIBOLD).child(if editing {
+                "Edit Routine"
+            } else {
+                "New Routine"
+            }))
+            .child(FadingScroll::new("routine-fields", f32::from(room(window))).shrinks().child(fields))
             .child(
                 div()
                     .pt(px(4.))
@@ -280,7 +387,7 @@ impl Render for NewRoutineSheet {
                         },
                     ))
                     .child(
-                        ActionButton::new("routine-create", "Create Routine")
+                        ActionButton::new("routine-create", if editing { "Save" } else { "Create Routine" })
                             .primary()
                             .pending(self.creating)
                             .disabled(!ready)

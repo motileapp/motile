@@ -511,8 +511,10 @@ final class AppStore {
     var editingBotID: String?
     /// The bot whose @mention chip was tapped, which its sheet shows on iOS.
     var chipBotID: String?
-    /// The bot the New Routine form makes a routine for.
-    var newRoutineBotID: String?
+    /// The bot whose routine form is open.
+    var routineBotID: String?
+    /// The routine that form changes; none when it makes a new one.
+    var editingRoutineID: String?
     /// The bot that waits for the user to say it may be deleted.
     var deletingBot: BotInfo?
     /// The bot's page that is open, beside its chat on a Mac and over it on a phone.

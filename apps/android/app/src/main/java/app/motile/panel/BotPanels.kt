@@ -99,6 +99,11 @@ import app.motile.ui.Text
 import app.motile.ui.TextArea
 import app.motile.ui.beside
 import app.motile.ui.fadesHiddenSides
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import app.motile.core.openRoutineForm
+import app.motile.ui.HoverHighlight
 
 /**
  * A chat's tabs, always the same few: sharing the strip, each at least as wide as it needs, with their titles beside their icons
@@ -279,7 +284,7 @@ fun BotRoutinesSurface(bot: BotInfo) {
             Text(if (bot.routines.size == 1) "1 routine" else "${bot.routines.size} routines", size = TextSize.Xs, weight = FontWeight.Medium, color = LocalPalette.current.mutedForeground)
             Spacer(Modifier.weight(1f))
             ActionButton("New", Symbol.Plus, help = "New routine", variant = ButtonVariant.Ghost, disabled = bot.deleting || bot.outOfReach) {
-                store.newRoutineBotID = bot.id
+                store.openRoutineForm(bot)
             }
         }
         if (bot.routines.isEmpty()) return PanelMessage("No routines yet. Ask ${bot.name} to do something on a schedule, or make one here.")
@@ -289,31 +294,39 @@ fun BotRoutinesSurface(bot: BotInfo) {
     }
 }
 
-/** A routine: its symbol, its name, when it runs, how it last went and when it runs next, and its switch. A hold offers to run or delete it. */
+/** A routine: its symbol, its name, when it runs, how it last went and when it runs next, and its switch. A tap opens its form; a hold offers to edit, run or delete it. */
 @Composable
 private fun RoutineRow(bot: BotInfo, routine: RoutineInfo) {
     val store = LocalStore.current
     val palette = LocalPalette.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val hovering by interaction.collectIsHoveredAsState()
     ContextMenuArea(
         items = {
+            item("Edit") { store.openRoutineForm(bot, routine) }
             item("Run Now", disabled = routine.running) { store.runRoutine(routine, bot) }
             if (!routine.builtIn) item("Delete", destructive = true) { store.deleteRoutine(routine, bot) }
         },
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "${routine.name}, ${routine.triggerText}" },
+        onClick = { store.openRoutineForm(bot, routine) },
+        interaction = interaction,
     ) {
-        val status = when {
-            routine.paused -> palette.warning
-            routine.running -> palette.process
-            else -> palette.mutedStrongerForeground
-        }
-        PanelItemRow(
-            routine.symbol, routine.name,
-            listOf(PanelItemLine(routine.triggerText), PanelItemLine(routine.statusLine, status)),
-            iconColor = if (routine.enabled) palette.foreground else palette.mutedStrongerForeground,
-            titleColor = if (routine.enabled) palette.foreground else palette.mutedForeground,
-            maxLines = 2,
-        ) {
-            Switch(routine.enabled, { store.setRoutine(routine, bot, it) })
+        HoverHighlight(Modifier.fillMaxWidth(), lit = pressed, hovered = hovering, inset = panelRowMargin) {
+            val status = when {
+                routine.paused -> palette.warning
+                routine.running -> palette.process
+                else -> palette.mutedStrongerForeground
+            }
+            PanelItemRow(
+                routine.symbol, routine.name,
+                listOf(PanelItemLine(routine.triggerText), PanelItemLine(routine.statusLine, status)),
+                iconColor = if (routine.enabled) palette.foreground else palette.mutedStrongerForeground,
+                titleColor = if (routine.enabled) palette.foreground else palette.mutedForeground,
+                maxLines = 2,
+            ) {
+                Switch(routine.enabled, { store.setRoutine(routine, bot, it) })
+            }
         }
     }
 }

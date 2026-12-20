@@ -13,6 +13,8 @@ const CHECK_CHARS: usize = 40;
 pub struct RoutineView {
     #[serde(flatten)]
     pub routine: Routine,
+    /// Its trigger with its times on the device's clock, as the form to change it shows them.
+    pub shown_trigger: Trigger,
     /// "Every day at 2:00", "Mondays at 9:00", "Every 15 min", "When curl … changes · every 15 min".
     pub trigger_text: String,
     /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
@@ -46,8 +48,9 @@ pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &T
         Some(at) if routine.enabled && !running => Some(format!("Next: {}", when_next(at, now, zone))),
         _ => None,
     };
-    let trigger_text = trigger_text(&on_device_clock(routine, now, device), hour12);
-    RoutineView { routine: routine.clone(), trigger_text, status_text, next_text, running, paused }
+    let shown_trigger = on_device_clock(routine, now, device);
+    let trigger_text = trigger_text(&shown_trigger, hour12);
+    RoutineView { routine: routine.clone(), shown_trigger, trigger_text, status_text, next_text, running, paused }
 }
 
 /// A watch checked since its last run ended, which still shows when it failed.

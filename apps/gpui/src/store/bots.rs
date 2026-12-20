@@ -10,7 +10,7 @@ use motile_core::bots::groups::GroupView;
 use motile_core::bots::{BotSection, BotView};
 use motile_protocol::wire::{
     Access, AgentAccount, Bot, BotChange, BotColor, BotFace, BotFile, BotShape, GroupChange, MemoryFile, MemoryVersion,
-    ModelInfo, NewBot, NewGroup, NewRoutine, Request,
+    ModelInfo, NewBot, NewGroup, NewRoutine, Request, RoutineChange,
 };
 
 use super::sidebar::UNDO_FOR;
@@ -26,8 +26,10 @@ pub struct Bots {
     pub new_bot: Option<NewBotForm>,
     /// The bot whose settings are open.
     pub editing: Option<String>,
-    /// The bot the New Routine form makes a routine for.
-    pub new_routine: Option<String>,
+    /// The bot whose routine form is open.
+    pub routine_bot: Option<String>,
+    /// The routine that form changes; none when it makes a new one.
+    pub editing_routine: Option<String>,
     /// The bot that waits for the user to say it may be deleted.
     pub deleting: Option<String>,
     /// The New Group Chat form, while it is open.
@@ -240,7 +242,7 @@ impl Store {
     /// Takes the bot out of every list and out of view.
     fn hide_bot(&mut self, bot_id: &str, cx: &mut Context<Self>) {
         let Some(view) = self.bots.bots.remove(bot_id) else { return };
-        for id in [&mut self.bots.editing, &mut self.bots.new_routine, &mut self.bots.deleting] {
+        for id in [&mut self.bots.editing, &mut self.bots.routine_bot, &mut self.bots.deleting] {
             if id.as_deref() == Some(bot_id) {
                 *id = None;
             }
@@ -678,6 +680,37 @@ impl Store {
         let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
         let (bot_id, routine_id) = (bot_id.to_string(), routine_id.to_string());
         self.request(&server_id, Request::DeleteRoutine { bot_id, routine_id });
+    }
+
+    /// Opens the routine form on the routine, or on a new one.
+    pub fn open_routine_form(&mut self, bot_id: &str, routine_id: Option<&str>) {
+        self.bots.routine_bot = Some(bot_id.to_string());
+        self.bots.editing_routine = routine_id.map(str::to_string);
+    }
+
+    pub fn close_routine_form(&mut self) {
+        self.bots.routine_bot = None;
+        self.bots.editing_routine = None;
+    }
+
+    /// Changes what `change` says of the routine. `done` hears whether its server took it.
+    pub fn update_routine(
+        &mut self,
+        bot_id: &str,
+        routine_id: &str,
+        change: RoutineChange,
+        done: impl FnOnce(&mut Store, bool, &mut Context<Store>) + 'static,
+    ) {
+        let Some(server_id) = self.bot(bot_id).map(|bot| bot.server_id.clone()) else { return };
+        let request = Request::UpdateRoutine { bot_id: bot_id.to_string(), routine_id: routine_id.to_string(), change };
+        self.request_then(&server_id, request, move |store, reply, cx| {
+            let changed = reply.is_ok();
+            if let Err(error) = reply {
+                store.fail(error);
+            }
+            done(store, changed, cx);
+            cx.notify();
+        });
     }
 
     /// Makes a routine for the bot. `done` hears whether its server took it.

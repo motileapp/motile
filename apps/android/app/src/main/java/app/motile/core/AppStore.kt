@@ -483,8 +483,10 @@ class AppStore(private val context: Context) {
     var newBot by mutableStateOf<NewBot?>(null)
     /** The bot whose settings are open. */
     var editingBotID by mutableStateOf<String?>(null)
-    /** The bot the New Routine form makes a routine for. */
-    var newRoutineBotID by mutableStateOf<String?>(null)
+    /** The bot whose routine form is open. */
+    var routineBotID by mutableStateOf<String?>(null)
+    /** The routine that form changes; none when it makes a new one. */
+    var editingRoutineID by mutableStateOf<String?>(null)
     /** The bot that waits for the user to say it may be deleted. */
     var deletingBot by mutableStateOf<BotInfo?>(null)
     /** The bot's page that is open, over its chat. */

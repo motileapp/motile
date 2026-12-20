@@ -12,7 +12,7 @@ struct BotRoutinesSurface: View {
                     .font(.ui(.xs, weight: .medium))
                     .foregroundStyle(Color.themeMutedForeground)
                 Spacer(minLength: 4)
-                ActionButton("New", icon: .plus, help: "New routine", variant: .ghost) { store.newRoutineBotID = bot.id }
+                ActionButton("New", icon: .plus, help: "New routine", variant: .ghost) { store.openRoutineForm(of: bot) }
                     .disabled(bot.deleting || bot.outOfReach)
             }
             if bot.routines.isEmpty {
@@ -32,13 +32,28 @@ struct BotRoutinesSurface: View {
     }
 }
 
-/// A routine: its symbol, its name, when it runs, how it last went and when it runs next, and its switch.
+/// A routine: its symbol, its name, when it runs, how it last went and when it runs next, and its
+/// switch. It opens the routine's form.
 private struct RoutineRow: View {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
     let routine: RoutineInfo
 
     var body: some View {
+        Button { store.openRoutineForm(routine, of: bot) } label: { row }
+            .buttonStyle(.highlight(inset: panelRowMargin))
+            .accessibilityLabel("\(routine.name), \(routine.triggerText)")
+            .contextMenu {
+                Button("Edit") { store.openRoutineForm(routine, of: bot) }
+                Button("Run Now") { store.runRoutine(routine, of: bot) }
+                    .disabled(routine.running)
+                if !routine.builtIn {
+                    Button("Delete", role: .destructive) { store.deleteRoutine(routine, of: bot) }
+                }
+            }
+    }
+
+    private var row: some View {
         PanelItemRow(
             icon: routine.symbol, iconColor: routine.enabled ? .themeForeground : .themeMutedStrongerForeground,
             title: routine.name, titleColor: routine.enabled ? .themeForeground : .themeMutedForeground,
@@ -54,20 +69,16 @@ private struct RoutineRow: View {
             Switch(isOn: Binding(get: { routine.enabled }, set: { store.setRoutine(routine, of: bot, enabled: $0) }))
                 .accessibilityLabel(routine.enabled ? "Switch \(routine.name) off" : "Switch \(routine.name) on")
         }
-        .contentShape(Rectangle())
-        .contextMenu {
-            Button("Run Now") { store.runRoutine(routine, of: bot) }
-                .disabled(routine.running)
-            if !routine.builtIn {
-                Button("Delete", role: .destructive) { store.deleteRoutine(routine, of: bot) }
-            }
-        }
     }
 }
 
 /// When a new routine runs.
 private enum RoutineWhen: String, CaseIterable {
     case daily, weekly, every, watch
+
+    init(kind: String) {
+        self = Self(rawValue: kind) ?? .daily
+    }
 
     var title: String {
         switch self {
@@ -79,32 +90,56 @@ private enum RoutineWhen: String, CaseIterable {
     }
 }
 
-/// A routine made by hand: its name, what the bot is told, and when it runs. Asking the bot in its
-/// chat makes the same.
-struct NewRoutineForm: View {
+/// A routine made or changed by hand: its name, what the bot is told, and when it runs. Asking the
+/// bot in its chat does the same.
+struct RoutineForm: View {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
-    @State private var name = ""
-    @State private var prompt = ""
-    @State private var when = RoutineWhen.daily
-    @State private var time = "09:00"
-    @State private var days: Set<String> = ["mon"]
-    @State private var minutes = 60
-    @State private var check = ""
+    /// The routine it changes; none when it makes a new one.
+    let routine: RoutineInfo?
+    @State private var name: String
+    @State private var prompt: String
+    @State private var when: RoutineWhen
+    @State private var time: String
+    @State private var days: Set<String>
+    @State private var minutes: Int
+    @State private var check: String
     @State private var creating = false
 
+    init(bot: BotInfo, routine: RoutineInfo?) {
+        self.bot = bot
+        self.routine = routine
+        let schedule = routine?.schedule
+        _name = State(initialValue: routine?.name ?? "")
+        _prompt = State(initialValue: routine?.prompt ?? "")
+        _when = State(initialValue: routine.map { RoutineWhen(kind: $0.kind) } ?? .daily)
+        _time = State(initialValue: schedule.flatMap { $0.at.isEmpty ? nil : $0.at } ?? "09:00")
+        _days = State(initialValue: Set(schedule?.days ?? []).isEmpty ? ["mon"] : Set(schedule?.days ?? []))
+        _minutes = State(initialValue: schedule.flatMap { $0.minutes > 0 ? $0.minutes : nil } ?? 60)
+        _check = State(initialValue: schedule?.check ?? "")
+    }
+
+    /// The intervals offered, with the routine's own when it is none of them.
+    private var intervals: [(Int, String)] {
+        Self.offered.contains { $0.0 == minutes } ? Self.offered : Self.offered + [(minutes, "Every \(minutes) Min")]
+    }
+
+    private var title: String { routine == nil ? "New Routine" : "Edit Routine" }
+
     private static let days = [("mon", "Mon"), ("tue", "Tue"), ("wed", "Wed"), ("thu", "Thu"), ("fri", "Fri"), ("sat", "Sat"), ("sun", "Sun")]
-    private static let intervals = [(15, "Every 15 Min"), (30, "Every 30 Min"), (60, "Every Hour"), (120, "Every 2 Hours"), (360, "Every 6 Hours"), (720, "Every 12 Hours")]
+    private static let offered = [(15, "Every 15 Min"), (30, "Every 30 Min"), (60, "Every Hour"), (120, "Every 2 Hours"), (360, "Every 6 Hours"), (720, "Every 12 Hours"), (1440, "Every 24 Hours"), (2880, "Every 48 Hours"), (4320, "Every 72 Hours")]
 
     var body: some View {
         #if os(macOS)
         VStack(alignment: .leading, spacing: 16) {
-            Text("New Routine")
+            Text(title)
                 .font(.ui(.lg, weight: .semibold))
-            fields
+            FadingScroll(maxHeight: .infinity) {
+                VStack(alignment: .leading, spacing: 16) { fields }
+            }
             HStack(spacing: 0) {
                 Spacer()
-                ActionButton("Cancel", variant: .ghost, margin: .sharing(8, at: 0, of: 2)) { store.newRoutineBotID = nil }
+                ActionButton("Cancel", variant: .ghost, margin: .sharing(8, at: 0, of: 2)) { store.closeRoutineForm() }
                     .keyboardShortcut(.cancelAction)
                 create
                     .keyboardShortcut(.defaultAction)
@@ -134,12 +169,12 @@ struct NewRoutineForm: View {
                 schedule
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("New Routine")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
                 ToolbarItem(placement: .confirmationAction) {
-                    SheetConfirmButton(help: "Create routine", pending: creating) { submit() }
+                    SheetConfirmButton(help: routine == nil ? "Create routine" : "Save routine", pending: creating) { submit() }
                         .disabled(!complete)
                 }
             }
@@ -193,7 +228,7 @@ struct NewRoutineForm: View {
 
     private var intervalPicker: some View {
         Picker("How often", selection: $minutes) {
-            ForEach(Self.intervals, id: \.0) { Text($0.1).tag($0.0) }
+            ForEach(intervals, id: \.0) { Text($0.1).tag($0.0) }
         }
     }
     #endif
@@ -214,7 +249,7 @@ struct NewRoutineForm: View {
 
     #if os(macOS)
     private var create: some View {
-        ActionButton("Create Routine", variant: .primary, pending: creating, margin: .sharing(8, at: 1, of: 2)) { submit() }
+        ActionButton(routine == nil ? "Create Routine" : "Save", variant: .primary, pending: creating, margin: .sharing(8, at: 1, of: 2)) { submit() }
             .disabled(!complete)
     }
 
@@ -241,7 +276,7 @@ struct NewRoutineForm: View {
     }
 
     private var intervalSelect: some View {
-        Select(Self.intervals.map(\.1), selected: Self.intervals.firstIndex { $0.0 == minutes }) { minutes = Self.intervals[$0].0 }
+        Select(intervals.map(\.1), selected: intervals.firstIndex { $0.0 == minutes }) { minutes = intervals[$0].0 }
     }
 
     private var atField: some View {
@@ -276,12 +311,39 @@ struct NewRoutineForm: View {
 
     private func submit() {
         guard let trigger else { return }
-        creating = true
-        let routine: JSON = ["name": name.trimmingCharacters(in: .whitespaces), "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines), "trigger": trigger]
-        store.createRoutine(routine, for: bot) { made in
-            creating = false
-            guard made else { return }
-            store.newRoutineBotID = nil
+        let name = name.trimmingCharacters(in: .whitespaces)
+        let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let routine else {
+            creating = true
+            store.createRoutine(["name": name, "prompt": prompt, "trigger": trigger], for: bot, done: finished)
+            return
         }
+        var change: JSON = [:]
+        if name != routine.name { change["name"] = name }
+        if prompt != routine.prompt { change["prompt"] = prompt }
+        if scheduleChanged(from: routine) {
+            change["trigger"] = trigger
+            change["time_zone"] = TimeZone.current.identifier
+        }
+        guard !change.isEmpty else { return store.closeRoutineForm() }
+        creating = true
+        store.updateRoutine(routine, of: bot, change: change, done: finished)
+    }
+
+    private func scheduleChanged(from routine: RoutineInfo) -> Bool {
+        let was = routine.schedule
+        guard when == RoutineWhen(kind: routine.kind) else { return true }
+        switch when {
+        case .daily: return clock != was.at
+        case .weekly: return clock != was.at || days != Set(was.days)
+        case .every: return minutes != was.minutes
+        case .watch: return minutes != was.minutes || check.trimmingCharacters(in: .whitespaces) != was.check
+        }
+    }
+
+    private func finished(_ done: Bool) {
+        creating = false
+        guard done else { return }
+        store.closeRoutineForm()
     }
 }

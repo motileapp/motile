@@ -400,7 +400,7 @@ private struct WindowSheets: ViewModifier {
             .modal(item: $store.movingThread) { MoveThreadSheet(choice: $0) }
             .modal(item: $store.signingInThread) { SignInAgainSheet(request: $0) }
             .modal(item: $store.updatingByHand) { UpdateByHandSheet(request: $0) }
-            .modal(item: newRoutineBot) { NewRoutineForm(bot: $0) }
+            .modal(item: routineBot) { RoutineForm(bot: $0, routine: $0.routines.first { $0.id == store.editingRoutineID }) }
             .modal(isPresented: Binding { store.newGroup != nil } set: { if !$0 { store.newGroup = nil } }) { NewGroupView() }
             .asking($store.deletingBot) { $0.deletion(store) }
             .asking($store.deletingGroup) { $0.deletion(store) }
@@ -415,8 +415,8 @@ private struct WindowSheets: ViewModifier {
         Binding { store.errorMessage.map(ShownError.init) } set: { store.errorMessage = $0?.id }
     }
 
-    private var newRoutineBot: Binding<BotInfo?> {
-        Binding { store.bot(store.newRoutineBotID) } set: { store.newRoutineBotID = $0?.id }
+    private var routineBot: Binding<BotInfo?> {
+        Binding { store.bot(store.routineBotID) } set: { if $0 == nil { store.closeRoutineForm() } }
     }
 
     private var programConfirm: Binding<ProgramConfirm?> {

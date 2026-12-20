@@ -187,7 +187,7 @@ pub fn routines_surface(bot: &BotView, store: &Entity<Store>, cx: &App) -> AnyEl
             let store = store.clone();
             move |_, _, cx| {
                 store.update(cx, |store, cx| {
-                    store.bots.new_routine = Some(bot_id.clone());
+                    store.open_routine_form(&bot_id, None);
                     cx.notify();
                 })
             }
@@ -232,6 +232,10 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
         c.muted_stronger_foreground
     };
     let (ids, menu_store) = ((bot_id.to_string(), routine.id.clone()), store.clone());
+    let open = {
+        let (bot_id, routine_id) = ids.clone();
+        act(store, move |store, _| store.open_routine_form(&bot_id, Some(&routine_id)))
+    };
     let (running, built_in) = (view.running, routine.built_in);
     let switch = {
         let (store, (bot_id, routine_id)) = (store.clone(), ids.clone());
@@ -254,6 +258,7 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
         lines: vec![(view.trigger_text.clone(), c.muted_foreground), (status.join(" · "), status_color)],
         line_clamp: 2,
         trailing: Some(switch.into_any_element()),
+        pressable: true,
         ..ItemRow::new(
             format!("routine-{}", routine.id),
             div().flex().text_color(c.process).child(symbol),
@@ -262,10 +267,13 @@ fn routine_row(bot_id: &str, view: &RoutineView, store: &Entity<Store>, cx: &App
         )
     }
     .render(cx)
+    .on_click(move |_, window, cx| open(window, cx))
     .on_mouse_down(MouseButton::Right, move |event, window, cx| {
         let (bot_id, routine_id) = ids.clone();
         let (run_bot, run_routine) = (bot_id.clone(), routine_id.clone());
+        let (edit_bot, edit_routine) = (bot_id.clone(), routine_id.clone());
         Menu::new()
+            .item("Edit", act(&menu_store, move |store, _| store.open_routine_form(&edit_bot, Some(&edit_routine))))
             .item_if(!running, "Run Now", act(&menu_store, move |store, _| store.run_routine(&run_bot, &run_routine)))
             .when(!built_in, |menu| {
                 menu.item("Delete", act(&menu_store, move |store, _| store.delete_routine(&bot_id, &routine_id)))
