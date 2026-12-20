@@ -100,7 +100,7 @@ struct NewBotForm: View {
                     .disabled(new.trimmedName.isEmpty || store.botServers.isEmpty)
             }
             .disabled(new.creating)
-            .onAppear { nameFocused = true }
+            .onAppear { DispatchQueue.main.async { nameFocused = true } }
         }
     }
 

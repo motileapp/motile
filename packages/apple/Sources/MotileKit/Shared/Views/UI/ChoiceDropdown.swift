@@ -66,6 +66,9 @@ struct ChoiceDropdown: View {
     }
 
     private func choose(_ choice: DropdownChoice) {
+        #if os(macOS)
+        DropdownBackdrop.handBackKeys()
+        #endif
         choice.choose()
         close()
     }
