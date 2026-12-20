@@ -2716,12 +2716,13 @@ impl Core {
     fn emit_servers(&mut self) {
         let account = self.account_preferences();
         self.show_preferences(&account);
-        let named: Vec<(&str, &str, &str)> = self
+        let mut named: Vec<(&str, &str, &str)> = self
             .servers
             .iter()
             .filter(|server| !server.removed)
             .map(|server| (server.device.public_key.as_str(), server.device.name.as_str(), server.icon()))
             .collect();
+        preferences::arrange(&mut named, &account, |(id, ..)| id);
         let running: HashSet<&String> =
             self.servers.iter().filter(|server| !server.removed).flat_map(|server| server.bots.keys()).collect();
         let restorable = |server: &Server| -> Vec<CopiedBotView> {

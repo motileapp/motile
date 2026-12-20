@@ -89,7 +89,7 @@ pub fn linked(links: &[ServerLink], from: &str, to: &str) -> bool {
 }
 
 /// What `server_id` controls among the `servers`, by key and name: it first, then those it links
-/// to by name, and the servers that link to it.
+/// to, and the servers that link to it, both in the order the `servers` come in.
 pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &str) -> ServerAccess {
     let server = |(id, name, icon): &(&str, &str, &str)| AccessServer {
         id: id.to_string(),
@@ -97,10 +97,7 @@ pub fn access(servers: &[(&str, &str, &str)], links: &[ServerLink], server_id: &
         icon: icon.to_string(),
     };
     let others = |linked: &dyn Fn(&str) -> bool| {
-        let mut others: Vec<AccessServer> =
-            servers.iter().filter(|(id, ..)| *id != server_id && linked(id)).map(server).collect();
-        others.sort_by(|a, b| a.name.cmp(&b.name));
-        others
+        servers.iter().filter(|(id, ..)| *id != server_id && linked(id)).map(server).collect::<Vec<_>>()
     };
     let own = servers.iter().find(|(id, ..)| *id == server_id).map(server);
     let controls: Vec<AccessServer> = own.into_iter().chain(others(&|id| linked(links, server_id, id))).collect();
@@ -138,7 +135,7 @@ mod tests {
     use motile_protocol::wire::LinkActivity;
 
     #[test]
-    fn a_server_controls_itself_then_those_it_links_to_and_is_controlled_by_those_that_link_to_it() {
+    fn a_server_controls_itself_then_those_it_links_to_and_is_controlled_by_those_that_link_to_it_in_order() {
         let servers = [
             ("s", "studio", "mac-studio"),
             ("w", "workshop", "server"),
@@ -149,12 +146,12 @@ mod tests {
         let link = |from: &str, to: &str| ServerLink { from: from.into(), to: to.into() };
         let links = [link("s", "w"), link("s", "l"), link("o", "s"), link("p", "s"), link("w", "l")];
         let studio = access(&servers, &links, "s");
-        assert_eq!(studio.controls_text, "studio, lab, workshop");
+        assert_eq!(studio.controls_text, "studio, workshop, lab");
         assert_eq!(studio.controlled_by_title, "Controlled By");
-        assert_eq!(studio.controlled_by_text, "laptop, office");
+        assert_eq!(studio.controlled_by_text, "office, laptop");
         assert_eq!(
             studio.controlled_by.iter().map(|server| server.icon.as_str()).collect::<Vec<_>>(),
-            ["laptop", "monitor"]
+            ["monitor", "laptop"]
         );
         let lab = access(&servers, &links, "l");
         assert_eq!((lab.controls_text.as_str(), lab.controlled_by_text.as_str()), ("lab", "studio, workshop"));
