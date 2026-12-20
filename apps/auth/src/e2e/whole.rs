@@ -1205,6 +1205,25 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     assert!(!second.earlier);
     assert_eq!(messages(&second), wanted);
 
+    // A message far back that the copy has comes with the turns around it alone, and those between
+    // come from the copy as the gap is reached.
+    second.ask(Command::TrimEarlier { thread_id: thread_id.clone(), keep_rows: 10 }).await.unwrap();
+    let far = format!("long-{}", starts[3]);
+    let reveal = Command::RevealRow {
+        thread_id: thread_id.clone(),
+        item_id: far.clone(),
+        row_id: format!("{far}/0"),
+        media: None,
+    };
+    second.ask(reveal).await.unwrap();
+    second.until("the message far back is here, with a gap below", reached).await;
+    assert!(!messages(&second).contains(&"Turn 60".to_string()));
+    while let Some(row_id) = gap(&second) {
+        second.ask(Command::LoadGap { thread_id: thread_id.clone(), row_id: row_id.clone() }).await.unwrap();
+        second.until("the gap shrinks", |client| gap(client) != Some(row_id.clone())).await;
+    }
+    assert_eq!(messages(&second), wanted);
+
     // A device with only the last turns goes to the top with the first page alone, and a gap to them.
     let mut third = Client::start(&folder.path().join("third"), &auth.base, port);
     third.until("the account is known", |client| !client.account.device_key.is_empty()).await;
@@ -1219,6 +1238,66 @@ async fn a_long_thread_opens_on_a_new_device_with_its_last_turns_and_the_rest_as
     assert_eq!(shown.first().map(String::as_str), Some("Add a rate limiter to the API"));
     assert_eq!(shown.last().map(String::as_str), Some("Turn 119"));
     assert!(!shown.contains(&"Turn 60".to_string()));
+
+    // A message after more of its turn than a page holds comes all the same, a page after the other.
+    let store = Store::open(&server_data.database()).unwrap();
+    let answer = format!("long-{}", lengthen_turn(&store, &thread_id, 200) + 201);
+    lengthen(&store, &thread_id, 30);
+    let mut fourth = Client::start(&folder.path().join("fourth"), &auth.base, port);
+    fourth.until("the account is known", |client| !client.account.device_key.is_empty()).await;
+    fourth.ask(Command::DevSignIn { email: "ann@example.com".into() }).await.unwrap();
+    fourth.until("the server is connected", Client::connected).await;
+    fourth.until("the thread is listed", |client| client.threads.contains_key(&thread_id)).await;
+    fourth.ask(Command::OpenThread { server_id: server_id.clone(), thread_id: thread_id.clone() }).await.unwrap();
+    fourth.until("the last turns are shown", |client| client.live && client.earlier).await;
+    assert!(!fourth.rows.iter().any(|row| row.item == answer));
+    let reveal = Command::RevealRow {
+        thread_id: thread_id.clone(),
+        item_id: answer.clone(),
+        row_id: format!("{answer}/0"),
+        media: None,
+    };
+    fourth.ask(reveal).await.unwrap();
+    fourth
+        .until("the answer after the long turn is here", |client| client.rows.iter().any(|row| row.item == answer))
+        .await;
+}
+
+/// Adds a turn of `notes` long notes, more than a page of the server's history, before its answer.
+/// Returns where it starts.
+fn lengthen_turn(store: &Store, thread_id: &str, notes: u64) -> u64 {
+    let kept = store.items_since(thread_id, 0).unwrap();
+    let start = kept.iter().map(|item| item.seq).max().unwrap() + 1;
+    let rev = kept.iter().map(|item| item.rev).max().unwrap() + 1;
+    let message = ItemKind::User {
+        text: "Read every log".into(),
+        attachments: Vec::new(),
+        skills: Vec::new(),
+        context: None,
+        programs: Vec::new(),
+        by: Actor::Unknown,
+        side_chats: Vec::new(),
+    };
+    let notes = (0..notes).map(|_| ItemKind::Assistant { text: "A line of the log. ".repeat(500) });
+    let answer =
+        [ItemKind::Assistant { text: "Read them all.".into() }, ItemKind::TurnEnd { summary: TurnSummary::default() }];
+    for (offset, kind) in std::iter::once(message).chain(notes).chain(answer).enumerate() {
+        let seq = start + offset as u64;
+        let item = Item {
+            id: format!("long-{seq}"),
+            seq,
+            rev: rev + seq,
+            created_at: 0.0,
+            media: Vec::new(),
+            files: Vec::new(),
+            parent: None,
+            actor: Default::default(),
+            ui: Default::default(),
+            kind,
+        };
+        store.save_item(thread_id, &item).unwrap();
+    }
+    start
 }
 
 #[sqlx::test]

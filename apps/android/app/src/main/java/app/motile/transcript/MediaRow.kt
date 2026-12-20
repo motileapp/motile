@@ -32,6 +32,7 @@ import app.motile.LocalStore
 import app.motile.core.AppStore
 import app.motile.core.ShownIn
 import app.motile.core.ViewedMedia
+import app.motile.core.revealed
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
 import app.motile.theme.LocalDark
@@ -69,6 +70,9 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
     val scope = rememberCoroutineScope()
     val dark = LocalDark.current
     var picture by remember(media.id, dark) { mutableStateOf(PictureCache.cached(media.picture)) }
+    // Until its own picture is there, the one the Media tab or another row decoded stands in for it.
+    val preview = remember(media.id, dark) { media.picture?.let(PictureCache::largest)?.let(PictureCache::cached) }
+    var pictured by remember(media.id, dark) { mutableStateOf(picture != null || preview != null || media.picture == null) }
     var state by remember(media.id) { mutableStateOf<MediaState>(MediaState.Shown) }
     var attempt by remember(media.id) { mutableIntStateOf(0) }
     val maxPixels = with(LocalDensity.current) {
@@ -79,18 +83,21 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
         val pictureID = media.picture ?: return@LaunchedEffect
         if (picture != null) return@LaunchedEffect
         state = MediaState.Loading
+        pictured = preview != null
         val fetched = store.fetchedMedia(pictureID)
         val file = fetched.getOrNull()
         if (file == null) {
             state = if (media.video) MediaState.Shown else MediaState.Failed(store.fetchFailure(fetched))
+            pictured = true
             return@LaunchedEffect
         }
         val image = PictureCache.decode(file, pictureID, maxPixels)
         picture = image
         state = if (image == null && !media.video) MediaState.Failed("This image couldn't be shown.") else MediaState.Shown
+        pictured = true
     }
     val open = {
-        if (media.video || picture != null) actions.viewMedia(listOf(mediaViewed(media, shownIn)), 0)
+        if (media.video || (picture ?: preview) != null) actions.viewMedia(listOf(mediaViewed(media, shownIn)), 0)
     }
     ContextMenuArea(
         items = { mediaActions(media.video, media.name) { done -> fetchThen(store, scope, media.id, done) } },
@@ -100,9 +107,12 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val drawn = media.drawn(maxWidth.value)?.let { (width, height) -> DpSize(width.dp, height.dp) }
             val viewed = mediaViewed(media, shownIn)
-            val box = Modifier.fillMaxSize().mediaSource(viewed, picture, fills = false, radius = radius, drawn = drawn, hides = false)
+            val box = Modifier.fillMaxSize().mediaSource(viewed, picture ?: preview, fills = false, radius = radius, drawn = drawn, hides = false)
             val checker = PictureCache.ink(media.picture)?.let { PictureCache.checker(it, palette) }
-            PictureBox(picture, box, radius, checker, drawn, viewed, edgeLit = actions.model.edgeLit(shownIn, media.id)) {
+            val rung: (Int) -> Unit = { serial ->
+                if (actions.model.rung(serial)) shownIn?.let { store.revealed(it.row) }
+            }
+            PictureBox(picture ?: preview, box, radius, checker, drawn, viewed, edgeLit = actions.model.edgeLit(shownIn, media.id), pictured = pictured, rung = rung) {
                 if (media.video) OverlayButton(Symbol.Play, "Play", ControlSize.Large, Modifier.align(Alignment.Center), onClick = open)
                 if (media.video && media.poster == null) {
                     Text(
@@ -112,7 +122,7 @@ fun MediaBox(media: MediaContent, radius: Dp = PictureBox.radius, shownIn: Shown
                     )
                 }
                 when (val shown = state) {
-                    MediaState.Loading -> Column(
+                    MediaState.Loading -> if (picture == null && preview == null) Column(
                         Modifier.align(Alignment.Center),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),

@@ -431,10 +431,12 @@ final class MediaRowView: RowView {
         box.show(media, owner: owner, shownIn: ShownIn(item: row.itemID, row: row.id))
     }
 
-    override func light(media id: String) {
-        guard content?.id == id else { return }
-        box.lightEdge()
+    override func light(media id: String, then lit: @escaping () -> Void) {
+        guard content?.id == id else { return lit() }
+        box.lightEdge(then: lit)
     }
+
+    override func forgetLighting() { box.forgetLighting() }
 
     override func layout(width: CGFloat) -> CGFloat {
         guard let content else { return 0 }
@@ -479,7 +481,12 @@ final class MediaBox: FlippedView {
         set { picture.radius = newValue }
     }
 
-    func lightEdge() { picture.lightEdge() }
+    func lightEdge(then lit: @escaping () -> Void) {
+        let coming = if case .loading = state { true } else { false }
+        picture.lightEdge(coming: coming, then: lit)
+    }
+
+    func forgetLighting() { picture.forgetLighting() }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -544,13 +551,14 @@ final class MediaBox: FlippedView {
         tip = media.alt.isEmpty ? nil : media.alt
         describe(media.alt.isEmpty ? media.name : media.alt)
         playButton.isHidden = !media.video
-        picture.picture = media.picture.flatMap(Pictures.cached)
+        let sharp = media.picture.flatMap(Pictures.cached)
+        picture.picture = sharp ?? media.picture.flatMap(Pictures.preview)?.image
         picture.tile = Pictures.tile(behind: media.picture ?? media.id)
         relayout()
         let unpictured = media.video && media.poster == nil
         caption.string = unpictured ? "\(media.name) · \(ByteCountFormatter.string(fromByteCount: media.bytes, countStyle: .file))" : ""
         state = .shown
-        guard media.picture != nil, picture.picture == nil else { return }
+        guard media.picture != nil, sharp == nil else { return }
         loadPicture(media)
     }
 
@@ -575,7 +583,7 @@ final class MediaBox: FlippedView {
         guard let pictureID = media.picture else { return }
         let box = media.box(width: Theme.contentWidth)
         let maxPixels = max(box.width, box.height) * Platform.pixelsPerPoint
-        state = .loading(fraction: nil)
+        if picture.picture == nil { state = .loading(fraction: nil) }
         let decode = { [weak self] (fetched: Result<URL, Error>) in
             guard let self, self.content?.id == media.id else { return }
             guard case .success(let file) = fetched else { return self.state = media.video ? .shown : self.failure(fetched) }
@@ -606,6 +614,7 @@ final class MediaBox: FlippedView {
     }
 
     private func show(_ state: State) {
+        if case .loading = state {} else { picture.pictureWontCome() }
         var loading = false
         var failed = false
         switch state {

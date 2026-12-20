@@ -77,6 +77,7 @@ class TranscriptModel {
     /** The row the view scrolls to, and the part of its text, with a number each time it is asked for again. */
     var revealing by mutableStateOf<Revealing?>(null)
         private set
+    private var reveals = 0
 
     /** The row to scroll to, and what of it to light once it is in sight. */
     class Revealing(val rowID: String, val range: IntRange?, val serial: Int, val lit: RevealLight? = null, val media: String? = null)
@@ -296,7 +297,9 @@ class TranscriptModel {
     }
 
     fun reveal(rowID: String, range: IntRange?, lit: RevealLight? = null, media: String? = null) {
-        revealing = Revealing(rowID, range, (revealing?.serial ?: 0) + 1, lit, media)
+        // A ring an earlier reveal still waits to light doesn't, once another reveal comes.
+        if (litMedia?.serial != rungFor) litMedia = null
+        revealing = Revealing(rowID, range, ++reveals, lit, media)
     }
 
     /** The number of the ringing of the image or the video `media` in the row, while Show in Chat has it rung. */
@@ -309,32 +312,45 @@ class TranscriptModel {
     /**
      * Lights what the reveal says once its row is in sight: the words of a quote until they fade as what the sidebar's search found
      * does, the outline of the reply the row starts, every row of it, which fades at once, or a ring around an image or a video in it.
+     * Says whether it waits for the image's or the video's picture, which rings it, and only then has it been found.
      */
-    fun light(request: Revealing) {
+    fun light(request: Revealing): Boolean {
         val fades = Handler(Looper.getMainLooper())
         when (request.lit) {
             RevealLight.Range -> {
-                val range = request.range ?: return
+                val range = request.range ?: return false
                 val lit = request.rowID to FoundMarks(listOf(range), 0)
                 litWords = lit
                 fades.postDelayed({ if (litWords === lit) litWords = null }, LIT_FOR)
             }
             RevealLight.Reply -> {
                 val from = rows.dropWhile { it.id != request.rowID }
-                val itemID = from.firstOrNull()?.itemID ?: return
+                val itemID = from.firstOrNull()?.itemID ?: return false
                 val lit = LitReply(from.takeWhile { it.itemID == itemID }.map { it.id }, request.serial)
                 litReply = lit
                 fades.postDelayed({ if (litReply === lit) litReply = null }, RevealLight.SHOWN_FOR)
             }
             RevealLight.Media -> {
-                val media = request.media ?: return
+                val media = request.media?.takeIf { media -> rows.any { it.id == request.rowID && it.showsPicture(media) } } ?: return false
                 val lit = LitMedia(request.rowID, media, request.serial)
                 litMedia = lit
-                fades.postDelayed({ if (litMedia === lit) litMedia = null }, RevealLight.SHOWN_FOR)
+                // A picture that doesn't come by the time Show in Chat gives up never rings.
+                fades.postDelayed({ if (litMedia === lit && rungFor != lit.serial) litMedia = null }, Finding.GIVE_UP_AFTER)
+                return true
             }
-            null -> return
+            null -> {}
         }
+        return false
     }
+
+    /** The ring Show in Chat lit around an image or a video started once its picture was there; it goes once it has shrunk away. */
+    fun rung(serial: Int): Boolean {
+        val lit = litMedia?.takeIf { it.serial == serial && rungFor != serial } ?: return false
+        rungFor = serial
+        Handler(Looper.getMainLooper()).postDelayed({ if (litMedia === lit) litMedia = null }, RevealLight.SHOWN_FOR)
+        return true
+    }
+    private var rungFor: Int? = null
 
     /** The view has scrolled to the row. */
     fun revealed(serial: Int) {

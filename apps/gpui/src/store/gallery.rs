@@ -69,7 +69,7 @@ impl Finding {
     const SHOW_AFTER: Duration = Duration::from_millis(150);
     /// So that it doesn't flash when the row comes just after it shows.
     const SHOWN_AT_LEAST: Duration = Duration::from_millis(150);
-    const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
+    pub const GIVE_UP_AFTER: Duration = Duration::from_secs(15);
 }
 
 /// The image a square shows: the image itself, or a video's poster.

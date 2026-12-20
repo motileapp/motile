@@ -280,6 +280,10 @@ final class TranscriptView: FlippedView, RowOwner {
     private var found: [String: FoundMarks] = [:]
     /// The match to scroll to once the view has a size.
     private var revealing: (rowID: String, range: NSRange?, lit: RevealLight?)?
+    /// The row whose image or video a reveal waits to ring once its picture is there.
+    private weak var lightingRow: RowView?
+    /// Counts the reveals asked for, so that one waiting for its row isn't made after a later one.
+    private var reveals = 0
     /// The outline around a reply its chip brought into sight, and the reply's item, until it fades.
     private let outline = SurfaceView()
     private var outlined: String?
@@ -703,6 +707,8 @@ final class TranscriptView: FlippedView, RowOwner {
             DispatchQueue.main.async { [weak self] in self?.opening = false }
         }
         hideSelectionBar()
+        lightingRow?.forgetLighting()
+        lightingRow = nil
         for id in Array(views.keys) { recycle(id) }
         rows = new
         pendingCount = 0
@@ -1188,7 +1194,11 @@ final class TranscriptView: FlippedView, RowOwner {
         }
         if let revealing, viewportHeight > 0, rows.contains(where: { $0.id == revealing.rowID }) {
             self.revealing = nil
-            DispatchQueue.main.async { [weak self] in self?.reveal(rowID: revealing.rowID, range: revealing.range, lit: revealing.lit) }
+            let waited = reveals
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.reveals == waited, self.rows.contains(where: { $0.id == revealing.rowID }) else { return }
+                self.reveal(rowID: revealing.rowID, range: revealing.range, lit: revealing.lit)
+            }
         }
     }
 
@@ -1582,6 +1592,10 @@ final class TranscriptView: FlippedView, RowOwner {
     /// in sight already, between the bars. A long message that hides it opens. Until the row comes,
     /// the view stops following the end, so that the turns loaded for it aren't trimmed away.
     func reveal(rowID: String, range: NSRange?, lit: RevealLight? = nil) {
+        lightingRow?.forgetLighting()
+        lightingRow = nil
+        revealing = nil
+        reveals += 1
         guard bounds.width > 0, viewportHeight > 0, rows.contains(where: { $0.id == rowID }) else {
             revealing = (rowID, range, lit)
             stopGlide()
@@ -1595,12 +1609,17 @@ final class TranscriptView: FlippedView, RowOwner {
         placed = nil
         defer {
             revealedAnchor = views[rowID].map { Anchor(id: rowID, delta: scroller.offsetY - $0.frame.minY) }
-            onRevealed?(rowID)
             switch lit {
             case .range: if let range { light(rowID: rowID, range: range) }
             case .reply: outlineReply(startingAt: rowID)
-            case .media(let id): views[rowID]?.light(media: id)
-            case nil: break
+            case .media, nil: break
+            }
+            // An image or a video lights once its picture is there, and only then has it been found.
+            if case .media(let id) = lit, let view = views[rowID] {
+                lightingRow = view
+                view.light(media: id) { [weak self] in self?.onRevealed?(rowID) }
+            } else {
+                onRevealed?(rowID)
             }
         }
         let reach = lit == .reply ? Self.outlineReach : 0

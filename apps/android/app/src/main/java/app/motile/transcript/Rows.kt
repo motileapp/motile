@@ -77,6 +77,13 @@ class RowModel(
             return user.avatar == MessageAvatar.None && user.sender.threadID.isEmpty() && user.senderBot == null
         }
 
+    /** Whether it shows the picture of the image or the video [media], as itself or as a message's tile. */
+    fun showsPicture(media: String): Boolean = when (kind) {
+        is Kind.Media -> kind.content.id == media
+        is Kind.User -> kind.attachments.any { it.pictured && it.media == media }
+        else -> false
+    }
+
     /** In a chat, whether what comes under it keeps no gap of its own: the time, a line across, or the end of a turn's work. */
     val keepsRoomBelow: Boolean
         get() = gapBelow || kind is Kind.TimeLine || kind is Kind.Compaction || kind is Kind.Routine || kind is Kind.ServerNote

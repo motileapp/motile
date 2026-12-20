@@ -589,6 +589,18 @@ fn a_patch_fence_shows_the_program_it_patches_merged() {
 }
 
 #[test]
+fn a_patch_past_a_gap_has_no_program_it_patches_until_the_gap_is_loaded() {
+    let first = assistant("a", 1, &fenced("root = Col([title])\ntitle = Title(\"Before\")"));
+    let second = assistant("b", 5, &fenced("title = Title(\"After\")"));
+    let mut thread = Thread::new(vec![first, second]);
+    thread.transcript.set_gaps(std::iter::once(2..5).collect());
+    let patch = thread.ui("b/1");
+    assert!(patch.base.is_none() && patch.source == "title = Title(\"After\")");
+    thread.transcript.set_gaps(Vec::new());
+    assert_eq!(thread.ui("b/1").base.as_deref(), Some("a/1"));
+}
+
+#[test]
 fn looks_up_a_photo_once_its_image_is_in_view_and_routes_at_once() {
     let mut thread = Thread::of(
         "root = Col([SearchImage(\"Belém Tower\"), Map([MapMarker(\"A\", 38.69, -9.21), MapMarker(\"B\", 38.71, -9.13)], true)])",

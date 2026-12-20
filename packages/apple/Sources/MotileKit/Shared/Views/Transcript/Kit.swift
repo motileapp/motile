@@ -304,7 +304,12 @@ final class OverlayButton: FlippedView {
 final class PictureView: LayerView {
     static let radius = Radius.lg
 
-    var picture: CGImage? { didSet { repaint() } }
+    var picture: CGImage? {
+        didSet {
+            repaint()
+            if picture != nil { ringWaiting() }
+        }
+    }
     var radius = PictureView.radius { didSet { repaint() } }
     /// How large the picture is drawn; all of the box when not set.
     var drawn: CGSize? { didSet { relayout() } }
@@ -326,6 +331,11 @@ final class PictureView: LayerView {
     private let ring = CAShapeLayer()
     private static let ringWidth: CGFloat = 2
     private static let ringGrows: TimeInterval = 0.2
+    /// When the ring started, in the ring's time, so that it follows the box when the box changes.
+    private var ringBegan: CFTimeInterval?
+    /// What waits for the ring to light, once the picture is there, and the lighting it is of.
+    private var waitingToRing: (() -> Void)?
+    private var lightings = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -354,11 +364,13 @@ final class PictureView: LayerView {
     override func layoutNow() {
         let size = drawn.map { CGSize(width: min($0.width, bounds.width), height: min($0.height, bounds.height)) } ?? bounds.size
         clip.frame = bounds
+        let resized = ring.frame != bounds
         ring.frame = bounds
         ring.path = ringPath(width: 0)
         image.frame = CGRect(
             x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded(),
             width: size.width, height: size.height)
+        if resized, let ringBegan, ring.animation(forKey: "ring") != nil { ring(from: ringBegan) }
     }
 
     /// The ring `width` wide, from the box's edge outward.
@@ -368,8 +380,38 @@ final class PictureView: LayerView {
     }
 
     /// Rings the box find-current, as Show in Chat lights the picture it brought into sight: the
-    /// ring grows from nothing, holds, then shrinks away.
-    func lightEdge() {
+    /// ring grows from nothing, holds, then shrinks away. While the picture is still `coming`, it
+    /// waits for it, or for `pictureWontCome`, and then says it lit.
+    func lightEdge(coming: Bool = false, then lit: @escaping () -> Void = {}) {
+        waitingToRing = lit
+        lightings += 1
+        guard coming, picture == nil else { return ringWaiting() }
+        // A picture that doesn't come by the time Show in Chat gives up never rings.
+        let lighting = lightings
+        DispatchQueue.main.asyncAfter(deadline: .now() + Finding.giveUpAfter) { [weak self] in
+            guard let self, self.lightings == lighting else { return }
+            self.waitingToRing = nil
+        }
+    }
+
+    /// Another picture is lit instead: what waited for this one to ring doesn't anymore.
+    func forgetLighting() {
+        waitingToRing = nil
+        lightings += 1
+    }
+
+    /// The picture that a ring waits for isn't coming: the box rings as it is.
+    func pictureWontCome() { ringWaiting() }
+
+    private func ringWaiting() {
+        guard let lit = waitingToRing else { return }
+        waitingToRing = nil
+        ring(from: ring.convertTime(CACurrentMediaTime(), from: nil))
+        lit()
+    }
+
+    private func ring(from began: CFTimeInterval) {
+        ringBegan = began
         let whole = Self.ringGrows + RevealLight.hold + RevealLight.fade
         let times = [0, Self.ringGrows / whole, (Self.ringGrows + RevealLight.hold) / whole, 1].map { NSNumber(value: $0) }
         let widths = [0, Self.ringWidth, Self.ringWidth, 0]
@@ -384,10 +426,18 @@ final class PictureView: LayerView {
             return keyframes
         }
         ringing.duration = whole
+        ringing.beginTime = began
         ring.add(ringing, forKey: "ring")
     }
 
-    func unlightEdge() { ring.removeAnimation(forKey: "ring") }
+    /// Takes the ring away, and lets go of what waited for it.
+    func unlightEdge() {
+        ring.removeAnimation(forKey: "ring")
+        ringBegan = nil
+        let lit = waitingToRing
+        waitingToRing = nil
+        lit?()
+    }
 
     override func paint(_ layer: CALayer) {
         if clip.superlayer !== layer { layer.addSublayer(clip) }

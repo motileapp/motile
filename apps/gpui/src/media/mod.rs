@@ -365,7 +365,13 @@ pub fn attached_files(
                     };
                     let play = open.clone();
                     let lit = c.opacity(Opacity::LitPicture);
-                    let lit_at = ctx.media_lit_at(row_id, &media);
+                    let tile_shown = file.picture().is_none_or(|id| {
+                        matches!(
+                            Pictures::known(&format!("tile:{id}"), cx),
+                            Some(Picture::Ready(_) | Picture::Failed(_))
+                        )
+                    });
+                    let lit_at = ctx.media_lit_at(row_id, &media, tile_shown, cx);
                     let tile = div()
                         .id(SharedString::from(format!("attached-{media}-{index}")))
                         .relative()
@@ -517,17 +523,24 @@ pub fn picture_box(shown: Shown, ctx: &RowContext, window: &mut Window, cx: &mut
     let fraction = (!video).then(|| ctx.store.read(cx).media_progress.get(&media).copied()).flatten();
     let c = colors(cx);
     let row_id = key.to_string();
-    let (shown, checker) = match &picture {
-        Some(Picture::Ready(shown)) => (Some(shown.image.clone()), shown.ink.is_some().then(|| shown.checker(c))),
+    // Until its own picture is there, the one the Media tab or another row decoded stands in for it.
+    let preview = match (&picture, &picture_id) {
+        (Some(Picture::Loading), Some(id)) => Pictures::largest_known(id, cx),
+        _ => None,
+    };
+    let (shown, checker) = match (&picture, &preview) {
+        (Some(Picture::Ready(shown)), _) | (_, Some(shown)) => {
+            (Some(shown.image.clone()), shown.ink.is_some().then(|| shown.checker(c)))
+        }
         _ => (None, None),
     };
     let failure = match &picture {
         Some(Picture::Failed(failure)) if !video => Some(failure.clone()),
         _ => None,
     };
-    let loading = matches!(picture, Some(Picture::Loading));
+    let loading = matches!(picture, Some(Picture::Loading)) && preview.is_none();
     let caption = (video && poster.is_none()).then(|| format!("{name} · {}", file_size(size)));
-    let lit_at = shown_in.as_ref().and_then(|shown_in| ctx.media_lit_at(&shown_in.row, &media));
+    let lit_at = shown_in.as_ref().and_then(|shown_in| ctx.media_lit_at(&shown_in.row, &media, !loading, cx));
     let viewed = vec![ViewedMedia {
         name: name.clone(),
         video,

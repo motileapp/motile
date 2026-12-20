@@ -194,8 +194,12 @@ class RowView: FlippedView {
     /// What finding in the thread found in the row, drawn over its text.
     func mark(_ marks: FoundMarks?) {}
 
-    /// Lights the edge of the image or the video, as Show in Chat does.
-    func light(media id: String) {}
+    /// Lights the edge of the image or the video once its picture is there, as Show in Chat does,
+    /// and then says it lit.
+    func light(media id: String, then lit: @escaping () -> Void) { lit() }
+
+    /// Another reveal came: a ring that still waits for its picture here doesn't light.
+    func forgetLighting() {}
 
     /// Where that part of the text the core sent is, in the row.
     func rect(of range: NSRange) -> CGRect? { nil }
@@ -766,7 +770,9 @@ final class UserRowView: RowView {
 
     override func mark(_ marks: FoundMarks?) { found.mark(marks, in: text) }
 
-    override func light(media id: String) { attachments.light(media: id) }
+    override func light(media id: String, then lit: @escaping () -> Void) { attachments.light(media: id, then: lit) }
+
+    override func forgetLighting() { attachments.forgetLighting() }
 
     override func rect(of range: NSRange) -> CGRect? {
         found.rect(of: range, in: text).map { convert($0, from: text) }

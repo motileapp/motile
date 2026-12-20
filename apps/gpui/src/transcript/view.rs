@@ -21,6 +21,7 @@ use super::rows::{self, META_FADE, RowContext};
 use super::selection_bar::{Release, WithSelectionBar};
 use super::sender::AVATAR_FACE;
 use crate::store::Store;
+use crate::store::gallery::Finding;
 use crate::theme::{self, ControlSize, Radius, colors};
 use crate::ui::jump_button::{JUMP_BUTTON_GAP, jump_button};
 use crate::ui::selection_bar::{SelectionAction, SelectionBar};
@@ -108,8 +109,13 @@ impl TranscriptView {
                 this.resets = resets;
                 this.set_glide(None, cx);
                 this.selection_bar = None;
+                this.lit_media = None;
+                this.fetched.retain(|id| !id.starts_with("gap/"));
             }
-            if model.read(cx).rows.is_empty() {
+            let shown = model.read(cx);
+            this.fetched.retain(|id| !id.starts_with("gap/") || shown.row_index(id).is_some());
+            if shown.rows.is_empty() {
+                this.lit_media = None;
                 this.expanded.clear();
                 this.fetched.clear();
                 this.hovered = None;
@@ -569,6 +575,16 @@ impl TranscriptView {
         self.store.update(cx, |store, _| store.send(Command::LoadGap { thread_id, row_id }));
     }
 
+    /// The picture Show in Chat waits for is shown, or isn't coming: its ring lights, and it has been found.
+    pub fn picture_landed(&mut self, row_id: &str, media: &str, cx: &mut Context<Self>) {
+        let waiting = |lit: &&mut LitMedia| lit.at.is_none() && lit.row_id == row_id && lit.media == media;
+        let Some(lit) = self.lit_media.as_mut().filter(waiting) else { return };
+        lit.at = Some(Instant::now());
+        let row_id = lit.row_id.clone();
+        self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
+        cx.notify();
+    }
+
     /// Keeps the revealed row where it is as rows come in above it, as the turns of a gap there do.
     fn hold_revealed(&mut self, row_id: &str, cx: &mut Context<Self>) {
         self.model.update(cx, |model, _| model.revealed = Some(row_id.to_string()));
@@ -699,11 +715,6 @@ impl TranscriptView {
                 self.outlined = Some((row_id.clone(), Instant::now()));
                 cx.notify();
             }
-            if let (Some(Lit::Media), Some(media)) = (reveal.lit, reveal.media.clone()) {
-                self.lit_media = Some(LitMedia { row_id: row_id.clone(), media, at: Instant::now() });
-                cx.notify();
-            }
-            self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
         }
         let list = self.list(cx);
         let area = list.viewport_bounds();
@@ -736,6 +747,8 @@ impl TranscriptView {
             if reveal.frames < REVEAL_FRAMES {
                 self.revealing = Some(reveal);
                 cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
+            } else {
+                self.landed(&reveal, cx);
             }
             return;
         };
@@ -767,13 +780,28 @@ impl TranscriptView {
             }
             (None, None) => row,
         };
-        if target.top() >= shown_top && target.bottom() <= shown_bottom {
+        if !(target.top() >= shown_top && target.bottom() <= shown_bottom) {
+            let middle = shown_top + visible / 2.;
+            let center = if target.size.height > visible { target.top() + visible / 2. } else { target.center().y };
+            list.scroll_by(center - middle);
+            cx.notify();
+        }
+        self.landed(&reveal, cx);
+    }
+
+    /// The reveal has put its row where it stays: an image or a video lights once its picture is
+    /// there, and only then has it been found; anything else has been found now.
+    fn landed(&mut self, reveal: &Reveal, cx: &mut Context<Self>) {
+        let row_id = reveal.row_id.clone();
+        let model = self.model.read(cx);
+        let pictured =
+            |media: &String| model.row_index(&row_id).is_some_and(|index| model.rows[index].row.shows_picture(media));
+        if let (Some(Lit::Media), Some(media)) = (reveal.lit, reveal.media.clone().filter(pictured)) {
+            self.lit_media = Some(LitMedia { row_id, media, at: None, since: Instant::now() });
+            cx.notify();
             return;
         }
-        let middle = shown_top + visible / 2.;
-        let center = if target.size.height > visible { target.top() + visible / 2. } else { target.center().y };
-        list.scroll_by(center - middle);
-        cx.notify();
+        self.store.update(cx, |store, cx| store.revealed(&row_id, cx));
     }
 
     /// Whether the replies can be quoted: not in a side chat's or an agent's transcript.
@@ -968,6 +996,8 @@ impl Render for TranscriptView {
         {
             // The turns loaded for the row come after; they aren't trimmed away as the end is followed.
             self.hold_still(cx);
+            // A ring an earlier reveal still waits to light doesn't, once another reveal comes.
+            self.lit_media = self.lit_media.take().filter(|lit| lit.at.is_some());
             self.revealing = Some(Reveal { row_id, range, lit, media, placed: false, frames: 0 });
             crate::ui::rich_text::forget_current_match();
             cx.on_next_frame(window, |this, window, cx| this.advance_reveal(window, cx));
@@ -1009,7 +1039,10 @@ impl Render for TranscriptView {
         let fresh = Rc::new(model.fresh_rows());
         let grown = Rc::new(model.grown_rows());
         let removed = self.store.read(cx).open_thread_removed();
-        self.lit_media = self.lit_media.take().filter(|lit| lit.at.elapsed() < RING_GROW + LIGHT_HOLD + LIGHT_FADE);
+        self.lit_media = self.lit_media.take().filter(|lit| match lit.at {
+            Some(at) => at.elapsed() < RING_GROW + LIGHT_HOLD + LIGHT_FADE,
+            None => lit.since.elapsed() < Finding::GIVE_UP_AFTER,
+        });
         let ctx = RowContext {
             view: cx.entity().downgrade(),
             store: self.store.clone(),
@@ -1493,12 +1526,16 @@ fn reply_outline(top: Option<f32>, bottom: Option<f32>, row_id: &str, at: Instan
         .into_any_element()
 }
 
-/// The image or the video Show in Chat lit in a row, and since when.
+/// The image or the video Show in Chat lit in a row, and since when: not yet while its picture is
+/// still coming.
 #[derive(Clone)]
 pub struct LitMedia {
     pub row_id: String,
     pub media: String,
-    pub at: Instant,
+    /// When its ring started, once the picture was there.
+    pub at: Option<Instant>,
+    /// When the reveal landed: a picture that doesn't come by the time Show in Chat gives up never rings.
+    pub since: Instant,
 }
 
 /// The list as its bounce sees it: at its top only once its first item is. The list counts the
