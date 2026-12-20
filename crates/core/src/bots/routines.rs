@@ -20,7 +20,7 @@ pub struct RoutineView {
     /// "Running now", "Paused after 3 failures", "Last: Monday · 1m 40s", "Last: 2h ago · No change",
     /// "Checked 2m ago", "Check failed just now".
     pub status_text: String,
-    /// "Next: today at 9:00", while it is on and not running.
+    /// "Next: Today at 9:00", while it is on and not running.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_text: Option<String>,
     pub running: bool,
@@ -40,12 +40,12 @@ pub fn view<Tz: TimeZone>(routine: &Routine, running: bool, now: f64, device: &T
         _ if paused => format!("Paused after {} failures", routine.failures),
         (_, Some(checked)) if checked.failed => format!("Check failed {}", when_past(checked.at, now, zone)),
         (_, Some(checked)) => format!("Checked {}", when_past(checked.at, now, zone)),
-        (Some(run), _) => format!("Last: {} · {}", when_past(run.at, now, zone), how(run)),
+        (Some(run), _) => format!("Last: {} · {}", capitalized(&when_past(run.at, now, zone)), how(run)),
         (None, _) if !routine.enabled => "Off".to_string(),
         (None, _) => "Never run".to_string(),
     };
     let next_text = match routine.next_run_at {
-        Some(at) if routine.enabled && !running => Some(format!("Next: {}", when_next(at, now, zone))),
+        Some(at) if routine.enabled && !running => Some(format!("Next: {}", capitalized(&when_next(at, now, zone)))),
         _ => None,
     };
     let shown_trigger = on_device_clock(routine, now, device);
@@ -233,6 +233,12 @@ fn when_next<Tz: TimeZone>(at: f64, now: f64, zone: &Zone<Tz>) -> String {
     }
 }
 
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    let Some(first) = chars.next() else { return String::new() };
+    first.to_uppercase().chain(chars).collect()
+}
+
 fn weekday(at: &DateTime<FixedOffset>) -> &'static str {
     day_name(Day::ALL[at.weekday().num_days_from_monday() as usize])
 }
@@ -296,8 +302,8 @@ mod tests {
             let view = view(&daily, false, MONDAY_TEN, &Utc, hour12);
             (view.trigger_text, view.next_text.unwrap())
         };
-        assert_eq!(shown(false), ("Every day at 3:00".to_string(), "Next: tomorrow at 3:00".to_string()));
-        assert_eq!(shown(true), ("Every day at 3:00 AM".to_string(), "Next: tomorrow at 3:00 AM".to_string()));
+        assert_eq!(shown(false), ("Every day at 3:00".to_string(), "Next: Tomorrow at 3:00".to_string()));
+        assert_eq!(shown(true), ("Every day at 3:00 AM".to_string(), "Next: Tomorrow at 3:00 AM".to_string()));
         let weekly = Trigger::Weekly { days: vec![Day::Mon], at: "15:30".into() };
         assert_eq!(trigger_text(&weekly, false), "Mondays at 15:30");
         assert_eq!(trigger_text(&weekly, true), "Mondays at 3:30 PM");
@@ -346,9 +352,9 @@ mod tests {
             let routine = Routine { next_run_at: Some(at), ..routine(Trigger::Daily { at: "09:00".into() }) };
             view(&routine, false, MONDAY_TEN, &Utc, false).next_text.unwrap()
         };
-        assert_eq!(next(MONDAY_TEN + 12.0 * 60.0), "Next: in 12 min");
-        assert_eq!(next(MONDAY_TEN + 5.0 * 3600.0), "Next: today at 15:00");
-        assert_eq!(next(MONDAY_TEN + 23.0 * 3600.0), "Next: tomorrow at 9:00");
+        assert_eq!(next(MONDAY_TEN + 12.0 * 60.0), "Next: In 12 min");
+        assert_eq!(next(MONDAY_TEN + 5.0 * 3600.0), "Next: Today at 15:00");
+        assert_eq!(next(MONDAY_TEN + 23.0 * 3600.0), "Next: Tomorrow at 9:00");
         assert_eq!(next(MONDAY_TEN + 3.0 * 86_400.0), "Next: Thursday at 10:00");
         assert_eq!(next(MONDAY_TEN + 10.0 * 86_400.0), "Next: Dec 17 at 10:00");
     }
@@ -366,11 +372,11 @@ mod tests {
 
         assert_eq!(
             shown("Europe/Istanbul", daily(), tuesday_nine_utc - 3.0 * 3600.0),
-            ("Every day at 9:00".into(), "Next: tomorrow at 9:00".into())
+            ("Every day at 9:00".into(), "Next: Tomorrow at 9:00".into())
         );
         assert_eq!(
             shown("Europe/London", daily(), tuesday_nine_utc),
-            ("Every day at 12:00".into(), "Next: tomorrow at 12:00".into())
+            ("Every day at 12:00".into(), "Next: Tomorrow at 12:00".into())
         );
         assert_eq!(shown("UTC", daily(), tuesday_nine_utc).0, "Every day at 12:00");
         assert_eq!(shown("America/New_York", daily(), tuesday_nine_utc + 5.0 * 3600.0).0, "Every day at 17:00");
@@ -382,7 +388,7 @@ mod tests {
             ("Saturdays at 2:30".into(), "Next: Saturday at 2:30".into()),
             "a time that crosses midnight moves its days along"
         );
-        assert_eq!(shown("Europe/London", daily(), MONDAY_TEN + 12.0 * 60.0).1, "Next: in 12 min");
+        assert_eq!(shown("Europe/London", daily(), MONDAY_TEN + 12.0 * 60.0).1, "Next: In 12 min");
     }
 
     #[test]

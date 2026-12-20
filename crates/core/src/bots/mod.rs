@@ -305,7 +305,7 @@ mod tests {
         assert!(changed(&mut shown, views(now + 10.0)).is_empty(), "nothing it says changed");
         let later = changed(&mut shown, views(now + 60.0));
         assert_eq!(later.iter().map(|view| view.bot.id.as_str()).collect::<Vec<_>>(), ["scheduled"]);
-        assert_eq!(later[0].routines[0].next_text.as_deref(), Some("Next: in 11 min"));
+        assert_eq!(later[0].routines[0].next_text.as_deref(), Some("Next: In 11 min"));
     }
 
     #[test]

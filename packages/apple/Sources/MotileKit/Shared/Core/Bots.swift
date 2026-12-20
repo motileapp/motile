@@ -70,7 +70,7 @@ struct RoutineInfo: Equatable, Identifiable {
     let triggerText: String
     /// "Last: Monday · 1m 40s", "Checked 2m ago", "Check failed 2m ago", "Never run", "Off".
     let statusText: String
-    /// "Next: tomorrow at 9:00"; nil while it is off or runs.
+    /// "Next: Tomorrow at 9:00"; nil while it is off or runs.
     let nextText: String?
     let nextAt: Double?
     /// When it runs as its form shows it, its times on the device's clock.
