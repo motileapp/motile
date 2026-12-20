@@ -17,17 +17,17 @@ use crate::ui::{ActionButton, InputField, Segmented, Select, TextArea, sharing, 
 
 pub const WIDTH: f32 = 480.;
 const WHEN: [&str; 4] = ["Every Day", "Weekly", "Repeating", "Watch"];
-const INTERVALS: [(u32, &str); 9] = [
-    (15, "Every 15 Min"),
-    (30, "Every 30 Min"),
-    (60, "Every Hour"),
-    (120, "Every 2 Hours"),
-    (360, "Every 6 Hours"),
-    (720, "Every 12 Hours"),
-    (1440, "Every 24 Hours"),
-    (2880, "Every 48 Hours"),
-    (4320, "Every 72 Hours"),
-];
+const INTERVALS: [u32; 11] = [15, 30, 60, 120, 360, 720, 1440, 2880, 4320, 7200, 10_080];
+
+/// "15 minutes", "1 hour", "3 days", "1 week".
+fn interval_label(minutes: u32) -> String {
+    let (size, unit) = [(10_080, "week"), (1440, "day"), (60, "hour")]
+        .into_iter()
+        .find(|(size, _)| minutes.is_multiple_of(*size))
+        .unwrap_or((1, "minute"));
+    let count = minutes / size;
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
 
 pub struct RoutineSheet {
     store: Entity<Store>,
@@ -208,9 +208,9 @@ impl RoutineSheet {
     /// The intervals offered, with the routine's own when it is none of them.
     fn intervals(&self) -> Vec<(u32, String)> {
         let mut intervals: Vec<(u32, String)> =
-            INTERVALS.iter().map(|(minutes, label)| (*minutes, label.to_string())).collect();
-        if !intervals.iter().any(|(minutes, _)| *minutes == self.minutes) {
-            intervals.push((self.minutes, format!("Every {} Min", self.minutes)));
+            INTERVALS.iter().map(|minutes| (*minutes, interval_label(*minutes))).collect();
+        if !INTERVALS.contains(&self.minutes) {
+            intervals.push((self.minutes, interval_label(self.minutes)));
         }
         intervals
     }
@@ -333,7 +333,7 @@ impl Render for RoutineSheet {
         let timing: Vec<AnyElement> = match self.when {
             0 => vec![at().into_any_element()],
             1 => vec![form_field("On", None, self.days(cx), cx).into_any_element(), at().into_any_element()],
-            2 => vec![form_field("How often", None, self.interval(cx), cx).into_any_element()],
+            2 => vec![form_field("Every", None, self.interval(cx), cx).into_any_element()],
             _ => vec![
                 form_field(
                     "Check",
@@ -345,7 +345,7 @@ impl Render for RoutineSheet {
                     cx,
                 )
                 .into_any_element(),
-                form_field("How often", None, self.interval(cx), cx).into_any_element(),
+                form_field("Every", None, self.interval(cx), cx).into_any_element(),
             ],
         };
         let (cancel, create) = (cx.weak_entity(), cx.weak_entity());
