@@ -134,6 +134,7 @@ struct SidebarScreen: View {
                 .accessibilityLabel("Motile")
             Spacer()
             Menu {
+                MenuItem("Create a Thread", symbol: .squarePen) { store.newThread() }
                 MenuItem("Add a Project", symbol: .folderPlus) { store.addProject() }
                     .disabled(store.servers.isEmpty)
                 MenuItem("Create a Bot", symbol: .botFace) { store.openNewBot() }
@@ -148,7 +149,7 @@ struct SidebarScreen: View {
             }
             .buttonStyle(.plain)
             .glassButton(in: Circle())
-            .accessibilityLabel("New bot or project")
+            .accessibilityLabel("New thread, project or bot")
             Button {
                 store.openPanel(.commands)
             } label: {

@@ -436,13 +436,14 @@ extension AppStore {
 }
 
 #if os(macOS)
-/// Creates a bot, adds a project or starts a thread, beside the sidebar's search.
+/// Starts a thread, adds a project or creates a bot, beside the sidebar's search.
 struct ProjectButtons: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
         HStack(spacing: 0) {
-            ActionDropdown(icon: .plus, help: "New project, bot or group chat", actions: [
+            ActionDropdown(icon: .plus, help: "New thread, project, bot or group chat", actions: [
+                DropdownAction(title: "Create a Thread", symbol: .squarePen) { store.newThread() },
                 DropdownAction(title: "Add a Project", symbol: .folderPlus) { store.addProject() },
                 DropdownAction(title: "Create a Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
                 DropdownAction(title: "Create a Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },

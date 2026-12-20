@@ -729,7 +729,7 @@ private fun Header(store: AppStore) {
         GlassGroup(8.dp) {
             val menu = rememberMenuState()
             Box {
-                GlassButton(Symbol.Plus, "New bot or project", onClick = { menu.open() })
+                GlassButton(Symbol.Plus, "New thread, project or bot", onClick = { menu.open() })
                 MenuPopup(menu) { newMenu(store) }
             }
             GlassButton(Symbol.Command, "Commands", onClick = { store.openPanel(PanelPage.Commands) })
@@ -737,8 +737,9 @@ private fun Header(store: AppStore) {
     }
 }
 
-/** What the sidebar's plus makes: a project, a bot or a group chat. */
+/** What the sidebar's plus makes: a thread, a project, a bot or a group chat. */
 private fun MenuBuilder.newMenu(store: AppStore) {
+    item("Create a Thread", Symbol.SquarePen) { store.newThread() }
     item("Add a Project", Symbol.FolderPlus, disabled = store.servers.isEmpty()) { store.addProject() }
     item("Create a Bot", Symbol.BotFace, disabled = store.botServers.isEmpty()) { store.openNewBot() }
     item("Create a Group Chat", Symbol.BotGroup, disabled = store.botServers.isEmpty()) { store.openNewGroup() }
