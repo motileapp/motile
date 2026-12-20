@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +34,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.LocalComposerScope
@@ -340,7 +340,7 @@ private fun branchRow(store: AppStore, project: Project): (@Composable () -> Uni
     val title = if (startsInWorktree) "Starts from" else "Branch"
     val value = if (startsInWorktree) store.draftStart ?: branch else branch
     if (project.worktree != null || !store.canSwitchBranches(project)) return { Labeled(title, value) }
-    return { Labeled(title, { store.showBranches(project) }) { Text(value, size = rowText, color = Theme.colors.mutedForeground, maxLines = 1) } }
+    return { Labeled(title, { store.showBranches(project) }) { Text(value, size = rowText, color = Theme.colors.mutedForeground, align = TextAlign.End) } }
 }
 
 /** The server a new thread whose project is on more than one starts on, or the group it starts from. */
@@ -472,13 +472,12 @@ private fun ListRow(onClick: (() -> Unit)? = null, content: @Composable RowScope
     HighlightButton(onClick, Modifier.fillMaxWidth(), radius = 0.dp) { row() }
 }
 
-/** A setting's name and its value. */
+/** A setting's name and its value at the end, which goes on to more lines rather than being cut. */
 @Composable
 private fun Labeled(title: String, value: String) {
     ListRow {
-        Text(title, size = rowText)
-        Spacer(Modifier.weight(1f))
-        Text(value, size = rowText, color = Theme.colors.mutedForeground, maxLines = 1)
+        Text(title, Modifier.alignByBaseline(), size = rowText)
+        Text(value, Modifier.weight(1f).padding(start = 8.dp).alignByBaseline(), size = rowText, color = Theme.colors.mutedForeground, align = TextAlign.End)
     }
 }
 
@@ -487,9 +486,10 @@ private fun Labeled(title: String, value: String) {
 private fun Labeled(title: String, onClick: () -> Unit, value: @Composable () -> Unit) {
     val palette = Theme.colors
     ListRow(onClick) {
-        Text(title, size = rowText)
-        Spacer(Modifier.weight(1f))
-        CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { value() }
+        Text(title, Modifier.alignByBaseline(), size = rowText)
+        Box(Modifier.weight(1f).padding(start = 8.dp).alignByBaseline(), contentAlignment = Alignment.CenterEnd) {
+            CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { value() }
+        }
         Icon(Symbol.ChevronRight, rowChevron, color = palette.mutedStrongerForeground)
     }
 }

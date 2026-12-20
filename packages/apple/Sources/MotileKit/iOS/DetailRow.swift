@@ -1,7 +1,7 @@
 #if os(iOS)
 import SwiftUI
 
-/// A fact a details sheet says: its name, then its value with the icon its card on the Mac gives it,
+/// A fact a details sheet says: its name, then its value with the icon its card on the Mac gives it, if any,
 /// in the list's value colour unless its tone asks to be seen. A long value goes on to more lines
 /// rather than being cut.
 struct Detail: Identifiable {
@@ -13,7 +13,7 @@ struct Detail: Identifiable {
 
     let title: String
     let value: String
-    let icon: Icon
+    var icon: Icon?
     var tone: Color = .themeMutedForeground
 
     var id: String { title }
@@ -30,7 +30,9 @@ struct DetailRow: View {
             Text(detail.title).fixedSize()
             Spacer(minLength: 0)
             HStack(alignment: .firstTextBaseline, spacing: Self.iconGap) {
-                icon.alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.firstLineMiddle }
+                if detail.icon != nil {
+                    icon.alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + Self.firstLineMiddle }
+                }
                 Text(detail.value)
                     .multilineTextAlignment(.trailing)
             }
@@ -49,6 +51,7 @@ struct DetailRow: View {
         case .symbol(let symbol): Image(symbol, size: .md)
         case .agent(let agent): AgentIcon(agent: agent, size: .md)
         case .project(let project): ProjectIcon(project: project, size: .md)
+        case nil: EmptyView()
         }
     }
 }

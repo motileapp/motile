@@ -175,11 +175,11 @@ struct ThreadSettingsSheet: View {
     /// checked out there. A thread that starts in a new worktree picks the branch it starts from.
     private func workspace(_ project: Project) -> some View {
         Section {
-            LabeledContent("Project", value: project.name)
+            DetailRow(detail: Detail(title: "Project", value: project.name))
             if project.worktree != nil {
-                LabeledContent("Works in", value: "Worktree")
+                DetailRow(detail: Detail(title: "Works in", value: "Worktree"))
             } else if store.selectedThread != nil, project.branch != nil {
-                LabeledContent("Works in", value: "Local Checkout")
+                DetailRow(detail: Detail(title: "Works in", value: "Local Checkout"))
             } else if store.selectedThread == nil, store.canUseWorktrees(of: project) {
                 Picker("Works in", selection: Binding(get: { store.draftUsesWorktree }, set: { store.setDraftWorktree($0) })) {
                     Text("Current Checkout").tag(false)
@@ -187,7 +187,7 @@ struct ThreadSettingsSheet: View {
                 }
                 .tint(Color.themePrimary)
             } else if store.selectedThread == nil, project.branch != nil, project.git?.hasCommit == false {
-                LabeledContent("Works in", value: "Current Checkout")
+                DetailRow(detail: Detail(title: "Works in", value: "Current Checkout"))
             }
             let startsInWorktree = store.draftUsesWorktree
             if let branch = startsInWorktree ? store.draftBase : project.branch {
@@ -198,14 +198,14 @@ struct ThreadSettingsSheet: View {
                         store.showBranches(of: project)
                     } label: {
                         HStack(spacing: 8) {
-                            LabeledContent(title, value: value)
+                            DetailRow(detail: Detail(title: title, value: value))
                             Image(.chevronRight, size: .sm)
                                 .foregroundStyle(Color.themeMutedStrongerForeground)
                         }
                         .foregroundStyle(Color.themeForeground)
                     }
                 } else {
-                    LabeledContent(title, value: value)
+                    DetailRow(detail: Detail(title: title, value: value))
                 }
             }
         } header: {
