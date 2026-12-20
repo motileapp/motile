@@ -286,10 +286,11 @@ fn searched(ranking: &Ranking, query: &Query) -> Vec<Section> {
     let phrase = messages.first().is_some_and(|message| message.class == 2);
     let mut sections: Vec<(u8, Section)> = groups
         .into_iter()
-        .map(|(_, title, rows)| {
+        .map(|(kind, title, rows)| {
             let class = rows.iter().map(|ranked| ranked.class).max().unwrap_or(0);
+            let offered = matches!(kind, ItemKind::Command | ItemKind::Suggestion) && class == 2;
             (
-                class.min(2) * 2 + u8::from(class == 3) * 4,
+                class.min(2) * 2 + u8::from(class == 3) * 4 + u8::from(offered) * 2,
                 Section { title, rows: rows.into_iter().map(|ranked| ranked.row).collect() },
             )
         })
@@ -761,6 +762,16 @@ mod tests {
         let one_word = ranked("deploy", &[], &chats, &messages, &[]);
         assert_eq!(one_word[0].1, ["a"]);
         assert_eq!(one_word[1], ("In Messages".to_string(), vec!["b".to_string(), "c".into()]));
+    }
+
+    #[test]
+    fn a_command_that_fits_every_word_comes_before_messages_that_have_them_together() {
+        let items = [item("add-project", ItemKind::Command, "Commands", "Add a Project")];
+        let chats = [chat("a", "Move buttons", 0.0)];
+        let messages = [message("a", "the add project thing should be at the top")];
+        let found = ranked("add project", &items, &chats, &messages, &[]);
+        assert_eq!(found[0], ("Commands".to_string(), vec!["add-project".to_string()]));
+        assert_eq!(found[1].0, "In Messages");
     }
 
     #[test]
