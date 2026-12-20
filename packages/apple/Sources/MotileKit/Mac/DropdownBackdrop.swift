@@ -10,6 +10,7 @@ final class DropdownBackdrop: NSView {
 
     var close: () -> Void = {}
     private weak var returns: NSResponder?
+    private var handedBack = false
 
     /// Whether an open dropdown or what it lies on, the media viewer, or a floating button is over
     /// the view where the pointer is.
@@ -31,7 +32,7 @@ final class DropdownBackdrop: NSView {
     }
 
     func arrive() {
-        guard let window, Self.shown !== self else { return }
+        guard let window, !handedBack, Self.shown !== self else { return }
         Self.shown = self
         returns = Self.owner(of: window.firstResponder)
         PointerCursor.refresh()
@@ -54,6 +55,14 @@ final class DropdownBackdrop: NSView {
         guard Self.owner(of: window.firstResponder) !== returns else { return }
         let back = (returns as? NSView).flatMap { $0.window === window ? $0 : nil }
         window.makeFirstResponder(back)
+    }
+
+    /// Gives the keys back as soon as something is chosen, before it runs, so that a field it
+    /// opens keeps them.
+    static func handBackKeys() {
+        guard let shown else { return }
+        shown.leave()
+        shown.handedBack = true
     }
 
     /// The view that has the keys: a field rather than the editor it types with.

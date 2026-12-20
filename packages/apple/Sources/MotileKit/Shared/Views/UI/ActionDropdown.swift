@@ -65,6 +65,9 @@ private struct ActionList: View {
     private func run(_ action: DropdownAction) {
         guard action.enabled else { return }
         close()
+        #if os(macOS)
+        DropdownBackdrop.handBackKeys()
+        #endif
         action.action()
     }
 

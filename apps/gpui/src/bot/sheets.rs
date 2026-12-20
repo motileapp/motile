@@ -98,6 +98,7 @@ impl BotSheets {
     fn open_group_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.group_placeholder = String::new();
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Optional"));
+        title.update(cx, |title, cx| title.focus(window, cx));
         let store = self.store.clone();
         self._title_subscription =
             Some(cx.subscribe_in(&title, window, move |_, input, event: &InputEvent, _, cx| match event {
