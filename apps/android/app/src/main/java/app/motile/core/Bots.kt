@@ -98,8 +98,8 @@ class FaceDrawing(val size: Float = 24f, val stroke: Float = 2f, private val bod
     }
 }
 
-/** How a bot is, as its eyes show it: glancing from side to side while it works, looking up while it waits for the user, blinking now and then while it rests. */
-enum class FaceMood { Still, Idle, Working, NeedsYou }
+/** How a bot is, as its eyes show it: glancing from side to side while it works, looking up while it waits for the user, blinking now and then while it rests, and more often while it is eager, as a bot about to be made. */
+enum class FaceMood { Still, Idle, Eager, Working, NeedsYou }
 
 /** What a bot does by itself: on a schedule, or when what a check returns changes. Its texts are the core's. */
 data class RoutineInfo(
@@ -119,7 +119,12 @@ data class RoutineInfo(
     /** "Next: tomorrow at 9:00"; none while it is off or runs. */
     val nextText: String?,
     val nextAt: Double? = null,
+    /** When it runs as its form shows it, its times on the device's clock. */
+    val schedule: Schedule = Schedule(),
 ) {
+    /** "09:00"; "mon" … "sun"; a watch's command or address. */
+    data class Schedule(val at: String = "", val days: List<String> = emptyList(), val minutes: Int = 0, val check: String = "")
+
     val symbol: Symbol
         get() = when (kind) {
             "watch" -> Symbol.Eye
@@ -144,6 +149,14 @@ data class RoutineInfo(
             statusText = json.string("status_text"),
             nextText = json.optionalString("next_text"),
             nextAt = json.optionalDouble("next_run_at"),
+            schedule = json.obj("shown_trigger")?.let { shown ->
+                val check = shown.obj("check")
+                Schedule(
+                    at = shown.string("at"), days = shown.strings("days"),
+                    minutes = if (shown.containsKey("minutes")) shown.int("minutes") else shown.int("every_minutes"),
+                    check = check?.optionalString("command") ?: check?.string("url") ?: "",
+                )
+            } ?: Schedule(),
         )
     }
 }

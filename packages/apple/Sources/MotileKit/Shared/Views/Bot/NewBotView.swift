@@ -79,7 +79,7 @@ struct NewBotForm: View {
     var body: some View {
         if let new = store.newBot {
             VStack(spacing: 24) {
-                BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(96))
+                BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(96), mood: .eager)
                     .animation(.snappy, value: new.shape)
                 BotFacePicker(shape: binding(\.shape, new), color: binding(\.color, new))
                 VStack(spacing: 12) {
@@ -161,7 +161,7 @@ struct NewBotSheet: View {
                 SettingsList(endsOnFooter: true) {
                     Section {
                         VStack(spacing: 20) {
-                            BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(72))
+                            BotFace(drawing: store.botFaces[new.shape] ?? FaceDrawing(), color: new.color, side: scaled(72), mood: .eager)
                                 .animation(.snappy, value: new.shape)
                             BotFacePicker(shape: binding(\.shape, new), color: binding(\.color, new))
                         }

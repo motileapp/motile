@@ -100,13 +100,15 @@ import app.motile.core.closePage
 import app.motile.core.shownPage
 import app.motile.bot.NewBotSheet
 import app.motile.bot.BotSettingsSheet
-import app.motile.bot.NewRoutineSheet
+import app.motile.bot.RoutineSheet
 import app.motile.bot.NewGroupSheet
 import app.motile.bot.GroupSettingsSheet
 import app.motile.bot.BotChipSheet
 import app.motile.sidebar.GroupDetailsSheet
 import app.motile.sidebar.ThreadDetailsSheet
 import app.motile.bot.BotPageScreen
+import app.motile.core.RoutineInfo
+import app.motile.core.closeRoutineForm
 
 /** The store the views show, given to them all. */
 val LocalStore = staticCompositionLocalOf<AppStore> { error("No store") }
@@ -128,7 +130,7 @@ private sealed interface RootSheet {
     data class MoveThread(val thread: ThreadInfo, val to: String?) : RootSheet
     data object NewBot : RootSheet
     data class BotSettings(val bot: BotInfo) : RootSheet
-    data class NewRoutine(val bot: BotInfo) : RootSheet
+    data class Routine(val bot: BotInfo, val routine: RoutineInfo?) : RootSheet
     data object NewGroup : RootSheet
     data class GroupSettings(val group: GroupInfo) : RootSheet
     data class BotCard(val bot: BotInfo) : RootSheet
@@ -141,7 +143,7 @@ private val AppStore.sheet: RootSheet?
         committingProject?.let { return RootSheet.Commit(it) }
         if (newBot != null) return RootSheet.NewBot
         bot(editingBotID)?.let { return RootSheet.BotSettings(it) }
-        bot(newRoutineBotID)?.let { return RootSheet.NewRoutine(it) }
+        bot(routineBotID)?.let { bot -> return RootSheet.Routine(bot, bot.routines.firstOrNull { it.id == editingRoutineID }) }
         if (newGroup != null) return RootSheet.NewGroup
         group(editingGroupID)?.let { return RootSheet.GroupSettings(it) }
         if (showsAddServer) return RootSheet.AddServer
@@ -167,7 +169,7 @@ private fun AppStore.closeSheet() {
         committingProject != null -> committingProject = null
         newBot != null -> newBot = null
         editingBotID != null -> editingBotID = null
-        newRoutineBotID != null -> newRoutineBotID = null
+        routineBotID != null -> closeRoutineForm()
         newGroup != null -> newGroup = null
         editingGroupID != null -> editingGroupID = null
         showsAddServer -> showsAddServer = false
@@ -376,7 +378,7 @@ private fun Sheets(store: AppStore) {
                         is RootSheet.MoveThread -> MoveThreadSheet(sheet.thread, sheet.to)
                         RootSheet.NewBot -> NewBotSheet()
                         is RootSheet.BotSettings -> BotSettingsSheet(sheet.bot)
-                        is RootSheet.NewRoutine -> NewRoutineSheet(sheet.bot)
+                        is RootSheet.Routine -> RoutineSheet(sheet.bot, sheet.routine)
                         RootSheet.NewGroup -> NewGroupSheet()
                         is RootSheet.GroupSettings -> GroupSettingsSheet(sheet.group)
                         is RootSheet.BotCard -> BotChipSheet(sheet.bot)

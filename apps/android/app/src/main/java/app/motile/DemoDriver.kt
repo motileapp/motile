@@ -52,6 +52,8 @@ import app.motile.core.createGroup
 import app.motile.core.botServers
 import app.motile.core.groupServers
 import app.motile.core.groupableBots
+import app.motile.core.openRoutineForm
+import app.motile.core.closeRoutineForm
 
 /**
  * Drives the client without a finger, for looking at it in the emulator: `MOTILE_DEMO_SCRIPT`
@@ -458,7 +460,7 @@ object DemoDriver {
                 // As Bot Settings' Delete Bot does: it asks for the words.
                 "delete bot" -> store.deletingBot = store.selectedBot
                 "group" -> store.selectedGroup?.let { store.openGroupSettings(it) }
-                "routine" -> store.newRoutineBotID = store.selectedBot?.id
+                "routine" -> store.selectedBot?.let { store.openRoutineForm(it) }
                 "commit" -> {
                     val project = store.gitProject ?: return
                     val item = project.gitControl?.menu?.firstOrNull { it.action == "commit" } ?: return
@@ -478,7 +480,7 @@ object DemoDriver {
                     store.detailsGroupID = null
                     store.newBot = null
                     store.editingBotID = null
-                    store.newRoutineBotID = null
+                    store.closeRoutineForm()
                     store.newGroup = null
                     store.editingGroupID = null
                     store.mentionedModel = null

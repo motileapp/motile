@@ -45,11 +45,13 @@ pub fn backed_face(drawing: &FaceDrawing, color: Hsla, side: f32, backdrop: Hsla
     )
 }
 
-/// How a bot is, as its eyes show it.
+/// How a bot is, as its eyes show it. An `Eager` one blinks as an idle one does, more often, as a
+/// bot about to be made.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mood {
     Still,
     Idle,
+    Eager,
     Working,
     NeedsYou,
 }
@@ -69,6 +71,7 @@ impl Mood {
         match self {
             Self::Still => &[],
             Self::Idle => &[(1., 5.5, false), (0.1, 0.08, false), (1., 0.12, false)],
+            Self::Eager => &[(1., 3.8, false), (0.1, 0.08, false), (1., 0.12, false)],
             Self::Working => &[
                 (-1., 0.35, true),
                 (-1., 0.8, false),
@@ -97,7 +100,7 @@ impl Mood {
             let value = from + (to - from) * share;
             let holds = (from == to).then_some(duration - at);
             let pose = match self {
-                Self::Idle => Pose { open: value, ..Pose::REST },
+                Self::Idle | Self::Eager => Pose { open: value, ..Pose::REST },
                 Self::Working => Pose { dx: value * 1.5, ..Pose::REST },
                 _ => Pose { dx: value * 0.8, dy: -value * 1.6, open: 1. },
             };
@@ -278,6 +281,10 @@ mod tests {
         assert!((holds.unwrap() - 4.5).abs() < 1e-4);
 
         let (pose, holds) = Mood::Idle.pose(5.58);
+        assert!((pose.open - 0.1).abs() < 1e-3);
+        assert_eq!(holds, None);
+
+        let (pose, holds) = Mood::Eager.pose(3.88);
         assert!((pose.open - 0.1).abs() < 1e-3);
         assert_eq!(holds, None);
 

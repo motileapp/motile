@@ -278,6 +278,23 @@ fun AppStore.wake(bot: BotInfo, keepPlace: Boolean = false) {
 
 fun AppStore.setMuted(bot: BotInfo, muted: Boolean) = updateBot(bot, mapOf("muted" to muted))
 
+/** Opens the routine form on the routine, or on a new one. */
+fun AppStore.openRoutineForm(bot: BotInfo, routine: RoutineInfo? = null) {
+    editingRoutineID = routine?.id
+    routineBotID = bot.id
+}
+
+fun AppStore.closeRoutineForm() {
+    routineBotID = null
+    editingRoutineID = null
+}
+
+/** Changes the routine with `change`, what of it differs. `done` says whether its server took it. */
+fun AppStore.updateRoutine(routine: RoutineInfo, bot: BotInfo, change: Map<String, Any?>, done: (Boolean) -> Unit) {
+    val request = mapOf("type" to "update_routine", "bot_id" to bot.id, "routine_id" to routine.id, "change" to change)
+    request(bot.serverID, request, done = { done(true) }, failed = { done(false) })
+}
+
 fun AppStore.setRoutine(routine: RoutineInfo, bot: BotInfo, enabled: Boolean) =
     request(bot.serverID, mapOf("type" to "enable_routine", "bot_id" to bot.id, "routine_id" to routine.id, "enabled" to enabled))
 

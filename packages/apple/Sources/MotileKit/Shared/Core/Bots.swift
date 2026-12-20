@@ -73,12 +73,31 @@ struct RoutineInfo: Equatable, Identifiable {
     /// "Next: tomorrow at 9:00"; nil while it is off or runs.
     let nextText: String?
     let nextAt: Double?
+    /// When it runs as its form shows it, its times on the device's clock.
+    let schedule: Schedule
+
+    struct Schedule: Equatable {
+        /// "09:00".
+        let at: String
+        /// "mon" … "sun".
+        let days: [String]
+        let minutes: Int
+        /// A watch's command or address.
+        let check: String
+    }
 
     init(json: JSON) {
         id = json.string("id")
         name = json.string("name")
         prompt = json.string("prompt")
         kind = (json.object("trigger") ?? [:]).string("kind")
+        let shown = json.object("shown_trigger") ?? [:]
+        let check = shown.object("check") ?? [:]
+        schedule = Schedule(
+            at: shown.string("at"), days: shown.strings("days"),
+            minutes: shown["minutes"] == nil ? shown.int("every_minutes") : shown.int("minutes"),
+            check: check.optionalString("command") ?? check.string("url")
+        )
         enabled = json.bool("enabled")
         builtIn = json.bool("built_in")
         running = json.bool("running")
@@ -553,6 +572,17 @@ extension AppStore {
         updateBot(bot, ["muted": muted])
     }
 
+    /// Opens the routine form on the routine, or on a new one.
+    func openRoutineForm(_ routine: RoutineInfo? = nil, of bot: BotInfo) {
+        editingRoutineID = routine?.id
+        routineBotID = bot.id
+    }
+
+    func closeRoutineForm() {
+        routineBotID = nil
+        editingRoutineID = nil
+    }
+
     func setRoutine(_ routine: RoutineInfo, of bot: BotInfo, enabled: Bool) {
         request(bot.serverID, ["type": "enable_routine", "bot_id": bot.id, "routine_id": routine.id, "enabled": enabled])
     }
@@ -563,6 +593,12 @@ extension AppStore {
 
     func deleteRoutine(_ routine: RoutineInfo, of bot: BotInfo) {
         request(bot.serverID, ["type": "delete_routine", "bot_id": bot.id, "routine_id": routine.id])
+    }
+
+    /// Changes the routine with `change`, what of it differs. `done` says whether its server took it.
+    func updateRoutine(_ routine: RoutineInfo, of bot: BotInfo, change: JSON, done: @escaping (Bool) -> Void) {
+        let request: JSON = ["type": "update_routine", "bot_id": bot.id, "routine_id": routine.id, "change": change]
+        self.request(bot.serverID, request, done: { done(true) }, failed: { done(false) })
     }
 
     /// Makes a routine for the bot. `done` says whether its server took it.
@@ -669,10 +705,11 @@ struct BotFace: View {
     let color: BotColor
     let side: CGFloat
 
-    init(drawing: FaceDrawing, color: BotColor, side: CGFloat) {
+    init(drawing: FaceDrawing, color: BotColor, side: CGFloat, mood: FaceMood = .still) {
         self.drawing = drawing
         self.color = color
         self.side = side
+        self.mood = mood
     }
 
     init(drawing: FaceDrawing, color: BotColor, size: IconSize, backdrop: Color? = nil) {
@@ -710,9 +747,10 @@ struct BotFace: View {
 }
 
 /// How a bot is, as its eyes show it: glancing from side to side while it works, looking up while
-/// it waits for the user, blinking now and then while it rests.
+/// it waits for the user, blinking now and then while it rests, and more often while it is `eager`,
+/// as a bot about to be made.
 enum FaceMood {
-    case still, idle, working, needsYou
+    case still, idle, eager, working, needsYou
 }
 
 extension BotInfo {
@@ -739,7 +777,7 @@ private struct EyeMotion: ViewModifier {
             switch mood {
             case .still:
                 content
-            case .idle:
+            case .idle, .eager:
                 content.scaleEffect(x: 1, y: value, anchor: UnitPoint(x: 0.5, y: middle))
             case .working:
                 content.offset(x: value * unit * 1.5)
@@ -767,13 +805,14 @@ private struct EyeMotion: ViewModifier {
 }
 
 private extension FaceMood {
-    var rest: Double { self == .idle ? 1 : 0 }
+    var rest: Double { self == .idle || self == .eager ? 1 : 0 }
 
     /// Its eyes' moves, each to a value over a time, eased or not, round and round.
     var moves: [(Double, Double, Bool)] {
         switch self {
         case .still: []
         case .idle: [(1, 5.5, false), (0.1, 0.08, false), (1, 0.12, false)]
+        case .eager: [(1, 3.8, false), (0.1, 0.08, false), (1, 0.12, false)]
         case .working: [(-1, 0.35, true), (-1, 0.8, false), (1, 0.5, true), (1, 0.8, false), (0, 0.35, true), (0, 0.6, false)]
         case .needsYou: [(1, 0.3, true), (1, 1.6, false), (0, 0.3, true), (0, 1.0, false)]
         }

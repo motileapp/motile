@@ -100,6 +100,7 @@ private val FaceMood.moves: List<Triple<Float, Int, Boolean>>
     get() = when (this) {
         FaceMood.Still -> emptyList()
         FaceMood.Idle -> listOf(Triple(1f, 5500, false), Triple(0.1f, 80, false), Triple(1f, 120, false))
+        FaceMood.Eager -> listOf(Triple(1f, 3800, false), Triple(0.1f, 80, false), Triple(1f, 120, false))
         FaceMood.Working -> listOf(
             Triple(-1f, 350, true), Triple(-1f, 800, false), Triple(1f, 500, true),
             Triple(1f, 800, false), Triple(0f, 350, true), Triple(0f, 600, false),
@@ -111,7 +112,7 @@ private val FaceMood.moves: List<Triple<Float, Int, Boolean>>
 @Composable
 private fun eyeMotion(mood: FaceMood): EyeMotion? {
     if (mood == FaceMood.Still) return null
-    val value = remember(mood) { Animatable(if (mood == FaceMood.Idle) 1f else 0f) }
+    val value = remember(mood) { Animatable(if (mood == FaceMood.Idle || mood == FaceMood.Eager) 1f else 0f) }
     LaunchedEffect(mood) {
         while (true) {
             for ((to, millis, eased) in mood.moves) {
@@ -126,7 +127,7 @@ private fun eyeMotion(mood: FaceMood): EyeMotion? {
     return remember(mood, value) {
         EyeMotion(value.asState()) { v ->
             when (mood) {
-                FaceMood.Idle -> Offset.Zero to v
+                FaceMood.Idle, FaceMood.Eager -> Offset.Zero to v
                 FaceMood.Working -> Offset(v * 1.5f, 0f) to 1f
                 else -> Offset(v * 0.8f, -v * 1.6f) to 1f
             }

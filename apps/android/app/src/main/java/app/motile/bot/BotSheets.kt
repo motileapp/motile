@@ -96,6 +96,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import app.motile.core.RoutineInfo
+import app.motile.core.closeRoutineForm
+import app.motile.core.updateRoutine
+import java.time.ZoneId
+import app.motile.core.FaceMood
 
 /** The face pickers: the shapes and the colours, alike buttons that light when pressed and when chosen, each in two rows on a phone's narrow screen. */
 @Composable
@@ -164,7 +169,7 @@ fun NewBotSheet() {
                 SettingsList(Modifier.weight(1f), fadesEdges = true) {
                     group(bare = true) {
                         row {
-                            BotFaceHeader(new.shape, new.color, scaled(96f).dp, { store.newBot = store.newBot?.copy(shape = it) }) {
+                            BotFaceHeader(new.shape, new.color, scaled(96f).dp, { store.newBot = store.newBot?.copy(shape = it) }, FaceMood.Eager) {
                                 store.newBot = store.newBot?.copy(color = it)
                             }
                         }
@@ -217,10 +222,10 @@ private class NewBotModelSettings(private val store: AppStore) : ModelSettings {
 
 /** The face large over its pickers, at the top of the New Bot sheet and of a bot's settings. */
 @Composable
-private fun BotFaceHeader(shape: BotShape, color: BotColor, side: Dp, onShape: (BotShape) -> Unit, onColor: (BotColor) -> Unit) {
+private fun BotFaceHeader(shape: BotShape, color: BotColor, side: Dp, onShape: (BotShape) -> Unit, mood: FaceMood = FaceMood.Still, onColor: (BotColor) -> Unit) {
     val store = LocalStore.current
     Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        store.botFaces[shape]?.let { BotFace(it, color, side) }
+        store.botFaces[shape]?.let { BotFace(it, color, side, mood = mood) }
         BotFacePicker(shape, color, onShape, onColor)
     }
 }
@@ -469,22 +474,29 @@ private fun InstructionsEditor(instructions: Loaded<String>, text: String, place
     }
 }
 
-private enum class RoutineWhen(val title: String) { Daily("Every Day"), Weekly("Weekly"), Every("Repeating"), Watch("Watch") }
+private enum class RoutineWhen(val title: String, val kind: String) {
+    Daily("Every Day", "daily"), Weekly("Weekly", "weekly"), Every("Repeating", "every"), Watch("Watch", "watch");
+
+    companion object {
+        fun of(kind: String) = entries.firstOrNull { it.kind == kind } ?: Daily
+    }
+}
 
 private val weekDays = listOf("mon" to "Mon", "tue" to "Tue", "wed" to "Wed", "thu" to "Thu", "fri" to "Fri", "sat" to "Sat", "sun" to "Sun")
-private val intervals = listOf(15 to "Every 15 Min", 30 to "Every 30 Min", 60 to "Every Hour", 120 to "Every 2 Hours", 360 to "Every 6 Hours", 720 to "Every 12 Hours")
+private val intervals = listOf(15 to "Every 15 Min", 30 to "Every 30 Min", 60 to "Every Hour", 120 to "Every 2 Hours", 360 to "Every 6 Hours", 720 to "Every 12 Hours", 1440 to "Every 24 Hours", 2880 to "Every 48 Hours", 4320 to "Every 72 Hours")
 
-/** A new routine of the bot: its name, what the bot is told, and when it runs. */
+/** A routine of the bot, new or `routine` to change: its name, what the bot is told, and when it runs. */
 @Composable
-fun NewRoutineSheet(bot: BotInfo) {
+fun RoutineSheet(bot: BotInfo, routine: RoutineInfo?) {
     val store = LocalStore.current
-    var name by remember { mutableStateOf("") }
-    var prompt by remember { mutableStateOf("") }
-    var routineWhen by remember { mutableStateOf(RoutineWhen.Daily) }
-    var time by remember { mutableStateOf(LocalTime.of(9, 0)) }
-    var days by remember { mutableStateOf(setOf("mon")) }
-    var minutes by remember { mutableIntStateOf(60) }
-    var check by remember { mutableStateOf("") }
+    val shown = routine?.schedule
+    var name by remember { mutableStateOf(routine?.name ?: "") }
+    var prompt by remember { mutableStateOf(routine?.prompt ?: "") }
+    var routineWhen by remember { mutableStateOf(routine?.let { RoutineWhen.of(it.kind) } ?: RoutineWhen.Daily) }
+    var time by remember { mutableStateOf(shown?.at?.let(::timeOfDay) ?: LocalTime.of(9, 0)) }
+    var days by remember { mutableStateOf(shown?.days?.toSet()?.takeIf { it.isNotEmpty() } ?: setOf("mon")) }
+    var minutes by remember { mutableIntStateOf(shown?.minutes?.takeIf { it > 0 } ?: 60) }
+    var check by remember { mutableStateOf(shown?.check ?: "") }
     var creating by remember { mutableStateOf(false) }
     val at = "%02d:%02d".format(time.hour, time.minute)
     val trigger: Map<String, Any?>? = when (routineWhen) {
@@ -497,18 +509,43 @@ fun NewRoutineSheet(bot: BotInfo) {
         }
     }
     val ready = trigger != null && name.isNotBlank() && prompt.isNotBlank()
-    fun submit() {
-        val made = trigger ?: return
-        creating = true
-        store.createRoutine(mapOf("name" to name.trim(), "prompt" to prompt.trim(), "trigger" to made), bot) { done ->
-            creating = false
-            if (done) store.newRoutineBotID = null
+    fun finished(done: Boolean) {
+        creating = false
+        if (done) store.closeRoutineForm()
+    }
+    fun scheduleChanged(routine: RoutineInfo): Boolean {
+        val was = routine.schedule
+        if (routineWhen != RoutineWhen.of(routine.kind)) return true
+        return when (routineWhen) {
+            RoutineWhen.Daily -> at != was.at
+            RoutineWhen.Weekly -> at != was.at || days != was.days.toSet()
+            RoutineWhen.Every -> minutes != was.minutes
+            RoutineWhen.Watch -> minutes != was.minutes || check.trim() != was.check
         }
     }
-    val interval: SettingsRowsBuilder = {
-        row { SettingsPicker("How often", intervals.map { it.second to it.first }, minutes) { minutes = it } }
+    fun submit() {
+        val made = trigger ?: return
+        if (routine == null) {
+            creating = true
+            return store.createRoutine(mapOf("name" to name.trim(), "prompt" to prompt.trim(), "trigger" to made), bot, ::finished)
+        }
+        val change = buildMap<String, Any?> {
+            if (name.trim() != routine.name) put("name", name.trim())
+            if (prompt.trim() != routine.prompt) put("prompt", prompt.trim())
+            if (scheduleChanged(routine)) {
+                put("trigger", made)
+                put("time_zone", ZoneId.systemDefault().id)
+            }
+        }
+        if (change.isEmpty()) return store.closeRoutineForm()
+        creating = true
+        store.updateRoutine(routine, bot, change, ::finished)
     }
-    SettingsScreen("New Routine") {
+    val offered = if (intervals.any { it.first == minutes }) intervals else intervals + (minutes to "Every $minutes Min")
+    val interval: SettingsRowsBuilder = {
+        row { SettingsPicker("How often", offered.map { it.second to it.first }, minutes) { minutes = it } }
+    }
+    SettingsScreen(if (routine == null) "New Routine" else "Edit Routine") {
         Column(Modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalEnabled provides !creating) {
                 SettingsList(Modifier.weight(1f), fadesEdges = true) {
@@ -552,9 +589,12 @@ fun NewRoutineSheet(bot: BotInfo) {
                     }
                 }
             }
-            SettingsBottomButton("Create Routine", pending = creating, disabled = !ready) { submit() }
+            SettingsBottomButton(if (routine == null) "Create Routine" else "Save", pending = creating, disabled = !ready) { submit() }
         }
     }
 }
+
+/** "09:00" as a time of day; none for what isn't one. */
+private fun timeOfDay(at: String): LocalTime? = runCatching { LocalTime.parse(at) }.getOrNull()
 
 private typealias SettingsRowsBuilder = app.motile.settings.SettingsRows.() -> Unit

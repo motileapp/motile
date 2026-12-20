@@ -414,7 +414,9 @@ enum DemoDriver {
             case "bot":
                 guard let bot = store.selectedBot else { return }
                 store.openBotSettings(bot)
-            case "routine": store.newRoutineBotID = store.selectedBot?.id
+            case "routine":
+                guard let bot = store.selectedBot else { return }
+                store.openRoutineForm(of: bot)
             case "delete bot":
                 // As Bot Settings' Delete Bot does: it closes the settings and asks.
                 store.editingBotID = nil
@@ -437,7 +439,7 @@ enum DemoDriver {
                 store.committingProject = nil
                 store.newBot = nil
                 store.editingBotID = nil
-                store.newRoutineBotID = nil
+                store.closeRoutineForm()
                 store.newGroup = nil
                 store.editingGroupID = nil
             }
