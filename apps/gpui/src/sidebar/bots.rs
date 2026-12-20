@@ -236,17 +236,17 @@ pub fn chat_menu(store: &Entity<Store>, chat_id: &str, cx: &App) -> Option<Menu>
     Some(menu)
 }
 
-/// What the header's "+" offers, each with its symbol, as the Mac app's: a project, a bot or a
-/// group chat. A group chat can be begun on any server a bot can be made on: its picker says when
-/// the server needs another bot first.
+/// What the header's "+" offers, each with its symbol, as the Mac app's: a thread, a project, a
+/// bot or a group chat. A group chat can be begun on any server a bot can be made on: its picker
+/// says when the server needs another bot first.
 pub fn new_dropdown(store: &Entity<Store>, cx: &App) -> ChoiceDropdown {
     let bots = !store.read(cx).bot_servers().is_empty();
     let muted = colors(cx).muted_foreground;
-    let action = |title: &'static str, symbol: &'static str, run: fn(&mut Store)| {
+    let action = |title: &'static str, symbol: &'static str, run: fn(&mut Store, &mut Context<Store>)| {
         let store = store.clone();
         DropdownChoice::action(title, move |_, cx| {
             store.update(cx, |store, cx| {
-                run(store);
+                run(store, cx);
                 cx.notify();
             })
         })
@@ -255,11 +255,12 @@ pub fn new_dropdown(store: &Entity<Store>, cx: &App) -> ChoiceDropdown {
     ChoiceDropdown::actions(
         "new-menu",
         "plus",
-        "New project, bot or group chat",
+        "New thread, project, bot or group chat",
         vec![
-            action("Add a Project", "folder-plus", Store::add_project),
-            action("Create a Bot", "bot-face", |store| store.open_new_bot(String::new())).enabled(bots),
-            action("Create a Group Chat", "bot-group", |store| store.open_new_group(Vec::new())).enabled(bots),
+            action("Create a Thread", "square-pen", Store::new_thread),
+            action("Add a Project", "folder-plus", |store, _| store.add_project()),
+            action("Create a Bot", "bot-face", |store, _| store.open_new_bot(String::new())).enabled(bots),
+            action("Create a Group Chat", "bot-group", |store, _| store.open_new_group(Vec::new())).enabled(bots),
         ],
     )
 }
