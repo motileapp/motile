@@ -2211,21 +2211,18 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
             )
         })
         .child(div().when(line.symbol.is_some(), |title| title.ml(px(8.))).flex().items_center().min_w_0().child(title))
-        .when(line.opens || elapsed_shown, |header| {
-            header.child(div().ml(px(2.)).w(px(IconSize::Xs.side())).flex_none().flex().justify_center().when(
-                line.opens,
-                |chevron| {
-                    chevron.child(
-                        icons::symbol(if chevron_open { "chevron-down" } else { "chevron-right" }, IconSize::Xs)
-                            .text_color(c.muted_stronger_foreground),
-                    )
-                },
-            ))
+        .when(line.opens, |header| {
+            header.child(
+                div().ml(px(2.)).w(px(IconSize::Xs.side())).flex_none().flex().justify_center().child(
+                    icons::symbol(if chevron_open { "chevron-down" } else { "chevron-right" }, IconSize::Xs)
+                        .text_color(c.muted_stronger_foreground),
+                ),
+            )
         })
         .when_some(line.started_at, |header, started| {
             header.child(
                 div()
-                    .ml(px(6.))
+                    .ml(px(if line.opens { 6. } else { 2. }))
                     .flex_none()
                     .text_size(TextSize::Xs)
                     .text_color(c.muted_stronger_foreground)

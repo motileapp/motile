@@ -1547,7 +1547,8 @@ final class ToolRowView: RowView {
         chevron.isHidden = !hasDetail
         chevron.show(open ?? expanded ? .chevronDown : .chevronRight, size: .xs)
         chevron.frame = CGRect(x: title.frame.maxX + 2, y: middle(Self.chevronSide), width: Self.chevronSide, height: Self.chevronSide)
-        elapsed.frame = CGRect(x: chevron.frame.maxX + 6, y: middle(scaled(16)), width: 0, height: scaled(16))
+        let elapsedX = hasDetail ? chevron.frame.maxX + 6 : title.frame.maxX + 2
+        elapsed.frame = CGRect(x: elapsedX, y: middle(scaled(16)), width: 0, height: scaled(16))
         fitHeader()
 
         detailSurface.isHidden = !expanded
