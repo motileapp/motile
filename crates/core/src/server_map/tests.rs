@@ -2321,3 +2321,50 @@ fn a_group_lifts_and_grows_in_place_of_its_servers() {
     assert!(grown.width() > rest.width() && grown.contains(rest.center()), "the group grows: {rest:?} → {grown:?}");
     assert_eq!(member.size(), studio.size(), "its servers keep their size");
 }
+
+#[test]
+fn a_grouped_server_is_its_group_to_the_pointer() {
+    let groups = json!({ "groups": [{ "id": "g", "name": "minis", "members": ["s", "w"] }] });
+    let (mut board, _) = Board::open(servers(), json!([]), groups);
+    let (frame, settings, studio, lab) = board.with(|canvas| {
+        let group = &canvas.groups[0];
+        let card = |id| canvas.card(id).unwrap().shape(0.0).rect();
+        (canvas.group_rect(group).unwrap(), canvas.group_settings(group).unwrap(), card("s"), card("l"))
+    });
+    let header = Point::new(frame.x0 + 40.0, frame.y0 + 10.0);
+    assert!(!settings.contains(header));
+    let sockets = |frame: &Value| -> Vec<Point> {
+        let items = frame["scene"]["items"].as_array().unwrap().iter();
+        let rings = items.filter(|item| item["kind"] == "circle" && item["stroke"]["color"] == "primary");
+        rings.map(|item| p(item["cx"].as_f64().unwrap(), item["cy"].as_f64().unwrap())).collect()
+    };
+    for at in [studio.center(), header] {
+        let hovered = board.pointer("hover", at, json!({}));
+        assert_eq!(hovered["cursor"], "grab");
+        let socket = board.view(super::canvas::handle(frame, super::canvas::nearest_side(frame, at)));
+        assert_eq!(
+            sockets(&hovered),
+            [p(socket.x.round(), socket.y.round())],
+            "one socket on the frame, hovered at {at:?}"
+        );
+    }
+
+    let member = board.pointer("down", studio.center(), json!({ "button": "secondary" }));
+    let titles: Vec<&str> =
+        member["menu"]["items"].as_array().unwrap().iter().filter_map(|item| item["title"].as_str()).collect();
+    assert_eq!(titles, ["Edit Group", "Ungroup"], "a member's menu is its group's");
+    board.pointer("up", studio.center(), json!({}));
+    let other = board.pointer("down", lab.center(), json!({ "button": "secondary" }));
+    board.pointer("up", lab.center(), json!({}));
+    let to: Vec<&str> = other["menu"]["items"][1]["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["title"].as_str())
+        .collect();
+    assert_eq!(to, ["minis"], "the group is one server to connect to");
+
+    board.pointer("down", header, json!({ "modifiers": { "alt": true } }));
+    let connecting = board.with(|canvas| matches!(canvas.gesture, Some(super::canvas::Gesture::Connect { .. })));
+    assert!(connecting, "⌥ draws a line from anywhere on the group");
+}
