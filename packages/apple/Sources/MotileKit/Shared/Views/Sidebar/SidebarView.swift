@@ -1178,7 +1178,7 @@ struct NewThreadRow: View {
 
     var body: some View {
         HStack(spacing: 7) {
-            Image(.plus, size: .md)
+            Image(.squarePen, size: .md)
             Text("Create a Thread")
                 .font(.ui(.sm))
                 .lineLimit(1)
