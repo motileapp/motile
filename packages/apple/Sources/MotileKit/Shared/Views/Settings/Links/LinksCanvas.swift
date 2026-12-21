@@ -46,8 +46,11 @@ struct LinksCanvas: View {
             .animation(model.toast == nil ? .toastOut : .toast, value: model.toast?.id)
             .onChange(of: store.linksInput, initial: true) { model.set(input: store.linksInput) }
             .modal(item: Binding { interactive ? model.editingGroup : nil } set: { model.editingGroup = $0 }) { edit in
-                GroupSheet(edit: edit) { name, icon in
-                    model.command("save_group", ["group": edit.group, "title": name, "icon": icon])
+                GroupSheet(edit: edit) { name, icon, removed in
+                    model.command(.object([
+                        "name": .string("save_group"), "group": .string(edit.group), "title": .string(name),
+                        "icon": .string(icon), "removed": .array(removed.map(CanvasJSON.string)),
+                    ]))
                 }
             }
             .onAppear {

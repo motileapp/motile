@@ -1228,6 +1228,8 @@ mod tests {
         assert!(symbols.windows(2).any(|pair| pair == ["pencil", "ungroup"]), "Edit group, then Ungroup: {symbols:?}");
         let edit = grouped.edit_group.expect("a new group asks for its name");
         assert_eq!((edit.title.as_str(), edit.name.as_str(), edit.icon.as_str()), ("New Group", "", "group"));
+        let members: Vec<&str> = edit.members.iter().map(|member| member.id.as_str()).collect();
+        assert_eq!(members, ["server-0", "server-1", "server-2"], "the sheet lists the group's servers");
         let saved = command(
             frame.id,
             json!({ "name": "save_group", "group": edit.group, "title": "Rack", "icon": "mac-mini" }),

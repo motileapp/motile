@@ -745,8 +745,8 @@ impl Painter<'_> {
         }
     }
 
-    /// The socket to draw a line from: on a pointer, on the side of the hovered card nearest it; on
-    /// touch, on the four sides of each selected card.
+    /// The socket to draw a line from: on a pointer, on the side of the hovered card or group nearest
+    /// it; on touch, on a side of each selected card or group.
     fn handles_to_draw_from(&mut self) {
         let canvas = self.canvas;
         let idle = matches!(canvas.gesture, None | Some(Gesture::Press { .. })) && canvas.keyboard.is_none();
@@ -754,17 +754,22 @@ impl Painter<'_> {
             return;
         }
         if canvas.touch {
-            let selected =
-                canvas.cards.iter().filter(|card| card.linkable() && canvas.selected.contains(&card.server.id));
+            let selected = canvas
+                .cards
+                .iter()
+                .filter(|card| card.linkable() && canvas.is_node(card) && canvas.selected.contains(&card.server.id));
             for card in selected {
                 self.socket(card, canvas.touch_side(card));
             }
             return;
         }
-        let (Some(pointer), Some(Hit::Card(id) | Hit::Handle { card: id })) = (canvas.pointer, &canvas.hover) else {
-            return;
+        let Some(pointer) = canvas.pointer else { return };
+        let card = match &canvas.hover {
+            Some(Hit::Card(id) | Hit::Handle { card: id }) => canvas.card(id),
+            Some(Hit::Group(group) | Hit::GroupSettings(group)) => canvas.group_end(group),
+            _ => None,
         };
-        let Some(card) = canvas.card(id).filter(|card| card.linkable()) else { return };
+        let Some(card) = card.filter(|card| card.linkable()) else { return };
         self.socket(card, super::canvas::nearest_side(canvas.end_rect(card), canvas.world_of(pointer)));
     }
 

@@ -11,8 +11,8 @@ use serde::Deserialize;
 
 use super::arrange;
 use super::frame::{
-    Action, Changes, Choice, Command, Cursor, Direction, EditGroup, Element, Frame, Haptic, Hint, LinkBar, Menu,
-    MenuItem, PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
+    Action, Changes, Choice, Command, Cursor, Direction, EditGroup, Element, Frame, GroupMember, Haptic, Hint, LinkBar,
+    Menu, MenuItem, PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
 };
 use super::geometry::{self, Route, Side};
 use super::route;
@@ -764,6 +764,17 @@ impl Canvas {
     pub fn end_rect(&self, card: &Card) -> Rect {
         let frame = self.group_of(&card.server.id).and_then(|group| self.group_rect(group));
         frame.unwrap_or_else(|| card.shape(0.0).rect())
+    }
+
+    /// The member a group's socket and the lines drawn from it go by: its first that can link.
+    pub fn group_end(&self, group: &str) -> Option<&Card> {
+        self.group(group)?.members.iter().filter_map(|id| self.card(id)).find(|card| card.linkable())
+    }
+
+    /// Whether `card` is a server of its own on the canvas or the member its group goes by.
+    pub fn is_node(&self, card: &Card) -> bool {
+        let id = &card.server.id;
+        self.group_of(id).is_none_or(|group| self.group_end(&group.id).is_some_and(|end| end.server.id == *id))
     }
 
     /// Whether `id` is `other` or in its group.
@@ -1764,9 +1775,16 @@ impl Canvas {
         nearest.map_or(Side::Bottom, |other| route::facing(rect, other).0)
     }
 
-    /// On touch, a selected card draws a line from anywhere on it; it moves once it isn't selected.
-    fn drawing_from(&self, id: &str, touch: bool) -> bool {
-        touch && self.tool != Tool::Select && self.selected.contains(id) && self.linkable(id)
+    /// On touch, a selected card or group draws a line from anywhere on it; it moves once it isn't
+    /// selected. The server the line goes from.
+    fn drawing_from(&self, pressed: &Pressed, touch: bool) -> Option<String> {
+        let id = match pressed {
+            Pressed::Card(id) => id.clone(),
+            Pressed::Group(group) => self.group_end(group)?.server.id.clone(),
+            _ => return None,
+        };
+        let drawing = touch && self.tool != Tool::Select && self.selected.contains(&id) && self.linkable(&id);
+        drawing.then_some(id)
     }
 
     /// How much larger than at 100% a socket and its reach are: they grow as the view zooms in.
@@ -1782,7 +1800,7 @@ impl Canvas {
         let zoom = self.zoom.value / self.socket_scale();
         let reach = if touch { HANDLE_REACH_TOUCH } else { HANDLE_REACH } / zoom;
         let mut spots: Vec<(Point, &str)> = Vec::new();
-        for card in self.cards.iter().filter(|card| card.linkable()) {
+        for card in self.cards.iter().filter(|card| card.linkable() && self.is_node(card)) {
             let id = card.server.id.as_str();
             let rect = self.end_rect(card);
             let depth = (world.x - rect.x0).min(rect.x1 - world.x).min(world.y - rect.y0).min(rect.y1 - world.y);
@@ -1817,7 +1835,7 @@ impl Canvas {
     }
 
     /// What is under `view`. On touch with a card selected, only its socket draws a line, so that a
-    /// finger going for it never takes a line's end beside it instead.
+    /// finger going for it never takes a line's end beside it instead. A grouped server is its group.
     pub fn hit(&self, view: Point, touch: bool) -> Hit {
         let world = self.world_of(view);
         let zoom = self.zoom.value;
@@ -1835,7 +1853,8 @@ impl Canvas {
         if let Some(card) = self.handle_near(world, touch, &lines) {
             return Hit::Handle { card };
         }
-        if let Some(card) = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world)) {
+        let card = self.cards.iter().rev().find(|card| card.shape(0.0).contains(world) && !card.grouped);
+        if let Some(card) = card {
             return Hit::Card(card.server.id.clone());
         }
         let settings =
@@ -1843,17 +1862,16 @@ impl Canvas {
         if let Some(group) = settings {
             return Hit::GroupSettings(group.id.clone());
         }
+        if let Some(group) = self.group_at(world) {
+            return Hit::Group(group);
+        }
         let lines = if lines.is_empty() { self.lines() } else { lines };
         let line = lines
             .iter()
             .map(|line| (line.route.distance(world), line.dir()))
             .filter(|(distance, _)| *distance <= LINK_REACH / zoom)
             .min_by(|a, b| a.0.total_cmp(&b.0));
-        match (line, self.group_at(world)) {
-            (Some((_, dir)), _) => Hit::Link(dir),
-            (None, Some(group)) => Hit::Group(group),
-            (None, None) => Hit::Background,
-        }
+        line.map_or(Hit::Background, |(_, dir)| Hit::Link(dir))
     }
 
     /// The linkable card, other than `except` and their groups, a line's end at `world` snaps to; a
@@ -2049,7 +2067,12 @@ impl Canvas {
                 Some(Gesture::Cut { trail: vec![world], lit: BTreeSet::new(), start: view, moved: false, menu });
             return;
         }
-        let hit = self.hit(view, touch);
+        let hit = match self.hit(view, touch) {
+            Hit::Group(group) if modifiers.alt && !touch => {
+                self.group_end(&group).map_or(Hit::Group(group.clone()), |end| Hit::Card(end.server.id.clone()))
+            }
+            hit => hit,
+        };
         self.gesture = Some(match hit {
             Hit::End { dir, input } => {
                 let end = Spring2::new(world, spring::FOLLOW);
@@ -2117,7 +2140,7 @@ impl Canvas {
                     return;
                 }
                 let begun = match pressed {
-                    Pressed::Card(id) if self.drawing_from(&id, touch) => {
+                    _ if let Some(id) = self.drawing_from(&pressed, touch) => {
                         self.connect_from(&id, self.world_of(start), true)
                     }
                     Pressed::Card(id) => {
@@ -2342,9 +2365,7 @@ impl Canvas {
     fn settle_lights(&mut self) {
         let socket = match (&self.gesture, &self.hover) {
             (None, Some(Hit::Handle { card })) => Some(card.clone()),
-            (Some(Gesture::Press { pressed: Pressed::Card(id), touch, .. }), _) if self.drawing_from(id, *touch) => {
-                Some(id.clone())
-            }
+            (Some(Gesture::Press { pressed, touch, .. }), _) => self.drawing_from(pressed, *touch),
             _ => None,
         };
         let lifted = match (&self.gesture, &self.hover) {
@@ -2587,9 +2608,8 @@ impl Canvas {
             }
             Command::GroupSelected => self.group_selected(),
             Command::Ungroup { group } => self.ungroup(&group),
-            Command::LeaveGroup { server } => self.leave_group(&server),
             Command::EditGroup { group } => self.out.edit_group = self.editing(&group, "Edit Group"),
-            Command::SaveGroup { group, title, icon } => self.save_group(&group, &title, &icon),
+            Command::SaveGroup { group, title, icon, removed } => self.save_group(&group, &title, &icon, &removed),
             Command::ServerSettings { server } => self.out.open_server = Some(server),
             Command::Focus { server } => {
                 if self.card(&server).is_some() {
@@ -2643,6 +2663,16 @@ impl Canvas {
             name: group.name.clone(),
             placeholder: self.members_label(group),
             icon: server_groups::icon(group).to_owned(),
+            members: group
+                .members
+                .iter()
+                .filter_map(|id| self.card(id))
+                .map(|card| GroupMember {
+                    id: card.server.id.clone(),
+                    name: card.server.name.clone(),
+                    icon: card.server.icon.clone(),
+                })
+                .collect(),
         })
     }
 
@@ -2651,7 +2681,7 @@ impl Canvas {
         server_groups::joined(&names)
     }
 
-    fn save_group(&mut self, id: &str, name: &str, icon: &str) {
+    fn save_group(&mut self, id: &str, name: &str, icon: &str, removed: &[String]) {
         let Some(group) = self.group(id).cloned() else { return };
         let name = name.trim();
         let name = if name == self.members_label(&group) { "" } else { name };
@@ -2660,15 +2690,27 @@ impl Canvas {
             None if icon == GROUP_ICON => String::new(),
             None => group.icon.clone(),
         };
-        let saved = ServerGroup { name: name.to_owned(), icon, ..group.clone() };
+        let kept: Vec<String> = group.members.iter().filter(|member| !removed.contains(member)).cloned().collect();
+        let members = if kept.len() >= 2 { kept } else { group.members.clone() };
+        let saved = ServerGroup { name: name.to_owned(), icon, members, ..group.clone() };
         if saved == group {
             return;
         }
         let before = self.snapshot();
         let groups = self.groups.iter().map(|kept| if kept.id == id { saved.clone() } else { kept.clone() }).collect();
         self.set_groups(groups);
+        let left: Vec<String> =
+            group.members.iter().filter(|member| !saved.members.contains(member)).cloned().collect();
+        for server in &left {
+            self.step_out(server, &saved);
+        }
         self.record(before);
         self.out.groups = true;
+        match left.as_slice() {
+            [] => {}
+            [server] => self.show_toast(format!("Removed {} from {}", self.name(server), self.group_label(&saved))),
+            servers => self.show_toast(format!("Removed {} servers from {}", servers.len(), self.group_label(&saved))),
+        }
     }
 
     fn ungroup(&mut self, id: &str) {
@@ -2681,19 +2723,6 @@ impl Canvas {
         self.record(before);
         self.out.groups = true;
         self.show_toast(format!("Ungrouped {}", self.group_label(&group)));
-    }
-
-    fn leave_group(&mut self, server: &str) {
-        let Some(group) = self.group_of(server).cloned() else { return };
-        let before = self.snapshot();
-        let left = ServerGroup { members: group.members.iter().filter(|id| *id != server).cloned().collect(), ..group };
-        let groups =
-            self.groups.iter().map(|kept| if kept.id == left.id { left.clone() } else { kept.clone() }).collect();
-        self.set_groups(groups);
-        self.step_out(server, &left);
-        self.record(before);
-        self.out.groups = true;
-        self.show_toast(format!("Removed {} from its group", self.name(server)));
     }
 
     fn arrange(&mut self) {
@@ -2766,13 +2795,14 @@ impl Canvas {
 
     pub fn menu(&self, hit: &Hit, at: Point) -> Menu {
         let items = match hit {
-            Hit::Card(id) | Hit::Handle { card: id } => self.card_menu(id),
+            Hit::Card(id) | Hit::Handle { card: id } => match self.group_of(id) {
+                Some(group) => self.group_menu(group),
+                None => self.card_menu(id),
+            },
             Hit::Link((a, b)) | Hit::End { dir: (a, b), .. } => self.link_menu(a, b),
-            Hit::Group(group) | Hit::GroupSettings(group) => vec![
-                MenuItem::new("Edit Group", Command::EditGroup { group: group.clone() }).with("pencil"),
-                MenuItem { destructive: true, ..MenuItem::new("Ungroup", Command::Ungroup { group: group.clone() }) }
-                    .with("ungroup"),
-            ],
+            Hit::Group(group) | Hit::GroupSettings(group) => {
+                self.group(group).map_or_else(Vec::new, |group| self.group_menu(group))
+            }
             Hit::Background => vec![
                 MenuItem::new("Connect All", Command::LinkAll).with("link"),
                 MenuItem::new("Arrange", Command::Arrange).with("layout-grid"),
@@ -2787,17 +2817,14 @@ impl Canvas {
         let others: Vec<MenuItem> = self
             .cards
             .iter()
-            .filter(|card| card.server.id != id && card.linkable())
+            .filter(|card| card.server.id != id && card.linkable() && self.is_node(card))
             .map(|card| {
                 let other = &card.server.id;
                 let both = self.has(id, other) && self.has(other, id);
                 MenuItem {
                     checked: both,
                     disabled: both || !linkable,
-                    ..MenuItem::new(
-                        card.server.name.clone(),
-                        Command::LinkTo { from: id.to_owned(), to: other.clone() },
-                    )
+                    ..MenuItem::new(self.side(other, id), Command::LinkTo { from: id.to_owned(), to: other.clone() })
                 }
             })
             .collect();
@@ -2821,10 +2848,9 @@ impl Canvas {
             },
             MenuItem::separator(),
         ];
-        let group = self.group_items(id);
-        if !group.is_empty() {
-            items.extend(group);
-            items.push(MenuItem::separator());
+        if self.selected.contains(id) && self.groups_selected() {
+            items
+                .extend([MenuItem::new("Group Selected", Command::GroupSelected).with("group"), MenuItem::separator()]);
         }
         items
             .push(MenuItem::new("Server Settings", Command::ServerSettings { server: id.to_owned() }).with("settings"));
@@ -2846,21 +2872,42 @@ impl Canvas {
         self.selected.len() >= 2 && !one_group
     }
 
-    /// What a card's menu offers for its group: grouping it with the others selected, or leaving its own.
-    fn group_items(&self, id: &str) -> Vec<MenuItem> {
+    fn group_menu(&self, group: &ServerGroup) -> Vec<MenuItem> {
         let mut items = Vec::new();
-        if self.selected.contains(id) && self.groups_selected() {
-            items.push(MenuItem::new("Group Selected", Command::GroupSelected).with("group"));
+        let picked = group.members.iter().all(|id| self.selected.contains(id));
+        if picked && self.groups_selected() {
+            items
+                .extend([MenuItem::new("Group Selected", Command::GroupSelected).with("group"), MenuItem::separator()]);
         }
-        if let Some(group) = self.group_of(id) {
-            items.push(MenuItem::new("Edit Group", Command::EditGroup { group: group.id.clone() }).with("pencil"));
-            items.push(
-                MenuItem::new("Remove from Group", Command::LeaveGroup { server: id.to_owned() }).with("ungroup"),
-            );
-            let ungroup = MenuItem::new("Ungroup", Command::Ungroup { group: group.id.clone() }).with("ungroup");
-            items.push(MenuItem { destructive: true, ..ungroup });
-        }
+        let ungroup = MenuItem::new("Ungroup", Command::Ungroup { group: group.id.clone() }).with("ungroup");
+        items.extend([
+            MenuItem::new("Edit Group", Command::EditGroup { group: group.id.clone() }).with("pencil"),
+            MenuItem { destructive: true, ..ungroup },
+        ]);
         items
+    }
+
+    /// What assistive tech offers on a server, or on the group `id` is the end of: connecting it to
+    /// each other server or group, and cutting its links.
+    fn connect_actions(&self, id: &str) -> Vec<Action> {
+        let mut actions: Vec<Action> = self
+            .cards
+            .iter()
+            .filter(|other| self.linkable(id) && other.linkable() && self.is_node(other))
+            .map(|other| &other.server.id)
+            .filter(|other| !self.alongside(other, id) && !(self.has(id, other) && self.has(other, id)))
+            .map(|other| Action {
+                title: format!("Connect to {}", self.side(other, id)),
+                command: Command::LinkTo { from: id.to_owned(), to: other.clone() },
+            })
+            .collect();
+        if self.links.iter().any(|(from, to)| from == id || to == id) {
+            actions.push(Action {
+                title: "Disconnect All".to_owned(),
+                command: Command::UnlinkServer { server: id.to_owned() },
+            });
+        }
+        actions
     }
 
     /// The pair's ends in the order the servers came in.
@@ -3168,22 +3215,7 @@ impl Canvas {
             .iter()
             .map(|card| {
                 let id = &card.server.id;
-                let mut actions: Vec<Action> = self
-                    .cards
-                    .iter()
-                    .filter(|other| other.server.id != *id && other.linkable() && card.linkable())
-                    .filter(|other| !(self.has(id, &other.server.id) && self.has(&other.server.id, id)))
-                    .map(|other| Action {
-                        title: format!("Connect to {}", other.server.name),
-                        command: Command::LinkTo { from: id.clone(), to: other.server.id.clone() },
-                    })
-                    .collect();
-                if self.links.iter().any(|(from, to)| from == id || to == id) {
-                    actions.push(Action {
-                        title: "Disconnect All".to_owned(),
-                        command: Command::UnlinkServer { server: id.clone() },
-                    });
-                }
+                let actions = if card.grouped { Vec::new() } else { self.connect_actions(id) };
                 Element {
                     id: format!("server:{id}"),
                     label: card.server.name.clone(),
@@ -3195,15 +3227,18 @@ impl Canvas {
             .collect();
         for group in &self.groups {
             let Some(rect) = self.group_rect(group) else { continue };
+            let mut actions =
+                self.group_end(&group.id).map_or_else(Vec::new, |end| self.connect_actions(&end.server.id));
+            actions.extend([
+                Action { title: "Edit Group".to_owned(), command: Command::EditGroup { group: group.id.clone() } },
+                Action { title: "Ungroup".to_owned(), command: Command::Ungroup { group: group.id.clone() } },
+            ]);
             elements.push(Element {
                 id: format!("group:{}", group.id),
                 label: self.group_label(group),
                 value: "Server group".to_owned(),
                 frame: frame(rect),
-                actions: vec![
-                    Action { title: "Edit Group".to_owned(), command: Command::EditGroup { group: group.id.clone() } },
-                    Action { title: "Ungroup".to_owned(), command: Command::Ungroup { group: group.id.clone() } },
-                ],
+                actions,
             });
             let Some(settings) = self.group_settings(group) else { continue };
             elements.push(Element {
