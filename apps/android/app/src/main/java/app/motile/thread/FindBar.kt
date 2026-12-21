@@ -43,6 +43,7 @@ import app.motile.transcript.TranscriptView
 import app.motile.ui.ActionButton
 import app.motile.ui.InputField
 import app.motile.ui.InputVariant
+import app.motile.ui.Spinner
 import app.motile.ui.Text
 import app.motile.ui.onEscape
 
@@ -66,7 +67,7 @@ fun FindBar(modifier: Modifier = Modifier) {
     val find = store.find
     FindCard(
         "Search in thread", find.query, { store.setFindQuery(it) },
-        label = find.label, count = find.count, focusRequests = find.focusRequests,
+        label = find.label, count = find.count, searching = !find.ready, focusRequests = find.focusRequests,
         step = { store.stepFind(back = it) }, close = { store.closeFind() }, modifier = modifier,
     )
 }
@@ -89,6 +90,8 @@ fun FindCard(
     close: () -> Unit,
     modifier: Modifier = Modifier,
     onFocus: (Boolean) -> Unit = {},
+    /** Whether the search goes on through what isn't on this device, as a long thread's older turns. */
+    searching: Boolean = false,
 ) {
     val store = LocalStore.current
     val palette = Theme.colors
@@ -128,6 +131,7 @@ fun FindCard(
                     selectAllRequests = focusRequests,
                 )
             }
+            if (searching && label.isNotEmpty()) Spinner(size.symbol, Modifier.padding(start = size.gap))
             if (label.isNotEmpty()) {
                 Text(
                     label, Modifier.padding(horizontal = size.gap), size = size.textSize,

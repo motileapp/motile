@@ -401,6 +401,7 @@ impl Server {
                 Err(error) => Err(error),
             },
             Request::History { thread_id, page } => hub.history(&thread_id, &page).await,
+            Request::FindInThread { thread_id, query } => hub.find_in_thread(&thread_id, &query).await,
             Request::ToolCall { thread_id, item_id } => hub.tool_call(&thread_id, &item_id).await,
             Request::ThreadMedia { thread_id, at, before, after } => {
                 hub.thread_media(&thread_id, at, before, after).await

@@ -22,6 +22,8 @@ pub struct FindState {
     pub query: String,
     pub count: usize,
     pub current: Option<usize>,
+    /// Whether the search goes on through what isn't on this device, as a long thread's older turns.
+    pub searching: bool,
     /// Counts up when the bar's field should take the keys with what it has selected.
     pub focus_requests: u64,
     /// Counts up each time what the sidebar searched is lit, and when finding ends, so that a
@@ -101,6 +103,7 @@ impl Store {
         self.find.active = false;
         self.find.count = 0;
         self.find.current = None;
+        self.find.searching = false;
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_found(HashMap::new());
             cx.notify();
@@ -141,8 +144,7 @@ impl Store {
         &mut self,
         thread_id: String,
         query: String,
-        count: usize,
-        current: Option<usize>,
+        (count, current, ready): (usize, Option<usize>, bool),
         rows: Vec<FoundRow>,
         cx: &mut Context<Self>,
     ) {
@@ -154,6 +156,7 @@ impl Store {
         }
         self.find.count = count;
         self.find.current = current;
+        self.find.searching = !ready;
         let marks: HashMap<String, Marks> = rows.into_iter().map(|row| (row.row_id.clone(), row.into())).collect();
         self.transcript.update(cx, |transcript, cx| {
             transcript.set_found(marks);

@@ -1,7 +1,8 @@
 //! What a client is sent of a thread's transcript: its last turns first, earlier pages as it
 //! scrolls, and tool calls with their long output and input cut to their start.
 
-use motile_protocol::wire::{Item, ItemKind, PageAt, QUESTION_TOOL, ToolCall};
+use motile_protocol::search;
+use motile_protocol::wire::{Item, ItemKind, PLAN_TOOL, PageAt, QUESTION_TOOL, SEND_TO_USER_TOOL, ToolCall};
 use serde_json::Value;
 
 use crate::store::Store;
@@ -12,6 +13,9 @@ pub const PAGE_BYTES: usize = 256 * 1024;
 /// and in the middle of a turn that alone is longer than this.
 pub const MOST_ITEMS: usize = 4 * PAGE_ITEMS;
 pub const MOST_BYTES: usize = 1024 * 1024;
+
+/// The most items finding in a thread is sent, the newest.
+pub const FOUND_ITEMS: usize = 2000;
 
 /// Output longer than this goes as its start: the collapsed row only shows that there is some, and
 /// an agent's first words.
@@ -178,6 +182,81 @@ fn collect(
     Ok((items, more))
 }
 
+/// The thread's own items that finding in it reads with every word of `query` in them, whatever
+/// their case and accents, the newest `FOUND_ITEMS` of them, oldest first, and whether they are all.
+/// The client finds the phrase in them as their rows read.
+pub fn matching(store: &Store, thread_id: &str, query: &str) -> rusqlite::Result<(Vec<Item>, bool)> {
+    let words: Vec<Vec<char>> = query
+        .split(|character: char| !character.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(search::fold)
+        .collect();
+    let (mut items, mut complete) = (Vec::new(), true);
+    if words.is_empty() {
+        return Ok((items, complete));
+    }
+    let has_words = |text: &str| {
+        let folded = search::fold(text);
+        words.iter().all(|word| search::position(&folded, word, 0).is_some())
+    };
+    store.walk_payloads(thread_id, |payload| {
+        if !has_words(payload) {
+            return true;
+        }
+        // Read past the long output of the tool calls it doesn't search.
+        let Ok(head) = serde_json::from_str::<Head>(payload) else { return true };
+        let call = head.call.as_ref().map(|call| call.name.as_str());
+        if head.parent.is_some() || call.is_some_and(|name| name != PLAN_TOOL && name != SEND_TO_USER_TOOL) {
+            return true;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(payload) else { return true };
+        let mut texts = String::new();
+        add_texts(&value, &mut texts);
+        if !has_words(&texts) {
+            return true;
+        }
+        let Ok(item) = serde_json::from_value::<Item>(value) else { return true };
+        if !search::findable(&item) {
+            return true;
+        }
+        if items.len() == FOUND_ITEMS {
+            complete = false;
+            return false;
+        }
+        items.push(for_client(item));
+        true
+    })?;
+    items.reverse();
+    Ok((items, complete))
+}
+
+/// What tells an item finding passes over, read without the rest.
+#[derive(serde::Deserialize)]
+struct Head {
+    parent: Option<String>,
+    call: Option<HeadCall>,
+}
+
+#[derive(serde::Deserialize)]
+struct HeadCall {
+    name: String,
+}
+
+/// The item's texts, without its ids.
+fn add_texts(value: &Value, texts: &mut String) {
+    match value {
+        Value::String(text) => {
+            texts.push_str(text);
+            texts.push('\n');
+        }
+        Value::Array(values) => values.iter().for_each(|value| add_texts(value, texts)),
+        Value::Object(fields) => {
+            fields.iter().filter(|(key, _)| *key != "id").for_each(|(_, value)| add_texts(value, texts));
+        }
+        _ => {}
+    }
+}
+
 fn ends_turn(item: &Item) -> bool {
     item.parent.is_none() && matches!(item.kind, ItemKind::TurnEnd { .. })
 }
@@ -203,6 +282,62 @@ mod tests {
     use motile_protocol::wire::{Actor, ToolStatus};
 
     use super::*;
+
+    fn store_with(items: &[(u64, Value)]) -> (tempfile::TempDir, Store) {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::open(&folder.path().join("motile.db")).unwrap();
+        store
+            .connection()
+            .execute_batch(
+                "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, access, created_at, updated_at)
+                 VALUES ('t', 'T', 'user', 'p', '/tmp', 'claude', 'full', 0, 1);",
+            )
+            .unwrap();
+        for (seq, payload) in items {
+            let mut payload = payload.clone();
+            payload["id"] = format!("i{seq}").into();
+            payload["seq"] = (*seq).into();
+            payload["rev"] = (*seq).into();
+            payload["created_at"] = (*seq as f64).into();
+            store.save_item("t", &serde_json::from_value(payload).unwrap()).unwrap();
+        }
+        (folder, store)
+    }
+
+    fn ids(items: &[Item]) -> Vec<String> {
+        items.iter().map(|item| item.id.clone()).collect()
+    }
+
+    #[test]
+    fn finding_in_a_thread_sends_its_messages_with_every_word_whatever_their_case_accents_and_order() {
+        let bash = serde_json::to_value(call("Bash", serde_json::json!({"command": "ls"}), "deploy done")).unwrap();
+        let (_folder, store) = store_with(&[
+            (1, serde_json::json!({"type": "user", "text": "Is the Déploy DONE?", "attachments": []})),
+            (2, serde_json::json!({"type": "assistant", "text": "Done: the deploy went out."})),
+            (3, serde_json::json!({"type": "tool", "call": bash})),
+            (4, serde_json::json!({"type": "assistant", "text": "The deploy is still running."})),
+            (5, serde_json::json!({"type": "assistant", "text": "deploy done", "parent": "i3"})),
+        ]);
+
+        let (items, complete) = matching(&store, "t", "deploy done").unwrap();
+        assert_eq!(ids(&items), ["i1", "i2"], "the oldest first, without a plain tool call or an agent's");
+        assert!(complete);
+        assert!(matching(&store, "t", " ?! ").unwrap().0.is_empty(), "a query without words finds nothing");
+    }
+
+    #[test]
+    fn finding_in_a_thread_sends_the_newest_of_too_many() {
+        let many: Vec<(u64, Value)> = (0..FOUND_ITEMS as u64 + 5)
+            .map(|seq| (seq, serde_json::json!({"type": "assistant", "text": "the same words"})))
+            .collect();
+        let (_folder, store) = store_with(&many);
+
+        let (items, complete) = matching(&store, "t", "same").unwrap();
+        assert_eq!(items.len(), FOUND_ITEMS);
+        assert_eq!(items.first().map(|item| item.seq), Some(5));
+        assert_eq!(items.last().map(|item| item.seq), Some(FOUND_ITEMS as u64 + 4));
+        assert!(!complete);
+    }
 
     #[test]
     fn the_media_window_has_every_item_that_shows_one_of_its_places() {

@@ -820,6 +820,10 @@ final class TranscriptView: FlippedView, RowOwner {
             pinned = wasPinned && contentHeight - (scroller.offsetY + viewportHeight) < Self.pinDistance
             updateJumpButton()
             showSpliced(anchor: anchor, start: start)
+        } else if let revealing, new.contains(where: { $0.id == revealing.rowID }) {
+            // The row a reveal waits for goes straight into sight, with no frame of the rows before.
+            spliced = spliced.map { ($0.anchor, min($0.start, start)) } ?? (anchor, start)
+            layOutSpliced()
         } else if let waiting = spliced {
             spliced = (waiting.anchor, min(waiting.start, start))
         } else {
@@ -835,8 +839,12 @@ final class TranscriptView: FlippedView, RowOwner {
     private func layOutSpliced() {
         guard let (anchor, start) = spliced else { return }
         spliced = nil
+        let waiting = revealing
         // Rows put in front of the ones shown don't move the viewport, so there is nothing to glide to.
         updateVisible(anchor: anchor, glides: start > 0)
+        if let waiting, rows.contains(where: { $0.id == waiting.rowID }) {
+            reveal(rowID: waiting.rowID, range: waiting.range, lit: waiting.lit)
+        }
         showSpliced(anchor: anchor, start: start)
     }
 
@@ -1602,11 +1610,12 @@ final class TranscriptView: FlippedView, RowOwner {
             pinned = false
             return
         }
-        // Rows still to be laid out would put the viewport back where it was once they are.
-        layOutSpliced()
+        // Unpinned first: laying out while pinned to the end would trim away the rows just loaded around this one.
         stopGlide()
         pinned = false
         placed = nil
+        // Rows still to be laid out would put the viewport back where it was once they are.
+        layOutSpliced()
         defer {
             revealedAnchor = views[rowID].map { Anchor(id: rowID, delta: scroller.offsetY - $0.frame.minY) }
             switch lit {

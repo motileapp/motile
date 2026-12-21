@@ -1272,8 +1272,8 @@ impl Store {
                 self.panel_ranking = Some(Rc::new(PanelRanking { session, query, sections, searching }))
             }
             Event::Gateway { gateway } => self.apply_gateway(*gateway),
-            Event::Found { thread_id, query, count, current, rows, .. } => {
-                self.apply_found(thread_id, query, count, current, rows, cx)
+            Event::Found { thread_id, query, count, current, rows, ready } => {
+                self.apply_found(thread_id, query, (count, current, ready), rows, cx)
             }
             Event::Reveal { thread_id, row_id, range, lit, media } => {
                 self.apply_reveal(thread_id, row_id, range, lit, media, cx)

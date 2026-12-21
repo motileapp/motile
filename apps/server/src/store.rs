@@ -864,6 +864,19 @@ impl Store {
         Ok(())
     }
 
+    /// The thread's items, the newest first, as they are stored.
+    pub fn walk_payloads(&self, thread_id: &str, mut each: impl FnMut(&str) -> bool) -> rusqlite::Result<()> {
+        let connection = self.reader();
+        let mut statement = connection.prepare("SELECT payload FROM items WHERE thread_id = ?1 ORDER BY seq DESC")?;
+        let mut rows = statement.query([thread_id])?;
+        while let Some(row) = rows.next()? {
+            if !each(row.get_ref(0)?.as_str()?) {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// The thread's own items from its last message on: what its last turn did. The messages
     /// `later` start the turn after it.
     pub fn last_turn(&self, thread_id: &str, later: &[String]) -> rusqlite::Result<Vec<Item>> {

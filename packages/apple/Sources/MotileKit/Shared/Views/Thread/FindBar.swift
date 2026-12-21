@@ -15,7 +15,7 @@ struct FindBar: View {
         let find = store.find
         FindCard(
             placeholder: "Search in thread", query: Binding(get: { find.query }, set: { store.setFindQuery($0) }),
-            label: find.label, count: find.count, focusRequests: find.focusRequests,
+            label: find.label, count: find.count, searching: !find.ready, focusRequests: find.focusRequests,
             step: { store.stepFind(back: $0) }, close: { store.closeFind() })
     }
 }
@@ -30,6 +30,8 @@ struct FindCard: View {
     @Binding var query: String
     let label: String
     let count: Int
+    /// Whether the search goes on through what isn't on this device, as a long thread's older turns.
+    var searching = false
     /// Asks the field to take the keys and select what it has, each time it goes up.
     let focusRequests: Int
     let step: (_ back: Bool) -> Void
@@ -53,6 +55,10 @@ struct FindCard: View {
                     close()
                     return .handled
                 }
+            if searching, !label.isEmpty {
+                Spinner()
+                    .padding(.leading, ControlSize.regular.gap)
+            }
             if !label.isEmpty {
                 Text(label)
                     .font(.ui(ControlSize.regular.textSize))

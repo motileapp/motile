@@ -139,6 +139,8 @@ const SKILLS_PROTOCOL: u32 = 28;
 const UI_PROTOCOL: u32 = 34;
 /// The first protocol whose servers know side chats.
 const SIDE_CHAT_PROTOCOL: u32 = 44;
+/// The first protocol whose servers find in a thread for a client that lacks some of it.
+const FIND_PROTOCOL: u32 = 64;
 /// How long the skills a server listed are offered before it is asked again behind them, which a
 /// menu that opens always is. It answers at once unless a skill changed, which it then lists.
 const SKILLS_FRESH: Duration = Duration::from_secs(1);
@@ -288,6 +290,12 @@ enum Input {
     MediaFetched {
         id: String,
         result: Result<String, String>,
+    },
+    /// The messages of the thread the server found the query's words in.
+    FoundInThread {
+        thread_id: String,
+        query: String,
+        items: Vec<Item>,
     },
     /// What a server found for the search, and whether it was the last to answer.
     Searched {
@@ -510,6 +518,8 @@ enum Pointed {
         row_id: String,
         media: Option<String>,
     },
+    /// The current match of the search in the thread.
+    Found,
 }
 
 struct OpenThread {
@@ -529,8 +539,13 @@ struct OpenThread {
     reveal: Option<(String, Option<Pointed>)>,
     /// The page the reveal waits for: no other one takes it.
     reveal_page: Option<String>,
+    /// The rows of the page a reveal came with, sent after the reveal: the client stops following
+    /// the end before they come, and doesn't trim them away again.
+    rows_after_reveal: Vec<Splice>,
     /// The pages and tool calls being fetched, each with the commands that wait for it.
     fetching: HashMap<String, Waiting>,
+    /// The server finding the search's words in the thread, for what this device lacks of it.
+    finding: Option<AbortHandle>,
     /// Whether the catch-up is done and updates now arrive in revision order.
     live: bool,
     rev: u64,
@@ -1475,6 +1490,7 @@ impl Core {
         match input {
             Input::Command { id, command, at } => self.command(id, command, at),
             Input::FindIndexed { thread_id, entries } => self.find_indexed(&thread_id, entries),
+            Input::FoundInThread { thread_id, query, items } => self.found_in_thread(&thread_id, &query, items),
             Input::Link(server_id, event) => self.link_event(&server_id, event),
             Input::Endpoint { key, result } => self.endpoint_bound(&key, result),
             Input::AccountChecked { key, result } => self.account_checked(&key, result),
@@ -5223,6 +5239,61 @@ impl Core {
         find.from = place;
         find.item = item_id.clone();
         let moved = find.search(query, place, item_id.as_deref());
+        self.ask_find(thread_id);
+        self.emit_found(thread_id);
+        self.reveal_searched(thread_id, moved);
+    }
+
+    /// Asks the server for the messages with the search's words in them, once it has stayed as it
+    /// is for a moment, unless this device holds the whole thread.
+    fn ask_find(&mut self, thread_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let Some(find) = open.find.as_mut() else { return };
+        let query = find.query().trim().to_string();
+        if find.asked.as_deref() == Some(query.as_str()) {
+            return;
+        }
+        if let Some(finding) = open.finding.take() {
+            finding.abort();
+        }
+        (find.asked, find.waiting) = (None, false);
+        let whole = open.held.range_of(0).is_some_and(|held| held.end == u64::MAX);
+        let server = self.servers.iter().find(|server| server.device.public_key == open.server_id);
+        let finds = server.and_then(|server| server.info.as_ref()).is_some_and(|info| info.protocol >= FIND_PROTOCOL);
+        let Some(link) = server.and_then(|server| server.link.clone()).filter(|_| finds && !whole && !query.is_empty())
+        else {
+            return;
+        };
+        (find.asked, find.waiting) = (Some(query.clone()), true);
+        let (inputs, thread_id) = (self.inputs.clone(), thread_id.to_string());
+        let finding = tokio::spawn(async move {
+            tokio::time::sleep(SEARCH_DELAY).await;
+            let request = Request::FindInThread { thread_id: thread_id.clone(), query: query.clone() };
+            let items = match link.request(&request).await {
+                Ok(Message::FoundInThread { items, .. }) => items,
+                _ => Vec::new(),
+            };
+            let _ = inputs.send(Input::FoundInThread { thread_id, query, items });
+        });
+        open.finding = Some(finding.abort_handle());
+    }
+
+    /// Searches the messages the server found the search's words in as well.
+    fn found_in_thread(&mut self, thread_id: &str, query: &str, items: Vec<Item>) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        let (cwd, changes_hidden) = (open.transcript.cwd().to_string(), open.transcript.changes_hidden());
+        let Some(find) = open.find.as_mut().filter(|find| find.waiting && find.asked.as_deref() == Some(query)) else {
+            return;
+        };
+        open.finding = None;
+        find.waiting = false;
+        for item in &items {
+            for row in crate::render::rows::searched_rows(item, &cwd, changes_hidden) {
+                find.update(item.seq, &row);
+            }
+        }
+        let (query, from, item) = (find.query().to_string(), find.from, find.item.clone());
+        let moved = find.search(&query, from, item.as_deref());
         self.emit_found(thread_id);
         self.reveal_searched(thread_id, moved);
     }
@@ -5262,7 +5333,7 @@ impl Core {
             count: find.count(),
             current: find.current_index(),
             rows: find.found_rows(open.transcript.rows()),
-            ready: find.ready,
+            ready: find.ready && !find.waiting && !matches!(open.reveal, Some((_, Some(Pointed::Found)))),
         };
         self.emit(event);
     }
@@ -5279,7 +5350,8 @@ impl Core {
             lit: None,
             media: None,
         });
-        self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id, None);
+        self.emit_rows_after_reveal(thread_id);
+        self.show_row(thread_id, &hit.item_id, hit.seq, &hit.row_id, Some(Pointed::Found));
     }
 
     /// Brings the row into sight, or without one the item's first, told before its rows come, and
@@ -5302,6 +5374,7 @@ impl Core {
         let Some(row_id) = row_id else { return };
         let lit = media.is_some().then_some(Lit::Media);
         self.emit(Event::Reveal { thread_id: thread_id.to_string(), row_id: row_id.clone(), range: None, lit, media });
+        self.emit_rows_after_reveal(thread_id);
         self.show_row(thread_id, &item.id, item.seq, &row_id, None);
     }
 
@@ -5340,7 +5413,7 @@ impl Core {
                 let range = find::locate(&crate::render::rows::searched_text(row)?, words)?;
                 Some((row.id.clone(), range))
             }),
-            Pointed::Reply | Pointed::Shown { .. } => None,
+            Pointed::Reply | Pointed::Shown { .. } | Pointed::Found => None,
         };
         let (row_id, range, lit) = match quoted {
             Some((row_id, range)) => (row_id, Some(range), Lit::Range),
@@ -5356,13 +5429,25 @@ impl Core {
             lit: Some(lit),
             media: None,
         });
+        self.emit_rows_after_reveal(thread_id);
         self.show_row(thread_id, &item.id, item.seq, &row_id, Some(pointed));
+    }
+
+    fn emit_rows_after_reveal(&mut self, thread_id: &str) {
+        let Some(open) = self.open.get_mut(thread_id) else { return };
+        for splice in std::mem::take(&mut open.rows_after_reveal) {
+            self.emit_rows(thread_id, false, splice);
+        }
     }
 
     /// Brings the item into sight once its page came, lit as its chip asked.
     fn reveal_again(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
         match pointed {
             Some(Pointed::Shown { row_id, media }) => self.reveal_item(thread_id, item_id, Some(row_id), media),
+            Some(Pointed::Found) => {
+                self.emit_found(thread_id);
+                self.reveal_found(thread_id);
+            }
             Some(pointed) => self.reveal_pointed(thread_id, item_id, pointed),
             None => self.reveal_item(thread_id, item_id, None, None),
         }
@@ -7917,6 +8002,9 @@ impl Core {
             Command::FindEnd { thread_id } => {
                 if let Some(open) = self.open.get_mut(&thread_id) {
                     open.find = None;
+                    if let Some(finding) = open.finding.take() {
+                        finding.abort();
+                    }
                 }
                 self.reply(id, Ok(json!({})));
             }
@@ -8188,9 +8276,7 @@ impl Core {
         }
         splices.extend(regap(open));
         splices.push(Splice { start: 0, remove: 0, rows: Vec::new() });
-        for splice in splices {
-            self.emit_rows(thread_id, false, splice);
-        }
+        open.rows_after_reveal = splices;
         let open = self.open.get_mut(thread_id).filter(|_| towards_reveal);
         let reveal = open.and_then(|open| open.reveal_page.take().and(open.reveal.take()));
         if let Some((item_id, pointed)) = reveal {
@@ -8215,6 +8301,10 @@ impl Core {
                 }
                 Some(_) => {}
             }
+        }
+        self.emit_rows_after_reveal(thread_id);
+        if towards_reveal {
+            self.emit_found(thread_id);
         }
         if waiting.all && matches!(at, PageAt::Before { .. }) {
             return self.load_earlier(thread_id, waiting);
@@ -8268,7 +8358,12 @@ impl Core {
     fn fetch_around(&mut self, thread_id: &str, item_id: &str, pointed: Option<Pointed>) {
         let Some(open) = self.open.get_mut(thread_id) else { return };
         let page = PageAt::Around { item_id: item_id.to_string() };
+        let finding = matches!(pointed, Some(Pointed::Found));
         (open.reveal, open.reveal_page) = (Some((item_id.to_string(), pointed)), Some(fetch_key(&page)));
+        if finding {
+            self.emit_found(thread_id);
+        }
+        let Some(open) = self.open.get_mut(thread_id) else { return };
         // A thread with no copy yet records where its copy starts first.
         if !open.live {
             return;
@@ -8456,7 +8551,9 @@ impl Core {
             copy_from,
             reveal: None,
             reveal_page: None,
+            rows_after_reveal: Vec::new(),
             fetching: HashMap::new(),
+            finding: None,
             live,
             rev: since,
             unrendered: HashSet::new(),
