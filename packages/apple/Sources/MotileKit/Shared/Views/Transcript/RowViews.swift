@@ -2612,7 +2612,8 @@ final class CompactionRowView: RowView {
 
 /// A line across, broken by a symbol, a label and a chevron, which light together as a tool call's
 /// line does and take the pointer. A link's stand in a box of its colour, as a thread's chip does,
-/// with an arrow for the chevron. Its label wraps rather than push the line off either side.
+/// with an arrow for the chevron. Its label wraps rather than push the line off either side; then
+/// it starts each line at its start, with the symbol and the chevron beside its first line.
 class NoteLineRowView: RowView {
     override var spansFaces: Bool { true }
 
@@ -2632,25 +2633,27 @@ class NoteLineRowView: RowView {
         return CompactionRowView.height(apart: apart) + max(0, text - lineHeight)
     }
 
-    private static func label(_ label: String, color: PlatformColor) -> NSMutableAttributedString {
+    private static func label(_ label: String, color: PlatformColor, centered: Bool = true) -> NSMutableAttributedString {
         let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
+        paragraph.alignment = centered ? .center : .natural
         paragraph.lineBreakMode = .byWordWrapping
         return NSMutableAttributedString(string: label, attributes: [.font: Theme.smallFont, .foregroundColor: color, .paragraphStyle: paragraph])
     }
 
     /// The label's room leaves the lines' shortest on both sides, its symbol, and its chevron
-    /// where it has one.
-    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool) -> CGSize {
+    /// where it has one. Balanced, it wraps in as many lines, as alike in length as they can be.
+    private static func size(of text: NSAttributedString, width: CGFloat, chevron: Bool, balanced: Bool = false) -> CGSize {
         let room = max(0, width - (shortestLine + lineGap) * 2 - (symbolSide + symbolGap) * (chevron ? 2 : 1))
-        let box = text.boundingRect(with: CGSize(width: room, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
-        return CGSize(width: min(ceil(box.width), room), height: ceil(box.height))
+        let wrap = balanced ? text.balancedWidth(within: room) : room
+        let box = text.boundingRect(with: CGSize(width: wrap, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin], context: nil)
+        return CGSize(width: min(ceil(box.width), wrap), height: ceil(box.height))
     }
 
     /// From its symbol to its chevron, which takes the pointer.
     private let header = FlippedView()
     private var marks: FoundMarks?
     private var lit = false
+    private var measured: (label: String, width: CGFloat, chevron: Bool, size: CGSize)?
 
     var label: String { "" }
     var symbol: Symbol { .server }
@@ -2696,8 +2699,8 @@ class NoteLineRowView: RowView {
         return height
     }
 
-    private var text: NSMutableAttributedString {
-        let text = Self.label(label, color: color)
+    private func text(centered: Bool) -> NSMutableAttributedString {
+        let text = Self.label(label, color: color, centered: centered)
         for (range, current) in marks?.split([text.length]).first ?? [] where NSMaxRange(range) <= text.length {
             text.addAttribute(.backgroundColor, value: current ? Theme.findCurrent : Theme.findMatch, range: range)
             if current { text.addAttribute(.foregroundColor, value: Theme.findCurrentForeground, range: range) }
@@ -2712,8 +2715,17 @@ class NoteLineRowView: RowView {
 
     /// Where the label starts and how large it is, in a row of the width.
     private func labelFrame(width: CGFloat) -> (x: CGFloat, size: CGSize) {
-        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron != nil)
+        let size = labelSize(width: width)
         return (((width - fixed - size.width) / 2).rounded(), size)
+    }
+
+    private func labelSize(width: CGFloat) -> CGSize {
+        let label = label
+        let chevron = chevron != nil
+        if let measured, measured.label == label, measured.width == width, measured.chevron == chevron { return measured.size }
+        let size = Self.size(of: Self.label(label, color: Theme.foreground), width: width, chevron: chevron, balanced: true)
+        measured = (label, width, chevron, size)
+        return size
     }
 
     private func light(width: CGFloat, height: CGFloat) -> CGRect {
@@ -2725,8 +2737,9 @@ class NoteLineRowView: RowView {
     override func draw(_ dirtyRect: CGRect) {
         guard !label.isEmpty else { return }
         let color = color
-        let text = text
         let (x, size) = labelFrame(width: bounds.width)
+        let wraps = size.height > Self.lineHeight
+        let text = text(centered: !wraps)
 
         Theme.border.setFill()
         let lineY = (bounds.height / 2).rounded()
@@ -2744,12 +2757,13 @@ class NoteLineRowView: RowView {
             Theme.backgroundAccentLarger.setFill()
             RoundedBox.fill(box, radius: 6)
         }
-        TintedSymbol.draw(symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: 0, width: Self.symbolSide, height: bounds.height))
         let textX = x + Self.symbolSide + Self.symbolGap
         let textRect = CGRect(x: textX, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
+        let (symbolY, symbolHeight) = wraps ? (textRect.minY, Self.lineHeight) : (0, bounds.height)
+        TintedSymbol.draw(symbol, size: Self.symbolSize, color: color, in: CGRect(x: x, y: symbolY, width: Self.symbolSide, height: symbolHeight))
         text.draw(with: textRect, options: [.usesLineFragmentOrigin], context: nil)
         guard let chevron else { return }
-        let chevronRect = CGRect(x: textX + size.width + Self.symbolGap, y: 0, width: Self.symbolSide, height: bounds.height)
+        let chevronRect = CGRect(x: textX + size.width + Self.symbolGap, y: symbolY, width: Self.symbolSide, height: symbolHeight)
         TintedSymbol.draw(chevron, size: Self.symbolSize, color: color, in: chevronRect)
     }
 }

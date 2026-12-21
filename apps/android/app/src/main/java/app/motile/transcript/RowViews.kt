@@ -133,6 +133,7 @@ import app.motile.ui.BotFace
 import app.motile.ui.Icon
 import app.motile.ui.Spinner
 import app.motile.ui.Text
+import app.motile.ui.balancedWidth
 import app.motile.ui.color
 import app.motile.ui.edgeFade
 import app.motile.ui.proxied
@@ -1391,8 +1392,20 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
     val light = ToolRow.height - 2.dp
     val bleed = (light - symbolSide(symbol)) / 2
     val shape = RoundedCornerShape(Radius.sm)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = row.lineHeight), contentAlignment = Alignment.Center) {
-        val room = maxWidth - (shortestNoteLine + lineGap) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)
+        val room = (maxWidth - (shortestNoteLine + lineGap) * 2 - (symbolSide(symbol) + symbolGap) * (if (chevron != null) 2 else 1)).coerceAtLeast(0.dp)
+        val fit = remember(label, room, density) { NoteLabelFit.of(measurer, label, room, density) }
+        // A label that wraps starts its lines at its start, with the symbols beside its first line.
+        val style = Theme.smallFont.copy(textAlign = if (fit.wraps) TextAlign.Start else TextAlign.Center)
+        val besideLabel: @Composable (Symbol) -> Unit = { shown ->
+            if (fit.wraps) {
+                Box(Modifier.height(fit.firstLine + noteLightMargin * 2), contentAlignment = Alignment.Center) { Icon(shown, symbol, color = color) }
+            } else {
+                Icon(shown, symbol, color = color)
+            }
+        }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
             Spacer(Modifier.width(lineGap - bleed))
@@ -1405,22 +1418,34 @@ internal fun NoteLine(row: RowModel, label: String, icon: Symbol, chevron: Symbo
                 fill = if (link) color.at(Opacity.ColorTintChart) else null,
                 contentAlignment = Alignment.Center,
             ) {
-                Row(Modifier.heightIn(min = light).padding(horizontal = bleed), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, symbol, color = color)
+                Row(Modifier.heightIn(min = light).padding(horizontal = bleed), verticalAlignment = if (fit.wraps) Alignment.Top else Alignment.CenterVertically) {
+                    besideLabel(icon)
                     Spacer(Modifier.width(symbolGap))
                     MarkedText(
-                        AnnotatedString(label), Theme.smallFont.copy(textAlign = TextAlign.Center), found = found,
+                        AnnotatedString(label), style, found = found,
                         onCurrent = { _, window -> actions.currentMatch(row.id, window) },
-                        color = color, modifier = Modifier.widthIn(max = room.coerceAtLeast(0.dp)).padding(vertical = noteLightMargin), maxLines = 1,
+                        color = color, modifier = Modifier.widthIn(max = fit.width).padding(vertical = noteLightMargin),
                     )
                     if (chevron != null) {
                         Spacer(Modifier.width(symbolGap))
-                        Icon(chevron, symbol, color = color)
+                        besideLabel(chevron)
                     }
                 }
             }
             Spacer(Modifier.width(lineGap - bleed))
             Box(Modifier.weight(1f).height(1.dp).background(palette.border))
+        }
+    }
+}
+
+/** How a note's label fits its room: as wide as its lines balanced, whether it wraps, and how tall its first line is. */
+private class NoteLabelFit(val width: Dp, val wraps: Boolean, val firstLine: Dp) {
+    companion object {
+        fun of(measurer: TextMeasurer, label: String, room: Dp, density: Density): NoteLabelFit = with(density) {
+            val text = AnnotatedString(label)
+            val style = Theme.smallFont.copy(lineHeightStyle = Theme.smallFont.lineHeightStyle ?: CentredLines)
+            val laid = measurer.measure(text, style, constraints = Constraints(maxWidth = room.roundToPx()))
+            NoteLabelFit(measurer.balancedWidth(text, style, room.roundToPx()).toDp(), laid.lineCount > 1, laid.getLineBottom(0).toDp())
         }
     }
 }

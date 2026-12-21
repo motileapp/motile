@@ -3235,12 +3235,28 @@ pub(super) fn note_line(
     let c = colors(cx);
     let found = find::in_lines(ctx.found.get(&model.row.id), &[label]).pop().unwrap_or_default();
     let plain = font(theme::UI_FONT, FontWeight::NORMAL, false);
-    let text = marked(format!("{}-label", model.row.id), label, plain, color, found, cx);
+    let text = marked(format!("{}-label", model.row.id), label, plain.clone(), color, found, cx);
     let size = ControlSize::Regular.symbol();
     let light = TOOL_ROW_HEIGHT - 2.;
     let bleed = ((light - size.side()) / 2.).round();
     let rule = || div().flex_1().min_w(px(SHORTEST_NOTE_LINE)).h(px(1.)).bg(c.border);
+    let symbols = if chevron.is_some() { 2. } else { 1. };
+    let border = if link { 2. } else { 0. };
+    let room = ctx.width
+        - (SHORTEST_NOTE_LINE + ControlSize::Regular.padding()) * 2.
+        - (size.side() + ControlSize::Regular.gap()) * symbols
+        - border;
     let lit = if link { c.at(color, Opacity::ColorTintChart) } else { c.background_accent_larger };
+    let wraps = {
+        let mut wrapper = cx.text_system().line_wrapper(plain.clone(), TextSize::Xs.into());
+        wrapper.wrap_line(&[LineFragment::text(label)], px(room.max(0.)), IndentAdjustment::NoIndent).next().is_some()
+    };
+    // A label that wraps starts its lines at its start, with the symbols beside its first line.
+    let first_line_height = NOTE_LIGHT_MARGIN * 2. + f32::from(Pixels::from(TextSize::Xs)) * theme::LINE_HEIGHT;
+    let beside_label = move |symbol: AnyElement| match wraps {
+        true => div().flex_none().h(px(first_line_height)).flex().items_center().child(symbol).into_any_element(),
+        false => symbol,
+    };
     let header = div().id(SharedString::from(format!("{}-note", model.row.id)));
     let header = match link {
         true => {
@@ -3261,15 +3277,24 @@ pub(super) fn note_line(
                 .min_h(px(light))
                 .px(px(bleed))
                 .flex()
-                .items_center()
+                .map(|header| if wraps { header.items_start() } else { header.items_center() })
                 .gap(px(ControlSize::Regular.gap()))
                 .rounded(px(Radius::SM))
-                .child(icons::symbol(symbol, size))
-                .child(div().min_w_0().py(px(NOTE_LIGHT_MARGIN)).text_center().text_size(TextSize::Xs).child(text))
+                .child(beside_label(icons::symbol(symbol, size).into_any_element()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(room.max(0.)))
+                        .py(px(NOTE_LIGHT_MARGIN))
+                        .when(!wraps, |label| label.text_center())
+                        .text_balance()
+                        .text_size(TextSize::Xs)
+                        .child(text),
+                )
                 .when_some(chevron, |header, chevron| {
                     header
                         .hover(move |header| header.bg(lit))
-                        .child(icons::symbol(chevron, size))
+                        .child(beside_label(icons::symbol(chevron, size).into_any_element()))
                         .on_click(move |_, _, cx| on_click(cx))
                 }),
         )
