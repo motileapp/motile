@@ -141,7 +141,7 @@ fun ClosedGroupBar(group: GroupInfo, modifier: Modifier = Modifier) {
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.End) {
                 ActionButton(
-                    "Add a Bot", help = "Change the group chat's members", variant = ButtonVariant.Primary, round = true,
+                    "Add Bot", help = "Change the group chat's members", variant = ButtonVariant.Primary, round = true,
                     margin = ComposerView.margin(leading = 4.dp, trailing = ComposerView.edge),
                 ) { store.openGroupSettings(group) }
             }

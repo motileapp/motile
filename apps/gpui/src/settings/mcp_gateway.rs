@@ -607,7 +607,7 @@ impl McpGatewayPage {
             };
             Menu::new()
                 .when(!mcp_server.tools.is_empty(), |menu| {
-                    menu.symbol_item("Try a Tool", "play", opens(McpGatewayPage::open_try))
+                    menu.symbol_item("Try Tool", "play", opens(McpGatewayPage::open_try))
                 })
                 .symbol_item("Rename", "pencil", opens(McpGatewayPage::open_rename))
                 .when(mcp_server.auth == McpAuth::SignIn, |menu| {
@@ -1279,7 +1279,7 @@ impl Render for AddSheet {
         let c = colors(cx);
         let view = self.store.read(cx).gateway.view.clone();
         let title = match &self.step {
-            Step::Pick => "Add an MCP Server".to_string(),
+            Step::Pick => "Add MCP Server".to_string(),
             Step::SigningIn { name, .. } => format!("Sign In to {name}"),
             Step::Key { name, .. } => format!("{name} Takes a Key"),
             Step::Connected(id) => {
@@ -1744,7 +1744,7 @@ impl TrySheet {
 
     fn picker(&self, mcp_server: &McpServerRow, cx: &mut Context<Self>) -> ActionMenu {
         let tool = mcp_server.tools.iter().find(|tool| Some(&tool.name) == self.tool.as_ref());
-        let title = tool.map_or_else(|| "Pick a Tool".to_string(), |tool| tool.title.clone());
+        let title = tool.map_or_else(|| "Pick Tool".to_string(), |tool| tool.title.clone());
         let (sheet, tools) = (cx.weak_entity(), mcp_server.tools.clone());
         let chosen = self.tool.clone();
         ActionMenu::new("mcp-server-try-tool", title, move |_, _| {
@@ -1919,7 +1919,7 @@ impl Render for TrySheet {
             .flex_col()
             .gap(px(14.))
             .text_color(c.foreground)
-            .child(sheet_title("Try a Tool"))
+            .child(sheet_title("Try Tool"))
             .children(body)
             .child(
                 div().flex().justify_end().child(

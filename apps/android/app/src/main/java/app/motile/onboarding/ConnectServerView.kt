@@ -66,7 +66,7 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
     }
     val root = if (isFirst) Modifier.background(palette.background).safeDrawingPadding() else Modifier
     Column(Modifier.fillMaxSize().then(root)) {
-        if (titled) SheetBar("Add a Server")
+        if (titled) SheetBar("Add Server")
         // Raises the centred content a little above the middle.
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val lift = maxHeight * 0.08f

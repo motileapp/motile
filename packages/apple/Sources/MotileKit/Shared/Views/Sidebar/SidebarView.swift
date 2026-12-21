@@ -444,9 +444,9 @@ struct ProjectButtons: View {
         HStack(spacing: 0) {
             ActionDropdown(icon: .plus, help: "New thread, project, bot or group chat", actions: [
                 DropdownAction(title: "New Thread", symbol: .squarePen) { store.newThread() },
-                DropdownAction(title: "Add a Project", symbol: .folderPlus) { store.addProject() },
-                DropdownAction(title: "New Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
-                DropdownAction(title: "New Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },
+                DropdownAction(title: "Add Project", symbol: .folderPlus) { store.addProject() },
+                DropdownAction(title: "Create Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
+                DropdownAction(title: "Create Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },
             ])
             ActionButton(
                 icon: .squarePen, help: "\(store.shortcuts.help("New thread", "chat.new")). ⇧-click starts one in this project"

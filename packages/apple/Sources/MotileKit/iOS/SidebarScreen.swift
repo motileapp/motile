@@ -135,11 +135,11 @@ struct SidebarScreen: View {
             Spacer()
             Menu {
                 MenuItem("New Thread", symbol: .squarePen) { store.newThread() }
-                MenuItem("Add a Project", symbol: .folderPlus) { store.addProject() }
+                MenuItem("Add Project", symbol: .folderPlus) { store.addProject() }
                     .disabled(store.servers.isEmpty)
-                MenuItem("New Bot", symbol: .botFace) { store.openNewBot() }
+                MenuItem("Create Bot", symbol: .botFace) { store.openNewBot() }
                     .disabled(store.botServers.isEmpty)
-                MenuItem("New Group Chat", symbol: .botGroup) { store.openNewGroup() }
+                MenuItem("Create Group Chat", symbol: .botGroup) { store.openNewGroup() }
                     .disabled(store.botServers.isEmpty)
             } label: {
                 Image(.plus, size: .lg)

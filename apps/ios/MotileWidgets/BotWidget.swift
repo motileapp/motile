@@ -34,7 +34,7 @@ struct BotQuery: EntityQuery {
 }
 
 struct ChooseBot: WidgetConfigurationIntent {
-    static let title: LocalizedStringResource = "Choose a Bot"
+    static let title: LocalizedStringResource = "Choose Bot"
     static let description = IntentDescription("The bot whose chat the widget opens.")
 
     @Parameter(title: "Bot")

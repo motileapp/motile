@@ -408,9 +408,9 @@ impl CommandPanel {
             PanelPage::Sources(id) => {
                 narrows = true;
                 let title = if self.store.read(cx).live_servers().count() > 1 {
-                    format!("Add a Project on {}", self.server_name(&id, cx))
+                    format!("Add Project on {}", self.server_name(&id, cx))
                 } else {
-                    "Add a Project".into()
+                    "Add Project".into()
                 };
                 vec![section(&title, self.source_items(&id, cx))]
             }
@@ -482,7 +482,7 @@ impl CommandPanel {
             (ItemKind::Command, "This Group", self.group_commands(cx)),
             (ItemKind::Command, "This Thread", self.thread_commands(cx)),
             (ItemKind::Command, "Commands", self.commands(cx)),
-            (ItemKind::Project, "Start a Thread In", self.project_items(cx)),
+            (ItemKind::Project, "New Thread In", self.project_items(cx)),
             (ItemKind::Project, "Without a Project", self.no_project_items(cx)),
             (ItemKind::Suggestion, "Suggestions", self.suggestions(cx)),
             (ItemKind::Setting, "Settings", self.setting_items()),
@@ -653,7 +653,7 @@ impl CommandPanel {
                 let id = server.id.clone();
                 Item::new(
                     format!("add-project-on-{}", server.id),
-                    format!("Add a Project on {}", server.short_name),
+                    format!("Add Project on {}", server.short_name),
                     "",
                     ItemIcon::Symbol("folder-plus"),
                     move |this, window, cx| this.open(PanelPage::Sources(id.clone()), window, cx),
@@ -877,7 +877,7 @@ impl CommandPanel {
     fn add_project(&self) -> Item {
         Item::new(
             "add-project",
-            "Add a Project",
+            "Add Project",
             "A new one, one of your GitHub's or a folder",
             ItemIcon::Symbol("folder-plus"),
             |this, window, cx| {
@@ -1372,7 +1372,7 @@ impl CommandPanel {
             .collect();
         items.push(Item::new(
             "choose-face",
-            "Choose a Face",
+            "Choose Face",
             "Its colour and shape, then its name",
             ItemIcon::Symbol("palette"),
             move |this, _, cx| {
@@ -1626,7 +1626,7 @@ impl CommandPanel {
         items.push(self.add_project());
         items.push(Item::new(
             "add-server",
-            "Add a Server",
+            "Add Server",
             "A machine that runs your agents",
             ItemIcon::Symbol("server"),
             |this, _, cx| this.store.update(cx, |store, _| store.shows_add_server = true),

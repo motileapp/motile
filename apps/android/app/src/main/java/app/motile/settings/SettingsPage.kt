@@ -168,7 +168,7 @@ private fun SettingsGroups.general(store: AppStore) {
 
 private fun SettingsGroups.servers(store: AppStore, navigator: SettingsNavigator, links: LinksCanvas?, remove: (Removal) -> Unit) {
     group("servers") {
-        row { SettingsLink({ navigator.push(SettingsRoute.AddServer) }) { SettingsActionLabel("Add a Server", Symbol.Plus) } }
+        row { SettingsLink({ navigator.push(SettingsRoute.AddServer) }) { SettingsActionLabel("Add Server", Symbol.Plus) } }
         for (server in store.servers) row {
             SettingsLink({ navigator.push(SettingsRoute.ServerPage(server.id)) }) { ServerSummary(server) }
         }
@@ -433,7 +433,7 @@ private fun ProjectsPage() {
         SettingsList(Modifier.weight(1f), target = store.settingsTarget, reached = { store.settingsTarget = null }) {
             group("projects") {
                 row {
-                    SettingsLink({ navigator.push(SettingsRoute.AddProject) }, enabled = store.servers.isNotEmpty()) { SettingsActionLabel("Add a Project", Symbol.Plus) }
+                    SettingsLink({ navigator.push(SettingsRoute.AddProject) }, enabled = store.servers.isNotEmpty()) { SettingsActionLabel("Add Project", Symbol.Plus) }
                 }
                 for (project in found) row {
                     SettingsLink({ navigator.push(SettingsRoute.ProjectPage(project.id)) }) {
@@ -732,7 +732,7 @@ internal fun AddServerPage() {
     val count = store.servers.size
     val before = remember { count }
     LaunchedEffect(count) { if (count > before) navigator.pop() }
-    SettingsScreen("Add a Server") {
+    SettingsScreen("Add Server") {
         CompositionLocalProvider(LocalCloseSheet provides navigator.pop) { ConnectServerView(isFirst = false, titled = false) }
     }
 }
@@ -764,7 +764,7 @@ internal fun ProjectSettingsPage(projectID: String) {
             val server = store.server(project.serverID)
             group { if (server != null) row { SettingsLabeled("Server", server.shortName) } }
             group {
-                row { SettingsLink({ navigator.push(SettingsRoute.ProjectIcon(project.id)) }) { SettingsActionLabel("Choose an Icon", Symbol.Image) } }
+                row { SettingsLink({ navigator.push(SettingsRoute.ProjectIcon(project.id)) }) { SettingsActionLabel("Choose Icon", Symbol.Image) } }
                 if ((server?.protocolVersion ?: 0) >= 6) row {
                     SettingsLink({ navigator.push(SettingsRoute.WorktreeSetup(project.id)) }) {
                         RowText("Worktree Setup", Modifier.weight(1f), maxLines = 1)

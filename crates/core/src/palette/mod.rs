@@ -643,7 +643,7 @@ mod tests {
             item("archive", ItemKind::Command, "This Thread", "Archive"),
             item("settings", ItemKind::Command, "Commands", "Settings"),
             item("dark", ItemKind::Suggestion, "Suggestions", "Appearance: Dark"),
-            item("project-web", ItemKind::Project, "Start a Thread In", "web"),
+            item("project-web", ItemKind::Project, "New Thread In", "web"),
             item("setting-sounds", ItemKind::Setting, "Settings", "Play sounds"),
         ]
     }
@@ -657,7 +657,7 @@ mod tests {
                 ("This Thread".to_string(), vec!["archive".to_string()]),
                 ("Commands".into(), vec!["settings".into()]),
                 ("Recent".into(), vec!["new".into(), "old".into()]),
-                ("Start a Thread In".into(), vec!["project-web".into()]),
+                ("New Thread In".into(), vec!["project-web".into()]),
             ]
         );
     }
@@ -766,7 +766,7 @@ mod tests {
 
     #[test]
     fn a_command_that_fits_every_word_comes_before_messages_that_have_them_together() {
-        let items = [item("add-project", ItemKind::Command, "Commands", "Add a Project")];
+        let items = [item("add-project", ItemKind::Command, "Commands", "Add Project")];
         let chats = [chat("a", "Move buttons", 0.0)];
         let messages = [message("a", "the add project thing should be at the top")];
         let found = ranked("add project", &items, &chats, &messages, &[]);
