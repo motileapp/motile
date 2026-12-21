@@ -142,7 +142,7 @@ fun McpServerAddSheet(query: String = "") {
     val typed = search.trim()
     val address = typed.takeIf { (it.startsWith("https://") || it.startsWith("http://")) && it.length > "https://".length }
     val title = when (step) {
-        McpServerAdder.Step.Pick -> "Add an MCP Server"
+        McpServerAdder.Step.Pick -> "Add MCP Server"
         is McpServerAdder.Step.SigningIn -> "Sign In to ${step.name}"
         is McpServerAdder.Step.Key -> "${step.name} Takes a Key"
         is McpServerAdder.Step.Added -> "Connected to ${mcpServers.mcpServer(step.id)?.name ?: "It"}"
@@ -388,8 +388,8 @@ fun McpServerTrySheet(mcpServer: McpServerRow) {
         }
     }
     LaunchedEffect(Unit) { mcpServer.tools.firstOrNull()?.let { pick(it.name) } }
-    McpServerSheetFrame("Try a Tool") {
-        ActionMenu(picked?.title ?: "Pick a Tool", variant = ButtonVariant.Outline, size = ControlSize.Large) {
+    McpServerSheetFrame("Try Tool") {
+        ActionMenu(picked?.title ?: "Pick Tool", variant = ButtonVariant.Outline, size = ControlSize.Large) {
             for (each in mcpServer.tools) item(each.title, checked = each.name == tool) { pick(each.name) }
         }
         picked?.summary?.let { Text(it, size = TextSize.Xs, color = palette.mutedForeground) }

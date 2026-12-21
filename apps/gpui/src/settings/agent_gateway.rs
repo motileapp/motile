@@ -268,7 +268,7 @@ impl AgentGatewayPage {
             let picked = if picked.is_empty() { Menu::new().note("No thread is working") } else { picked };
             Menu::new()
                 .item(format!("Capture the Next {CAPTURE_NEXT} Requests"), next)
-                .submenu("Capture a Thread", picked)
+                .submenu("Capture Thread", picked)
         })
         .button(outline)
         .margin(beside(if view.capture.on { half } else { 0. }, 0.));
@@ -632,7 +632,7 @@ impl GatewayHeader {
         let Some(view) = view.filter(|view| view.exists) else {
             let open = self.opens_add();
             let add =
-                large("add-gateway", "Add a Gateway").symbol("plus").on_click(move |_, window, cx| open(window, cx));
+                large("add-gateway", "Add Gateway").symbol("plus").on_click(move |_, window, cx| open(window, cx));
             let leading = label(
                 "No gateway",
                 Some("Runs on a machine that is always on".into()),
@@ -672,7 +672,7 @@ impl GatewayHeader {
         let menu = more("gateway-menu", format!("What to do with {name}"), move |_, _| {
             let (header, open, removed) = (header.clone(), open.clone(), removed.clone());
             Menu::new()
-                .symbol_item("Replace with a New Gateway", "refresh-cw", move |window, cx| open(window, cx))
+                .symbol_item("Replace with New Gateway", "refresh-cw", move |window, cx| open(window, cx))
                 .separator()
                 .symbol_item("Remove Gateway", "trash-2", move |_, cx| {
                     let _ = header.update(cx, |header, cx| {
@@ -757,7 +757,7 @@ fn add_sheet(store: &Entity<Store>, enroll: Loaded<Enroll>, replaces: bool, cx: 
             })
         }
     };
-    let title = if replaces { "Replace Your Gateway" } else { "Add a Gateway" };
+    let title = if replaces { "Replace Your Gateway" } else { "Add Gateway" };
     let body: AnyElement = match enroll {
         Loaded::Loading => div()
             .py(px(40.))

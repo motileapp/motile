@@ -344,7 +344,7 @@ struct SettingsPage: View {
             NavigationLink {
                 AddServerPage().glassBackButton()
             } label: {
-                SettingsActionLabel("Add a Server", symbol: .plus)
+                SettingsActionLabel("Add Server", symbol: .plus)
             }
             ForEach(store.servers) { server in
                 NavigationLink {
@@ -610,7 +610,7 @@ struct SettingsPage: View {
             NavigationLink {
                 CommandPanel(start: store.addProjectPage, inStack: true).glassBackButton()
             } label: {
-                SettingsActionLabel("Add a Project", symbol: .plus)
+                SettingsActionLabel("Add Project", symbol: .plus)
             }
             .disabled(store.servers.isEmpty)
             ForEach(found) { project in
@@ -896,7 +896,7 @@ private struct AddServerPage: View {
 
     var body: some View {
         ConnectServerView(isFirst: false)
-            .navigationTitle("Add a Server")
+            .navigationTitle("Add Server")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: store.servers.count) { old, new in
                 guard new > old else { return }
@@ -1063,7 +1063,7 @@ private struct ProjectSettingsPage: View {
                     NavigationLink {
                         CommandPanel(start: .icon(project.id), inStack: true).glassBackButton()
                     } label: {
-                        SettingsActionLabel("Choose an Icon", symbol: .image)
+                        SettingsActionLabel("Choose Icon", symbol: .image)
                     }
                     if (store.server(project.serverID)?.protocolVersion ?? 0) >= 6 {
                         NavigationLink {

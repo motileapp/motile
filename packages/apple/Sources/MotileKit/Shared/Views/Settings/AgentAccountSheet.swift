@@ -196,7 +196,7 @@ struct AgentAccountSheet: View {
             Button {
                 variables.append(EditedVariable(variable: AgentAccount.Variable(name: "", value: "", sensitive: true)))
             } label: {
-                SettingsActionLabel("Add a Variable", symbol: .plus)
+                SettingsActionLabel("Add Variable", symbol: .plus)
             }
         } header: {
             Text("Variables")
@@ -318,7 +318,7 @@ struct AgentAccountSheet: View {
                         variableRow($edited)
                     }
                     .onReturn(submitting: canSubmit, submit)
-                    ActionButton("Add a Variable", icon: .plus, size: .small) {
+                    ActionButton("Add Variable", icon: .plus, size: .small) {
                         variables.append(EditedVariable(variable: AgentAccount.Variable(name: "", value: "", sensitive: true)))
                     }
                 }

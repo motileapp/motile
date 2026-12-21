@@ -409,7 +409,7 @@ struct VoiceWordsPage: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
             Section {
-                Button { add() } label: { SettingsActionLabel("Add a Word", symbol: .plus) }
+                Button { add() } label: { SettingsActionLabel("Add Word", symbol: .plus) }
                     .disabled(term.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             if !words.isEmpty {

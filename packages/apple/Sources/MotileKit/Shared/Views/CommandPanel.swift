@@ -186,7 +186,7 @@ struct CommandPanel: View {
         case .projects: "New Thread"
         case .draftProject: "Project"
         case .threads: "Go To"
-        case .servers, .sources: "Add a Project"
+        case .servers, .sources: "Add Project"
         case .newProject: "New Project"
         case .github: "Your GitHub"
         case .githubSetup: "GitHub"
@@ -475,7 +475,7 @@ struct CommandPanel: View {
         case .appearance: sections = [PanelSection(title: "Appearance", items: appearanceItems)]
         case .servers: sections = [PanelSection(title: "Servers", items: serverItems)]
         case .sources(let id):
-            let title = store.servers.count > 1 ? "Add a Project on \(serverName(id))" : "Add a Project"
+            let title = store.servers.count > 1 ? "Add Project on \(serverName(id))" : "Add Project"
             sections = [PanelSection(title: title, items: sourceItems(id))]
         case .newProject(let id):
             sections = [PanelSection(title: "New Project", items: newProjectItems(on: id))]
@@ -566,7 +566,7 @@ struct CommandPanel: View {
     }
 
     private var addProject: PanelItem {
-        PanelItem(id: "add-project", title: "Add a Project", detail: "A new one, one of your GitHub's or a folder", icon: .symbol(.folderPlus), keepsOpen: true) {
+        PanelItem(id: "add-project", title: "Add Project", detail: "A new one, one of your GitHub's or a folder", icon: .symbol(.folderPlus), keepsOpen: true) {
             open(store.addProjectPage)
         }
     }
@@ -636,7 +636,7 @@ struct CommandPanel: View {
             item.off = name.isEmpty
             return item
         }
-        items.append(PanelItem(id: "choose-face", title: "Choose a Face", detail: "Its colour and shape, then its name", icon: .symbol(.palette)) {
+        items.append(PanelItem(id: "choose-face", title: "Choose Face", detail: "Its colour and shape, then its name", icon: .symbol(.palette)) {
             store.openNewBot(named: name)
         })
         return items
@@ -897,7 +897,7 @@ struct CommandPanel: View {
             : [("Commands", (findItem.map { [$0] } ?? []) + self.commands)]
         let start = { (project: Project) in store.startNewThread(in: project) }
         let projects: [(String, [PanelItem])] = [
-            ("Start a Thread In", projectItems(shortcuts: false, pick: start)), ("Without a Project", noProjectItems(pick: start)),
+            ("New Thread In", projectItems(shortcuts: false, pick: start)), ("Without a Project", noProjectItems(pick: start)),
         ]
         return commands.flatMap { section, items in items.map { Offered(.command, section, $0) } }
             + suggestions.map { Offered(.suggestion, "Suggestions", $0) }
@@ -915,7 +915,7 @@ struct CommandPanel: View {
         let connected = store.servers.filter { $0.state == .connected }
         guard connected.count > 1 else { return appearances }
         return appearances + connected.map { server in
-            PanelItem(id: "suggest-add-project-\(server.id)", title: "Add a Project on \(server.shortName)", detail: "", icon: .symbol(.folderPlus), keepsOpen: true) {
+            PanelItem(id: "suggest-add-project-\(server.id)", title: "Add Project on \(server.shortName)", detail: "", icon: .symbol(.folderPlus), keepsOpen: true) {
                 open(.sources(server.id))
             }
         }
@@ -1174,7 +1174,7 @@ struct CommandPanel: View {
             }, "threadPicker.toggle"),
         ] + fileCommands + [
             addProject,
-            PanelItem(id: "add-server", title: "Add a Server", detail: "A machine that runs your agents", icon: .symbol(.server)) {
+            PanelItem(id: "add-server", title: "Add Server", detail: "A machine that runs your agents", icon: .symbol(.server)) {
                 store.showsAddServer = true
             },
         ]

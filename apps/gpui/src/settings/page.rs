@@ -548,7 +548,7 @@ impl SettingsPage {
                 let (remove, delete) = (remove.clone(), delete.clone());
                 let (page, server_id) = (icon_page.clone(), icon_server.clone());
                 Menu::new()
-                    .symbol_item("Choose an Icon", "image", move |_, cx| {
+                    .symbol_item("Choose Icon", "image", move |_, cx| {
                         let _ = page.update(cx, |page, cx| page.open_server_icon_sheet(server_id.clone(), cx));
                     })
                     .separator()
@@ -570,7 +570,7 @@ impl SettingsPage {
             rows.push(row.child(target(server_target(&server.id))).into_any_element());
         }
         let store = self.store.clone();
-        let add = add_button("add-server", "Add a Server").on_click(move |_, _, cx| {
+        let add = add_button("add-server", "Add Server").on_click(move |_, _, cx| {
             store.update(cx, |store, cx| {
                 store.shows_add_server = true;
                 cx.notify();
@@ -1312,7 +1312,7 @@ impl SettingsPage {
                 let (words_page, words_project) = (setup_page.clone(), chosen.clone());
                 let remove = remove.clone();
                 Menu::new()
-                    .symbol_item("Choose an Icon", "image", move |_, cx| {
+                    .symbol_item("Choose Icon", "image", move |_, cx| {
                         store.update(cx, |store, cx| {
                             store.open_panel(PanelPage::Icon(icon_project.clone()));
                             cx.notify();
@@ -1342,7 +1342,7 @@ impl SettingsPage {
         }
         let store = self.store.clone();
         let add =
-            ActionButton::new("add-project", "Add a Project").symbol("plus").outline().disabled(no_servers).on_click(
+            ActionButton::new("add-project", "Add Project").symbol("plus").outline().disabled(no_servers).on_click(
                 move |_, _, cx| {
                     store.update(cx, |store, cx| {
                         store.close_settings();

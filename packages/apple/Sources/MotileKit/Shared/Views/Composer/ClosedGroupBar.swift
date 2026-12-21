@@ -21,7 +21,7 @@ struct ClosedGroupBar: View {
             HStack(spacing: 0) {
                 Spacer(minLength: 0)
                 ActionButton(
-                    "Add a Bot", help: "Change the group chat's members", variant: .primary, round: true, glass: true,
+                    "Add Bot", help: "Change the group chat's members", variant: .primary, round: true, glass: true,
                     margin: ComposerView.margin(leading: 4, trailing: ComposerView.edge)
                 ) {
                     store.openGroupSettings(group)

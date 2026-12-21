@@ -195,12 +195,12 @@ fn confirm(status: &GitStatus, action: GitAction) -> Option<Confirm> {
             (format!("Push to {branch}?"), "push your commits", format!("Push to {branch}"))
         }
         (_, true) => (
-            format!("Commit, Push & Create a PR from {branch}?"),
+            format!("Commit, Push & Create PR from {branch}?"),
             "commit, push and open a pull request",
             "Commit, Push & Create PR".to_string(),
         ),
         (_, false) => (
-            format!("Push & Create a PR from {branch}?"),
+            format!("Push & Create PR from {branch}?"),
             "push your commits and open a pull request",
             "Push & Create PR".to_string(),
         ),
@@ -209,7 +209,7 @@ fn confirm(status: &GitStatus, action: GitAction) -> Option<Confirm> {
         title,
         description: format!("{branch} is the default branch. You can {does} there, or on a new branch."),
         proceed,
-        branch_off: "Use a New Branch".to_string(),
+        branch_off: "Use New Branch".to_string(),
     })
 }
 

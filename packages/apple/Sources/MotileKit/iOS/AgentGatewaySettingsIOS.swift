@@ -138,7 +138,7 @@ struct AgentGatewaySettings: View {
             Menu {
                 GatewayCaptureThreads()
             } label: {
-                SettingsActionLabel("Capture a Thread", symbol: .messageSquareText)
+                SettingsActionLabel("Capture Thread", symbol: .messageSquareText)
             }
             if gateway.capture.on {
                 Button("Stop Capturing", role: .destructive) { store.setGatewayCapture(.off) }
@@ -235,7 +235,7 @@ struct GatewayHeader: View {
                     }
                     Spacer(minLength: 8)
                     ActionMenu(icon: .ellipsis, help: "What to do with \(name)") {
-                        MenuItem("Replace with a New Gateway", symbol: .refreshCw) { adding = true }
+                        MenuItem("Replace with New Gateway", symbol: .refreshCw) { adding = true }
                         Divider()
                         MenuItem("Remove Gateway", symbol: .trash2, role: .destructive) { removal = .gateway(name: name) }
                     }
@@ -266,7 +266,7 @@ struct GatewayHeader: View {
                 }
                 .padding(.vertical, 2)
                 Button { adding = true } label: {
-                    SettingsActionLabel("Add a Gateway", symbol: .plus)
+                    SettingsActionLabel("Add Gateway", symbol: .plus)
                 }
             }
         } header: {

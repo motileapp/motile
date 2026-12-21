@@ -66,7 +66,7 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
     <>
       <Button onClick={start}>
         <PlusIcon data-icon="inline-start" />
-        Add a server
+        Add server
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>

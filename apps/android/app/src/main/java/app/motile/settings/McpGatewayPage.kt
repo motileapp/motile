@@ -242,7 +242,7 @@ private fun SettingsGroups.mcpServerGroup(
 
 /** What can be done with an MCP server, in its menu. */
 private fun MenuBuilder.mcpServerActions(mcpServer: McpServerRow, mcpServers: McpServers, ask: (McpServerSheet.Kind) -> Unit, remove: () -> Unit) {
-    if (mcpServer.tools.isNotEmpty()) item("Try a Tool", Symbol.Play) { ask(McpServerSheet.Kind.TryTool) }
+    if (mcpServer.tools.isNotEmpty()) item("Try Tool", Symbol.Play) { ask(McpServerSheet.Kind.TryTool) }
     item("Rename", Symbol.Pencil) { ask(McpServerSheet.Kind.Rename) }
     when (mcpServer.auth) {
         McpServerRow.Auth.SignIn -> item("Sign In Again", Symbol.CircleUser) { mcpServers.signInAgain(mcpServer) }

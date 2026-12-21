@@ -494,7 +494,7 @@ struct VoiceWordRows: View {
         SettingsRow {
             SettingsLabel("Words", description: words.isEmpty ? "No words yet" : "\(words.count) \(words.count == 1 ? "word" : "words")")
         } trailing: {
-            ActionButton("Add a Word", icon: .plus, variant: .outline, size: .large) { edit(nil) }
+            ActionButton("Add Word", icon: .plus, variant: .outline, size: .large) { edit(nil) }
         }
         ForEach(Array(words.enumerated()), id: \.offset) { index, word in
             ThemeDivider()
@@ -558,7 +558,7 @@ private struct VoiceWordSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(edited.index == nil ? "Add a Word" : "Edit Word")
+            Text(edited.index == nil ? "Add Word" : "Edit Word")
                 .font(.ui(.lg, weight: .semibold))
             VStack(alignment: .leading, spacing: 14) {
                 FormField(VoiceText.termTitle) {

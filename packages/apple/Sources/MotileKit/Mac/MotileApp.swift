@@ -200,9 +200,9 @@ struct MotileApp: App {
                 Button("New Group Chat") { store.openNewGroup() }
                     .disabled(!menu.canStartGroup)
                 Divider()
-                Button("Add a Project") { store.addProject() }
+                Button("Add Project") { store.addProject() }
                     .disabled(!menu.hasServers)
-                Button("Add a Server") { store.showsAddServer = true }
+                Button("Add Server") { store.showsAddServer = true }
                     .disabled(!menu.signedIn)
             }
         }

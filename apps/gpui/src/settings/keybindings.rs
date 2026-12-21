@@ -305,7 +305,7 @@ impl KeybindingsPage {
         let groups = shortcuts.groups.clone();
         let page = cx.weak_entity();
         let choose =
-            ActionMenu::new("choose-command", label.clone().unwrap_or("Choose a Command".into()), move |_, _| {
+            ActionMenu::new("choose-command", label.clone().unwrap_or("Choose Command".into()), move |_, _| {
                 groups.iter().fold(Menu::new(), |menu, group| {
                     commands_of(group).into_iter().fold(menu.note(group.title.clone()), |menu, (id, label)| {
                         let page = page.clone();
@@ -441,7 +441,7 @@ impl KeybindingsPage {
     fn row_menu(&self, shortcut: &Row, half: f32, cx: &mut Context<Self>) -> AnyElement {
         let has_key = !shortcut.key.is_empty();
         let (page, store, shortcut_row) = (cx.weak_entity(), self.store.clone(), shortcut.clone());
-        let condition_title = if shortcut.when.is_empty() { "Add a Condition" } else { "Edit the Condition" };
+        let condition_title = if shortcut.when.is_empty() { "Add Condition" } else { "Edit Condition" };
         ActionMenu::icon(
             SharedString::from(format!("menu-{}", shortcut.id)),
             "ellipsis",

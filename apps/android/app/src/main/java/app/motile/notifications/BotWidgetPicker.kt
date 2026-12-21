@@ -89,7 +89,7 @@ private fun Picker(choose: (KeptBot) -> Unit, close: () -> Unit) {
     }
     CompositionLocalProvider(LocalPalette provides palette, LocalDark provides dark, LocalForeground provides palette.foreground) {
         Column(Modifier.fillMaxSize().background(palette.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-            SheetBar("Choose a Bot", back = close, closes = true)
+            SheetBar("Choose Bot", back = close, closes = true)
             val loaded = choices ?: return@Column
             Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
                 if (loaded.bots.isEmpty()) {

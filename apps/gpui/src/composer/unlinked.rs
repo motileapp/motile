@@ -164,7 +164,7 @@ pub fn closed_group_box(
                 .child("This group chat has fewer than two bots left."),
         );
     let (store, group_id) = (store.clone(), group.group.id.clone());
-    let add = ActionButton::new("closed-group-add", "Add a Bot")
+    let add = ActionButton::new("closed-group-add", "Add Bot")
         .help("Change the group chat's members")
         .primary()
         .round(true)

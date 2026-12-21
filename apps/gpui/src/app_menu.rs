@@ -476,8 +476,8 @@ fn menus(state: &State) -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action("New Bot", NewBot).disabled(!state.has_servers),
             MenuItem::action("New Group Chat", NewGroupChat).disabled(!state.groups),
-            MenuItem::action("Add a Project", AddProject).disabled(!state.has_servers),
-            MenuItem::action("Add a Server", AddServer).disabled(!state.signed_in),
+            MenuItem::action("Add Project", AddProject).disabled(!state.has_servers),
+            MenuItem::action("Add Server", AddServer).disabled(!state.signed_in),
         ]),
         // The system adds its own items to the window menu: filling and tiling, Bring All to
         // Front and the windows.
