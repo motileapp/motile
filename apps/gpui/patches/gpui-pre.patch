@@ -68,9 +68,20 @@ index fa21d10..2edbdd5 100644
          cursor.seek(&Count(scroll_top.item_ix), Bias::Right);
          for (ix, item) in cursor.by_ref().enumerate() {
 diff --git a/src/elements/text.rs b/src/elements/text.rs
-index d1896ad..87fce7e 100644
+index d1896ad..ce52b92 100644
 --- a/src/elements/text.rs
 +++ b/src/elements/text.rs
+@@ -2,8 +2,8 @@ use crate::{
+     ActiveTooltip, AnyView, App, Bounds, DispatchPhase, Element, ElementId, GlobalElementId,
+     HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Size, TextOverflow,
+-    TextRun, TextStyle, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
+-    WrappedLineLayout, register_tooltip_mouse_handlers, set_tooltip_on_window,
++    TextRun, TextStyle, TextWrap, TooltipId, TruncateFrom, WhiteSpace, Window, WrappedLine,
++    WrappedLineLayout, px, register_tooltip_mouse_handlers, set_tooltip_on_window,
+ };
+ use anyhow::Context as _;
+ use gpui_util::ResultExt;
 @@ -271,7 +271,7 @@ impl Element for &'static str {
          cx: &mut App,
      ) -> (LayoutId, Self::RequestLayoutState) {
@@ -169,7 +180,45 @@ index d1896ad..87fce7e 100644
          (layout_id, ())
      }
  
-@@ -635,6 +685,10 @@ impl TextLayout {
+@@ -630,11 +680,48 @@ struct TextLayoutInner {
+     bounds: Option<Bounds<Pixels>>,
+ }
+ 
++/// The narrowest whole width up to `width` that wraps the text in no more lines than `width`
++/// does, so that its lines come out about as long as each other.
++fn balanced_width(
++    text: &SharedString,
++    font_size: Pixels,
++    runs: &[TextRun],
++    spacing: &[(usize, Pixels)],
++    kept: &[Range<usize>],
++    width: Pixels,
++    window: &Window,
++) -> Pixels {
++    let breaks = |width: Pixels| {
++        window
++            .text_system()
++            .shape_text_spaced(text.clone(), font_size, runs, spacing, kept, Some(width), None)
++            .map_or(usize::MAX, |lines| lines.iter().map(|line| line.wrap_boundaries.len()).sum())
++    };
++    let most = breaks(width);
++    if most == 0 || most == usize::MAX {
++        return width;
++    }
++    let (mut narrow, mut wide) = (px(0.), width);
++    while wide - narrow > px(1.) {
++        let middle = ((narrow + wide) / 2.).round();
++        if breaks(middle) > most {
++            narrow = middle;
++        } else {
++            wide = middle;
++        }
++    }
++    wide
++}
++
+ impl TextLayout {
+     fn layout(
          &self,
          text: SharedString,
          runs: Option<Vec<TextRun>>,
@@ -180,7 +229,7 @@ index d1896ad..87fce7e 100644
          window: &mut Window,
          _: &mut App,
      ) -> LayoutId {
-@@ -653,6 +707,8 @@ impl TextLayout {
+@@ -653,6 +740,8 @@ impl TextLayout {
          };
          window.request_measured_layout(Default::default(), {
              let element_state = self.clone();
@@ -189,7 +238,7 @@ index d1896ad..87fce7e 100644
  
              move |known_dimensions, available_space, window, cx| {
                  let wrap_width = if text_style.white_space == WhiteSpace::Normal {
-@@ -663,6 +719,14 @@ impl TextLayout {
+@@ -663,6 +752,14 @@ impl TextLayout {
                  } else {
                      None
                  };
@@ -204,13 +253,19 @@ index d1896ad..87fce7e 100644
  
                  let (truncate_width, truncation_affix, truncate_from) =
                      if let Some(text_overflow) = text_style.text_overflow.clone() {
-@@ -741,13 +805,18 @@ impl TextLayout {
+@@ -741,14 +838,25 @@ impl TextLayout {
                      (text.clone(), Cow::Borrowed(&*runs))
                  };
                  let len = text.len();
 +                // Truncating changes the text, which the spacing's bytes no longer fit.
 +                let spacing: &[(usize, Pixels)] = if truncate_width.is_none() { &spacing } else { &[] };
 +                let kept: &[Range<usize>] = if truncate_width.is_none() { &kept } else { &[] };
++                let shaped_width = match wrap_width {
++                    Some(width) if text_style.text_wrap == TextWrap::Balance && truncate_width.is_none() => {
++                        Some(balanced_width(&text, font_size, &runs, spacing, kept, width, window))
++                    }
++                    _ => wrap_width,
++                };
  
                  let Some(lines) = window
                      .text_system()
@@ -219,12 +274,14 @@ index d1896ad..87fce7e 100644
                          text,
                          font_size,
                          &runs,
+-                        wrap_width,            // Wrap if we know the width.
 +                        spacing,
 +                        kept,
-                         wrap_width,            // Wrap if we know the width.
++                        shaped_width,          // Wrap if we know the width.
                          text_style.line_clamp, // Limit the number of lines if line_clamp is set.
                      )
-@@ -766,10 +835,30 @@ impl TextLayout {
+                     .log_err()
+@@ -766,10 +874,30 @@ impl TextLayout {
                  };
  
                  let mut size: Size<Pixels> = Size::default();
@@ -256,7 +313,7 @@ index d1896ad..87fce7e 100644
                  }
  
                  element_state.0.borrow_mut().replace(TextLayoutInner {
-@@ -781,6 +870,9 @@ impl TextLayout {
+@@ -781,6 +909,9 @@ impl TextLayout {
                      size: Some(size),
                      bounds: None,
                  });
@@ -505,6 +562,72 @@ index 0000000..b27121b
 +        },
 +    }
 +}
+diff --git a/src/style.rs b/src/style.rs
+index 9150fdd..72f8bed 100644
+--- a/src/style.rs
++++ b/src/style.rs
+@@ -402,6 +402,16 @@ pub enum WhiteSpace {
+     Nowrap,
+ }
+ 
++/// Where wrapping text breaks its lines, as CSS's `text-wrap`
++#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
++pub enum TextWrap {
++    /// Each line takes as many words as fit
++    #[default]
++    Wrap,
++    /// As few lines as fit, made as alike in length as they can be
++    Balance,
++}
++
+ /// How to truncate text that overflows the width of the element
+ #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+ pub enum TextOverflow {
+@@ -472,6 +482,9 @@ pub struct TextStyle {
+     /// How to handle whitespace in the text
+     pub white_space: WhiteSpace,
+ 
++    /// How the text's lines are wrapped
++    pub text_wrap: TextWrap,
++
+     /// The text should be truncated if it overflows the width of the element
+     pub text_overflow: Option<TextOverflow>,
+ 
+@@ -498,6 +511,7 @@ impl Default for TextStyle {
+             underline: None,
+             strikethrough: None,
+             white_space: WhiteSpace::Normal,
++            text_wrap: TextWrap::default(),
+             text_overflow: None,
+             text_align: TextAlign::default(),
+             line_clamp: None,
+diff --git a/src/styled.rs b/src/styled.rs
+index a24982a..b0aa92f 100644
+--- a/src/styled.rs
++++ b/src/styled.rs
+@@ -3,7 +3,7 @@ use crate::{
+     DefiniteLength, Display, Fill, FlexDirection, FlexWrap, Font, FontFeatures, FontStyle,
+     FontWeight, GridPlacement, GridTemplate, GridTemplateMinSize, Hsla, JustifyContent, Length,
+     SharedString, StrikethroughStyle, StyleRefinement, TextAlign, TextOverflow,
+-    TextStyleRefinement, UnderlineStyle, WhiteSpace, px, relative, rems,
++    TextStyleRefinement, TextWrap, UnderlineStyle, WhiteSpace, px, relative, rems,
+ };
+ pub use gpui_macros::{
+     border_style_methods, box_shadow_style_methods, cursor_style_methods, margin_style_methods,
+@@ -84,6 +84,13 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Wraps the text in lines as alike in length as they can be.
++    /// [Docs](https://tailwindcss.com/docs/text-wrap#balancing-text)
++    fn text_balance(mut self) -> Self {
++        self.text_style().text_wrap = Some(TextWrap::Balance);
++        self
++    }
++
+     /// Sets the truncate overflowing text with an ellipsis (…) at the end if needed.
+     /// [Docs](https://tailwindcss.com/docs/text-overflow#ellipsis)
+     fn text_ellipsis(mut self) -> Self {
 diff --git a/src/text_system.rs b/src/text_system.rs
 index cf6bb10..e36a57d 100644
 --- a/src/text_system.rs

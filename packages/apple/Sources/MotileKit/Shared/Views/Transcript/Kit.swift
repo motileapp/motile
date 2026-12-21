@@ -712,4 +712,21 @@ extension NSAttributedString {
         return boundingRect(with: size, options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
         #endif
     }
+
+    /// The narrowest whole width up to `width` that wraps it in no more lines than `width` does,
+    /// so that its lines come out about as long as each other, as CSS's `text-wrap: balance`.
+    func balancedWidth(within width: CGFloat) -> CGFloat {
+        let height = bounds(width: width).height
+        guard bounds(width: .greatestFiniteMagnitude).height < height else { return width }
+        var (narrow, wide) = (CGFloat(0), width)
+        while wide - narrow > 1 {
+            let middle = ((narrow + wide) / 2).rounded()
+            if bounds(width: middle).height > height {
+                narrow = middle
+            } else {
+                wide = middle
+            }
+        }
+        return wide
+    }
 }
