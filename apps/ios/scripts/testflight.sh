@@ -10,8 +10,6 @@
 # extensions are IOS_BUNDLE_ID.notifications and IOS_BUNDLE_ID.widgets. IOS_PROVISIONING_PROFILE,
 # IOS_NOTIFICATIONS_PROFILE and IOS_WIDGETS_PROFILE are their App Store profiles in base64.
 # APPLE_API_KEY is an App Store Connect API key (the .p8's text) that may upload the client.
-# TESTFLIGHT_SINCE, the commit of the last build TestFlight has, lists the changes since in the
-# build's What to Test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -65,14 +63,3 @@ xcodebuild -exportArchive -archivePath build/Motile.xcarchive -exportOptionsPlis
     -exportPath build/export -authenticationKeyPath "$KEY" -authenticationKeyID "$APPLE_API_KEY_ID" \
     -authenticationKeyIssuerID "$APPLE_API_ISSUER_ID"
 echo "✓ Uploaded Motile $VERSION ($BUILD) to TestFlight"
-
-# The titles of the commits since TESTFLIGHT_SINCE that changed what the client is built from.
-changes() {
-    [ -n "${TESTFLIGHT_SINCE:-}" ] || return 0
-    git -C "$ROOT" cat-file -e "$TESTFLIGHT_SINCE^{commit}" 2>/dev/null || return 0
-    git -C "$ROOT" log --no-merges --format=%s "$TESTFLIGHT_SINCE..HEAD" -- \
-        apps/ios packages/apple crates/core crates/openui crates/voice |
-        sed -E 's/^[a-z |]+: //; s/ \(#[0-9]+\)$//; s/^/• /'
-}
-changes | xcrun swift scripts/testflight-notes.swift "$IOS_BUNDLE_ID" "$VERSION" "$BUILD" ||
-    echo "::warning::Couldn't set What to Test for $VERSION ($BUILD)"
