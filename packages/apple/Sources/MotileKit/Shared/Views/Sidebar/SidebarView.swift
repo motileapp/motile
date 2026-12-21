@@ -443,10 +443,10 @@ struct ProjectButtons: View {
     var body: some View {
         HStack(spacing: 0) {
             ActionDropdown(icon: .plus, help: "New thread, project, bot or group chat", actions: [
-                DropdownAction(title: "Create a Thread", symbol: .squarePen) { store.newThread() },
+                DropdownAction(title: "New Thread", symbol: .squarePen) { store.newThread() },
                 DropdownAction(title: "Add a Project", symbol: .folderPlus) { store.addProject() },
-                DropdownAction(title: "Create a Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
-                DropdownAction(title: "Create a Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },
+                DropdownAction(title: "New Bot", symbol: .botFace, enabled: !store.botServers.isEmpty) { store.openNewBot() },
+                DropdownAction(title: "New Group Chat", symbol: .botGroup, enabled: !store.botServers.isEmpty) { store.openNewGroup() },
             ])
             ActionButton(
                 icon: .squarePen, help: "\(store.shortcuts.help("New thread", "chat.new")). ⇧-click starts one in this project"
@@ -1179,7 +1179,7 @@ struct NewThreadRow: View {
     var body: some View {
         HStack(spacing: 7) {
             Image(.squarePen, size: .md)
-            Text("Create a Thread")
+            Text("New Thread")
                 .font(.ui(.sm))
                 .lineLimit(1)
             Spacer(minLength: 6)

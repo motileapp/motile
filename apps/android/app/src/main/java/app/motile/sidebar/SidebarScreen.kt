@@ -739,10 +739,10 @@ private fun Header(store: AppStore) {
 
 /** What the sidebar's plus makes: a thread, a project, a bot or a group chat. */
 private fun MenuBuilder.newMenu(store: AppStore) {
-    item("Create a Thread", Symbol.SquarePen) { store.newThread() }
+    item("New Thread", Symbol.SquarePen) { store.newThread() }
     item("Add a Project", Symbol.FolderPlus, disabled = store.servers.isEmpty()) { store.addProject() }
-    item("Create a Bot", Symbol.BotFace, disabled = store.botServers.isEmpty()) { store.openNewBot() }
-    item("Create a Group Chat", Symbol.BotGroup, disabled = store.botServers.isEmpty()) { store.openNewGroup() }
+    item("New Bot", Symbol.BotFace, disabled = store.botServers.isEmpty()) { store.openNewBot() }
+    item("New Group Chat", Symbol.BotGroup, disabled = store.botServers.isEmpty()) { store.openNewGroup() }
 }
 
 /** A bot's or a group chat's row, with its menu where it is held, and lifted by a hold to be moved among the others of its list. */
