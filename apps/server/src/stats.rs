@@ -15,8 +15,9 @@ mod icon;
 
 const EVERY: Duration = Duration::from_secs(3);
 const KEPT: usize = 100;
-/// Interfaces that loop back, or carry what a real one carries again: a VPN, a bridge, a container's.
-const NOT_COUNTED: [&str; 15] = [
+/// Interfaces that loop back, or carry what a real one carries again: a VPN, a bridge, a container's
+/// or a VM's. On Linux only where no interface is a device, as in a container.
+const NOT_COUNTED: [&str; 16] = [
     "lo",
     "utun",
     "tun",
@@ -29,6 +30,7 @@ const NOT_COUNTED: [&str; 15] = [
     "br-",
     "virbr",
     "bridge",
+    "vmenet",
     "awdl",
     "llw",
     "anpi",
@@ -152,10 +154,30 @@ fn memory(system: &System) -> (u64, u64) {
 /// Bytes per second received and sent since the last refresh, on the interfaces that count.
 fn traffic(networks: &mut Networks, elapsed: f64) -> (u64, u64) {
     networks.refresh(true);
-    let counted = networks.iter().filter(|(name, _)| counts(&name.to_string_lossy()));
+    let devices = devices(Path::new("/sys/class/net"));
+    let counted = networks.iter().filter(|(name, _)| {
+        let name = name.to_string_lossy();
+        match &devices {
+            Some(devices) => devices.iter().any(|device| *device == name),
+            None => counts(&name),
+        }
+    });
     let (received, sent) =
         counted.fold((0, 0), |(received, sent), (_, data)| (received + data.received(), sent + data.transmitted()));
     ((received as f64 / elapsed) as u64, (sent as f64 / elapsed) as u64)
+}
+
+/// The interfaces on Linux that are hardware, which alone carry the machine's traffic in and out:
+/// a bridge, an overlay or a pod's pair has no device and carries what stays on the machine. None
+/// where there are none, as in a container.
+fn devices(class_net: &Path) -> Option<Vec<String>> {
+    let entries = std::fs::read_dir(class_net).ok()?;
+    let devices: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.path().join("device").exists())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect();
+    (!devices.is_empty()).then_some(devices)
 }
 
 fn counts(interface: &str) -> bool {
@@ -184,7 +206,7 @@ fn disk_of(disks: &mut Disks, home: &Path) -> Option<(u64, u64)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{counts_on, short_os, without_build};
+    use super::{counts_on, devices, short_os, without_build};
 
     #[test]
     fn a_system_is_named_short() {
@@ -205,7 +227,9 @@ mod tests {
         for counted in ["en0", "eth0", "enp3s0", "wlan0"] {
             assert!(counts_on(counted, false), "{counted}");
         }
-        for skipped in ["lo", "lo0", "utun3", "tailscale0", "veth1a2b", "docker0", "br-91ab", "bridge100", "awdl0"] {
+        for skipped in
+            ["lo", "lo0", "utun3", "tailscale0", "veth1a2b", "docker0", "br-91ab", "bridge100", "vmenet0", "awdl0"]
+        {
             assert!(!counts_on(skipped, false), "{skipped}");
         }
         for counted in ["Ethernet", "Wi-Fi", "Local Area Connection"] {
@@ -214,5 +238,26 @@ mod tests {
         for skipped in ["Loopback Pseudo-Interface 1", "vEthernet (WSL)", "Tailscale", "WireGuard Tunnel"] {
             assert!(!counts_on(skipped, true), "{skipped}");
         }
+    }
+
+    #[test]
+    fn only_hardware_interfaces_count_on_linux() {
+        let class_net = tempfile::tempdir().unwrap();
+        for (interface, hardware) in
+            [("eth0", true), ("wlan0", true), ("cni0", false), ("flannel.1", false), ("veth1a2b", false), ("lo", false)]
+        {
+            let interface = class_net.path().join(interface);
+            std::fs::create_dir(&interface).unwrap();
+            if hardware {
+                std::fs::create_dir(interface.join("device")).unwrap();
+            }
+        }
+        let mut found = devices(class_net.path()).unwrap();
+        found.sort();
+        assert_eq!(found, ["eth0", "wlan0"]);
+
+        let container = tempfile::tempdir().unwrap();
+        std::fs::create_dir(container.path().join("eth0")).unwrap();
+        assert_eq!(devices(container.path()), None);
     }
 }
