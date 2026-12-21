@@ -393,11 +393,12 @@ the repo's `build/patched`; run it before `cargo`. To change a patch, edit its c
   Use one simulator or emulator at a time.
 - Leave nothing running when your work is done. Before you end, stop what you started: the dev apps
   (`scripts/dev-app.sh --stop`), simulators and emulators, dev servers (`pnpm dev`, `vite`,
-  `cargo run`), this tree's Postgres (`docker compose down`, as `stop` keeps its network and Docker
-  runs out of them after about 30 trees), the Gradle daemons after an Android build
-  (`./gradlew --stop` in `apps/android`), and OrbStack (`orb stop`) if you started it and
-  `docker ps -q` lists nothing. A command killed before it ends, as a timed out background command
-  is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
+  `cargo run`), the Gradle daemons after an Android build (`./gradlew --stop` in `apps/android`), and
+  OrbStack (`orb stop`) if you started it and `docker ps -q` lists nothing. In a worktree, first
+  remove its Postgres with its network and its volume, which `scripts/check.sh` keeps for its next
+  run: `docker compose down -v`. In the main checkout leave out `-v`, as its volume may hold the
+  user's own data. A command killed before it ends, as a timed out background command is, skips its
+  cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
 - Before every push, run `scripts/check.sh` and push only once it passes. It runs what CI runs on
   what the branch changed, however small the change. Never decide a test can't be affected: the
   GPUI app and the Android app have tests of their own that `cargo test --workspace` doesn't reach.
