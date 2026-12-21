@@ -1114,6 +1114,17 @@ enum class Access(val raw: String) {
     }
 }
 
+/** What a turn runs with. [model] is null for the agent's own default, [effort] for the model's. */
+data class RunSettings(val agent: Agent, val account: String, val model: String?, val effort: String?) {
+    companion object {
+        operator fun invoke(json: JSON): RunSettings {
+            val agent = Agent.of(json.string("agent")) ?: Agent.Claude
+            val account = json.optionalString("agent_account")?.takeIf { it.isNotEmpty() } ?: agent.raw
+            return RunSettings(agent, account, json.optionalString("model"), json.optionalString("effort"))
+        }
+    }
+}
+
 data class ThreadInfo(
     val id: String,
     val serverID: String,
@@ -1148,6 +1159,8 @@ data class ThreadInfo(
     /** How many agents the thread's agent has started that still work. */
     val agents: Int,
     val turnEndedAt: Double?,
+    /** What the turn that runs, or else the last one, ran with. */
+    val lastRun: RunSettings? = null,
     /** The pull request that was opened for it or linked to it. */
     val pullRequest: PullRequest?,
     /** Its agent is told what happens on its pull request. */
@@ -1181,6 +1194,9 @@ data class ThreadInfo(
     val serverGroup: String? = null,
 ) {
     val isArchived: Boolean get() = archivedAt != null
+
+    /** What its last turn ran with, or its first will. */
+    val ran: RunSettings get() = lastRun ?: RunSettings(agent, agentAccount, model, effort)
 
     /** The agent's process is still there, working or monitoring. */
     val busy: Boolean get() = running || monitoring
@@ -1252,6 +1268,7 @@ data class ThreadInfo(
                 asking = if (needsApproval) Ask.of(json.string("asking")) ?: Ask.Approval else null,
                 agents = json.int("agents"),
                 turnEndedAt = json.optionalDouble("turn_ended_at"),
+                lastRun = json.obj("last_run")?.let { RunSettings(it) },
                 pullRequest = json.obj("pull_request")?.let(::PullRequest),
                 watching = json.bool("watching"),
                 gitStage = json.optionalString("git_stage")?.let(GitStage::of),

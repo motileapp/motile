@@ -482,8 +482,10 @@ struct Server {
 impl Server {
     fn short_model_names(&self) -> HashMap<String, String> {
         let listed = self.info.iter().flat_map(|info| &info.models);
-        let running = self.threads.values().map(|thread| &thread.model).chain(self.bots.values().map(|bot| &bot.model));
-        short_model_names(listed, running.flatten())
+        let set = self.threads.values().map(|thread| &thread.model).chain(self.bots.values().map(|bot| &bot.model));
+        let threads_ran = self.threads.values().map(|thread| &thread.last_run);
+        let ran = threads_ran.chain(self.bots.values().map(|bot| &bot.last_run)).flatten().map(|run| &run.model);
+        short_model_names(listed, set.chain(ran).flatten())
     }
 
     /// The icon its machine says it is, or the default one.
@@ -9803,6 +9805,7 @@ mod tests {
             agents: 0,
             user_messages: 0,
             turn_ended_at: None,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,

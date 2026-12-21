@@ -44,9 +44,9 @@ struct ThreadDetailsSheet: View {
             let home = store.server(thread.serverID)?.home ?? ""
             details.append(Detail(title: "Folder", value: ThreadFolderLabel.shortened(thread.cwd, home: home), icon: .symbol(.folder)))
         }
-        let (model, account, agent, serverID) = (thread.model, thread.agentAccount, thread.agent, thread.serverID)
-        details.append(Detail(title: "Model", value: store.modelLabel(model, account: account, of: agent, on: serverID), icon: .agent(agent)))
-        if let effort = store.effort(thread.effort ?? "", of: model, account: account, of: agent, on: serverID) {
+        let (ran, serverID) = (thread.ran, thread.serverID)
+        details.append(Detail(title: "Model", value: store.modelLabel(of: thread), icon: .agent(ran.agent)))
+        if let effort = store.effort(ran.effort ?? "", of: ran.model, account: ran.account, of: ran.agent, on: serverID) {
             details.append(Detail(title: "Reasoning", value: ComposerView.effortLabel(effort), icon: .symbol(ComposerView.effortSymbol(effort))))
         }
         if let server = store.server(serverID) {

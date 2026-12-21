@@ -77,6 +77,14 @@ class ModelsTest {
     }
 
     @Test
+    fun aThreadSaysWhatItsLastTurnRanWithAndANewOneWhatItsFirstWill() {
+        val set = arrayOf("id" to "t", "agent" to "codex", "agent_account" to "codex", "model" to "gpt-6.2-sol")
+        assertEquals(RunSettings(Agent.Codex, "codex", "gpt-6.2-sol", null), ThreadInfo(json(*set)).ran)
+        val run = mapOf("agent" to "claude", "agent_account" to "work", "model" to "claude-opus-5-5", "effort" to "high")
+        assertEquals(RunSettings(Agent.Claude, "work", "claude-opus-5-5", "high"), ThreadInfo(json(*set, "last_run" to run)).ran)
+    }
+
+    @Test
     fun aDraftStaysWithItsAgentWhenItsModelIsOnlyAnothersNow() {
         assertEquals("claude-opus-5-6", Server.model("claude-opus-5-5", "claude", renewed.models)?.id)
         assertEquals("claude-opus-5-5", Server.model("claude-opus-5-5", "antigravity", renewed.models)?.id)

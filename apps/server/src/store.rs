@@ -67,6 +67,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0050_routine_checked.sql"),
     include_str!("../migrations/0051_sync_bots.sql"),
     include_str!("../migrations/0052_thread_server_group.sql"),
+    include_str!("../migrations/0053_thread_last_run.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -321,9 +322,10 @@ impl Store {
                                   worktree_branch, worktree_base, pull_request, watching, running, monitoring,
                                   interruption, agent_account, parent_thread, parent_tool, reports, snoozed_until,
                                   woke_at, started_by, working_position, parent_side, worktree_setup_due, parent_server,
-                                  started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch, server_group)
+                                  started_on, moved_to, moved_from, bot_id, group_id, worktree_last_branch, server_group,
+                                  last_run)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
-                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40)
+                     ?23, ?24, ?25, ?26, ?27, ?28, ?29, ?30, ?31, ?32, ?33, ?34, ?35, ?36, ?37, ?38, ?39, ?40, ?41)
              ON CONFLICT(id) DO UPDATE SET
                  title = excluded.title,
                  title_source = excluded.title_source,
@@ -336,6 +338,7 @@ impl Store {
                  done_at = excluded.done_at,
                  needs_approval = excluded.needs_approval,
                  turn_ended_at = excluded.turn_ended_at,
+                 last_run = excluded.last_run,
                  position = excluded.position,
                  working_position = excluded.working_position,
                  worktree_branch = excluded.worktree_branch,
@@ -393,6 +396,7 @@ impl Store {
                 stored.group_id,
                 stored.worktree.as_ref().and_then(|worktree| worktree.last_branch.as_ref()),
                 thread.server_group,
+                thread.last_run.as_ref().and_then(|run| serde_json::to_string(run).ok()),
             ],
         )?;
         Ok(())
@@ -1134,7 +1138,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 (SELECT COUNT(*) FROM items
                  WHERE thread_id = t.id AND json_extract(payload, '$.type') = 'user'
                      AND json_extract(payload, '$.parent') IS NULL),
-                t.server_group
+                t.server_group, t.last_run
          FROM threads t
          {filter}
          {tail}"
@@ -1145,6 +1149,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
         let worktree: (Option<String>, Option<String>) = (row.get(18)?, row.get(19)?);
         let pull_request: Option<String> = row.get(20)?;
         let interruption: Option<String> = row.get(24)?;
+        let last_run: Option<String> = row.get(45)?;
         let change: i64 = row.get(26)?;
         let parent: Option<String> = row.get(27)?;
         let at = |index| -> rusqlite::Result<Option<ThreadAt>> {
@@ -1176,6 +1181,7 @@ pub(crate) fn threads_where<P: rusqlite::Params>(
                 agents: 0,
                 user_messages: row.get(43)?,
                 turn_ended_at: row.get(14)?,
+                last_run: last_run.and_then(|json| serde_json::from_str(&json).ok()),
                 pull_request: pull_request.and_then(|json| serde_json::from_str(&json).ok()),
                 watching: row.get(21)?,
                 git_stage: None,
@@ -1304,6 +1310,8 @@ fn renumber_agent_accounts(connection: &Connection) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use motile_protocol::wire::RunSettings;
+
     use super::*;
 
     #[test]
@@ -1426,6 +1434,48 @@ mod tests {
 
         let loaded = store.load_threads().unwrap().remove(0).worktree.unwrap();
         assert_eq!((loaded.branch.as_str(), loaded.last_branch()), ("motile/t", "spark-native"));
+    }
+
+    #[test]
+    fn a_thread_from_before_says_what_its_last_turn_ran_with() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("motile.db");
+        {
+            let connection = Connection::open(&path).unwrap();
+            for (index, migration) in MIGRATIONS.iter().take(52).enumerate() {
+                connection.execute_batch(&format!("{migration} PRAGMA user_version = {};", index + 1)).unwrap();
+            }
+            for id in ["ran", "new"] {
+                let insert = "INSERT INTO threads (id, title, title_source, project_id, cwd, agent, agent_account, model,
+                                                   access, created_at, updated_at)
+                              VALUES (?1, 'Title', 'user', 'p', '/tmp', 'claude', 'claude', 'claude-opus-5-6', 'full', 0, 0)";
+                connection.execute(insert, [id]).unwrap();
+            }
+            for (id, model, effort, ended_at) in
+                [("b", "claude-opus-5-5", "", 20), ("a", "claude-sonnet-5-5", "low", 10)]
+            {
+                let insert = "INSERT INTO turns (id, thread_id, project_id, agent, agent_account, model, effort, access,
+                                                 starter, started_at, ended_at, outcome, waited_secs, asks, steers, tools,
+                                                 agents, subagents, output_tokens, reasoning_tokens)
+                              VALUES (?1, 'ran', 'p', 'claude', 'work', ?2, ?3, 'full', 'user', 0, ?4, 'done', 0, 0, 0, 0,
+                                      0, 0, 0, 0)";
+                connection.execute(insert, params![id, model, effort, ended_at]).unwrap();
+            }
+        }
+        let store = Store::open(&path).unwrap();
+        let last_run = |id: &str| {
+            let stored = store.load_threads().unwrap().into_iter().find(|stored| stored.thread.id == id).unwrap();
+            store.save_thread(&stored).unwrap();
+            store.load_threads().unwrap().into_iter().find(|stored| stored.thread.id == id).unwrap().thread.last_run
+        };
+        let ran = RunSettings {
+            agent: Agent::Claude,
+            agent_account: "work".into(),
+            model: Some("claude-opus-5-5".into()),
+            effort: None,
+        };
+        assert_eq!(last_run("ran"), Some(ran));
+        assert_eq!(last_run("new"), None);
     }
 
     #[test]

@@ -266,10 +266,10 @@ impl Store {
         model.map(|model| model.agent)
     }
 
-    /// The thread's model as the composer shows it, with the account when its agent has more
-    /// than one.
+    /// The model the thread's last turn ran, with the account when its agent has more than one.
     pub fn model_label(&self, thread: &ThreadInfo) -> String {
-        self.label_of_model(thread.model.as_deref(), &thread.agent_account, thread.agent, &thread.server_id)
+        let ran = thread.ran();
+        self.label_of_model(ran.model.as_deref(), &ran.agent_account, ran.agent, &thread.server_id)
     }
 
     /// The model as the composer names it, run by the account of the agent on the server.
