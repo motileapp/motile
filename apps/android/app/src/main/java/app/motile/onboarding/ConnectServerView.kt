@@ -87,7 +87,7 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
                 )
                 val explained = Theme.ui(TextSize.Md)
                 Text(
-                    "Run the command below on the server that will run your agents",
+                    "Your agents will run on this server",
                     Modifier.widthIn(max = 480.dp).padding(start = 24.dp, end = 24.dp, top = 8.dp),
                     style = explained.copy(lineHeight = (explained.fontSize.value * 1.2f + 3).sp),
                     color = palette.mutedForeground,
