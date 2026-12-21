@@ -209,9 +209,10 @@ val AppStore.newBotServer: Server? get() = server(newBot?.serverID ?: botServers
 fun AppStore.newBotRuns(bot: NewBot, server: Server): BotRuns {
     fun last(own: String, composer: String) = preferences.string(own) ?: preferences.string(composer)
     val id = server.id
+    val accountID = bot.agentAccount ?: last(AccountPreferences.newBotAgentAccount(id), AccountPreferences.newAgentAccount(id))
     val named = bot.model ?: last(AccountPreferences.newBotModel(id), AccountPreferences.newModel(id))
-    val model = server.models.firstOrNull { it.named(named) } ?: server.models.firstOrNull() ?: return BotRuns(null, null, null)
-    val remembered = server.account(bot.agentAccount ?: last(AccountPreferences.newBotAgentAccount(id), AccountPreferences.newAgentAccount(id)), model.agent)
+    val model = Server.model(named, accountID, server.models) ?: return BotRuns(null, null, null)
+    val remembered = server.account(accountID, model.agent)
     val account = remembered?.takeIf { model.runs(it) } ?: server.accounts(model.agent).firstOrNull { model.runs(it) }
     val effort = if (model.efforts.isEmpty()) null else botEffort(bot.effort ?: last(AccountPreferences.newBotEffort(id), AccountPreferences.newEffort(id)) ?: "", model)
     return BotRuns(model, account, effort)

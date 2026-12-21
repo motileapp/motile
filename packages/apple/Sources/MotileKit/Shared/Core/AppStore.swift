@@ -1916,15 +1916,15 @@ final class AppStore {
         return models.filter { $0.agent == thread.agent }
     }
 
-    /// The model of the thread or the draft, as its account lists it, or the first one offered.
+    /// The model the thread runs, or the one the draft starts with: the first one offered when its
+    /// own isn't.
     var composerModel: ModelInfo? { composerModel(.main) }
 
     func composerModel(_ scope: ComposerScope) -> ModelInfo? {
-        let thread = composerThread(scope)
-        let id = thread.map { $0.model } ?? composerDraft(scope)?.model
-        let agent = thread?.agent
-        let models = composerModels(scope).filter { agent == nil || $0.agent == agent }
-        return Server.model(id, account: composerAccountID(scope), among: models)
+        if let thread = composerThread(scope) {
+            return composerServer(scope)?.running(thread.model, account: thread.agentAccount, of: thread.agent, effort: thread.effort)
+        }
+        return Server.model(composerDraft(scope)?.model, account: composerAccountID(scope), among: composerModels(scope))
     }
 
     /// The account the composer's thread or draft works with, by id.
@@ -1935,7 +1935,7 @@ final class AppStore {
     /// The agent a draft starts with: its model's, or its server's first model's.
     func agent(of draft: ThreadDraft) -> Agent? {
         guard let server = server(of: draft) else { return nil }
-        return (server.models.first { $0.named(draft.model) } ?? server.models.first)?.agent
+        return Server.model(draft.model, account: draft.agentAccount, among: server.models)?.agent
     }
 
     /// The accounts the composer offers the models of, each agent's that a new thread
@@ -1988,22 +1988,20 @@ final class AppStore {
     }
 
     func modelLabel(_ model: String?, account: String, of agent: Agent, on serverID: String) -> String {
-        let server = self.server(serverID)
-        let offered = server?.models.filter { $0.agent == agent } ?? []
-        guard let server, let offer = Server.model(model, account: account, among: offered) else {
-            return model ?? agent.name
+        guard let server = server(serverID) else { return model ?? agent.name }
+        guard let running = server.running(model, account: account, of: agent, effort: nil) else {
+            return server.name(ofModel: model, agent: agent)
         }
-        return server.label(of: offer, account: account)
+        return server.label(of: running, account: account)
     }
 
     /// The effort a model runs at, the model's own when it is given none, where the model takes one;
     /// the one it was given while the server's models are not known.
     func effort(_ effort: String?, of model: String?, account: String, of agent: Agent, on serverID: String) -> String? {
-        let offered = server(serverID)?.models.filter { $0.agent == agent } ?? []
-        guard let offer = Server.model(model, account: account, among: offered) else {
+        guard let running = server(serverID)?.running(model, account: account, of: agent, effort: effort) else {
             return effort.flatMap { $0.isEmpty ? nil : $0 }
         }
-        return offer.efforts.isEmpty ? nil : BotSettingsDraft.effort(effort ?? "", of: offer)
+        return running.efforts.isEmpty ? nil : BotSettingsDraft.effort(effort ?? "", of: running)
     }
 
     /// What the composer's model menu lists: each account with its agent's models, titled with
@@ -3276,7 +3274,7 @@ final class AppStore {
     func setWriter(_ purpose: WriterPurpose, model: String?, effort: String?, on server: Server) {
         var command: JSON = ["server_id": server.id, "purpose": purpose.rawValue]
         if let model { command["model"] = model }
-        let takes = server.models.first { $0.id == model }?.writerEfforts.contains { $0 == effort } ?? false
+        let takes = server.writerModels.first { $0.id == model }?.writerEfforts.contains { $0 == effort } ?? false
         if let effort, takes { command["effort"] = effort }
         core.send("set_writer", command) { [weak self] result in
             if case .failure(let error) = result { self?.alert(error) }

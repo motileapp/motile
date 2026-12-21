@@ -1873,14 +1873,12 @@ class AppStore(private val context: Context) {
         return models.filter { it.agent == thread.agent }
     }
 
-    /** The model of the thread or the draft, as its account lists it, or the first one offered. */
+    /** The model the thread runs, or the one the draft starts with: the first one offered when its own isn't. */
     val composerModel: ModelInfo? get() = composerModel(ComposerScope.Main)
 
     fun composerModel(scope: ComposerScope): ModelInfo? {
-        val thread = composerThread(scope)
-        val id = if (thread != null) thread.model else composerDraft(scope)?.model
-        val agent = thread?.agent
-        return Server.model(id, composerAccountID(scope), composerModels(scope).filter { agent == null || it.agent == agent })
+        composerThread(scope)?.let { return composerServer(scope)?.running(it.model, it.agentAccount, it.agent, it.effort) }
+        return Server.model(composerDraft(scope)?.model, composerAccountID(scope), composerModels(scope))
     }
 
     /** The account the composer's thread or draft works with, by id. */
@@ -1889,7 +1887,7 @@ class AppStore(private val context: Context) {
     /** The agent a draft starts with: its model's, or its server's first model's. */
     fun agentOf(draft: ThreadDraft): Agent? {
         val server = serverOf(draft) ?: return null
-        return (server.models.firstOrNull { it.named(draft.model) } ?: server.models.firstOrNull())?.agent
+        return Server.model(draft.model, draft.agentAccount, server.models)?.agent
     }
 
     /** The account of the composer's model's agent the thread works with. */
@@ -1932,18 +1930,15 @@ class AppStore(private val context: Context) {
     fun modelLabel(thread: ThreadInfo): String = modelLabel(thread.model, thread.agentAccount, thread.agent, thread.serverID)
 
     fun modelLabel(model: String?, account: String, agent: Agent, serverID: String): String {
-        val server = server(serverID)
-        val offered = server?.models?.filter { it.agent == agent } ?: emptyList()
-        val offer = Server.model(model, account, offered)
-        if (server == null || offer == null) return model ?: agent.title
-        return server.label(offer, account)
+        val server = server(serverID) ?: return model ?: agent.title
+        val running = server.running(model, account, agent, effort = null) ?: return server.nameOfModel(model, agent)
+        return server.label(running, account)
     }
 
     /** The effort a model runs at, the model's own when it is given none, where the model takes one; the one it was given while the server's models are not known. */
     fun effort(effort: String?, model: String?, account: String, agent: Agent, serverID: String): String? {
-        val offered = server(serverID)?.models?.filter { it.agent == agent }.orEmpty()
-        val offer = Server.model(model, account, among = offered) ?: return effort?.takeIf { it.isNotEmpty() }
-        return if (offer.efforts.isEmpty()) null else botEffort(effort ?: "", offer)
+        val running = server(serverID)?.running(model, account, agent, effort) ?: return effort?.takeIf { it.isNotEmpty() }
+        return if (running.efforts.isEmpty()) null else botEffort(effort ?: "", running)
     }
 
     /** One account with its agent's models, as the composer's model menu lists them. */
@@ -3201,7 +3196,7 @@ class AppStore(private val context: Context) {
 
     /** Picks the model and effort a writer of the server runs; without either, the server picks. An effort the new model doesn't take goes back to automatic. */
     fun setWriter(purpose: WriterPurpose, model: String?, effort: String?, server: Server) {
-        val takes = server.models.firstOrNull { it.id == model }?.writerEfforts?.contains(effort) ?: false
+        val takes = server.writerModels.firstOrNull { it.id == model }?.writerEfforts?.contains(effort) ?: false
         val command = buildMap<String, Any?> {
             put("server_id", server.id)
             put("purpose", purpose.raw)

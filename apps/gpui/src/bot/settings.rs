@@ -93,8 +93,7 @@ impl PickerTarget for BotTarget {
 
     fn model(&self, cx: &App) -> Option<ModelInfo> {
         let draft = self.draft(cx);
-        let offered: Vec<ModelInfo> = self.models(cx).into_iter().filter(|model| model.agent == draft.agent).collect();
-        Server::model(draft.model.as_deref(), Some(&draft.account), &offered).cloned()
+        self.server(cx)?.running(draft.model.as_deref(), &draft.account, draft.agent, Some(&draft.effort))
     }
 
     fn account(&self, cx: &App) -> Option<AgentAccount> {

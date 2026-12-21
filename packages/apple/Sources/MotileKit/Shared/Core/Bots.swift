@@ -478,9 +478,9 @@ extension AppStore {
         func last(_ name: String) -> String? {
             preferences.string("newBot.\(name)-\(server.id)") ?? preferences.string("new.\(name)-\(server.id)")
         }
-        let named = bot.model ?? last("model")
-        guard let model = server.models.first(where: { $0.named(named) }) ?? server.models.first else { return (nil, nil, nil) }
-        let remembered = server.account(bot.agentAccount ?? last("agentAccount"), of: model.agent)
+        let accountID = bot.agentAccount ?? last("agentAccount")
+        guard let model = Server.model(bot.model ?? last("model"), account: accountID, among: server.models) else { return (nil, nil, nil) }
+        let remembered = server.account(accountID, of: model.agent)
         let account = remembered.flatMap { model.runs(under: $0) ? $0 : nil } ?? server.accounts(of: model.agent).first { model.runs(under: $0) }
         let effort = model.efforts.isEmpty ? nil : BotSettingsDraft.effort(bot.effort ?? last("effort") ?? "", of: model)
         return (model, account, effort)

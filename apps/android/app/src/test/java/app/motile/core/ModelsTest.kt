@@ -50,6 +50,38 @@ class ModelsTest {
         assertEquals("2d", Time.ago(0.0, now = 2 * 86400.0 + 5))
     }
 
+    /** Opus 5.6 took the place of Opus 5.5 in Claude Code, while Antigravity still lists it. */
+    private val renewed = Server(
+        json(
+            "id" to "s", "name" to "studio", "state" to "connected",
+            "short_model_names" to mapOf("claude-opus-5-5" to "Opus 5.5", "claude-opus-5-6" to "Opus 5.6"),
+            "info" to mapOf(
+                "protocol" to 64,
+                "agent_accounts" to listOf("antigravity", "claude").map { mapOf("id" to it, "agent" to it, "name" to it) },
+                "models" to listOf(
+                    mapOf("id" to "claude-opus-5-5", "name" to "Claude Opus 5.5", "agent" to "antigravity", "account" to "antigravity"),
+                    mapOf("id" to "claude-opus-5-6", "name" to "Claude Opus 5.6", "agent" to "claude", "account" to "claude", "efforts" to listOf("low", "high")),
+                ),
+            ),
+        ),
+    )
+
+    @Test
+    fun aThreadShowsTheModelItRunsWhenItsServerDoesntListIt() {
+        fun running(id: String?) = renewed.running(id, "claude", Agent.Claude, effort = "high")
+        assertEquals("Opus 5.6", running("claude-opus-5-6")?.shortName)
+        assertEquals("Opus 5.5", running("claude-opus-5-5")?.shortName)
+        assertEquals(listOf("high"), running("claude-opus-5-5")?.effortChoices)
+        assertEquals("Claude Code", running(null)?.shortName)
+        assertNull(renewed.running("gpt-6.2-sol", "codex", Agent.Codex, effort = null))
+    }
+
+    @Test
+    fun aDraftStaysWithItsAgentWhenItsModelIsOnlyAnothersNow() {
+        assertEquals("claude-opus-5-6", Server.model("claude-opus-5-5", "claude", renewed.models)?.id)
+        assertEquals("claude-opus-5-5", Server.model("claude-opus-5-5", "antigravity", renewed.models)?.id)
+    }
+
     @Test
     fun versionsCompareNumberByNumber() {
         assertTrue(Version.isOlder("0.1.9", "0.1.10"))

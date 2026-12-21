@@ -3,6 +3,7 @@
 //! for the settings it would apply to each; `codex app-server` for its list and its config;
 //! `agy acp` for those a new session offers.
 
+use motile_protocol::models::{LARGE_CONTEXT, claude_name};
 use motile_protocol::wire::{Agent, ModelContext, ModelInfo};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -58,9 +59,6 @@ fn applied_effort(applied: &Value, efforts: &[String]) -> Option<String> {
     wanted.find(|effort| efforts.iter().any(|offered| offered == effort)).map(String::from)
 }
 
-/// Claude Code's suffix for a model with the larger context window.
-const LARGE_CONTEXT: &str = "[1m]";
-
 /// One model for each it lists under a name or two, `opus` and `opus[1m]`: the first it lists
 /// is the context window the model runs with by default. A model it lists only with the larger
 /// context window keeps it, so that it runs with it and the clients say so.
@@ -106,22 +104,6 @@ fn claude_list(models: Vec<ClaudeModel>) -> Vec<ModelInfo> {
         }
     }
     listed
-}
-
-/// "Claude Opus 5.5" for `claude-opus-5-5`, with a date like `20251001` at the end left off.
-pub fn claude_name(id: &str) -> String {
-    let mut parts = id.strip_prefix("claude-").unwrap_or(id).split('-');
-    let family = parts.next().unwrap_or_default();
-    let mut name = String::from("Claude ");
-    name.extend(family.chars().next().map(|first| first.to_ascii_uppercase()));
-    name.extend(family.chars().skip(1));
-    let version: Vec<&str> =
-        parts.filter(|part| part.len() < 8 && part.bytes().all(|byte| byte.is_ascii_digit())).collect();
-    if !version.is_empty() {
-        name.push(' ');
-        name.push_str(&version.join("."));
-    }
-    name
 }
 
 #[derive(Deserialize)]
@@ -193,14 +175,6 @@ pub async fn antigravity_models(environment: &Environment) -> Option<(Vec<ModelI
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn claude_models_are_named_after_their_ids() {
-        assert_eq!(claude_name("claude-opus-5-5"), "Claude Opus 5.5");
-        assert_eq!(claude_name("claude-fable-5-1"), "Claude Fable 5.1");
-        assert_eq!(claude_name("claude-haiku-4-5-20251001"), "Claude Haiku 4.5");
-        assert_eq!(claude_name("claude-opus-4-1"), "Claude Opus 4.1");
-    }
 
     #[test]
     fn the_picker_list_leaves_out_the_default_row_and_repeats() {

@@ -274,24 +274,24 @@ fun AppStore.botModelChoices(bot: BotInfo): List<AppStore.ModelChoice> {
     return modelChoices(server, models)
 }
 
-/** The model the bot runs and its account, as `choices` list them: its account's of its name, else its account's first, else the first. */
-fun botModel(bot: BotInfo, choices: List<AppStore.ModelChoice>): Pair<ModelInfo, AgentAccount>? {
-    val offered = choices.flatMap { choice -> choice.models.map { it to choice.account } }
-    return offered.firstOrNull { it.second.id == bot.chat.agentAccount && it.first.named(bot.chat.model) }
-        ?: offered.firstOrNull { it.second.id == bot.chat.agentAccount }
-        ?: offered.firstOrNull()
+/** The model the bot runs and its account. */
+fun botModel(bot: BotInfo, server: Server?): Pair<ModelInfo, AgentAccount>? {
+    val account = server?.account(bot.chat.agentAccount, bot.chat.agent) ?: return null
+    val model = server.running(bot.chat.model, account.id, bot.chat.agent, bot.chat.effort) ?: return null
+    return model to account
 }
 
 /** The bot settings' draft, as the model picker reads and changes it through `update`, on its server's models and with no context window. */
 private class BotModelSettings(
     override val server: Server?,
     override val choices: List<AppStore.ModelChoice>,
+    running: Pair<ModelInfo, AgentAccount>?,
     draft: BotSettingsDraft,
     private val update: ((BotSettingsDraft) -> BotSettingsDraft) -> Unit,
 ) : ModelSettings {
     private val picked = choices.firstOrNull { it.account.id == draft.account }?.let { choice ->
         choice.models.firstOrNull { it.id == draft.model }?.let { it to choice.account }
-    }
+    } ?: running
     override val model: ModelInfo? get() = picked?.first
     override val account: AgentAccount? get() = picked?.second
     override val effort: String? = picked?.first?.takeIf { it.efforts.isNotEmpty() }?.let { draft.effort }
@@ -346,11 +346,11 @@ fun BotSettingsSheet(bot: BotInfo) {
     val store = LocalStore.current
     val palette = LocalPalette.current
     val choices = remember(bot.serverID, store.servers) { store.botModelChoices(bot) }
-    val opened = remember(bot.id) { botModel(bot, choices).let { BotSettingsDraft.of(bot, it?.first, it?.second) } }
+    val opened = remember(bot.id) { botModel(bot, store.server(bot.serverID)).let { BotSettingsDraft.of(bot, it?.first, it?.second) } }
     var draft by remember(bot.id) { mutableStateOf(opened) }
     var pickingModel by remember(bot.id) { mutableStateOf(false) }
     var modelPage by remember(bot.id) { mutableStateOf<ModelPage?>(null) }
-    val modelSettings = BotModelSettings(store.server(bot.serverID), choices, draft) { change -> draft = change(draft) }
+    val modelSettings = BotModelSettings(store.server(bot.serverID), choices, botModel(bot, store.server(bot.serverID)), draft) { change -> draft = change(draft) }
     // The instructions as last read, if they were, while they are read again.
     var instructions by remember(bot.id) { mutableStateOf<Loaded<String>>(bot.instructions?.let { Loaded.Ready(it) } ?: Loaded.Loading) }
     var edited by remember(bot.id) { mutableStateOf(bot.instructions ?: "") }

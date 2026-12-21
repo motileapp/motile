@@ -10,12 +10,13 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use motile_protocol::link::{BOTH_WAYS, LINK_ASK_TOOL, LinkAsk, MOVE_ASK_TOOL, MoveAsk, ONE_WAY};
+use motile_protocol::models;
 use motile_protocol::quotes;
 use motile_protocol::thread_links;
 use motile_protocol::wire::{
-    Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, PLAN_TOOL,
-    QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt, ToolCall,
-    ToolStatus, TurnChanges, is_pull_request_news,
+    Actor, Agent, Approval, Ask, CONTINUE_PROMPT, Change, ChangedFile, HandoffEnd, Item, ItemKind, Media, ModelInfo,
+    PLAN_TOOL, QUESTION_TOOL, Queued, RunOutcome, ServerReason, SideChatMention, SkillMention, Thread, ThreadAt,
+    ToolCall, ToolStatus, TurnChanges, is_pull_request_news,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -743,6 +744,23 @@ pub fn short_model_name(name: &str) -> Option<String> {
         return Some(format!("Orchestrator: {model}"));
     }
     ["Claude ", "GPT-", "Gemini "].iter().find_map(|maker| name.strip_prefix(maker)).map(String::from)
+}
+
+/// The names, by model id, of the `listed` models that have a shorter one, and of the `running`
+/// ones that aren't listed.
+pub fn short_model_names<'a>(
+    listed: impl Iterator<Item = &'a ModelInfo>,
+    running: impl Iterator<Item = &'a String>,
+) -> HashMap<String, String> {
+    let listed: Vec<_> = listed.collect();
+    let mut names: HashMap<String, String> =
+        listed.iter().filter_map(|model| Some((model.id.clone(), short_model_name(&model.name)?))).collect();
+    let running: HashSet<&String> = running.collect();
+    for id in running.into_iter().filter(|id| !listed.iter().any(|model| models::is_named(model, id))) {
+        let name = models::name(id);
+        names.insert(id.clone(), short_model_name(&name).unwrap_or(name));
+    }
+    names
 }
 
 #[derive(Serialize, Clone, Copy, PartialEq, Debug)]
@@ -3635,6 +3653,18 @@ fn answered(input: &Value, output: Option<&str>) -> Vec<Answered> {
 mod tests {
     use super::*;
     use motile_protocol::wire::{AgentNotice, NoticeEvent, SEND_TO_USER_TOOL};
+
+    #[test]
+    fn a_model_that_runs_is_named_though_its_server_doesnt_list_it() {
+        let listed: ModelInfo = serde_json::from_value(serde_json::json!({
+            "id": "claude-opus-5-6", "name": "Claude Opus 5.6", "agent": "claude", "efforts": [], "default_effort": null,
+        }))
+        .unwrap();
+        let running = ["claude-opus-5-6", "claude-opus-5-5"].map(String::from);
+        let names = short_model_names([&listed].into_iter(), running.iter());
+        let expected = [("claude-opus-5-5", "Opus 5.5"), ("claude-opus-5-6", "Opus 5.6")];
+        assert_eq!(names, HashMap::from(expected.map(|(id, name)| (id.to_string(), name.to_string()))));
+    }
 
     #[test]
     fn a_models_short_name_leaves_its_maker_out() {

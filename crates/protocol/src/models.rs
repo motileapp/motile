@@ -1,0 +1,168 @@
+//! The agents' models by their ids: the name of one no account lists any more, and the newer one
+//! that what ran it goes on with.
+
+use crate::wire::ModelInfo;
+
+/// Claude Code's suffix for a model with the larger context window.
+pub const LARGE_CONTEXT: &str = "[1m]";
+/// A number this long in an id is the date of its release.
+const DATE_DIGITS: usize = 8;
+
+/// "Claude Opus 5.5" for `claude-opus-5-5`, with a date like `20251001` at the end left off.
+pub fn claude_name(id: &str) -> String {
+    let mut parts = id.strip_prefix("claude-").unwrap_or(id).split('-');
+    let family = capitalized(parts.next().unwrap_or_default());
+    let version: Vec<&str> = parts.filter(|part| !is_date(part) && is_number(part)).collect();
+    if version.is_empty() {
+        return format!("Claude {family}");
+    }
+    format!("Claude {family} {}", version.join("."))
+}
+
+/// The name of a model from its id alone: "Claude Opus 5.5", "GPT-6.1-Sol", "Gemini 4 Neon".
+pub fn name(id: &str) -> String {
+    let id = id.strip_suffix(LARGE_CONTEXT).unwrap_or(id);
+    if id.starts_with("claude-") {
+        return claude_name(id);
+    }
+    if let Some(rest) = id.strip_prefix("gpt-") {
+        return format!("GPT-{}", rest.split('-').map(capitalized).collect::<Vec<_>>().join("-"));
+    }
+    id.split('-').map(capitalized).collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `id` names the model, under its own id or one of its context windows'.
+pub fn is_named(model: &ModelInfo, id: &str) -> bool {
+    model.id == id || model.contexts.iter().any(|context| context.model == id)
+}
+
+/// The newest model of the family of `id` among `listed`, what one account runs, once the account
+/// doesn't list `id` any more. `None` while it does, when it lists no newer one, or for an alias
+/// like `opus`, which its agent runs the newest of by itself.
+pub fn successor<'a>(id: &str, listed: &[&'a ModelInfo]) -> Option<&'a ModelInfo> {
+    if listed.iter().any(|model| is_named(model, id)) {
+        return None;
+    }
+    let old = Lineage::of(id);
+    if old.version.is_empty() {
+        return None;
+    }
+    let newer = listed.iter().copied().filter(|model| {
+        let lineage = Lineage::of(&model.id);
+        lineage.family == old.family && lineage.version > old.version
+    });
+    newer.max_by_key(|model| Lineage::of(&model.id).version)
+}
+
+/// What the agent is told to run to go on from `id` with `model`: with the context window `id`
+/// had, or else the one the model runs with by default.
+pub fn continued(id: &str, model: &ModelInfo) -> String {
+    let large = id.ends_with(LARGE_CONTEXT);
+    let same = model.contexts.iter().find(|context| context.model.ends_with(LARGE_CONTEXT) == large);
+    let context = same.or_else(|| model.contexts.iter().find(|context| context.default));
+    context.map_or_else(|| model.id.clone(), |context| context.model.clone())
+}
+
+/// What an id says of its model: the words that stay from one version to the next, and the version.
+struct Lineage<'a> {
+    family: Vec<&'a str>,
+    version: Vec<u32>,
+}
+
+impl<'a> Lineage<'a> {
+    fn of(id: &'a str) -> Self {
+        let id = id.strip_suffix(LARGE_CONTEXT).unwrap_or(id);
+        let id = id.strip_prefix("claude-").unwrap_or(id);
+        let (numbers, family): (Vec<&str>, Vec<&str>) = id.split('-').partition(|part| is_number(part));
+        let numbers = numbers.into_iter().filter(|part| !is_date(part));
+        Self { family, version: numbers.flat_map(|part| part.split('.')).filter_map(|n| n.parse().ok()).collect() }
+    }
+}
+
+/// `5`, `6.1`, `20251001`.
+fn is_number(part: &str) -> bool {
+    part.starts_with(|first: char| first.is_ascii_digit())
+        && part.bytes().all(|byte| byte.is_ascii_digit() || byte == b'.')
+}
+
+fn is_date(part: &str) -> bool {
+    part.len() >= DATE_DIGITS && is_number(part)
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    letters.next().map(|first| first.to_ascii_uppercase()).into_iter().chain(letters).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::{Agent, ModelContext};
+
+    fn model(id: &str, contexts: &[(&str, bool)]) -> ModelInfo {
+        let context = |(model, default): &(&str, bool)| ModelContext {
+            label: if model.ends_with(LARGE_CONTEXT) { "1M" } else { "200k" }.into(),
+            model: model.to_string(),
+            default: *default,
+        };
+        ModelInfo {
+            id: id.into(),
+            name: name(id),
+            agent: Agent::Claude,
+            account: String::new(),
+            efforts: Vec::new(),
+            default_effort: None,
+            contexts: contexts.iter().map(context).collect(),
+        }
+    }
+
+    fn after(id: &str, listed: &[&str]) -> Option<String> {
+        let listed: Vec<ModelInfo> = listed.iter().map(|id| model(id, &[])).collect();
+        successor(id, &listed.iter().collect::<Vec<_>>()).map(|model| model.id.clone())
+    }
+
+    #[test]
+    fn a_model_is_named_by_its_id() {
+        assert_eq!(name("claude-opus-5-5"), "Claude Opus 5.5");
+        assert_eq!(name("claude-opus-5-5[1m]"), "Claude Opus 5.5");
+        assert_eq!(name("claude-haiku-4-5-20251001"), "Claude Haiku 4.5");
+        assert_eq!(name("gpt-6.1-sol"), "GPT-6.1-Sol");
+        assert_eq!(name("gpt-5.5"), "GPT-5.5");
+        assert_eq!(name("gemini-4-neon"), "Gemini 4 Neon");
+        assert_eq!(name("opus"), "Opus");
+    }
+
+    #[test]
+    fn a_model_that_left_the_list_goes_on_as_the_newest_of_its_family() {
+        let claude = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
+        assert_eq!(after("claude-opus-5-5", &claude).as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(after("claude-sonnet-5-5[1m]", &claude).as_deref(), Some("claude-sonnet-5-6"));
+        assert_eq!(after("claude-haiku-4-5-20251001", &claude).as_deref(), Some("claude-haiku-5-5"));
+        let several = ["claude-opus-5-9", "claude-opus-5-10", "claude-opus-5-6"];
+        assert_eq!(after("claude-opus-5-5", &several).as_deref(), Some("claude-opus-5-10"));
+        let codex = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6"];
+        assert_eq!(after("gpt-6.1-sol", &codex).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(after("gpt-5.5", &codex).as_deref(), Some("gpt-5.6"));
+    }
+
+    #[test]
+    fn a_model_stays_while_it_is_listed_or_nothing_newer_of_its_family_is() {
+        assert_eq!(after("gpt-6.1-sol", &["gpt-6.2-sol", "gpt-6.1-sol"]), None);
+        assert_eq!(after("claude-opus-5-5", &["claude-opus-4-8", "claude-sonnet-5-6"]), None);
+        assert_eq!(after("claude-opus-5-5", &[]), None);
+        assert_eq!(after("opus", &["claude-opus-5-6"]), None);
+        let both = model("claude-opus-5-5", &[("claude-opus-5-5", false), ("claude-opus-5-5[1m]", true)]);
+        let newer = model("claude-opus-5-6", &[]);
+        assert_eq!(successor("claude-opus-5-5[1m]", &[&both, &newer]), None);
+    }
+
+    #[test]
+    fn a_model_goes_on_with_the_context_window_it_had() {
+        let both = model("claude-opus-5-6", &[("claude-opus-5-6", false), ("claude-opus-5-6[1m]", true)]);
+        assert_eq!(continued("claude-opus-5-5[1m]", &both), "claude-opus-5-6[1m]");
+        assert_eq!(continued("claude-opus-5-5", &both), "claude-opus-5-6");
+        assert_eq!(continued("claude-opus-5-5[1m]", &model("claude-opus-5-6", &[])), "claude-opus-5-6");
+        let large = model("claude-opus-5-6", &[("claude-opus-5-6[1m]", true)]);
+        assert_eq!(continued("claude-opus-5-5", &large), "claude-opus-5-6[1m]");
+    }
+}
