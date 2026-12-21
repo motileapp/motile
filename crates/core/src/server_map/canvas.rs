@@ -260,8 +260,9 @@ impl Card {
         if self.grouped { MEMBER_HEIGHT } else { geometry::CARD_HEIGHT }
     }
 
+    /// A grouped card keeps its size: its group grows in its place.
     pub fn grow(&self) -> f64 {
-        1.0 + SNAP_GROW * self.ring.value
+        if self.grouped { 1.0 } else { 1.0 + SNAP_GROW * self.ring.value }
     }
 
     pub fn shape(&self, outset: f64) -> RoundedRect {
@@ -728,9 +729,25 @@ impl Canvas {
         server_groups::label(group, |id| self.name(id))
     }
 
-    /// The frame drawn around a group's cards.
+    /// The frame drawn around a group's cards, grown as a line snaps to it.
     pub fn group_rect(&self, group: &ServerGroup) -> Option<Rect> {
-        self.group_cards(group).map(framed)
+        let frame = framed(self.group_cards(group)?);
+        let grow = 1.0 + SNAP_GROW * self.group_ring(group);
+        Some(Rect::from_center_size(frame.center(), frame.size() * grow))
+    }
+
+    /// How far `group` is ringed as a line snaps to it, 0 to 1.
+    pub fn group_ring(&self, group: &ServerGroup) -> f64 {
+        self.members_most(group, |card| card.ring.value)
+    }
+
+    /// How far `group` is lifted under the pointer, 0 to 1.
+    pub fn group_lift(&self, group: &ServerGroup) -> f64 {
+        self.members_most(group, |card| card.lift.value)
+    }
+
+    fn members_most(&self, group: &ServerGroup, value: impl Fn(&Card) -> f64) -> f64 {
+        group.members.iter().filter_map(|id| self.card(id)).map(value).fold(0.0, f64::max)
     }
 
     /// Where `group`'s cards lie together, at their resting size.
@@ -1212,7 +1229,7 @@ impl Canvas {
             key.push_str(&format!("{from}>{to};"));
         }
         for group in &self.groups {
-            key.push_str(&format!("{}={};", group.id, group.members.join(",")));
+            key.push_str(&format!("{}={}:{:.4};", group.id, group.members.join(","), self.group_ring(group)));
         }
         key
     }
@@ -2321,7 +2338,7 @@ impl Canvas {
         self.settle_lights();
     }
 
-    /// Lifts the card under the pointer, fills the socket under it and rings the card a line snaps to.
+    /// Lifts the card or the group under the pointer, fills the socket under it and rings the card a line snaps to.
     fn settle_lights(&mut self) {
         let socket = match (&self.gesture, &self.hover) {
             (None, Some(Hit::Handle { card })) => Some(card.clone()),
@@ -2332,7 +2349,12 @@ impl Canvas {
         };
         let lifted = match (&self.gesture, &self.hover) {
             (Some(Gesture::Drag { ids, .. }), _) => ids.clone(),
-            (None, Some(Hit::Card(id) | Hit::Handle { card: id })) => vec![id.clone()],
+            (None, Some(Hit::Card(id) | Hit::Handle { card: id })) => {
+                self.group_of(id).map_or_else(|| vec![id.clone()], |group| group.members.clone())
+            }
+            (None, Some(Hit::Group(id) | Hit::GroupSettings(id))) => {
+                self.group(id).map_or_else(Vec::new, |group| group.members.clone())
+            }
             _ => Vec::new(),
         };
         let ringed = match (&self.gesture, &self.keyboard) {

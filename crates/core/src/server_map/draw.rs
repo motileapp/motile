@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::canvas::{
     BOTH_WAYS, BOTH_WAYS_ICON, Canvas, Card, DRAW_IN, FADE, GHOST_LOOP, GRID, GRID_ORIGIN, GROUP_HEAD, GROUP_INSET,
     GROUP_RADIUS, Gesture, HANDLE_GROW, HANDLE_RADIUS, Hit, LABEL_ICON_GAP, Line, ONE_WAY, ONE_WAY_ICON, PILL_SIZE,
-    PULSE, Pressed, RETRACT, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
+    PULSE, Pressed, RETRACT, SNAP_GROW, SOCKET_RADIUS, Server, TRAIL_FADE, Target,
 };
 use super::geometry::Side;
 use super::geometry::{self, Route, ease_out};
@@ -104,6 +104,17 @@ pub fn scene(canvas: &Canvas, lines: &[Line]) -> Scene {
     scene.items = painter.items;
     scene.grid = Some(grid(canvas));
     scene
+}
+
+/// A card's or a group's shadow, `lift` (0 to 1) off the canvas.
+fn lifted_shadow(dark: bool, lift: f64, z: f64) -> Shadow {
+    let lift = lift.clamp(0.0, 1.0);
+    Shadow {
+        color: Color::token("shadow"),
+        opacity: round(lerp(opacity(dark, "shadow"), opacity(dark, "shadow-stronger"), lift)),
+        y: round((1.5 + 4.5 * lift) * z),
+        blur: round((6.0 + 12.0 * lift) * z),
+    }
 }
 
 fn grid(canvas: &Canvas) -> Grid {
@@ -402,12 +413,12 @@ impl Painter<'_> {
             let edge = if selected { "primary" } else { "border-card" };
             let paint = Paint {
                 stroke: Some(Stroke::new(Color::token(edge), if selected { 1.5 } else { 1.0 })),
+                shadow: Some(lifted_shadow(canvas.dark, canvas.group_lift(group), z)),
                 ..Paint::fill(Color::token("background-secondary"))
             };
-            let radius = GROUP_RADIUS * z;
+            let ring = canvas.group_ring(group);
+            let radius = GROUP_RADIUS * (1.0 + SNAP_GROW * ring) * z;
             self.items.push(rounded(rect, radius, paint));
-            let ring =
-                group.members.iter().filter_map(|id| canvas.card(id)).map(|card| card.ring.value).fold(0.0, f64::max);
             if ring > 0.01 {
                 let paint =
                     Paint { opacity: round(ring.min(1.0)), ..Paint::stroke(Stroke::new(Color::token("primary"), 2.5)) };
@@ -494,13 +505,8 @@ impl Painter<'_> {
         let rect = self.snapped(view_rect(self, card.shape(0.0).rect()));
         let grow = card.grow();
         let radius = geometry::CARD_RADIUS * grow * z;
-        let lift = card.lift.value.clamp(0.0, 1.0);
-        let shadow = Shadow {
-            color: Color::token("shadow"),
-            opacity: round(lerp(opacity(canvas.dark, "shadow"), opacity(canvas.dark, "shadow-stronger"), lift)),
-            y: round((1.5 + 4.5 * lift) * z),
-            blur: round((6.0 + 12.0 * lift) * z),
-        };
+        let lift = if card.grouped { 0.0 } else { card.lift.value };
+        let shadow = lifted_shadow(canvas.dark, lift, z);
         let selected = !card.grouped && canvas.selected.contains(&server.id);
         let border = if selected { "primary" } else { "border-card" };
         self.items.push(rounded(
