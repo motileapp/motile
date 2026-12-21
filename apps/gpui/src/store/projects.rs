@@ -388,7 +388,8 @@ impl Store {
     ) {
         let takes = |effort: &String| {
             let server = self.server(Some(server_id));
-            let model = server.and_then(|server| server.models.iter().find(|info| Some(&info.id) == model.as_ref()));
+            let models = server.map(Server::writer_models).unwrap_or_default();
+            let model = models.into_iter().find(|info| Some(&info.id) == model.as_ref());
             model.is_some_and(|model| writer_efforts(model).contains(effort))
         };
         let effort = effort.filter(takes);

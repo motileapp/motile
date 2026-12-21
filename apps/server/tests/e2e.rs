@@ -6256,6 +6256,87 @@ async fn switching_agents_and_back_before_sending_hands_nothing_over() {
     assert!(claude_turns(&harness)[1].contains("--resume"));
 }
 
+/// Has Claude Code list Opus 5.6 in place of Opus 5.5, for a harness with `NEWER_OPUS`.
+async fn release_newer_opus(harness: &Harness) {
+    std::fs::write(harness.dir.path().join("newer.txt"), "").unwrap();
+    harness.hub.refresh_models().await;
+}
+
+const NEWER_OPUS: (&str, &str) = ("FAKE_AGENT_NEWER_OPUS_FILE", "newer.txt");
+
+#[tokio::test]
+async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_family() {
+    let mut harness = Harness::with_sessions(fixture(Agent::Claude), &[NEWER_OPUS]).await;
+    Harness::link(&mut [&mut harness], &[]).await;
+    let connection = harness.connect().await;
+    let started = async |model: &str, effort: &str| {
+        let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+        let new_thread = NewThread { model: Some(model.into()), effort: Some(effort.into()), ..new_thread };
+        let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
+        finished_transcript(&connection, &thread_id).await;
+        thread_id
+    };
+    let opus = started("claude-opus-5-5[1m]", "high").await;
+    let sonnet = started("claude-sonnet-5-5", "low").await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let Request::CreateBot { mut bot } = new_bot("Juniper") else { unreachable!() };
+    bot.model = Some("claude-opus-5-5".into());
+    let Message::BotCreated { bot } = connection.request(&Request::CreateBot { bot }).await.unwrap() else {
+        panic!("expected the bot")
+    };
+    bot_where(&mut list, |greeted| greeted.id == bot.id && !greeted.running && greeted.turn_ended_at.is_some()).await;
+    let name = |kind: &str| format!("{kind}-{}", harness.key());
+    let chosen = |value: &str, changed_at| Preference { value: json!(value), changed_at };
+    let preferences = Preferences::from([
+        (name("new.model"), chosen("claude-opus-5-5", 5.0)),
+        (name("new.agentAccount"), chosen("claude", 5.0)),
+        ("new.model-another-server".to_string(), chosen("claude-opus-5-5", 5.0)),
+    ]);
+    assert_eq!(connection.request(&Request::SetPreferences { preferences }).await.unwrap(), Message::Ok);
+    let pick = Request::SetTextModel { model: Some("claude-opus-5-5".into()) };
+    assert_eq!(connection.request(&pick).await.unwrap(), Message::Ok);
+
+    release_newer_opus(&harness).await;
+
+    let thread = harness.hub.thread(&opus).await.unwrap();
+    assert_eq!((thread.model.as_deref(), thread.effort.as_deref()), (Some("claude-opus-5-6[1m]"), Some("high")));
+    let thread = harness.hub.thread(&sonnet).await.unwrap();
+    assert_eq!(thread.model.as_deref(), Some("claude-sonnet-5-5"), "a model still listed stays");
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, bots, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let bot = bots.into_iter().find(|listed| listed.id == bot.id).unwrap();
+    assert_eq!(bot.model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(server.text_model.as_deref(), Some("claude-opus-5-6"));
+    let preferences = server.preferences.unwrap();
+    let renewed = &preferences[&name("new.model")];
+    assert_eq!(renewed.value, json!("claude-opus-5-6"));
+    assert!(renewed.changed_at > 5.0 && renewed.changed_at < 6.0, "a choice made since stays the newest");
+    assert_eq!(preferences["new.model-another-server"].value, json!("claude-opus-5-5"), "each server renews its own");
+
+    turn(&connection, &opus, "And in LICENSE?").await;
+    assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-opus-5-6[1m]"})));
+}
+
+#[tokio::test]
+async fn a_turn_ends_on_the_model_it_started_with_when_that_leaves_the_list() {
+    let harness = Harness::start_with("fixtures/read-and-bash.jsonl", "0.3", &[NEWER_OPUS]).await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::Claude).await.unwrap();
+    let new_thread = NewThread { model: Some("claude-opus-5-5".into()), ..new_thread };
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let thread_id = send(&connection, None, Some(new_thread), "What is in README.md?").await;
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.running).await;
+
+    release_newer_opus(&harness).await;
+
+    let thread = harness.hub.thread(&thread_id).await.unwrap();
+    assert_eq!((thread.running, thread.model.as_deref()), (true, Some("claude-opus-5-5")));
+    let ended = thread_where(&mut list, |thread| thread.id == thread_id && !thread.running).await;
+    assert_eq!(ended.model.as_deref(), Some("claude-opus-5-6"));
+}
+
 #[tokio::test]
 async fn another_model_of_the_same_agent_keeps_the_session_and_reaches_a_running_codex() {
     let harness = Harness::with_sessions(fixture(Agent::Claude), &[]).await;

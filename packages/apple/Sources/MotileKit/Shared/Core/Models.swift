@@ -108,6 +108,18 @@ struct ModelInfo: Equatable, Identifiable {
         contexts = json.objects("contexts").map(ModelContext.init(json:))
     }
 
+    /// One the server doesn't list, of which only what runs it says anything.
+    init(unlisted id: String, name: String, agent: Agent, account: String, effort: String?) {
+        self.id = id
+        self.name = name
+        shortName = name
+        self.agent = agent
+        self.account = account
+        efforts = effort.map { [$0] } ?? []
+        defaultEffort = effort
+        contexts = []
+    }
+
     /// Whether `id` names it, under its own id or one of its context windows'.
     func named(_ id: String?) -> Bool {
         self.id == id || contexts.contains { $0.model == id }
@@ -523,6 +535,9 @@ struct Server: Equatable, Identifiable {
     let agentReleases: [AgentRelease]
     /// The agents' accounts, the default ones first.
     let agentAccounts: [AgentAccount]
+    /// The shorter names of its models, and those of the models its threads and bots run that it
+    /// doesn't list, by model id.
+    let shortModelNames: [String: String]
     /// The account a new thread is better off starting on, by account id and model id.
     let roomierAccounts: [String: [String: String]]
     /// What each agent account has used of its limits, by account id.
@@ -595,6 +610,7 @@ struct Server: Equatable, Identifiable {
         screen = info?.object("screen").map(ScreenAvailability.init(json:))
         terminals = info?.bool("terminals") ?? false
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
+        shortModelNames = json["short_model_names"] as? [String: String] ?? [:]
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
         let writers = info?.object("writers")
         picksWriters = writers != nil
@@ -709,11 +725,28 @@ struct Server: Equatable, Identifiable {
         accounts(of: account.agent).first?.id == account.id
     }
 
-    /// The model with that id as the account lists it, or else the first one offered.
-    static func model(_ id: String?, account: String?, among offered: [ModelInfo]) -> ModelInfo? {
+    /// The model with that id as the account lists it, or else the first one offered: of the
+    /// account's agent, as another agent can have a model of the same id.
+    static func model(_ id: String?, account: String?, among models: [ModelInfo]) -> ModelInfo? {
+        let agent = models.first { $0.account == account }?.agent
+        let offered = models.filter { agent == nil || $0.agent == agent }
         let named = offered.filter { $0.named(id) }
         let listedByAccount = { (model: ModelInfo) in model.account.isEmpty || model.account == account }
         return named.first(where: listedByAccount) ?? named.first ?? offered.first(where: listedByAccount) ?? offered.first
+    }
+
+    /// The model a thread or a bot runs, as its account lists it, or by its own name when the server
+    /// doesn't list it. Nil while the server lists none of its agent's.
+    func running(_ id: String?, account: String, of agent: Agent, effort: String?) -> ModelInfo? {
+        guard let offer = Server.model(id, account: account, among: models.filter { $0.agent == agent }) else { return nil }
+        guard !offer.named(id) else { return offer }
+        let effort = effort.flatMap { $0.isEmpty ? nil : $0 }
+        return ModelInfo(unlisted: id ?? "", name: name(ofModel: id, agent: agent), agent: agent, account: account, effort: effort)
+    }
+
+    /// The name of a model the server may not list, or its agent's without one.
+    func name(ofModel id: String?, agent: Agent) -> String {
+        id.map { shortModelNames[$0] ?? $0 } ?? agent.name
     }
 
     /// The model and account a draft keeps when it moves here from `other`: the model it shows

@@ -89,10 +89,12 @@ extension AppStore {
         return choices
     }
 
+    /// What the bot runs, which isn't among `choices` when its server doesn't list its model.
     func botModelChoice(_ bot: BotInfo, among choices: [BotModelChoice]) -> BotModelChoice? {
-        choices.first { $0.account.id == bot.agentAccount && $0.model.named(bot.model) }
-            ?? choices.first { $0.account.id == bot.agentAccount }
-            ?? choices.first
+        if let listed = choices.first(where: { $0.account.id == bot.agentAccount && $0.model.named(bot.model) }) { return listed }
+        guard let server = server(bot.serverID), let account = server.account(bot.agentAccount, of: bot.agent),
+              let model = server.running(bot.model, account: account.id, of: bot.agent, effort: bot.effort) else { return nil }
+        return BotModelChoice(model: model, account: account, label: server.label(of: model, account: account.id))
     }
 }
 
@@ -129,7 +131,7 @@ struct BotSettingsView: View {
     }
 
     private var choices: [BotModelChoice] { store.botModelChoices(bot) }
-    private var picked: BotModelChoice? { choices.first { $0.id == draft?.choice } }
+    private var picked: BotModelChoice? { choices.first { $0.id == draft?.choice } ?? store.botModelChoice(bot, among: choices) }
     private var efforts: [String] { picked?.model.effortChoices ?? [] }
 
     var body: some View {

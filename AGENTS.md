@@ -54,6 +54,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
   account reaches its limit.
+- `models.rs`: a model's name from its id, and the newer one of its family that goes on for one its
+  account no longer lists.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
 - `file_links.rs`: the files a reply names, by a link or as a path in code. The server finds each
   (`apps/server/src/reply_files.rs`) and the clients show those it found as chips that open them.
@@ -145,7 +147,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/restore.rs` takes over an
-  unlinked server's bots from this server's copy and their homes from the bucket. `hub/skill_watch.rs` lists a project's
+  unlinked server's bots from this server's copy and their homes from the bucket. `hub/renewals.rs`
+  moves the threads, the bots, what new ones start with and what writes off a model its account no
+  longer lists, on to the newest of its family. `hub/skill_watch.rs` lists a project's
   or a bot's skills again as soon as one is added or changed, for the clients that follow them.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
