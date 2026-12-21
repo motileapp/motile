@@ -82,6 +82,9 @@ pub struct Thread {
     pub user_messages: u32,
     /// When the last turn ended, for telling the user about replies they haven't seen.
     pub turn_ended_at: Option<f64>,
+    /// What the turn that runs, or else the last one, ran with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RunSettings>,
     /// The pull request that was opened for the thread or linked to it, whatever became of it.
     #[serde(default)]
     pub pull_request: Option<PullRequest>,
@@ -116,6 +119,17 @@ pub struct Thread {
     pub dialogs: Vec<Dialog>,
     /// The transcript's revision; a client whose copy is older has catching up to do.
     pub rev: u64,
+}
+
+/// What a turn runs with.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct RunSettings {
+    pub agent: Agent,
+    pub agent_account: String,
+    /// `None` for the agent's own default.
+    pub model: Option<String>,
+    /// `None` for the model's default.
+    pub effort: Option<String>,
 }
 
 /// A system dialog on the server's screen, such as the keychain asking for a password.
@@ -198,6 +212,21 @@ impl Thread {
         self.user_messages > Self::LONG
     }
 
+    /// What its next turn runs with.
+    pub fn run_settings(&self) -> RunSettings {
+        RunSettings {
+            agent: self.agent,
+            agent_account: self.agent_account.clone(),
+            model: self.model.clone(),
+            effort: self.effort.clone(),
+        }
+    }
+
+    /// What its last turn ran with, or its first will.
+    pub fn ran(&self) -> RunSettings {
+        self.last_run.clone().unwrap_or_else(|| self.run_settings())
+    }
+
     /// The thread whose side chat this is.
     pub fn side_chat_of(&self) -> Option<&str> {
         self.parent.as_ref().filter(|parent| parent.side).map(|parent| parent.thread_id.as_str())
@@ -249,6 +278,9 @@ pub struct Bot {
     pub asking: Option<Ask>,
     /// When its last turn with something for the user ended, for telling the user what they haven't seen.
     pub turn_ended_at: Option<f64>,
+    /// What the turn that runs, or else the last one, ran with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_run: Option<RunSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub interruption: Option<Interruption>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -309,6 +341,7 @@ impl Bot {
             agents: self.agents,
             user_messages: 0,
             turn_ended_at: self.turn_ended_at,
+            last_run: self.last_run.clone(),
             pull_request: None,
             watching: false,
             git_stage: None,
@@ -798,6 +831,7 @@ impl GroupChat {
             agents: 0,
             user_messages: 0,
             turn_ended_at: self.turn_ended_at,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,

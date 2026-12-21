@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// What a thread is, beside its row in the sidebar: where it works, the model, effort and server it
-/// runs with as the composer shows them, and its pull request.
+/// What a thread is, beside its row in the sidebar: where it works, the model and effort it last
+/// ran with, its server, and its pull request.
 struct ThreadCard: View {
     static let iconSize = IconSize.sm
     @Environment(AppStore.self) private var store
@@ -16,9 +16,10 @@ struct ThreadCard: View {
     private func card(_ thread: ThreadInfo, project: Project?) -> some View {
         InfoCard(title: thread.title) {
             InfoSection {
+                let ran = thread.ran
                 WorkLines(
-                    thread: thread, agent: thread.agent, account: thread.agentAccount, model: thread.model,
-                    effort: thread.effort ?? "", serverID: thread.serverID
+                    thread: thread, agent: ran.agent, account: ran.account, model: ran.model,
+                    effort: ran.effort ?? "", serverID: thread.serverID
                 )
             }
             if let pullRequest = project?.pullRequest(of: thread) {
@@ -29,7 +30,7 @@ struct ThreadCard: View {
 }
 
 /// What a thread's card and the card of an agent's message both say, in this order: the project
-/// and the branch or folder the thread works in, the model and effort it runs with, and its server.
+/// and the branch or folder the thread works in, the model and effort it ran with, and its server.
 struct WorkLines: View {
     @Environment(AppStore.self) private var store
     /// Where it works, when the thread is at hand.

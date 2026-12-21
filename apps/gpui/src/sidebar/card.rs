@@ -1,5 +1,5 @@
-//! What a thread is, beside its row in the sidebar: where it works, the model and the account as
-//! the composer shows them, and its pull request. A bot's row has its card too, and a group chat's
+//! What a thread is, beside its row in the sidebar: where it works, the model and the effort
+//! it last ran with, and its pull request. A bot's row has its card too, and a group chat's
 //! (`BotCards.swift`). It comes up once the pointer rests on a row, then goes at once to every row
 //! the pointer moves to, and shortly after it went away: `ThreadCard.swift`.
 
@@ -166,12 +166,13 @@ impl Sidebar {
         let store = self.store.read(cx);
         let project = store.project(Some(&thread.project_id)).map(|project| project.seen(thread));
         let pull_request = project.as_ref().and_then(|project| project.pull_request(thread));
+        let ran = thread.ran();
         let lines = Work {
             thread: Some(thread),
-            agent: thread.agent,
-            account: &thread.agent_account,
-            model: thread.model.as_deref(),
-            effort: Some(thread.effort.as_deref().unwrap_or_default()),
+            agent: ran.agent,
+            account: &ran.agent_account,
+            model: ran.model.as_deref(),
+            effort: Some(ran.effort.as_deref().unwrap_or_default()),
             server_id: &thread.server_id,
             server_name: None,
         };
@@ -199,7 +200,7 @@ pub struct Work<'a> {
 }
 
 /// The lines of the work, in this order: the project and the branch or folder the thread works
-/// in, the model and effort it runs with, and its server.
+/// in, the model and effort it ran with, and its server.
 pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
     let c = colors(cx);
     let place = work.thread.map(|thread| {
@@ -248,8 +249,8 @@ pub fn work_lines(store: &crate::store::Store, work: Work, cx: &App) -> Div {
         .children(server)
 }
 
-/// What a bot is: its face beside its name and what it is for, the model, effort and access it runs
-/// with, its server, and the routine it runs or runs next. Its home folder is a name only Motile
+/// What a bot is: its face beside its name and what it is for, the model and effort it last ran with,
+/// its access, its server, and the routine it runs or runs next. Its home folder is a name only Motile
 /// uses.
 fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let description = Some(bot.bot.description.clone()).filter(|description| !description.is_empty());
@@ -260,13 +261,14 @@ fn bot_card(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
         .when_some(bot_routine(bot), |card, routine| card.child(info_section([routine_line(routine, cx)], cx)))
 }
 
-/// A bot's lines in its cards: the model, effort and access it runs with, and its server.
+/// A bot's lines in its cards: the model and effort it last ran with, its access, and its server.
 pub fn bot_lines(bot: &BotView, store: &crate::store::Store, cx: &App) -> Div {
     let c = colors(cx);
-    let (agent, account) = (bot.bot.agent, &bot.bot.agent_account);
-    let model = store.label_of_model(bot.bot.model.as_deref(), account, agent, &bot.server_id);
+    let ran = bot.bot.chat().ran();
+    let (agent, account) = (ran.agent, &ran.agent_account);
+    let model = store.label_of_model(ran.model.as_deref(), account, agent, &bot.server_id);
     let mark = store.gateway_mark_of(account, agent, &bot.server_id);
-    let effort = store.effort_of(bot.bot.effort.as_deref(), bot.bot.model.as_deref(), account, agent, &bot.server_id);
+    let effort = store.effort_of(ran.effort.as_deref(), ran.model.as_deref(), account, agent, &bot.server_id);
     let access = bot.bot.access;
     let server = server_line(store, &bot.server_id, cx);
     div()

@@ -1982,9 +1982,10 @@ final class AppStore {
         return composerServer(scope)?.runsPinned(composerAccountID(scope), of: model.agent) ?? false
     }
 
-    /// The thread's model as the composer shows it, with the account when its agent has more than one.
+    /// The model the thread's last turn ran, with the account when its agent has more than one.
     func modelLabel(of thread: ThreadInfo) -> String {
-        modelLabel(thread.model, account: thread.agentAccount, of: thread.agent, on: thread.serverID)
+        let ran = thread.ran
+        return modelLabel(ran.model, account: ran.account, of: ran.agent, on: thread.serverID)
     }
 
     func modelLabel(_ model: String?, account: String, of agent: Agent, on serverID: String) -> String {

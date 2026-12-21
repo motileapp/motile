@@ -1,13 +1,14 @@
 import SwiftUI
 
-/// What a bot's sheet says of it on iOS: how it is, the model, effort and access it runs with, its
-/// server and its next routine.
+/// What a bot's sheet says of it on iOS: how it is, the model and effort it last ran with, its
+/// access, its server and its next routine.
 enum BotFacts {
     #if os(iOS)
     @MainActor static func details(of bot: BotInfo, store: AppStore) -> [Detail] {
+        let ran = bot.chat.ran
         var details = [state(of: bot)]
-        details.append(Detail(title: "Model", value: store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID), icon: .agent(bot.agent)))
-        if let effort = store.effort(bot.effort, of: bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID) {
+        details.append(Detail(title: "Model", value: store.modelLabel(ran.model, account: ran.account, of: ran.agent, on: bot.serverID), icon: .agent(ran.agent)))
+        if let effort = store.effort(ran.effort, of: ran.model, account: ran.account, of: ran.agent, on: bot.serverID) {
             details.append(Detail(title: "Reasoning", value: ComposerView.effortLabel(effort), icon: .symbol(ComposerView.effortSymbol(effort))))
         }
         details.append(Detail(title: "Access", value: bot.access.label, icon: .symbol(bot.access.symbol)))

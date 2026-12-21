@@ -45,8 +45,9 @@ fun AppStore.details(thread: ThreadInfo): List<Detail> = buildList {
     } else {
         add(Detail("Folder", shortenedFolder(thread.cwd, server(thread.serverID)?.home ?: ""), Detail.Icon.Of(Symbol.Folder)))
     }
-    add(Detail("Model", modelLabel(thread.model, thread.agentAccount, thread.agent, thread.serverID), Detail.Icon.AgentOf(thread.agent)))
-    effort(thread.effort ?: "", thread.model, thread.agentAccount, thread.agent, thread.serverID)?.let {
+    val ran = thread.ran
+    add(Detail("Model", modelLabel(thread), Detail.Icon.AgentOf(ran.agent)))
+    effort(ran.effort ?: "", ran.model, ran.account, ran.agent, thread.serverID)?.let {
         add(Detail("Reasoning", effortLabel(it), Detail.Icon.Of(effortSymbol(it))))
     }
     server(thread.serverID)?.let { add(Detail("Server", serverLabel(thread, it.shortName), Detail.Icon.Of(it.icon.symbol))) }

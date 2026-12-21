@@ -71,7 +71,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
 
-/** What a thread is, beside its row in the sidebar: where it works, the model, effort and server it runs with as the composer shows them, and its pull request. */
+/** What a thread is, beside its row in the sidebar: where it works, the model and effort it last ran with, its server, and its pull request. */
 object ThreadCard {
     /** The icon of each line, beside its words. */
     val iconSize = iconSize(text = TextSize.Xs)
@@ -84,7 +84,8 @@ fun ThreadCard(threadID: String, modifier: Modifier = Modifier) {
     val project = store.project(thread.projectID)?.seen(thread)
     InfoCard(thread.title, modifier) {
         InfoSection {
-            WorkLines(Modifier, thread, thread.agent, thread.agentAccount, thread.model, thread.effort ?: "", thread.serverID)
+            val ran = thread.ran
+            WorkLines(Modifier, thread, ran.agent, ran.account, ran.model, ran.effort ?: "", thread.serverID)
         }
         val pullRequest = project?.pullRequest(thread) ?: return@InfoCard
         InfoSection { PullRequestLine(pullRequest) }
@@ -93,7 +94,7 @@ fun ThreadCard(threadID: String, modifier: Modifier = Modifier) {
 
 /**
  * What a thread's card and the card of an agent's message both say, in this order: the project and the branch or folder [thread]
- * works in, when it is at hand, the model and effort it runs with, and its server. [effort] is "" for the model's default and
+ * works in, when it is at hand, the model and effort it ran with, and its server. [effort] is "" for the model's default and
  * null where it isn't known; [serverName] names a server this client doesn't know.
  */
 @Composable

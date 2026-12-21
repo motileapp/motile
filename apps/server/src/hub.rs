@@ -2725,6 +2725,7 @@ impl Hub {
             agents: 0,
             user_messages: 0,
             turn_ended_at: None,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,
@@ -3383,6 +3384,9 @@ impl Hub {
         }
         // Codex takes its settings with its next turn.
         if thread.agent == Agent::Claude {
+            if thread.running {
+                thread.last_run = Some(thread.run_settings());
+            }
             for line in told {
                 live.write(line);
             }
@@ -5964,6 +5968,7 @@ impl Hub {
 
     fn announce_working(&self, live: &mut Live) -> anyhow::Result<()> {
         let thread = &mut live.stored.thread;
+        thread.last_run = Some(thread.run_settings());
         thread.running = true;
         thread.monitoring = false;
         thread.needs_approval = false;

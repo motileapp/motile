@@ -86,7 +86,11 @@ impl Hub {
         if !self.models().iter().any(|model| model.account == account && is_named(model, running)) {
             return Ok(());
         }
-        live.stored.thread.model = Some(running.to_string());
+        let thread = &mut live.stored.thread;
+        thread.model = Some(running.to_string());
+        if thread.running {
+            thread.last_run = Some(thread.run_settings());
+        }
         self.store.save_thread(&live.stored)?;
         self.announce(&live.stored.thread);
         Ok(())

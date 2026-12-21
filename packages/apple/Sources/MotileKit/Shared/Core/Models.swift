@@ -1238,6 +1238,25 @@ enum Access: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// What a turn runs with.
+struct RunSettings: Equatable {
+    let agent: Agent
+    let account: String
+    /// nil for the agent's own default.
+    let model: String?
+    /// nil for the model's default.
+    let effort: String?
+}
+
+extension RunSettings {
+    init(json: JSON) {
+        agent = Agent(rawValue: json.string("agent")) ?? .claude
+        account = json.optionalString("agent_account").flatMap { $0.isEmpty ? nil : $0 } ?? agent.rawValue
+        model = json.optionalString("model")
+        effort = json.optionalString("effort")
+    }
+}
+
 struct ThreadInfo: Equatable, Identifiable {
     let id: String
     let serverID: String
@@ -1274,6 +1293,8 @@ struct ThreadInfo: Equatable, Identifiable {
     /// How many agents the thread's agent has started that still work.
     let agents: Int
     let turnEndedAt: Double?
+    /// What the turn that runs, or else the last one, ran with.
+    let lastRun: RunSettings?
     /// The pull request that was opened for it or linked to it.
     let pullRequest: PullRequest?
     /// Its agent is told what happens on its pull request.
@@ -1336,6 +1357,7 @@ struct ThreadInfo: Equatable, Identifiable {
         asking = needsApproval ? Ask(rawValue: json.string("asking")) ?? .approval : nil
         agents = json.int("agents")
         turnEndedAt = json.optionalDouble("turn_ended_at")
+        lastRun = json.object("last_run").map(RunSettings.init(json:))
         pullRequest = json.object("pull_request").map { PullRequest(json: $0) }
         watching = json.bool("watching")
         gitStage = json.optionalString("git_stage").map { GitStage(rawValue: $0) ?? .unknown }
@@ -1355,6 +1377,9 @@ struct ThreadInfo: Equatable, Identifiable {
     }
 
     var isArchived: Bool { archivedAt != nil }
+
+    /// What its last turn ran with, or its first will.
+    var ran: RunSettings { lastRun ?? RunSettings(agent: agent, account: agentAccount, model: model, effort: effort) }
 
     /// The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat.
     var inSidebar: Bool { parentID == nil }

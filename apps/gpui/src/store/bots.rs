@@ -1027,6 +1027,7 @@ mod tests {
             needs_approval: false,
             asking: None,
             turn_ended_at: None,
+            last_run: None,
             interruption: None,
             dialogs: Vec::new(),
             latest: None,

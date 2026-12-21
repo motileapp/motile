@@ -6301,12 +6301,15 @@ async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_fa
 
     let thread = harness.hub.thread(&opus).await.unwrap();
     assert_eq!((thread.model.as_deref(), thread.effort.as_deref()), (Some("claude-opus-5-6[1m]"), Some("high")));
+    let ran = thread.ran();
+    assert_eq!((ran.model.as_deref(), ran.effort.as_deref()), (Some("claude-opus-5-5[1m]"), Some("high")));
     let thread = harness.hub.thread(&sonnet).await.unwrap();
     assert_eq!(thread.model.as_deref(), Some("claude-sonnet-5-5"), "a model still listed stays");
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, bots, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     let bot = bots.into_iter().find(|listed| listed.id == bot.id).unwrap();
     assert_eq!(bot.model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(bot.last_run.unwrap().model.as_deref(), Some("claude-opus-5-5"));
     assert_eq!(server.text_model.as_deref(), Some("claude-opus-5-6"));
     let preferences = server.preferences.unwrap();
     let renewed = &preferences[&name("new.model")];
@@ -6316,6 +6319,8 @@ async fn what_names_a_model_that_left_the_list_goes_on_with_the_newest_of_its_fa
 
     turn(&connection, &opus, "And in LICENSE?").await;
     assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-opus-5-6[1m]"})));
+    let thread = harness.hub.thread(&opus).await.unwrap();
+    assert_eq!(thread.ran().model.as_deref(), Some("claude-opus-5-6[1m]"));
 }
 
 #[tokio::test]
@@ -6335,6 +6340,7 @@ async fn a_turn_ends_on_the_model_it_started_with_when_that_leaves_the_list() {
     assert_eq!((thread.running, thread.model.as_deref()), (true, Some("claude-opus-5-5")));
     let ended = thread_where(&mut list, |thread| thread.id == thread_id && !thread.running).await;
     assert_eq!(ended.model.as_deref(), Some("claude-opus-5-6"));
+    assert_eq!(ended.ran().model.as_deref(), Some("claude-opus-5-5"));
 }
 
 #[tokio::test]
@@ -6347,7 +6353,10 @@ async fn another_model_of_the_same_agent_keeps_the_session_and_reaches_a_running
     finished_transcript(&connection, &thread_id).await;
     let sonnet = ThreadChange { model: Some("claude-sonnet-5-5".into()), ..Default::default() };
     assert_eq!(update(&connection, &thread_id, sonnet).await, Message::Ok);
+    let ran = async || harness.hub.thread(&thread_id).await.unwrap().ran().model;
+    assert_eq!(ran().await.as_deref(), Some("claude-opus-5-5"), "choosing a model runs nothing");
     let second = turn(&connection, &thread_id, "And in LICENSE?").await;
+    assert_eq!(ran().await.as_deref(), Some("claude-sonnet-5-5"));
     assert!(second.handoffs().is_empty());
     assert_eq!(claude_turns(&harness).len(), 1);
     assert!(harness.recorded_changes().contains(&json!({"subtype": "set_model", "model": "claude-sonnet-5-5"})));
