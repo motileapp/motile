@@ -73,7 +73,7 @@ export function AddServer({ servers }: { servers: Array<Device> }) {
           <DialogHeader>
             <DialogTitle>Run this on your server</DialogTitle>
             <DialogDescription>
-              Run the command below on the server that will run your agents
+              Your agents will run on this server
             </DialogDescription>
           </DialogHeader>
           {install?.windows_command !== undefined || !install ? (
