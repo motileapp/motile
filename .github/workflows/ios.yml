@@ -17,6 +17,10 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   build:
     # The iOS 27 SDK: iOS 27 leaves the transcript sharp under the top bar of an app built with an
@@ -26,7 +30,10 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
+      # All of main, for the commits since the last upload.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Toolchain
         run: |
@@ -81,4 +88,9 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
-        run: apps/ios/scripts/testflight.sh
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TESTFLIGHT_SINCE="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ios.yml --branch main \
+              --status success --limit 1 --json headSha --jq '.[0].headSha // empty')"
+          export TESTFLIGHT_SINCE
+          apps/ios/scripts/testflight.sh
