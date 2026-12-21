@@ -1195,6 +1195,20 @@ async fn a_long_thread_opens_with_its_last_turns_and_pages_back_within_the_budge
     let Message::History { items, from, .. } = connection.request(&request).await.unwrap() else { panic!("no page") };
     assert!(matches!(&items[0].kind, ItemKind::User { .. }) && items[0].seq == from && from <= item.seq);
     assert!(items.iter().any(|around| around.id == item.id) && wire_bytes(&items) <= PAGE_BYTES + 64 * 1024);
+
+    let request = Request::FindInThread { thread_id: thread_id.clone(), query: "TURN 150".into() };
+    let Message::FoundInThread { items, complete } = connection.request(&request).await.unwrap() else {
+        panic!("nothing was found")
+    };
+    let asked: Vec<&str> = items
+        .iter()
+        .filter_map(|item| match &item.kind {
+            ItemKind::User { text, .. } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(asked, ["Turn 150"], "a message far before the last turns is found");
+    assert!(complete);
 }
 
 #[tokio::test]

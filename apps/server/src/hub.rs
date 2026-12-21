@@ -2250,6 +2250,18 @@ impl Hub {
         Ok(Message::History { items: page.items, from: page.from, to: page.to })
     }
 
+    /// The thread's own items that finding `query` in it reads, as `history::matching` picks them.
+    pub async fn find_in_thread(&self, thread_id: &str, query: &str) -> anyhow::Result<Message> {
+        let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;
+        let (store, id, query) = (self.store.clone(), thread_id.to_string(), query.to_string());
+        let (items, complete) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+            live.flush(&store)?;
+            Ok(history::matching(&store, &id, &query)?)
+        })
+        .await??;
+        Ok(Message::FoundInThread { items, complete })
+    }
+
     /// The item of a tool call, its output and input in full.
     pub async fn tool_call(&self, thread_id: &str, item_id: &str) -> anyhow::Result<Message> {
         let mut live = self.live_or(thread_id, "That thread no longer exists.").await?;

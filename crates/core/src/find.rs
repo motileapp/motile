@@ -7,8 +7,8 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
 
-use motile_protocol::search::{Folded, fold_char};
-use motile_protocol::wire::{Item, ItemKind, PLAN_TOOL};
+use motile_protocol::search::{self, Folded, fold_char};
+use motile_protocol::wire::Item;
 use serde::Serialize;
 
 use crate::render::rows::{self, Row};
@@ -66,32 +66,23 @@ pub struct Find {
     pub ready: bool,
     /// Where the search started, for once the thread's rows have been read.
     pub from: Option<At>,
+    /// The query the server was asked the messages of, which this device may lack, and whether
+    /// its answer is still to come.
+    pub asked: Option<String>,
+    pub waiting: bool,
     pub item: Option<String>,
 }
 
 /// The rows of `items` that are searched, in order.
 pub fn index(items: &[Item], cwd: &str, changes_hidden: bool) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for item in items.iter().filter(|item| searched(item)) {
+    for item in items.iter().filter(|item| search::findable(item)) {
         for row in rows::searched_rows(item, cwd, changes_hidden) {
             let Some(text) = rows::searched_text(&row) else { continue };
             entries.push(entry(item.seq, &row, text.into_owned()));
         }
     }
     entries
-}
-
-fn searched(item: &Item) -> bool {
-    match &item.kind {
-        ItemKind::User { .. }
-        | ItemKind::Assistant { .. }
-        | ItemKind::Error { .. }
-        | ItemKind::Handoff { .. }
-        | ItemKind::Compaction { .. }
-        | ItemKind::TurnEnd { .. } => true,
-        ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
-        _ => false,
-    }
 }
 
 fn entry(seq: u64, row: &Row, text: String) -> Entry {

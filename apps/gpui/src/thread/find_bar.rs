@@ -78,6 +78,7 @@ impl Render for FindBar {
             query: find.query.clone(),
             label: find.label(),
             count: find.count,
+            searching: find.searching,
             focus_requests: find.focus_requests,
         };
         let help = FindHelp::new(&store.shortcuts);
@@ -95,6 +96,8 @@ pub struct FindShown {
     pub query: String,
     pub label: String,
     pub count: usize,
+    /// Whether the search goes on through what isn't on this device, as a long thread's older turns.
+    pub searching: bool,
     pub focus_requests: u64,
 }
 
@@ -160,7 +163,8 @@ impl FindCard {
             InputEvent::PressEnter { shift, .. } => (this.callbacks.step.clone())(*shift, window, cx),
             _ => {}
         });
-        let shown = FindShown { query: String::new(), label: String::new(), count: 0, focus_requests: 0 };
+        let shown =
+            FindShown { query: String::new(), label: String::new(), count: 0, searching: false, focus_requests: 0 };
         Self { id, input, placeholder, help, shown, focused_for: 0, callbacks, _subscription: subscription }
     }
 
@@ -236,6 +240,9 @@ impl Render for FindCard {
             .child(div().flex_1().min_w_0().h(px(size.height())).child(
                 InputField::new(&self.input).icon("search").variant(InputVariant::Bare).surface(Surface::Popover),
             ))
+            .when(self.shown.searching && !label.is_empty(), |bar| {
+                bar.child(div().flex_none().pl(px(size.gap())).child(crate::ui::spinner(size.symbol(), cx)))
+            })
             .when(!label.is_empty(), |bar| {
                 bar.child(
                     div()

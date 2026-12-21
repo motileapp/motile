@@ -2527,6 +2527,12 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         removed: Vec<String>,
     },
+    /// The thread's own items that finding in it reads and that have every word of `query` in
+    /// them, whatever their case and accents: those the client may lack. `FoundInThread` answers.
+    FindInThread {
+        thread_id: String,
+        query: String,
+    },
 
     /// How far the server's own change log goes, and its copy of each other server's. `Watermarks`
     /// answers.
@@ -5175,6 +5181,11 @@ pub enum Message {
     },
     ThreadMatches {
         matches: Vec<ThreadMatch>,
+    },
+    /// The newest of the items `FindInThread` asked for, oldest first; `complete` when they are all.
+    FoundInThread {
+        items: Vec<Item>,
+        complete: bool,
     },
     PathMatches {
         paths: Vec<PathMatch>,

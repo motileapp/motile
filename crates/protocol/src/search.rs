@@ -6,6 +6,8 @@ use std::ops::Range;
 
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
+use crate::wire::{Item, ItemKind, PLAN_TOOL};
+
 /// A word shorter than this is too short for the servers' index: it only narrows what the
 /// others found. A search needs one at least this long.
 pub const TOKEN_MIN: usize = 3;
@@ -250,6 +252,21 @@ pub fn fold_char(character: char) -> char {
         'ς' => 'σ',
         '‘' | '’' => '\'',
         other => other,
+    }
+}
+
+/// Whether finding in a thread reads the item: its messages and the lines across it, a plan and
+/// what was sent to the user.
+pub fn findable(item: &Item) -> bool {
+    match &item.kind {
+        ItemKind::User { .. }
+        | ItemKind::Assistant { .. }
+        | ItemKind::Error { .. }
+        | ItemKind::Handoff { .. }
+        | ItemKind::Compaction { .. }
+        | ItemKind::TurnEnd { .. } => true,
+        ItemKind::Tool { call } => call.name == PLAN_TOOL || call.sent_to_user().is_some(),
+        _ => false,
     }
 }
 

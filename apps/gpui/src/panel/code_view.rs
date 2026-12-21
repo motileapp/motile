@@ -1593,6 +1593,7 @@ impl CodeView {
             query: self.find.query.clone(),
             label: self.find.label(),
             count: self.find.found.matches.len(),
+            searching: false,
             focus_requests: self.find.focus_requests,
         };
         card.update(cx, |card, cx| {
