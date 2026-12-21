@@ -43,6 +43,27 @@ final class PreferencesTests: XCTestCase {
         XCTAssertTrue(Preferences(defaults: defaults).bool("send.steers", or: false))
     }
 
+    func testWhatTheCoreSentBeforeAChangeDoesNotUndoIt() {
+        let preferences = Preferences(defaults: defaults)
+        _ = preferences.received(["new.serverGroup-motile": "minis", "new.project": "a"])
+        preferences.set("new.serverGroup-motile", nil)
+        preferences.set("new.serverGroup-motile", "minis")
+        preferences.set("new.project", "b")
+        _ = preferences.received(["new.project": "a", "send.steers": false])
+        XCTAssertEqual(preferences.string("new.serverGroup-motile"), "minis")
+        XCTAssertEqual(preferences.string("new.project"), "b")
+        XCTAssertFalse(preferences.bool("send.steers", or: true), "what this device didn't change is the account's")
+
+        preferences.answered("new.serverGroup-motile")
+        _ = preferences.received([:])
+        XCTAssertEqual(preferences.string("new.serverGroup-motile"), "minis", "one of its two changes is still unanswered")
+        preferences.answered("new.serverGroup-motile")
+        preferences.answered("new.project")
+        _ = preferences.received(["new.project": "c"])
+        XCTAssertNil(preferences.string("new.serverGroup-motile"))
+        XCTAssertEqual(preferences.string("new.project"), "c", "once answered, the account's again")
+    }
+
     func testSeedsOnlyWhatThisDeviceKept() throws {
         defaults.set(false, forKey: "transcript.turnChanges")
         defaults.set("supervised", forKey: "new.access")

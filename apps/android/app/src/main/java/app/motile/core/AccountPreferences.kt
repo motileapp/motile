@@ -21,9 +21,24 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
     var values by mutableStateOf(cached() ?: fromBefore(Preferences.stored()))
         private set
 
+    /**
+     * How many of this device's changes of each name the core hasn't answered yet. Until it has,
+     * what it sends was made before them, and this device's value stands.
+     */
+    private val unanswered = mutableMapOf<String, Int>()
+
     fun received(values: Map<String, JsonElement>) {
-        val set = values.filterValues { it !is JsonNull }
+        val set = values.filterValues { it !is JsonNull }.toMutableMap()
+        for (name in unanswered.keys) {
+            val own = this.values[name]
+            if (own == null) set.remove(name) else set[name] = own
+        }
         if (set != this.values) keep(set)
+    }
+
+    private fun answered(name: String) {
+        val left = (unanswered[name] ?: 0) - 1
+        if (left > 0) unanswered[name] = left else unanswered.remove(name)
     }
 
     /** Kept for the next launch, whose first draft is made before the core tells of them. */
@@ -54,7 +69,11 @@ class AccountPreferences(private val core: CoreBridge, private val failed: (Core
         val element = jsonOf(value)
         if (values[name] == element || (element is JsonNull && name !in values)) return
         keep(if (element is JsonNull) values - name else values + (name to element))
-        core.send("set_preferences", mapOf("preferences" to mapOf(name to element))) { result -> result.coreError?.let(failed) }
+        unanswered[name] = (unanswered[name] ?: 0) + 1
+        core.send("set_preferences", mapOf("preferences" to mapOf(name to element))) { result ->
+            answered(name)
+            result.coreError?.let(failed)
+        }
     }
 
     /** Has the core take this device's values from before, which count only while no device has set them since. */
