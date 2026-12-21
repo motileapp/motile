@@ -129,18 +129,18 @@ pub enum Command {
     Ungroup {
         group: String,
     },
-    LeaveGroup {
-        server: String,
-    },
-    /// Asks for the group's name and icon.
+    /// Asks for the group's name, icon and members.
     EditGroup {
         group: String,
     },
-    /// Names the group, or calls it by its members' names when `title` is blank, and sets its icon.
+    /// Names the group, or calls it by its members' names when `title` is blank, sets its icon and
+    /// takes the `removed` servers out of it, as long as two stay.
     SaveGroup {
         group: String,
         title: String,
         icon: String,
+        #[serde(default)]
+        removed: Vec<String>,
     },
     ServerSettings {
         server: String,
@@ -246,14 +246,23 @@ pub struct TipView {
     pub text: String,
 }
 
-/// A group to name and give an icon. `name` is its own, blank while it is called by its members'
-/// names, `placeholder`.
+/// A group to name, give an icon and take servers out of. `name` is its own, blank while it is
+/// called by its members' names, `placeholder`.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 pub struct EditGroup {
     pub group: String,
     pub title: String,
     pub name: String,
     pub placeholder: String,
+    pub icon: String,
+    pub members: Vec<GroupMember>,
+}
+
+/// A server in a group, as its sheet lists it.
+#[derive(Serialize, Clone, PartialEq, Debug)]
+pub struct GroupMember {
+    pub id: String,
+    pub name: String,
     pub icon: String,
 }
 

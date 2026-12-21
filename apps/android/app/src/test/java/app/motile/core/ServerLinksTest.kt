@@ -51,12 +51,17 @@ class ServerLinksTest {
         val frame = LinksFrame.of(
             parseJSON(
                 """{"id": 1, "scene": {"width": 1, "height": 1, "items": []},
-                    "edit_group": {"group": "g", "title": "New Group", "name": "", "placeholder": "a & b", "icon": "group"}}""",
+                    "edit_group": {"group": "g", "title": "New Group", "name": "", "placeholder": "a & b", "icon": "group",
+                    "members": [{"id": "a", "name": "a", "icon": "mac-mini"}, {"id": "b", "name": "b", "icon": "server"}]}}""",
             )!!,
         )!!
         val asked = frame.editGroup!!
-        assertEquals(LinksFrame.EditGroup("g", "New Group", "", "a & b", "group"), asked)
-        assertEquals(json("name" to "save_group", "group" to "g", "title" to "Minis", "icon" to "cloud"), asked.save("Minis", "cloud"))
+        val members = listOf(LinksFrame.EditGroup.Member("a", "a", "mac-mini"), LinksFrame.EditGroup.Member("b", "b", "server"))
+        assertEquals(LinksFrame.EditGroup("g", "New Group", "", "a & b", "group", members), asked)
+        assertEquals(
+            json("name" to "save_group", "group" to "g", "title" to "Minis", "icon" to "cloud", "removed" to listOf("b")),
+            asked.save("Minis", "cloud", listOf("b")),
+        )
     }
 
     @Test

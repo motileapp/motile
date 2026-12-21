@@ -2368,3 +2368,26 @@ fn a_grouped_server_is_its_group_to_the_pointer() {
     let connecting = board.with(|canvas| matches!(canvas.gesture, Some(super::canvas::Gesture::Connect { .. })));
     assert!(connecting, "⌥ draws a line from anywhere on the group");
 }
+
+#[test]
+fn the_group_s_sheet_lists_its_servers_and_saving_takes_out_those_removed_as_long_as_two_stay() {
+    let minis = json!({ "groups": [{ "id": "g", "name": "minis", "members": ["s", "w", "l"] }] });
+    let (mut board, _) = Board::open(servers(), json!([]), minis);
+    let asked = board.command(json!({ "name": "edit_group", "group": "g" }));
+    let members: Vec<&str> =
+        asked["edit_group"]["members"].as_array().unwrap().iter().map(|m| m["name"].as_str().unwrap()).collect();
+    assert_eq!(members, ["studio", "workshop", "lab"]);
+
+    let all = json!({ "name": "save_group", "group": "g", "title": "minis", "icon": "group", "removed": ["w", "l"] });
+    assert!(board.command(all)["changes"]["groups"].is_null(), "a group keeps two servers");
+
+    let one = json!({ "name": "save_group", "group": "g", "title": "minis", "icon": "group", "removed": ["w"] });
+    let saved = board.command(one);
+    assert_eq!(groups(&saved), [["s", "l"]]);
+    assert_eq!(saved["toast"]["text"], "Removed workshop from minis");
+    board.settle();
+    let (frame, workshop) = board
+        .with(|canvas| (canvas.group_rect(&canvas.groups[0]).unwrap(), canvas.card("w").unwrap().shape(0.0).rect()));
+    assert!(frame.intersect(workshop).area() <= 0.0, "workshop leaves the frame: {workshop:?} {frame:?}");
+    assert_eq!(groups(&board.key("z", json!({ "cmd": true }))), [["s", "w", "l"]], "one undo puts it back");
+}

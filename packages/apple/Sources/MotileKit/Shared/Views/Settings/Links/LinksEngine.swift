@@ -70,16 +70,23 @@ struct LinksFrame: Decodable {
     let tool: String
     let selection: Selection
 
-    /// A group to name and give an icon, which comes once: `name` is blank while it is called by its
-    /// members' names, `placeholder`.
+    /// A group to name, give an icon and take servers out of, which comes once: `name` is blank while
+    /// it is called by its members' names, `placeholder`.
     struct EditGroup: Decodable, Identifiable {
         let group: String
         let title: String
         let name: String
         let placeholder: String
         let icon: String
+        let members: [Member]
 
         var id: String { group }
+
+        struct Member: Decodable, Identifiable {
+            let id: String
+            let name: String
+            let icon: String
+        }
     }
 
     struct Toolbar: Decodable, Equatable {

@@ -11,8 +11,8 @@ use serde::Deserialize;
 
 use super::arrange;
 use super::frame::{
-    Action, Changes, Choice, Command, Cursor, Direction, EditGroup, Element, Frame, Haptic, Hint, LinkBar, Menu,
-    MenuItem, PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
+    Action, Changes, Choice, Command, Cursor, Direction, EditGroup, Element, Frame, GroupMember, Haptic, Hint, LinkBar,
+    Menu, MenuItem, PairRow, Selection, TipView, Toast, Tool, Toolbar, ToolbarItem,
 };
 use super::geometry::{self, Route, Side};
 use super::route;
@@ -2608,9 +2608,8 @@ impl Canvas {
             }
             Command::GroupSelected => self.group_selected(),
             Command::Ungroup { group } => self.ungroup(&group),
-            Command::LeaveGroup { server } => self.leave_group(&server),
             Command::EditGroup { group } => self.out.edit_group = self.editing(&group, "Edit Group"),
-            Command::SaveGroup { group, title, icon } => self.save_group(&group, &title, &icon),
+            Command::SaveGroup { group, title, icon, removed } => self.save_group(&group, &title, &icon, &removed),
             Command::ServerSettings { server } => self.out.open_server = Some(server),
             Command::Focus { server } => {
                 if self.card(&server).is_some() {
@@ -2664,6 +2663,16 @@ impl Canvas {
             name: group.name.clone(),
             placeholder: self.members_label(group),
             icon: server_groups::icon(group).to_owned(),
+            members: group
+                .members
+                .iter()
+                .filter_map(|id| self.card(id))
+                .map(|card| GroupMember {
+                    id: card.server.id.clone(),
+                    name: card.server.name.clone(),
+                    icon: card.server.icon.clone(),
+                })
+                .collect(),
         })
     }
 
@@ -2672,7 +2681,7 @@ impl Canvas {
         server_groups::joined(&names)
     }
 
-    fn save_group(&mut self, id: &str, name: &str, icon: &str) {
+    fn save_group(&mut self, id: &str, name: &str, icon: &str, removed: &[String]) {
         let Some(group) = self.group(id).cloned() else { return };
         let name = name.trim();
         let name = if name == self.members_label(&group) { "" } else { name };
@@ -2681,15 +2690,27 @@ impl Canvas {
             None if icon == GROUP_ICON => String::new(),
             None => group.icon.clone(),
         };
-        let saved = ServerGroup { name: name.to_owned(), icon, ..group.clone() };
+        let kept: Vec<String> = group.members.iter().filter(|member| !removed.contains(member)).cloned().collect();
+        let members = if kept.len() >= 2 { kept } else { group.members.clone() };
+        let saved = ServerGroup { name: name.to_owned(), icon, members, ..group.clone() };
         if saved == group {
             return;
         }
         let before = self.snapshot();
         let groups = self.groups.iter().map(|kept| if kept.id == id { saved.clone() } else { kept.clone() }).collect();
         self.set_groups(groups);
+        let left: Vec<String> =
+            group.members.iter().filter(|member| !saved.members.contains(member)).cloned().collect();
+        for server in &left {
+            self.step_out(server, &saved);
+        }
         self.record(before);
         self.out.groups = true;
+        match left.as_slice() {
+            [] => {}
+            [server] => self.show_toast(format!("Removed {} from {}", self.name(server), self.group_label(&saved))),
+            servers => self.show_toast(format!("Removed {} servers from {}", servers.len(), self.group_label(&saved))),
+        }
     }
 
     fn ungroup(&mut self, id: &str) {
@@ -2702,19 +2723,6 @@ impl Canvas {
         self.record(before);
         self.out.groups = true;
         self.show_toast(format!("Ungrouped {}", self.group_label(&group)));
-    }
-
-    fn leave_group(&mut self, server: &str) {
-        let Some(group) = self.group_of(server).cloned() else { return };
-        let before = self.snapshot();
-        let left = ServerGroup { members: group.members.iter().filter(|id| *id != server).cloned().collect(), ..group };
-        let groups =
-            self.groups.iter().map(|kept| if kept.id == left.id { left.clone() } else { kept.clone() }).collect();
-        self.set_groups(groups);
-        self.step_out(server, &left);
-        self.record(before);
-        self.out.groups = true;
-        self.show_toast(format!("Removed {} from its group", self.name(server)));
     }
 
     fn arrange(&mut self) {

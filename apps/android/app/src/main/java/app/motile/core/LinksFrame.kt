@@ -93,9 +93,19 @@ class LinksFrame(
             )
     }
 
-    /** A group to name and give an icon: `name` is its own, blank while it is called by its members' names, `placeholder`. */
-    data class EditGroup(val group: String, val title: String, val name: String, val placeholder: String, val icon: String) {
-        fun save(name: String, icon: String): JSON = json("name" to "save_group", "group" to group, "title" to name, "icon" to icon)
+    /** A group to name, give an icon and take servers out of: `name` is its own, blank while it is called by its members' names, `placeholder`. */
+    data class EditGroup(
+        val group: String,
+        val title: String,
+        val name: String,
+        val placeholder: String,
+        val icon: String,
+        val members: List<Member>,
+    ) {
+        data class Member(val id: String, val name: String, val icon: String)
+
+        fun save(name: String, icon: String, removed: List<String>): JSON =
+            json("name" to "save_group", "group" to group, "title" to name, "icon" to icon, "removed" to removed)
     }
 
     /** Said over the canvas, or with `empty` in its place. */
@@ -146,7 +156,10 @@ class LinksFrame(
                 hint = json.obj("hint")?.let { Hint(it.string("text"), it.bool("empty")) },
                 openServer = json.optionalString("open_server"),
                 editGroup = json.obj("edit_group")?.let {
-                    EditGroup(it.string("group"), it.string("title"), it.string("name"), it.string("placeholder"), it.string("icon"))
+                    EditGroup(
+                        it.string("group"), it.string("title"), it.string("name"), it.string("placeholder"), it.string("icon"),
+                        it.objects("members").map { member -> EditGroup.Member(member.string("id"), member.string("name"), member.string("icon")) },
+                    )
                 },
                 handled = json.bool("handled"),
                 zoom = json.optionalDouble("zoom") ?: 1.0,
