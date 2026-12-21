@@ -352,12 +352,14 @@ object TranscriptView {
     val topFade = 20.dp
     /** How far the jump buttons are from the composer and from the top bar. */
     val jumpButtonGap = 10.dp
+    /** A page has no composer, so its jump buttons sit closer to the bars. */
+    val pageJumpButtonGap = 4.dp
     val jumpButtonSide = 38.dp
     /** How close to the end the viewport has to be to go to the end when the keyboard opens. */
     val nearEnd = 80.dp
 
     /** Where the jump button stands above the bottom, over the composer's gap. */
-    fun jumpButtonBottom(bottom: Dp): Dp = max(jumpButtonGap.value, (bottom - composerGap + jumpButtonGap).value).dp
+    fun jumpButtonBottom(bottom: Dp, gap: Dp = jumpButtonGap): Dp = max(gap.value, (bottom - composerGap + gap).value).dp
 }
 
 /**
@@ -811,9 +813,9 @@ fun TranscriptView(
                 remaining >= max(with(density) { 100.dp.toPx() }, state.layoutInfo.viewportSize.height / 4f)
             }
         }
-        // Three screens up from the end, unless the view is at the thread's top already.
+        // A screen down a page, three screens up from the end of a chat, unless the view is at the thread's top already.
         val heights = remember(model) { RowHeights() }
-        val topJumps by remember(follower, state, entries) {
+        val topJumps by remember(follower, state, entries, startsAtTop) {
             derivedStateOf {
                 if (model.rows.isEmpty()) return@derivedStateOf false
                 val info = state.layoutInfo
@@ -826,19 +828,20 @@ fun TranscriptView(
                 val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
                 val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
                 val atTop = !model.earlier && above < viewport
-                !atTop && below >= viewport * 3
+                !atTop && (startsAtTop || below >= viewport * 3)
             }
         }
+        val jumpGap = if (startsAtTop) TranscriptView.pageJumpButtonGap else TranscriptView.jumpButtonGap
         if (topJumps && !topTaken) {
             JumpButton(
-                Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + TranscriptView.jumpButtonGap),
+                Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + jumpGap),
                 pending = follower.loadingStart,
             ) {
                 scrollToStart()
             }
         }
         if (jumps) {
-            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom))) {
+            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom, jumpGap))) {
                 follower.pinned = true
                 follower.userScrolling = false
                 follower.revealed = null

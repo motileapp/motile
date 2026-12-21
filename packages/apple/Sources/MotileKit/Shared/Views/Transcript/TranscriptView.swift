@@ -114,15 +114,19 @@ final class TranscriptView: FlippedView, RowOwner {
     /// than `composerGap` so that a tall strip has room before it scrolls.
     static let overlayGap: CGFloat = 16
 
+    /// A page has no composer, so its jump buttons sit closer to the bars.
+    static let pageJumpButtonGap: CGFloat = 4
+    private var jumpGap: CGFloat { startsAtTop ? Self.pageJumpButtonGap : Self.jumpButtonGap }
+
     /// Above the composer, which starts `composerGap` into the inset.
     private var jumpButtonY: CGFloat {
-        bounds.height - shownBottomInset + Self.composerGap - Self.jumpButtonGap - Self.jumpButtonSide
+        bounds.height - shownBottomInset + Self.composerGap - jumpGap - Self.jumpButtonSide
     }
 
     static let jumpButtonSide: CGFloat = Platform.scale > 1 ? 38 : 32
 
     /// Under the top bar, as far from it as the jump to the end is from the composer.
-    private var topButtonY: CGFloat { topInset + Self.jumpButtonGap }
+    private var topButtonY: CGFloat { topInset + jumpGap }
 
     /// What covers the top of the transcript, like a bar the rows scroll under.
     var topInset: CGFloat = 0 {
@@ -1363,13 +1367,14 @@ final class TranscriptView: FlippedView, RowOwner {
         return arrow
     }
 
-    /// The way to the end shows once the end is out of sight, and the way to the top once the
-    /// viewport is three screens up from the end, unless something else lies over the top.
+    /// The way to the end shows once the end is out of sight. The way to the top shows a screen
+    /// down a page, and three screens up from the end of a chat, unless something lies over it.
     private func updateJumpButton() {
         let distance = endY - scroller.offsetY
         show(jumpButton, !pinned && !rows.isEmpty && distance >= jumpDistance)
         let atTop = !hasEarlier && scroller.offsetY < viewportHeight
-        show(topButton, !topTaken && !rows.isEmpty && !atTop && distance >= topDistance)
+        let farEnough = startsAtTop || distance >= topDistance
+        show(topButton, !topTaken && !rows.isEmpty && !atTop && farEnough)
     }
 
     private func show(_ button: SurfaceView, _ shown: Bool) {
