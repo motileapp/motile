@@ -687,7 +687,7 @@ impl Sidebar {
                                 .justify_center()
                                 .child(icons::symbol("square-pen", IconSize::Md)),
                         )
-                        .child(div().min_w_0().text_size(TextSize::Sm).truncate().child("Create a Thread")),
+                        .child(div().min_w_0().text_size(TextSize::Sm).truncate().child("New Thread")),
                     cx,
                 ),
             )
