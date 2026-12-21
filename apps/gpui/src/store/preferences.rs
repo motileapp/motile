@@ -1,7 +1,7 @@
 //! The preferences the user has alike on every device, by name, as the core last said the account
 //! has them. A value of another type than its name's counts as not set.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use motile_core::api::Command;
 use serde::Serialize;
@@ -95,11 +95,47 @@ const KEPT_BEFORE_PREFIXES: [&str; 4] = ["new.model-", "new.effort-", "new.agent
 #[derive(Default)]
 pub struct Preferences {
     values: BTreeMap<String, Value>,
+    /// How many of this device's changes of each name the core hasn't answered yet. Until it has,
+    /// what it sends was made before them, and this device's value stands.
+    unanswered: HashMap<String, usize>,
 }
 
 impl Preferences {
     pub fn new(values: BTreeMap<String, Value>) -> Self {
-        Self { values }
+        Self { values, unanswered: HashMap::new() }
+    }
+
+    /// Changes it here, until the core answers. Whether it changed.
+    fn change(&mut self, name: &str, value: Value) -> bool {
+        if self.values.get(name).unwrap_or(&Value::Null) == &value {
+            return false;
+        }
+        *self.unanswered.entry(name.to_string()).or_default() += 1;
+        if value.is_null() {
+            self.values.remove(name);
+        } else {
+            self.values.insert(name.to_string(), value);
+        }
+        true
+    }
+
+    fn answered(&mut self, name: &str) {
+        let Some(left) = self.unanswered.get_mut(name) else { return };
+        *left -= 1;
+        if *left == 0 {
+            self.unanswered.remove(name);
+        }
+    }
+
+    /// Takes the account's, but for this device's changes the core hasn't answered.
+    fn receive(&mut self, mut account: BTreeMap<String, Value>) {
+        for name in self.unanswered.keys() {
+            match self.values.get(name) {
+                Some(value) => account.insert(name.clone(), value.clone()),
+                None => account.remove(name),
+            };
+        }
+        self.values = account;
     }
 
     pub fn get<T: DeserializeOwned>(&self, name: &str) -> Option<T> {
@@ -169,7 +205,7 @@ impl Store {
 
     pub(super) fn apply_preferences(&mut self, values: BTreeMap<String, Value>) {
         let shelf = self.working_shelf();
-        self.preferences.values = values;
+        self.preferences.receive(values);
         self.preferences_changed(shelf);
     }
 
@@ -183,18 +219,15 @@ impl Store {
     /// Sets the preference on every device, here at once. `None` unsets it.
     pub fn set_preference(&mut self, name: &str, value: impl Serialize) {
         let value = serde_json::to_value(value).unwrap_or(Value::Null);
-        if self.preferences.values.get(name).unwrap_or(&Value::Null) == &value {
-            return;
-        }
         let shelf = self.working_shelf();
-        if value.is_null() {
-            self.preferences.values.remove(name);
-        } else {
-            self.preferences.values.insert(name.to_string(), value.clone());
+        if !self.preferences.change(name, value.clone()) {
+            return;
         }
         self.preferences_changed(shelf);
         let preferences = BTreeMap::from([(name.to_string(), value)]);
-        self.ask(Command::SetPreferences { preferences }, |store, result, _| {
+        let name = name.to_string();
+        self.ask(Command::SetPreferences { preferences }, move |store, result, _| {
+            store.preferences.answered(&name);
             if let Err(error) = result {
                 store.fail(error);
             }
@@ -230,6 +263,30 @@ mod tests {
             ("new.server-repo".to_string(), json!("studio")),
         ]);
         assert_eq!(seeded, expected);
+    }
+
+    #[test]
+    fn what_the_core_sent_before_a_change_does_not_undo_it() {
+        let group = new_server_group("motile");
+        let mut preferences =
+            Preferences::new(BTreeMap::from([(group.clone(), json!("minis")), (NEW_PROJECT.to_string(), json!("a"))]));
+        preferences.change(&group, Value::Null);
+        preferences.change(&group, json!("minis"));
+        preferences.change(NEW_PROJECT, json!("b"));
+        preferences
+            .receive(BTreeMap::from([(NEW_PROJECT.to_string(), json!("a")), (STEERS.to_string(), json!(false))]));
+        assert_eq!(preferences.string(&group).as_deref(), Some("minis"));
+        assert_eq!(preferences.string(NEW_PROJECT).as_deref(), Some("b"));
+        assert!(!preferences.bool_or(STEERS, true), "what this device didn't change is the account's");
+
+        preferences.answered(&group);
+        preferences.receive(BTreeMap::new());
+        assert_eq!(preferences.string(&group).as_deref(), Some("minis"), "one of its two changes is still unanswered");
+        preferences.answered(&group);
+        preferences.answered(NEW_PROJECT);
+        preferences.receive(BTreeMap::from([(NEW_PROJECT.to_string(), json!("c"))]));
+        assert_eq!(preferences.string(&group), None);
+        assert_eq!(preferences.string(NEW_PROJECT).as_deref(), Some("c"), "once answered, the account's again");
     }
 
     #[test]

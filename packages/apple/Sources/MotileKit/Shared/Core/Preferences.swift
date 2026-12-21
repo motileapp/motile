@@ -8,6 +8,9 @@ final class Preferences {
     @ObservationIgnored weak var store: AppStore?
     private(set) var values: JSON
     @ObservationIgnored private let defaults: UserDefaults
+    /// How many of this device's changes of each name the core hasn't answered yet. Until it has,
+    /// what it sends was made before them, and this device's value stands.
+    @ObservationIgnored private var unanswered: [String: Int] = [:]
 
     /// Starts from what the core sent last time, or this device's own before it ever sent them.
     init(defaults: UserDefaults = .standard) {
@@ -49,9 +52,16 @@ final class Preferences {
     func set(_ name: String, _ value: Any?) {
         values[name] = value
         keep()
+        unanswered[name, default: 0] += 1
         store?.core.send("set_preferences", ["preferences": [name: value ?? NSNull()]]) { [weak self] result in
+            self?.answered(name)
             if case .failure(let error) = result { self?.store?.alert(error) }
         }
+    }
+
+    func answered(_ name: String) {
+        let left = (unanswered[name] ?? 0) - 1
+        unanswered[name] = left > 0 ? left : nil
     }
 
     func set(_ name: String, encoding value: some Encodable) {
@@ -62,7 +72,8 @@ final class Preferences {
 
     /// Takes the account's preferences from the core, and says whether they changed.
     func received(_ account: JSON) -> Bool {
-        let account = account.filter { !($0.value is NSNull) }
+        var account = account.filter { !($0.value is NSNull) }
+        for name in unanswered.keys { account[name] = values[name] }
         guard !NSDictionary(dictionary: account).isEqual(to: values) else { return false }
         values = account
         keep()
