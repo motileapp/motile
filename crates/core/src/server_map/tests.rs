@@ -2290,3 +2290,34 @@ fn a_group_s_links_route_apart_once_its_crowded_sides_spread_their_ends() {
     let (beside, _) = clashes(&routed(&board));
     assert!(beside.is_empty(), "connections share a run: {beside:?}");
 }
+
+#[test]
+fn a_group_lifts_and_grows_in_place_of_its_servers() {
+    let (mut board, _) = Board::open(servers(), json!([]), json!({ "groups": [{ "id": "g", "members": ["s", "w"] }] }));
+    let (rest, studio, lab) = board.with(|canvas| {
+        let card = |id| canvas.card(id).unwrap().shape(0.0).rect();
+        (canvas.group_rect(&canvas.groups[0]).unwrap(), card("s"), card("l"))
+    });
+    board.pointer("hover", studio.center(), json!({}));
+    let hovered = board.settle();
+    let blurs = |fill: &str| -> Vec<f64> {
+        let items = hovered["scene"]["items"].as_array().unwrap().iter();
+        let shadowed =
+            items.filter(|item| item["kind"] == "rect" && item["fill"] == fill && item["shadow"].is_object());
+        shadowed.map(|item| item["shadow"]["blur"].as_f64().unwrap()).collect()
+    };
+    let (group, cards) = (blurs("background-secondary"), blurs("card"));
+    assert_eq!(group.len(), 1);
+    assert!(cards.iter().all(|blur| *blur < group[0]), "the group lifts, not its servers: {group:?} {cards:?}");
+    assert!(cards.windows(2).all(|pair| pair[0] == pair[1]), "no server lifts on its own: {cards:?}");
+
+    let side = super::canvas::nearest_side(lab, rest.center());
+    board.pointer("hover", super::canvas::handle(lab, side), json!({}));
+    board.pointer("down", super::canvas::handle(lab, side), json!({}));
+    board.pointer("move", Point::new(rest.center().x, rest.y1 + 8.0), json!({}));
+    board.settle();
+    let (grown, member) = board
+        .with(|canvas| (canvas.group_rect(&canvas.groups[0]).unwrap(), canvas.card("s").unwrap().shape(0.0).rect()));
+    assert!(grown.width() > rest.width() && grown.contains(rest.center()), "the group grows: {rest:?} → {grown:?}");
+    assert_eq!(member.size(), studio.size(), "its servers keep their size");
+}
