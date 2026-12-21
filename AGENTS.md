@@ -393,10 +393,11 @@ the repo's `build/patched`; run it before `cargo`. To change a patch, edit its c
   Use one simulator or emulator at a time.
 - Leave nothing running when your work is done. Before you end, stop what you started: the dev apps
   (`scripts/dev-app.sh --stop`), simulators and emulators, dev servers (`pnpm dev`, `vite`,
-  `cargo run`), this tree's Postgres (`docker compose stop postgres`), the Gradle daemons after
-  an Android build (`./gradlew --stop` in `apps/android`), and OrbStack (`orb stop`) if you started
-  it and `docker ps -q` lists nothing. A command killed before it ends, as a timed out background
-  command is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
+  `cargo run`), this tree's Postgres (`docker compose down`, as `stop` keeps its network and Docker
+  runs out of them after about 30 trees), the Gradle daemons after an Android build
+  (`./gradlew --stop` in `apps/android`), and OrbStack (`orb stop`) if you started it and
+  `docker ps -q` lists nothing. A command killed before it ends, as a timed out background command
+  is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
 - Before every push, run `scripts/check.sh` and push only once it passes. It runs what CI runs on
   what the branch changed, however small the change. Never decide a test can't be affected: the
   GPUI app and the Android app have tests of their own that `cargo test --workspace` doesn't reach.
@@ -432,8 +433,9 @@ everything. It takes minutes, so run it in the background. `cargo test` needs th
 which it starts. With `cargo-nextest` installed it runs the tests with it, every test binary at once.
 
 Each worktree has a compose Postgres of its own. `scripts/check.sh` starts this tree's on a free port
-and stops it again, so several trees' checks run at once; sharing one would not do, as a test's
-database is named after the test. `docker compose up -d` puts it on 5435, for the auth server by hand.
+and removes it again, all but its volume, so several trees' checks run at once; sharing one would not
+do, as a test's database is named after the test. `docker compose up -d` puts it on 5435, for the
+auth server by hand.
 On a Mac, Docker is OrbStack, and a `docker` command doesn't start it: run `orb start` before either.
 
     scripts/check.sh                 # before every push
