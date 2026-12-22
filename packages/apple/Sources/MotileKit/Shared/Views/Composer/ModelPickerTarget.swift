@@ -12,11 +12,7 @@ struct ModelChoices: Identifiable, Equatable {
     let provider: String?
     let models: [ModelInfo]
 
-    /// The most models the thread settings list in place on iOS. More open a page of their own, with a search.
-    private static let mostInPlace = 15
-
     var id: String { provider.map { "\(account.id)/\($0)" } ?? account.id }
-    var opensPage: Bool { models.count > Self.mostInPlace }
 
     /// The models a search finds: each of its words in a model's, its provider's or its account's name, in any order.
     func matching(_ query: String) -> [ModelInfo] {
@@ -57,6 +53,42 @@ struct ModelChoices: Identifiable, Equatable {
     }
 }
 
+/// An account's sections under one header, as the thread settings list them on iOS.
+struct AccountChoices: Identifiable, Equatable {
+    /// The most models listed in place. More open a page of their own, with a search.
+    private static let mostInPlace = 15
+
+    let account: AgentAccount
+    /// The account's name, where its agent has more than one.
+    let name: String?
+    let sections: [ModelChoices]
+
+    var id: String { account.id }
+    var models: [ModelInfo] { sections.flatMap(\.models) }
+    var opensPage: Bool { models.count > Self.mostInPlace }
+    /// Whether each section says its provider, which one named as the agent alone needs not.
+    var namesProviders: Bool { sections.count > 1 || sections.first?.title != account.agent.name }
+
+    func windows(on server: Server?) -> [LimitsReport.Window] {
+        sections.lazy.map { $0.windows(on: server) }.first { !$0.isEmpty } ?? []
+    }
+
+    /// The sections with the models a search finds, without those it finds none in.
+    func matching(_ query: String) -> [(section: ModelChoices, models: [ModelInfo])] {
+        sections.map { ($0, $0.matching(query)) }.filter { !$0.1.isEmpty }
+    }
+
+    static func of(_ choices: [ModelChoices]) -> [AccountChoices] {
+        let filled = choices.filter { !$0.models.isEmpty }
+        var accounts: [AgentAccount] = []
+        for choice in filled where !accounts.contains(where: { $0.id == choice.account.id }) { accounts.append(choice.account) }
+        return accounts.map { account in
+            let sections = filled.filter { $0.account.id == account.id }
+            return AccountChoices(account: account, name: sections.first?.name, sections: sections)
+        }
+    }
+}
+
 /// What a model picker shows and changes: the composer's thread or draft, or a bot's settings.
 struct ModelPickerTarget {
     var choices: [ModelChoices]
@@ -88,11 +120,8 @@ struct ModelPickerTarget {
         model.id == self.model?.id && account.id == self.account?.id
     }
 
-    /// The section the model is listed in, as the ids of those whose models are listed.
-    var chosenSection: Set<String> {
-        let section = choices.first { $0.account.id == account?.id && $0.provider == model?.provider }
-        return Set([section?.id ?? account?.id].compactMap { $0 })
-    }
+    /// The chosen account, as the ids of those whose models are listed.
+    var chosenAccount: Set<String> { Set([account?.id].compactMap { $0 }) }
 }
 
 extension AppStore {

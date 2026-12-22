@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,7 +50,7 @@ import app.motile.core.Access
 import app.motile.core.Agent
 import app.motile.core.ContextFill
 import app.motile.core.AppStore
-import app.motile.core.AppStore.ModelChoice
+import app.motile.core.AppStore.AccountChoices
 import app.motile.core.ModelContext
 import app.motile.core.ModelInfo
 import app.motile.core.Preferences
@@ -93,6 +95,8 @@ private val noteSymbol = iconSize(text = noteText)
 private val titleGap = 6.dp
 private val rowPadding = 16.dp
 private val sectionGap = 20.dp
+/** Between two providers' tiles, closer than two sections. */
+private val providerGap = 8.dp
 
 /** A page of the model picker other than its first, which goes back to it. */
 sealed interface ModelPage {
@@ -167,7 +171,7 @@ fun ModelPicker(
     BackHandler(enabled = page != null) { open(null) }
     Column(modifier) {
         when (page) {
-            is ModelPage.Models -> settings.choices.firstOrNull { it.id == page.group }?.let { ModelGroupPage(settings, it) { open(null) } }
+            is ModelPage.Models -> settings.accountChoices.firstOrNull { it.id == page.group }?.let { ModelGroupPage(settings, it) { open(null) } }
             ModelPage.Reasoning -> {
                 PageBar("Reasoning", back = { open(null) })
                 settings.model?.let { model ->
@@ -210,16 +214,16 @@ private fun PageBar(title: String, back: (() -> Unit)? = null) {
 /** Which of the model picker's groups are open, by their ids. The others are only their names. */
 @Stable
 private class ListedModels(settings: ModelSettings) {
-    var open by mutableStateOf(setOfNotNull(settings.choices.firstOrNull { it.holds(settings) }?.id))
+    var open by mutableStateOf(setOfNotNull(settings.accountChoices.firstOrNull { it.holds(settings) }?.id))
     var agent by mutableStateOf(settings.model?.agent)
 
-    fun turn(choice: ModelChoice) {
+    fun turn(choice: AccountChoices) {
         agent = choice.account.agent
         open = if (choice.id in open) open - choice.id else open + choice.id
     }
 
     /** Opens every group of the next agent, or the one before. */
-    fun step(by: Int, choices: List<ModelChoice>) {
+    fun step(by: Int, choices: List<AccountChoices>) {
         val agents = Agent.entries.filter { candidate -> choices.any { it.account.agent == candidate } }
         if (agents.isEmpty()) return
         val index = agents.indexOf(agent)
@@ -230,9 +234,9 @@ private class ListedModels(settings: ModelSettings) {
 }
 
 /** Whether the model `settings` have is one of this group's. */
-private fun ModelChoice.holds(settings: ModelSettings): Boolean = models.any { settings.runs(it, this) }
+private fun AccountChoices.holds(settings: ModelSettings): Boolean = models.any { settings.runs(it, this) }
 
-private fun ModelSettings.runs(model: ModelInfo, choice: ModelChoice): Boolean = model.id == this.model?.id && choice.account.id == account?.id
+private fun ModelSettings.runs(model: ModelInfo, choice: AccountChoices): Boolean = model.id == this.model?.id && choice.account.id == account?.id
 
 /** The groups that are open, only the chosen model's at first, which the shortcuts step through and pick from. */
 @Composable
@@ -242,23 +246,23 @@ private fun rememberListedModels(settings: ModelSettings, open: (ModelPage) -> U
     LaunchedEffect(store.modelPickerJump) {
         val jump = store.modelPickerJump ?: return@LaunchedEffect
         store.modelPickerJump = null
-        val rows = settings.choices.filter { it.id in listed.open && !it.opensPage }.flatMap { choice -> choice.models.map { choice.account to it } }
+        val rows = settings.accountChoices.filter { it.id in listed.open && !it.opensPage }.flatMap { choice -> choice.models.map { choice.account to it } }
         val row = rows.getOrNull(jump) ?: return@LaunchedEffect
         settings.setModel(row.second, row.first)
     }
     LaunchedEffect(store.modelPickerProviderStep) {
         val step = store.modelPickerProviderStep ?: return@LaunchedEffect
         store.modelPickerProviderStep = null
-        listed.step(step, settings.choices)
-        val groups = settings.choices.filter { it.id in listed.open }
+        listed.step(step, settings.accountChoices)
+        val groups = settings.accountChoices.filter { it.id in listed.open }
         if (groups.isNotEmpty() && groups.all { it.opensPage }) open(ModelPage.Models(groups.first().id))
     }
     return listed
 }
 
 /** Each group's models under its name, which shows or hides them, or opens their page where they are many. */
-private fun LazyListScope.models(settings: ModelSettings, listed: ListedModels, openPage: (ModelChoice) -> Unit) {
-    settings.choices.forEachIndexed { index, choice ->
+private fun LazyListScope.models(settings: ModelSettings, listed: ListedModels, openPage: (AccountChoices) -> Unit) {
+    settings.accountChoices.forEachIndexed { index, choice ->
         val open = choice.id in listed.open && !choice.opensPage
         item("group ${choice.id}", contentType = "group") {
             ModelGroupHeader(choice, settings.server, open, Modifier.animateItem().padding(top = if (index == 0) 0.dp else sectionGap)) {
@@ -272,29 +276,36 @@ private fun LazyListScope.models(settings: ModelSettings, listed: ListedModels, 
             }
         }
         if (!open) return@forEachIndexed
-        settingsTiles(choice.models, key = { "model ${choice.id} ${it.id}" }) { model ->
-            ModelRow(model, settings.runs(model, choice)) { settings.setModel(model, choice.account) }
+        choice.sections.forEachIndexed { place, section ->
+            if (place > 0) item("gap ${section.id}", contentType = "gap") { Spacer(Modifier.animateItem().height(providerGap)) }
+            settingsTiles(section.models, key = { "model ${choice.id} ${it.id}" }) { model ->
+                val provider = section.title.takeIf { choice.namesProviders && model.id == section.models.first().id }
+                ModelRow(model, settings.runs(model, choice), provider = provider) { settings.setModel(model, choice.account) }
+            }
         }
     }
 }
 
-/** A model to choose, checked when it is the chosen one, with a chevron when it `opens` the others. */
+/** A model to choose, checked when it is the chosen one, with a chevron when it `opens` the others, under its `provider`'s name where it is given. */
 @Composable
-private fun ModelRow(model: ModelInfo, chosen: Boolean, opens: Boolean = false, onClick: () -> Unit) {
+private fun ModelRow(model: ModelInfo, chosen: Boolean, opens: Boolean = false, provider: String? = null, onClick: () -> Unit) {
     ListRow(onClick) {
-        Text(model.shortName, Modifier.weight(1f), size = rowText)
+        Column(Modifier.weight(1f).padding(vertical = if (provider == null) 0.dp else 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            provider?.let { Text(it, size = noteText, color = Theme.colors.mutedForeground, maxLines = 1) }
+            Text(model.shortName, size = rowText)
+        }
         if (chosen) Icon(Symbol.Check, rowSymbol)
         if (opens) Icon(Symbol.ChevronRight, rowChevron, color = Theme.colors.mutedStrongerForeground)
     }
 }
 
-/** One group's models on a page of their own, with a search. Picking one goes back. */
+/** One account's models on a page of their own, by provider, with a search. Picking one goes back. */
 @Composable
-private fun ColumnScope.ModelGroupPage(settings: ModelSettings, choice: ModelChoice, back: () -> Unit) {
+private fun ColumnScope.ModelGroupPage(settings: ModelSettings, choice: AccountChoices, back: () -> Unit) {
     val store = LocalStore.current
     var query by remember { mutableStateOf("") }
     val found = remember(choice, query) { choice.matching(query) }
-    val list = rememberLazyListState(remember { choice.models.indexOfFirst { settings.runs(it, choice) }.coerceAtLeast(0) })
+    val list = rememberLazyListState(remember { choice.placeOfChosen(settings) })
     fun choose(model: ModelInfo) {
         settings.setModel(model, choice.account)
         back()
@@ -302,23 +313,39 @@ private fun ColumnScope.ModelGroupPage(settings: ModelSettings, choice: ModelCho
     LaunchedEffect(store.modelPickerJump) {
         val jump = store.modelPickerJump ?: return@LaunchedEffect
         store.modelPickerJump = null
-        found.getOrNull(jump)?.let(::choose)
+        found.flatMap { it.models }.getOrNull(jump)?.let(::choose)
     }
     DisposableEffect(Unit) { onDispose { KeyboardFocus.editable = false } }
-    PageBar(choice.title, back)
+    PageBar(choice.account.agent.title, back)
     SettingsSearchField("Search models", query, {
         query = it
         list.requestScrollToItem(0)
     })
     if (found.isEmpty()) return NoSearchResults(query, Modifier.weight(1f))
     LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(horizontal = rowPadding, vertical = 20.dp)) {
-        settingsTiles(found, key = { it.id }) { model -> ModelRow(model, settings.runs(model, choice)) { choose(model) } }
+        found.forEachIndexed { index, section ->
+            if (choice.namesProviders) {
+                item("provider ${section.id}", contentType = "provider") {
+                    val gap = if (index == 0) 0.dp else sectionGap
+                    Text(section.title, Modifier.padding(start = 4.dp, end = 4.dp, top = gap, bottom = 6.dp), size = noteText, color = Theme.colors.mutedForeground)
+                }
+            }
+            settingsTiles(section.models, key = { it.id }) { model -> ModelRow(model, settings.runs(model, choice)) { choose(model) } }
+        }
     }
 }
 
-/** "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter; a provider's name in the agent's place for one of its providers. */
+/** Where the chosen model is among the page's items, the providers' names among them; at the first provider's models, the top. */
+private fun AccountChoices.placeOfChosen(settings: ModelSettings): Int {
+    val place = models.indexOfFirst { settings.runs(it, this) }
+    if (place < 0 || !namesProviders) return place.coerceAtLeast(0)
+    val section = sections.indexOfFirst { section -> section.models.any { settings.runs(it, this) } }
+    return if (place == 0) 0 else place + section + 1
+}
+
+/** "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter. */
 @Composable
-private fun ModelGroupHeader(choice: ModelChoice, server: Server?, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ModelGroupHeader(choice: AccountChoices, server: Server?, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val palette = Theme.colors
     val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     DimButton(onClick, modifier) {
@@ -330,7 +357,7 @@ private fun ModelGroupHeader(choice: ModelChoice, server: Server?, open: Boolean
                 AgentIcon(choice.account.agent, size = noteSymbol)
                 val next = server?.nextAccounts?.get(choice.account.id)
                 val title = buildAnnotatedString {
-                    append(AnnotatedString(choice.title).proxied(choice.account.gateway))
+                    append(AnnotatedString(choice.account.agent.title).proxied(choice.account.gateway))
                     choice.name?.let {
                         withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ") }
                         append(it)
@@ -563,8 +590,7 @@ private fun ListRow(onClick: (() -> Unit)? = null, content: @Composable RowScope
 @Composable
 private fun Labeled(title: String, value: String) {
     ListRow {
-        Text(title, Modifier.alignByBaseline(), size = rowText)
-        Text(value, Modifier.weight(1f).padding(start = 8.dp).alignByBaseline(), size = rowText, color = Theme.colors.mutedForeground, align = TextAlign.End)
+        TitledValue(title) { Text(value, size = rowText, color = Theme.colors.mutedForeground, align = TextAlign.End) }
     }
 }
 
@@ -573,11 +599,19 @@ private fun Labeled(title: String, value: String) {
 private fun Labeled(title: String, onClick: () -> Unit, value: @Composable () -> Unit) {
     val palette = Theme.colors
     ListRow(onClick) {
-        Text(title, Modifier.alignByBaseline(), size = rowText)
-        Box(Modifier.weight(1f).padding(start = 8.dp).alignByBaseline(), contentAlignment = Alignment.CenterEnd) {
+        TitledValue(title) {
             CompositionLocalProvider(LocalForeground provides palette.mutedForeground) { value() }
         }
         Icon(Symbol.ChevronRight, rowChevron, color = palette.mutedStrongerForeground)
+    }
+}
+
+/** A title and its value on one baseline, in a row of their own so that the tile centres them together. */
+@Composable
+private fun RowScope.TitledValue(title: String, value: @Composable () -> Unit) {
+    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Text(title, Modifier.alignByBaseline(), size = rowText)
+        Box(Modifier.weight(1f).alignByBaseline(), contentAlignment = Alignment.CenterEnd) { value() }
     }
 }
 

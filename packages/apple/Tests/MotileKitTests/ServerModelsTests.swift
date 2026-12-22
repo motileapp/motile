@@ -51,13 +51,23 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertEqual(Set(opencode(providers: ["OpenAI", "OpenRouter"], accounts: ["home", "work"]).map(\.id)).count, 4)
     }
 
-    func testASectionOfMoreThanFifteenModelsOpensAPageThatFindsThem() {
-        let section = { self.opencode(providers: Array(repeating: "OpenRouter", count: $0), accounts: ["home"])[0] }
-        XCTAssertFalse(section(15).opensPage)
-        XCTAssertTrue(section(16).opensPage)
-        XCTAssertEqual(section(16).matching("m12").map(\.id), ["m12"])
-        XCTAssertEqual(section(16).matching("").count, 16)
-        XCTAssertEqual(section(16).matching("sonnet").count, 0)
+    func testAnAccountOfMoreThanFifteenModelsOpensAPageThatFindsThemByProvider() {
+        let account = { AccountChoices.of(self.opencode(providers: ["OpenCode"] + Array(repeating: "OpenRouter", count: $0), accounts: ["home"]))[0] }
+        let found = { (query: String) in account(15).matching(query).map { "\($0.section.title)|\($0.models.count)" } }
+        XCTAssertFalse(account(14).opensPage)
+        XCTAssertTrue(account(15).opensPage)
+        XCTAssertEqual(found("m12"), ["OpenRouter|1"])
+        XCTAssertEqual(found(""), ["OpenCode|1", "OpenRouter|15"])
+        XCTAssertEqual(found("sonnet"), [])
+    }
+
+    func testAnAccountNamesItsProvidersUnlessItsOnlyOneIsItsAgent() {
+        let accounts = { (providers: [String?]) in AccountChoices.of(self.opencode(providers: providers, accounts: ["home", "work"])) }
+        XCTAssertEqual(accounts(["OpenCode", "OpenRouter"]).map(\.id), ["home", "work"])
+        XCTAssertTrue(accounts(["OpenCode", "OpenRouter"])[0].namesProviders)
+        XCTAssertTrue(accounts(["OpenRouter"])[0].namesProviders)
+        XCTAssertFalse(accounts(["OpenCode"])[0].namesProviders)
+        XCTAssertFalse(accounts([nil])[0].namesProviders)
     }
 
     func testWhatSignsAnOpenCodeAccountIn() {
