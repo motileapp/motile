@@ -1,3 +1,4 @@
+import CMotileCore
 import SwiftUI
 
 /// A section of a model picker: an account's models, or for an agent that runs several providers'
@@ -11,7 +12,31 @@ struct ModelChoices: Identifiable, Equatable {
     let provider: String?
     let models: [ModelInfo]
 
+    /// The most models the thread settings list in place on iOS. More open a page of their own, with a search.
+    private static let mostInPlace = 15
+
     var id: String { provider.map { "\(account.id)/\($0)" } ?? account.id }
+    var opensPage: Bool { models.count > Self.mostInPlace }
+
+    /// The models a search finds: each of its words in a model's, its provider's or its account's name, in any order.
+    func matching(_ query: String) -> [ModelInfo] {
+        guard !query.trimmingCharacters(in: .whitespaces).isEmpty else { return models }
+        return Self.found(query, in: models.map(texts)).map { models[$0] }
+    }
+
+    /// What a search finds one of the models by.
+    func texts(of model: ModelInfo) -> [String] {
+        [model.name, model.shortName, account.name, account.agent.name, provider ?? ""]
+    }
+
+    /// Which rows the core's search finds, in order.
+    static func found(_ query: String, in rows: [[String]]) -> [Int] {
+        let request: [String: Any] = ["query": query, "rows": rows]
+        guard let data = try? JSONSerialization.data(withJSONObject: request), let json = String(data: data, encoding: .utf8),
+              let answer = json.withCString({ motile_model_search($0) }) else { return [] }
+        defer { motile_free_string(answer) }
+        return (try? JSONDecoder().decode([Int].self, from: Data(String(cString: answer).utf8))) ?? []
+    }
 
     /// The account's usage limits. An OpenCode account's are of OpenCode's own plan, not of its other providers.
     func windows(on server: Server?) -> [LimitsReport.Window] {
@@ -57,6 +82,11 @@ struct ModelPickerTarget {
     let setEffort: (String) -> Void
     var setContext: (ModelContext) -> Void = { _ in }
     let setAccess: (Access) -> Void
+
+    /// Whether it is the chosen model, on the chosen account.
+    func runs(_ model: ModelInfo, on account: AgentAccount) -> Bool {
+        model.id == self.model?.id && account.id == self.account?.id
+    }
 
     /// The section the model is listed in, as the ids of those whose models are listed.
     var chosenSection: Set<String> {

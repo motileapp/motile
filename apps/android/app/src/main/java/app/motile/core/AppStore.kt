@@ -33,6 +33,7 @@ import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 
 sealed interface Selection {
@@ -1940,6 +1941,19 @@ class AppStore(private val context: Context) {
     /** One account with its agent's models, or those of one of its providers, as the composer's model menu lists them. */
     data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>, val provider: String? = null) {
         val id: String get() = if (provider == null) account.id else "${account.id}/$provider"
+        val opensPage: Boolean get() = models.size > MOST_IN_PLACE
+
+        /** The models a search finds: each of its words in a model's, its provider's or its account's name, in any order. */
+        fun matching(query: String): List<ModelInfo> {
+            if (query.isBlank()) return models
+            val rows = models.map { listOf(it.name, it.shortName, account.name, account.agent.title, provider.orEmpty()) }
+            return Json.decodeFromString<List<Int>>(Native.modelSearch(json("query" to query, "rows" to rows).toString())).map(models::get)
+        }
+
+        companion object {
+            /** The most models the picker lists in place. More open a page of their own, with a search. */
+            private const val MOST_IN_PLACE = 15
+        }
 
         /** The account's usage limits. An OpenCode account's are of OpenCode's own plan, not of its other providers. */
         fun windows(server: Server?): List<LimitsReport.Window> {

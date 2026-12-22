@@ -51,6 +51,15 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertEqual(Set(opencode(providers: ["OpenAI", "OpenRouter"], accounts: ["home", "work"]).map(\.id)).count, 4)
     }
 
+    func testASectionOfMoreThanFifteenModelsOpensAPageThatFindsThem() {
+        let section = { self.opencode(providers: Array(repeating: "OpenRouter", count: $0), accounts: ["home"])[0] }
+        XCTAssertFalse(section(15).opensPage)
+        XCTAssertTrue(section(16).opensPage)
+        XCTAssertEqual(section(16).matching("m12").map(\.id), ["m12"])
+        XCTAssertEqual(section(16).matching("").count, 16)
+        XCTAssertEqual(section(16).matching("sonnet").count, 0)
+    }
+
     func testWhatSignsAnOpenCodeAccountIn() {
         var account = AgentAccount(agent: .opencode)
         XCTAssertEqual(account.usualFolder, "~/.local/share")

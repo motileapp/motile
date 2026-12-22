@@ -1,5 +1,4 @@
 #if os(macOS)
-import CMotileCore
 import SwiftUI
 
 /// How much of the settings the button names as room runs out: the access goes first, then the
@@ -208,28 +207,118 @@ struct ModelPicker: View {
         self.close = close
         _agent = State(initialValue: agent)
     }
-    @State private var column = ComposerPickerPart.model
-    /// Each column's keys and light; the access column's is its button, or its menu while open.
-    @State private var navigators: [ComposerPickerPart: Navigator] = [:]
+    @State private var light = Light()
     @State private var shownAccess: Access?
-    /// The model row the list shows next. Only the keys and opening move the list, never the pointer.
+    /// The model row the list was last scrolled to. Only the keys and opening move the list, never the pointer.
     @State private var scrollTarget: Int?
     @FocusState private var searching: Bool
 
-    private struct Group: Identifiable {
+    @State private var listing = Listing()
+
+    /// Which column has the keys and which of its rows is lit, which only the rows on screen follow,
+    /// so that the light moves without the picker being drawn again.
+    @Observable
+    fileprivate final class Light {
+        var column = ComposerPickerPart.model
+        /// Each column's keys and light; the access column's is its button, or its menu while open.
+        var navigators: [ComposerPickerPart: Navigator] = [:]
+
+        func isLit(_ index: Int, in column: ComposerPickerPart) -> Bool {
+            self.column == column && navigators[column]?.isHighlighted(index) == true
+        }
+    }
+
+    /// A row that follows the light by itself.
+    private struct Lit<Row: View>: View {
+        let index: Int
+        let column: ComposerPickerPart
+        let light: Light
+        @ViewBuilder let row: (Bool) -> Row
+
+        var body: some View { row(light.isLit(index, in: column)) }
+    }
+
+    private struct Header {
         let choices: ModelChoices
         let windows: [LimitsReport.Window]
         /// The gateway's account whose limits `windows` are, for the Gateway account.
         let next: String?
-        let rows: [Row]
-        var id: String { choices.id }
+        /// A line sets it apart from the section above it.
+        let divided: Bool
     }
 
-    private struct Row: Identifiable {
+    private struct Row {
+        let id: String
         let account: AgentAccount
         let model: ModelInfo
         let index: Int
-        var id: String { "\(account.id)/\(model.id)" }
+    }
+
+    /// A part of the list of models, each as tall as it says, as the recycled list needs.
+    private struct Entry: Identifiable {
+        enum Kind {
+            case header(Header)
+            case row(Row)
+            case empty
+        }
+
+        let id: String
+        let kind: Kind
+        let height: CGFloat
+    }
+
+    /// The list for what is searched and picked, made again only when that changes and not as the light moves.
+    private final class Listing {
+        private struct Source: Equatable {
+            let choices: [ModelChoices]
+            let agent: Agent?
+            let query: String
+            let limits: [String: [LimitsReport.Window]]
+            let next: [String: String]
+        }
+
+        private var source: Source?
+        private(set) var entries: [Entry] = []
+        private(set) var rows: [Row] = []
+        private(set) var items: [NavItem] = []
+
+        func follow(_ target: ModelPickerTarget, agent: Agent?, query: String) {
+            let query = query.trimmingCharacters(in: .whitespaces)
+            let source = Source(
+                choices: target.choices, agent: query.isEmpty ? agent : nil, query: query,
+                limits: target.server?.accountLimits ?? [:], next: target.server?.nextAccounts ?? [:]
+            )
+            guard source != self.source else { return }
+            self.source = source
+            entries = []
+            rows = []
+            for (choices, models) in Self.found(source) where !models.isEmpty {
+                let header = Header(
+                    choices: choices, windows: choices.windows(on: target.server), next: source.next[choices.account.id], divided: !entries.isEmpty
+                )
+                entries.append(Entry(id: "header \(choices.id)", kind: .header(header), height: ModelPicker.height(of: header)))
+                for model in models {
+                    let row = Row(id: "\(choices.account.id)/\(model.id)", account: choices.account, model: model, index: rows.count)
+                    rows.append(row)
+                    entries.append(Entry(id: row.id, kind: .row(row), height: DropdownList.rowHeight))
+                }
+            }
+            if entries.isEmpty { entries = [Entry(id: "empty", kind: .empty, height: DropdownList.rowHeight)] }
+            items = rows.map { NavItem($0.model.shortName) }
+        }
+
+        /// The agent's sections, or what the search finds of every one's.
+        private static func found(_ source: Source) -> [(ModelChoices, [ModelInfo])] {
+            guard !source.query.isEmpty else {
+                return source.choices.filter { source.agent == nil || $0.account.agent == source.agent }.map { ($0, $0.models) }
+            }
+            let candidates = source.choices.enumerated().flatMap { section, choices in choices.models.map { (section, $0) } }
+            var models = source.choices.map { _ in [ModelInfo]() }
+            for index in ModelChoices.found(source.query, in: candidates.map { source.choices[$0].texts(of: $1) }) {
+                models[candidates[index].0].append(candidates[index].1)
+            }
+            return Array(zip(source.choices, models))
+        }
     }
 
     /// The effort and context window rows of the column beside the models, in order.
@@ -239,8 +328,8 @@ struct ModelPicker: View {
     }
 
     var body: some View {
-        let groups = self.groups
-        let rows = groups.flatMap(\.rows)
+        let _ = listing.follow(target, agent: agent, query: query)
+        let rows = listing.rows
         let settings = self.settings
         VStack(spacing: 0) {
             HStack(spacing: 0) {
@@ -252,7 +341,7 @@ struct ModelPicker: View {
                 VStack(spacing: 0) {
                     search(rows: rows, settings: settings)
                     ThemeDivider()
-                    list(groups)
+                    list(listing)
                 }
                 .frame(width: Self.listWidth)
                 Rectangle()
@@ -310,47 +399,15 @@ struct ModelPicker: View {
             let next = index.map { ($0 + step + agents.count) % agents.count } ?? (step > 0 ? 0 : agents.count - 1)
             agent = agents[next]
             query = ""
-            column = .model
-            navigators[.model, default: Navigator()].set(0)
-            scrollTarget = 0
+            light.column = .model
+            light.navigators[.model, default: Navigator()].set(0)
+            scrollToTop()
             accessOpen = false
             searching = true
         }
     }
 
     // MARK: Models
-
-    private var groups: [Group] {
-        let searching = !query.trimmingCharacters(in: .whitespaces).isEmpty
-        let choices = target.choices.filter { searching || agent == nil || $0.account.agent == agent }
-        let candidates = choices.flatMap { choice in choice.models.map { (choice, $0) } }
-        let found = searching
-            ? Self.found(query, in: candidates.map { choice, model in [model.name, model.shortName, choice.account.name, choice.account.agent.name, choice.provider ?? ""] })
-            : Set(candidates.indices)
-        var index = 0
-        var offset = 0
-        return choices.compactMap { choice in
-            let rows = choice.models.compactMap { model -> Row? in
-                defer { offset += 1 }
-                guard found.contains(offset) else { return nil }
-                defer { index += 1 }
-                return Row(account: choice.account, model: model, index: index)
-            }
-            guard !rows.isEmpty else { return nil }
-            let next = target.server?.nextAccounts[choice.account.id]
-            return Group(choices: choice, windows: choice.windows(on: target.server), next: next, rows: rows)
-        }
-    }
-
-    /// Which rows the core's search finds: each word in a row's texts, in any order.
-    private static func found(_ query: String, in rows: [[String]]) -> Set<Int> {
-        let request: [String: Any] = ["query": query, "rows": rows]
-        guard let data = try? JSONSerialization.data(withJSONObject: request), let json = String(data: data, encoding: .utf8),
-              let answer = json.withCString({ motile_model_search($0) }) else { return [] }
-        defer { motile_free_string(answer) }
-        let indices = (try? JSONDecoder().decode([Int].self, from: Data(String(cString: answer).utf8))) ?? []
-        return Set(indices)
-    }
 
     /// The agents with models here, Claude Code's first.
     private var agents: [Agent] {
@@ -367,8 +424,9 @@ struct ModelPicker: View {
                     .button(.highlight(radius: DropdownList.lightRadius, selected: query.isEmpty && agent == shown, inset: Self.railLight)) {
                         agent = shown
                         query = ""
-                        column = .model
-                        navigators[.model, default: Navigator()].set(0)
+                        light.column = .model
+                        light.navigators[.model, default: Navigator()].set(0)
+                        scrollToTop()
                         searching = true
                     }
                     .tooltip(shown.name)
@@ -389,8 +447,10 @@ struct ModelPicker: View {
                 .font(DropdownList.font)
                 .focused($searching)
                 .onChange(of: query) {
-                    column = .model
-                    navigators[.model, default: Navigator()].highlightFirst(groups.flatMap(\.rows).map(Self.item))
+                    light.column = .model
+                    listing.follow(target, agent: agent, query: query)
+                    light.navigators[.model, default: Navigator()].highlightFirst(listing.items)
+                    scrollToTop()
                 }
                 .onLineNavigate { key, mode in navigate(key, mode: mode, rows: rows, settings: settings) }
         }
@@ -401,37 +461,36 @@ struct ModelPicker: View {
         .background { TypingArea { searching = true } }
     }
 
-    private func list(_ groups: [Group]) -> some View {
-        let items = groups.flatMap(\.rows).map(Self.item)
-        return ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(groups) { group in
-                        if group.id != groups.first?.id {
-                            sectionDivider
-                        }
-                        header(group)
-                        ForEach(group.rows) { row in
-                            modelRow(row, items: items)
-                        }
-                    }
-                    if groups.isEmpty {
-                        Text("No model matches")
-                            .foregroundStyle(Color.themeMutedForeground)
-                            .dropdownRow()
-                    }
+    private func list(_ listing: Listing) -> some View {
+        let rows = listing.rows
+        return RecycledList(
+            items: listing.entries, height: \.height, topInset: DropdownList.edges.top, bottomInset: DropdownList.edges.bottom, showsScroller: false,
+            scrollTarget: scrollTarget.flatMap { $0 == 0 ? listing.entries.first?.id : rows.indices.contains($0) ? rows[$0].id : nil }
+        ) { entry in
+            Group {
+                switch entry.kind {
+                case .header(let header):
+                    self.header(header)
+                case .row(let row):
+                    modelRow(row, items: listing.items)
+                case .empty:
+                    Text("No model matches")
+                        .foregroundStyle(Color.themeMutedForeground)
+                        .dropdownRow()
                 }
-                .padding(DropdownList.edges)
             }
-            .scrollIndicators(.never)
-            .fadesHiddenEdges()
-            .onChange(of: scrollTarget) { _, target in
-                guard let target else { return }
-                scrollTarget = nil
-                guard column == .model, let row = groups.flatMap(\.rows).first(where: { $0.index == target }) else { return }
-                proxy.scrollTo(row.id)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, DropdownList.edges.leading)
+            .padding(.trailing, DropdownList.edges.trailing)
+            .frame(height: entry.height)
+            .id(entry.id)
         }
+    }
+
+    /// Forgets the last target first, as the list may have been scrolled away from it since.
+    private func scrollToTop() {
+        scrollTarget = nil
+        DispatchQueue.main.async { scrollTarget = 0 }
     }
 
     /// Between two sections, as far from the last row's words as from the next title's, which has
@@ -439,11 +498,33 @@ struct ModelPicker: View {
     private var sectionDivider: some View {
         ThemeDivider()
             .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
+            .padding(.top, Self.dividerRoom.above)
+            .padding(.bottom, Self.dividerRoom.below)
     }
 
-    private func header(_ group: Group) -> some View {
+    private static let dividerRoom = (above: CGFloat(6), below: CGFloat(2))
+    private static let headerTop: CGFloat = 8
+    private static let titleLine = PlatformFont.ui(ControlSize.regular.textSize, weight: .medium).textLineHeight.rounded(.up)
+
+    private static func height(of header: Header) -> CGFloat {
+        let divider = header.divided ? dividerRoom.above + 1 + dividerRoom.below : 0
+        let bars = header.windows.isEmpty ? 0 : headerGap + LimitPill.height
+        return divider + headerTop + titleLine + bars + headerBottom(header)
+    }
+
+    /// The bars stand as far from a lit row as from the words above them.
+    private static func headerBottom(_ header: Header) -> CGFloat {
+        header.windows.isEmpty ? 4 : headerGap + titleDescent - DropdownList.light.top
+    }
+
+    private func header(_ group: Header) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if group.divided { sectionDivider }
+            title(group)
+        }
+    }
+
+    private func title(_ group: Header) -> some View {
         VStack(alignment: .leading, spacing: Self.headerGap) {
             // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
             HStack(spacing: 0) {
@@ -468,24 +549,20 @@ struct ModelPicker: View {
             }
             .font(ControlSize.regular.font)
             .lineLimit(1)
+            .frame(height: Self.titleLine)
             if !group.windows.isEmpty {
                 LimitPills(windows: group.windows)
             }
         }
         .padding(.horizontal, DropdownList.rowPadding)
-        .padding(.top, 8)
-        // The bars stand as far from a lit row as from the words above them.
-        .padding(.bottom, group.windows.isEmpty ? 4 : Self.headerGap + Self.titleDescent - DropdownList.light.top)
-    }
-
-    private static func item(_ row: Row) -> NavItem {
-        NavItem(row.model.shortName)
+        .padding(.top, Self.headerTop)
+        .padding(.bottom, Self.headerBottom(group))
     }
 
     private func modelRow(_ row: Row, items: [NavItem]) -> some View {
-        let chosen = row.model.id == target.model?.id && row.account.id == target.account?.id
+        let chosen = target.runs(row.model, on: row.account)
         let key = target.shortcuts && row.index < 9 ? store.shortcuts.label("modelPicker.jump.\(row.index + 1)", in: store.shortcutContext(composerFocus: false, editableFocus: true)) : nil
-        return HStack(spacing: DropdownList.gap) {
+        let shown = HStack(spacing: DropdownList.gap) {
             AgentIcon(agent: row.model.agent, size: DropdownList.symbol)
             Text(row.model.shortName)
                 .lineLimit(1)
@@ -498,7 +575,9 @@ struct ModelPicker: View {
                 .opacity(chosen ? 1 : 0)
         }
         .dropdownRow()
-        .button(.dropdownLight(lit: isLit(row.index, in: .model))) { choose(row) }
+        return Lit(index: row.index, column: .model, light: light) { lit in
+            shown.button(.dropdownLight(lit: lit)) { choose(row) }
+        }
         .onHover { inside in
             hover(row.index, in: .model, inside: inside, items: items)
         }
@@ -571,7 +650,7 @@ struct ModelPicker: View {
         case .context(let context):
             (context.label, nil, context.isDefault, context == target.context)
         }
-        return HStack(spacing: Self.checkGap) {
+        let shown = HStack(spacing: Self.checkGap) {
             HStack(spacing: DropdownList.gap) {
                 if let symbol {
                     Image(symbol, size: DropdownList.symbol)
@@ -589,7 +668,9 @@ struct ModelPicker: View {
                 .opacity(chosen ? 1 : 0)
         }
         .dropdownRow()
-        .button(.dropdownLight(lit: isLit(index, in: .effort))) { pick(setting) }
+        return Lit(index: index, column: .effort, light: light) { lit in
+            shown.button(.dropdownLight(lit: lit)) { pick(setting) }
+        }
         .onHover { inside in
             hover(index, in: .effort, inside: inside, items: settings.map(Self.item))
         }
@@ -617,7 +698,7 @@ struct ModelPicker: View {
                 contextFill(fill)
             }
             Spacer(minLength: 0)
-            ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, selected: open || column == .access, opens: true, open: open, tint: .themeForeground) {
+            ActionButton(current.label, icon: current.symbol, help: current.detail, variant: .ghost, size: .regular, selected: open || light.column == .access, opens: true, open: open, tint: .themeForeground) {
                 openAccess(!open)
             }
         }
@@ -679,7 +760,7 @@ struct ModelPicker: View {
 
     /// The access column's light counts the access modes only while their menu is open.
     private var litAccess: Access? {
-        guard column == .access, accessOpen, let lit = navigators[.access]?.highlighted,
+        guard light.column == .access, accessOpen, let lit = light.navigators[.access]?.highlighted,
               Access.allCases.indices.contains(lit) else { return nil }
         return Access.allCases[lit]
     }
@@ -699,7 +780,7 @@ struct ModelPicker: View {
 
     private func items(of column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> [NavItem] {
         switch column {
-        case .model: rows.map(Self.item)
+        case .model: listing.items
         case .effort: settings.map(Self.item)
         case .access: accessOpen ? Access.allCases.map { NavItem($0.label) } : [NavItem(target.access.label)]
         }
@@ -708,7 +789,7 @@ struct ModelPicker: View {
     private func chosenIndex(in column: ComposerPickerPart, rows: [Row], settings: [Setting]) -> Int? {
         switch column {
         case .model:
-            rows.firstIndex { $0.model.id == target.model?.id && $0.account.id == target.account?.id }
+            rows.firstIndex { target.runs($0.model, on: $0.account) }
         case .effort:
             settings.firstIndex(of: .effort(target.effort ?? "")) ?? (settings.isEmpty ? nil : 0)
         case .access:
@@ -716,37 +797,34 @@ struct ModelPicker: View {
         }
     }
 
-    private func isLit(_ index: Int, in column: ComposerPickerPart) -> Bool {
-        self.column == column && navigators[column]?.isHighlighted(index) == true
-    }
-
     private func hover(_ index: Int, in column: ComposerPickerPart, inside: Bool, items: [NavItem]) {
         guard inside else {
-            guard self.column == column else { return }
-            return navigators[column, default: Navigator()].leave(index)
+            guard light.column == column else { return }
+            return light.navigators[column, default: Navigator()].leave(index)
         }
-        self.column = column
-        navigators[column, default: Navigator()].hover(index, items: items)
+        light.column = column
+        light.navigators[column, default: Navigator()].hover(index, items: items)
     }
 
     /// Gives the column the keys, on its chosen row.
     private func enter(_ column: ComposerPickerPart, rows: [Row], settings: [Setting], fromKeys: Bool) {
-        self.column = column
+        light.column = column
         let items = items(of: column, rows: rows, settings: settings)
-        navigators[column, default: Navigator()].open(items: items, chosen: chosenIndex(in: column, rows: rows, settings: settings), fromKeys: fromKeys)
+        light.navigators[column, default: Navigator()].open(items: items, chosen: chosenIndex(in: column, rows: rows, settings: settings), fromKeys: fromKeys)
         guard column == .model else { return }
-        scrollTarget = navigators[column]?.highlighted
+        scrollTarget = light.navigators[column]?.highlighted
     }
 
     /// The keys the search passes on: the column's navigator takes them, and → and ← go between
     /// the columns. While the access menu is open, they go through its modes instead.
     private func navigate(_ key: NavKey, mode: NavMode, rows: [Row], settings: [Setting]) -> Bool {
         guard !accessOpen else { return navigateAccess(key) }
+        let column = light.column
         let items = items(of: column, rows: rows, settings: settings)
-        switch navigators[column, default: Navigator()].key(key, items: items, mode: mode) {
+        switch light.navigators[column, default: Navigator()].key(key, items: items, mode: mode) {
         case .moved:
             guard column == .model else { return true }
-            scrollTarget = navigators[.model]?.highlighted
+            scrollTarget = light.navigators[.model]?.highlighted
         case .activate(let index):
             pick(index, in: column, rows: rows, settings: settings)
         case .close:
@@ -771,7 +849,7 @@ struct ModelPicker: View {
         default: step = key
         }
         let items = Access.allCases.map { NavItem($0.label) }
-        switch navigators[.access, default: Navigator()].key(step, items: items, mode: .menu) {
+        switch light.navigators[.access, default: Navigator()].key(step, items: items, mode: .menu) {
         case .moved:
             shownAccess = litAccess
         case .activate(let index):
@@ -786,9 +864,9 @@ struct ModelPicker: View {
 
     private func move(_ by: Int, rows: [Row], settings: [Setting]) {
         let columns: [ComposerPickerPart] = [.model, .effort, .access].filter { !items(of: $0, rows: rows, settings: settings).isEmpty }
-        guard let at = columns.firstIndex(of: column) else { return }
+        guard let at = columns.firstIndex(of: light.column) else { return }
         let next = columns[min(max(at + by, 0), columns.count - 1)]
-        guard next != column else { return }
+        guard next != light.column else { return }
         enter(next, rows: rows, settings: settings, fromKeys: true)
     }
 
