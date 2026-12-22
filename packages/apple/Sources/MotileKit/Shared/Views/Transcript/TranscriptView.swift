@@ -116,6 +116,8 @@ final class TranscriptView: FlippedView, RowOwner {
 
     /// A page has no composer, so its jump buttons sit closer to the bars.
     static let pageJumpButtonGap: CGFloat = 4
+    /// How long a page's jump buttons take to come and to go.
+    private static let jumpFade: TimeInterval = 0.2
     private var jumpGap: CGFloat { startsAtTop ? Self.pageJumpButtonGap : Self.jumpButtonGap }
 
     /// Above the composer, which starts `composerGap` into the inset.
@@ -249,6 +251,13 @@ final class TranscriptView: FlippedView, RowOwner {
     private let jumpButton = SurfaceView()
     private let topButton = SurfaceView()
     private var topArrow: SymbolView?
+    /// Which of the two shows over a page, instead of the chat's rules.
+    private var pageJumps = PageJumps()
+    private var shownPageJump: PageJumps.Way?
+    private var pageMovedAt: TimeInterval = 0
+    private var pageResting = false
+    /// Whether the pointer is on one of the two, which keeps it.
+    private var jumpHovered = false
     /// In the way to the top while it waits for the turns before what is here.
     #if os(iOS)
     private let topSpinner = SpinnerView(size: .lg)
@@ -1353,7 +1362,10 @@ final class TranscriptView: FlippedView, RowOwner {
         #else
         button.fill = Theme.popover
         button.stroke = Theme.borderPopover
-        button.onHover = { [weak button] point in button?.fill = point == nil ? Theme.popover : Theme.borderPopover }
+        button.onHover = { [weak self, weak button] point in
+            button?.fill = point == nil ? Theme.popover : Theme.borderPopover
+            self?.jumpHovered = point != nil
+        }
         button.drop = (.md, .shadow)
         FloatingButtons.add(button)
         let arrow = SymbolView(symbol, size: ControlSize.regular.symbol, tint: Theme.foreground)
@@ -1367,21 +1379,66 @@ final class TranscriptView: FlippedView, RowOwner {
         return arrow
     }
 
-    /// The way to the end shows once the end is out of sight. The way to the top shows a screen
-    /// down a page, and three screens up from the end of a chat, unless something lies over it.
+    /// The way to the end shows once the end is out of sight, and the way to the top three screens
+    /// up from the end, unless something lies over it. A page has rules of its own.
     private func updateJumpButton() {
+        guard !startsAtTop else { return updatePageJumps() }
         let distance = endY - scroller.offsetY
         show(jumpButton, !pinned && !rows.isEmpty && distance >= jumpDistance)
         let atTop = !hasEarlier && scroller.offsetY < viewportHeight
-        let farEnough = startsAtTop || distance >= topDistance
-        show(topButton, !topTaken && !rows.isEmpty && !atTop && farEnough)
+        show(topButton, !topTaken && !rows.isEmpty && !atTop && distance >= topDistance)
+    }
+
+    private func updatePageJumps() {
+        let moved = pageJumps.follow(offset: scroller.offsetY, content: scroller.documentSize.height, screen: viewportHeight)
+        if moved { pageMovedAt = CACurrentMediaTime() }
+        showPageJump()
+        restPageJumps(after: PageJumps.rest)
+    }
+
+    /// Lets the way that shows go once the page has rested, and the pointer isn't on it.
+    private func restPageJumps(after wait: TimeInterval) {
+        guard pageJumps.shown != nil, !pageResting else { return }
+        pageResting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+            guard let self else { return }
+            self.pageResting = false
+            guard !self.jumpHovered else { return self.restPageJumps(after: PageJumps.rest) }
+            let left = self.pageMovedAt + PageJumps.rest - CACurrentMediaTime()
+            guard left <= 0 else { return self.restPageJumps(after: left) }
+            self.pageJumps.rested()
+            self.showPageJump()
+        }
+    }
+
+    private func showPageJump() {
+        let way = rows.isEmpty || (topTaken && pageJumps.shown == .top) ? nil : pageJumps.shown
+        guard way != shownPageJump else { return }
+        shownPageJump = way
+        fade(topButton, shown: way == .top)
+        fade(jumpButton, shown: way == .bottom)
+    }
+
+    private func fade(_ button: SurfaceView, shown: Bool) {
+        guard shown || !button.isHidden else { return }
+        if button.isHidden { button.opacity = 0 }
+        show(button, true)
+        button.fade(to: shown ? 1 : 0, duration: Self.jumpFade)
+        guard !shown else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.jumpFade) { [weak self, weak button] in
+            guard let self, let button else { return }
+            let back = button === self.topButton ? self.shownPageJump == .top : self.shownPageJump == .bottom
+            if !back { self.show(button, false) }
+        }
     }
 
     private func show(_ button: SurfaceView, _ shown: Bool) {
         guard shown == button.isHidden else { return }
         button.isHidden = !shown
         #if os(macOS)
-        if !shown { button.fill = Theme.popover }
+        guard !shown else { return }
+        button.fill = Theme.popover
+        jumpHovered = false
         #endif
     }
 

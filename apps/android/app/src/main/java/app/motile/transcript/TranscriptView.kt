@@ -1,7 +1,11 @@
 package app.motile.transcript
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -104,6 +108,7 @@ import app.motile.theme.Palette
 import app.motile.theme.Theme
 import app.motile.theme.symbolSide
 import app.motile.ui.Icon
+import app.motile.ui.Appearing
 import app.motile.ui.JumpButton
 import app.motile.ui.drawFace
 import app.motile.ui.Text
@@ -813,13 +818,12 @@ fun TranscriptView(
                 remaining >= max(with(density) { 100.dp.toPx() }, state.layoutInfo.viewportSize.height / 4f)
             }
         }
-        // A screen down a page, three screens up from the end of a chat, unless the view is at the thread's top already.
         val heights = remember(model) { RowHeights() }
-        val topJumps by remember(follower, state, entries, startsAtTop) {
+        val hidden = remember(follower, state, entries) {
             derivedStateOf {
-                if (model.rows.isEmpty()) return@derivedStateOf false
+                if (model.rows.isEmpty()) return@derivedStateOf null
                 val info = state.layoutInfo
-                val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf false
+                val first = info.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf null
                 val last = info.visibleItemsInfo.last()
                 heights.note(info)
                 val keys = { index: Int -> entryKey(entries[index]) }
@@ -827,21 +831,46 @@ fun TranscriptView(
                 // The layout is the last one's, of more entries than there are once earlier rows were trimmed.
                 val above = heights.between(keys, 0, min(first.index, entries.size)) - first.offset
                 val below = last.offset + last.size - info.viewportEndOffset + heights.between(keys, last.index + 1, entries.size)
-                val atTop = !model.earlier && above < viewport
-                !atTop && (startsAtTop || below >= viewport * 3)
+                Hidden(above, below, viewport)
             }
         }
+        // Three screens up from the end, unless the view is at the thread's top already.
+        val topJumps by remember(hidden) {
+            derivedStateOf {
+                val (above, below, viewport) = hidden.value ?: return@derivedStateOf false
+                (model.earlier || above >= viewport) && below >= viewport * 3
+            }
+        }
+        val pageJumps = remember(model, resets) { PageJumps(turn = with(density) { 24.dp.toPx() }) }
+        if (startsAtTop) {
+            // A page that refreshes under a resting viewport doesn't start the wait over.
+            val latest by rememberUpdatedState(hidden)
+            LaunchedEffect(pageJumps) {
+                snapshotFlow { latest.value?.above }.collectLatest {
+                    val (above, below, viewport) = latest.value ?: return@collectLatest
+                    pageJumps.follow(above, below, viewport)
+                    delay(PageJumps.REST)
+                    pageJumps.rested()
+                }
+            }
+        }
+        val fade = tween<Float>(PageJumps.FADE)
         val jumpGap = if (startsAtTop) TranscriptView.pageJumpButtonGap else TranscriptView.jumpButtonGap
-        if (topJumps && !topTaken) {
-            JumpButton(
-                Symbol.ArrowUp, "Scroll to top", Modifier.align(Alignment.TopCenter).padding(top = top + jumpGap),
-                pending = follower.loadingStart,
-            ) {
-                scrollToStart()
-            }
+        Appearing(
+            if (startsAtTop) pageJumps.shown == PageJumps.Way.Top && !topTaken else topJumps && !topTaken,
+            Modifier.align(Alignment.TopCenter).padding(top = top + jumpGap),
+            enter = if (startsAtTop) fadeIn(fade) else EnterTransition.None,
+            exit = if (startsAtTop) fadeOut(fade) else ExitTransition.None,
+        ) {
+            JumpButton(Symbol.ArrowUp, "Scroll to top", Modifier, pending = follower.loadingStart) { scrollToStart() }
         }
-        if (jumps) {
-            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom, jumpGap))) {
+        Appearing(
+            if (startsAtTop) pageJumps.shown == PageJumps.Way.Bottom else jumps,
+            Modifier.align(Alignment.BottomCenter).padding(bottom = TranscriptView.jumpButtonBottom(bottom, jumpGap)),
+            enter = if (startsAtTop) fadeIn(fade) else EnterTransition.None,
+            exit = if (startsAtTop) fadeOut(fade) else ExitTransition.None,
+        ) {
+            JumpButton(Symbol.ArrowDown, "Scroll to end", Modifier) {
                 follower.pinned = true
                 follower.userScrolling = false
                 follower.revealed = null
@@ -853,6 +882,9 @@ fun TranscriptView(
         }
     }
 }
+
+/** How much of the rows is out of sight over the viewport and under it, and how tall the viewport is. */
+private data class Hidden(val above: Float, val below: Float, val viewport: Float)
 
 /** The row the working line goes above: the first of the messages that wait for the agent, which are the last rows, the one on its way among them. Without them it goes under every row. */
 private fun workingIndex(rows: List<RowModel>, pending: List<RowModel>): Int {

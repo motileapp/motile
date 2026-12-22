@@ -41,8 +41,8 @@ reply made up on the spot instead:
   pictures, "show the ui <name>" with that program,
   "use the screen" clicks through the computer use driver the server passes on and says what it
   answered ("for a while" keeps the screen three seconds more),
-  "make a page", "make a diagram page", "make a heatmap page" and "make a shopping page" save a
-  page with `save_page`, "make a broken page" saves one Motile can't draw and then fixes it,
+  "make a page", "make a diagram page", "make a heatmap page", "make a shopping page" and "make a
+  long page" save a page with `save_page`, "make a broken page" saves one Motile can't draw and then fixes it,
   "delete the page" deletes the one changed longest ago, a routine's run ("The routine "…"
   runs now") calls `nothing_new` when it says "nothing", fails when it says "fail", runs greet.py,
   asking first under supervised access, when it says "greet.py", updates the CI health page when it
@@ -2869,6 +2869,11 @@ PAGES = {
                                 f'{{date: "{datetime.date(2026, 9, 7) + datetime.timedelta(days=day)}", value: {(day * 7) % 5}}}'
                                 for day in range(84)) + ']'),
     "make a shopping page": ("shopping-list", "Random shopping list", "Shuffle for a new list", None),
+    "make a long page": ("changelog", "Changelog", "Every release so far",
+                         "root = Col([" + ", ".join(f"r{n}" for n in range(120, 0, -1)) + "])\n" + "\n".join(
+                             f'r{n} = Card([Title("Version 1.{n}", "md"), Caption("Release {n}"), '
+                             f'Text("Fixes the {n % 7 + 2} problems the last one had, and starts faster.")])'
+                             for n in range(120, 0, -1))),
 }
 
 
