@@ -90,7 +90,10 @@ import app.motile.theme.Theme
 import app.motile.theme.at
 import app.motile.theme.symbolSide
 import app.motile.theme.value
+import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
@@ -390,6 +393,8 @@ fun ControlLabel(
     /**
      * Where set, how far its pieces are laid out compact: at 1 its icon, `detail`, `detailMark` and place side by side
      * without its words and dots, at 0 among them, and in between on their way, so that they slide between the two.
+     * Where there is too little room its title loses what follows its first dot, then is cut short, then its
+     * place is, and its symbols always stay.
      */
     compactness: Float? = null,
 ) {
@@ -522,19 +527,22 @@ private fun ControlWords(
 
 /** What a piece of a compact label is, in their order. */
 private enum class LabelPiece {
-    Icon, Title, DetailDot, Detail, Mark, PlaceDot, Place;
+    /** The title is its name, the gateway's symbol and the account. */
+    Icon, Title, Gateway, Account, DetailDot, Detail, Mark, PlaceDot, Place;
 
     /** Shown only among the words. */
-    val wordy get() = this == Title || this == DetailDot || this == PlaceDot
+    val wordy get() = this == Title || this == Gateway || this == Account || this == DetailDot || this == PlaceDot
 }
 
 private val COMPACT_GAP = 4.dp
 private val PLACE_GAP = 6.dp
+private val LEAST_TITLE = 48.dp
 
 /**
  * A label's pieces in their order. Among the words, as a line of text with the icon `gap` before it. Compact, the
  * words and dots take no room and fade, the rest are [COMPACT_GAP] apart and the place [PLACE_GAP] from what is
- * before it. In between, each piece is on its way from one place to the other.
+ * before it. In between, each piece is on its way from one place to the other. In too little room the account goes, then
+ * the title narrows to [LEAST_TITLE], then the place narrows.
  */
 @Composable
 private fun LabelPieces(
@@ -551,10 +559,15 @@ private fun LabelPieces(
             is ControlIcon.Pictures -> Box(Modifier.layoutId(LabelPiece.Icon)) { icon.content() }
             null -> Unit
         }
-        Text(
-            words(title, null, proxied, pinned, dot), Modifier.layoutId(LabelPiece.Title).then(wordy), style = font, maxLines = 1,
-            inlineContent = if (proxied) GatewayMark.content(LocalForeground.current, size.textSize, markSize) else emptyMap(),
-        )
+        val name = title.substringBefore(" · ")
+        Text(name, Modifier.layoutId(LabelPiece.Title).then(wordy), style = font, maxLines = 1)
+        if (proxied) {
+            Text(
+                AnnotatedString(" ") + AnnotatedString("").proxied(true, pinned), Modifier.layoutId(LabelPiece.Gateway).then(wordy),
+                style = font, maxLines = 1, inlineContent = GatewayMark.content(LocalForeground.current, size.textSize, markSize),
+            )
+        }
+        if (name != title) Text(dotted(title.removePrefix(name), dot), Modifier.layoutId(LabelPiece.Account).then(wordy), style = font, maxLines = 1)
         if (detail != null) {
             Text(" · ", Modifier.layoutId(LabelPiece.DetailDot).then(wordy), style = font, color = dot, maxLines = 1)
             Icon(detail, size.smallSymbol, Modifier.layoutId(LabelPiece.Detail), color = muted)
@@ -564,12 +577,13 @@ private fun LabelPieces(
             Text(" · ", Modifier.layoutId(LabelPiece.PlaceDot).then(wordy), style = font, color = dot, maxLines = 1)
             Text(place, Modifier.layoutId(LabelPiece.Place), style = font, color = muted, maxLines = 1)
         }
-    }) { measurables, _ ->
-        val pieces = measurables.map { it.layoutId as LabelPiece }
-        val placeables = measurables.map { it.measure(Constraints()) }
-        val height = placeables.maxOfOrNull { it.height } ?: 0
+    }) { measurables, constraints ->
+        val room = if (constraints.hasBoundedWidth) constraints.maxWidth else Int.MAX_VALUE
+        var shown = measurables
+        var pieces = shown.map { it.layoutId as LabelPiece }
+        var widths = shown.map { it.maxIntrinsicWidth(Constraints.Infinity) }.toIntArray()
         fun lineUp(compact: Boolean): Pair<Float, FloatArray> {
-            val xs = FloatArray(placeables.size)
+            val xs = FloatArray(widths.size)
             var x = 0f
             var last: LabelPiece? = null
             for (index in pieces.indices.sortedBy { pieces[it] }) {
@@ -587,14 +601,31 @@ private fun LabelPieces(
                     }
                 }
                 xs[index] = x
-                x += placeables[index].width
+                x += widths[index]
                 last = piece
             }
             return x to xs
         }
-        val (fullWidth, full) = lineUp(compact = false)
-        val (compactWidth, compact) = lineUp(compact = true)
-        layout(lerp(fullWidth, compactWidth, compactness).roundToInt(), height) {
+        fun fullWidth() = ceil(lineUp(compact = false).first).toInt()
+        fun width() = ceil(lerp(lineUp(compact = false).first, lineUp(compact = true).first, compactness)).toInt()
+        fun narrow(piece: LabelPiece, least: Int, over: Int) {
+            val index = pieces.indexOf(piece)
+            if (index >= 0 && over > 0) widths[index] = max(min(widths[index], least), widths[index] - over)
+        }
+        if (fullWidth() > room) {
+            val kept = pieces.indices.filter { pieces[it] != LabelPiece.Account }
+            shown = kept.map { shown[it] }
+            widths = kept.map { widths[it] }.toIntArray()
+            pieces = kept.map { pieces[it] }
+        }
+        narrow(LabelPiece.Title, LEAST_TITLE.roundToPx(), over = fullWidth() - room)
+        narrow(LabelPiece.Place, 0, over = width() - room)
+        val placeables = shown.mapIndexed { index, measurable -> measurable.measure(Constraints(maxWidth = widths[index])) }
+        placeables.forEachIndexed { index, placeable -> widths[index] = placeable.width }
+        val height = placeables.maxOfOrNull { it.height } ?: 0
+        val (_, full) = lineUp(compact = false)
+        val (_, compact) = lineUp(compact = true)
+        layout(width(), height) {
             placeables.forEachIndexed { index, placeable ->
                 placeable.place(lerp(full[index], compact[index], compactness).roundToInt(), (height - placeable.height) / 2)
             }
