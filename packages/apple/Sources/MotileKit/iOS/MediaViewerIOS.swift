@@ -161,6 +161,7 @@ struct MediaViewer: View {
         .padding(.horizontal, 16)
         .padding(.top, Self.barGap)
         .shown(buttonsShown(item), closing: presentation.closing, edge: .top, screenBottom: screenBottom)
+        .inside(presentation.safeArea, alignment: .top)
     }
 
     /// What else can be done with an image or a video of the open thread.
@@ -201,6 +202,7 @@ struct MediaViewer: View {
             .padding(.trailing, 16)
             .padding(.bottom, Self.barGap)
             .shown(buttonsShown(item), closing: presentation.closing, edge: .bottom, screenBottom: screenBottom)
+            .inside(presentation.safeArea, alignment: .bottomTrailing)
         }
     }
 
@@ -320,6 +322,13 @@ struct MediaViewer: View {
 }
 
 private extension View {
+    /// Laid out inside `safeArea` of the whole screen, wherever a pull has moved the viewer.
+    func inside(_ safeArea: EdgeInsets, alignment: Alignment = .center) -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: alignment)
+            .padding(safeArea)
+            .ignoresSafeArea(.container)
+    }
+
     /// Hidden with a tap, the buttons fade as they slide on Telegram's curves to just past their edge
     /// of the screen. As the viewer is pulled or closes, they only fade.
     func shown(_ shown: Bool, closing: Bool, edge: VerticalEdge, screenBottom: CGFloat) -> some View {
@@ -539,6 +548,7 @@ private struct MediaPage: View {
         case .video(let player):
             PlayerView(player: player)
                 .padding(.vertical, MediaViewer.videoRoom)
+                .inside(presentation.safeArea)
         case .other(let url):
             VStack(spacing: 14) {
                 Text("This video can't be played here.")
