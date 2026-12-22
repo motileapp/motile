@@ -6738,6 +6738,12 @@ impl Hub {
                 store.save_thread(&live.stored)?;
                 self.announce(&live.stored.thread);
             }
+            AgentEvent::SessionBlocked => {
+                self.forget_session(live)?;
+                if let Some(run) = &mut live.run {
+                    run.stale = true;
+                }
+            }
             AgentEvent::SignedOut => {
                 if let Some(run) = &mut live.run {
                     run.signed_out = true;
@@ -6813,13 +6819,7 @@ impl Hub {
     /// The session the agent was told to resume isn't there. The turn starts again once, in a new
     /// session that is told what was said.
     fn session_missing(&self, live: &mut Live) -> anyhow::Result<()> {
-        self.change_session(&live.stored.thread, |session| {
-            session.session_id = None;
-            session.pending_through = None;
-            session.context_used = None;
-        })?;
-        live.stored.session_id = None;
-        self.refresh_context(live)?;
+        self.forget_session(live)?;
         let again = live.turn.as_ref().filter(|turn| !turn.retried && !turn.accepted);
         live.retry = again.map(|turn| turn.prompt.clone());
         if let Some(run) = &mut live.run {
@@ -6831,6 +6831,17 @@ impl Hub {
             live.append(&self.store, ItemKind::Error { message: message.to_string(), sign_in: None })?;
         }
         Ok(())
+    }
+
+    /// Has the next turn start a new session, told what was said.
+    fn forget_session(&self, live: &mut Live) -> rusqlite::Result<()> {
+        self.change_session(&live.stored.thread, |session| {
+            session.session_id = None;
+            session.pending_through = None;
+            session.context_used = None;
+        })?;
+        live.stored.session_id = None;
+        self.refresh_context(live)
     }
 
     /// Tells the clients how many of the agents the thread's agent started in its own session, or

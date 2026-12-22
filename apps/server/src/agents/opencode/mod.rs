@@ -29,6 +29,10 @@ const FORM: &str = "form:";
 /// How the id of the request that answers an approval starts, before the approval's.
 const ANSWER: &str = "answer:";
 
+/// The limit of OpenCode's free models. It goes on refusing the session it stopped after it has
+/// reset, and says a later reset each time it is asked.
+const FREE_LIMIT: &str = "provider.free-limit";
+
 const DECLINED: &str = "The user declined this request.";
 const DISMISSED: &str = "The user dismissed this question. Continue without an answer.";
 
@@ -200,7 +204,8 @@ fn usage(model: &str, step: &Value) -> Option<ModelUsage> {
 /// When the usage limit that a turn failed at resets, if it says. `None` when it failed for
 /// something else, as with a balance that ran out, which waiting doesn't help.
 fn limit_reset(error: &Value) -> Option<Option<f64>> {
-    const LIMITS: [&str; 7] = [
+    const LIMITS: [&str; 8] = [
+        FREE_LIMIT,
         "provider.quota",
         "provider.rate-limit",
         "provider.go-limit",
@@ -215,6 +220,9 @@ fn limit_reset(error: &Value) -> Option<Option<f64>> {
     if !named && !(message.starts_with("You've hit your ") && message.contains("limit")) {
         return None;
     }
+    if blocks_session(error) {
+        return Some(None);
+    }
     let body = &error["response"]["body"];
     let body = body.as_str().and_then(|body| serde_json::from_str::<Value>(body).ok()).unwrap_or_else(|| body.clone());
     let in_body = body["error"]["resets_at"].as_f64();
@@ -224,6 +232,11 @@ fn limit_reset(error: &Value) -> Option<Option<f64>> {
     });
     let after = error["retryAfterMs"].as_f64().map(|after| motile_protocol::now() + after / 1000.0);
     Some(in_body.or(in_message).or(after))
+}
+
+/// Whether the session that failed takes no more turns, though a new one would.
+fn blocks_session(error: &Value) -> bool {
+    error["type"] == FREE_LIMIT
 }
 
 #[cfg(test)]
@@ -294,5 +307,8 @@ mod tests {
         let answered = json!({"type": "provider.chatgpt-limit", "message": "", "response": {"body": body}});
         assert_eq!(limit_reset(&answered), Some(Some(1_798_000_000.0)));
         assert_eq!(limit_reset(&json!({"type": "provider.auth", "message": "No key"})), None);
+        let free =
+            json!({"type": "provider.free-limit", "message": "Free usage limit reached.", "retryAfterMs": 60_000});
+        assert_eq!(limit_reset(&free), Some(None), "the reset it says moves");
     }
 }
