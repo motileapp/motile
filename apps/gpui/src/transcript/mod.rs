@@ -11,6 +11,7 @@ pub mod mention_cards;
 pub mod model;
 pub mod openui;
 pub mod page;
+pub mod page_jumps;
 pub mod prose;
 pub mod quotes;
 pub mod rows;

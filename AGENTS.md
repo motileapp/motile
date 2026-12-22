@@ -553,7 +553,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
 | "ask a background agent" (a bot) | Starts an agent in the background and ends its turn; once the agent reports, wakes by itself with no message of the user's, runs a command and says what it found; "and check again" has it start another agent first |
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
-| "make a page", "make a diagram page", "make a heatmap page", "make a shopping page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`), "Random shopping list" (`fixtures/openui/shopping-list.oui`) |
+| "make a page", "make a diagram page", "make a heatmap page", "make a shopping page", "make a long page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`), "Random shopping list" (`fixtures/openui/shopping-list.oui`), "Changelog" (120 cards, to scroll) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |

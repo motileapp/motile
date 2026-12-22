@@ -7,6 +7,8 @@ use crate::ui::{Spinner, icons};
 /// A jump button floats this far from the edge of the rows it goes to: above the composer, or above
 /// the transcript's end without one, and as far under the top bar.
 pub const JUMP_BUTTON_GAP: f32 = 10.;
+/// A page has no composer, so its jump buttons sit closer to the bars.
+pub const PAGE_JUMP_BUTTON_GAP: f32 = 4.;
 pub const JUMP_BUTTON_SIDE: f32 = 32.;
 
 /// A round button over rows with an arrow, which goes to their top or their end, and keeps the
