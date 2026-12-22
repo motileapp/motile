@@ -534,8 +534,11 @@ impl Tools {
         answered(created.await)
     }
 
-    /// Lists your server's threads, the last active first, or with `query` those whose messages
-    /// have its words, the best first, each with what agent_status says of its work.
+    /// Lists your server's threads, the last active first, or searches them with `query`, by their
+    /// titles and what was said in them, the best first. Each comes with what agent_status says of
+    /// its work, and one found by a message with `found`: an excerpt of its best message, and the
+    /// `item_id` and `position` to read it at with read_thread. For what came around it, give
+    /// read_thread an `after` some way before the position.
     #[tool(name = "list_threads", annotations(title = "List threads", read_only_hint = true))]
     async fn list_threads(
         &self,
@@ -1221,9 +1224,11 @@ pub struct ListThreads {
     pub server: Option<String>,
     /// Only the threads of this project, by its id, name or folder.
     pub project: Option<String>,
-    /// Only the threads whose messages have every word of it, the best first.
+    /// Only the threads with every word of it in their title or in one of their messages, in any
+    /// order. A few telling words find more than a sentence. Messages are only searched with a word
+    /// of three letters or more.
     pub query: Option<String>,
-    /// Archived threads too.
+    /// Archived threads too, which finished work often is in.
     #[serde(default)]
     pub archived: bool,
     /// The threads agents started too, which the user's sidebar doesn't list.

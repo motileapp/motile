@@ -1,4 +1,4 @@
-//! The sidebar's search through the threads' messages, by their index (`item_search` and
+//! The sidebar's and the agents' search through the threads' messages, by their index (`item_search` and
 //! `copied_item_search`): the newest messages with every word long enough for it, narrowed by the
 //! shorter words, then graded and ranked as `motile_protocol::search` grades them.
 
@@ -18,6 +18,7 @@ const CANDIDATE_LIMIT: u32 = 10_000;
 /// A thread's last activity lifts it less by half every two weeks.
 const RECENCY_HALF_LIFE: f64 = 14.0 * 24.0 * 3600.0;
 
+/// Among the threads of ?5, or without it among all but those an agent started.
 const OWN_HITS: &str = "
     SELECT '', items.thread_id, json_extract(items.payload, '$.type'), json_extract(items.payload, '$.text'),
            json_extract(items.payload, '$.created_at'), threads.updated_at, items.id, threads.bot_id,
@@ -28,7 +29,8 @@ const OWN_HITS: &str = "
     WHERE item_search MATCH ?1
       AND item_search.rowid >= coalesce(
           (SELECT rowid FROM item_search WHERE item_search MATCH ?1 ORDER BY rowid DESC LIMIT 1 OFFSET ?3), 0)
-      AND threads.parent_thread IS NULL
+      AND CASE WHEN ?5 IS NULL THEN threads.parent_thread IS NULL
+               ELSE threads.id IN (SELECT value FROM json_each(?5)) END
       AND NOT EXISTS (SELECT 1 FROM json_each(?2) AS token
                       WHERE instr(lower(json_extract(items.payload, '$.text')), token.value) = 0)
     ORDER BY item_search.rowid DESC
@@ -89,15 +91,10 @@ impl Store {
         limit: u32,
         removed: &[String],
     ) -> rusqlite::Result<Vec<ThreadMatch>> {
-        let tokens = search::tokens(query);
-        if tokens.long.is_empty() {
-            return Ok(Vec::new());
-        }
-        let phrases: Vec<String> =
-            tokens.long.iter().map(|token| format!("\"{}\"", token.replace('"', "\"\""))).collect();
-        let (phrases, short) = (phrases.join(" "), serde_json::to_string(&tokens.short).unwrap_or_default());
+        let Some((phrases, short)) = indexed(query) else { return Ok(Vec::new()) };
         let connection = self.reader();
-        let mut found = hits(&connection, OWN_HITS, rusqlite::params![phrases, short, CANDIDATE_LIMIT - 1, HIT_LIMIT])?;
+        let params = rusqlite::params![phrases, short, CANDIDATE_LIMIT - 1, HIT_LIMIT, None::<String>];
+        let mut found = hits(&connection, OWN_HITS, params)?;
         if !removed.is_empty() {
             let removed = serde_json::to_string(removed).unwrap_or_default();
             let params = rusqlite::params![phrases, short, CANDIDATE_LIMIT - 1, HIT_LIMIT, removed];
@@ -106,6 +103,27 @@ impl Store {
         drop(connection);
         Ok(rank(found, &Matcher::new(query), limit as usize, motile_protocol::now()))
     }
+
+    /// Those of `threads` with every word of `query` in a message, as `search_threads_with` finds
+    /// and ranks them, the threads an agent started included.
+    pub fn search_among(&self, query: &str, threads: &[&str]) -> rusqlite::Result<Vec<ThreadMatch>> {
+        let Some((phrases, short)) = indexed(query) else { return Ok(Vec::new()) };
+        let among = serde_json::to_string(threads).unwrap_or_default();
+        let params = rusqlite::params![phrases, short, CANDIDATE_LIMIT - 1, HIT_LIMIT, among];
+        let found = hits(&self.reader(), OWN_HITS, params)?;
+        Ok(rank(found, &Matcher::new(query), threads.len(), motile_protocol::now()))
+    }
+}
+
+/// The words of `query` the index looks up, as it takes them, and the shorter ones that narrow
+/// what it finds. Nothing when every word is too short for it.
+fn indexed(query: &str) -> Option<(String, String)> {
+    let tokens = search::tokens(query);
+    if tokens.long.is_empty() {
+        return None;
+    }
+    let phrases: Vec<String> = tokens.long.iter().map(|token| format!("\"{}\"", token.replace('"', "\"\""))).collect();
+    Some((phrases.join(" "), serde_json::to_string(&tokens.short).unwrap_or_default()))
 }
 
 fn hits(connection: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<Vec<Hit>> {
@@ -297,6 +315,22 @@ mod tests {
 
         store.connection().execute("UPDATE threads SET parent_thread = 'old' WHERE id = 'new'", []).unwrap();
         assert_eq!(found(&store, "100_ok"), []);
+    }
+
+    #[test]
+    fn a_search_among_threads_finds_only_those_and_the_ones_an_agent_started() {
+        let (_folder, store) = store_with_threads(&[
+            ("old", 1, serde_json::json!({"type": "assistant", "text": "The deploy failed"})),
+            ("new", 1, serde_json::json!({"type": "assistant", "text": "The deploy is green"})),
+        ]);
+        store.connection().execute("UPDATE threads SET parent_thread = 'old' WHERE id = 'new'", []).unwrap();
+        let among = |threads: &[&str]| -> Vec<String> {
+            store.search_among("deploy", threads).unwrap().into_iter().map(|found| found.thread_id).collect()
+        };
+
+        assert_eq!(among(&["new", "old"]), ["new", "old"]);
+        assert_eq!(among(&["new"]), ["new"]);
+        assert_eq!(among(&[]), [] as [&str; 0]);
     }
 
     #[test]
