@@ -2091,6 +2091,16 @@ pub fn card_default(element: Div, cx: &App) -> Div {
     card(element, Radius::LG, cx)
 }
 
+/// The room between the cards of a stack.
+pub const CARD_STACK_GAP: f32 = 3.;
+
+/// One of a stack of cards: only the stack's outer corners are rounded.
+pub fn stacked_card(element: Div, first: bool, last: bool, cx: &App) -> Div {
+    card(element, 0., cx)
+        .when(first, |card| card.rounded_t(px(Radius::LG)))
+        .when(last, |card| card.rounded_b(px(Radius::LG)))
+}
+
 /// One row of a card that a list lays out a row at a time: the card's top edge on its first row,
 /// its bottom edge on its last, and its sides on every one.
 pub fn card_slice(element: Div, top: bool, bottom: bool, cx: &App) -> Div {

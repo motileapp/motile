@@ -660,8 +660,8 @@ struct SettingsPage: View {
         }
     }
 
-    /// Each server's agents, a card for each server: their versions and updates, and under each
-    /// agent the accounts it works with.
+    /// Each server's agents under its name, a card for each agent: its version and update, and
+    /// the accounts it works with.
     @ViewBuilder private var agentAccounts: some View {
         if store.servers.isEmpty {
             SettingsNote("Your agents and the accounts they work with are set on each of your servers, once you have one.")
@@ -673,10 +673,9 @@ struct SettingsPage: View {
             ) {
                 VStack(spacing: 24) {
                     ForEach(store.servers) { server in
-                        VStack(spacing: 0) {
+                        VStack(spacing: 8) {
                             agents(of: server)
                         }
-                        .card()
                     }
                 }
             }
@@ -684,14 +683,11 @@ struct SettingsPage: View {
     }
 
     @ViewBuilder private func agents(of server: Server) -> some View {
-        SettingsRow {
-            HStack(spacing: 8) {
-                Image(.server, size: .md)
-                Text(server.name)
-                    .font(.ui(.sm, weight: .medium))
-            }
-            .foregroundStyle(Color.themeForeground)
-        } controls: { _ in
+        HStack(spacing: 8) {
+            Image(.server, size: .md)
+            Text(server.name)
+                .font(.ui(.sm, weight: .medium))
+            Spacer(minLength: 12)
             let behind = server.agentsBehind
             if behind.count > 1 {
                 ActionButton(
@@ -708,24 +704,37 @@ struct SettingsPage: View {
                     .foregroundStyle(Color.themeMutedForeground)
             }
         }
-        ForEach(server.agentReleases) { release in
-            ThemeDivider()
-            agentRow(release, on: server)
-            if server.accountsUnavailable == nil, release.version != nil {
-                ForEach(server.accounts(of: release.agent)) { account in
-                    // Its line starts where its name does, under its agent's.
-                    ThemeDivider()
-                        .padding(.leading, settingsInset + IconSize.md.rawValue + settingsRowSpacing)
-                    accountRow(account, on: server)
+        .foregroundStyle(Color.themeForeground)
+        .padding(.horizontal, 4)
+        .frame(minHeight: ControlSize.large.height)
+        let releases = server.agentReleases
+        VStack(spacing: cardStackGap) {
+            ForEach(releases) { release in
+                VStack(spacing: 0) {
+                    agentRow(release, on: server)
+                    if server.accountsUnavailable == nil, release.version != nil {
+                        accountRows(server.accounts(of: release.agent), on: server)
+                    }
                 }
+                .stackedCard(first: release.id == releases.first?.id, last: release.id == releases.last?.id)
             }
+        }
+    }
+
+    /// An agent's accounts under its row, each starting where the agent's name does.
+    private func accountRows(_ accounts: [AgentAccount], on server: Server) -> some View {
+        ForEach(accounts) { account in
+            ThemeDivider()
+                .padding(.leading, account.id == accounts.first?.id ? 0 : settingsNestedInset)
+            accountRow(account, on: server)
+                .padding(.leading, settingsNestedInset - settingsInset)
         }
     }
 
     /// The agent's version, and what updates or installs it.
     private func agentRow(_ release: AgentRelease, on server: Server) -> some View {
         SettingsRow {
-            AgentIcon(agent: release.agent, size: .md, muted: release.version == nil)
+            AgentIcon(agent: release.agent, size: settingsAgentIcon, muted: release.version == nil)
             SettingsLabel(release.agent.name, description: release.settingsDescription, warning: release.failureWarning) {
                 if let failure = release.failure {
                     Text(failure)
@@ -767,11 +776,9 @@ struct SettingsPage: View {
     /// An account of an agent, under the agent's row.
     private func accountRow(_ account: AgentAccount, on server: Server) -> some View {
         SettingsRow {
-            Color.clear.frame(width: IconSize.md.rawValue, height: 1)
             SettingsLabel(
-                account.settingsName,
-                description: account.settingsDescription(isDefault: server.isDefault(account) && account.name != "Default"),
-                proxied: account.gateway, warning: account.signInWarning
+                account.settingsName, description: account.settingsDescription(isDefault: false),
+                mark: server.isDefault(account) && account.name != "Default" ? "Default" : nil, warning: account.signInWarning
             )
         } controls: { half in
             HStack(spacing: 0) {
@@ -911,6 +918,10 @@ let settingsRowHeight: CGFloat = scaled(52)
 /// The room above and below what a row is about.
 let settingsLabelPadding: CGFloat = scaled(10)
 private let settingsRowSpacing: CGFloat = 10
+/// The size of an agent's icon.
+private let settingsAgentIcon = IconSize.md
+/// Where an agent's accounts start: where its name does.
+private let settingsNestedInset = settingsInset + settingsAgentIcon.rawValue + settingsRowSpacing
 /// The room between the buttons of a row.
 let settingsButtonGap: CGFloat = 8
 
@@ -1078,22 +1089,22 @@ struct SettingsLabel<Footer: View>: View {
     var icon: Symbol?
     /// A description that is cut on one line instead of wrapped: a path at its start, a sentence at its end.
     var truncates: Text.TruncationMode?
-    /// What the title names runs through the gateway, which its symbol after it says.
-    var proxied = false
+    /// What sets it apart from the rows beside it, as "Default", in a quiet chip beside the title.
+    var mark: String?
     /// What keeps it from working, in a chip beside the title.
     var warning: String?
     /// What stands under the description.
     @ViewBuilder var footer: Footer
 
     init(
-        _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil, proxied: Bool = false,
-        warning: String? = nil, @ViewBuilder footer: () -> Footer
+        _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil,
+        mark: String? = nil, warning: String? = nil, @ViewBuilder footer: () -> Footer
     ) {
         self.title = title
         self.description = description
         self.icon = icon
         self.truncates = truncates
-        self.proxied = proxied
+        self.mark = mark
         self.warning = warning
         self.footer = footer()
     }
@@ -1109,9 +1120,13 @@ struct SettingsLabel<Footer: View>: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(verbatim: title)
-                        .gatewayMarked(proxied, fontSize: .sm)
                         .font(.ui(.sm, weight: .medium))
                         .foundTitle(lit)
+                    if let mark {
+                        Chip(mark, muted: true, compact: true)
+                            .fixedSize()
+                            .onLine(settingsTitleLine)
+                    }
                     if let warning {
                         Chip(warning, tone: .themeWarning, compact: true)
                             .fixedSize()
@@ -1134,10 +1149,10 @@ struct SettingsLabel<Footer: View>: View {
 
 extension SettingsLabel where Footer == EmptyView {
     init(
-        _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil, proxied: Bool = false,
-        warning: String? = nil
+        _ title: String, description: String? = nil, icon: Symbol? = nil, truncates: Text.TruncationMode? = nil,
+        mark: String? = nil, warning: String? = nil
     ) {
-        self.init(title, description: description, icon: icon, truncates: truncates, proxied: proxied, warning: warning) { EmptyView() }
+        self.init(title, description: description, icon: icon, truncates: truncates, mark: mark, warning: warning) { EmptyView() }
     }
 }
 

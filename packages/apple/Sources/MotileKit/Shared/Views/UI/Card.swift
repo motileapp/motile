@@ -56,9 +56,37 @@ private struct CardSlice: ViewModifier {
     }
 }
 
+/// One of a stack of cards: only the stack's outer corners are rounded.
+private struct StackedCard: ViewModifier {
+    let first: Bool
+    let last: Bool
+
+    private var shape: UnevenRoundedRectangle {
+        let top = first ? Radius.lg : 0
+        let bottom = last ? Radius.lg : 0
+        return UnevenRoundedRectangle(
+            topLeadingRadius: top, bottomLeadingRadius: bottom, bottomTrailingRadius: bottom, topTrailingRadius: top, style: .continuous
+        )
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.surface, .card)
+            .background(Color.themeCard, in: shape)
+            .overlay { shape.strokeBorder(Color.themeBorderCard, lineWidth: 1) }
+    }
+}
+
+/// The room between the cards of a stack.
+let cardStackGap: CGFloat = 3
+
 extension View {
     func card(radius: CGFloat = Radius.lg, coversCorners: Bool = false) -> some View {
         modifier(Card(radius: radius, coversCorners: coversCorners))
+    }
+
+    func stackedCard(first: Bool, last: Bool) -> some View {
+        modifier(StackedCard(first: first, last: last))
     }
 
     func cardSlice(top: Bool, bottom: Bool, radius: CGFloat = Radius.lg) -> some View {

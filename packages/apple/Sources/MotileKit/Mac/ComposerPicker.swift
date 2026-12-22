@@ -178,7 +178,7 @@ struct ModelPickerParts: View {
 /// account's name, in any order. It chooses for its `target`: the composer's or a bot's settings.
 struct ModelPicker: View {
     private static let railWidth: CGFloat = 44
-    private static let listWidth: CGFloat = 272
+    private static let listWidth: CGFloat = 300
     private static let settingsWidth: CGFloat = 200
     private static let checkGap: CGFloat = 12
     private static let height: CGFloat = 348

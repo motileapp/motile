@@ -273,48 +273,29 @@ pub fn label(
     footed_label(title, description, icon, cut, None, cx)
 }
 
-/// A label whose title names what runs through the gateway where `proxied`, which its symbol after
-/// the title says. Such a title is cut on its line rather than wrapped.
-/// `warning` says what keeps it from working, in a chip beside the title that never makes its line taller.
-pub fn proxied_label(
+/// A label with chips beside its title, which never make its line taller: a quiet one with the `mark`
+/// that sets it apart from the rows beside it, as "Default", and one with the `warning` that says what
+/// keeps it from working.
+pub fn chipped_label(
     title: String,
     description: Option<String>,
-    proxied: bool,
-    warning: Option<&'static str>,
-    cx: &App,
-) -> AnyElement {
-    warned_label(title, description, proxied, warning, None, cx)
-}
-
-/// A `proxied_label` with something under its description.
-pub fn warned_label(
-    title: String,
-    description: Option<String>,
-    proxied: bool,
+    mark: Option<&'static str>,
     warning: Option<&'static str>,
     footer: Option<AnyElement>,
     cx: &App,
 ) -> AnyElement {
-    let title = if proxied {
-        crate::ui::proxied(title, crate::ui::GatewayMark::Gateway, TextSize::Sm).into_any_element()
-    } else {
-        title.into_any_element()
-    };
-    let title = match warning {
-        None => title,
-        Some(warning) => {
-            let chip = Chip::new(warning).tone(colors(cx).warning).compact(true).surface(Surface::Card);
-            let past_line = (Chip::COMPACT_HEIGHT - TITLE_LINE).max(0.) / 2.;
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(title)
-                .child(div().flex_shrink_0().my(px(-past_line)).child(chip))
-                .into_any_element()
-        }
-    };
-    titled_label(title, description, None, Cut::Wraps, footer, cx)
+    let chips = [
+        mark.map(|mark| Chip::new(mark).muted(true)),
+        warning.map(|warning| Chip::new(warning).tone(colors(cx).warning)),
+    ];
+    let past_line = (Chip::COMPACT_HEIGHT - TITLE_LINE).max(0.) / 2.;
+    let title = div().flex().items_center().gap(px(6.)).child(title).children(
+        chips
+            .into_iter()
+            .flatten()
+            .map(|chip| div().flex_shrink_0().my(px(-past_line)).child(chip.compact(true).surface(Surface::Card))),
+    );
+    titled_label(title.into_any_element(), description, None, Cut::Wraps, footer, cx)
 }
 
 /// A label with something under its description.

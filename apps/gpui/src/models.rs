@@ -293,9 +293,9 @@ pub fn new_account(agent: Agent) -> AgentAccount {
 
 /// What the app asks of an agent's account.
 pub trait AgentAccountExt {
-    /// Whether it is the default, who is signed in, or how it signs in, and its folder: what the
-    /// settings say of it. None when there is nothing to say, as a chip says it isn't signed in.
-    fn settings_description(&self, is_default: bool) -> Option<String>;
+    /// Who is signed in, or how it signs in, and its folder: what the settings say of it.
+    /// None when there is nothing to say, as a chip says it isn't signed in.
+    fn settings_description(&self) -> Option<String>;
     /// What its chip says beside its name while nothing works until it is signed in.
     fn sign_in_warning(&self) -> Option<&'static str>;
     /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
@@ -344,15 +344,14 @@ impl AgentAccountExt for AgentAccount {
         Some(if self.email.is_none() { "Sign In" } else { "Sign In Again" })
     }
 
-    fn settings_description(&self, is_default: bool) -> Option<String> {
+    fn settings_description(&self) -> Option<String> {
         let who = match self.signed_in_as() {
             _ if self.gateway => Some("Your gateway's accounts".to_string()),
             None if !self.variables.is_empty() => Some("Signs in with its variables".to_string()),
             who => who,
         };
         let folder = (!self.gateway && !self.folder.is_empty()).then(|| self.folder.clone());
-        let parts: Vec<String> =
-            [is_default.then(|| "Default".to_string()), who, folder].into_iter().flatten().collect();
+        let parts: Vec<String> = [who, folder].into_iter().flatten().collect();
         (!parts.is_empty()).then(|| parts.join(" · "))
     }
 
@@ -1843,15 +1842,14 @@ mod tests {
     #[test]
     fn an_account_says_who_is_signed_in() {
         let mut account = new_account(Agent::Claude);
-        assert_eq!(account.settings_description(false), None);
-        assert_eq!(account.settings_description(true).as_deref(), Some("Default"));
+        assert_eq!(account.settings_description(), None);
         assert_eq!(account.sign_in_warning(), Some("Not signed in"));
         assert!(account.needs_sign_in());
         assert_eq!(account.sign_in_label(), Some("Sign In"));
         account.email = Some("a@b.c".into());
         account.plan = Some("Max".into());
         account.folder = "~/.claude-work".into();
-        assert_eq!(account.settings_description(false).as_deref(), Some("a@b.c · Max · ~/.claude-work"));
+        assert_eq!(account.settings_description().as_deref(), Some("a@b.c · Max · ~/.claude-work"));
         assert_eq!(account.sign_in_warning(), None);
         assert!(!account.needs_sign_in());
         assert_eq!(account.sign_in_label(), Some("Sign In Again"));
@@ -1865,7 +1863,7 @@ mod tests {
         assert_eq!(account.sign_in_warning(), None);
         assert_eq!(account.sign_in_label(), Some("Add a Provider"));
         account.email = Some("OpenAI, OpenRouter".into());
-        assert_eq!(account.settings_description(true).as_deref(), Some("Default · OpenAI, OpenRouter"));
+        assert_eq!(account.settings_description().as_deref(), Some("OpenAI, OpenRouter"));
         assert_eq!(account.sign_in_label(), Some("Add a Provider"));
     }
 
