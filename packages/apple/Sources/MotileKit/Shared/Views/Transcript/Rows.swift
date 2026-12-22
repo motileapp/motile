@@ -1166,7 +1166,7 @@ enum Typesetter {
         let lineSpacing = proseLineSpacing
         let result = NSMutableAttributedString(
             string: json.string("text"),
-            attributes: [.font: Theme.proseFont, .foregroundColor: chat ? Theme.foreground : Theme.mutedForeground, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
+            attributes: [.font: Theme.proseFont, .foregroundColor: chat ? Theme.foreground : Theme.proseForeground, .paragraphStyle: bodyStyle(lineSpacing: lineSpacing, paragraphSpacing: blockGap)]
         )
         let length = result.length
         if chat { result.addAttribute(.motileChatLine, value: true, range: NSRange(location: 0, length: length)) }

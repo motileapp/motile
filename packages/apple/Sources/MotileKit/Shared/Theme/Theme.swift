@@ -45,6 +45,8 @@ enum Theme {
             resolved(color, dark: true).withAlphaComponent(opacity.dark))
     }
 
+    /// A reply's text.
+    static let proseForeground = thinned(foreground, .prose)
     /// The text colours as they are in the dark, for what lies over a picture.
     static let foregroundOverPicture = resolved(foreground, dark: true)
     static let mutedForegroundOverPicture = resolved(mutedForeground, dark: true)
