@@ -286,7 +286,8 @@ struct ControlLabel: View {
     var round = false
     /// Where set, its pieces are laid out as one view: where true its icon, `detail`, `detailMark` and
     /// place side by side without its words and dots, where false among them, so that they slide
-    /// between the two as it changes.
+    /// between the two as it changes. Where there is too little room its title is cut short first,
+    /// then its place, and its symbols always stay.
     var compact: Bool?
 
     private static let detailMarkGap: CGFloat = 3
@@ -352,12 +353,19 @@ struct ControlLabel: View {
         // Hidden words stay drawn, so that they move with the rest and fade in where they are.
         let hidden = compact ? 0.001 : 1
         let dot = Text(verbatim: " · ").foregroundStyle(Color.themeMutedStrongestForeground).opacity(hidden)
+        let parts = title.components(separatedBy: " · ")
         return LabelPieces(compact: compact, gap: gap ?? size.gap) {
             if let icon { mark(icon).layoutValue(key: LabelPiece.self, value: .icon) }
-            text(title, tinted: nil)
+            (proxied ? Text(verbatim: parts[0]) : Text(dotted: title))
                 .lineLimit(1)
                 .opacity(hidden)
                 .layoutValue(key: LabelPiece.self, value: .title)
+            if proxied {
+                ProxiedLine(parts: [""] + parts.dropFirst(), proxied: true, pinned: pinned, fontSize: size.textSize, size: markSize)
+                    .lineLimit(1)
+                    .opacity(hidden)
+                    .layoutValue(key: LabelPiece.self, value: .titleEnd)
+            }
             if let detail {
                 dot.layoutValue(key: LabelPiece.self, value: .detailDot)
                 Image(detail, size: size.smallSymbol)
@@ -369,7 +377,6 @@ struct ControlLabel: View {
                 dot.layoutValue(key: LabelPiece.self, value: .placeDot)
                 Text(verbatim: place)
                     .lineLimit(1)
-                    .fixedSize()
                     .foregroundStyle(Color.themeMutedStrongerForeground)
                     .layoutValue(key: LabelPiece.self, value: .place)
             }
@@ -429,36 +436,55 @@ struct ControlLabel: View {
 
 /// What a piece of a compact label is.
 private enum LabelPiece: LayoutValueKey, Comparable {
-    case icon, title, detailDot, detail, mark, placeDot, place
+    /// `titleEnd` is the gateway's symbol after the title.
+    case icon, title, titleEnd, detailDot, detail, mark, placeDot, place
 
     static let defaultValue = LabelPiece.title
     /// Shown only among the words.
-    var wordy: Bool { self == .title || self == .detailDot || self == .placeDot }
+    var wordy: Bool { self == .title || self == .titleEnd || self == .detailDot || self == .placeDot }
 }
 
 /// A label's pieces in their order. Among the words, as a line of text with the icon `gap` before it.
 /// Compact, the words and dots take no room, the rest are `compactGap` apart and the place `placeGap`
-/// from what is before it.
+/// from what is before it. In too little room the title narrows to `leastTitle`, then the place narrows.
 private struct LabelPieces: Layout {
     let compact: Bool
     let gap: CGFloat
 
     private static let compactGap: CGFloat = 4
     private static let placeGap: CGFloat = 6
+    private static let leastTitle: CGFloat = 48
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        frames(of: subviews).size
+        frames(of: subviews, widths: widths(of: subviews, in: proposal.width)).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (_, frames) = frames(of: subviews)
-        for (subview, frame) in zip(subviews, frames) {
-            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        let widths = widths(of: subviews, in: proposal.width)
+        let (_, frames) = frames(of: subviews, widths: widths)
+        for index in subviews.indices {
+            let frame = frames[index]
+            subviews[index].place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(width: widths[index] ?? frame.width, height: frame.height))
         }
     }
 
-    private func frames(of subviews: Subviews) -> (size: CGSize, frames: [CGRect]) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    /// The widths of the pieces cut short for all of them to fit `room`. Compact, the title takes none.
+    private func widths(of subviews: Subviews, in room: CGFloat?) -> [CGFloat?] {
+        var widths = [CGFloat?](repeating: nil, count: subviews.count)
+        guard let room, room.isFinite else { return widths }
+        for (piece, least) in [(LabelPiece.title, Self.leastTitle), (.place, 0)] where !(compact && piece.wordy) {
+            let over = frames(of: subviews, widths: widths).size.width - room
+            guard over > 0.5, let index = subviews.firstIndex(where: { $0[LabelPiece.self] == piece }) else { continue }
+            let width = subviews[index].sizeThatFits(.unspecified).width
+            widths[index] = max(min(width, least), width - over)
+        }
+        return widths
+    }
+
+    private func frames(of subviews: Subviews, widths: [CGFloat?]) -> (size: CGSize, frames: [CGRect]) {
+        let sizes = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)) }
         let height = sizes.map(\.height).max() ?? 0
         var frames = Array(repeating: CGRect.zero, count: subviews.count)
         var x: CGFloat = 0

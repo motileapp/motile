@@ -92,28 +92,20 @@ fun ComposerTouchControls(compactness: Float) {
         ComposerLeadingButton(dictating)
         Box(Modifier.weight(1f)) {
             if (dictating) DictationBar()
-            else Box(Modifier.fillMaxWidth().padding(start = 8.dp), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
+            else Box(Modifier.fillMaxWidth().padding(start = ComposerView.sendGap), contentAlignment = Alignment.CenterEnd) { Settings(compactness) }
         }
         if (dictation.available) ComposerMicButton()
         ComposerSendButtons()
     }
 }
 
-/** A narrow row names the model without its account, then leaves out the server, then the effort, so that the send button always has its place. */
+/** A narrow row names the model without its account, then cuts its name short, so that the symbols, the server and the send button always have their place. */
 @Composable
 private fun Settings(compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
     if (store.runsItsOwnModel(scope)) return
-    val label = store.composerModelLabel(scope)
-    val short = store.composerModel(scope)?.shortName ?: label
-    FirstThatFits(
-        Modifier,
-        { SettingsButton(label, effortShown = true, server = true, compactness) },
-        { SettingsButton(short, effortShown = true, server = true, compactness) },
-        { SettingsButton(short, effortShown = true, server = false, compactness) },
-        { SettingsButton(short, effortShown = false, server = false, compactness) },
-    )
+    SettingsButton(store.composerModelLabel(scope), compactness)
 }
 
 /** As wide as the settings are compact, measured and never shown, for the collapsed text to end before them. */
@@ -121,7 +113,7 @@ private fun Settings(compactness: Float) {
 private fun SettingsRoom() {
     val store = LocalStore.current
     if (store.runsItsOwnModel(LocalComposerScope.current)) return
-    SettingsButton(store.composerModelLabel(LocalComposerScope.current), effortShown = true, server = true, compactness = 1f)
+    SettingsButton(store.composerModelLabel(LocalComposerScope.current), compactness = 1f)
 }
 
 /**
@@ -129,11 +121,11 @@ private fun SettingsRoom() {
  * settings. Compact, only the symbols and the server, all muted, which slide into place as it opens.
  */
 @Composable
-private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean, compactness: Float) {
+private fun SettingsButton(title: String, compactness: Float) {
     val store = LocalStore.current
     val scope = LocalComposerScope.current
     val model = store.composerModel(scope)
-    val effort = store.composerEffort(scope)?.takeIf { effortShown && it.isNotEmpty() }?.let(::effortSymbol)
+    val effort = store.composerEffort(scope)?.takeIf { it.isNotEmpty() }?.let(::effortSymbol)
     val muted = LocalPalette.current.mutedStrongerForeground
     val logo: (@Composable () -> Unit)? = model?.let { { AgentIcon(it.agent, muted = compactness) } }
     val fill = store.composerContextFill(scope)
@@ -143,7 +135,7 @@ private fun SettingsButton(title: String, effortShown: Boolean, server: Boolean,
     val inert = compactness > 0f
     Box(if (inert) Modifier else Modifier.semantics { contentDescription = "Thread settings" }) {
         ActionButton(
-            title, picture = logo, detail = effort, detailMark = ring, place = store.composerPlace(scope)?.takeIf { server },
+            title, picture = logo, detail = effort, detailMark = ring, place = store.composerPlace(scope),
             proxied = store.composerProxied(scope), pinned = store.composerPinned(scope), variant = ButtonVariant.Ghost, gap = 5.dp,
             compactness = compactness, inert = inert,
         ) { store.openThreadSettings(scope) }

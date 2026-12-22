@@ -88,19 +88,17 @@ struct ComposerTouchControls: View {
     /// A bot runs the model its settings give it, and a group chat's members each their own.
     private var inChat: Bool { scope == .main && store.selectedChat }
 
-    /// A narrow row names the model without its account, then leaves out the server, then the effort,
-    /// so that the send button always has its place.
+    /// A narrow row names the model without its account, then cuts its name short, so that the
+    /// symbols, the server and the send button always have their place.
     private var settings: some View {
         let label = store.composerModelLabel(scope)
         let short = store.composerModel(scope)?.shortName ?? label
         return ViewThatFits(in: .horizontal) {
-            ComposerSettingsButton(title: label, effort: true, server: true, compact: collapsed)
-            ComposerSettingsButton(title: short, effort: true, server: true, compact: collapsed)
-            ComposerSettingsButton(title: short, effort: true, server: false, compact: collapsed)
-            ComposerSettingsButton(title: short, effort: false, server: false, compact: collapsed)
+            if label != short { ComposerSettingsButton(title: label, compact: collapsed) }
+            ComposerSettingsButton(title: short, compact: collapsed)
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 8)
+        .padding(.leading, ComposerView.sendGap)
     }
 }
 
@@ -110,8 +108,6 @@ struct ComposerSettingsButton: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
     let title: String
-    let effort: Bool
-    let server: Bool
     let compact: Bool
 
     var body: some View {
@@ -123,14 +119,13 @@ struct ComposerSettingsButton: View {
         let fill = store.composerContextFill(scope)
         let ring = fill.usedPercent.map { AnyView(ContextRing(usedPercent: $0, color: compact ? Color.themeMutedStrongerForeground : fill.tone.color, size: ControlSize.regular.smallSymbol)) }
         ActionButton(
-            title, picture: logo, detail: effort ? effortSymbol : nil, detailMark: ring,
-            place: server ? store.composerPlace(scope) : nil, proxied: store.composerProxied(scope),
+            title, picture: logo, detail: effortSymbol, detailMark: ring,
+            place: store.composerPlace(scope), proxied: store.composerProxied(scope),
             pinned: store.composerPinned(scope), variant: .ghost, gap: 5, compact: compact
         ) {
             store.threadSettingsScope = scope
             store.showsThreadSettings = true
         }
-        .fixedSize()
         .accessibilityLabel("Thread settings")
         .allowsHitTesting(!compact)
         .accessibilityHidden(compact)
@@ -152,7 +147,7 @@ struct ComposerSettingsRoom: View {
     }
 
     private var room: some View {
-        ComposerSettingsButton(title: store.composerModelLabel(scope), effort: true, server: true, compact: true)
+        ComposerSettingsButton(title: store.composerModelLabel(scope), compact: true)
             .opacity(0)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
