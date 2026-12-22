@@ -469,7 +469,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             groupCommands.offered("command", "This Group") +
             commands.offered("command", "Commands") +
             projectItems { store.startNewThread(it) }.offered("project", "New Thread In") +
-            noProjectItems { store.startNewThread(it) }.offered("project", "Without a Project") +
+            noProjectItems("New Thread") { store.startNewThread(it) }.offered("project", "Without a Project") +
             suggestions.offered("suggestion", "Suggestions") +
             settingItems.offered("setting", "Settings")
     }
@@ -537,10 +537,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     /** "No project", once for every server. */
-    private fun noProjectItems(pick: (Project) -> Unit): List<PanelItem> {
+    private fun noProjectItems(title: String = "No project", pick: (Project) -> Unit): List<PanelItem> {
         val project = store.preferredCopy(Project.NO_PROJECT_KEY) ?: return emptyList()
         val servers = serverNames(project)
-        val item = PanelItem("project-${project.key}", "New Thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
+        val item = PanelItem("project-${project.key}", title, servers, PanelIcon.Project(project)) { pick(project) }.apply {
             detailParts = if (servers.isEmpty()) emptyList() else listOf(servers)
             oneLine = true
         }

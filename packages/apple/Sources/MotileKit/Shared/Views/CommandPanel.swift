@@ -549,10 +549,10 @@ struct CommandPanel: View {
     }
 
     /// "No project", once for every server.
-    private func noProjectItems(pick: @escaping (Project) -> Void) -> [PanelItem] {
+    private func noProjectItems(title: String = "No project", pick: @escaping (Project) -> Void) -> [PanelItem] {
         guard let project = store.preferredCopy(of: Project.noProjectKey) else { return [] }
         let servers = serverNames(project)
-        var item = PanelItem(id: "project-\(project.key)", title: "New Thread", detail: servers, icon: .project(project)) { pick(project) }
+        var item = PanelItem(id: "project-\(project.key)", title: title, detail: servers, icon: .project(project)) { pick(project) }
         item.detailParts = servers.isEmpty ? [] : [servers]
         item.oneLine = true
         return [item]
@@ -897,7 +897,7 @@ struct CommandPanel: View {
             : [("Commands", (findItem.map { [$0] } ?? []) + self.commands)]
         let start = { (project: Project) in store.startNewThread(in: project) }
         let projects: [(String, [PanelItem])] = [
-            ("New Thread In", projectItems(shortcuts: false, pick: start)), ("Without a Project", noProjectItems(pick: start)),
+            ("New Thread In", projectItems(shortcuts: false, pick: start)), ("Without a Project", noProjectItems(title: "New Thread", pick: start)),
         ]
         return commands.flatMap { section, items in items.map { Offered(.command, section, $0) } }
             + suggestions.map { Offered(.suggestion, "Suggestions", $0) }
