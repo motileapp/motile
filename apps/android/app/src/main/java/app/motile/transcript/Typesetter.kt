@@ -24,6 +24,7 @@ import app.motile.theme.Palette
 import app.motile.theme.TextSize
 import app.motile.theme.Theme
 import app.motile.theme.fontSize
+import app.motile.theme.proseForeground
 import app.motile.theme.symbolSide
 
 /** A block of a prose row, drawn as a text of its own. */
@@ -292,13 +293,13 @@ object Typesetter {
         else -> 0
     }
 
-    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's text is in the foreground's colour instead of the muted one. */
+    /** A reply's paragraphs as blocks, with their runs, links and code coloured; a chat bubble's text is in the foreground's full colour. */
     fun prose(source: ProseSource, palette: Palette, chat: Boolean = false, botID: String? = null): List<ProseBlock> {
         val text = source.text
         val length = text.length
         fun valid(start: Int, len: Int) = start >= 0 && len > 0 && start + len <= length
         val builder = AnnotatedString.Builder(text)
-        builder.addStyle(SpanStyle(color = if (chat) palette.foreground else palette.mutedForeground, fontSize = Theme.proseSize), 0, length)
+        builder.addStyle(SpanStyle(color = if (chat) palette.foreground else palette.proseForeground, fontSize = Theme.proseSize), 0, length)
 
         val headings = mutableListOf<IntRange>()
         for (para in source.paras) {
@@ -309,6 +310,7 @@ object Typesetter {
                     builder.addStyle(SpanStyle(fontSize = font.fontSize, fontWeight = font.fontWeight, color = palette.foreground), para.start, para.end)
                     headings += para.start until para.end
                 }
+                "quote" -> builder.addStyle(SpanStyle(color = palette.mutedForeground), para.start, para.end)
                 "pre" -> {
                     builder.addStyle(SpanStyle(fontFamily = Theme.mono, fontSize = Theme.codeSize, color = palette.foreground), para.start, para.end)
                     colour(builder, para.spans ?: IntArray(0), para.start, para.end, palette)

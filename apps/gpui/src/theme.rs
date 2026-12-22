@@ -58,6 +58,8 @@ impl From<TextSize> for AbsoluteLength {
 pub struct Colors {
     tokens: Tokens,
     pub dark: bool,
+    /// A reply's text.
+    pub prose_foreground: Hsla,
     /// The text colours as they are in the dark, for what lies over a picture.
     pub foreground_over_picture: Hsla,
     pub muted_foreground_over_picture: Hsla,
@@ -100,6 +102,7 @@ impl Colors {
         let t = &tokens;
         Self {
             dark,
+            prose_foreground: thinned(t.foreground, Opacity::Prose),
             foreground_over_picture: night.foreground,
             muted_foreground_over_picture: night.muted_foreground,
             control_over_picture: night.background_accent,

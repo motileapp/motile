@@ -624,5 +624,5 @@ fn markdown(
             }
         })
         .collect();
-    element.flex().flex_col().text_color(colors(app).muted_foreground).children(parts)
+    element.flex().flex_col().text_color(colors(app).prose_foreground).children(parts)
 }

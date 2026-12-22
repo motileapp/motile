@@ -649,6 +649,7 @@ fn hex(value: u32) -> Hsla {
 pub enum Opacity {
     Overlay,
     OverlayStronger,
+    Prose,
     Disabled,
     Lit,
     LitPicture,
@@ -679,6 +680,7 @@ impl Opacity {
         match self {
             Opacity::Overlay => 0.5,
             Opacity::OverlayStronger => 0.75,
+            Opacity::Prose => 0.96,
             Opacity::Disabled => 0.45,
             Opacity::Lit => 0.88,
             Opacity::LitPicture => 0.8,
@@ -709,6 +711,7 @@ impl Opacity {
         match self {
             Opacity::Overlay => 0.6,
             Opacity::OverlayStronger => 0.8,
+            Opacity::Prose => 0.9,
             Opacity::Disabled => 0.45,
             Opacity::Lit => 0.88,
             Opacity::LitPicture => 0.7,

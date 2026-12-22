@@ -1055,7 +1055,7 @@ pub fn prose_blocks(
 ) -> Div {
     let c = colors(cx);
     let set = ProseSet::REPLY;
-    let body = if chat { c.foreground } else { c.muted_foreground };
+    let body = if chat { c.foreground } else { c.prose_foreground };
     let count = prepared.blocks.len();
     let mut column = div().flex().flex_col();
     let mut code_index = 0;
@@ -1077,7 +1077,9 @@ pub fn prose_blocks(
                     ),
                     ParaStyle::Body => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.paragraph),
                     ParaStyle::ListItem { .. } => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.item),
-                    ParaStyle::Quote(_) => (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, body, 0., set.quote),
+                    ParaStyle::Quote(_) => {
+                        (theme::PROSE_SIZE, set.line, FontWeight::NORMAL, c.muted_foreground, 0., set.quote)
+                    }
                 };
                 let heading = matches!(para.style, ParaStyle::Heading(_));
                 let trailing = trailing.filter(|_| last);
@@ -1147,7 +1149,8 @@ pub fn prose_blocks(
             ProseBlock::Table { columns, rows, extra_above } => {
                 let place =
                     TablePlace { row_id, index, key, quote: quote.clone(), member: member.map(SharedString::new) };
-                table(place, *columns, rows, *extra_above, last, width, ground, marks, window, cx).into_any_element()
+                table(place, *columns, rows, body, *extra_above, last, width, ground, marks, window, cx)
+                    .into_any_element()
             }
         };
         column = column.child(element);
@@ -1185,6 +1188,7 @@ fn table(
     place: TablePlace,
     columns: usize,
     rows: &[Vec<TableCell>],
+    body: Hsla,
     extra_above: f32,
     last: bool,
     width: f32,
@@ -1211,11 +1215,11 @@ fn table(
     };
     let widths = columns::markdown_widths(rows, columns, SIDE * 2., TextSize::Sm.into(), width, set, window);
     let total: f32 = widths.iter().sum();
-    let body = rows.iter().enumerate().map(|(row_index, cells)| {
+    let lines = rows.iter().enumerate().map(|(row_index, cells)| {
         div().flex().border_b_1().border_color(c.border).children(widths.iter().enumerate().map(|(column, width)| {
             let slot = div().w(px(*width)).flex_none().px(px(SIDE)).pt(px(6.)).pb(px(6. + 3.));
             let Some(cell) = cells.get(column) else { return slot };
-            let color = if cell.header { c.foreground } else { c.muted_foreground };
+            let color = if cell.header { c.foreground } else { body };
             let id = SharedString::from(format!("{row_id}-cell-{index}-{row_index}-{column}"));
             let look = ParaLook {
                 size: TextSize::Sm,
@@ -1237,7 +1241,7 @@ fn table(
             )
         }))
     });
-    let grid = div().w(px(total)).flex().flex_col().children(body);
+    let grid = div().w(px(total)).flex().flex_col().children(lines);
     let found = marks.and_then(|marks| {
         let holds =
             |cell: &TableCell| marks.in_text(&cell.para.text, cell.para.source).iter().any(|(_, current)| *current);

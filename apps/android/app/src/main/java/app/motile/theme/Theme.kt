@@ -153,6 +153,9 @@ fun Color.at(opacity: Opacity, dark: Boolean): Color = copy(alpha = alpha * opac
 @ReadOnlyComposable
 fun Color.wash(lit: Boolean = false): Color = at(if (lit) Opacity.ColorTintStronger else Opacity.ColorTint)
 
+/** A reply's text. */
+val Palette.proseForeground: Color get() = foreground.at(Opacity.Prose, dark = this === Palette.dark)
+
 /** The scrim at its opacity. */
 val Palette.scrim: Color @Composable @ReadOnlyComposable get() = overlay.at(Opacity.Overlay)
 

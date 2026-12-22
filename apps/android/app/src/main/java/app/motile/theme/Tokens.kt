@@ -641,6 +641,7 @@ class Palette private constructor(colors: List<Color>) {
 enum class Opacity(val light: Float, val dark: Float) {
     Overlay(0.5f, 0.6f),
     OverlayStronger(0.75f, 0.8f),
+    Prose(0.96f, 0.9f),
     Disabled(0.45f, 0.45f),
     Lit(0.88f, 0.88f),
     LitPicture(0.8f, 0.7f),

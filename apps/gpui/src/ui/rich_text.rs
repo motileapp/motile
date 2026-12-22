@@ -1037,8 +1037,8 @@ pub fn prose_blocks(
                         let heading = TextSize::nearest(theme::heading_size(*level).points() * scale);
                         (heading, (heading.points() * 1.25).round(), FontWeight::SEMIBOLD, c.foreground, 6.)
                     }
-                    ParaStyle::Body => (size, line, FontWeight::NORMAL, c.foreground, 8.),
-                    ParaStyle::ListItem { .. } => (size, line, FontWeight::NORMAL, c.foreground, 3.),
+                    ParaStyle::Body => (size, line, FontWeight::NORMAL, c.prose_foreground, 8.),
+                    ParaStyle::ListItem { .. } => (size, line, FontWeight::NORMAL, c.prose_foreground, 3.),
                     ParaStyle::Quote(_) => (size, line, FontWeight::NORMAL, c.muted_foreground, 6.),
                 };
                 let body = div()
@@ -1150,11 +1150,12 @@ impl RenderOnce for ProseTable {
                     let slot = div().w(px(*width)).flex_none().px(px(SIDE)).py(px(5.));
                     let Some(cell) = cells.get(column) else { return slot };
                     let id = SharedString::from(format!("{}-{row_index}-{column}", self.id));
+                    let color = if cell.header { c.foreground } else { c.prose_foreground };
                     let paragraph =
-                        prose_paragraph(id.into(), &cell.para, c.foreground, weight(cell.header), &self.on_link, cx);
+                        prose_paragraph(id.into(), &cell.para, color, weight(cell.header), &self.on_link, cx);
                     slot.text_size(self.size)
                         .line_height(px(self.line))
-                        .text_color(c.foreground)
+                        .text_color(color)
                         .when(cell.align == 1, |slot| slot.text_center())
                         .when(cell.align == 2, |slot| slot.text_right())
                         .child(paragraph)

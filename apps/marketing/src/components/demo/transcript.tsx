@@ -451,7 +451,7 @@ export function Shimmer({
 /** The bit of Markdown the replies use: paragraphs, headings, lists, `code` and **bold**. */
 function Prose({ text }: { text: string }) {
   return (
-    <div className="my-2 text-(length:--type-md) leading-6 text-muted-foreground">
+    <div className="my-2 text-(length:--type-md) leading-6 text-foreground/(--opacity-prose)">
       {text.split("\n\n").map((block, index) => {
         if (block.startsWith("### ")) {
           return (
@@ -480,7 +480,7 @@ function Prose({ text }: { text: string }) {
 
 function List({ lines }: { lines: string[] }) {
   return (
-    <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-(length:--type-md) font-normal text-muted-foreground marker:text-muted-stronger-foreground">
+    <ul className="mt-2 flex list-disc flex-col gap-1 pl-5 text-(length:--type-md) font-normal text-foreground/(--opacity-prose) marker:text-muted-stronger-foreground">
       {lines.map((line, index) => (
         <li key={index}>{inline(line.slice(2))}</li>
       ))}
