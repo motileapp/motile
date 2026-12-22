@@ -882,6 +882,7 @@ mod tests {
             thread_id: "t1",
             attachments_folder: "/files",
             repeated: &[],
+            uses_screen: false,
         }
     }
 

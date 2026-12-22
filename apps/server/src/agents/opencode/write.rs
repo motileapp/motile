@@ -31,8 +31,7 @@ pub async fn text(
 ) -> anyhow::Result<(String, Vec<ModelUsage>)> {
     let server = environment.opencode.lease(environment).await?;
     let folder = folder.to_string_lossy();
-    // A folder opened for the first time has no models yet.
-    server.get_filled(&format!("/api/model?{}", super::location(&folder)), Duration::from_secs(10)).await?;
+    server.settings_read(&super::location(&folder)).await?;
     let mut session = json!({
         "location": {"directory": folder},
         "agent": super::AGENT,

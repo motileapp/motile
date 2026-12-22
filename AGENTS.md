@@ -164,7 +164,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   runs on the server's own accounts and never through the gateway, its usage limits aren't read,
   and it doesn't write titles or commit messages. `agents/opencode/`: an account's threads share one
   `opencode serve` (`server.rs`); a thread's `link.rs` stands in for the process other agents have.
-  It runs on the server's own accounts too, each signed in to its providers from the clients.
+  It runs on the server's own accounts too, each signed in to its providers from the clients. A
+  thread's agent asks for the computer use driver's tools with `use_screen` and keeps them, as
+  OpenCode sends every tool with every request; on a model with very long answers it has them from
+  the start.
 - `agent_accounts.rs`, `sign_in.rs`: the agents' accounts and signing them in.
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
@@ -589,6 +592,7 @@ pickers with:
 | "go on with the agent" | Has the subagent it started last run greet.py |
 | "name your thread <title>" | A subagent names it with the thread's motile tools |
 | "say your environment" | Prints its shell's environment, which must hold no secret of the server's |
+| "use the calculator" | Clicks through the computer use driver and says what the screen said, asking for its tools with `use_screen` first when it hasn't them |
 | "lose the stream" | Cuts the server's events and goes on meanwhile; "and the session" has its session deleted meanwhile, and "and the log" has its log end early |
 | "crash" | The server exits, with every session it runs; "once told" has it wait for another message, which it doesn't read |
 

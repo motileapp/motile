@@ -294,6 +294,8 @@ pub struct Parser {
     reads_limits: bool,
     /// How large its own thread's conversation was at its last answer, until it is compacted.
     context_used: Option<u64>,
+    /// What the compaction that runs leaves of it, which Codex says just before it is done.
+    left: Option<u64>,
 }
 
 impl Parser {
@@ -360,6 +362,7 @@ impl Parser {
             held: None,
             reads_limits: turn.gateway_token.is_none(),
             context_used: None,
+            left: None,
         }
     }
 
@@ -558,6 +561,9 @@ impl Parser {
         let size = Some(last[0] + last[3]).filter(|size| *size > 0);
         let context_used = size.filter(|_| own);
         self.context_used = context_used.or(self.context_used);
+        if own && size.is_none() {
+            self.left = usage["last"]["totalTokens"].as_u64().filter(|left| *left > 0);
+        }
         let grown = size.filter(|_| !own).and_then(|size| self.grow_agent(thread_id, size));
         let known = self.spent.insert(thread_id.to_string(), total);
         let [input, cache_read, cache_write, output] = match known {
@@ -674,11 +680,15 @@ impl Parser {
                 Some(message_id) if !completed => vec![AgentEvent::Taken { id: message_id.to_string() }],
                 _ => vec![],
             },
-            Some("contextCompaction") if !completed => vec![AgentEvent::Compacting { active: true }],
-            Some("contextCompaction") => vec![
-                AgentEvent::Compacting { active: false },
-                AgentEvent::Compacted { before: self.context_used.take(), after: None },
-            ],
+            Some("contextCompaction") if !completed => {
+                self.left = None;
+                vec![AgentEvent::Compacting { active: true }]
+            }
+            Some("contextCompaction") => {
+                let after = self.left.take();
+                let before = std::mem::replace(&mut self.context_used, after);
+                vec![AgentEvent::Compacting { active: false }, AgentEvent::Compacted { before, after }]
+            }
             Some("agentMessage") if !completed => vec![AgentEvent::TextStarted { id }],
             Some("agentMessage") => {
                 let text = item["text"].as_str().unwrap_or_default().to_string();
@@ -923,6 +933,7 @@ mod tests {
             thread_id: "t1",
             attachments_folder: "/files",
             repeated: &[],
+            uses_screen: false,
         }
     }
 
@@ -1267,7 +1278,7 @@ mod tests {
     }
 
     #[test]
-    fn compacting_asks_codex_for_a_compaction_and_says_how_large_the_context_was() {
+    fn compacting_asks_codex_for_a_compaction_and_says_how_large_the_context_was_and_is() {
         let settings = Settings::default();
         let request: Value = serde_json::from_str(&input("thread1", "/compact", "m2", settings)).unwrap();
         assert_eq!(
@@ -1284,10 +1295,10 @@ mod tests {
             format!(r#"{{"method":"{method}","params":{{"item":{{"type":"contextCompaction","id":"c1"}}}}}}"#)
         };
         assert_eq!(parser.parse(&item("item/started")), vec![AgentEvent::Compacting { active: true }]);
-        assert_eq!(
-            parser.parse(&item("item/completed")),
-            vec![AgentEvent::Compacting { active: false }, AgentEvent::Compacted { before: Some(15040), after: None }]
-        );
+        let left = r#"{"method":"thread/tokenUsage/updated","params":{"threadId":"thread1","tokenUsage":{"total":{},"last":{"totalTokens":4100,"inputTokens":0,"outputTokens":0}}}}"#;
+        assert_eq!(parser.parse(left), vec![]);
+        let compacted = AgentEvent::Compacted { before: Some(15040), after: Some(4100) };
+        assert_eq!(parser.parse(&item("item/completed")), vec![AgentEvent::Compacting { active: false }, compacted]);
         let refused = format!(r#"{{"id":{},"error":{{"message":"no rollout"}}}}"#, request["id"]);
         assert_eq!(parser.parse(&refused), vec![AgentEvent::Failed { message: "no rollout".into() }]);
     }

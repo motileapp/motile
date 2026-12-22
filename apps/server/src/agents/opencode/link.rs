@@ -3,7 +3,7 @@
 //! the events of the thread's sessions.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,6 @@ const STOPS_WITHIN: Duration = Duration::from_secs(8);
 /// How long a request that was already sent is waited for before what it started is stopped.
 const SENT_ANSWERS_WITHIN: Duration = Duration::from_secs(2);
 const CLEANS_UP_WITHIN: Duration = Duration::from_secs(3);
-/// How long a folder that OpenCode opens for the first time may take to list its models.
-const FILLS_WITHIN: Duration = Duration::from_secs(10);
 
 const STILL_RUNS: &str = "OpenCode didn't stop everything this thread runs. Restart the server to be sure of it.";
 
@@ -86,11 +84,19 @@ enum Cut {
     KeepsUnread,
 }
 
-/// Ends the link of a thread that doesn't end by itself.
+/// What the hub holds the link of a thread by, to end one that doesn't end by itself.
 #[derive(Clone)]
-pub struct Cutter(Arc<watch::Sender<Cut>>);
+pub struct Cutter {
+    how: Arc<watch::Sender<Cut>>,
+    server: Arc<OnceLock<Weak<Server>>>,
+}
 
 impl Cutter {
+    /// The server the thread's sessions run on, while it runs.
+    pub fn server(&self) -> Option<Arc<Server>> {
+        self.server.get()?.upgrade()
+    }
+
     pub fn cut(&self) {
         self.set(Cut::DropsUnread);
     }
@@ -101,7 +107,7 @@ impl Cutter {
     }
 
     fn set(&self, how: Cut) {
-        self.0.send_if_modified(|cut| {
+        self.how.send_if_modified(|cut| {
             let first = *cut == Cut::No;
             if first {
                 *cut = how;
@@ -119,9 +125,10 @@ pub fn open(
     input: mpsc::UnboundedReceiver<String>,
 ) -> (mpsc::UnboundedReceiver<String>, Cutter) {
     let (output, lines) = mpsc::unbounded_channel();
-    let (cutter, cut) = watch::channel(Cut::No);
-    tokio::spawn(run(environment, shell_variables, input, output, cut));
-    (lines, Cutter(Arc::new(cutter)))
+    let (how, cut) = watch::channel(Cut::No);
+    let cutter = Cutter { how: Arc::new(how), server: Arc::default() };
+    tokio::spawn(run(environment, shell_variables, input, output, cut, cutter.server.clone()));
+    (lines, cutter)
 }
 
 async fn run(
@@ -130,6 +137,7 @@ async fn run(
     mut input: mpsc::UnboundedReceiver<String>,
     output: mpsc::UnboundedSender<String>,
     mut cut: watch::Receiver<Cut>,
+    leased_from: Arc<OnceLock<Weak<Server>>>,
 ) {
     let leased = tokio::select! {
         leased = environment.opencode.lease(&environment) => leased,
@@ -144,6 +152,7 @@ async fn run(
     };
     let thread = lease.attach(output.clone(), shell_variables);
     let server = lease.clone_server();
+    let _ = leased_from.set(Arc::downgrade(&server));
     let mut link = Link { lease, thread, output, root: None, at_end: Vec::new(), check: None, stopped: false };
     tokio::select! {
         _ = link.work(&mut input) => {}
@@ -303,7 +312,7 @@ async fn ask_all(server: &Arc<Server>, requests: Vec<Request>) -> Vec<Value> {
 /// The answer as the line that says it; its status is 0 when none came.
 async fn ask(server: &Arc<Server>, request: Request) -> Value {
     if request.filled {
-        let listed = server.get_filled(&request.path, FILLS_WITHIN).await.unwrap_or_default();
+        let listed = server.get_filled(&request.path).await.unwrap_or_default();
         return json!({"answer": request.id, "status": 200, "body": {"data": listed}});
     }
     let method = request.method.parse().unwrap_or(reqwest::Method::GET);
