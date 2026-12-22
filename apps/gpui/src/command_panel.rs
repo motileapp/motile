@@ -398,7 +398,7 @@ impl CommandPanel {
                 narrows = true;
                 let mut items = self.project_items(cx);
                 items.push(self.add_project());
-                vec![section("Without a Project", self.no_project_items(cx)), section("Projects", items)]
+                vec![section("Without a Project", self.no_project_items("No project", cx)), section("Projects", items)]
             }
             PanelPage::Commands | PanelPage::Threads => self.ranked_sections(cx),
             PanelPage::Servers => {
@@ -483,7 +483,7 @@ impl CommandPanel {
             (ItemKind::Command, "This Thread", self.thread_commands(cx)),
             (ItemKind::Command, "Commands", self.commands(cx)),
             (ItemKind::Project, "New Thread In", self.project_items(cx)),
-            (ItemKind::Project, "Without a Project", self.no_project_items(cx)),
+            (ItemKind::Project, "Without a Project", self.no_project_items("New Thread", cx)),
             (ItemKind::Suggestion, "Suggestions", self.suggestions(cx)),
             (ItemKind::Setting, "Settings", self.setting_items()),
         ];
@@ -853,7 +853,7 @@ impl CommandPanel {
     }
 
     /// "No project", once for every server.
-    fn no_project_items(&self, cx: &App) -> Vec<Item> {
+    fn no_project_items(&self, title: &str, cx: &App) -> Vec<Item> {
         let Some(project) = self.store.read(cx).preferred_copy(Project::NO_PROJECT_KEY).cloned() else {
             return Vec::new();
         };
@@ -862,7 +862,7 @@ impl CommandPanel {
         let pick = self.pick_project();
         let mut item = Item::new(
             format!("project-{}", project.key),
-            "New Thread",
+            title,
             servers.clone(),
             ItemIcon::Project(Box::new(Some(project))),
             move |this, _, cx| pick(this, id.clone(), cx),
