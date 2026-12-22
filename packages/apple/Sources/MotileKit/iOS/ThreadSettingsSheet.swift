@@ -10,6 +10,8 @@ struct ThreadSettingsSheet: View {
     /// The sections whose models are listed. The others are only their names until they are tapped.
     @State private var listed: Set<String> = []
     @State private var agent: Agent?
+    /// The section whose models are open on a page of their own.
+    @State private var opened: String?
     @State private var tmpReasoning = false
     static let titleGap: CGFloat = 6
     /// The agent's logo in an account's header, and the gateway's symbol beside it.
@@ -33,6 +35,7 @@ struct ThreadSettingsSheet: View {
             .toolbar {
                 GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() }
             }
+            .modelChoicesPage($opened, target: store.composerPickerTarget(scope))
             .navigationDestination(isPresented: $tmpReasoning) {
                 if let model = store.composerModel(scope) {
                     ChoiceList(
@@ -56,9 +59,9 @@ struct ThreadSettingsSheet: View {
             agent = store.composerModel(scope)?.agent
         }
         .onChange(of: store.composerPickerJump) { _, jump in
-            guard let jump else { return }
+            guard let jump, opened == nil else { return }
             store.composerPickerJump = nil
-            let rows = store.composerChoices(scope).filter { listed.contains($0.id) }
+            let rows = store.composerChoices(scope).filter { listed.contains($0.id) && !$0.opensPage }
                 .flatMap { choice in choice.models.map { (choice.account, $0) } }
             guard rows.indices.contains(jump) else { return }
             store.setModel(rows[jump].1, account: rows[jump].0, in: scope)
@@ -72,14 +75,16 @@ struct ThreadSettingsSheet: View {
             let index = agent.flatMap { agents.firstIndex(of: $0) }
             let next = index.map { ($0 + step + agents.count) % agents.count } ?? (step > 0 ? 0 : agents.count - 1)
             agent = agents[next]
-            listed = Set(choices.filter { $0.account.agent == agent }.map(\.id))
+            let sections = choices.filter { $0.account.agent == agent }
+            listed = Set(sections.map(\.id))
+            opened = sections.allSatisfy(\.opensPage) ? sections.first?.id : nil
             tmpReasoning = false
             store.showsBranches = false
         }
     }
 
     private var models: some View {
-        ModelChoiceSections(target: store.composerPickerTarget(scope), listed: $listed, agent: $agent)
+        ModelChoiceSections(target: store.composerPickerTarget(scope), listed: $listed, agent: $agent, opened: $opened)
     }
 
     private var options: some View {
@@ -313,41 +318,38 @@ struct ChoiceList<Option: Hashable>: View {
 }
 
 /// The models of each account under its agent's logo, its name and the limits it has used, or for an
-/// agent that runs several providers' models, each provider's, listed once their header is tapped:
-/// the thread settings', and a bot's.
+/// agent that runs several providers' models, each provider's, listed once their header is tapped, or
+/// on a page of their own where they are many: the thread settings', and a bot's.
 struct ModelChoiceSections: View {
     @Environment(\.surface) private var surface
     let target: ModelPickerTarget
     /// The sections whose models are listed. The others are only their names until they are tapped.
     @Binding var listed: Set<String>
     @Binding var agent: Agent?
+    /// The section `modelChoicesPage` shows the models of.
+    @Binding var opened: String?
 
     var body: some View {
-        let current = target.model
-        let account = target.account
         ForEach(target.choices) { choices in
             let id = choices.account.id
-            let listsModels = listed.contains(choices.id)
+            let listsModels = listed.contains(choices.id) && !choices.opensPage
             if !choices.models.isEmpty {
                 Section {
+                    if choices.opensPage {
+                        // Of the many, the chosen one shows, and opens the others.
+                        ForEach(choices.models.filter { target.runs($0, on: choices.account) }) { model in
+                            ModelChoiceRow(model: model, chosen: true, opens: true) { opened = choices.id }
+                        }
+                    }
                     ForEach(listsModels ? choices.models : []) { model in
-                        Button {
+                        ModelChoiceRow(model: model, chosen: target.runs(model, on: choices.account)) {
                             target.setModel(model, choices.account)
-                        } label: {
-                            HStack {
-                                Text(model.shortName)
-                                    .foregroundStyle(Color.themeForeground)
-                                Spacer()
-                                if model.id == current?.id && id == account?.id {
-                                    Image(.check, size: .md)
-                                        .foregroundStyle(Color.themeForeground)
-                                }
-                            }
                         }
                     }
                 } header: {
                     Button {
                         agent = choices.account.agent
+                        guard !choices.opensPage else { return opened = choices.id }
                         withAnimation { _ = listed.remove(choices.id) ?? listed.insert(choices.id).memberAfterInsert }
                     } label: {
                         VStack(alignment: .leading, spacing: 12) {
@@ -374,7 +376,7 @@ struct ModelChoiceSections: View {
                                 }
                                 .lineLimit(1)
                                 Spacer()
-                                Image(.chevronDown, size: .sm)
+                                Image(choices.opensPage ? .chevronRight : .chevronDown, size: .sm)
                                     .rotationEffect(.degrees(listsModels ? 180 : 0))
                             }
                             let windows = choices.windows(on: target.server)
@@ -394,12 +396,107 @@ struct ModelChoiceSections: View {
     }
 }
 
+/// A model to choose, checked when it is the chosen one, with a chevron when it `opens` the others.
+private struct ModelChoiceRow: View {
+    let model: ModelInfo
+    let chosen: Bool
+    var opens = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Text(model.shortName)
+                    .foregroundStyle(Color.themeForeground)
+                Spacer()
+                if chosen {
+                    Image(.check, size: .md)
+                        .foregroundStyle(Color.themeForeground)
+                }
+                if opens {
+                    Image(.chevronRight, size: .sm)
+                        .foregroundStyle(Color.themeMutedStrongerForeground)
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Pushes the models of the section `opened` names, when it has too many to list in place.
+    func modelChoicesPage(_ opened: Binding<String?>, target: ModelPickerTarget) -> some View {
+        navigationDestination(item: opened) { id in
+            if let choices = target.choices.first(where: { $0.id == id }) {
+                ModelChoicesPage(target: target, choices: choices)
+                    .glassBackButton()
+            }
+        }
+    }
+}
+
+/// One section's models on a page of their own, with a search. Picking one goes back.
+private struct ModelChoicesPage: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.surface) private var surface
+    let target: ModelPickerTarget
+    let choices: ModelChoices
+    @State private var query = ""
+
+    var body: some View {
+        let found = choices.matching(query)
+        ScrollViewReader { proxy in
+            List {
+                if found.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .listRowBackground(Color.clear)
+                } else {
+                    Section {
+                        ForEach(found) { model in
+                            ModelChoiceRow(model: model, chosen: target.runs(model, on: choices.account)) { choose(model) }
+                        }
+                    }
+                    .listRowBackground(surface.color(.box))
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.immediately)
+            .background(Color.themeBackground.ignoresSafeArea())
+            .bottomSearch(text: $query, prompt: "Search models")
+            .autocorrectionDisabled()
+            .onAppear {
+                guard let chosen = found.first(where: { target.runs($0, on: choices.account) }) else { return }
+                proxy.scrollTo(chosen.id, anchor: .center)
+            }
+            .onChange(of: query) {
+                guard let first = choices.matching(query).first else { return }
+                proxy.scrollTo(first.id, anchor: .top)
+            }
+        }
+        .navigationTitle(choices.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: store.composerPickerJump) { _, jump in
+            guard let jump else { return }
+            store.composerPickerJump = nil
+            guard found.indices.contains(jump) else { return }
+            choose(found[jump])
+        }
+    }
+
+    private func choose(_ model: ModelInfo) {
+        target.setModel(model, choices.account)
+        dismiss()
+    }
+}
+
 /// A model's rows in a form: the model under its agent's logo, which opens the models as the
 /// thread settings list them, its reasoning and its access. A bot's settings, and the New Bot sheet.
 struct ModelSettingsRows: View {
     let target: ModelPickerTarget
     @State private var listed: Set<String> = []
     @State private var agent: Agent?
+    @State private var opened: String?
 
     var body: some View {
         NavigationLink {
@@ -437,8 +534,9 @@ struct ModelSettingsRows: View {
 
     private var list: some View {
         List {
-            ModelChoiceSections(target: target, listed: $listed, agent: $agent)
+            ModelChoiceSections(target: target, listed: $listed, agent: $agent, opened: $opened)
         }
+        .modelChoicesPage($opened, target: target)
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.themeBackground.ignoresSafeArea())

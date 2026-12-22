@@ -9,6 +9,7 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
     let height: (Item) -> CGFloat
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
+    var showsScroller = true
     /// When it changes, the list scrolls to its row.
     var scrollTarget: Item.ID?
     /// Whether the target's row is scrolled to the top, clear of the fade, or only into sight.
@@ -65,7 +66,7 @@ struct RecycledList<Item: Identifiable, Row: View>: NSViewRepresentable {
         let scroll = FadingScrollView()
         scroll.documentView = table
         scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
+        scroll.hasVerticalScroller = showsScroller
         scroll.autohidesScrollers = true
         scroll.automaticallyAdjustsContentInsets = false
         return scroll

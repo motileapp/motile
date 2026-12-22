@@ -602,7 +602,11 @@ FREE = [model("opencode", "big-pickle", "Big Pickle", released=3),
 SIGNED_IN = {"openai": [model("openai", "gpt-fake", "GPT Fake", ["low", "medium", "high"])],
              "anthropic": [model("anthropic", "claude-fake", "Claude Fake", ["high", "max"])],
              "groq": [model("groq", "meta-llama/llama-fake", "Llama Fake")],
-             "opencode": [model("opencode", "paid-pickle", "Paid Pickle")]}
+             "opencode": [model("opencode", "paid-pickle", "Paid Pickle")],
+             # As many as OpenRouter has, for the lists that must stay quick and searchable.
+             "openrouter": [model("openrouter", f"{maker.lower()}/fake-{size}b", f"{maker} Fake {size}B", released=size)
+                            for size in range(40, 0, -1)
+                            for maker in ("Cloud", "Harbor", "Lantern", "Maple", "Orbit", "Pebble", "Quartz", "River", "Summit", "Willow")]}
 # The providers whose models it still fetches after their sign-in.
 FETCHING = set()
 KEY = {"type": "key"}
@@ -617,6 +621,7 @@ PROVIDERS = {
         {"key": "enterpriseUrl", "type": "string", "title": "Enter your GitHub Enterprise URL or domain", "required": True,
          "placeholder": "company.ghe.com", "when": [{"key": "deploymentType", "op": "eq", "value": "enterprise"}]}]}]),
     "groq": ("Groq", [KEY]),
+    "openrouter": ("OpenRouter", [KEY]),
 }
 
 

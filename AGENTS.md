@@ -576,7 +576,8 @@ As `claude auth login` and `agy acp --login` it takes any code without "wrong" i
 `scripts/fake-opencode` stands in for `opencode`: its server, with sessions, approvals, subagents
 that work in the background, compaction, skills and sign-ins. It knows "run greet.py", "which color",
 "ask an agent", "look over", "link a thread", "hit the limit", "lose the sign-in",
-"show the ui <name>", and some of its own:
+"show the ui <name>", and some of its own. Signed in to OpenRouter, it lists 400 models, to try the
+pickers with:
 
 | Prompt | What it does |
 | --- | --- |

@@ -252,6 +252,20 @@ pub extern "system" fn Java_app_motile_core_Native_collapses<'caller>(
     .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Which models a model picker's search finds (`model_search::matching_json`), JSON in and out.
+/// Synchronous, on any thread.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_motile_core_Native_modelSearch<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _class: JClass<'caller>,
+    input: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env| -> Result<JString<'caller>, jni::errors::Error> {
+        JString::from_str(env, motile_core::model_search::matching_json(&input.to_string()))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 /// The times a snooze menu offers, or when a snooze the user wrote ends (`snooze::snooze_json`),
 /// JSON in and out. Synchronous, on any thread.
 #[unsafe(no_mangle)]

@@ -236,7 +236,10 @@ pub struct ModelPicker {
     shown_access: Option<Access>,
     access_open: bool,
     list: ListState,
-    /// The parts of the list as last drawn, and their keys, which the list was told of.
+    /// The agents with models here, Claude Code's first.
+    agents: Vec<Agent>,
+    /// The parts of the list for what is searched and picked, made again only when that or the store
+    /// changes and not as the light moves, and their keys, which the list was told of.
     entries: Vec<Entry>,
     listed: Vec<String>,
     /// The ids of the model and the account chosen, as last drawn.
@@ -266,6 +269,7 @@ impl ModelPicker {
                     return;
                 }
                 this.column = ComposerPickerPart::Model;
+                this.follow_entries(cx);
                 let labels = this.labels(ComposerPickerPart::Model, cx);
                 this.nav.highlight_first(&nav_items(&labels));
                 this.list.scroll_to(ListOffset::default());
@@ -293,6 +297,7 @@ impl ModelPicker {
             shown_access: None,
             access_open: false,
             list: ListState::new(0, ListAlignment::Top, px(list::ROW_HEIGHT * 4.)),
+            agents: Vec::new(),
             entries: Vec::new(),
             listed: Vec::new(),
             chosen: None,
@@ -310,6 +315,7 @@ impl ModelPicker {
     /// Follows the keys that open the composer's picker on another part, or its access menu, and
     /// takes the row ⌘1 to ⌘9 asked for.
     fn follow_store(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_entries(cx);
         if self.target.scope().is_none() {
             return cx.notify();
         }
@@ -342,14 +348,14 @@ impl ModelPicker {
 
     /// Chooses the row ⌘1 to ⌘9 asked for.
     fn jump(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows(cx).get(index).cloned() {
+        if let Some(row) = self.rows().nth(index).cloned() {
             self.choose(&row, cx);
         }
     }
 
     /// Lists the next agent's models, or the previous one's.
     fn step_agent(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
-        let agents = self.agents(cx);
+        let agents = self.agents.clone();
         if agents.is_empty() {
             return;
         }
@@ -405,14 +411,13 @@ impl ModelPicker {
         model_search::words(&self.query.read(cx).value())
     }
 
-    fn groups(&self, cx: &App) -> Vec<Group> {
+    fn groups(&self, choices: Vec<ModelChoices>, cx: &App) -> Vec<Group> {
         let words = self.words(cx);
         let server = self.target.server(cx);
         let limits = server.map(|server| server.account_limits.clone()).unwrap_or_default();
         let next = server.map(|server| server.next_accounts.clone()).unwrap_or_default();
         let mut index = 0;
-        self.target
-            .choices(cx)
+        choices
             .into_iter()
             .filter(|(_, _, account, _)| !words.is_empty() || self.agent.is_none_or(|agent| account.agent == agent))
             .filter_map(|(title, name, account, models)| {
@@ -446,14 +451,12 @@ impl ModelPicker {
             .collect()
     }
 
-    fn rows(&self, cx: &App) -> Vec<ModelRow> {
-        self.groups(cx).into_iter().flat_map(|group| group.rows).collect()
-    }
-
-    /// The agents with models here, Claude Code's first.
-    fn agents(&self, cx: &App) -> Vec<Agent> {
-        let choices = self.target.choices(cx);
-        AGENTS.into_iter().filter(|agent| choices.iter().any(|(_, _, account, _)| account.agent == *agent)).collect()
+    /// The models listed, in order.
+    fn rows(&self) -> impl Iterator<Item = &ModelRow> {
+        self.entries.iter().filter_map(|entry| match entry {
+            Entry::Row(row) => Some(row),
+            _ => None,
+        })
     }
 
     fn settings(&self, cx: &App) -> Vec<Setting> {
@@ -470,7 +473,7 @@ impl ModelPicker {
 
     fn count(&self, column: ComposerPickerPart, cx: &App) -> usize {
         match column {
-            ComposerPickerPart::Model => self.rows(cx).len(),
+            ComposerPickerPart::Model => self.rows().count(),
             ComposerPickerPart::Effort => self.settings(cx).len(),
             ComposerPickerPart::Access if self.access_open => ACCESSES.len(),
             ComposerPickerPart::Access => 1,
@@ -481,7 +484,7 @@ impl ModelPicker {
         match column {
             ComposerPickerPart::Model => {
                 let (model, account) = (self.target.model(cx), self.target.account(cx));
-                self.rows(cx).iter().position(|row| {
+                self.rows().position(|row| {
                     Some(&row.model.id) == model.as_ref().map(|model| &model.id)
                         && Some(&row.account.id) == account.as_ref().map(|account| &account.id)
                 })
@@ -541,6 +544,7 @@ impl ModelPicker {
             query.focus(window, cx);
         });
         self.column = ComposerPickerPart::Model;
+        self.follow_entries(cx);
         let labels = self.labels(ComposerPickerPart::Model, cx);
         self.nav.highlight_first(&nav_items(&labels));
         self.scroll_to_lit();
@@ -571,7 +575,7 @@ impl ModelPicker {
     /// The rows of a column as the keys see them.
     fn labels(&self, column: ComposerPickerPart, cx: &App) -> Vec<String> {
         match column {
-            ComposerPickerPart::Model => self.rows(cx).iter().map(|row| self.short_name(&row.model, cx)).collect(),
+            ComposerPickerPart::Model => self.rows().map(|row| self.short_name(&row.model, cx)).collect(),
             _ => (0..self.count(column, cx)).map(|_| String::new()).collect(),
         }
     }
@@ -623,7 +627,7 @@ impl ModelPicker {
         let Some(lit) = self.nav.highlighted() else { return };
         match self.column {
             ComposerPickerPart::Model => {
-                let Some(row) = self.rows(cx).get(lit).cloned() else { return };
+                let Some(row) = self.rows().nth(lit).cloned() else { return };
                 self.choose(&row, cx);
             }
             ComposerPickerPart::Effort => {
@@ -672,7 +676,7 @@ impl ModelPicker {
             edges(PADDING - 2., PADDING, PADDING - 2., PADDING),
             list::on_line(true, true, false, false),
         );
-        rail.w(px(RAIL_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().children(self.agents(cx).into_iter().map(
+        rail.w(px(RAIL_WIDTH - list::LINE)).flex_shrink_0().flex().flex_col().children(self.agents.iter().copied().map(
             |agent| {
                 let group = SharedString::from(format!("picker-agent-{agent:?}"));
                 let selected = !searching && self.agent == Some(agent);
@@ -706,11 +710,20 @@ impl ModelPicker {
     }
 
     /// Takes in what the list shows now, and what of it is new.
-    fn follow_entries(&mut self, height: f32, cx: &App) {
-        self.entries = entries(self.groups(cx));
-        self.chosen = self.target.model(cx).zip(self.target.account(cx)).map(|(model, account)| (model.id, account.id));
+    fn follow_entries(&mut self, cx: &App) {
+        let choices = self.target.choices(cx);
+        self.agents = AGENTS
+            .into_iter()
+            .filter(|agent| choices.iter().any(|(_, _, account, _)| account.agent == *agent))
+            .collect();
+        self.entries = entries(self.groups(choices, cx));
         let keys = self.entries.iter().map(Entry::key).collect();
         crate::ui::relist(&self.list, &mut self.listed, keys);
+    }
+
+    /// Takes in which model is chosen, and brings the row the keys are on into sight.
+    fn follow_chosen(&mut self, height: f32, cx: &App) {
+        self.chosen = self.target.model(cx).zip(self.target.account(cx)).map(|(model, account)| (model.id, account.id));
         if let Some(row) = self.revealing.take() {
             self.reveal(row, height);
         }
@@ -1162,7 +1175,7 @@ impl Render for ModelPicker {
         let settings = self.settings(cx);
         let height = self.columns_height(window);
         // The columns less the search and the line under it.
-        self.follow_entries(height - list::SEARCH_HEIGHT - list::LINE, cx);
+        self.follow_chosen(height - list::SEARCH_HEIGHT - list::LINE, cx);
         let line = || div().w(px(1.)).flex_shrink_0().bg(c.border_popover);
         crate::ui::dropdown_card(div(), cx)
             .id("composer-picker")
