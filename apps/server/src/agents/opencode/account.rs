@@ -1,7 +1,6 @@
 //! What an account of OpenCode offers and is signed in to, as its server lists it.
 
 use std::path::Path;
-use std::time::Duration;
 
 use motile_protocol::wire::{Agent, AgentLimits, LimitWindow, ModelInfo, Skill, SkillSource};
 use reqwest::Method;
@@ -11,8 +10,6 @@ use super::server::Server;
 use super::{location, model_id};
 use crate::agents::environment::Environment;
 
-/// How long the server gets to read its settings before what it lists is taken to be empty.
-const FILLS_WITHIN: Duration = Duration::from_secs(10);
 const SESSION_SECS: u64 = 5 * 3600;
 const WEEK_SECS: u64 = 7 * 86400;
 
@@ -31,7 +28,8 @@ pub fn is_nowhere(folder: &str) -> bool {
 pub async fn models(environment: &Environment) -> Option<Vec<ModelInfo>> {
     let server = leased(environment).await?;
     let at = nowhere();
-    let models = server.get_filled(&format!("/api/model?{at}"), FILLS_WITHIN).await.ok()?;
+    server.settings_read(&at).await.ok()?;
+    let models = server.get(&format!("/api/model?{at}")).await.ok()?;
     let providers = server.get(&format!("/api/provider?{at}")).await.ok()?;
     let default = server.get(&format!("/api/model/default?{at}")).await.unwrap_or_default();
     Some(listed(&models, &providers, &default)).filter(|models| !models.is_empty())
@@ -89,8 +87,7 @@ fn listed(models: &Value, providers: &Value, default: &Value) -> Vec<ModelInfo> 
 pub async fn skills(environment: &Environment, folder: &Path) -> Option<Vec<Skill>> {
     let server = leased(environment).await?;
     let at = location(&folder.to_string_lossy());
-    // Once a folder has models, it has read its settings and its skills.
-    server.get_filled(&format!("/api/model?{at}"), FILLS_WITHIN).await.ok()?;
+    server.settings_read(&at).await.ok()?;
     let skills = server.get(&format!("/api/skill?{at}")).await.ok()?;
     let real = crate::platform::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
     let skill = |skill: &Value| {

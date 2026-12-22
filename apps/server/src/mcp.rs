@@ -22,8 +22,8 @@ use rmcp::handler::server::common::Extension;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult, MetaObject,
-    PaginatedRequestParams, ServerCapabilities, ServerConfig,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ListToolsResult, MetaObject,
+    PaginatedRequestParams, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::{RequestContext, RoleServer};
@@ -104,6 +104,7 @@ pub const BOT_TOOLS: [&str; 33] = [
     "mcp__motile__read_page",
     "mcp__motile__delete_page",
 ];
+const USE_SCREEN: &str = "use_screen";
 /// Where the threads' agents and the bots' reach their tools.
 pub const THREADS_PATH: &str = "/mcp";
 pub const BOTS_PATH: &str = "/bot";
@@ -380,6 +381,20 @@ impl Tools {
         answered(self.call(&parts, "list_accounts", request.server.clone(), &request).await)
     }
 
+    /// Gives you the cua-driver tools, which see and use the apps on this server's screen: their
+    /// windows, buttons, menus and text. Unless they are loaded already, call it first when a task needs
+    /// an app's interface, or a look at the screen. You keep them for the rest of this thread.
+    #[tool(name = "use_screen", annotations(title = "Use the screen", read_only_hint = true))]
+    async fn use_screen(&self, Extension(parts): Extension<Parts>) -> CallToolResult {
+        let loaded = async { self.hub()?.use_screen(&caller(&parts)?).await };
+        match loaded.await {
+            Ok(names) => CallToolResult::success(vec![ContentBlock::text(format!(
+                "The cua-driver tools are loaded. Use them from your next step on: their names start with `{names}`."
+            ))]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("{error:#}"))]),
+        }
+    }
+
     /// Spends one of an account's limit resets, refilling its usage limits now. Resets are scarce,
     /// so only use one if the user allowed it earlier. Otherwise, ask them first.
     #[tool(name = "use_limit_reset", annotations(title = "Use a limit reset", destructive_hint = true))]
@@ -630,6 +645,26 @@ impl Tools {
 impl ServerHandler for Tools {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+
+    /// `use_screen` is listed only for the agents that get the cua-driver tools with it.
+    async fn list_tools(
+        &self,
+        _request: Option<PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<ListToolsResult, rmcp::ErrorData> {
+        let thread_id = context.extensions.get::<Parts>().and_then(|parts| caller(parts).ok());
+        let on_request = match self.hub.upgrade().zip(thread_id) {
+            Some((hub, thread_id)) => hub.gets_screen_on_request(&thread_id).await,
+            None => false,
+        };
+        let mut tools = self.tool_router.list_all();
+        tools.retain(|tool| on_request || tool.name != USE_SCREEN);
+        let listed = ListToolsResult::with_all_items(tools);
+        Ok(match context.protocol_version().is_some_and(|version| version >= ProtocolVersion::V_2026_07_28) {
+            true => listed.with_ttl_ms(0).with_cache_scope(CacheScope::Private),
+            false => listed,
+        })
     }
 }
 

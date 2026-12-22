@@ -3594,6 +3594,10 @@ fn describe(call: &ToolCall, cwd: &str, at: f64) -> Tool {
         "mcp__motile__use_limit_reset" => {
             ("tool", verb("Using", "Used"), "a limit reset".to_string(), String::new(), String::new())
         }
+        "mcp__motile__use_screen" => {
+            let verb = verb("Connecting to the screen", "Connected to the screen");
+            ("screen", verb, String::new(), String::new(), String::new())
+        }
         "mcp__motile__agent_status" => {
             let waits = input["wait"].as_bool().unwrap_or(false);
             let (doing, did) = if waits { ("Waiting for", "Waited for") } else { ("Checking on", "Checked on") };
@@ -5741,6 +5745,9 @@ mod tests {
 
         let mcp = tool("mcp__linear__get_issue", serde_json::json!({"id": "UNB-1"}), ToolStatus::Failed);
         assert_eq!((mcp.verb.as_str(), mcp.target.as_str()), ("Used", "linear: get_issue"));
+
+        let asked = tool("mcp__motile__use_screen", serde_json::json!({}), ToolStatus::Succeeded);
+        assert_eq!((asked.verb.as_str(), asked.target.as_str(), asked.icon), ("Connected to the screen", "", "screen"));
     }
 
     #[test]

@@ -3,13 +3,16 @@
 
 use std::path::Path;
 
+use anyhow::{Context, bail, ensure};
 use base64::Engine;
 use motile_protocol::paths;
 use motile_protocol::wire::{Access, QUESTION_TOOL};
+use reqwest::Method;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
 use super::link::Request;
+use super::server::{Server as OpenCode, refusal};
 use crate::agents::ToolImage;
 use crate::mcp::{self, McpAccess};
 use crate::{computer_use, platform};
@@ -18,6 +21,8 @@ use crate::{computer_use, platform};
 /// to every session in its folder, so each thread's have names of their own, which the rules of
 /// the other threads' sessions deny.
 const OURS: &str = "motile-";
+/// What the computer use driver's tools take of every request, in tokens.
+const DRIVER_TOKENS: u64 = 28_000;
 
 /// The MCP servers of a thread, as OpenCode is given them.
 #[derive(Default, Clone)]
@@ -34,6 +39,24 @@ struct Server {
     /// What the agents and the clients call it.
     slug: String,
     config: Value,
+}
+
+impl Server {
+    fn is_driver(&self) -> bool {
+        self.slug == computer_use::SERVER_NAME
+    }
+
+    fn added(&self, folder: &str) -> Request {
+        let request = Request::new(&format!("mcp:{}", self.slug), "PUT", path(&self.name, folder));
+        request.with(json!({ "config": self.config }))
+    }
+
+    /// Whether OpenCode is connected to it, or why not.
+    async fn status(&self, opencode: &OpenCode, folder: &str) -> anyhow::Result<Value> {
+        let added = opencode.get(&format!("/api/mcp?{}", super::location(folder))).await?;
+        let own = added.as_array().and_then(|added| added.iter().find(|server| server["name"] == self.name.as_str()));
+        Ok(own.map(|server| server["status"].clone()).unwrap_or_default())
+    }
 }
 
 impl McpServers {
@@ -78,12 +101,34 @@ impl McpServers {
         Self { own, others, servers }
     }
 
+    /// Adds the servers, all but the computer use driver.
     pub fn added(&self, folder: &str) -> Vec<Request> {
-        let add = |server: &Server| {
-            Request::new(&format!("mcp:{}", server.slug), "PUT", path(&server.name, folder))
-                .with(json!({ "config": server.config }))
-        };
-        self.servers.iter().map(add).collect()
+        self.servers.iter().filter(|server| !server.is_driver()).map(|server| server.added(folder)).collect()
+    }
+
+    pub fn driver_added(&self, folder: &str) -> Option<Request> {
+        self.servers.iter().find(|server| server.is_driver()).map(|server| server.added(folder))
+    }
+
+    /// Has OpenCode load the computer use driver's tools while a turn runs, unless it has them, and
+    /// says how their names start. They are in the next request of the thread's sessions.
+    pub async fn load_driver(&self, opencode: &OpenCode, folder: &str) -> anyhow::Result<String> {
+        let driver = self.servers.iter().find(|server| server.is_driver());
+        let driver = driver.context("Computer use is off on this server.")?;
+        let names = format!("{}_", driver.name);
+        if driver.status(opencode, folder).await?["status"] == "connected" {
+            return Ok(names);
+        }
+        let config = json!({ "config": driver.config });
+        // It answers once it has connected to the driver, or failed to.
+        let (status, answer) = opencode.ask(Method::PUT, &path(&driver.name, folder), Some(&config)).await?;
+        ensure!(status < 400, "{}", refusal(status, &answer));
+        let loaded = driver.status(opencode, folder).await?;
+        if loaded["status"] != "connected" {
+            let error = loaded["error"].as_str().unwrap_or_default();
+            bail!("{}", format!("The cua-driver tools couldn't be loaded. {error}").trim_end());
+        }
+        Ok(names)
     }
 
     pub fn removed(&self, folder: &str) -> Vec<Request> {
@@ -142,7 +187,7 @@ impl McpServers {
     pub fn shown(&self, name: &str, input: &Value, folder: &str) -> (String, Value) {
         let text = |key: &str| input[key].as_str().unwrap_or_default();
         let path = |key: &str| absolute(text(key), folder);
-        let given = || if input.is_object() { input.clone() } else { json!({}) };
+        let given = || given(input);
         let (name, input) = match name {
             "shell" => ("Bash", given()),
             "read" => ("Read", json!({"file_path": path("path"), "offset": input["offset"], "limit": input["limit"]})),
@@ -173,8 +218,8 @@ impl McpServers {
     }
 
     /// The tool a request to allow it is about, by what allowing it allows: the call that needs it
-    /// isn't known or doesn't show all of it.
-    pub fn shown_request(&self, action: &str, resources: &[&str], folder: &str) -> (String, Value) {
+    /// isn't known or doesn't show all of it. An MCP server's comes with the `input` it is called with.
+    pub fn shown_request(&self, action: &str, resources: &[&str], input: &Value, folder: &str) -> (String, Value) {
         let first = resources.first().copied().unwrap_or_default();
         match action {
             "shell" => ("Bash".to_string(), json!({ "command": resources.join("\n") })),
@@ -189,11 +234,21 @@ impl McpServers {
                 ("Permissions".to_string(), json!({"description": description, "permissions": resources}))
             }
             _ => match self.mcp_tool(action) {
-                Some(tool) => (tool, json!({})),
+                Some(tool) => (tool, given(input)),
                 None => ("Permissions".to_string(), json!({"description": action, "permissions": resources})),
             },
         }
     }
+}
+
+/// Whether a session on a model with these limits has the driver's tools from the start. OpenCode asks
+/// for as long an answer as fits beside the last request: where answers can be very long, tools that
+/// came since take the next request past the context, and OpenCode compacts the session. A small
+/// context has no space for them all along.
+pub fn has_driver_first(limit: &Value) -> bool {
+    let context = limit["context"].as_u64().unwrap_or_default();
+    let answer = limit["output"].as_u64().filter(|output| *output > 0).unwrap_or(32_000).min(256_000);
+    context >= DRIVER_TOKENS * 4 && answer + DRIVER_TOKENS > context / 2
 }
 
 fn path(name: &str, folder: &str) -> String {
@@ -222,6 +277,10 @@ fn names_all(shown: &Value, resources: &[&str], folder: &str) -> bool {
     let folders: Vec<&str> = std::iter::once(folder).chain(real.as_deref()).collect();
     let is_named = |path: &str| folders.iter().any(|folder| named.contains(&Path::new(&absolute(path, folder))));
     resources.iter().all(|path| is_named(path))
+}
+
+fn given(input: &Value) -> Value {
+    if input.is_object() { input.clone() } else { json!({}) }
 }
 
 fn without_nulls(mut value: Value) -> Value {
