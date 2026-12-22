@@ -383,6 +383,7 @@ struct AgentAccountSheet: View {
         if signsInToProviders {
             FormField("Sign In", caption: signInCaption, failure: providers.error) {
                 ProviderRows(providers: providers, canFinish: canSave, actions: providerActions)
+                    .padding(.top, 2)
             }
         } else if signsInHere {
             FormField("Sign In", caption: signInCaption, failure: signIn.error) { signInSteps }

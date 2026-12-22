@@ -496,7 +496,8 @@ impl Render for AccountSheet {
         let sign_in = if self.picks_providers(&account) {
             self.providers.update(cx, |providers, _| providers.can_add = can_save);
             let caption = self.sign_in_caption(&account, cx);
-            failing_field("Sign In", Some(caption), self.providers.read(cx).error.clone(), self.providers.clone(), cx)
+            let rows = div().pt(px(2.)).child(self.providers.clone());
+            failing_field("Sign In", Some(caption), self.providers.read(cx).error.clone(), rows, cx)
         } else if self.signs_in_here(&account) {
             let caption = self.sign_in_caption(&account, cx);
             let steps = self.sign_in_steps(&account, can_save, cx);
