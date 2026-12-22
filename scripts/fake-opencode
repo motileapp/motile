@@ -340,14 +340,17 @@ class Session:
     def shell(self, command, thought=None):
         def run(_):
             environment = os.environ if self.environment is None else self.environment
+            # Windows holds up a child that shares the stdin this server waits on.
             started = subprocess.Popen(["sh", "-c", command], cwd=self.directory, env=dict(environment, AGENT="1"),
-                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-            while started.poll() is None and not self.stopping.wait(0.01):
-                pass
-            if started.poll() is None:
-                (os.killpg if hasattr(os, "killpg") else os.kill)(started.pid, signal.SIGTERM)
-                raise Stopped()
-            return started.stdout.read()
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       text=True, start_new_session=True)
+            while True:
+                try:
+                    return started.communicate(timeout=0.01)[0]
+                except subprocess.TimeoutExpired:
+                    if self.stopping.is_set():
+                        (os.killpg if hasattr(os, "killpg") else os.kill)(started.pid, signal.SIGTERM)
+                        raise Stopped()
         return self.tool("shell", {"command": command}, run, ("shell", command), thought)
 
     def motile(self, name, arguments):

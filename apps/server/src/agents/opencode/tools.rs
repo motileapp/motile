@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use base64::Engine;
+use motile_protocol::paths;
 use motile_protocol::wire::{Access, QUESTION_TOOL};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -234,8 +235,9 @@ fn absolute(path: &str, folder: &str) -> String {
     let home = path.starts_with("~/").then(platform::home_dir).and_then(Result::ok);
     match home {
         _ if path.is_empty() => String::new(),
-        Some(home) => home.join(&path[2..]).to_string_lossy().into_owned(),
-        None => Path::new(folder).join(path).to_string_lossy().into_owned(),
+        Some(home) => paths::join(&home.to_string_lossy(), &path[2..]),
+        None if Path::new(path).has_root() => path.to_string(),
+        None => paths::join(folder, path),
     }
 }
 
