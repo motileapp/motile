@@ -1,4 +1,5 @@
 #if os(iOS)
+import AVKit
 import SwiftUI
 import UIKit
 
@@ -13,6 +14,8 @@ final class ViewerPresentation {
     var pagesShown = true
     /// What it shows, which it closes into.
     var item: ViewedMedia?
+    /// The screen's safe area. The viewer's own shrinks as a pull moves it, which would lay it out again.
+    var safeArea = EdgeInsets()
 }
 
 /// Shows the viewer over everything as Photos does: its picture grows out of the one it was
@@ -102,6 +105,8 @@ struct MediaViewerPresenter: UIViewControllerRepresentable {
 private final class ViewerController: UIViewController, UIGestureRecognizerDelegate {
     /// How long the picture takes to fly out of its thumbnail or back into it.
     static let duration: TimeInterval = 0.25
+    /// How long a video that has landed takes to fade into its poster.
+    private static let posterFade: TimeInterval = 0.12
     /// Of the screen's height, how far a pull goes before the black starts to fade, and how much
     /// further until it is gone.
     private static let fadeStart: CGFloat = 0.06
@@ -167,6 +172,14 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         view.addGestureRecognizer(pull)
     }
 
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        let insets = view.safeAreaInsets
+        let safeArea = EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)
+        guard safeArea != presentation.safeArea else { return }
+        presentation.safeArea = safeArea
+    }
+
     override var childForStatusBarHidden: UIViewController? { hosting }
     override var childForStatusBarStyle: UIViewController? { hosting }
     override var childForHomeIndicatorAutoHidden: UIViewController? { hosting }
@@ -227,11 +240,14 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
     }
 
     /// Where the page shown draws its picture, once it has laid it out in the middle of the screen,
-    /// or its video, between the buttons, where the flight already took it.
+    /// or its video, between the buttons, where the flight already took it, once its player has drawn.
     private var laidOutPicture: CGRect? {
         guard let item = shownItem else { return view.bounds }
-        guard !item.video else { return flight?.frame ?? view.bounds }
         let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+        guard !item.video else {
+            let player = Self.players(in: hosting).first { $0.view.window != nil && $0.view.convert($0.view.bounds, to: view).contains(center) }
+            return player?.isReadyForDisplay == true ? flight?.frame ?? view.bounds : nil
+        }
         let pages = Self.views(ZoomingScrollView.self, in: stage)
         guard let page = pages.first(where: { $0.window != nil && $0.convert($0.bounds, to: view).contains(center) }), page.showsPicture else { return nil }
         let picture = page.pictureView.convert(page.pictureView.bounds, to: view)
@@ -271,12 +287,18 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             : UIViewPropertyAnimator(duration: Self.duration, dampingRatio: 0.9) { [self] in zoom.map(place) }
         animator.addCompletion { [self] _ in
             MediaSources.hide(source?.view, false)
-            dismiss(animated: false) { [self] in
-                if store.viewing != nil { store.closeViewer() }
-                onClosed()
-            }
+            guard zoom != nil, shownItem?.video == true else { return finishClosing() }
+            // The thread shows the video's poster and play button, not the frame it was closed at.
+            UIView.animate(withDuration: Self.posterFade) { [self] in stage.alpha = 0 } completion: { [self] _ in finishClosing() }
         }
         animator.startAnimation()
+    }
+
+    private func finishClosing() {
+        dismiss(animated: false) { [self] in
+            if store.viewing != nil { store.closeViewer() }
+            onClosed()
+        }
     }
 
     /// Moves the picture with the finger, shrinking it and fading the black the further it goes;
@@ -351,7 +373,7 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
     private func zoom(into source: MediaSources.Source?) -> Zoom? {
         guard let source, source.view.window != nil else { return nil }
         let target = source.view.convert(source.frame, to: view)
-        let picture = pictureRect(in: stage)
+        let picture = pictureRect(in: stage, drawn: source.picture)
         guard target.width > 0, target.height > 0, picture.width > 0, picture.height > 0 else { return nil }
         let scale = max(target.width / picture.width, target.height / picture.height)
         let shown = CGSize(width: target.width / scale, height: target.height / scale)
@@ -390,9 +412,9 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
         UIView.performWithoutAnimation { pages.forEach { $0.showsChecker = !on } }
     }
 
-    /// Where the picture shown lies on the stage: the page's own, or its size fitted to the screen
-    /// before the page is laid out.
-    private func pictureRect(in stage: UIView) -> CGRect {
+    /// Where the picture shown lies on the stage: the page's own, or its size, or else that of the
+    /// picture `drawn` in the thread, fitted to the screen before the page is laid out.
+    private func pictureRect(in stage: UIView, drawn: CGImage?) -> CGRect {
         let bounds = stage.bounds
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
         let pages = Self.views(ZoomingScrollView.self, in: stage)
@@ -401,11 +423,15 @@ private final class ViewerController: UIViewController, UIGestureRecognizerDeleg
             let rect = picture.convert(picture.bounds, to: stage)
             if rect.width > 0, rect.height > 0 { return rect }
         }
-        guard let pixels = shownItem?.pixels, pixels.width > 0, pixels.height > 0 else { return bounds }
+        guard let pixels = shownItem?.pixels ?? drawn.map({ CGSize(width: $0.width, height: $0.height) }), pixels.width > 0, pixels.height > 0 else { return bounds }
         if shownItem?.video == true { return MediaViewer.videoFrame(pixels, in: bounds, safeArea: view.safeAreaInsets) }
         let scale = min(bounds.width / pixels.width, bounds.height / pixels.height)
         let size = CGSize(width: pixels.width * scale, height: pixels.height * scale)
         return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    }
+
+    private static func players(in controller: UIViewController) -> [AVPlayerViewController] {
+        controller.children.flatMap { child in (child as? AVPlayerViewController).map { [$0] } ?? players(in: child) }
     }
 
     private static func views<T: UIView>(_ type: T.Type, in view: UIView) -> [T] {

@@ -50,6 +50,12 @@ enum MediaSources {
         }
     }
 
+    /// Whether the picture reaches the box's corners. Its box is rounded to whole points, so its own
+    /// shape fits it only within one.
+    private static func fills(_ frame: CGRect, _ box: CGRect) -> Bool {
+        abs(frame.width - box.width) < 1 && abs(frame.height - box.height) < 1
+    }
+
     /// The picture of it that is on screen.
     static func source(of media: ViewedMedia) -> Source? {
         let views = [pressed].compactMap { $0 } + shown.keyEnumerator().allObjects.compactMap { $0 as? UIView }
@@ -60,7 +66,7 @@ enum MediaSources {
         guard let view, let mark = shown.object(forKey: view) else { return nil }
         if let box = view as? PictureView {
             let frame = box.shownFrame
-            return Source(view: view, picture: box.picture, frame: frame, radius: frame == box.bounds ? box.radius : 0)
+            return Source(view: view, picture: box.picture, frame: frame, radius: fills(frame, box.bounds) ? box.radius : 0)
         }
         let size = mark.picture.map { CGSize(width: $0.width, height: $0.height) }
         let frame = mark.fills ? view.bounds : (size.map { fitted($0, in: view.bounds) } ?? view.bounds)
