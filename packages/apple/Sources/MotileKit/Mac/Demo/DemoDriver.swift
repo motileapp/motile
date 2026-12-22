@@ -770,6 +770,7 @@ extension RowModel {
         case .file: "file"
         case .group: "group"
         case .fold: "fold"
+        case .foldEnd: "fold_end"
         case .error: "error"
         case .changes: "changes"
         case .turnEnd: "turn_end"

@@ -38,7 +38,7 @@ const PROSE_ABOVE: f32 = 3.;
 pub const TOOL_ROW_HEIGHT: f32 = 28.;
 /// What a tool row keeps from a paragraph above it, so that the two are a paragraph apart.
 pub const AFTER_PROSE: f32 = 8.;
-/// The room between a fold's line and the rule under it, and between the rule and the row after.
+/// The room between a fold's words or its work and the rule under them, and between the rule and the row after.
 const FOLD_RULE_GAP: f32 = 4.;
 /// The line under a message or a reply with its time and the button that copies it: as tall as
 /// the button.
@@ -2271,8 +2271,13 @@ fn tool_row(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut Ap
                 .child(div().flex_1())
                 .child(fade_meta(&row_id, shown, false, time, ctx)),
         )
-        .child(div().my(px(FOLD_RULE_GAP)).h(px(1.)).bg(c.border))
+        .child(fold_rule(cx))
         .into_any_element()
+}
+
+/// The line under a fold, and under what an open one shows.
+fn fold_rule(cx: &App) -> impl IntoElement {
+    div().my(px(FOLD_RULE_GAP)).h(px(1.)).bg(colors(cx).border)
 }
 
 const AGENT_ROW_HEIGHT: f32 = 50.;
@@ -3401,6 +3406,7 @@ fn row_of_kind(model: &RowModel, ctx: &RowContext, window: &mut Window, cx: &mut
         RowKind::Tool { .. } | RowKind::Thinking { .. } | RowKind::Group { .. } | RowKind::Fold { .. } => {
             tool_row(model, ctx, window, cx)
         }
+        RowKind::FoldEnd => div().pt(px(model.above())).child(fold_rule(cx)).into_any_element(),
         RowKind::Agent { agent } => agent_row(model, agent, ctx, cx),
         RowKind::Agents { .. } => agents_row(model, ctx, cx),
         RowKind::Media { .. } => crate::media::media_row(model, ctx, window, cx),

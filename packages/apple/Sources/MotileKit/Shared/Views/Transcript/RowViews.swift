@@ -281,7 +281,7 @@ class RowView: FlippedView {
             return TextMeasure.height(of: text, width: width - ErrorRowView.textInset) + ErrorRowView.padding(signIn: signIn)
         case .ui(let content):
             return ProgramRowView.height(content, width: width, chat: row.chat, underLine: row.underLine)
-        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .noteEnd, .moved, .queued, .gap,
+        case .code, .tool, .thinking, .group, .fold, .agent, .agents, .media, .file, .changes, .turnEnd, .handoff, .compaction, .routine, .page, .member, .time, .serverNote, .showScreen, .noteEnd, .foldEnd, .moved, .queued, .gap,
             .unknown:
             return estimateInColumn(row, width: width)
         }
@@ -358,6 +358,8 @@ class RowView: FlippedView {
             return ShowScreenRowView.height
         case .noteEnd:
             return NoteEndRowView.height
+        case .foldEnd:
+            return row.above + FoldRule.height
         case .moved(let moved):
             return NoteLineRowView.height(label: moved.label, width: width, apart: row.apart)
         case .routine(let run):
@@ -404,6 +406,7 @@ class RowView: FlippedView {
         case .serverNote: return ServerNoteRowView()
         case .showScreen: return ShowScreenRowView()
         case .noteEnd: return NoteEndRowView()
+        case .foldEnd: return FoldEndRowView()
         case .moved: return MovedRowView()
         case .routine: return RoutineRowView()
         case .page: return PageCardRowView()
@@ -434,6 +437,7 @@ class RowView: FlippedView {
         case .serverNote: return "serverNote"
         case .showScreen: return "showScreen"
         case .noteEnd: return "noteEnd"
+        case .foldEnd: return "foldEnd"
         case .moved: return "moved"
         case .routine: return "routine"
         case .page: return "page"
@@ -1293,8 +1297,6 @@ final class ToolRowView: RowView {
     static let rowHeight: CGFloat = Platform.scale > 1 ? 36 : 28
     /// What the row keeps from a paragraph above it, so that the two are a paragraph apart.
     static let afterProse: CGFloat = 8
-    /// The room between a fold's line and the rule under it, and between the rule and the row after.
-    private static let ruleGap: CGFloat = 4
     /// The room above and under what an open row shows, in its box.
     private static let detailPadding: CGFloat = 8
     private var above: CGFloat = 0
@@ -1315,7 +1317,7 @@ final class ToolRowView: RowView {
     static func height(_ row: RowModel) -> CGFloat {
         guard !row.gapBelow else { return chatAbove(row) + titleBaseline + ProseRowView.speakerGap }
         guard case .fold = row.kind else { return rowHeight + row.above }
-        return rowHeight + row.above + ruleGap * 2 + 1
+        return rowHeight + row.above + FoldRule.height
     }
 
     /// Where the title's baseline stands in the row, under the room above it.
@@ -1552,7 +1554,7 @@ final class ToolRowView: RowView {
         fitHeader()
 
         detailSurface.isHidden = !expanded
-        rule.frame = CGRect(x: 0, y: Self.rowHeight + above + Self.ruleGap, width: width, height: 1)
+        rule.frame = CGRect(x: 0, y: Self.rowHeight + above + FoldRule.gap, width: width, height: 1)
         let stampWidth = stamp.natural.width
         let stampX = max(width - stampWidth, header.frame.maxX + Self.stampGap)
         stamp.frame = CGRect(x: stampX, y: above + middle(scaled(16)), width: stampWidth, height: scaled(16))
@@ -1561,7 +1563,7 @@ final class ToolRowView: RowView {
         let gap = gapBelow ? ProseRowView.speakerGap + closer : 0
         guard !gapBelow || expanded else { return above + baseline + gap }
         let closedCloser = open == false ? closer : 0
-        guard expanded else { return Self.rowHeight + above + closedCloser + (rule.isHidden ? 0 : Self.ruleGap * 2 + 1) }
+        guard expanded else { return Self.rowHeight + above + closedCloser + (rule.isHidden ? 0 : FoldRule.height) }
         if !loadedDetail {
             detail.content = detailText?() ?? NSAttributedString()
             showImages()
@@ -2832,6 +2834,37 @@ final class NoteEndRowView: RowView {
     static let height = scaled(12)
 
     override func layout(width: CGFloat) -> CGFloat { Self.height }
+}
+
+/// The line under a fold, and under what an open one shows.
+enum FoldRule {
+    /// The room above the line, and under it.
+    static let gap: CGFloat = 4
+    static let height = gap * 2 + 1
+}
+
+/// The line under what an open fold shows, over the turn's last message.
+final class FoldEndRowView: RowView {
+    private let rule = SurfaceView()
+    private var above: CGFloat = 0
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        rule.fill = Theme.border
+        addSubview(rule)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func configure(_ row: RowModel) {
+        super.configure(row)
+        above = row.above
+    }
+
+    override func layout(width: CGFloat) -> CGFloat {
+        rule.frame = CGRect(x: 0, y: above + FoldRule.gap, width: width, height: 1)
+        return above + FoldRule.height
+    }
 }
 
 /// Where the thread went on on another server, or came from, which opens the thread there.

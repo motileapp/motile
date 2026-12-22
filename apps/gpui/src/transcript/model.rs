@@ -131,12 +131,14 @@ impl RowModel {
                     After::Code => heading,
                 }
             }
-            RowKind::Tool { .. } | RowKind::Thinking { .. } | RowKind::Group { .. } | RowKind::Fold { .. } => {
-                match after {
-                    After::Prose | After::Media => super::rows::AFTER_PROSE,
-                    _ => 0.,
-                }
-            }
+            RowKind::Tool { .. }
+            | RowKind::Thinking { .. }
+            | RowKind::Group { .. }
+            | RowKind::Fold { .. }
+            | RowKind::FoldEnd => match after {
+                After::Prose | After::Media => super::rows::AFTER_PROSE,
+                _ => 0.,
+            },
             _ => 0.,
         }
     }

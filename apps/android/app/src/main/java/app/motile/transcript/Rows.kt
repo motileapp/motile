@@ -110,6 +110,8 @@ class RowModel(
         class File(val content: SentFile) : Kind
         class Group(val content: GroupContent) : Kind
         class Fold(val content: FoldContent) : Kind
+        /** The line under what an open fold shows, over the turn's last message. */
+        object FoldEnd : Kind
         /** `signIn` is the account whose sign-in stopped working, which the row signs in again. */
         class Error(val message: String, val signIn: String?) : Kind
         class Changes(val content: ChangesContent) : Kind
@@ -203,6 +205,7 @@ class RowModel(
                 "file" -> Kind.File(SentFile(json))
                 "group" -> Kind.Group(GroupContent(json))
                 "fold" -> Kind.Fold(FoldContent(json))
+                "fold_end" -> Kind.FoldEnd
                 "error" -> Kind.Error(json.string("message"), json.optionalString("sign_in"))
                 "changes" -> Kind.Changes(ChangesContent(json))
                 "turn_end" -> Kind.TurnEnd(TurnEndContent(json))
