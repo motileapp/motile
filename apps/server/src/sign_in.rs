@@ -36,7 +36,7 @@ pub struct SignIns {
 type Saved = Arc<Mutex<Option<Message>>>;
 
 enum Running {
-    Cli(Cli),
+    Cli(Box<Cli>),
     OpenCode(Page),
 }
 
@@ -96,7 +96,7 @@ impl SignIns {
         };
         let Linked { child, stdin, said, url, code } =
             launched.map_err(|said| anyhow::anyhow!("{}", no_page(name, &said)))?;
-        let id = self.keep(Running::Cli(Cli { agent, child, stdin, said, environment, folder })).await;
+        let id = self.keep(Running::Cli(Box::new(Cli { agent, child, stdin, said, environment, folder }))).await;
         Ok(Started { id, url, code, ends_with: SignInEnd::Code, notice: None })
     }
 
@@ -160,7 +160,7 @@ impl SignIns {
                 }
             },
         };
-        let Cli { agent, mut said, environment, .. } = running;
+        let Cli { agent, mut said, environment, .. } = *running;
         let mut output = Vec::new();
         while let Ok(line) = said.try_recv() {
             output.push(plain(&line));
