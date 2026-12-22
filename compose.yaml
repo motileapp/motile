@@ -1,5 +1,5 @@
 # Local Postgres for development and tests: docker compose up -d, on 5435. Each worktree has a
-# container of its own; scripts/check.sh puts its on a free port, so the checks of several trees run at once.
+# container of its own; scripts/check.sh claims a port for its, so the checks of several trees run at once.
 services:
   postgres:
     image: postgres:18

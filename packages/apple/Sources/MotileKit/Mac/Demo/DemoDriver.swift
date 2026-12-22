@@ -628,11 +628,12 @@ private final class Demo {
     private func responsive(_ what: String, _ monitor: StallMonitor) -> String {
         // A runner's virtual display draws without a GPU, about ten times slower than a Mac: a
         // program a Mac draws in 100 ms holds a runner's main thread for up to 1.3 s. So only a
-        // real freeze fails; the numbers are reported either way.
+        // real freeze fails: the main thread's own work, as a runner busy with the demo's agents
+        // keeps it from its core, or a wait no busy runner explains.
         let report = monitor.report()
-        let verdict = report.longest < 1500 ? "PASS" : "FAIL"
+        let verdict = report.busiest < 1500 && report.longest < 10_000 ? "PASS" : "FAIL"
         let stack = report.stack.map { ", the main thread's stack while it stalled in \($0)" } ?? ""
-        return "\(verdict) the window stays responsive while \(what) — longest stall \(report.longest) ms, \(report.slow) of \(report.samples) checks over 50 ms\(stack)"
+        return "\(verdict) the window stays responsive while \(what) — longest stall \(report.longest) ms, at most \(report.busiest) ms of work, \(report.slow) of \(report.samples) checks over 50 ms\(stack)"
     }
 
     /// Clicks a group or a fold and waits for its rows to come or go.
@@ -798,6 +799,8 @@ extension RowModel {
 final class StallMonitor: @unchecked Sendable {
     struct Report {
         let longest: Int
+        /// The most the main thread itself worked in one of the waits.
+        let busiest: Int
         /// How many of the waits were longer than three frames.
         let slow: Int
         let samples: Int
@@ -811,19 +814,25 @@ final class StallMonitor: @unchecked Sendable {
     private static let sampledAfter = ProcessInfo.processInfo.environment["MOTILE_DEMO_SAMPLE_AFTER"].flatMap(Double.init)
     private let lock = NSLock()
     private var waits: [Double] = []
+    private var worked: [Double] = []
     private var stopped = false
     private var stack: String?
 
     /// The wait ends when the main thread runs the work, not when this thread wakes after it, which
     /// a busy machine can hold back by itself.
+    @MainActor
     init(sampling folder: URL) {
+        let main = pthread_mach_thread_np(pthread_self())
         let thread = Thread { [weak self] in
             while let self, !self.isStopped {
                 let asked = Date()
+                let before = Self.worked(by: main)
                 let ran = DispatchSemaphore(value: 0)
                 nonisolated(unsafe) var reached = asked
+                nonisolated(unsafe) var after = before
                 DispatchQueue.main.async {
                     reached = Date()
+                    after = Self.worked(by: main)
                     ran.signal()
                 }
                 if let after = Self.sampledAfter, ran.wait(timeout: .now() + after) == .timedOut {
@@ -832,7 +841,7 @@ final class StallMonitor: @unchecked Sendable {
                 } else if Self.sampledAfter == nil {
                     ran.wait()
                 }
-                self.record(reached.timeIntervalSince(asked))
+                self.record(reached.timeIntervalSince(asked), worked: after - before)
                 Thread.sleep(forTimeInterval: 0.01)
             }
         }
@@ -861,9 +870,24 @@ final class StallMonitor: @unchecked Sendable {
         try? sampling.run()
     }
 
-    private func record(_ wait: TimeInterval) {
+    /// How long the thread has run on a core so far.
+    private static func worked(by thread: thread_t) -> TimeInterval {
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+        let read = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        guard read == KERN_SUCCESS else { return 0 }
+        let seconds = info.user_time.seconds + info.system_time.seconds
+        return TimeInterval(seconds) + TimeInterval(info.user_time.microseconds + info.system_time.microseconds) / 1e6
+    }
+
+    private func record(_ wait: TimeInterval, worked: TimeInterval) {
         lock.lock()
         waits.append(wait)
+        self.worked.append(worked)
         lock.unlock()
     }
 
@@ -874,6 +898,7 @@ final class StallMonitor: @unchecked Sendable {
         stopped = true
         return Report(
             longest: Int((waits.max() ?? 0) * 1000),
+            busiest: Int((worked.max() ?? 0) * 1000),
             slow: waits.filter { $0 > 0.05 }.count,
             samples: waits.count,
             stack: stack

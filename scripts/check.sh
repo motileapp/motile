@@ -45,26 +45,29 @@ step() {
     "$@"
 }
 
-# This worktree's compose Postgres where there is Docker, on a free port so that other worktrees'
-# checks run beside it, else one of its own on a free port, as the dev stack does.
+# This worktree's compose Postgres where there is Docker, else one of its own, on a port claimed as
+# the dev apps claim theirs. One Docker picks may be another program's: it only knows its own.
 database() {
     [ -n "${DATABASE_URL:-}" ] && return
+    CLAIMANT="$PWD/build/check"
+    mkdir -p "$CLAIMANT"
+    source apps/macos/scripts/claims.sh
+    port="$(claim_port TCP 5500)"
     if command -v docker >/dev/null; then
         if [ -z "$(docker compose ps -q --status running postgres)" ]; then
             # Stopping it would keep its network, and Docker only has addresses for about 30 of them.
-            trap 'docker compose down >/dev/null 2>&1' EXIT
-            MOTILE_POSTGRES_PORT=0 step docker compose up -d --wait postgres
+            trap 'docker compose down >/dev/null 2>&1; release_ports' EXIT
+            MOTILE_POSTGRES_PORT="127.0.0.1:$port" step docker compose up -d --wait postgres
         fi
-        export DATABASE_URL="postgres://motile:motile@localhost:$(docker compose port postgres 5432 | sed 's/.*://')/motile"
+        export DATABASE_URL="postgres://motile:motile@127.0.0.1:$(docker compose port postgres 5432 | sed 's/.*://')/motile"
         return
     fi
     command -v initdb >/dev/null || PATH="$(brew --prefix postgresql@17 2>/dev/null)/bin:$PATH"
     command -v initdb >/dev/null || { echo "The tests need Postgres: Docker, or brew install postgresql@17" >&2; exit 1; }
     pg="$PWD/build/check/pg"
-    port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
     [ -d "$pg" ] || initdb -D "$pg" -U motile --auth=trust >/dev/null
     pg_ctl -D "$pg" -o "-p $port -k /tmp -c listen_addresses=127.0.0.1" -l "$pg.log" -w start >/dev/null
-    trap 'pg_ctl -D "$pg" stop -m fast >/dev/null' EXIT
+    trap 'pg_ctl -D "$pg" stop -m fast >/dev/null; release_ports' EXIT
     export DATABASE_URL="postgres://motile@127.0.0.1:$port/postgres"
 }
 
