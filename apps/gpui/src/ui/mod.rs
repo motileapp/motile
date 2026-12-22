@@ -33,8 +33,8 @@ use gpui_kit::*;
 use crate::theme::{ControlSize, IconSize, Layer, Opacity, Radius, Surface, TextSize, colors};
 pub use agent_avatar::{AgentAvatar, AgentAvatars};
 pub use control::{
-    ActionButton, ActionMenu, Chip, InputField, InputVariant, Segmented, Select, Spinner, Switch, TextArea, Variant,
-    card_default, card_slice, text_area_state,
+    ActionButton, ActionMenu, CARD_STACK_GAP, Chip, InputField, InputVariant, Segmented, Select, Spinner, Switch,
+    TextArea, Variant, card_default, card_slice, stacked_card, text_area_state,
 };
 pub use date_field::DateField;
 pub use dropdown::{ChoiceDropdown, DropdownChoice};
