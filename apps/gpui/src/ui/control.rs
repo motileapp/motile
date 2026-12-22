@@ -1767,7 +1767,7 @@ impl RenderOnce for Chip {
                     .whitespace_nowrap()
                     .when(self.max_width.is_some(), |text| text.min_w_0().truncate())
                     .when(self.middle, |text| text.min_w_0().overflow_hidden().text_ellipsis_middle())
-                    .when(self.monospaced, |text| text.font_family(crate::theme::MONO_FONT))
+                    .when(self.monospaced, |text| text.font_family(crate::theme::mono_font()))
                     .child(words),
             )
     }
@@ -2276,7 +2276,7 @@ impl RenderOnce for InputField {
                         .py_0()
                         .h(px(size.height() - 2.))
                         .text_size(self.text_size.unwrap_or(size.text_size()))
-                        .when(self.monospaced, |input| input.font_family(crate::theme::MONO_FONT)),
+                        .when(self.monospaced, |input| input.font_family(crate::theme::mono_font())),
                 ),
             )
             .when_some(self.stepper.clone(), |field, step| {
@@ -2452,7 +2452,7 @@ impl RenderOnce for TextArea {
                     .readonly(self.read_only)
                     .when(self.fills, |area| area.h(relative(1.)))
                     .text_size(size.text_size())
-                    .when(self.monospaced, |area| area.font_family(crate::theme::MONO_FONT)),
+                    .when(self.monospaced, |area| area.font_family(crate::theme::mono_font())),
             )
     }
 }

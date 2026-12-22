@@ -930,7 +930,7 @@ fn prose_runs(para: &TextPara, color: Hsla, weight: FontWeight, cx: &App) -> Vec
             let link = para.links.iter().any(|(range, _)| covers(range));
             let (code, bold) = (prose::is_code(bits), prose::is_bold(bits));
             let font = if code {
-                panel_font(theme::MONO_FONT, if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }, false)
+                panel_font(theme::mono_font(), if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }, false)
             } else {
                 panel_font(theme::UI_FONT, if bold { FontWeight::SEMIBOLD } else { weight }, prose::is_italic(bits))
             };
@@ -981,7 +981,7 @@ pub fn code_block(
     cx: &App,
 ) -> Div {
     let c = colors(cx);
-    let base = panel_font(theme::MONO_FONT, FontWeight::NORMAL, false);
+    let base = panel_font(theme::mono_font(), FontWeight::NORMAL, false);
     let mut runs = Vec::new();
     let mut at = 0;
     for (range, colour) in spans {
@@ -1003,7 +1003,7 @@ pub fn code_block(
         .p(px(10.))
         .bg(surface.layer(theme::Layer::Box, c))
         .rounded(px(theme::Radius::LG))
-        .font_family(theme::MONO_FONT)
+        .font_family(theme::mono_font())
         .text_size(TextSize::Xs)
         .line_height(px(17.))
         .text_color(c.foreground)

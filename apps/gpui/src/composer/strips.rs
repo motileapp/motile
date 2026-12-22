@@ -583,7 +583,7 @@ fn waiting_call(store: &Entity<Store>, approval: &Waiting, count: usize, room: S
                             div()
                                 .px(px(TARGET_INSET))
                                 .py(px(TARGET_INSET_VERTICAL))
-                                .font_family(theme::MONO_FONT)
+                                .font_family(theme::mono_font())
                                 .text_size(theme::CODE_SIZE)
                                 .line_height(px(theme::CODE_LINE_HEIGHT))
                                 .child(command(&approval.id, &approval.target, &approval.spans, cx)),
@@ -708,7 +708,7 @@ fn command(id: &str, text: &str, spans: &[u32], cx: &App) -> RichText {
     }
     bytes.push(text.len());
     let byte = |unit: u32| bytes.get(unit as usize).copied().unwrap_or(text.len());
-    let font = crate::transcript::rows::font(theme::MONO_FONT, FontWeight::NORMAL, false);
+    let font = crate::transcript::rows::font(theme::mono_font(), FontWeight::NORMAL, false);
     let run = |len: usize, color: Hsla| TextRun {
         len,
         font: font.clone(),
