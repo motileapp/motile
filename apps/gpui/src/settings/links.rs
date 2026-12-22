@@ -229,6 +229,30 @@ struct Given {
     activity: Value,
 }
 
+impl Given {
+    /// The op that gives the canvas what changed since `before`, always with the places, as a group
+    /// or a server may come after its own.
+    fn update_since(&self, before: &Given) -> Option<Value> {
+        let mut update = json!({ "op": "update" });
+        for (key, now, before) in [
+            ("servers", &self.servers, &before.servers),
+            ("links", &self.links, &before.links),
+            ("groups", &self.groups, &before.groups),
+            ("map", &self.map, &before.map),
+            ("activity", &self.activity, &before.activity),
+        ] {
+            if now != before {
+                update[key] = now.clone();
+            }
+        }
+        if update.as_object()?.len() == 1 {
+            return None;
+        }
+        update["map"] = self.map.clone();
+        Some(update)
+    }
+}
+
 pub struct LinksCanvas {
     store: Entity<Store>,
     /// The engine's canvas, once it is open.
@@ -435,22 +459,9 @@ impl LinksCanvas {
         let (size, full_screen) = (self.given.size, self.given.full_screen);
         let (scale, dark, still) = (self.given.scale, self.given.dark, self.given.still);
         let given = Given { size, full_screen, scale, dark, still, ..given(&self.store, cx) };
-        let mut update = json!({ "op": "update" });
-        let mut changed = false;
-        for (key, now, before) in [
-            ("servers", &given.servers, &self.given.servers),
-            ("links", &given.links, &self.given.links),
-            ("groups", &given.groups, &self.given.groups),
-            ("map", &given.map, &self.given.map),
-            ("activity", &given.activity, &self.given.activity),
-        ] {
-            if now != before {
-                update[key] = now.clone();
-                changed = true;
-            }
-        }
+        let update = given.update_since(&self.given);
         self.given = given;
-        if changed {
+        if let Some(update) = update {
             self.run(update, None, cx);
         }
     }
@@ -1177,7 +1188,7 @@ mod tests {
     use motile_core::server_map::server_map_json;
     use serde_json::{Value, json};
 
-    use super::{Frame, key_name, keys_held};
+    use super::{Frame, Given, key_name, keys_held};
 
     fn open(servers: usize, linked: bool) -> Frame {
         let ids: Vec<String> = (0..servers).map(|index| format!("server-{index}")).collect();
@@ -1213,6 +1224,39 @@ mod tests {
     fn command(id: u64, command: Value) -> Frame {
         let op = json!({ "op": "command", "id": id, "time": 0.0, "command": command });
         serde_json::from_str(&server_map_json(&op.to_string())).expect("a frame")
+    }
+
+    #[test]
+    fn a_group_that_comes_after_its_places_lies_as_where_it_was_made() {
+        let full = open(3, false);
+        command(full.id, json!({ "name": "select_all" }));
+        let grouped = command(full.id, json!({ "name": "group_selected" }));
+        let changes = grouped.changes.expect("the group and its places");
+        let map = serde_json::to_value(changes.map.expect("the places")).unwrap();
+        let groups = serde_json::to_value(changes.groups.expect("the group")).unwrap();
+
+        let other = open(3, false);
+        let before = Given::default();
+        let placed = Given { map: map.clone(), ..Given::default() };
+        let after = Given { map, groups, ..Given::default() };
+        assert!(after.update_since(&after).is_none());
+        for mut op in [placed.update_since(&before), after.update_since(&placed)].map(|op| op.expect("a change")) {
+            op["id"] = json!(other.id);
+            op["time"] = json!(0.0);
+            let _: Frame = serde_json::from_str(&server_map_json(&op.to_string())).expect("a frame");
+        }
+        let places = |id: u64| {
+            let op = json!({ "op": "shown", "id": id, "time": 0.0 });
+            let frame: Value = serde_json::from_str(&server_map_json(&op.to_string())).unwrap();
+            let server = |element: &&Value| element["id"].as_str().is_some_and(|id| id.starts_with("server:"));
+            let elements = frame["accessibility"].as_array().unwrap().iter().filter(server);
+            elements.map(|element| element["frame"].clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(places(other.id).len(), 3);
+        assert_eq!(places(other.id), places(full.id));
+        for id in [full.id, other.id] {
+            server_map_json(&json!({ "op": "close", "id": id }).to_string());
+        }
     }
 
     #[test]
