@@ -23,7 +23,6 @@ const POPULAR: [&str; 8] =
 const GO: &str = "opencode-go";
 /// The method, and its field, of an API key, which OpenCode names neither.
 const KEY: &str = "key";
-const LOADS_WITHIN: Duration = Duration::from_secs(10);
 /// How long finishing a sign-in waits for the page.
 const FINISHES_WITHIN: Duration = Duration::from_secs(15);
 
@@ -52,8 +51,8 @@ pub async fn providers(server: &Server) -> anyhow::Result<Vec<SignInProvider>> {
 }
 
 async fn integrations(server: &Server) -> anyhow::Result<Vec<Value>> {
-    server.get_filled(&format!("/api/plugin?{}", nowhere()), LOADS_WITHIN).await?;
-    let listed = server.get_filled(&format!("/api/integration?{}", nowhere()), LOADS_WITHIN).await?;
+    server.settings_read(&nowhere()).await?;
+    let listed = server.get_filled(&format!("/api/integration?{}", nowhere())).await?;
     Ok(listed.as_array().cloned().unwrap_or_default())
 }
 

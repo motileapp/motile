@@ -712,18 +712,21 @@ async fn listens(pipe: &Path) -> bool {
     waited.await.unwrap_or(false)
 }
 
-/// What the agents are told while they have the driver.
-pub fn instructions(access: &DriverAccess) -> String {
-    let mut text = String::from(
-        "\n\nThe cua-driver tools see and use the apps on the server's screen: their windows, buttons, menus and \
+/// What an agent is told first that gets the driver's tools once it asks for them.
+const ON_REQUEST: &str = "If the cua-driver tools aren't loaded yet, call the motile tool use_screen before your first \
+     of them: they are yours from your next step on, for the rest of this thread. ";
+
+/// What the agents are told while they have the driver, or get it `on_request`.
+pub fn instructions(access: &DriverAccess, on_request: bool) -> String {
+    let mut text = format!("\n\n{}", if on_request { ON_REQUEST } else { "" });
+    text += "The cua-driver tools see and use the apps on the server's screen: their windows, buttons, menus and \
          text, read from each app's accessibility tree. Use them whenever a task needs an app's interface, instead of \
          scripting clicks and keys yourself (osascript, cliclick, xdotool) or any other computer use tool you have. \
          Shell commands and your other tools stay better for whatever doesn't need the interface. Their input goes to \
          the target window in the background, without raising it or taking focus: keep it that way, and pass \
          delivery_mode \"foreground\" only after a background action didn't land. Target windows by pid and window id, \
          never by what is frontmost. Other threads may use the same screen, and someone may be at it: leave it as you \
-         found it, closing the windows you opened and no others.",
-    );
+         found it, closing the windows you opened and no others.";
     match (&access.own_display, access.through.is_some()) {
         (Some(display), true) => {
             text += &format!(
@@ -782,7 +785,7 @@ const ALERTED_AFTER: &str = "";
 /// What a process that was started before it got the driver is told with its next prompt: what
 /// it would have been told as it started, and the screen its shell doesn't know of.
 pub fn note(access: &DriverAccess) -> String {
-    let mut text = format!("Computer use is on now. {}", instructions(access).trim_start());
+    let mut text = format!("Computer use is on now. {}", instructions(access, false).trim_start());
     if !access.screen.is_empty() {
         let screen: Vec<String> = access.screen.iter().map(|(name, value)| format!("{name}={value}")).collect();
         text += &format!(" Your shell started without that screen: start apps with {}.", screen.join(" "));
@@ -909,13 +912,13 @@ mod tests {
             lent: false,
             answers_dialogs: false,
         };
-        assert!(instructions(&access).contains("instead of scripting clicks and keys yourself"));
-        assert!(!instructions(&access).contains("display"));
-        assert!(!instructions(&access).contains("answer the system's dialogs"));
+        assert!(instructions(&access, false).contains("instead of scripting clicks and keys yourself"));
+        assert!(!instructions(&access, false).contains("display"));
+        assert!(!instructions(&access, false).contains("answer the system's dialogs"));
         let own = DriverAccess { own_display: Some(":90".to_string()), ..access.clone() };
-        assert!(instructions(&own).contains("display :90"));
+        assert!(instructions(&own, false).contains("display :90"));
         let answering = DriverAccess { answers_dialogs: true, ..access };
-        assert!(instructions(&answering).contains("answer the system's dialogs"));
+        assert!(instructions(&answering, false).contains("answer the system's dialogs"));
     }
 
     #[cfg(unix)]

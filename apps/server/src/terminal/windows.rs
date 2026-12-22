@@ -8,7 +8,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Mutex;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0};
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
@@ -99,18 +99,15 @@ pub(super) fn spawn(folder: &Path, variables: HashMap<String, String>, size: Siz
 
     let shell = process.id;
     let process = process.handle;
-    let exit = Box::pin(async move {
-        tokio::task::spawn_blocking(move || {
-            if unsafe { WaitForSingleObject(process.raw(), INFINITE) } != WAIT_OBJECT_0 {
-                return None;
-            }
-            let mut code = 0u32;
-            (unsafe { GetExitCodeProcess(process.raw(), &mut code) } != 0).then_some(code as i32)
-        })
-        .await
-        .ok()
-        .flatten()
+    // Not on the runtime's threads, which would keep it from ending while the shell runs.
+    let (exited, exit) = oneshot::channel();
+    std::thread::spawn(move || {
+        let mut code = 0u32;
+        let ended = unsafe { WaitForSingleObject(process.raw(), INFINITE) } == WAIT_OBJECT_0
+            && unsafe { GetExitCodeProcess(process.raw(), &mut code) } != 0;
+        let _ = exited.send(ended.then_some(code as i32));
     });
+    let exit = Box::pin(async move { exit.await.ok().flatten() });
     let pty = Pty { console: Mutex::new(Some(console)), job, shell };
     Ok(Spawned { pty, reader: Reader(read_all(output_read)), writer: Writer(input_write), exit })
 }

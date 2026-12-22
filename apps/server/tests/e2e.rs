@@ -26,14 +26,14 @@ use motile_protocol::voice::{ModelStatus, Provider, VoiceEngine, VoiceModels, Vo
 use motile_protocol::wire::{
     Access as AgentAccess, Actor, Agent, AgentAccount, AgentLimits, AllServers, Approval, Ask, Bot, BotChange,
     BotColor, BotFace, BotFile, BotShape, CONTINUE_PROMPT, Change, CheckStatus, ClientForm, ClientInfo, ClientKind,
-    ComputerUse, ComputerUseState, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind, FileKind, GitAction,
-    GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion,
-    MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference,
-    Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState,
-    Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo,
-    ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens,
-    ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
-    WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
+    ComputerUse, ComputerUseState, ContextUsed, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind,
+    FileKind, GitAction, GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow,
+    LineComment, MemoryVersion, MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread,
+    NewWorktree, Preference, Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail,
+    PullRequestEdit, PullRequestState, Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter,
+    RunOutcome, RunState, ServerInfo, ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource,
+    Thread, ThreadChange, Tokens, ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary,
+    UsageBucket, Variable, WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -51,7 +51,9 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WebSocketMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// When something that should have come counts as never coming. A busy Windows runner holds a process
+/// up for half a minute.
+const TIMEOUT: Duration = Duration::from_secs(120);
 
 fn repo_file(path: &str) -> PathBuf {
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
@@ -697,6 +699,15 @@ impl Transcript {
         });
         summaries.collect()
     }
+
+    /// How large the context was before each compaction, and after it.
+    fn compactions(&self) -> Vec<(Option<u64>, Option<u64>)> {
+        let compactions = self.items.iter().filter_map(|item| match item.kind {
+            ItemKind::Compaction { before, after } => Some((before, after)),
+            _ => None,
+        });
+        compactions.collect()
+    }
 }
 
 async fn open(connection: &Connection, thread_id: &str, since: u64) -> Follow {
@@ -900,10 +911,10 @@ async fn a_skill_added_is_listed_and_sent_to_the_clients_that_follow_the_skills_
 #[tokio::test]
 async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
     let cases = [
-        (Agent::Claude, "fixtures/edit-and-run.jsonl", Some(21_438), Some(2_856)),
-        (Agent::Codex, "fixtures/codex-edit-and-run.jsonl", Some(15_040), None),
+        (Agent::Claude, "fixtures/edit-and-run.jsonl", Some(21_438), Some(2_856), Some(21_928)),
+        (Agent::Codex, "fixtures/codex-edit-and-run.jsonl", Some(15_040), Some(4_100), Some(14_800)),
     ];
-    for (agent, fixture, before, after) in cases {
+    for (agent, fixture, before, after, next) in cases {
         let harness = Harness::with_sessions(fixture, &[]).await;
         let connection = harness.connect().await;
         let new_thread = harness.new_thread(&connection, agent).await.unwrap();
@@ -933,11 +944,7 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
             transcript.items.iter().any(|item| matches!(item.kind, ItemKind::Compaction { .. }))
         };
         let transcript = transcript_once(&connection, &thread_id, compacted).await;
-        let compaction = transcript.items.iter().find_map(|item| match item.kind {
-            ItemKind::Compaction { before, after } => Some((before, after)),
-            _ => None,
-        });
-        assert_eq!(compaction, Some((before, after)), "{agent:?}");
+        assert_eq!(transcript.compactions(), [(before, after)], "{agent:?}");
         let ends = transcript.items.iter().filter(|item| matches!(item.kind, ItemKind::TurnEnd { .. })).count();
         assert_eq!(ends, 2, "{agent:?}: the compaction ends a turn of its own");
         match agent {
@@ -948,6 +955,9 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
             Agent::Codex => assert_eq!(harness.recorded_requests("thread/compact/start").len(), 1),
             Agent::Antigravity | Agent::OpenCode => unreachable!("only Claude Code and Codex compact here"),
         }
+
+        let transcript = turn(&connection, &thread_id, "Use an f-string in greet.py").await;
+        assert_eq!(transcript.compactions(), [(before, next)], "{agent:?}: the next request says what it left");
     }
 }
 
@@ -2911,11 +2921,11 @@ async fn a_message_sent_now_that_the_next_one_cuts_off_before_its_answer_lets_th
 
 #[tokio::test]
 async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
-    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_CHILD_STEP", "0.05")]).await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Codex).await.unwrap();
     let new_thread = NewThread { access: AgentAccess::Full, ..new_thread };
-    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py").await;
+    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py until I write").await;
     let mut transcript = Transcript::default();
     let mut follow = open(&connection, &thread_id, 0).await;
     while transcript.tools().is_empty() {
@@ -2927,7 +2937,7 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
 
     assert_eq!(
         messages_and_turn_ends(&transcript),
-        vec!["Look over greet.py", "Too late: look over the tests too", "(turn end)", "(turn end)"]
+        vec!["Look over greet.py until I write", "Too late: look over the tests too", "(turn end)", "(turn end)"]
     );
     assert_eq!(transcript.texts().len(), 2, "both messages were answered");
     assert_eq!(harness.recorded_turns().len(), 1, "the process that worked takes the message");
@@ -3638,7 +3648,7 @@ async fn an_antigravity_account_signed_in_with_agy_login_shows_who_and_signs_in_
         pin: None,
     };
     assert_eq!(connection.request(&Request::SaveAgentAccount { account: cli.clone() }).await.unwrap(), Message::Ok);
-    let saved = tokio::time::timeout(Duration::from_secs(30), async {
+    let saved = tokio::time::timeout(TIMEOUT, async {
         loop {
             let (Message::Welcome { server, .. } | Message::Server { server }) = next(&mut list).await else {
                 continue;
@@ -6220,18 +6230,19 @@ async fn a_thread_opens_with_how_much_of_its_context_the_session_it_resumes_take
     let new_thread = full_access(&harness, &connection, Agent::Claude).await;
     let thread_id = send(&connection, None, new_thread, "What is in README.md?").await;
     finished_transcript(&connection, &thread_id).await;
-    let opened_context = || async {
-        let mut follow = open(&connection, &thread_id, 0).await;
-        let Message::Opened { activity, .. } = next(&mut follow).await else { panic!("the thread didn't open") };
-        activity.context
-    };
 
-    let context = opened_context().await.expect("the session's context");
+    let context = opened_context(&connection, &thread_id).await.expect("the session's context");
     assert!(context.tokens >= 13_689, "{context:?}");
     assert_eq!(context.window, Some(200_000));
 
     switch_to(&connection, &thread_id, Agent::Codex).await;
-    assert_eq!(opened_context().await, None, "Codex starts a session of its own");
+    assert_eq!(opened_context(&connection, &thread_id).await, None, "Codex starts a session of its own");
+}
+
+async fn opened_context(connection: &Connection, thread_id: &str) -> Option<ContextUsed> {
+    let mut follow = open(connection, thread_id, 0).await;
+    let Message::Opened { activity, .. } = next(&mut follow).await else { panic!("the thread didn't open") };
+    activity.context
 }
 
 #[tokio::test]
@@ -6904,9 +6915,8 @@ async fn stopping_a_thread_stops_the_agents_it_started_and_deleting_it_deletes_t
     assert_eq!(deleted, [child.id, parent]);
 }
 
-/// Calls a tool of the `motile` MCP server, as an agent does, and returns what it answered and
-/// whether that is an error.
-async fn call_tool(url: &str, token: &str, name: &str, arguments: serde_json::Value) -> (String, bool) {
+/// What the `motile` MCP server answers a request of an agent's with.
+async fn ask_motile(url: &str, token: &str, method: &str, params: serde_json::Value) -> serde_json::Value {
     motile_protocol::tls::install();
     let client = reqwest::Client::new();
     let post = |body: serde_json::Value| {
@@ -6922,10 +6932,15 @@ async fn call_tool(url: &str, token: &str, name: &str, arguments: serde_json::Va
     let initialize = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client_info}});
     post(initialize).await.unwrap();
-    let call =
-        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}});
-    let answer: serde_json::Value = post(call).await.unwrap().json().await.unwrap();
-    let result = &answer["result"];
+    let request = json!({"jsonrpc": "2.0", "id": 2, "method": method, "params": params});
+    let mut answer: serde_json::Value = post(request).await.unwrap().json().await.unwrap();
+    answer["result"].take()
+}
+
+/// Calls a tool of the `motile` MCP server, as an agent does, and returns what it answered and
+/// whether that is an error.
+async fn call_tool(url: &str, token: &str, name: &str, arguments: serde_json::Value) -> (String, bool) {
+    let result = ask_motile(url, token, "tools/call", json!({"name": name, "arguments": arguments})).await;
     (result["content"][0]["text"].as_str().unwrap_or_default().to_string(), result["isError"] == true)
 }
 
@@ -7453,6 +7468,17 @@ async fn computer_use_until(list: &mut Follow, wanted: impl Fn(&ComputerUse) -> 
     }
 }
 
+/// Follows the server until its computer use driver runs.
+async fn computer_use_runs(connection: &Connection) {
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    computer_use_until(&mut list, |computer_use| matches!(computer_use.state, ComputerUseState::Ready { .. })).await;
+}
+
+async fn turn_computer_use_on(connection: &Connection) {
+    assert_eq!(connection.request(&Request::SetComputerUse { enabled: true }).await.unwrap(), Message::Ok);
+    computer_use_runs(connection).await;
+}
+
 #[tokio::test]
 async fn the_agents_started_while_computer_use_runs_get_the_driver() {
     let harness = Harness::start(fixture(Agent::Claude), "0").await;
@@ -7482,6 +7508,25 @@ async fn the_agents_started_while_computer_use_runs_get_the_driver() {
     let thread_id = send(&connection, None, new_thread, "Say hello").await;
     finished_transcript(&connection, &thread_id).await;
     assert!(!harness.recorded_turns().pop().unwrap().contains("cua-driver"), "agents started after go without");
+}
+
+#[tokio::test]
+async fn codex_which_starts_with_the_driver_is_not_offered_to_ask_for_it() {
+    let harness = Harness::start(fixture(Agent::Codex), "0").await;
+    let connection = harness.connect().await;
+    turn_computer_use_on(&connection).await;
+    let new_thread = full_access(&harness, &connection, Agent::Codex).await;
+    let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let servers = &harness.recorded_requests("thread/start")[0]["config"]["mcp_servers"];
+    assert!(servers["cua-driver"].is_object(), "{servers}");
+    let url = servers["motile"]["url"].as_str().unwrap();
+    let token = servers["motile"]["http_headers"]["Authorization"].as_str().unwrap().strip_prefix("Bearer ").unwrap();
+    let listed = ask_motile(url, token, "tools/list", json!({})).await;
+    let tools: Vec<&str> =
+        listed["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert!(tools.contains(&"read_thread") && !tools.contains(&"use_screen"), "{tools:?}");
 }
 
 /// The last change of `subtype` Claude Code was given while it ran, once `wanted` holds of it.
@@ -8738,7 +8783,7 @@ async fn a_message_that_names_a_bot_of_a_linked_server_has_its_agent_ask_it_and_
     let named = motile_protocol::bot_mentions::written(&workshop.key(), &bot.id, "Juniper");
     let asking = format!("Ask {named} how the deploys are going");
     let thread = send(&connection, None, new_thread_in(&project, AgentAccess::Full), &asking).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let transcript = loop {
         let transcript = finished_transcript(&connection, &thread).await;
         if transcript.texts().last().is_some_and(|text| text.starts_with("Juniper says")) {
@@ -8810,7 +8855,7 @@ async fn questions_that_wait_for_a_busy_bot_are_each_answered_by_the_turn_that_t
     }
     bot_rested_after(&mut bots, greeted.turn_ended_at).await;
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let mut heard = Vec::new();
     for asker in &askers {
         let told = loop {
@@ -8844,7 +8889,7 @@ async fn a_thread_messaged_by_an_agent_that_didnt_start_it_replies_to_it() {
 
     let message = json!({"id": other, "text": "Say hello."});
     harness.hub.run_tool(&Caller::local(asker.clone()), "message_agent", message).await.unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let notice = loop {
         let transcript = finished_transcript(&connection, &asker).await;
         let notice = transcript.items.iter().find_map(|item| match &item.kind {
@@ -9658,7 +9703,7 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
             .collect();
         (outcomes, journaled)
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     while of_slow().0.len() < 2 && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -10631,6 +10676,8 @@ async fn an_opencode_turn_runs_on_its_server_and_the_next_goes_on_after_a_restar
     let tool = transcript.items.iter().position(|item| matches!(item.kind, ItemKind::Tool { .. }));
     assert!(thinking.is_some() && thinking < tool, "it thought before it called the tool");
     assert_eq!(transcript.turn_ends()[0].cost_usd, Some(0.025), "each of its steps says what it cost");
+    let context = opened_context(&connection, &thread_id).await.unwrap();
+    assert_eq!(context.window, Some(200_000), "its model is listed only once OpenCode has read the folder's settings");
     let instructions = harness.recorded_requests("instructions");
     let instructions = instructions[0].as_str().unwrap();
     assert!(instructions.starts_with("You run in Motile through the OpenCode harness"), "{instructions}");
@@ -10670,6 +10717,69 @@ async fn an_opencode_turn_runs_on_its_server_and_the_next_goes_on_after_a_restar
     assert_eq!(threads, 1, "the second turn is of the first one's session");
     let switched = harness.recorded_requests("model");
     assert_eq!(switched, [json!({"providerID": "opencode", "id": "big-pickle"})]);
+}
+
+#[tokio::test]
+async fn the_skills_of_a_project_opencode_has_not_opened_yet_are_all_listed() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let project_id = harness.new_thread(&connection, Agent::OpenCode).await.unwrap().project_id;
+    let skill = Path::new(&harness.folder("project")).join(".opencode/skills/ship-it");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "---\nname: ship-it\ndescription: Ship it\n---\n").unwrap();
+    let answer = connection.request(&Request::Skills { project_id }).await.unwrap();
+    let Message::Skills { accounts } = answer else { panic!("skills answer") };
+    let listed = accounts.iter().find(|listed| listed.account == "opencode").unwrap();
+    let names: Vec<&str> = listed.skills.iter().map(|skill| skill.name.as_str()).collect();
+    assert_eq!(names, ["opencode", "ship-it", "compact"]);
+}
+
+#[tokio::test]
+async fn an_opencode_thread_gets_the_screens_tools_once_it_asks_and_keeps_them() {
+    let mut harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Use the calculator").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts(), ["I can't use the screen. There is no tool use_screen."], "computer use is off");
+
+    turn_computer_use_on(&connection).await;
+    let transcript = turn(&connection, &thread_id, "Use the calculator").await;
+    let said = transcript.texts()[1];
+    assert!(said.starts_with("I asked for the screen. It said: click on "), "{said}");
+    let done = |name| (name, ToolStatus::Succeeded);
+    let (asked, clicked) = (done("mcp__motile__use_screen"), done("mcp__cua-driver__click"));
+    assert_eq!(transcript.tools()[1..], [asked, clicked]);
+    let instructions = harness.recorded_requests("instructions").pop().unwrap();
+    assert!(instructions.as_str().unwrap().contains("call the motile tool use_screen before your first of them"));
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    computer_use_runs(&connection).await;
+    let transcript = turn(&connection, &thread_id, "Use the calculator").await;
+    let said = transcript.texts()[2];
+    assert!(said.starts_with("I had the screen. It said: click on "), "{said}");
+    assert_eq!(transcript.tools()[3..], [clicked]);
+
+    let other = opencode_thread(&harness, &connection, "Use the calculator").await;
+    let transcript = finished_transcript(&connection, &other).await;
+    assert_eq!(transcript.tools(), [asked, clicked], "another thread in the folder asks for its own");
+}
+
+#[tokio::test]
+async fn a_bot_on_opencode_asks_for_the_screen_it_reaches_through_the_server() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    harness.hub.bot_screens().set_own(false);
+    let connection = harness.connect().await;
+    turn_computer_use_on(&connection).await;
+    let Request::CreateBot { mut bot } = new_bot("Atlas") else { unreachable!() };
+    (bot.agent, bot.access) = (Agent::OpenCode, AgentAccess::Full);
+    let Message::BotCreated { bot } = connection.request(&Request::CreateBot { bot }).await.unwrap() else {
+        panic!("expected the bot")
+    };
+    finished_transcript(&connection, &bot.chat_id).await;
+    let transcript = turn(&connection, &bot.chat_id, "Use the calculator").await;
+    let said = transcript.texts().pop().unwrap();
+    assert!(said.starts_with("I asked for the screen. It said: click on motile-cua-"), "{said}");
 }
 
 #[tokio::test]
@@ -11074,7 +11184,7 @@ async fn opencode_compacts_writes_titles_and_says_what_each_cost() {
     assert_eq!(written["model"]["id"], "tiny-pickle-mini", "the lightest of the default model's provider");
 
     let transcript = turn(&connection, &thread_id, "/compact").await;
-    assert!(transcript.items.iter().any(|item| matches!(item.kind, ItemKind::Compaction { .. })));
+    assert_eq!(transcript.compactions(), [(Some(5_560), Some(1_200))]);
     assert_eq!(transcript.turn_ends()[1].cost_usd, Some(0.02));
 }
 
@@ -11148,7 +11258,8 @@ async fn a_thread_goes_on_when_opencodes_server_crashes() {
     assert_eq!(transcript.texts(), ["OpenCode here. You said: Look around"]);
 
     send(&connection, Some(thread_id.clone()), None, "Crash once told").await;
-    while !harness.recorded_requests("prompt").iter().any(|prompt| prompt["text"] == "Crash once told") {
+    // Sent before it reads the first, it would read both at once.
+    while harness.recorded_requests("waits").is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     steer(&connection, &thread_id, "Say pineapple").await;

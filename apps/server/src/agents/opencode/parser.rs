@@ -7,7 +7,7 @@ use motile_protocol::wire::{Access, Approval, QUESTION_TOOL, Subagent, ToolStatu
 use serde_json::{Value, json};
 
 use super::link::{Command, Request};
-use super::tools::{self, McpServers, shows_all};
+use super::tools::{self, McpServers, has_driver_first, shows_all};
 use super::{FORM, MESSAGE, Next, PERMISSION, location, model_id, model_ref, query};
 use crate::agents::{AgentEvent, Background, COMPACT, Turn};
 
@@ -33,6 +33,7 @@ pub struct Parser {
     instructions: String,
     attachments: String,
     mcp: McpServers,
+    uses_screen: bool,
 
     /// The folder's models by id: their context windows and variants.
     models: HashMap<String, Value>,
@@ -110,6 +111,7 @@ impl Parser {
             instructions: crate::agents::instructions(turn),
             attachments: turn.attachments_folder.replace('\\', "/"),
             mcp: McpServers::of(turn.mcp, turn.thread_id),
+            uses_screen: turn.uses_screen,
             models: HashMap::new(),
             kept_rules: vec![],
             root: None,
@@ -169,16 +171,18 @@ impl Parser {
             "hello" if refused => failed(status, body),
             "hello" => vec![write(&[
                 Command::AtEnd { requests: self.mcp.removed(&self.folder) },
+                Command::Ask { requests: self.opening_requests() },
                 Command::Ask { requests: self.folder_requests() },
             ])],
             "models" => {
                 let models = data.as_array().map(Vec::as_slice).unwrap_or_default();
                 self.models = models.iter().filter_map(|model| Some((model_id(model)?, model.clone()))).collect();
-                vec![write(&[Command::Ask { requests: vec![self.agents_request()] }])]
+                vec![]
             }
             "agents" => {
                 self.kept_rules = kept_rules(data);
-                vec![write(&[Command::Ask { requests: vec![self.session_request()] }])]
+                let requests = self.driver_request().into_iter().chain([self.session_request()]).collect();
+                vec![write(&[Command::Ask { requests }])]
             }
             "session" if status == 404 && self.resumes.is_some() => vec![AgentEvent::SessionMissing],
             // A thread that never got to say anything has nothing to go on from.
@@ -194,6 +198,11 @@ impl Parser {
                 }
                 self.readied().into_iter().chain([AgentEvent::Thinking { active: true }]).collect()
             }
+            // An answer that comes after the next step has said it already is out of date.
+            "context" if !refused && self.context_used.is_none() => {
+                let context_used = data["estimatedTotal"].as_u64();
+                vec![AgentEvent::Usage { spent: vec![], context_window: None, context_used }]
+            }
             "prompt" if status == 404 && !self.accepted => vec![AgentEvent::SessionMissing],
             "prompt" if refused => failed(status, body),
             _ if refused && id.starts_with(super::ANSWER) => {
@@ -207,15 +216,26 @@ impl Parser {
         }
     }
 
-    /// The models come first and by themselves: a folder OpenCode hasn't opened yet lists none
-    /// until it has read its settings, and no agents either.
-    fn folder_requests(&self) -> Vec<Request> {
-        let models = Request::new("models", "GET", format!("/api/model?{}", location(&self.folder))).filled();
-        self.mcp.added(&self.folder).into_iter().chain([models]).collect()
+    /// Adds the thread's MCP servers and waits for the plugins, which OpenCode lists once it has read
+    /// the settings of a folder it opens. Its models and agents are only some of them until then.
+    fn opening_requests(&self) -> Vec<Request> {
+        let plugins = Request::new("plugins", "GET", format!("/api/plugin?{}", location(&self.folder))).filled();
+        self.mcp.added(&self.folder).into_iter().chain([plugins]).collect()
     }
 
-    fn agents_request(&self) -> Request {
-        Request::new("agents", "GET", format!("/api/agent?{}", location(&self.folder)))
+    fn folder_requests(&self) -> Vec<Request> {
+        let at = location(&self.folder);
+        vec![
+            Request::new("models", "GET", format!("/api/model?{at}")),
+            Request::new("agents", "GET", format!("/api/agent?{at}")),
+        ]
+    }
+
+    /// Adds the computer use driver to a session that has asked for it, or that can't get it later.
+    fn driver_request(&self) -> Option<Request> {
+        let model = self.model.as_deref().and_then(|model| self.models.get(model));
+        let wanted = self.uses_screen || model.is_some_and(|model| has_driver_first(&model["limit"]));
+        self.mcp.driver_added(&self.folder).filter(|_| wanted)
     }
 
     fn session_request(&self) -> Request {
@@ -412,7 +432,7 @@ impl Parser {
                 let before = self.context_used.take();
                 let spent = self.compaction_spent(data);
                 let done = [AgentEvent::Compacting { active: false }, AgentEvent::Compacted { before, after: None }];
-                done.into_iter().chain(spent).collect()
+                done.into_iter().chain(spent).chain(self.context_asked()).collect()
             }
             "session.compaction.failed" => {
                 let spent = self.compaction_spent(data);
@@ -802,6 +822,12 @@ impl Parser {
         usage(model.or_else(|| self.model.clone()), data, context_used)
     }
 
+    /// Asks how much a compaction left, which it doesn't say itself.
+    fn context_asked(&self) -> Option<AgentEvent> {
+        let path = format!("/api/experimental/session/{}/context/usage?topItems=1", self.root.as_deref()?);
+        Some(write(&[ask(Request::new("context", "GET", path))]))
+    }
+
     fn compaction_spent(&self, data: &Value) -> Option<AgentEvent> {
         usage(model_id(&data["model"]).or_else(|| self.model.clone()), data, None)
     }
@@ -925,7 +951,7 @@ fn permission(data: &Value, parser: &Parser) -> Approval {
     let shown = call.map(|(name, input)| parser.mcp.shown(name, input, &parser.folder));
     let (tool_name, input) = shown
         .filter(|(_, input)| shows_all(action, input, &resources, &parser.folder))
-        .unwrap_or_else(|| parser.mcp.shown_request(action, &resources, &parser.folder));
+        .unwrap_or_else(|| parser.mcp.shown_request(action, &resources, &data["metadata"]["input"], &parser.folder));
     Approval { id: approval_id(PERMISSION, data, "id"), tool_name, input: input.to_string() }
 }
 
@@ -980,11 +1006,13 @@ fn failure(error: &Value) -> Ending {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::computer_use::DriverAccess;
+    use crate::mcp::McpAccess;
 
     const ROOT: &str = "ses_1";
 
-    fn started() -> Parser {
-        let turn = Turn {
+    fn new_turn() -> Turn<'static> {
+        Turn {
             agent: motile_protocol::wire::Agent::OpenCode,
             model: Some("opencode/big-pickle"),
             effort: None,
@@ -1000,8 +1028,12 @@ mod tests {
             thread_id: "t1",
             attachments_folder: "/files",
             repeated: &[],
-        };
-        let mut parser = Parser::new(&turn, "/work", "Say hello", "p1");
+            uses_screen: false,
+        }
+    }
+
+    fn started() -> Parser {
+        let mut parser = Parser::new(&new_turn(), "/work", "Say hello", "p1");
         let session = json!({"data": {"id": ROOT, "location": {"directory": "/work"}}});
         parser.parse(&json!({"answer": "session", "status": 200, "body": session}).to_string());
         parser
@@ -1020,8 +1052,8 @@ mod tests {
         told
     }
 
-    /// The texts of the prompts the parser sends.
-    fn prompts(events: Vec<AgentEvent>) -> Vec<String> {
+    /// The requests the parser sends.
+    fn requests(events: Vec<AgentEvent>) -> Vec<Request> {
         let lines = events.into_iter().filter_map(|event| match event {
             AgentEvent::Write(lines) => Some(lines),
             _ => None,
@@ -1033,7 +1065,48 @@ mod tests {
             Command::Ask { requests } => requests,
             _ => vec![],
         });
-        requests.filter(|request| request.id == "prompt").map(|request| text(&request.body["text"]).into()).collect()
+        requests.collect()
+    }
+
+    /// The texts of the prompts the parser sends.
+    fn prompts(events: Vec<AgentEvent>) -> Vec<String> {
+        let prompts = requests(events).into_iter().filter(|request| request.id == "prompt");
+        prompts.map(|request| text(&request.body["text"]).into()).collect()
+    }
+
+    #[test]
+    fn only_a_model_with_answers_too_long_for_the_screens_tools_to_come_later_starts_with_them() {
+        let driver = DriverAccess {
+            command: "/data/cua-driver".into(),
+            arguments: vec![],
+            variables: vec![],
+            screen: vec![],
+            own_display: None,
+            through: None,
+            lent: false,
+            answers_dialogs: false,
+        };
+        let mcp = McpAccess {
+            url: "http://127.0.0.1:8/mcp".into(),
+            token: "secret".into(),
+            mcp_servers: vec![],
+            computer_use: Some(driver),
+            bot: None,
+        };
+        let starts_with_them = |context: u64, answer: u64| {
+            let limit = json!({"context": context, "output": answer});
+            let model = json!({"providerID": "opencode", "id": "big-pickle", "limit": limit});
+            let mut parser = Parser::new(&Turn { mcp: Some(&mcp), ..new_turn() }, "/work", "Say hello", "p1");
+            let answers = [("models", json!([model])), ("agents", json!([]))]
+                .map(|(id, listed)| json!({"answer": id, "status": 200, "body": {"data": listed}}).to_string());
+            let asked = answers.iter().flat_map(|answer| requests(parser.parse(answer)));
+            asked.map(|request| request.id).collect::<Vec<_>>().contains(&"mcp:cua-driver".to_string())
+        };
+        assert!(starts_with_them(262_144, 262_144));
+        assert!(starts_with_them(204_800, 131_072));
+        assert!(!starts_with_them(200_000, 32_000));
+        assert!(!starts_with_them(1_048_576, 1_048_576), "OpenCode asks for 256,000 at most");
+        assert!(!starts_with_them(65_536, 65_536), "they would take most of its context");
     }
 
     #[test]
@@ -1078,6 +1151,19 @@ mod tests {
 
         let (tool, input) = asked_by("glob", json!({"pattern": "*"}), "external_directory", json!(["/etc/*"]));
         assert_eq!((tool.as_str(), &input["permissions"]), ("Permissions", &json!(["/etc/*"])));
+    }
+
+    #[test]
+    fn a_request_of_a_tool_called_from_code_shows_what_it_is_called_with() {
+        let source = json!({"messageID": format!("msg_of_{ROOT}"), "id": "c1"});
+        let call = json!({"id": "c1", "name": "execute", "input": {"code": "await tools.motile.start_agent(task)"}});
+        let input = json!({"prompt": "Look over greet.py", "account": "codex"});
+        let asked = json!({"id": "per_1", "action": "motile-0123456789abcdef_start_agent", "resources": ["*"],
+            "metadata": {"input": input}, "source": source});
+        let events = told(&mut started(), &[(ROOT, "session.tool.called", call), (ROOT, "permission.asked", asked)]);
+        let Some(AgentEvent::Approval(approval)) = events.last() else { panic!("{events:?}") };
+        assert_eq!(approval.tool_name, "mcp__motile__start_agent");
+        assert_eq!(serde_json::from_str::<Value>(&approval.input).unwrap(), input);
     }
 
     #[test]
@@ -1213,6 +1299,27 @@ mod tests {
             _ => None,
         });
         assert_eq!(ended, Some(ToolStatus::Failed), "{events:?}");
+    }
+
+    #[test]
+    fn a_compaction_says_what_it_left_unless_the_next_step_has() {
+        let sizes = |next: &[(&str, &str, Value)]| {
+            let mut parser = started();
+            let step = |input: u64| (ROOT, "session.step.ended", json!({"tokens": {"input": input, "output": 0}}));
+            let mut events = told(&mut parser, &[step(170_000), (ROOT, "session.compaction.ended", json!({}))]);
+            events.extend(told(&mut parser, next));
+            let answer = json!({"answer": "context", "status": 200, "body": {"data": {"estimatedTotal": 28_000}}});
+            events.extend(parser.parse(&answer.to_string()));
+            let size = |event: AgentEvent| match event {
+                AgentEvent::Compacted { before, after } => Some((before, after)),
+                AgentEvent::Usage { context_used, .. } => Some((None, context_used)),
+                _ => None,
+            };
+            events.into_iter().filter_map(size).skip(1).collect::<Vec<_>>()
+        };
+        assert_eq!(sizes(&[]), [(Some(170_000), None), (None, Some(28_000))]);
+        let step = (ROOT, "session.step.ended", json!({"tokens": {"input": 29_000, "output": 0}}));
+        assert_eq!(sizes(&[step]), [(Some(170_000), None), (None, Some(29_000))]);
     }
 
     #[test]

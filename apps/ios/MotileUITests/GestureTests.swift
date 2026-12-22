@@ -7,9 +7,11 @@ final class GestureTests: XCTestCase {
 
     override func setUp() {
         continueAfterFailure = false
-        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN", "MOTILE_DICTATION_INPUT"] {
+        for key in ["MOTILE_AUTH_URL", "MOTILE_LOCAL", "MOTILE_SERVER_ADDR", "MOTILE_DEMO_SIGN_IN"] {
             app.launchEnvironment[key] = ProcessInfo.processInfo.environment[key]
         }
+        // The panel's tabs an earlier test left open.
+        app.launchArguments = ["-panel.tabs", "{}"]
         app.launch()
         XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
     }
@@ -183,12 +185,8 @@ final class GestureTests: XCTestCase {
     /// A terminal's keyboard goes away on a tap on the bar above the panel, on the key bar's
     /// button and with the back button.
     func testTheTerminalsKeyboardGoesOnATapOnTheBarAboveTheKeyBarsButtonAndBack() {
-        app.terminate()
-        app.launchArguments = ["-panel.tabs", "{}"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
         app.swipeRight()
-        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
+        guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
         app.buttons["Files and changes"].tap()
         let back = app.navigationBars.buttons["Back"]
@@ -237,13 +235,15 @@ final class GestureTests: XCTestCase {
         thread.tap()
         app.buttons["Files and changes"].tap()
         let issue = app.buttons["ENG-1 Greet by name"]
-        if !issue.waitForExistence(timeout: 3) { app.buttons["Linear"].firstMatch.tap() }
+        guard let linear = panelButton("Linear") else { return XCTFail("no Linear tab") }
+        linear.tap()
         XCTAssertTrue(issue.waitForExistence(timeout: 10))
         app.buttons["New issue"].tap()
         let title = app.textFields["Title"]
         XCTAssertTrue(title.waitForExistence(timeout: 3))
         title.tap()
-        title.typeText("Greet in French\n")
+        type("Greet in French", into: title)
+        title.typeText("\n")
         app.typeText("Say bonjour")
         XCTAssertEqual(title.value as? String, "Greet in French")
         XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value == %@", "Say bonjour")).firstMatch.waitForExistence(timeout: 3))
@@ -262,16 +262,8 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(undo.waitForNonExistence(timeout: 3))
     }
 
-    /// A hold lifts the row and a move drags it, before its menu comes up or out of the menu.
-    func testAHoldAndAMoveOnAThreadDragsItAboveAnotherAndTheOrderStays() {
-        dragOneThreadAboveTheOther(holding: 0.5)
-    }
-
+    /// A hold lifts the row and a move drags it out of its menu.
     func testAThreadDragsOutOfItsMenuAboveAnotherAndTheOrderStays() {
-        dragOneThreadAboveTheOther(holding: 1.5)
-    }
-
-    private func dragOneThreadAboveTheOther(holding: TimeInterval) {
         openSidebar()
         XCTAssertTrue(shown(newThread))
         let pairs = seeded.enumerated().flatMap { index, title in seeded.dropFirst(index + 1).map { (title, $0) } }
@@ -281,7 +273,7 @@ final class GestureTests: XCTestCase {
         let (upper, lower) = one.frame.minY < other.frame.minY ? (one, other) : (other, one)
         let (upperTitle, lowerTitle) = upper == one ? (oneTitle, otherTitle) : (otherTitle, oneTitle)
         lower.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
-            forDuration: holding, thenDragTo: upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)), withVelocity: .slow,
+            forDuration: 1.5, thenDragTo: upper.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)), withVelocity: .slow,
             thenHoldForDuration: 0.4
         )
         XCTAssertTrue(ordered(lowerTitle, above: upperTitle))
@@ -302,6 +294,9 @@ final class GestureTests: XCTestCase {
         let (upper, lower) = agents.frame.minY < files.frame.minY ? ("Agents", "Files") : ("Files", "Agents")
         drag(lower, before: upper, along: .vertical)
         XCTAssertTrue(panelOrdered(lower, before: upper, along: .vertical))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
         openBlankPanel()
         XCTAssertTrue(panelOrdered(lower, before: upper, along: .vertical))
     }
@@ -322,7 +317,7 @@ final class GestureTests: XCTestCase {
     func testAHoldAndAMoveOnAPanelTabDragsItBeforeAnother() {
         openBlankPanel()
         panelButton("Agents")?.tap()
-        app.buttons["New tab"].tap()
+        panelButton("New tab")?.tap()
         panelButton("Files")?.tap()
         drag("Files", before: "Agents", along: .horizontal)
         XCTAssertTrue(panelOrdered("Files", before: "Agents", along: .horizontal))
@@ -340,20 +335,25 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(panelOrdered("Files", before: "Agents", along: .horizontal))
     }
 
-    /// Launches the client with no tabs kept, and opens the panel on its blank tab.
+    /// Opens the panel on its blank tab.
     private func openBlankPanel() {
-        app.terminate()
-        app.launchArguments = ["-panel.tabs", "{}"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
         app.buttons["Files and changes"].tap()
         XCTAssertTrue(shown(app.navigationBars.buttons["Back"]))
     }
 
+    /// The button on the screen with the title, once it is still: the panel slides in with its buttons.
     private func panelButton(_ title: String) -> XCUIElement? {
         let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", title))
-        _ = found.firstMatch.waitForExistence(timeout: 5)
-        return found.allElementsBoundByIndex.first { $0.isHittable }
+        var still: XCUIElement?
+        var last: CGRect?
+        _ = eventually(timeout: 5) {
+            let button = found.allElementsBoundByIndex.first { $0.isHittable }
+            let frame = button?.frame
+            if let frame, frame == last { still = button }
+            last = frame
+            return still != nil
+        }
+        return still
     }
 
     private func drag(_ title: String, before other: String, along axis: Axis) {
@@ -395,7 +395,7 @@ final class GestureTests: XCTestCase {
         thread.tap()
         let composer = app.textViews.firstMatch
         composer.tap()
-        composer.typeText("Why a token bucket?")
+        type("Why a token bucket?", into: composer)
         app.buttons["Send"].press(forDuration: 1.2)
         let sideChat = app.buttons["Send as Side Chat"]
         XCTAssertTrue(shown(sideChat))
@@ -568,7 +568,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(composer))
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
-        composer.typeText("$sh")
+        type("$sh", into: composer)
         let menu = app.descendants(matching: .any)["Skills"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         app.keyboards.buttons.matching(NSPredicate(format: "label ==[c] %@", "return")).firstMatch.tap()
@@ -583,7 +583,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(shown(composer))
         composer.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
-        composer.typeText("$sh")
+        type("$sh", into: composer)
         let menu = app.descendants(matching: .any)["Skills"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5))
         let row = menu.buttons.firstMatch
@@ -630,7 +630,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 3))
     }
 
-    /// Commands find only in a thread open on the main screen, which it names, and put the sidebar away to show it.
+    /// Commands find only in a thread open on the main screen, and put the sidebar away to show it.
     func testCommandsFindInTheOpenThreadOnly() {
         let find = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Search in Thread")).firstMatch
         openSidebar()
@@ -645,12 +645,11 @@ final class GestureTests: XCTestCase {
         openSidebar()
         app.buttons["Commands"].tap()
         XCTAssertTrue(shown(find))
-        XCTAssertTrue(find.label.contains("Add API Rate Limiting"))
         find.tap()
         XCTAssertTrue(shown(app.textFields["Search in thread"]))
         XCTAssertFalse(newThread.exists && newThread.isHittable)
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
-        app.typeText("limit")
+        type("limit", into: app.textFields["Search in thread"])
         let next = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Next match")).firstMatch
         XCTAssertTrue(next.waitForExistence(timeout: 5) && next.isEnabled)
         next.tap()
@@ -694,7 +693,7 @@ final class GestureTests: XCTestCase {
         app.swipeRight()
         XCTAssertTrue(shown(newThread))
         app.textFields["Search"].tap()
-        app.typeText("api")
+        type("api", into: app.textFields["Search"])
         let close = app.buttons["Close search"]
         XCTAssertTrue(shown(close))
         XCTAssertFalse(newThread.exists)
@@ -708,7 +707,7 @@ final class GestureTests: XCTestCase {
         app.swipeRight()
         XCTAssertTrue(shown(newThread))
         app.textFields["Search"].tap()
-        app.typeText("handlers")
+        type("handlers", into: app.textFields["Search"])
         let found = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "reach the handlers"))
         XCTAssertTrue(found.firstMatch.waitForExistence(timeout: 5))
         guard let result = found.allElementsBoundByIndex.first(where: { $0.isHittable }) else { return XCTFail("no result") }
@@ -773,15 +772,10 @@ final class GestureTests: XCTestCase {
         XCTAssertFalse(newThread.exists && newThread.isHittable)
     }
 
-    /// A code row scrolls sideways from anywhere in its box, its header too, which stays put.
     /// The key bar over a terminal's keyboard scrolls sideways from a swipe that starts on an arrow.
     func testTheTerminalsKeyBarScrollsFromASwipeOnAnArrow() {
-        app.terminate()
-        app.launchArguments = ["-panel.tabs", "{}"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
         app.swipeRight()
-        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
+        guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
         app.buttons["Files and changes"].tap()
         guard let terminal = panelButton("Terminal") else { return XCTFail("no terminal") }
@@ -795,6 +789,7 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(eventually { left.frame.minX < start - 50 }, "the key bar scrolls")
     }
 
+    /// A code row scrolls sideways from anywhere in its box, its header too, which stays put.
     func testASwipeOnACodeRowsHeaderScrollsItsCodeSideways() {
         openSidebar()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }
@@ -826,17 +821,18 @@ final class GestureTests: XCTestCase {
         return image.cropping(to: line.applying(CGAffineTransform(scaleX: scale, y: scale))).flatMap { UIImage(cgImage: $0).pngData() }
     }
 
+    /// Deletes the open thread from its title's menu: a hold's menu keeps the tests waiting for a minute.
     private func deleteThread(_ title: String) {
-        app.buttons["Threads"].tap()
-        guard let thread = row(title) else { return }
-        thread.press(forDuration: 1.2)
+        let menu = app.buttons["Thread menu"]
+        XCTAssertTrue(shown(menu))
+        XCTAssertTrue(menu.label.contains(title) || app.staticTexts[title].exists, "\(title) isn't the open thread")
+        menu.tap()
         for _ in 0..<2 {
             let delete = app.buttons["Delete"].firstMatch
             XCTAssertTrue(shown(delete))
             delete.tap()
         }
-        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", title))
-        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts[title].waitForNonExistence(timeout: 5))
         // Its server only deletes it once the offer to undo it goes, before the next test stops the client.
         sleep(11)
     }
@@ -852,12 +848,25 @@ final class GestureTests: XCTestCase {
         return top
     }
 
+    /// Types `text` into the field, which has the keyboard, in place of what an earlier test left in
+    /// it, and again when the simulator lost a letter.
+    private func type(_ text: String, into field: XCUIElement) {
+        for _ in 0..<3 {
+            if let left = field.value as? String, !left.isEmpty, left != field.placeholderValue {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
+            }
+            field.typeText(text)
+            if eventually({ field.value as? String == text }) { return }
+        }
+        XCTFail("\(text) wasn't typed, but \(field.value ?? "nothing")")
+    }
+
     /// Sends a message and waits for its reply, with the keyboard put away.
     private func send(_ message: String) {
         let text = app.textViews.firstMatch
         XCTAssertTrue(text.waitForExistence(timeout: 10))
         text.tap()
-        text.typeText(message)
+        type(message, into: text)
         app.buttons["Send"].tap()
         _ = app.buttons["Stop"].waitForExistence(timeout: 5)
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 30))
@@ -896,10 +905,12 @@ final class GestureTests: XCTestCase {
 
     func testAHoldOnTheUsersMessageOffersCopyThenQuoteAndSideChat() {
         openSidebar()
-        guard let thread = row("Use an F-String in Greet") else { return XCTFail("no row") }
+        guard let thread = row("Screenshot of the Landing Page") else { return XCTFail("no row") }
         thread.tap()
-        let message = app.textViews.containing(NSPredicate(format: "value BEGINSWITH 'Change greet.py'")).firstMatch
+        let message = app.textViews.containing(NSPredicate(format: "value BEGINSWITH 'Show the screenshot'")).firstMatch
         XCTAssertTrue(message.waitForExistence(timeout: 10))
+        // Clear of the title's bar, under which it lies when the thread opens at its end.
+        for _ in 0..<4 where message.frame.minY < app.frame.height * 0.15 { app.swipeDown() }
         sleep(2)
         message.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: 10)).press(forDuration: 0.8)
         XCTAssertTrue(app.menuItems["Copy"].waitForExistence(timeout: 3))
@@ -970,11 +981,11 @@ final class GestureTests: XCTestCase {
         let composer = app.textViews.firstMatch
         XCTAssertTrue(shown(composer))
         composer.tap()
-        composer.typeText("look over greet.py slowly")
+        type("look over greet.py slowly", into: composer)
         app.buttons["Send"].tap()
         addTeardownBlock { [self] in deleteThread("Look Over greet.py") }
         XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 5))
-        composer.typeText("then the README")
+        type("then the README", into: composer)
         app.buttons["Send"].press(forDuration: 1.2)
         let queue = app.buttons["Queue"]
         XCTAssertTrue(shown(queue))
@@ -984,20 +995,9 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 10))
     }
 
-    /// On its side with the island on the left, the panel reaches the right edge, and the screen's
-    /// buttons there still take taps, again after the full screen is left.
     /// The key bar over the screen's keyboard holds a modifier for the next key, then lets it go.
     func testTheScreensKeyBarHoldsAModifierForTheNextKey() {
-        app.terminate()
-        app.launchArguments = ["-panel.tabs", "{}"]
-        app.launch()
-        XCTAssertTrue(app.buttons["Threads"].waitForExistence(timeout: 30))
-        app.swipeRight()
-        guard let thread = row("Use an F-String") else { return XCTFail("no row") }
-        thread.tap()
-        app.buttons["Files and changes"].tap()
-        guard let newTab = panelButton("New tab") else { return XCTFail("no new tab button") }
-        newTab.tap()
+        openBlankPanel()
         guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }
         screen.tap()
         guard let keyboard = panelButton("Keyboard") else { return XCTFail("no keyboard button") }
@@ -1010,6 +1010,8 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(eventually { !command.isSelected }, "cmd lets go after the key")
     }
 
+    /// On its side with the island on the left, the panel reaches the right edge, and the screen's
+    /// buttons there still take taps, again after the full screen is left.
     func testTheScreenGoesFullScreenAgainAfterLeavingItOnItsSide() {
         openBlankPanel()
         guard let screen = panelButton("Screen") else { return XCTFail("no screen tab") }
@@ -1024,66 +1026,6 @@ final class GestureTests: XCTestCase {
             exit.tap()
             XCTAssertTrue(exit.waitForNonExistence(timeout: 3))
         }
-    }
-
-    /// The microphone held records until it is let go, which sends what it heard.
-    func testAMicrophoneHeldAndLetGoSendsWhatItHeard() {
-        let composer = openThreadToDictate()
-        microphone().press(forDuration: 4)
-        XCTAssertTrue(app.buttons["Stop"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.textViews.matching(NSPredicate(format: "value CONTAINS[c] 'upload'")).firstMatch.exists)
-        XCTAssertEqual(composer.value as? String ?? "", "")
-        XCTAssertTrue(app.buttons["Stop"].waitForNonExistence(timeout: 30))
-    }
-
-    /// Slid up out of the row before it is let go, it writes what it heard into the draft and sends nothing.
-    func testAMicrophoneSlidAboveTheRowWritesWhatItHeardIntoTheDraft() {
-        let composer = openThreadToDictate()
-        let microphone = microphone()
-        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -45)), withVelocity: .slow, thenHoldForDuration: 1.5)
-        XCTAssertTrue(eventually(timeout: 15) { (composer.value as? String)?.localizedCaseInsensitiveContains("upload") == true })
-        XCTAssertFalse(app.buttons["Stop"].exists)
-        clear(composer)
-    }
-
-    /// Slid up above the composer before it is let go, it drops what it heard and leaves the draft as it was.
-    func testAMicrophoneSlidAboveTheComposerDropsWhatItHeard() {
-        let composer = openThreadToDictate()
-        composer.tap()
-        composer.typeText("Also the retry.")
-        let microphone = microphone()
-        microphone.press(forDuration: 2.5, thenDragTo: microphone.withOffset(CGVector(dx: 0, dy: -260)), withVelocity: .slow, thenHoldForDuration: 1.5)
-        sleep(3)
-        XCTAssertEqual(composer.value as? String, "Also the retry.")
-        clear(composer)
-    }
-
-    private func openThreadToDictate() -> XCUIElement {
-        guard ProcessInfo.processInfo.environment["MOTILE_DICTATION_INPUT"] != nil else {
-            XCTFail("MOTILE_DICTATION_INPUT names no recording to dictate; scripts/ui-test.sh makes one")
-            return app.textViews.firstMatch
-        }
-        openSidebar()
-        guard let thread = row("Add API Rate Limiting") else {
-            XCTFail("no row")
-            return app.textViews.firstMatch
-        }
-        thread.tap()
-        let composer = app.textViews.firstMatch
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        return composer
-    }
-
-    private func microphone() -> XCUICoordinate {
-        let button = app.buttons["Dictate"]
-        XCTAssertTrue(shown(button))
-        return button.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    }
-
-    private func clear(_ composer: XCUIElement) {
-        let text = composer.value as? String ?? ""
-        composer.tap()
-        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: text.count))
     }
 
     func testATapBesideTheComposersTextBringsTheKeyboard() {

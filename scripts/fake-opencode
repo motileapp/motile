@@ -20,6 +20,8 @@ What the prompt says picks the turn:
   link of the first.
 - "name your thread <title>": has a subagent name it with the thread's motile tools.
 - "say your environment": prints the environment of its shell.
+- "use the calculator": clicks through the computer use driver and says what the screen said, asking for
+  the driver's tools with `use_screen` first when it hasn't them.
 - "lose the stream": cuts every stream of events, and while they are cut starts a subagent that asks
   before it runs greet.py; "and the session" has its session deleted meanwhile, and "and the log"
   has its log end early from then on.
@@ -356,28 +358,18 @@ class Session:
                         raise Stopped()
         return self.tool("shell", {"command": command}, run, ("shell", command), thought)
 
+    def servers(self, pattern, tool):
+        """The MCP servers in its folder with such a name, and their configs, that its rules let it call `tool` of."""
+        return [(server, config) for (directory, server), config in MCP.items()
+                if directory == self.directory and re.fullmatch(pattern, server)
+                and self.effect(f"{server}_{tool}", "*") != "deny"]
+
     def motile(self, name, arguments):
         """Calls a tool of the thread's `motile` MCP server, the one the session's rules allow."""
-        servers = [(server, config) for (directory, server), config in MCP.items()
-                   if directory == self.directory and re.fullmatch(r"motile-[0-9a-f]{16}", server)]
-        allowed = [(server, config) for server, config in servers if self.effect(f"{server}_{name}", "*") == "allow"]
-        assert len(allowed) == 1, f"{len(allowed)} motile servers are allowed of {len(servers)}"
+        allowed = self.servers(r"motile-[0-9a-f]{16}", name)
+        assert len(allowed) == 1, f"{len(allowed)} motile servers are allowed"
         server, config = allowed[0]
-
-        def post(body):
-            headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
-                       "MCP-Protocol-Version": "2025-06-18", **config["headers"]}
-            request = urllib.request.Request(config["url"], data=json.dumps(body).encode(), headers=headers)
-            with urllib.request.urlopen(request, timeout=60) as response:
-                return json.loads(response.read() or b"null")
-
-        def run(_):
-            client = {"name": "fake-opencode", "version": "1"}
-            post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-                  "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}})
-            answer = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
-            return answer["result"]["content"][0]["text"]
-        return self.tool(f"{server}_{name}", arguments, run)
+        return self.tool(f"{server}_{name}", arguments, lambda _: call_mcp(config, name, arguments))
 
     def agent(self, description, prompt, child=None):
         """Starts a subagent, or gives `child` more to do. It works on its own and wakes this session
@@ -487,6 +479,11 @@ class Session:
         if "two commands" in said.lower():
             prompt = "Run two commands."
         self.agent("Look over greet.py", prompt)
+        if "two commands" in said.lower():
+            # Both are asked before this turn ends, however slowly the subagent starts.
+            child = [session for session in SESSIONS.values() if session.parent == self.id][-1]
+            while child.active and len(child.waiting) < 2:
+                self.pause(0.02)
         self.say("I started an agent, and will say what it finds.")
 
     def ask_two_agents(self, said):
@@ -515,6 +512,18 @@ class Session:
         self.motile("update_thread", {"title": title})
         self.say(f"It is called {title} now.")
 
+    def use_the_calculator(self, said):
+        """Works on the screen with the computer use driver's tools, which it asks for when it hasn't them."""
+        driver, click = r"motile-[0-9a-f]{8}-cua-driver", {"x": 10, "y": 20}
+        asked = None if self.servers(driver, "click") else self.motile("use_screen", {})
+        found = self.servers(driver, "click")
+        if not found:
+            return self.say(f"I can't use the screen. {asked}")
+        server, config = found[0]
+        assert asked is None or f"`{server}_`" in asked, f"it isn't told what its tools are called: {asked}"
+        clicked = self.tool(f"{server}_click", click, lambda _: call_mcp(config, "click", click), (f"{server}_click", "*"))
+        self.say(f"I {'asked for' if asked else 'had'} the screen. It said: {clicked}")
+
     def say_your_environment(self, said):
         self.say(self.shell("env | sort"))
 
@@ -542,8 +551,10 @@ class Session:
         self.say("The stream is back.")
 
     def crash(self, said):
-        while "once told" in said.lower() and not self.inbox:
-            self.pause(0.02)
+        if "once told" in said.lower():
+            record({"waits": said})
+            while not self.inbox:
+                self.pause(0.02)
         # What it was told is kept by then.
         self.pause(0.3)
         os._exit(1)
@@ -576,6 +587,7 @@ class Session:
              "hit the free limit": hit_the_free_limit,
              "ask an agent": ask_an_agent, "ask two agents": ask_two_agents, "go on with the agent": go_on_with_the_agent,
              "link a thread": link_a_thread, "name your thread": name_your_thread, "say your environment": say_your_environment,
+             "use the calculator": use_the_calculator,
              "crash": crash, "work slowly": work_slowly, "look over": look_over, "run greet.py": run_greet,
              "run two commands": run_two_commands}
 
@@ -586,6 +598,28 @@ class Session:
         tokens = {"input": 9000, "output": 300, "reasoning": 0, "cache": {"read": 0, "write": 0}}
         ended = {"text": "What was said so far.", "tokens": tokens, "cost": 0.02, "model": self.model or default_model()}
         publish("session.compaction.ended", dict(started, **ended), self)
+
+
+def call_mcp(config, name, arguments):
+    """What a tool of an MCP server says, over HTTP or from its command, when the server lists it."""
+    info = {"name": "fake-opencode", "version": "1"}
+    messages = [("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": info}),
+                ("tools/list", {}), ("tools/call", {"name": name, "arguments": arguments})]
+    messages = [json.dumps({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+                for ident, (method, params) in enumerate(messages)]
+    if config["type"] == "local":
+        ran = subprocess.run(config["command"], input="\n".join(messages) + "\n", text=True, stdout=subprocess.PIPE,
+                             env=dict(os.environ, **config["environment"]), timeout=60)
+        answers = ran.stdout.splitlines()
+    else:
+        headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                   "MCP-Protocol-Version": "2025-06-18", **config["headers"]}
+        requests = [urllib.request.Request(config["url"], data=message.encode(), headers=headers) for message in messages]
+        answers = [urllib.request.urlopen(request, timeout=60).read() for request in requests]
+    _, listed, called = [json.loads(answer)["result"] for answer in answers]
+    if name not in [tool["name"] for tool in listed["tools"]]:
+        return f"There is no tool {name}."
+    return called["content"][0]["text"]
 
 
 def fitting(prompt):
@@ -950,6 +984,11 @@ def cancel_job(handler, body, given, ident):
     return 204, None
 
 
+def mcp_servers(handler, body, given):
+    return [{"name": name, "status": {"status": "connected"}} for directory, name in MCP
+            if directory == given["location[directory]"]]
+
+
 def add_mcp(handler, body, given, name):
     MCP[(given["location[directory]"], name)] = body["config"]
     return 204, None
@@ -1003,16 +1042,31 @@ def usage_limits(handler, body, given):
     return {"go": {"rolling": meter(18, 3), "weekly": meter(42, 90), "monthly": meter(27, 400)}, "budgets": []}
 
 
+# When each folder it was asked about is open. Until then OpenCode reads its settings, and lists only
+# some of what the folder has.
+OPEN_AT = {}
+OPENS_FOR = 0.2
+
+
+def opens(given):
+    with LOCK:
+        return time.time() < OPEN_AT.setdefault(given.get("location[directory]"), time.time() + OPENS_FOR)
+
+
+def as_it_opens(listed):
+    return lambda handler, body, given: listed(given)[:1] if opens(given) else listed(given)
+
+
 ID = r"([\w-]+)"
 ROUTES = [
     ("GET", "/api/info", lambda *_: (200, {"version": VERSION})),
     ("GET", "/api/event", events),
-    ("GET", "/api/plugin", lambda *_: [{"id": "core"}]),
-    ("GET", "/api/model", lambda *_: models()),
+    ("GET", "/api/plugin", lambda handler, body, given: [] if opens(given) else [{"id": "core"}]),
+    ("GET", "/api/model", as_it_opens(lambda given: models())),
     ("GET", "/api/model/default", lambda *_: FREE[0]),
     ("GET", "/api/provider", lambda *_: [{"id": ident, "name": name} for ident, (name, _) in PROVIDERS.items()]),
     ("GET", "/api/agent", lambda *_: [{"id": "build", "permissions": []}]),
-    ("GET", "/api/skill", lambda handler, body, given: skills_in(given["location[directory]"])),
+    ("GET", "/api/skill", as_it_opens(lambda given: skills_in(given["location[directory]"]))),
     ("GET", "/api/integration", lambda *_: integrations()),
     ("POST", f"/api/integration/{ID}/connect/{ID}", connect),
     ("GET", f"/api/integration/{ID}/connect/oauth/{ID}", attempt_status),
@@ -1020,11 +1074,13 @@ ROUTES = [
     ("DELETE", f"/api/integration/{ID}/connect/oauth/{ID}", cancel_attempt),
     ("DELETE", f"/api/credential/{ID}", sign_out),
     ("GET", "/api/experimental/usage/limits", usage_limits),
+    ("GET", "/api/mcp", mcp_servers),
     ("PUT", f"/api/experimental/mcp/{ID}", add_mcp),
     ("DELETE", f"/api/experimental/mcp/{ID}", remove_mcp),
     ("GET", "/api/experimental/job", jobs),
     ("POST", f"/api/experimental/job/{ID}/cancel", cancel_job),
     ("GET", f"/api/experimental/session/{ID}/log", log),
+    ("GET", f"/api/experimental/session/{ID}/context/usage", lambda *_: {"estimatedTotal": 1200}),
     ("PUT", f"/api/experimental/session/{ID}/instructions/entries/motile", instruct),
     ("GET", "/api/session/active", lambda *_: {ident: {} for ident, session in list(SESSIONS.items()) if session.active}),
     ("GET", "/api/session", lambda handler, body, given: [session.shown() for session in list(SESSIONS.values())

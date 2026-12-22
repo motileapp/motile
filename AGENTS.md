@@ -164,7 +164,10 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   runs on the server's own accounts and never through the gateway, its usage limits aren't read,
   and it doesn't write titles or commit messages. `agents/opencode/`: an account's threads share one
   `opencode serve` (`server.rs`); a thread's `link.rs` stands in for the process other agents have.
-  It runs on the server's own accounts too, each signed in to its providers from the clients.
+  It runs on the server's own accounts too, each signed in to its providers from the clients. A
+  thread's agent asks for the computer use driver's tools with `use_screen` and keeps them, as
+  OpenCode sends every tool with every request; on a model with very long answers it has them from
+  the start.
 - `agent_accounts.rs`, `sign_in.rs`: the agents' accounts and signing them in.
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
@@ -530,6 +533,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "go on with the agent" | In a process of its own, starts that agent again with `SendMessage` and waits for its report (Claude Code) |
 | "run the workflow" | Runs a workflow of two phases, whose last agent fails (Claude Code) |
 | "wait for more" | Sent now while it writes, waits for the next message sent now, which stops it before its answer, so it is never repeated (Claude Code) |
+| "look over greet.py until I write" | Looks over greet.py and ends its turn only once told "too late" (Codex) |
 | "too late" | Sent while it works, is refused once the turn ends, as a steer that comes as the turn ends is (Codex) |
 | "which color" | Asks the user a question |
 | "$compact", "/compact" | Compacts its context in a turn of its own, as Claude Code and Codex do |
@@ -552,7 +556,7 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 | "work for a while" (a bot) | Takes two seconds before it answers, so that a routine falls due behind it |
 | "ask a background agent" (a bot) | Starts an agent in the background and ends its turn; once the agent reports, wakes by itself with no message of the user's, runs a command and says what it found; "and check again" has it start another agent first |
 | "ask an agent", "ask another server" (a bot) | Starts an agent that looks over the deploys, on the first server its server controls for "another server", and waits for what it found |
-| "make a page", "make a diagram page", "make a heatmap page", "make a shopping page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`), "Random shopping list" (`fixtures/openui/shopping-list.oui`) |
+| "make a page", "make a diagram page", "make a heatmap page", "make a shopping page", "make a long page" (a bot) | Saves a page with `save_page`: "CI health" (a card with a chart and a table), "Release pipeline" (a `Diagram`), "Activity" (a `Heatmap`), "Random shopping list" (`fixtures/openui/shopping-list.oui`), "Changelog" (120 cards, to scroll) |
 | "make a broken page" (a bot) | Saves a page whose program Motile can't draw, is told why, and saves it again fixed |
 | "list the hardware" (a bot) | Answers with prose around a program of a table of links, badges and prices; in a group chat Scout does, and the others say the total looks right |
 | "compare the options" (a bot) | Answers with a heading, a table, code, a program of two pictures and prose, as one reply |
@@ -589,6 +593,7 @@ pickers with:
 | "name your thread <title>" | A subagent names it with the thread's motile tools |
 | "say your environment" | Prints its shell's environment, which must hold no secret of the server's |
 | "hit the free limit" | Is stopped by the free models' limit, which refuses every later turn of the session too, and none of a new one |
+| "use the calculator" | Clicks through the computer use driver and says what the screen said, asking for its tools with `use_screen` first when it hasn't them |
 | "lose the stream" | Cuts the server's events and goes on meanwhile; "and the session" has its session deleted meanwhile, and "and the log" has its log end early |
 | "crash" | The server exits, with every session it runs; "once told" has it wait for another message, which it doesn't read |
 

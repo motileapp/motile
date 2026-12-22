@@ -68,6 +68,7 @@ pub(crate) const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0051_sync_bots.sql"),
     include_str!("../migrations/0052_thread_server_group.sql"),
     include_str!("../migrations/0053_thread_last_run.sql"),
+    include_str!("../migrations/0054_session_uses_screen.sql"),
 ];
 
 /// Enough that opening threads, paging through them and the agents reading them don't wait on
@@ -194,6 +195,8 @@ pub struct Session {
     pub account: Option<String>,
     /// The latest version of its bot's memory it was told of, or read as it began.
     pub memory_seen: Option<i64>,
+    /// It asked for the computer use driver's tools, which OpenCode's sessions start without.
+    pub uses_screen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -407,7 +410,7 @@ impl Store {
         let connection = self.reader();
         let mut statement = connection.prepare(
             "SELECT agent, sessions_folder, session_id, model, seen_through_seq, pending_through_seq, context_used,
-                    context_window, last_turn_at, account, member, memory_seen
+                    context_window, last_turn_at, account, member, memory_seen, uses_screen
              FROM thread_sessions WHERE thread_id = ?1",
         )?;
         let count = |row: &rusqlite::Row, index| row.get::<_, Option<i64>>(index).map(|count| count.map(|n| n as u64));
@@ -427,6 +430,7 @@ impl Store {
                 last_turn_at: row.get(8)?,
                 account: row.get(9)?,
                 memory_seen: row.get(11)?,
+                uses_screen: row.get(12)?,
             };
             Ok((continuation, session))
         })?;
@@ -447,8 +451,8 @@ impl Store {
         self.connection().execute(
             "INSERT OR REPLACE INTO thread_sessions (thread_id, agent, sessions_folder, session_id, model,
                  seen_through_seq, pending_through_seq, context_used, context_window, last_turn_at, account, member,
-                 memory_seen)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+                 memory_seen, uses_screen)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
             params![
                 thread_id,
                 as_text(&continuation.agent),
@@ -463,6 +467,7 @@ impl Store {
                 session.account,
                 continuation.member,
                 session.memory_seen,
+                session.uses_screen,
             ],
         )?;
         Ok(())

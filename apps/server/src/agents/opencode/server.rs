@@ -32,6 +32,8 @@ const EXITS_WITHIN: Duration = Duration::from_secs(5);
 const IDLE_STAYS: Duration = Duration::from_secs(30);
 /// How long reading a session's kept events may take: no thread is told anything while one is read.
 const READS_WITHIN: Duration = Duration::from_secs(10);
+/// How long OpenCode may take to read the settings of a folder it opens.
+const OPENS_WITHIN: Duration = Duration::from_secs(10);
 /// The stream says something at least every 10 seconds.
 const SILENT_FOR: Duration = Duration::from_secs(45);
 const RECONNECTS: u32 = 5;
@@ -360,10 +362,15 @@ impl Server {
         Ok(answer)
     }
 
-    /// What `path` lists, asked again while it lists nothing: a folder OpenCode opens for the
-    /// first time has no models and skills until it has read its settings.
-    pub async fn get_filled(&self, path: &str, within: Duration) -> anyhow::Result<Value> {
-        let deadline = tokio::time::Instant::now() + within;
+    /// Waits until OpenCode has read the settings of a folder, which it opens as it is first asked
+    /// about it. Until then it lists no plugins, and only some of the models, agents and skills.
+    pub async fn settings_read(&self, at: &str) -> anyhow::Result<()> {
+        self.get_filled(&format!("/api/plugin?{at}")).await.map(drop)
+    }
+
+    /// What `path` lists, asked again for a while as long as it lists nothing.
+    pub async fn get_filled(&self, path: &str) -> anyhow::Result<Value> {
+        let deadline = tokio::time::Instant::now() + OPENS_WITHIN;
         loop {
             let listed = self.get(path).await?;
             let empty = listed.is_null() || listed.as_array().is_some_and(Vec::is_empty);
@@ -374,11 +381,17 @@ impl Server {
         }
     }
 
-    /// Passes on to `lines` what the sessions the thread follows do, until `detach`.
+    /// Passes on to `lines` what the sessions the thread follows do, until `detach`, or that the
+    /// server has ended.
     pub fn attach(&self, lines: mpsc::UnboundedSender<String>, variables: HashMap<String, String>) -> u64 {
         let thread = self.threads.fetch_add(1, Ordering::SeqCst);
         let variables = Arc::new(json!({ "variables": variables }));
-        lock(&self.routes).threads.insert(thread, Thread { lines, root: None, variables, rules: None });
+        let mut routes = lock(&self.routes);
+        if let Some(why) = self.gone.borrow().as_deref() {
+            let _ = lines.send(json!({ "gone": why }).to_string());
+            return thread;
+        }
+        routes.threads.insert(thread, Thread { lines, root: None, variables, rules: None });
         thread
     }
 
@@ -721,10 +734,14 @@ impl Server {
         Ok(items.iter().filter_map(|item| item["id"].as_str().map(String::from)).collect())
     }
 
+    /// Every thread is told, and finds the server ended once it is: one that saw it still running
+    /// would try to stop its sessions.
     fn end(&self, why: String) {
-        let threads = std::mem::take(&mut lock(&self.routes).threads);
-        for thread in threads.into_values() {
-            let _ = thread.lines.send(json!({ "gone": why }).to_string());
+        let mut routes = lock(&self.routes);
+        let line = json!({ "gone": why }).to_string();
+        self.gone.send_replace(Some(why));
+        for thread in std::mem::take(&mut routes.threads).into_values() {
+            let _ = thread.lines.send(line.clone());
         }
     }
 }
@@ -754,10 +771,12 @@ async fn watch_over(
         Some(last) => format!("OpenCode stopped: {last}"),
         None => "OpenCode stopped.".to_string(),
     };
-    if let Some(server) = server.upgrade() {
-        server.end(why.clone());
+    match server.upgrade() {
+        Some(server) => server.end(why),
+        None => {
+            gone.send_replace(Some(why));
+        }
     }
-    gone.send_replace(Some(why));
 }
 
 /// Reads the events until the server ends, connecting again when the stream breaks or goes silent.

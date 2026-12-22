@@ -43,6 +43,7 @@ use crate::actions;
 use crate::activity::{self, Sender, Tally};
 use crate::agents::environment::Environment;
 use crate::agents::opencode::link::Cutter;
+use crate::agents::opencode::tools::McpServers;
 use crate::agents::{
     self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, opencode, skills,
 };
@@ -522,6 +523,8 @@ struct Live {
     limited_at: Option<Instant>,
     /// How much of its context the session it resumes takes, which its activity says.
     context: Option<ContextUsed>,
+    /// The row of the last compaction with its session, until the next request says what it left.
+    compaction: Option<(String, String)>,
     /// How many tool calls of its own the transcript has, once they were counted.
     tools: Option<u64>,
     /// The thread was deleted while this waited for its lock.
@@ -904,6 +907,30 @@ impl Hub {
         let (id, bot) = (&live.stored.thread.id, live.stored.is_chat());
         let tokens = &self.mcp_tokens;
         live.mcp_token.get_or_insert_with(|| if bot { tokens.mint_bot(id) } else { tokens.mint(id) }).clone()
+    }
+
+    /// Whether the thread's agent gets the computer use driver's tools only once it asks for them.
+    /// OpenCode puts every tool it has in every request.
+    pub async fn gets_screen_on_request(&self, thread_id: &str) -> bool {
+        let Some(live) = self.live(thread_id).await else { return false };
+        let mcp = live.run.as_ref().and_then(|run| run.mcp.as_ref());
+        live.stored.thread.agent == Agent::OpenCode && mcp.is_some_and(|mcp| mcp.computer_use.is_some())
+    }
+
+    /// Has the thread's OpenCode load the computer use driver's tools, which its session has from
+    /// then on, and says how their names start.
+    pub async fn use_screen(&self, thread_id: &str) -> anyhow::Result<String> {
+        let (servers, opencode, folder) = {
+            let live = self.live(thread_id).await.context("This thread no longer exists.")?;
+            let run = live.run.as_ref().context("The turn has ended.")?;
+            let Runner::Sessions(link) = &run.runner else { bail!("You have the cua-driver tools already.") };
+            let opencode = link.server().context("OpenCode has stopped.")?;
+            (McpServers::of(run.mcp.as_ref(), thread_id), opencode, live.stored.thread.cwd.clone())
+        };
+        let names = servers.load_driver(&opencode, &folder).await?;
+        let live = self.live(thread_id).await.context("This thread no longer exists.")?;
+        self.change_session(&live.stored.thread, |session| session.uses_screen = true)?;
+        Ok(names)
     }
 
     /// Gives every running Claude Code the MCP servers it is to have now.
@@ -6052,6 +6079,7 @@ impl Hub {
             thread_id: &thread.id,
             attachments_folder: &attachments_folder,
             repeated: &repeated,
+            uses_screen: session.session_id.is_some() && session.uses_screen,
         };
         let (spent_before, started) = match (agent, turn.session_id) {
             (Agent::Claude, Some(session_id)) => (
@@ -6504,6 +6532,8 @@ impl Hub {
             AgentEvent::Session { id, model } => {
                 let thread = &live.stored.thread;
                 self.change_session(thread, |session| {
+                    // A new session has asked for nothing yet.
+                    session.uses_screen &= session.session_id.as_ref() == Some(&id);
                     session.session_id = Some(id.clone());
                     session.model = model.clone().or(session.model.take());
                 })?;
@@ -6587,7 +6617,9 @@ impl Hub {
                 let thread = &live.stored.thread;
                 let session = self.store.session(&thread.id, &self.continuation(thread))?;
                 let before = before.or_else(|| session.and_then(|session| session.context_used));
-                live.append(store, ItemKind::Compaction { before, after })?;
+                let id = new_id();
+                live.upsert(store, id.clone(), ItemKind::Compaction { before, after })?;
+                live.compaction = live.stored.session_id.clone().map(|session| (session, id));
                 self.change_session(&live.stored.thread, |session| session.context_used = after)?;
                 self.refresh_context(live)?;
             }
@@ -6603,7 +6635,12 @@ impl Hub {
                         session.context_window = context_window.or(session.context_window);
                         session.context_used = context_used.or(session.context_used);
                     })?;
+                    let known = live.context.map(|context| context.tokens);
                     self.refresh_context(live)?;
+                    if let Some(used) = context_used.filter(|used| known != Some(*used)) {
+                        let said: u64 = spent.iter().map(|usage| usage.tokens.output).sum();
+                        live.size_compaction(store, used.saturating_sub(said))?;
+                    }
                 }
             }
             AgentEvent::Completed { mut summary, result_text, preempted } => {
@@ -7164,6 +7201,7 @@ impl Live {
             answers: Vec::new(),
             limited_at: None,
             context: None,
+            compaction: None,
             tools: None,
             deleted: false,
             server_asks: HashMap::new(),
@@ -7540,6 +7578,20 @@ impl Live {
             self.open.insert(id.to_string(), item);
         }
         Ok(())
+    }
+
+    /// Has the row of the session's last compaction show how large the request after it was: what the
+    /// agent says itself is an estimate, and Claude Code's leaves out what every request starts with.
+    fn size_compaction(&mut self, store: &Store, after: u64) -> anyhow::Result<()> {
+        let session_id = self.stored.session_id.as_deref();
+        let compaction = self.compaction.take_if(|(session, _)| session_id == Some(session.as_str()));
+        let Some((_, id)) = compaction else { return Ok(()) };
+        self.reopen(store, &id)?;
+        let Some(ItemKind::Compaction { before, .. }) = self.open.get(&id).map(|item| &item.kind) else {
+            return Ok(());
+        };
+        let compacted = ItemKind::Compaction { before: *before, after: Some(after) };
+        self.upsert(store, id, compacted)
     }
 
     /// Notes how far the agent is that the tool call started.

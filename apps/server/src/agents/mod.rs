@@ -66,7 +66,7 @@ pub fn instructions(turn: &Turn) -> String {
         Some(mcp) => {
             text += SENDING_MID_TURN;
             if let Some(driver) = &mcp.computer_use {
-                text += &crate::computer_use::instructions(driver);
+                text += &crate::computer_use::instructions(driver, turn.agent == Agent::OpenCode);
             }
             text += &starting_agents(turn.bot.is_some());
             text += "\n\n";
@@ -357,6 +357,8 @@ pub struct Turn<'a> {
     pub attachments_folder: &'a str,
     /// The ids of the messages the prompt repeats, as the agent ended before it read them.
     pub repeated: &'a [String],
+    /// The session has asked for the computer use driver's tools, so it has them from the start.
+    pub uses_screen: bool,
 }
 
 /// What a turn of a process that runs already is started with.

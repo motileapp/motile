@@ -2,6 +2,7 @@ package app.motile.gestures
 
 import android.content.Intent
 import android.graphics.Point
+import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
@@ -61,11 +62,28 @@ class GestureTests {
         assertNotNull(device.wait(Until.findObject(By.desc("Threads")), 30_000))
     }
 
+    /** The client's, as the keyboard has a button of the same name. */
+    private val back = By.desc("Back").pkg(packageName)
     private val newThread: BySelector get() = By.desc("New thread")
 
     private fun shown(selector: BySelector, timeout: Long = 3_000): Boolean = within(timeout) { device.hasObject(selector) }
 
     private fun gone(selector: BySelector, timeout: Long = 3_000): Boolean = within(timeout) { !device.hasObject(selector) }
+
+    /** Presses the view once it is there and has stopped moving, as a tap on a sheet that still slides in misses. */
+    private fun press(selector: BySelector) = press("$selector") { device.findObject(selector) }
+
+    private fun press(what: String, find: () -> UiObject2?) {
+        val pressed = within(10_000) {
+            val view = find() ?: return@within false
+            val place = view.visibleBounds
+            Thread.sleep(100)
+            if (view.visibleBounds != place) return@within false
+            view.click()
+            true
+        }
+        assertTrue("$what can be pressed", pressed)
+    }
 
     /**
      * Whether `holds` comes true within the timeout, the screen read afresh each time. A view that
@@ -98,6 +116,23 @@ class GestureTests {
         return null
     }
 
+    /** Opens the thread from the sidebar, at its end, wherever an earlier test left it. */
+    private fun openThread(title: String) {
+        openSidebar()
+        assertNotNull("no row", row(title))
+        press(title) { device.findObject(By.descContains(title).clickable(true)) ?: device.findObject(By.textContains(title)) }
+        assertTrue(gone(newThread))
+        if (shown(By.desc("Scroll to end"), 1_000)) press(By.desc("Scroll to end"))
+    }
+
+    /** Opens the page in a new tab of the open thread's panel, which keeps the tabs of earlier tests. */
+    private fun openPanel(page: String) {
+        press(By.desc("Files and changes"))
+        assertTrue(shown(back))
+        if (shown(By.desc("New tab"), 2_000)) press(By.desc("New tab"))
+        press(page) { device.findObjects(By.text(page)).lastOrNull() }
+    }
+
     /** Scrolls the sidebar's rows by `sixteenths` of the screen, slowly enough not to fling. */
     private fun scrollSidebar(down: Boolean, sixteenths: Int = 3) {
         val x = device.displayWidth / 2
@@ -115,20 +150,21 @@ class GestureTests {
 
     private fun swipeLeft() = device.swipe(device.displayWidth * 9 / 10, swipeY, device.displayWidth / 10, swipeY, 20)
 
-    /** Types in the field that has the keyboard, as its keys would. */
+    /** Types in the field that has the keyboard, as its keys would, again if it lost some while the keyboard came in. */
     private fun type(text: String) {
-        device.executeShellCommand("input text $text")
+        val field = By.clazz("android.widget.EditText").focused(true)
+        assertTrue(waitForKeyboard(true))
+        repeat(3) {
+            device.executeShellCommand("input text ${text.replace(" ", "%s")}")
+            if (within(5_000) { device.findObject(field)?.text.equals(text, ignoreCase = true) }) return
+            device.findObject(field)?.clear()
+        }
+        fail("$text isn't typed")
     }
 
     private fun keyboardShown(): Boolean = device.executeShellCommand("dumpsys input_method").contains("mInputShown=true")
 
-    private fun waitForKeyboard(shownNow: Boolean): Boolean {
-        repeat(15) {
-            if (keyboardShown() == shownNow) return true
-            Thread.sleep(200)
-        }
-        return false
-    }
+    private fun waitForKeyboard(shownNow: Boolean): Boolean = within(10_000) { keyboardShown() == shownNow }
 
     /** Swipes the sidebar in, again if the client was still loading its threads. */
     private fun openSidebar() {
@@ -149,10 +185,7 @@ class GestureTests {
 
     @Test
     fun aThreadOpensFromTheSidebarAndScrolls() {
-        openSidebar()
-        val thread = row("Add API Rate Limiting") ?: return fail("no row")
-        thread.click()
-        assertTrue(gone(newThread))
+        openThread("Add API Rate Limiting")
         // Up and down is the transcript's, and leaves the sidebar where it is.
         device.swipe(device.displayWidth / 2, device.displayHeight / 3, device.displayWidth / 2, device.displayHeight * 2 / 3, 20)
         device.swipe(device.displayWidth / 2, device.displayHeight * 2 / 3, device.displayWidth / 2, device.displayHeight / 3, 20)
@@ -162,39 +195,33 @@ class GestureTests {
     @Test
     fun aSwipeToTheLeftShowsThePanelAndOneBackHidesItWithoutTheSidebar() {
         swipeLeft()
-        assertTrue(shown(By.desc("Back")))
+        assertTrue(shown(back))
         swipeRight()
-        assertTrue(gone(By.desc("Back")))
+        assertTrue(gone(back))
         assertTrue(shown(By.desc("Threads")))
         assertFalse(device.hasObject(newThread))
     }
 
     @Test
     fun thePanelsBackButtonHidesIt() {
-        device.findObject(By.desc("Files and changes")).click()
-        assertTrue(shown(By.desc("Back")))
-        device.findObject(By.desc("Back")).click()
-        assertTrue(gone(By.desc("Back")))
+        press(By.desc("Files and changes"))
+        assertTrue(shown(back))
+        press(back)
+        assertTrue(gone(back))
         assertTrue(shown(By.desc("Threads")))
     }
 
     /** On its side, the Screen tab's full screen opens again after it is left. */
     @Test
     fun theScreenGoesFullScreenAgainAfterLeavingItOnItsSide() {
-        openSidebar()
-        (row("Add API Rate Limiting") ?: return fail("no row")).click()
-        device.wait(Until.findObject(By.desc("Files and changes")), 3_000).click()
-        assertTrue(shown(By.desc("Back")))
-        if (!shown(By.desc("Full screen"), 1_000)) {
-            if (!device.hasObject(By.text("Open"))) device.findObject(By.desc("New tab")).click()
-            (device.wait(Until.findObject(By.text("Screen")), 3_000) ?: return fail("no screen tab")).click()
-        }
+        openThread("Add API Rate Limiting")
+        openPanel("Screen")
         device.setOrientationLeft()
         try {
             for (time in 1..2) {
-                (device.wait(Until.findObject(By.desc("Full screen")), 5_000) ?: return fail("no full screen button $time")).click()
+                press(By.desc("Full screen"))
                 assertTrue("full screen $time", shown(By.desc("Exit full screen"), 5_000))
-                device.findObject(By.desc("Exit full screen")).click()
+                press(By.desc("Exit full screen"))
                 assertTrue(gone(By.desc("Exit full screen")))
             }
         } finally {
@@ -204,47 +231,37 @@ class GestureTests {
 
     @Test
     fun theSystemBackHidesThePanel() {
-        device.findObject(By.desc("Files and changes")).click()
-        assertTrue(shown(By.desc("Back")))
+        press(By.desc("Files and changes"))
+        assertTrue(shown(back))
         device.pressBack()
-        assertTrue(gone(By.desc("Back")))
+        assertTrue(gone(back))
     }
 
     @Test
     fun aTapOnALinearIssueOpensIt() {
-        openSidebar()
-        (row("Add API Rate Limiting") ?: return fail("no row")).click()
-        device.wait(Until.findObject(By.desc("Files and changes")), 3_000).click()
-        assertTrue(shown(By.desc("Back")))
-        val linear = device.wait(Until.findObject(By.desc("Linear")), 5_000) ?: device.wait(Until.findObject(By.text("Linear")), 5_000)
-        assertNotNull(linear)
-        linear.click()
-        val issue = device.wait(Until.findObject(By.descContains("ENG-1 Greet by name")), 10_000)
-            ?: device.wait(Until.findObject(By.textContains("Greet by name")), 5_000)
-        assertNotNull(issue)
-        (device.findObject(By.desc("Search")) ?: device.findObject(By.text("Search"))).click()
+        openThread("Add API Rate Limiting")
+        openPanel("Linear")
+        val issue = { device.findObject(By.descContains("ENG-1 Greet by name")) ?: device.findObject(By.textContains("Greet by name")) }
+        assertTrue(within(15_000) { issue() != null })
+        press("Search") { searchField() }
         assertTrue(waitForKeyboard(true))
-        issue.click()
+        press("the issue", issue)
         assertTrue(waitForKeyboard(false))
         assertTrue(shown(By.text("Work on Issue"), 10_000) || shown(By.desc("Work on Issue")))
-        device.findObject(By.desc("Back")).click()
+        press(back)
     }
 
     @Test
     fun aHoldOnAPictureOfTheMediaTabShowsItInTheChat() {
-        openSidebar()
-        (row("Screenshot of the Landing Page") ?: return fail("no row")).click()
-        device.wait(Until.findObject(By.desc("Files and changes")), 3_000).click()
-        assertTrue(shown(By.desc("Back")))
-        device.wait(Until.findObject(By.desc("New tab")), 2_000)?.click()
-        (device.wait(Until.findObject(By.text("Media")), 5_000) ?: return fail("no media")).click()
+        openThread("Screenshot of the Landing Page")
+        openPanel("Media")
         val square = device.wait(Until.findObject(By.desc(Pattern.compile(".+\\.(png|jpe?g|webp|gif|svg|mp4|mov)"))), 10_000)
             ?: return fail("no picture")
         square.longClick()
         val show = By.text("Show in Chat")
         assertTrue(shown(show))
-        device.findObject(show).click()
-        assertTrue(gone(By.desc("Back")))
+        press(show)
+        assertTrue(gone(back))
     }
 
     @Test
@@ -258,7 +275,7 @@ class GestureTests {
         assertTrue(shown(undo) || shown(By.textContains("Undo")))
         // The swipe was the row's, so the sidebar is where it was.
         assertTrue(device.hasObject(newThread))
-        (device.findObject(undo) ?: device.findObject(By.textContains("Undo"))).click()
+        press("Undo") { device.findObject(undo) ?: device.findObject(By.textContains("Undo")) }
         assertTrue(gone(By.textContains("Undo")))
     }
 
@@ -266,15 +283,15 @@ class GestureTests {
     fun aHoldAndAMoveOnAThreadDragsItAboveAnotherAndTheOrderStays() {
         openSidebar()
         assertTrue(shown(newThread))
-        val pairs = seeded.flatMapIndexed { index, title -> seeded.drop(index + 1).map { title to it } }
-        val (oneTitle, otherTitle) = pairs.firstOrNull { (a, b) -> bothShown(a, b) != null } ?: return fail("no rows")
+        val (oneTitle, otherTitle) = "Add API Rate Limiting" to "Screenshot of the Landing Page"
         val (one, other) = bothShown(oneTitle, otherTitle) ?: return fail("no rows")
+        settled(one)
         val (upper, lower) = if (one.visibleBounds.top < other.visibleBounds.top) one to other else other to one
         val upperTitle = if (upper === one) oneTitle else otherTitle
         val lowerTitle = if (upper === one) otherTitle else oneTitle
         val from = lower.visibleBounds
         val to = upper.visibleBounds
-        lower.drag(Point(to.centerX(), to.top + to.height() / 6), 400)
+        carry(from, Point(to.centerX(), to.top + to.height() / 6))
         assertTrue(ordered(lowerTitle, upperTitle))
         assertTrue(device.hasObject(newThread))
         launch()
@@ -290,9 +307,9 @@ class GestureTests {
         thread.longClick()
         val rename = By.text("Rename")
         assertTrue(shown(rename))
-        device.findObject(rename).click()
+        press(rename)
         assertTrue(shown(By.text("Rename Thread")))
-        device.findObject(By.text("Cancel")).click()
+        press(By.text("Cancel"))
         assertTrue(gone(By.text("Rename Thread")))
     }
 
@@ -306,19 +323,24 @@ class GestureTests {
         return false
     }
 
-    /** The seeded threads, two of which show at once in the sidebar however many bots' rows come between them. */
-    private val seeded = listOf("Use an F-String in Greet", "Add API Rate Limiting", "Screenshot of the Landing Page")
-
-    /** The two threads' rows, the sidebar scrolled from its top by small steps till both show at once. */
+    /**
+     * The two threads' rows, the sidebar scrolled from its top by small steps till both are clear of
+     * its end, past which a lifted row scrolls it.
+     */
     private fun bothShown(title: String, other: String): Pair<UiObject2, UiObject2>? {
         repeat(2) { scrollSidebar(down = false, sixteenths = 6) }
+        var both: Pair<UiObject2, UiObject2>? = null
         repeat(10) { step ->
             if (step > 0) scrollSidebar(down = true, sixteenths = 2)
+            readAfresh()
             val one = device.wait(Until.findObject(By.text(title)), 1_000)
             val two = device.findObject(By.text(other))
-            if (one != null && two != null) return one to two
+            if (one == null || two == null) return@repeat
+            both = one to two
+            val end = generateSequence(one) { it.parent }.firstOrNull { it.isScrollable }?.visibleBounds?.bottom ?: return both
+            if (maxOf(one.visibleBounds.bottom, two.visibleBounds.bottom) + device.displayHeight / 10 < end) return both
         }
-        return null
+        return both
     }
 
     /**
@@ -329,23 +351,25 @@ class GestureTests {
     @Test
     fun aFingerSlidAcrossTheUsageChartsPointsAtWhatIsUnderItAndOneSlidUpScrollsThePage() {
         openSidebar()
-        device.findObject(By.desc("Account")).click()
-        device.wait(Until.findObject(By.text("Usage")), 3_000).click()
-        device.wait(Until.findObject(By.text("Activity")), 3_000).click()
+        press(By.desc("Account"))
+        press(By.text("Usage"))
+        press(By.text("Activity"))
         val heading = device.wait(Until.findObject(By.text("Over Time")), 10_000) ?: return fail("no chart")
-        val below = device.wait(Until.findObject(By.text("When You Work")), 10_000) ?: return fail("no heatmap")
         device.wait(Until.findObject(By.text(Pattern.compile("^[0-9].* \\([0-9]+%\\)$"))), 10_000) ?: return fail("no activity")
         val pointedDay = By.text(Pattern.compile("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$"))
         assertFalse(shown(pointedDay, 1_000))
         val top = settled(heading)
         val turns = device.findObject(By.text("Turns")) ?: return fail("no measures")
-        val y = (turns.visibleBounds.bottom + below.visibleBounds.top) / 2
+        val total = device.findObject(By.text("Total")) ?: return fail("no legend")
+        val y = (turns.visibleBounds.bottom + total.visibleBounds.top) / 2
         val width = device.displayWidth
         device.swipe(width / 5, y, width * 7 / 10, y, 40)
         assertTrue(shown(pointedDay))
         assertEquals(top, settled(heading))
         dragAndRest(width / 5, y, width / 5, y - device.displayHeight / 4)
         assertTrue(settled(heading) < top - device.displayHeight / 20)
+        readAfresh()
+        val below = device.wait(Until.findObject(By.text("When You Work")), 3_000) ?: return fail("no heatmap")
         dragAndRest(width / 2, below.visibleBounds.top, width / 2, device.displayHeight / 5)
         settled(below)
         readAfresh()
@@ -365,26 +389,27 @@ class GestureTests {
     @Test
     fun aTapOffTheUsageChartsLetsGoTheDayTheyPointAt() {
         openSidebar()
-        device.findObject(By.desc("Account")).click()
-        device.wait(Until.findObject(By.text("Usage")), 3_000).click()
-        device.wait(Until.findObject(By.text("Activity")), 3_000).click()
+        press(By.desc("Account"))
+        press(By.text("Usage"))
+        press(By.text("Activity"))
         val heading = device.wait(Until.findObject(By.text("Over Time")), 10_000) ?: return fail("no chart")
-        val below = device.wait(Until.findObject(By.text("When You Work")), 10_000) ?: return fail("no heatmap")
         device.wait(Until.findObject(By.text(Pattern.compile("^[0-9].* \\([0-9]+%\\)$"))), 10_000) ?: return fail("no activity")
         val pointedDay = By.text(Pattern.compile("^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*[ ,][^·]+$"))
         assertFalse(shown(pointedDay, 1_000))
         val turns = device.findObject(By.text("Turns")) ?: return fail("no measures")
-        device.click(device.displayWidth * 3 / 5, (turns.visibleBounds.bottom + below.visibleBounds.top) / 2)
+        val total = device.findObject(By.text("Total")) ?: return fail("no legend")
+        device.click(device.displayWidth * 3 / 5, (turns.visibleBounds.bottom + total.visibleBounds.top) / 2)
         assertTrue(shown(pointedDay))
-        turns.click()
+        press(By.text("Turns"))
         assertTrue(shown(pointedDay))
-        heading.click()
+        press(By.text("Over Time"))
         assertTrue(gone(pointedDay))
     }
 
     /** Closes the open sheet with the system's back, as Android's sheets have no close button; a first back may only put the keyboard away. */
     private fun closeSheet(title: BySelector) {
         repeat(3) {
+            if (gone(title, 0)) return
             device.pressBack()
             if (gone(title, 1_500)) return
         }
@@ -393,11 +418,11 @@ class GestureTests {
     @Test
     fun settingsOpenInASheetWhoseSectionsPushAndCloseTakesThemAway() {
         openSidebar()
-        device.findObject(By.desc("Account")).click()
-        device.wait(Until.findObject(By.text("Settings")), 3_000).click()
+        press(By.desc("Account"))
+        press(By.text("Settings"))
         assertTrue(shown(By.text("Servers")))
-        device.findObject(By.text("Servers")).click()
-        assertTrue(shown(By.desc("Back")) || shown(By.desc("Settings")))
+        press(By.text("Servers"))
+        assertTrue(shown(back) || shown(By.desc("Settings")))
         device.pressBack()
         assertTrue(shown(By.text("General")))
         closeSheet(By.text("General"))
@@ -408,21 +433,22 @@ class GestureTests {
     @Test
     fun commandsOpenInASheetWhosePagesPushAndCloseTakesThemAway() {
         openSidebar()
-        device.findObject(By.desc("Commands")).click()
+        // An open thread's own commands would put Add Project out of sight.
+        press(newThread)
+        openSidebar()
+        press(By.desc("Commands"))
         assertTrue(shown(By.text("Commands")))
-        device.wait(Until.findObject(By.textStartsWith("Add Project")), 3_000).click()
+        press(By.textStartsWith("Add Project"))
         assertTrue(shown(By.text("Add Project")))
-        device.wait(Until.findObject(By.textStartsWith("New Project")), 3_000).click()
+        press(By.textStartsWith("New Project"))
         assertTrue(shown(By.text("New Project")))
         assertTrue(waitForKeyboard(true))
-        // The sheet rises over the keyboard first; a tap while it still moves can miss the button.
-        Thread.sleep(600)
-        device.wait(Until.findObject(By.desc("Back")), 3_000).click()
-        if (!shown(By.text("Add Project"), 1_500)) device.wait(Until.findObject(By.desc("Back")), 1_000)?.click()
+        press(back)
         assertTrue(shown(By.text("Add Project")))
-        // The system's back, as iOS's swipe from the edge.
+        // The system's back, as iOS's swipe from the edge. The first may only put the keyboard away.
         device.pressBack()
-        if (!shown(By.text("Commands"), 1_000)) device.pressBack()
+        if (!shown(By.text("Commands"))) device.pressBack()
+        assertTrue(shown(By.text("Commands")))
         closeSheet(By.text("Commands"))
         assertTrue(gone(By.text("Commands")))
         assertTrue(shown(newThread))
@@ -433,21 +459,19 @@ class GestureTests {
     fun commandsFindInTheOpenThreadOnly() {
         val find = By.text("Search in Thread")
         openSidebar()
-        device.findObject(newThread).click()
+        press(newThread)
         openSidebar()
-        device.findObject(By.desc("Commands")).click()
+        press(By.desc("Commands"))
         assertTrue(shown(By.text("Commands")))
         assertFalse(device.hasObject(find))
         closeSheet(By.text("Commands"))
         assertTrue(gone(By.text("Commands")))
-        val thread = row("Add API Rate Limiting") ?: return fail("no row")
-        thread.click()
-        assertTrue(gone(newThread))
+        openThread("Add API Rate Limiting")
         openSidebar()
-        device.findObject(By.desc("Commands")).click()
+        press(By.desc("Commands"))
         assertTrue(shown(find))
         assertTrue(device.hasObject(By.text("Add API Rate Limiting")))
-        device.findObject(find).click()
+        press(find)
         assertTrue(shown(By.descStartsWith("Next match")))
         assertTrue(waitForKeyboard(true))
         assertFalse(device.hasObject(newThread))
@@ -456,24 +480,21 @@ class GestureTests {
     /** The thread's title opens its menu, whose Search in thread opens the search bar on it. */
     @Test
     fun theTitleOpensTheThreadsMenu() {
-        openSidebar()
-        val thread = row("Add API Rate Limiting") ?: return fail("no row")
-        thread.click()
-        assertTrue(gone(newThread))
+        openThread("Add API Rate Limiting")
         val menu = By.desc("Thread menu")
         assertTrue(shown(menu))
-        device.findObject(menu).click()
+        press(menu)
         assertTrue(shown(By.text("Rename")))
-        device.findObject(By.text("Search in Thread")).click()
+        press(By.text("Search in Thread"))
         assertTrue(shown(By.descStartsWith("Next match")))
     }
 
     @Test
     fun aTapBesideTheSidebarsSearchPutsTheKeyboardAway() {
         openSidebar()
-        searchField().click()
+        press("Search") { searchField() }
         assertTrue(waitForKeyboard(true))
-        device.findObject(By.desc("Motile")).click()
+        press(By.desc("Motile"))
         assertTrue(waitForKeyboard(false))
         assertTrue(device.hasObject(newThread))
     }
@@ -481,12 +502,12 @@ class GestureTests {
     @Test
     fun theSidebarsSearchTakesItsLineUntilItIsClosed() {
         openSidebar()
-        searchField().click()
+        press("Search") { searchField() }
         type("api")
         val close = By.desc("Close search")
         assertTrue(shown(close))
         assertFalse(device.hasObject(newThread))
-        device.findObject(close).click()
+        press(close)
         assertTrue(waitForKeyboard(false))
         assertTrue(shown(newThread))
     }
@@ -494,10 +515,10 @@ class GestureTests {
     @Test
     fun theSidebarsSearchFindsAThreadByItsMessagesAndOpensIt() {
         openSidebar()
-        searchField().click()
+        press("Search") { searchField() }
         type("handlers")
         val found = device.wait(Until.findObject(By.textContains("reach the handlers")), 5_000) ?: return fail("nothing found")
-        found.click()
+        press(By.textContains("reach the handlers"))
         assertTrue(gone(newThread))
         openSidebar()
         assertTrue(shown(newThread))
@@ -517,18 +538,17 @@ class GestureTests {
     fun aHoldOnSendWhileTheAgentWorksQueuesTheMessage() {
         try {
             openSidebar()
-            device.findObject(newThread).click()
+            press(newThread)
             assertTrue(gone(newThread))
-            val composer = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: return fail("no composer")
-            composer.click()
-            type("look%sover%sgreet.py%sslowly")
-            device.findObject(By.desc("Send")).click()
+            press(By.clazz("android.widget.EditText"))
+            type("look over greet.py slowly")
+            press(By.desc("Send"))
             assertTrue(shown(By.desc("Stop"), 5_000))
-            type("then%sthe%sREADME")
+            type("then the README")
             device.wait(Until.findObject(By.desc("Send")), 3_000)?.longClick() ?: return fail("no send")
-            device.wait(Until.findObject(By.text("Queue")), 3_000)?.click() ?: return fail("no menu")
+            press(By.text("Queue"))
             assertTrue(shown(By.text("Queued"), 5_000))
-            device.findObject(By.desc("Stop"))?.click()
+            if (device.hasObject(By.desc("Stop"))) press(By.desc("Stop"))
             assertTrue(gone(By.desc("Stop"), 10_000))
         } finally {
             device.pressBack()
@@ -541,7 +561,7 @@ class GestureTests {
     fun aFingerDraggedOnAMapPansItAndLeavesTheTranscript() {
         try {
             openSidebar()
-            device.findObject(newThread).click()
+            press(newThread)
             assertTrue(gone(newThread))
             send("show the ui map")
             send("show the ui map")
@@ -579,7 +599,7 @@ class GestureTests {
     fun aDragOnAProgramsCanvasWhileTheTranscriptFlingsScrollsTheTranscript() {
         try {
             openSidebar()
-            device.findObject(newThread).click()
+            press(newThread)
             assertTrue(gone(newThread))
             send("show the ui html")
             send("show the ui html")
@@ -621,11 +641,30 @@ class GestureTests {
                 else -> MotionEvent.ACTION_MOVE
             }
             SystemClock.sleep((down + touch.at - SystemClock.uptimeMillis()).coerceAtLeast(0))
-            val event = MotionEvent.obtain(down + touches.first().at, down + touch.at, action, touch.x.toFloat(), touch.y.toFloat(), 0)
-            event.source = InputDevice.SOURCE_TOUCHSCREEN
-            instrumentation.uiAutomation.injectInputEvent(event, false)
-            event.recycle()
+            touch(down + touches.first().at, action, touch.x, touch.y, down + touch.at)
         }
+    }
+
+    /** Holds a row until its menu says that it is lifted, moves it to the place and lets it go there. */
+    private fun carry(row: Rect, to: Point) {
+        val (x, from) = row.centerX() to row.centerY()
+        val down = SystemClock.uptimeMillis()
+        touch(down, MotionEvent.ACTION_DOWN, x, from)
+        val lifted = shown(By.text("Rename"))
+        for (step in 1..20) {
+            touch(down, MotionEvent.ACTION_MOVE, x + (to.x - x) * step / 20, from + (to.y - from) * step / 20)
+            SystemClock.sleep(20)
+        }
+        SystemClock.sleep(500)
+        touch(down, MotionEvent.ACTION_UP, to.x, to.y)
+        assertTrue("the row is lifted", lifted)
+    }
+
+    private fun touch(down: Long, action: Int, x: Int, y: Int, at: Long = SystemClock.uptimeMillis()) {
+        val event = MotionEvent.obtain(down, at, action, x.toFloat(), y.toFloat(), 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        instrumentation.uiAutomation.injectInputEvent(event, false)
+        event.recycle()
     }
 
     /** Drops what UiAutomator kept of the screen, which still holds what a scroll took away and misses what it brought. */
@@ -653,10 +692,9 @@ class GestureTests {
 
     /** Sends a message and waits for its reply. */
     private fun send(message: String) {
-        val composer = device.wait(Until.findObject(By.clazz("android.widget.EditText")), 10_000) ?: return fail("no composer")
-        composer.click()
-        type(message.replace(" ", "%s"))
-        device.findObject(By.desc("Send")).click()
+        press(By.clazz("android.widget.EditText"))
+        type(message)
+        press(By.desc("Send"))
         shown(By.desc("Stop"), 5_000)
         assertTrue(gone(By.desc("Stop"), 30_000))
         device.pressBack()
@@ -680,8 +718,8 @@ class GestureTests {
             val thread = row(title) ?: return
             thread.longClick()
             repeat(2) {
-                val delete = device.wait(Until.findObject(By.text("Delete")), 3_000) ?: return
-                delete.click()
+                if (!shown(By.text("Delete"))) return
+                press(By.text("Delete"))
             }
             if (!gone(By.textContains(title), 5_000)) return@repeat
             // Its server only deletes it once the offer to undo it goes, before the next test stops the client.
@@ -697,11 +735,9 @@ class GestureTests {
     /** A hold on a reply's word selects it, and the selection stays once the finger lifts. */
     @Test
     fun aHoldOnAReplySelectsAWordThatStaysOnceTheFingerLifts() {
-        openSidebar()
-        val thread = row("Add API Rate Limiting") ?: return fail("no row")
-        thread.click()
-        assertTrue(gone(newThread))
+        openThread("Add API Rate Limiting")
         val reply = device.wait(Until.findObject(By.textContains("bucket lives in memory")), 10_000) ?: return fail("no reply")
+        settled(reply)
         val bounds = reply.visibleBounds
         val (x, y) = bounds.left + bounds.width() / 4 to bounds.top + 20
         device.swipe(x, y, x, y, 160)
@@ -719,7 +755,7 @@ class GestureTests {
     fun aHoldOnAProgramsTextSelectsAWordAndADragOnItStillScrolls() {
         try {
             openSidebar()
-            device.findObject(newThread).click()
+            press(newThread)
             assertTrue(gone(newThread))
             send("show the ui drones")
             val caption = lastShown(By.textStartsWith("Illustrative. Fixed costs cover")) ?: return fail("no program")

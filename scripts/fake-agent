@@ -41,8 +41,8 @@ reply made up on the spot instead:
   pictures, "show the ui <name>" with that program,
   "use the screen" clicks through the computer use driver the server passes on and says what it
   answered ("for a while" keeps the screen three seconds more),
-  "make a page", "make a diagram page", "make a heatmap page" and "make a shopping page" save a
-  page with `save_page`, "make a broken page" saves one Motile can't draw and then fixes it,
+  "make a page", "make a diagram page", "make a heatmap page", "make a shopping page" and "make a
+  long page" save a page with `save_page`, "make a broken page" saves one Motile can't draw and then fixes it,
   "delete the page" deletes the one changed longest ago, a routine's run ("The routine "…"
   runs now") calls `nothing_new` when it says "nothing", fails when it says "fail", runs greet.py,
   asking first under supervised access, when it says "greet.py", updates the CI health page when it
@@ -140,7 +140,7 @@ reply made up on the spot instead:
 Called as `app-server` it is Codex: it answers the requests that start a thread and its turns,
 takes a prompt steered into a running turn after the turn's next tool call, and stops a turn when
 asked. A steer with "too late" is refused once the turn has ended, as Codex refuses one that comes
-as its turn ends. There "run greet.py" asks before each of the two under the `untrusted` approval
+as its turn ends; "look over greet.py until I write" goes on until there is one. There "run greet.py" asks before each of the two under the `untrusted` approval
 policy, "which color" asks its question, "plan the hello" presents a plan and carries it out when
 told to implement it, "ask an agent" starts an agent, whose work comes as a thread of its own, and
 "hit the limit" is stopped by the usage limit.
@@ -925,8 +925,9 @@ class Turn:
         return {"input_tokens": 6, "cache_read_input_tokens": 21000 + 4600 * (Turn.turns + self.messages),
                 "cache_creation_input_tokens": 0, "output_tokens": 180}
 
-    def tool(self, name, tool_input, output, seconds=0.25, is_error=False, ask=False):
-        """Makes the tool call, after asking when `ask` is set. Says whether it was made."""
+    def tool(self, name, tool_input, output, seconds=0.25, is_error=False, ask=False, reads=True):
+        """Makes the tool call, after asking when `ask` is set. Says whether it was made.
+        What was written meanwhile is read into `told`, or without `reads` waits to be answered."""
         message_id = self._start()
         tool_id = f"toolu_{PROCESS}{self.messages:04d}"
         block = {"type": "tool_use", "id": tool_id, "name": name, "input": {}}
@@ -944,7 +945,8 @@ class Turn:
             output, is_error = output
         result = {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error}
         emit({"type": "user", "message": {"content": [result]}})
-        self.told += take_waiting()
+        if reads:
+            self.told += take_waiting()
         return allowed
 
     def start_agent(self, description, kind, prompt, tool_id=None):
@@ -1198,15 +1200,16 @@ def motile_result(tool, arguments, name="motile"):
     return answer["result"]["content"][0]["text"], answer["result"].get("isError", False)
 
 
-def call_motile(turn, tool, arguments):
-    """A tool call to the `motile` MCP server, shown as Claude Code shows it. Its answer, as JSON."""
+def call_motile(turn, tool, arguments, reads=True):
+    """A tool call to the `motile` MCP server, shown as Claude Code shows it. Its answer, as JSON.
+    What the call brings may come before the call ends; without `reads` it waits to be answered."""
     answered = {}
 
     def output(_):
         answered["text"], failed = motile_result(tool, arguments)
         return answered["text"], failed
 
-    turn.tool(f"mcp__motile__{tool}", arguments, output, seconds=0.05)
+    turn.tool(f"mcp__motile__{tool}", arguments, output, seconds=0.05, reads=reads)
     try:
         return json.loads(answered["text"])
     except ValueError:
@@ -1245,7 +1248,7 @@ def point_at_the_bot():
     turn = Turn(BOT_TURN if BOT_NAME else "00000000-0000-4000-8000-00000000b075")
     if said.lower().startswith("ask ") and told.group(3):
         question = re.sub(r"\[(.*?)\]\(motile://bot/[^)]*\)", r"\1", said.splitlines()[0])
-        call_motile(turn, "ask_bot", {**json.loads(told.group(3)), "question": question})
+        call_motile(turn, "ask_bot", {**json.loads(told.group(3)), "question": question}, reads=False)
         turn.text(f"I asked {name}. I'll tell you what it says.")
     else:
         read = call_motile(turn, "read_thread", json.loads(told.group(2)))
@@ -1424,14 +1427,14 @@ def ask_a_supervised_agent():
 
 def ask_an_agent_which_color():
     turn = Turn("00000000-0000-4000-8000-0000000ac010")
-    call_motile(turn, "start_agent", {"prompt": "Ask which color the button should be.", "title": "Pick a color"})
+    call_motile(turn, "start_agent", {"prompt": "Ask which color the button should be.", "title": "Pick a color"}, reads=False)
     turn.text("An agent is picking the button's color.")
     turn.done()
 
 
 def ask_an_agent_to_change_the_settings():
     turn = Turn("00000000-0000-4000-8000-0000000a5e77")
-    call_motile(turn, "start_agent", {"prompt": "Change the settings to allow pushes.", "title": "Allow pushes"})
+    call_motile(turn, "start_agent", {"prompt": "Change the settings to allow pushes.", "title": "Allow pushes"}, reads=False)
     turn.text("An agent is changing the settings.")
     turn.done()
 
@@ -2434,6 +2437,8 @@ class Codex:
         self.command("cat greet.py", "def greet(name):\n", seconds=CHILD_STEP)
         self.command("python3 -m pytest -q", "2 passed in 0.03s\n", seconds=CHILD_STEP)
         self.pause(CHILD_STEP)
+        while "until i write" in message_of(params["input"][0]["text"]).lower() and not self.late:
+            self.pause(0.02)
         self.text(REVIEW)
 
     def hit_the_limit(self, params):
@@ -2495,6 +2500,10 @@ class Codex:
         "look over": look_over,
     }
 
+    # What each of its answers takes.
+    LAST = {"totalTokens": 15040, "inputTokens": 14800, "cachedInputTokens": 12288, "cacheWriteInputTokens": 0,
+            "outputTokens": 240, "reasoningOutputTokens": 64}
+
     def compact(self):
         """A compaction runs in a turn of its own, as one item, and leaves the context smaller."""
         turn = {"id": self.turn_id(), "status": "inProgress", "error": None}
@@ -2502,6 +2511,12 @@ class Codex:
         item = {"type": "contextCompaction", "id": f"compaction_{turn['id']}"}
         self.notify("item/started", threadId=self.thread_id, turnId=turn["id"], item=item)
         self.pause(0.1)
+        # The real one says how much is left as a total alone.
+        left = {"totalTokens": 4100, "inputTokens": 0, "cachedInputTokens": 0, "cacheWriteInputTokens": 0,
+                "outputTokens": 0, "reasoningOutputTokens": 0}
+        total = {name: count * self.turns for name, count in self.LAST.items()}
+        self.notify("thread/tokenUsage/updated", threadId=self.thread_id, turnId=turn["id"],
+                    tokenUsage={"total": total, "last": left, "modelContextWindow": 258400})
         self.notify("item/completed", threadId=self.thread_id, turnId=turn["id"], item=item)
         self.notify("turn/completed", turn=dict(turn, status="completed"))
 
@@ -2529,11 +2544,9 @@ class Codex:
             status = "interrupted"
         except Limited as limited:
             status, error = "failed", limited.args[0]
-        last = {"totalTokens": 15040, "inputTokens": 14800, "cachedInputTokens": 12288, "cacheWriteInputTokens": 0,
-                "outputTokens": 240, "reasoningOutputTokens": 64}
-        total = {name: count * self.turns for name, count in last.items()}
+        total = {name: count * self.turns for name, count in self.LAST.items()}
         self.notify("thread/tokenUsage/updated", threadId=self.thread_id, turnId=turn["id"],
-                    tokenUsage={"total": total, "last": last, "modelContextWindow": 258400})
+                    tokenUsage={"total": total, "last": self.LAST, "modelContextWindow": 258400})
         self.notify("turn/completed", turn=dict(turn, status=status, error=error))
         while self.late:
             emit({"id": self.late.pop(0), "error": {"code": -32600, "message": "no active turn to steer"}})
@@ -2859,6 +2872,11 @@ PAGES = {
                                 f'{{date: "{datetime.date(2026, 9, 7) + datetime.timedelta(days=day)}", value: {(day * 7) % 5}}}'
                                 for day in range(84)) + ']'),
     "make a shopping page": ("shopping-list", "Random shopping list", "Shuffle for a new list", None),
+    "make a long page": ("changelog", "Changelog", "Every release so far",
+                         "root = Col([" + ", ".join(f"r{n}" for n in range(120, 0, -1)) + "])\n" + "\n".join(
+                             f'r{n} = Card([Title("Version 1.{n}", "md"), Caption("Release {n}"), '
+                             f'Text("Fixes the {n % 7 + 2} problems the last one had, and starts faster.")])'
+                             for n in range(120, 0, -1))),
 }
 
 
@@ -3233,8 +3251,8 @@ def answer(prompt):
                 preempted = Preempted(following, turn.session_id)
                 continue
             said = take(preempted.message)
-            if ") replied:\n\n" in said:
-                # The reply it waited for, which came before its turn ended.
+            if any(words in said for words in (") replied:\n\n", " asks:\n", " waits for this to be allowed:\n")):
+                # What it waited for, which came before its turn ended.
                 return answer(said)
             try:
                 turn.text("I stopped there. You also said: " + said)

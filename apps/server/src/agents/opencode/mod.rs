@@ -7,7 +7,7 @@ pub mod link;
 pub mod parser;
 pub mod server;
 pub mod sign_in;
-mod tools;
+pub mod tools;
 pub mod write;
 
 use std::collections::HashMap;
