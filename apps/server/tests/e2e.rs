@@ -51,7 +51,9 @@ use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message as WebSocketMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// When something that should have come counts as never coming. A busy Windows runner holds a process
+/// up for half a minute.
+const TIMEOUT: Duration = Duration::from_secs(120);
 
 fn repo_file(path: &str) -> PathBuf {
     dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path)).unwrap()
@@ -2911,11 +2913,11 @@ async fn a_message_sent_now_that_the_next_one_cuts_off_before_its_answer_lets_th
 
 #[tokio::test]
 async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
-    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_CHILD_STEP", "0.3")]).await;
+    let harness = Harness::start_with(fixture(Agent::Codex), "0", &[("FAKE_AGENT_CHILD_STEP", "0.05")]).await;
     let connection = harness.connect().await;
     let new_thread = harness.new_thread(&connection, Agent::Codex).await.unwrap();
     let new_thread = NewThread { access: AgentAccess::Full, ..new_thread };
-    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py").await;
+    let thread_id = send(&connection, None, Some(new_thread), "Look over greet.py until I write").await;
     let mut transcript = Transcript::default();
     let mut follow = open(&connection, &thread_id, 0).await;
     while transcript.tools().is_empty() {
@@ -2927,7 +2929,7 @@ async fn a_message_codex_refuses_as_its_turn_ends_starts_the_next_turn() {
 
     assert_eq!(
         messages_and_turn_ends(&transcript),
-        vec!["Look over greet.py", "Too late: look over the tests too", "(turn end)", "(turn end)"]
+        vec!["Look over greet.py until I write", "Too late: look over the tests too", "(turn end)", "(turn end)"]
     );
     assert_eq!(transcript.texts().len(), 2, "both messages were answered");
     assert_eq!(harness.recorded_turns().len(), 1, "the process that worked takes the message");
@@ -3638,7 +3640,7 @@ async fn an_antigravity_account_signed_in_with_agy_login_shows_who_and_signs_in_
         pin: None,
     };
     assert_eq!(connection.request(&Request::SaveAgentAccount { account: cli.clone() }).await.unwrap(), Message::Ok);
-    let saved = tokio::time::timeout(Duration::from_secs(30), async {
+    let saved = tokio::time::timeout(TIMEOUT, async {
         loop {
             let (Message::Welcome { server, .. } | Message::Server { server }) = next(&mut list).await else {
                 continue;
@@ -8738,7 +8740,7 @@ async fn a_message_that_names_a_bot_of_a_linked_server_has_its_agent_ask_it_and_
     let named = motile_protocol::bot_mentions::written(&workshop.key(), &bot.id, "Juniper");
     let asking = format!("Ask {named} how the deploys are going");
     let thread = send(&connection, None, new_thread_in(&project, AgentAccess::Full), &asking).await;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let transcript = loop {
         let transcript = finished_transcript(&connection, &thread).await;
         if transcript.texts().last().is_some_and(|text| text.starts_with("Juniper says")) {
@@ -8810,7 +8812,7 @@ async fn questions_that_wait_for_a_busy_bot_are_each_answered_by_the_turn_that_t
     }
     bot_rested_after(&mut bots, greeted.turn_ended_at).await;
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let mut heard = Vec::new();
     for asker in &askers {
         let told = loop {
@@ -8844,7 +8846,7 @@ async fn a_thread_messaged_by_an_agent_that_didnt_start_it_replies_to_it() {
 
     let message = json!({"id": other, "text": "Say hello."});
     harness.hub.run_tool(&Caller::local(asker.clone()), "message_agent", message).await.unwrap();
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     let notice = loop {
         let transcript = finished_transcript(&connection, &asker).await;
         let notice = transcript.items.iter().find_map(|item| match &item.kind {
@@ -9658,7 +9660,7 @@ async fn a_bot_greets_the_user_keeps_its_memory_and_is_never_listed_as_a_thread(
             .collect();
         (outcomes, journaled)
     };
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let deadline = std::time::Instant::now() + TIMEOUT;
     while of_slow().0.len() < 2 && std::time::Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -11099,7 +11101,8 @@ async fn a_thread_goes_on_when_opencodes_server_crashes() {
     assert_eq!(transcript.texts(), ["OpenCode here. You said: Look around"]);
 
     send(&connection, Some(thread_id.clone()), None, "Crash once told").await;
-    while !harness.recorded_requests("prompt").iter().any(|prompt| prompt["text"] == "Crash once told") {
+    // Sent before it reads the first, it would read both at once.
+    while harness.recorded_requests("waits").is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     steer(&connection, &thread_id, "Say pineapple").await;

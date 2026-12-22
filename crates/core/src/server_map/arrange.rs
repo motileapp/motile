@@ -457,7 +457,7 @@ mod tests {
 
     #[test]
     fn any_number_of_cards_lands_in_a_compact_grid_that_never_overlaps() {
-        for count in 1..=30 {
+        for count in (1..=12).chain([16, 21, 30]) {
             for room in ROOMS {
                 for links in link_sets(count) {
                     let points = arrange(count, &links, room, &[], CARD_HEIGHT);

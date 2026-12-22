@@ -140,7 +140,7 @@ reply made up on the spot instead:
 Called as `app-server` it is Codex: it answers the requests that start a thread and its turns,
 takes a prompt steered into a running turn after the turn's next tool call, and stops a turn when
 asked. A steer with "too late" is refused once the turn has ended, as Codex refuses one that comes
-as its turn ends. There "run greet.py" asks before each of the two under the `untrusted` approval
+as its turn ends; "look over greet.py until I write" goes on until there is one. There "run greet.py" asks before each of the two under the `untrusted` approval
 policy, "which color" asks its question, "plan the hello" presents a plan and carries it out when
 told to implement it, "ask an agent" starts an agent, whose work comes as a thread of its own, and
 "hit the limit" is stopped by the usage limit.
@@ -2434,6 +2434,8 @@ class Codex:
         self.command("cat greet.py", "def greet(name):\n", seconds=CHILD_STEP)
         self.command("python3 -m pytest -q", "2 passed in 0.03s\n", seconds=CHILD_STEP)
         self.pause(CHILD_STEP)
+        while "until i write" in message_of(params["input"][0]["text"]).lower() and not self.late:
+            self.pause(0.02)
         self.text(REVIEW)
 
     def hit_the_limit(self, params):

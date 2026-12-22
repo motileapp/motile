@@ -482,6 +482,11 @@ class Session:
         if "two commands" in said.lower():
             prompt = "Run two commands."
         self.agent("Look over greet.py", prompt)
+        if "two commands" in said.lower():
+            # Both are asked before this turn ends, however slowly the subagent starts.
+            child = [session for session in SESSIONS.values() if session.parent == self.id][-1]
+            while child.active and len(child.waiting) < 2:
+                self.pause(0.02)
         self.say("I started an agent, and will say what it finds.")
 
     def ask_two_agents(self, said):
@@ -537,8 +542,10 @@ class Session:
         self.say("The stream is back.")
 
     def crash(self, said):
-        while "once told" in said.lower() and not self.inbox:
-            self.pause(0.02)
+        if "once told" in said.lower():
+            record({"waits": said})
+            while not self.inbox:
+                self.pause(0.02)
         # What it was told is kept by then.
         self.pause(0.3)
         os._exit(1)

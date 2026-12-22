@@ -374,11 +374,17 @@ impl Server {
         }
     }
 
-    /// Passes on to `lines` what the sessions the thread follows do, until `detach`.
+    /// Passes on to `lines` what the sessions the thread follows do, until `detach`, or that the
+    /// server has ended.
     pub fn attach(&self, lines: mpsc::UnboundedSender<String>, variables: HashMap<String, String>) -> u64 {
         let thread = self.threads.fetch_add(1, Ordering::SeqCst);
         let variables = Arc::new(json!({ "variables": variables }));
-        lock(&self.routes).threads.insert(thread, Thread { lines, root: None, variables, rules: None });
+        let mut routes = lock(&self.routes);
+        if let Some(why) = self.gone.borrow().as_deref() {
+            let _ = lines.send(json!({ "gone": why }).to_string());
+            return thread;
+        }
+        routes.threads.insert(thread, Thread { lines, root: None, variables, rules: None });
         thread
     }
 
@@ -721,10 +727,14 @@ impl Server {
         Ok(items.iter().filter_map(|item| item["id"].as_str().map(String::from)).collect())
     }
 
+    /// Every thread is told, and finds the server ended once it is: one that saw it still running
+    /// would try to stop its sessions.
     fn end(&self, why: String) {
-        let threads = std::mem::take(&mut lock(&self.routes).threads);
-        for thread in threads.into_values() {
-            let _ = thread.lines.send(json!({ "gone": why }).to_string());
+        let mut routes = lock(&self.routes);
+        let line = json!({ "gone": why }).to_string();
+        self.gone.send_replace(Some(why));
+        for thread in std::mem::take(&mut routes.threads).into_values() {
+            let _ = thread.lines.send(line.clone());
         }
     }
 }
@@ -754,10 +764,12 @@ async fn watch_over(
         Some(last) => format!("OpenCode stopped: {last}"),
         None => "OpenCode stopped.".to_string(),
     };
-    if let Some(server) = server.upgrade() {
-        server.end(why.clone());
+    match server.upgrade() {
+        Some(server) => server.end(why),
+        None => {
+            gone.send_replace(Some(why));
+        }
     }
-    gone.send_replace(Some(why));
 }
 
 /// Reads the events until the server ends, connecting again when the stream breaks or goes silent.

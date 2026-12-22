@@ -1259,32 +1259,23 @@ mod tests {
         assert!(!installs("0.1.10", Some(None), "0.1.12"), "the latest asked for by hand waits");
     }
 
+    /// A free port below those the systems hand out, so no other test is given it meanwhile.
+    fn free_port() -> u16 {
+        let first = 20_000 + (std::process::id() % 10_000) as u16;
+        (first..32_000).find(|port| std::net::UdpSocket::bind(("0.0.0.0", *port)).is_ok()).unwrap()
+    }
+
     #[tokio::test]
-    async fn bind_reuses_the_preferred_port_and_falls_back_when_taken() {
-        let key = DeviceKey::generate();
-        let first = bind(&key, &BindOptions { local_only: true, ..BindOptions::default() }).await.unwrap();
-        let port = first.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
-
-        // While the preferred port is occupied, bind falls back to another free port.
-        let fallback = bind(
-            &DeviceKey::generate(),
-            &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() },
-        )
-        .await
-        .unwrap();
-        let fallback_port = fallback.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
-        assert_ne!(fallback_port, port);
-        fallback.close().await;
-
-        // Once freed, the preferred port is reused.
+    async fn bind_takes_the_preferred_port_and_falls_back_when_taken() {
+        let options = BindOptions { local_only: true, preferred_port: Some(free_port()), ..BindOptions::default() };
+        let port_of = |endpoint: &iroh::Endpoint| {
+            endpoint.bound_sockets().iter().find(|addr| addr.is_ipv4()).map(|addr| addr.port())
+        };
+        let first = bind(&DeviceKey::generate(), &options).await.unwrap();
+        assert_eq!(port_of(&first), options.preferred_port);
+        let second = bind(&DeviceKey::generate(), &options).await.unwrap();
+        assert_ne!(port_of(&second), options.preferred_port);
         first.close().await;
-        drop(first);
-        let reused =
-            bind(&key, &BindOptions { local_only: true, preferred_port: Some(port), ..BindOptions::default() })
-                .await
-                .unwrap();
-        let reused_port = reused.bound_sockets().iter().find(|addr| addr.is_ipv4()).unwrap().port();
-        assert_eq!(reused_port, port);
-        reused.close().await;
+        second.close().await;
     }
 }
