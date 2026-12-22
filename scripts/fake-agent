@@ -925,8 +925,9 @@ class Turn:
         return {"input_tokens": 6, "cache_read_input_tokens": 21000 + 4600 * (Turn.turns + self.messages),
                 "cache_creation_input_tokens": 0, "output_tokens": 180}
 
-    def tool(self, name, tool_input, output, seconds=0.25, is_error=False, ask=False):
-        """Makes the tool call, after asking when `ask` is set. Says whether it was made."""
+    def tool(self, name, tool_input, output, seconds=0.25, is_error=False, ask=False, reads=True):
+        """Makes the tool call, after asking when `ask` is set. Says whether it was made.
+        What was written meanwhile is read into `told`, or without `reads` waits to be answered."""
         message_id = self._start()
         tool_id = f"toolu_{PROCESS}{self.messages:04d}"
         block = {"type": "tool_use", "id": tool_id, "name": name, "input": {}}
@@ -944,7 +945,8 @@ class Turn:
             output, is_error = output
         result = {"type": "tool_result", "tool_use_id": tool_id, "content": output, "is_error": is_error}
         emit({"type": "user", "message": {"content": [result]}})
-        self.told += take_waiting()
+        if reads:
+            self.told += take_waiting()
         return allowed
 
     def start_agent(self, description, kind, prompt, tool_id=None):
@@ -1198,15 +1200,16 @@ def motile_result(tool, arguments, name="motile"):
     return answer["result"]["content"][0]["text"], answer["result"].get("isError", False)
 
 
-def call_motile(turn, tool, arguments):
-    """A tool call to the `motile` MCP server, shown as Claude Code shows it. Its answer, as JSON."""
+def call_motile(turn, tool, arguments, reads=True):
+    """A tool call to the `motile` MCP server, shown as Claude Code shows it. Its answer, as JSON.
+    What the call brings may come before the call ends; without `reads` it waits to be answered."""
     answered = {}
 
     def output(_):
         answered["text"], failed = motile_result(tool, arguments)
         return answered["text"], failed
 
-    turn.tool(f"mcp__motile__{tool}", arguments, output, seconds=0.05)
+    turn.tool(f"mcp__motile__{tool}", arguments, output, seconds=0.05, reads=reads)
     try:
         return json.loads(answered["text"])
     except ValueError:
@@ -1245,7 +1248,7 @@ def point_at_the_bot():
     turn = Turn(BOT_TURN if BOT_NAME else "00000000-0000-4000-8000-00000000b075")
     if said.lower().startswith("ask ") and told.group(3):
         question = re.sub(r"\[(.*?)\]\(motile://bot/[^)]*\)", r"\1", said.splitlines()[0])
-        call_motile(turn, "ask_bot", {**json.loads(told.group(3)), "question": question})
+        call_motile(turn, "ask_bot", {**json.loads(told.group(3)), "question": question}, reads=False)
         turn.text(f"I asked {name}. I'll tell you what it says.")
     else:
         read = call_motile(turn, "read_thread", json.loads(told.group(2)))
@@ -1424,14 +1427,14 @@ def ask_a_supervised_agent():
 
 def ask_an_agent_which_color():
     turn = Turn("00000000-0000-4000-8000-0000000ac010")
-    call_motile(turn, "start_agent", {"prompt": "Ask which color the button should be.", "title": "Pick a color"})
+    call_motile(turn, "start_agent", {"prompt": "Ask which color the button should be.", "title": "Pick a color"}, reads=False)
     turn.text("An agent is picking the button's color.")
     turn.done()
 
 
 def ask_an_agent_to_change_the_settings():
     turn = Turn("00000000-0000-4000-8000-0000000a5e77")
-    call_motile(turn, "start_agent", {"prompt": "Change the settings to allow pushes.", "title": "Allow pushes"})
+    call_motile(turn, "start_agent", {"prompt": "Change the settings to allow pushes.", "title": "Allow pushes"}, reads=False)
     turn.text("An agent is changing the settings.")
     turn.done()
 
@@ -3248,8 +3251,8 @@ def answer(prompt):
                 preempted = Preempted(following, turn.session_id)
                 continue
             said = take(preempted.message)
-            if ") replied:\n\n" in said:
-                # The reply it waited for, which came before its turn ended.
+            if any(words in said for words in (") replied:\n\n", " asks:\n", " waits for this to be allowed:\n")):
+                # What it waited for, which came before its turn ended.
                 return answer(said)
             try:
                 turn.text("I stopped there. You also said: " + said)
