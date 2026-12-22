@@ -707,17 +707,25 @@ impl EntityInputHandler for TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = colors(cx);
-        let view =
-            div().id("terminal").key_context("TerminalInput").track_focus(&self.focus).size_full().bg(c.background);
-        let Some(screen) = self.screen(cx) else { return view.child(panel_loading(cx)) };
-        let (status, message, shown) = (screen.status, screen.message.clone(), screen.shown);
-        match (status, message) {
-            (TerminalStatus::Ended, Some(message)) => view.child(panel_message(message, false, cx)),
-            (TerminalStatus::Failed, Some(message)) => view.child(panel_message(message, true, cx)),
-            _ if !shown => view.child(panel_loading(cx)),
-            _ => view.child(self.stage(cx)),
-        }
+        let background = colors(cx).background;
+        let (status, message, shown) = self.screen(cx).map_or((TerminalStatus::Connecting, None, false), |screen| {
+            (screen.status, screen.message.clone(), screen.shown)
+        });
+        let cover = match (status, message) {
+            (TerminalStatus::Ended, Some(message)) => Some(panel_message(message, false, cx)),
+            (TerminalStatus::Failed, Some(message)) => Some(panel_message(message, true, cx)),
+            _ => (!shown).then(|| panel_loading(cx)),
+        };
+        div()
+            .id("terminal")
+            .key_context("TerminalInput")
+            .track_focus(&self.focus)
+            .relative()
+            .size_full()
+            .bg(background)
+            // Under the cover too, as drawing it is what asks the server for the terminal.
+            .child(self.stage(cx))
+            .children(cover.map(|cover| div().absolute().inset_0().bg(background).child(cover)))
     }
 }
 
