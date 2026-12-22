@@ -305,6 +305,7 @@ fn kinds(client: &Client) -> Vec<&'static str> {
         RowKind::File { .. } => "file",
         RowKind::Group { .. } => "group",
         RowKind::Fold { .. } => "fold",
+        RowKind::FoldEnd => "fold_end",
         RowKind::Error { .. } => "error",
         RowKind::Changes { .. } => "changes",
         RowKind::TurnEnd { .. } => "turn_end",
@@ -559,7 +560,7 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
 
     // The finished turn shows its last message; what led to it is behind the fold.
     assert_eq!(kinds(&client), ["user", "fold", "prose", "code", "prose", "code", "prose", "turn_end"]);
-    for (open, len) in [("fold", 12), ("group", 14), ("group", 17)] {
+    for (open, len) in [("fold", 13), ("group", 15), ("group", 18)] {
         let closed = |row: &&Row| match &row.kind {
             RowKind::Fold { open, .. } | RowKind::Group { open, .. } => !open,
             _ => false,
@@ -571,8 +572,8 @@ async fn a_client_signs_in_links_a_server_and_runs_a_thread_it_still_has_after_a
     assert_eq!(
         kinds(&client),
         [
-            "user", "fold", "prose", "group", "tool", "tool", "prose", "group", "tool", "tool", "tool", "prose",
-            "code", "prose", "code", "prose", "turn_end"
+            "user", "fold", "prose", "group", "tool", "tool", "prose", "group", "tool", "tool", "tool", "fold_end",
+            "prose", "code", "prose", "code", "prose", "turn_end"
         ]
     );
     let tools: Vec<(&str, &str, ToolStatus)> = client

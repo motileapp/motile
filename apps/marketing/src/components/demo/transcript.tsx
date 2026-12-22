@@ -72,6 +72,7 @@ export function Transcript({
                 }
               />
             )}
+            {open && index === fold.answer && <FoldRule />}
             {!hidden &&
               (item.kind === "end" && fold ? (
                 <TurnEnd />
@@ -248,9 +249,14 @@ function FoldRow({
         {worked}
         <Chevron className="-ml-1 size-3 shrink-0" />
       </button>
-      <span className="my-1 h-px bg-border" />
+      <FoldRule />
     </div>
   )
+}
+
+/** The line under a fold, and under what an open one shows. */
+function FoldRule() {
+  return <span className="my-1 h-px shrink-0 bg-border" />
 }
 
 /** The line under a turn's answer; how long it worked, unless its fold says so. */

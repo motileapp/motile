@@ -295,6 +295,8 @@ pub enum RowKind {
         /// When the turn started.
         at: f64,
     },
+    /// The line under what an open fold shows, over the turn's last message.
+    FoldEnd,
     Error {
         message: String,
         /// The account whose sign-in stopped working, which the row offers to sign in again.
@@ -791,6 +793,7 @@ impl After {
             | RowKind::Thinking { .. }
             | RowKind::Group { .. }
             | RowKind::Fold { .. }
+            | RowKind::FoldEnd
             | RowKind::Agent { .. }
             | RowKind::Agents { .. } => Some(Self::Work),
             _ => None,
@@ -1850,6 +1853,7 @@ fn join(shown: &mut [Cow<Row>]) {
                 | RowKind::Thinking { .. }
                 | RowKind::Group { .. }
                 | RowKind::Fold { .. }
+                | RowKind::FoldEnd
         );
         if after.is_none() || !spaced || row.after == after {
             continue;
@@ -1969,6 +1973,9 @@ fn present_turn<'a>(
     };
 
     while index < items.len() {
+        if !part.chat && index > work_start && folded_at.is_some_and(|(_, open, from)| open && index == from) {
+            shown.push(Cow::Owned(fold_end(&items[work_start], &items[index - 1])));
+        }
         if kept_above_fold(index) {
             index += 1;
             continue;
@@ -2032,6 +2039,23 @@ fn present_turn<'a>(
         if open {
             shown.extend(run.iter().flatten().map(|row| Cow::Owned(Row { nested: true, ..row.clone() })));
         }
+    }
+}
+
+/// The line under what the open fold of the work from `first` to `last` shows.
+fn fold_end(first: &Item, last: &Item) -> Row {
+    Row {
+        id: format!("{}/fold_end", first.id),
+        item: last.id.clone(),
+        nested: false,
+        kind: RowKind::FoldEnd,
+        after: None,
+        bubble: None,
+        under_line: false,
+        in_fold: false,
+        gap_below: false,
+        apart: false,
+        under_bubble: false,
     }
 }
 
@@ -4314,6 +4338,7 @@ mod tests {
                 format!("[{}]{}", format!("{title} {target}").trim(), if *open { " open" } else { "" })
             }
             RowKind::Fold { open, .. } => format!("fold{}", if *open { " open" } else { "" }),
+            RowKind::FoldEnd => "fold end".to_string(),
             RowKind::TurnEnd { folded, .. } => format!("end{}", if *folded { " folded" } else { "" }),
             RowKind::Handoff { from, to } => format!("{} -> {}", from.label, to.label),
             RowKind::Compaction { label } | RowKind::ServerNote { label, .. } => label.clone(),
@@ -4989,10 +5014,12 @@ mod tests {
                 "[Read 2 files and changed 1 file]",
                 "Testing.",
                 "[Ran 2 commands]",
+                "fold end",
                 "Fixed.",
                 "end folded"
             ]
         );
+        assert_eq!(transcript.rows()[7].after, Some(After::Work), "the answer stands off the line as off a fold's");
 
         // The next turn is its own: it neither joins the fold nor is folded while it runs.
         transcript.toggle("a1/fold");

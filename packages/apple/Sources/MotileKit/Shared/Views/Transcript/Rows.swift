@@ -182,6 +182,8 @@ final class RowModel {
         case showScreen
         /// The room under an open note.
         case noteEnd
+        /// The line under what an open fold shows, over the turn's last message.
+        case foldEnd
         /// The thread went on on another server, or came from one; the row opens it there.
         case moved(MovedThread)
         /// An agent the thread's agent started, or what it was told of one.
@@ -337,6 +339,8 @@ final class RowModel {
             kind = .showScreen
         case "note_end":
             kind = .noteEnd
+        case "fold_end":
+            kind = .foldEnd
         case "moved":
             kind = .moved(MovedThread(json: json))
         case "agent":

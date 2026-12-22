@@ -164,6 +164,7 @@ private fun RowOfKind(row: RowModel) {
         is RowModel.Kind.Code -> CodeRow(row, kind.content)
         is RowModel.Kind.Ui -> UiRow(row, kind.content)
         is RowModel.Kind.Tool, is RowModel.Kind.Thinking, is RowModel.Kind.Group, is RowModel.Kind.Fold -> ToolRow(row)
+        RowModel.Kind.FoldEnd -> FoldRule(Modifier.padding(top = row.above.dp))
         is RowModel.Kind.Agent -> AgentRow(row, kind.content)
         is RowModel.Kind.Agents -> AgentsRow(row, kind.content)
         is RowModel.Kind.Media -> MediaRow(row, kind.content)
@@ -904,7 +905,7 @@ private fun ToolRow(row: RowModel) {
             }
         }
         if (fold != null && !chatFold) {
-            Box(Modifier.padding(vertical = ToolRow.ruleGap).fillMaxWidth().height(1.dp).background(palette.border))
+            FoldRule()
         }
         if (expanded && tool != null && tool.asked.isNotEmpty()) {
             Answers(tool, Modifier.padding(start = inset + 30.dp, top = 3.dp, bottom = detailBottom))
@@ -929,9 +930,15 @@ private fun ToolRow(row: RowModel) {
     }
 }
 
+/** The line under a fold, and under what an open one shows. */
+@Composable
+private fun FoldRule(modifier: Modifier = Modifier) {
+    Box(modifier.padding(vertical = ToolRow.ruleGap).fillMaxWidth().height(1.dp).background(LocalPalette.current.border))
+}
+
 object ToolRow {
     val height = 36.dp
-    /** The room between a fold's line and the rule under it, and between the rule and the row after. */
+    /** The room between a fold's words or its work and the rule under them, and between the rule and the row after. */
     val ruleGap = 4.dp
 
     /** How tall the capitals of its words are. */
