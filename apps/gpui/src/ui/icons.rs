@@ -184,6 +184,10 @@ impl RenderOnce for Symbol {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let color = self.color.unwrap_or(window.text_style().color);
         let side = self.size.round();
+        // GPUI logs an error for each picture it is asked to draw at no size.
+        if side <= 0. {
+            return div().into_any_element();
+        }
         let (width, height) =
             self.trimmed.map_or((side, side), |(width, height)| (side * width / 24., side * height / 24.));
         svg()
@@ -195,6 +199,7 @@ impl RenderOnce for Symbol {
             .when(self.rotation != 0., |icon| {
                 icon.with_transformation(Transformation::rotate(radians(self.rotation.to_radians())))
             })
+            .into_any_element()
     }
 }
 
