@@ -11089,6 +11089,55 @@ async fn a_title_is_written_though_what_its_writer_asked_was_missed() {
 }
 
 #[tokio::test]
+async fn an_opencode_thread_goes_on_in_a_new_session_after_the_free_limit() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let thread_id = opencode_thread(&harness, &connection, "Say pineapple").await;
+    finished_transcript(&connection, &thread_id).await;
+
+    let transcript = turn(&connection, &thread_id, "Hit the free limit").await;
+    assert_eq!(transcript.errors(), ["Free usage limit reached."]);
+    let limit = Some(Interruption::Limit { resets_at: None, continues: false });
+    thread_where(&mut list, |thread| thread.id == thread_id && !thread.running && thread.interruption == limit).await;
+
+    let transcript = turn(&connection, &thread_id, "Say mango").await;
+    assert_eq!(transcript.errors().len(), 1, "the new session isn't refused");
+    assert_eq!(transcript.texts().last(), Some(&"OpenCode here. You said: Say mango"));
+    let prompts = harness.recorded_requests("prompt");
+    let told = prompts.last().unwrap()["text"].as_str().unwrap();
+    assert!(told.contains("Say pineapple") && told.ends_with("Say mango"), "it is told what was said: {told}");
+
+    turn(&connection, &thread_id, "Say papaya").await;
+    let prompts = harness.recorded_requests("prompt");
+    assert_eq!(prompts.last().unwrap()["text"], "Say papaya", "the new session is kept");
+}
+
+#[tokio::test]
+async fn an_opencode_bot_goes_on_in_a_new_session_after_the_free_limit() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let Request::CreateBot { mut bot } = new_bot("Juniper") else { unreachable!() };
+    (bot.agent, bot.access) = (Agent::OpenCode, AgentAccess::Full);
+    let Message::BotCreated { bot } = connection.request(&Request::CreateBot { bot }).await.unwrap() else {
+        panic!("expected the bot");
+    };
+    let greeted = bot_rested_after(&mut list, None).await;
+
+    send(&connection, Some(bot.chat_id.clone()), None, "Hit the free limit").await;
+    let limited = bot_rested_after(&mut list, greeted.turn_ended_at).await;
+    send(&connection, Some(bot.chat_id.clone()), None, "Say mango").await;
+    bot_rested_after(&mut list, limited.turn_ended_at).await;
+
+    let transcript = finished_transcript(&connection, &bot.chat_id).await;
+    assert_eq!(transcript.errors(), ["Free usage limit reached."]);
+    assert_eq!(transcript.texts().last(), Some(&"OpenCode here. You said: Say mango"));
+}
+
+#[tokio::test]
 async fn a_thread_goes_on_when_opencodes_server_crashes() {
     let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
     let connection = harness.connect().await;

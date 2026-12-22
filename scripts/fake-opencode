@@ -24,6 +24,8 @@ What the prompt says picks the turn:
   before it runs greet.py; "and the session" has its session deleted meanwhile, and "and the log"
   has its log end early from then on.
 - "crash": the server exits.
+- "hit the free limit": fails as OpenCode's free models do at their limit, which refuses every later
+  turn of the session too, and none of a new one.
 - "hit the limit", "lose the sign-in": fails as OpenCode's own plan does at its limit, which resets
   FAKE_AGENT_RESET seconds later, and as a provider's expired sign-in does.
 - "show the ui <name>": shows the program `fixtures/openui/<name>.oui`.
@@ -134,12 +136,13 @@ class Failed(Exception):
 
 
 class Session:
-    KEPT = ["id", "parent", "directory", "permissions", "model", "title", "seq", "log", "inbox"]
+    KEPT = ["id", "parent", "directory", "permissions", "model", "title", "seq", "log", "inbox", "blocked"]
 
     def __init__(self, **kept):
         self.id = identifier("ses")
         self.parent, self.title, self.model = None, "", None
         self.permissions, self.log, self.inbox, self.seq = [], [], [], -1
+        self.blocked = False
         self.__dict__.update(kept)
         self.environment = None
         self.active = self.log_ends_early = False
@@ -407,6 +410,8 @@ class Session:
         lower = said.lower()
         skills = [skill["id"] for skill in item["payload"].get("skills") or []]
         self.told = []
+        if self.blocked:
+            self.hit_the_free_limit(said)
         if skills:
             return self.say(f"I followed the {skills[0]} skill.")
         if "matches this JSON schema" in prompt:
@@ -548,6 +553,11 @@ class Session:
         self.step()
         raise Failed({"type": "provider.go-limit", "message": "You've reached your OpenCode Go limit.", "retryAfterMs": reset * 1000})
 
+    def hit_the_free_limit(self, said):
+        self.blocked = True
+        self.step()
+        raise Failed({"type": "provider.free-limit", "message": "Free usage limit reached.", "status": 429, "retryAfterMs": 3600000})
+
     def lose_the_sign_in(self, said):
         self.step()
         raise Failed({"type": "provider.auth", "message": "Incorrect API key provided."})
@@ -563,6 +573,7 @@ class Session:
 
     TURNS = {"the subagent reported": hear_from_an_agent, "show the ui": show_the_ui, "which color": which_color,
              "lose the stream": lose_the_stream, "lose the sign-in": lose_the_sign_in, "hit the limit": hit_the_limit,
+             "hit the free limit": hit_the_free_limit,
              "ask an agent": ask_an_agent, "ask two agents": ask_two_agents, "go on with the agent": go_on_with_the_agent,
              "link a thread": link_a_thread, "name your thread": name_your_thread, "say your environment": say_your_environment,
              "crash": crash, "work slowly": work_slowly, "look over": look_over, "run greet.py": run_greet,

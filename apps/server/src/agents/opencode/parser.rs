@@ -966,7 +966,9 @@ fn failure(error: &Value) -> Ending {
     let message = text(&error["message"]).to_string();
     let summary = TurnSummary { is_error: true, ..Default::default() };
     if let Some(resets_at) = super::limit_reset(error) {
-        return Ending { summary, said: Some(message), before: vec![AgentEvent::Limited { resets_at }] };
+        let blocked = super::blocks_session(error).then_some(AgentEvent::SessionBlocked);
+        let before = std::iter::once(AgentEvent::Limited { resets_at }).chain(blocked).collect();
+        return Ending { summary, said: Some(message), before };
     }
     if error["type"] == "provider.auth" {
         let said = if message.is_empty() { SIGN_IN_AGAIN.to_string() } else { format!("{SIGN_IN_AGAIN} {message}") };

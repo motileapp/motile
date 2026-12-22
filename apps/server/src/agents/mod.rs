@@ -278,6 +278,8 @@ pub enum AgentEvent {
     Limited {
         resets_at: Option<f64>,
     },
+    /// The agent's session takes no more turns, though a new one would.
+    SessionBlocked,
     /// The turn failed because the agent's account is no longer signed in.
     SignedOut,
     /// Lines the agent's process has to be given now.

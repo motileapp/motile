@@ -588,6 +588,7 @@ pickers with:
 | "go on with the agent" | Has the subagent it started last run greet.py |
 | "name your thread <title>" | A subagent names it with the thread's motile tools |
 | "say your environment" | Prints its shell's environment, which must hold no secret of the server's |
+| "hit the free limit" | Is stopped by the free models' limit, which refuses every later turn of the session too, and none of a new one |
 | "lose the stream" | Cuts the server's events and goes on meanwhile; "and the session" has its session deleted meanwhile, and "and the log" has its log end early |
 | "crash" | The server exits, with every session it runs; "once told" has it wait for another message, which it doesn't read |
 
