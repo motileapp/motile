@@ -610,7 +610,7 @@ impl Canvas {
             links: BTreeSet::new(),
             groups: Vec::new(),
             activity: open.activity,
-            map_changed_at: 0.0,
+            map_changed_at: open.map.as_ref().map_or(0.0, |map| map.changed_at),
             pan: Spring2::new(Point::new(open.size.x / 2.0, open.size.y / 2.0), spring::PLACE),
             zoom: Spring::new(1.0, spring::ZOOM),
             fitted: true,
@@ -916,9 +916,6 @@ impl Canvas {
             };
             self.cards.push(card);
         }
-        if let Some(map) = map {
-            self.map_changed_at = self.map_changed_at.max(map.changed_at);
-        }
         if fresh && unplaced.len() == self.cards.len() {
             let points = canvas_layout(self);
             for (card, point) in self.cards.iter_mut().zip(points) {
@@ -991,7 +988,8 @@ impl Canvas {
             _ => Vec::new(),
         };
         let resting: Vec<String> = self.ids().into_iter().filter(|id| !dragging.contains(id)).collect();
-        if let Some(map) = map.filter(|map| map.changed_at > self.map_changed_at) {
+        // The map it has already is placed again: its groups may come only after it.
+        if let Some(map) = map.filter(|map| map.changed_at >= self.map_changed_at) {
             self.map_changed_at = map.changed_at;
             for card in self.cards.iter_mut().filter(|card| !dragging.contains(&card.server.id)) {
                 if let Some([x, y]) = map.positions.get(&card.server.id) {
@@ -1088,10 +1086,14 @@ impl Canvas {
         (area.center().to_vec2() - bounds.center().to_vec2() * zoom, zoom)
     }
 
-    /// The canvas came on screen again: it fits its cards as when it opened.
+    /// The canvas came on screen again: its cards are where they were going, and it fits them as
+    /// when it opened.
     pub fn shown(&mut self) {
         if self.gesture.is_some() {
             return;
+        }
+        for card in &mut self.cards {
+            card.at.set(card.at.target());
         }
         self.fitted = true;
         self.open_camera();

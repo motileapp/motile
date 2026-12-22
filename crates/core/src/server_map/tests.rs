@@ -999,6 +999,43 @@ fn card_rects(board: &Board) -> Vec<kurbo::Rect> {
     })
 }
 
+fn places(board: &Board) -> Vec<Point> {
+    board.with(|canvas| canvas.cards.iter().map(|card| card.at.value()).collect())
+}
+
+#[test]
+fn places_changed_on_another_canvas_show_when_they_come_with_the_servers() {
+    let mut full = Board::standard();
+    let mut preview = Board::standard();
+    let s = Point::new(-200.0, 0.0);
+    let dragged = full.drag(s, &[Point::new(-200.0, 200.0)], json!({})).pop().unwrap();
+    full.settle();
+    let map = &dragged["changes"]["map"];
+
+    preview.ask(json!({ "op": "update", "servers": servers(), "links": [], "groups": [], "map": map }));
+    preview.ask(json!({ "op": "shown" }));
+    assert_eq!(places(&preview), places(&full), "at once, not on their way");
+    assert_ne!(places(&preview)[0], s);
+}
+
+#[test]
+fn a_group_made_on_another_canvas_lies_alike_though_its_places_come_before_it() {
+    let mut full = Board::standard();
+    let mut preview = Board::standard();
+    full.click(Point::new(-200.0, 0.0), json!({}));
+    full.click(Point::new(200.0, 0.0), json!({ "modifiers": { "shift": true } }));
+    let changes = full.command(json!({ "name": "group_selected" }))["changes"].clone();
+    full.settle();
+
+    for groups in [json!([]), changes["groups"].clone()] {
+        preview.ask(json!({
+            "op": "update", "servers": servers(), "links": changes["links"], "groups": groups, "map": changes["map"],
+        }));
+    }
+    preview.settle();
+    assert_eq!(places(&preview), places(&full));
+}
+
 fn select_first_link(board: &mut Board) -> Value {
     let (a, b) = board.with(|canvas| {
         let line = canvas.lines().into_iter().next().unwrap();

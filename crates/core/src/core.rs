@@ -6909,7 +6909,7 @@ impl Core {
                 self.reply(id, Ok(json!({})));
             }
             Command::SetServerMap { map } => {
-                let map = ServerMap { changed_at: now(), ..map };
+                let map = ServerMap { changed_at: now().max(map.changed_at), ..map };
                 let links: Vec<Arc<Link>> = self.linking_servers();
                 if links.is_empty() {
                     return self.reply(id, Err(NOT_CONNECTED.to_string()));
