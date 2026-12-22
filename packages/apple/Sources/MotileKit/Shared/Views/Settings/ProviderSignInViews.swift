@@ -44,38 +44,57 @@ private struct ProviderSteps: ViewModifier {
 #if os(macOS)
 /// The providers an account is signed in to, with the ways to sign out of one and to add another.
 struct ProviderRows: View {
+    private static let rowHeight: CGFloat = 40
+
     let providers: AccountProviders
     var canFinish = true
     let actions: ProviderActions
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if providers.all != nil {
-                if providers.signedIn.isEmpty {
-                    Text(ProviderText.none)
-                        .font(.ui(.sm))
-                        .foregroundStyle(Color.themeMutedForeground)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.horizontal, 4)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(spacing: 0) {
+                ThemeDivider()
+                if providers.all == nil {
+                    line { unlisted }
+                } else if providers.signedIn.isEmpty {
+                    line {
+                        Text(ProviderText.none)
+                            .font(.ui(.sm))
+                            .foregroundStyle(Color.themeMutedForeground)
+                            .padding(.horizontal, 4)
+                    }
+                } else {
+                    ForEach(providers.signedIn) { provider in line { row(provider) } }
                 }
-                ForEach(providers.signedIn) { row($0) }
-            } else if providers.error != nil {
-                ActionButton("Try Again", icon: .rotateCw, size: .small, action: actions.load)
-            } else {
-                Spinner(size: .md)
-                    .foregroundStyle(Color.themeMutedForeground)
-                    .padding(.horizontal, 4)
-                    .frame(height: ControlSize.small.height)
             }
             ActionButton("Add a Provider", icon: .plus, size: .small) { providers.add() }
                 .disabled(!canFinish)
         }
     }
 
+    /// A row of the list, over the line that parts it from what is under it.
+    private func line(@ViewBuilder _ content: () -> some View) -> some View {
+        VStack(spacing: 0) {
+            content()
+                .frame(maxWidth: .infinity, minHeight: Self.rowHeight, alignment: .leading)
+            ThemeDivider()
+        }
+    }
+
+    @ViewBuilder private var unlisted: some View {
+        if providers.error != nil {
+            ActionButton("Try Again", icon: .rotateCw, size: .small, action: actions.load)
+        } else {
+            Spinner(size: .md)
+                .foregroundStyle(Color.themeMutedForeground)
+                .padding(.horizontal, 4)
+        }
+    }
+
     private func row(_ provider: SignInProvider) -> some View {
         HStack(spacing: 10) {
             Text(provider.name)
-                .font(.ui(.sm, weight: .medium))
+                .font(.ui(.sm))
                 .foregroundStyle(Color.themeForeground)
                 .lineLimit(1)
                 .padding(.horizontal, 4)
@@ -85,7 +104,6 @@ struct ProviderRows: View {
                     .disabled(providers.signingOut != nil && providers.signingOut != provider.id)
             }
         }
-        .frame(minHeight: ControlSize.small.height)
     }
 }
 

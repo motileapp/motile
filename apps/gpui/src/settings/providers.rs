@@ -15,18 +15,19 @@ use motile_protocol::wire::{AgentAccount, ProviderSignIn, SignInField, SignInMet
 use super::account_sheet::field;
 use super::sign_in_steps::{AccountSignIn, SignInStep, SignInSteps, waiting};
 use crate::store::Store;
-use crate::theme::{ControlSize, IconSize, Layer, Opacity, Surface, TextSize, colors};
+use crate::theme::{IconSize, Layer, Opacity, Surface, TextSize, colors};
 use crate::ui::control::InputVariant;
 use crate::ui::dropdown_list as list;
 use crate::ui::modal::modal;
 use crate::ui::navigator::{NavItem, NavKey, NavMode, NavOutcome, Navigator};
 use crate::ui::parts::{EDGE_FADE, edge_fade, hidden_edges};
-use crate::ui::{ActionButton, Chip, InputField, Select, Spinner, beside, icons};
+use crate::ui::{ActionButton, Chip, InputField, Select, Spinner, beside, divider, icons};
 
 /// How long the form rests before the providers are asked for again with what it has.
 const FORM_RESTS: Duration = Duration::from_millis(400);
 const SHEET_WIDTH: f32 = 460.;
 const PICKER_HEIGHT: f32 = 320.;
+const ROW_HEIGHT: f32 = 40.;
 
 /// What the sheet does for its providers, with the account as its form has it.
 pub enum ProviderAsk {
@@ -229,18 +230,10 @@ impl AccountProviders {
             .min_w_0()
             .px(px(4.))
             .text_size(TextSize::Sm)
-            .font_weight(FontWeight::MEDIUM)
             .text_color(colors(cx).foreground)
             .truncate()
             .child(provider.name.clone());
-        div()
-            .w_full()
-            .min_h(px(ControlSize::Small.height()))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(name)
-            .children(sign_out)
+        div().w_full().flex().items_center().gap(px(10.)).child(name).children(sign_out)
     }
 
     fn signed_in_to(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -249,13 +242,7 @@ impl AccountProviders {
             if self.error.is_some() {
                 return vec![try_again("list-providers-again", cx.weak_entity()).small().into_any_element()];
             }
-            let spinner = div()
-                .h(px(ControlSize::Small.height()))
-                .px(px(4.))
-                .flex()
-                .items_center()
-                .text_color(muted)
-                .child(Spinner::new(IconSize::Md).render(cx));
+            let spinner = div().px(px(4.)).text_color(muted).child(Spinner::new(IconSize::Md).render(cx));
             return vec![spinner.into_any_element()];
         };
         let signed_in: Vec<AnyElement> = all
@@ -283,7 +270,12 @@ impl Render for AccountProviders {
             .small()
             .disabled(!self.can_add)
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)));
-        div().w_full().flex().flex_col().items_start().gap(px(6.)).children(self.signed_in_to(cx)).child(add)
+        let rows = self.signed_in_to(cx).into_iter().flat_map(|row| {
+            let row = div().w_full().min_h(px(ROW_HEIGHT)).flex().items_center().child(row);
+            [row, divider(cx)]
+        });
+        let list = div().w_full().flex().flex_col().child(divider(cx)).children(rows);
+        div().w_full().flex().flex_col().items_start().gap(px(10.)).child(list).child(add)
     }
 }
 
