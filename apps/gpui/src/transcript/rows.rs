@@ -659,7 +659,7 @@ pub fn code_text(
     if code.is_empty() {
         return div().h(px(theme::CODE_LINE_HEIGHT)).into_any_element();
     }
-    let base = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+    let base = font(theme::mono_font(), FontWeight::NORMAL, false);
     let mut runs = Vec::new();
     let mut at = 0;
     for (range, colour) in spans.into_iter().flatten() {
@@ -715,7 +715,7 @@ fn code_header(language: &str, copy: AnyElement, cx: &App) -> Div {
             div()
                 .flex_1()
                 .min_w_0()
-                .font_family(theme::MONO_FONT)
+                .font_family(theme::mono_font())
                 .text_size(TextSize::Xs)
                 .text_color(c.muted_foreground)
                 .truncate()
@@ -2002,7 +2002,7 @@ fn tool_detail_text(row_id: &str, parts: Vec<(String, Hsla)>, key: u64) -> Div {
     let runs = parts
         .iter()
         .filter(|(part, _)| !part.is_empty())
-        .map(|(part, color)| run(part.len(), font(theme::MONO_FONT, FontWeight::NORMAL, false), *color))
+        .map(|(part, color)| run(part.len(), font(theme::mono_font(), FontWeight::NORMAL, false), *color))
         .collect();
     text_box(TextSize::Xs, theme::CODE_LINE_HEIGHT).child(
         crate::ui::rich_text::RichText::with_runs(SharedString::from(format!("{row_id}-detail")), text, runs).row(key),
@@ -2793,7 +2793,7 @@ fn change_entry(
                 )
                 .child({
                     let color = if entry.folder { c.muted_foreground } else { c.foreground };
-                    let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+                    let mono = font(theme::mono_font(), FontWeight::NORMAL, false);
                     let name = marked(format!("{item}-{}-name", entry.id), &entry.name, mono, color, found, cx);
                     div()
                         .min_w_0()
@@ -2802,7 +2802,7 @@ fn change_entry(
                         .text_ellipsis_middle()
                         .child(name)
                         .flex_1()
-                        .font_family(theme::MONO_FONT)
+                        .font_family(theme::mono_font())
                         .text_size(TextSize::Xs)
                         .text_color(color)
                 })

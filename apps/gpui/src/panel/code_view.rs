@@ -269,7 +269,7 @@ pub fn found_line(line: &str, spans: &[u32], matches: &[[u32; 2]], c: &theme::Co
 /// The colours of a line, by byte range of its shown text.
 fn line_runs(line: &str, spans: Option<&Vec<u32>>, base: Hsla, c: &theme::Colors) -> Vec<TextRun> {
     let text = shown(line);
-    let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+    let mono = font(theme::mono_font(), FontWeight::NORMAL, false);
     let Some(spans) = spans else { return vec![run(text.len(), mono, base)] };
     // The spans count UTF-16 units of the line as it is, tabs and all.
     let map = shown_offsets(line);
@@ -754,7 +754,7 @@ impl CodeView {
         let shaped = window.text_system().shape_line(
             text.clone().into(),
             theme::CODE_SIZE.into(),
-            &[run(text.len(), font(theme::MONO_FONT, FontWeight::NORMAL, false), transparent_black())],
+            &[run(text.len(), font(theme::mono_font(), FontWeight::NORMAL, false), transparent_black())],
             None,
         );
         let offset = shaped.closest_index_for_x(x.max(px(0.)));
@@ -923,7 +923,7 @@ impl CodeView {
                 let added_fill = c.success_tint;
                 let removed_fill = c.destructive_tint;
                 let selection_fill = c.primary_tint_stronger;
-                let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+                let mono = font(theme::mono_font(), FontWeight::NORMAL, false);
                 let digits = Font {
                     features: crate::ui::tabular_numbers(),
                     ..font(theme::SYSTEM_FONT, FontWeight::NORMAL, false)
@@ -1559,7 +1559,7 @@ impl CodeView {
         self.find.reveal = false;
         self.find.opening = false;
         let text = shown(&document.files[found.file].lines[found.line]).into_owned();
-        let mono = font(theme::MONO_FONT, FontWeight::NORMAL, false);
+        let mono = font(theme::mono_font(), FontWeight::NORMAL, false);
         let shaped = window.text_system().shape_line(
             text.clone().into(),
             theme::CODE_SIZE.into(),

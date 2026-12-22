@@ -150,7 +150,7 @@ fn name_field(name: &Entity<InputState>, tool: Option<&str>, fallback: Option<&s
             field.child(
                 div()
                     .text_size(TextSize::Xs)
-                    .font_family(crate::theme::MONO_FONT)
+                    .font_family(crate::theme::mono_font())
                     .text_color(colors(cx).muted_foreground)
                     .truncate()
                     .child(agent_name(&slug, tool.unwrap_or("…"))),
@@ -870,7 +870,7 @@ fn call_line(call: &CallRow, cx: &App) -> Div {
                         .min_w_0()
                         .truncate()
                         .text_size(TextSize::Xs)
-                        .font_family(crate::theme::MONO_FONT)
+                        .font_family(crate::theme::mono_font())
                         .child(call.tool.clone()),
                 ),
         )

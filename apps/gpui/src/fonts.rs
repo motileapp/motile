@@ -81,7 +81,7 @@ fn scaled_family(paragraph: TextSize, bold: bool) -> Option<String> {
 /// The font of inline code in a paragraph of `paragraph`, semibold when it is bold.
 pub fn inline_code(paragraph: TextSize, bold: bool) -> Font {
     let weight = if bold { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-    let family = scaled_family(paragraph, bold).unwrap_or_else(|| theme::MONO_FONT.to_string());
+    let family = scaled_family(paragraph, bold).unwrap_or_else(|| theme::mono_font().to_string());
     Font { family: family.into(), features: FontFeatures::default(), fallbacks: None, weight, style: FontStyle::Normal }
 }
 

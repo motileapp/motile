@@ -218,7 +218,7 @@ impl Render for LineCommentSheet {
                             .py(px(7.))
                             .bg(Surface::Background.layer(Layer::Box, c))
                             .rounded(px(Radius::MD))
-                            .font_family(theme::MONO_FONT)
+                            .font_family(theme::mono_font())
                             .text_size(TextSize::Xs)
                             .text_color(c.foreground)
                             .line_clamp(3)

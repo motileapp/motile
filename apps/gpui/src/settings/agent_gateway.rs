@@ -1023,7 +1023,7 @@ impl Render for SignInSheet {
                                 div()
                                     .text_size(CODE_SIZE)
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .font_family(crate::theme::MONO_FONT)
+                                    .font_family(crate::theme::mono_font())
                                     .child(user_code),
                             )
                             .child(CopyButton::new("copy-user-code", "Copy the code", move |_, cx| {

@@ -29,7 +29,7 @@ pub fn warm_up(window: &mut Window) {
         rows::font(crate::theme::UI_FONT, FontWeight::NORMAL, false),
         rows::font(crate::theme::UI_FONT, FontWeight::SEMIBOLD, false),
         rows::font(crate::theme::UI_FONT, FontWeight::NORMAL, true),
-        rows::font(crate::theme::MONO_FONT, FontWeight::NORMAL, false),
+        rows::font(crate::theme::mono_font(), FontWeight::NORMAL, false),
         crate::fonts::inline_code(crate::theme::PROSE_SIZE, false),
     ];
     for font in samples {

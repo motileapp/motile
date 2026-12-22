@@ -37,7 +37,7 @@ impl Type {
     }
 
     pub fn font(self, italic: bool) -> Font {
-        let family = if self.mono { theme::MONO_FONT } else { theme::UI_FONT };
+        let family = if self.mono { theme::mono_font() } else { theme::UI_FONT };
         let font = rows::font(family, self.weight, italic);
         match self.digits {
             true => Font { features: crate::ui::tabular_numbers(), ..font },
@@ -51,7 +51,7 @@ impl Type {
             .text_size(self.size)
             .line_height(px(self.line))
             .font_weight(self.weight)
-            .when(self.mono, |text| text.font_family(theme::MONO_FONT))
+            .when(self.mono, |text| text.font_family(theme::mono_font()))
             .when(self.digits, |text| text.font_features(crate::ui::tabular_numbers()))
     }
 
@@ -163,7 +163,7 @@ pub fn set_text(
     app: &App,
 ) -> Set {
     let Look { ty, color, italic, strike } = look;
-    let family = if ty.mono { theme::MONO_FONT } else { theme::UI_FONT };
+    let family = if ty.mono { theme::mono_font() } else { theme::UI_FONT };
     let plain = Plain { family, size: ty.size, color, weight: ty.weight, heading: false };
     let mut runs = rows::text_runs(&text, styled, &links, plain, app);
     if runs.is_empty() {

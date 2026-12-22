@@ -456,7 +456,7 @@ fn cells(line: &Line) -> Vec<String> {
 fn plain_run(len: usize) -> TextRun {
     TextRun {
         len,
-        font: font(theme::MONO_FONT, FontWeight::NORMAL, false),
+        font: font(theme::mono_font(), FontWeight::NORMAL, false),
         color: transparent_black(),
         background_color: None,
         underline: None,
@@ -542,7 +542,7 @@ fn paint_line(
         let (fore, _) = colors_of(run.fg, run.bg, run.style, c);
         let weight = if run.style & BOLD != 0 { FontWeight::BOLD } else { FontWeight::NORMAL };
         let mut style = TextRun {
-            font: font(theme::MONO_FONT, weight, run.style & ITALIC != 0),
+            font: font(theme::mono_font(), weight, run.style & ITALIC != 0),
             color: fore,
             ..plain_run(run.text.len())
         };

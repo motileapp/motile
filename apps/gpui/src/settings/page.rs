@@ -1183,7 +1183,7 @@ impl SettingsPage {
             let output = div()
                 .id(("agent-failure", key))
                 .text_size(TextSize::Xs)
-                .font_family(theme::MONO_FONT)
+                .font_family(theme::mono_font())
                 .text_color(c.muted_foreground)
                 .line_clamp(3)
                 .child(failure.to_string())
