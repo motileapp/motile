@@ -117,6 +117,18 @@ struct ModelInfo: Equatable, Identifiable {
         provider.map { "\(name) · \($0)" } ?? name
     }
 
+    /// One the server doesn't list, of which only what runs it says anything.
+    init(unlisted id: String, name: String, agent: Agent, account: String, effort: String?) {
+        self.id = id
+        self.name = name
+        shortName = name
+        self.agent = agent
+        self.account = account
+        efforts = effort.map { [$0] } ?? []
+        defaultEffort = effort
+        contexts = []
+    }
+
     /// Whether `id` names it, under its own id or one of its context windows'.
     func named(_ id: String?) -> Bool {
         self.id == id || contexts.contains { $0.model == id }
@@ -533,6 +545,9 @@ struct Server: Equatable, Identifiable {
     let agentReleases: [AgentRelease]
     /// The agents' accounts, the default ones first.
     let agentAccounts: [AgentAccount]
+    /// The shorter names of its models, and those of the models its threads and bots run that it
+    /// doesn't list, by model id.
+    let shortModelNames: [String: String]
     /// The account a new thread is better off starting on, by account id and model id.
     let roomierAccounts: [String: [String: String]]
     /// What each agent account has used of its limits, by account id.
@@ -605,6 +620,7 @@ struct Server: Equatable, Identifiable {
         screen = info?.object("screen").map(ScreenAvailability.init(json:))
         terminals = info?.bool("terminals") ?? false
         protocolVersion = (info?["protocol"] as? NSNumber)?.intValue ?? 0
+        shortModelNames = json["short_model_names"] as? [String: String] ?? [:]
         models = (info?.objects("models") ?? []).map { ModelInfo(json: $0, shortNames: json.object("short_model_names")) }
         let writers = info?.object("writers")
         picksWriters = writers != nil
@@ -719,11 +735,28 @@ struct Server: Equatable, Identifiable {
         accounts(of: account.agent).first?.id == account.id
     }
 
-    /// The model with that id as the account lists it, or else the first one offered.
-    static func model(_ id: String?, account: String?, among offered: [ModelInfo]) -> ModelInfo? {
+    /// The model with that id as the account lists it, or else the first one offered: of the
+    /// account's agent, as another agent can have a model of the same id.
+    static func model(_ id: String?, account: String?, among models: [ModelInfo]) -> ModelInfo? {
+        let agent = models.first { $0.account == account }?.agent
+        let offered = models.filter { agent == nil || $0.agent == agent }
         let named = offered.filter { $0.named(id) }
         let listedByAccount = { (model: ModelInfo) in model.account.isEmpty || model.account == account }
         return named.first(where: listedByAccount) ?? named.first ?? offered.first(where: listedByAccount) ?? offered.first
+    }
+
+    /// The model a thread or a bot runs, as its account lists it, or by its own name when the server
+    /// doesn't list it. Nil while the server lists none of its agent's.
+    func running(_ id: String?, account: String, of agent: Agent, effort: String?) -> ModelInfo? {
+        guard let offer = Server.model(id, account: account, among: models.filter { $0.agent == agent }) else { return nil }
+        guard !offer.named(id) else { return offer }
+        let effort = effort.flatMap { $0.isEmpty ? nil : $0 }
+        return ModelInfo(unlisted: id ?? "", name: name(ofModel: id, agent: agent), agent: agent, account: account, effort: effort)
+    }
+
+    /// The name of a model the server may not list, or its agent's without one.
+    func name(ofModel id: String?, agent: Agent) -> String {
+        id.map { shortModelNames[$0] ?? $0 } ?? agent.name
     }
 
     /// The model and account a draft keeps when it moves here from `other`: the model it shows
@@ -1215,6 +1248,25 @@ enum Access: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// What a turn runs with.
+struct RunSettings: Equatable {
+    let agent: Agent
+    let account: String
+    /// nil for the agent's own default.
+    let model: String?
+    /// nil for the model's default.
+    let effort: String?
+}
+
+extension RunSettings {
+    init(json: JSON) {
+        agent = Agent(rawValue: json.string("agent")) ?? .claude
+        account = json.optionalString("agent_account").flatMap { $0.isEmpty ? nil : $0 } ?? agent.rawValue
+        model = json.optionalString("model")
+        effort = json.optionalString("effort")
+    }
+}
+
 struct ThreadInfo: Equatable, Identifiable {
     let id: String
     let serverID: String
@@ -1251,6 +1303,8 @@ struct ThreadInfo: Equatable, Identifiable {
     /// How many agents the thread's agent has started that still work.
     let agents: Int
     let turnEndedAt: Double?
+    /// What the turn that runs, or else the last one, ran with.
+    let lastRun: RunSettings?
     /// The pull request that was opened for it or linked to it.
     let pullRequest: PullRequest?
     /// Its agent is told what happens on its pull request.
@@ -1313,6 +1367,7 @@ struct ThreadInfo: Equatable, Identifiable {
         asking = needsApproval ? Ask(rawValue: json.string("asking")) ?? .approval : nil
         agents = json.int("agents")
         turnEndedAt = json.optionalDouble("turn_ended_at")
+        lastRun = json.object("last_run").map(RunSettings.init(json:))
         pullRequest = json.object("pull_request").map { PullRequest(json: $0) }
         watching = json.bool("watching")
         gitStage = json.optionalString("git_stage").map { GitStage(rawValue: $0) ?? .unknown }
@@ -1332,6 +1387,9 @@ struct ThreadInfo: Equatable, Identifiable {
     }
 
     var isArchived: Bool { archivedAt != nil }
+
+    /// What its last turn ran with, or its first will.
+    var ran: RunSettings { lastRun ?? RunSettings(agent: agent, account: agentAccount, model: model, effort: effort) }
 
     /// The sidebar lists it: no agent started it, on this server or another, and it isn't a side chat.
     var inSidebar: Bool { parentID == nil }

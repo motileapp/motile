@@ -90,7 +90,8 @@ pub struct Server {
     pub version: String,
     pub protocol_version: u32,
     pub models: Vec<ModelInfo>,
-    /// The shorter names of its models, by model id, for the model picker.
+    /// The shorter names of its models, and those of the models its threads and bots run that it
+    /// doesn't list, by model id.
     pub short_model_names: HashMap<String, String>,
     /// What its writers run: titles, commit messages and pull requests, and dictations' cleanup.
     pub text_writer: WriterPick,
@@ -716,7 +717,7 @@ impl Server {
 
     pub fn writer_model(&self, purpose: WriterPurpose) -> Option<&ModelInfo> {
         let id = self.writer(purpose).model.as_deref()?;
-        self.models.iter().find(|model| model.id == id)
+        self.writer_models().into_iter().find(|model| model.id == id)
     }
 
     pub fn writer_model_name(&self, purpose: WriterPurpose) -> String {
@@ -757,23 +758,52 @@ impl Server {
         self.accounts(account.agent).first().is_some_and(|first| first.id == account.id)
     }
 
-    /// The model with that id as the account lists it, or else the first one offered.
+    /// The model with that id as the account lists it, or else the first one offered: of the
+    /// account's agent, as another agent can have a model of the same id.
     pub fn model<'a>(
         id: Option<&str>,
         account: Option<&str>,
-        offered: impl IntoIterator<Item = &'a ModelInfo>,
+        models: impl IntoIterator<Item = &'a ModelInfo>,
     ) -> Option<&'a ModelInfo> {
-        let offered: Vec<&ModelInfo> = offered.into_iter().collect();
+        let mut offered: Vec<&ModelInfo> = models.into_iter().collect();
+        let agent = offered.iter().find(|model| Some(model.account.as_str()) == account).map(|model| model.agent);
+        offered.retain(|model| agent.is_none_or(|agent| model.agent == agent));
         let listed_by_account =
             |model: &&&ModelInfo| model.account.is_empty() || Some(model.account.as_str()) == account;
-        let mut named = offered.iter().filter(|model| model.named(id));
-        named
-            .clone()
+        let named = || offered.iter().filter(|model| model.named(id));
+        named()
             .find(listed_by_account)
-            .or(named.next())
+            .or_else(|| named().next())
             .or_else(|| offered.iter().find(listed_by_account))
             .or(offered.first())
             .copied()
+    }
+
+    /// The model a thread or a bot runs, as its account lists it, or by its own name when the
+    /// server doesn't list it. None while the server lists none of its agent's.
+    pub fn running(&self, id: Option<&str>, account: &str, agent: Agent, effort: Option<&str>) -> Option<ModelInfo> {
+        let offered = self.models.iter().filter(|model| model.agent == agent);
+        let offer = Server::model(id, Some(account).filter(|account| !account.is_empty()), offered)?;
+        if offer.named(id) {
+            return Some(offer.clone());
+        }
+        let effort = effort.filter(|effort| !effort.is_empty()).map(str::to_string);
+        Some(ModelInfo {
+            id: id.unwrap_or_default().to_string(),
+            name: self.name_of_model(id, agent),
+            agent,
+            account: account.to_string(),
+            efforts: effort.iter().cloned().collect(),
+            default_effort: effort,
+            contexts: Vec::new(),
+            provider: None,
+        })
+    }
+
+    /// The name of a model the server may not list, or its agent's without one.
+    pub fn name_of_model(&self, id: Option<&str>, agent: Agent) -> String {
+        let Some(id) = id else { return agent_name(agent).to_string() };
+        self.short_model_names.get(id).cloned().unwrap_or_else(|| id.to_string())
     }
 
     /// The model with that id, or the first offered, and the account it runs under: the one with
@@ -1933,6 +1963,30 @@ mod tests {
         assert_eq!(Server::model(Some("opus"), Some("home"), &offered), Some(&offered[0]));
         assert_eq!(Server::model(Some("haiku"), Some("home"), &offered), Some(&offered[2]));
         assert_eq!(Server::model(None, None, &[]), None);
+    }
+
+    #[test]
+    fn a_model_that_left_the_list_is_never_another_agents_of_the_same_id() {
+        let antigravity = ModelInfo { agent: Agent::Antigravity, ..model("opus-5", "antigravity") };
+        let offered = [antigravity, model("opus-6", "claude")];
+        assert_eq!(Server::model(Some("opus-5"), Some("claude"), &offered), Some(&offered[1]));
+        assert_eq!(Server::model(Some("opus-5"), Some("antigravity"), &offered), Some(&offered[0]));
+    }
+
+    #[test]
+    fn a_thread_shows_the_model_it_runs_when_its_server_doesnt_list_it() {
+        let server = Server {
+            models: vec![model("opus-6", "claude")],
+            short_model_names: HashMap::from([("opus-5".to_string(), "Opus 5".to_string())]),
+            ..studio()
+        };
+        let running = |id, effort| server.running(id, "claude", Agent::Claude, effort).unwrap();
+        assert_eq!(running(Some("opus-6"), None).id, "opus-6");
+        let old = running(Some("opus-5"), Some("high"));
+        assert_eq!((old.id.as_str(), server.short_name(&old)), ("opus-5", "Opus 5"));
+        assert_eq!(old.efforts, ["high"]);
+        assert_eq!(running(None, None).name, "Claude Code", "its agent picks, so no model is named");
+        assert_eq!(server.running(Some("gpt"), "codex", Agent::Codex, None), None);
     }
 
     fn studio() -> Server {

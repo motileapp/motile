@@ -212,7 +212,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
                 }
                 row {
                     SettingsPressRow({ variables.add(EditedVariable(AgentAccount.Variable("", "", sensitive = true))) }) {
-                        SettingsActionLabel("Add a Variable", Symbol.Plus)
+                        SettingsActionLabel("Add Variable", Symbol.Plus)
                     }
                 }
             }

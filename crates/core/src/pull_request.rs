@@ -902,7 +902,7 @@ fn choice_label(method: MergeMethod) -> &'static str {
 /// A way of merging among the others: a merge commit isn't only "Merge" there.
 fn method_label(method: MergeMethod) -> &'static str {
     match method {
-        MergeMethod::Merge => "Create a Merge Commit",
+        MergeMethod::Merge => "Create Merge Commit",
         _ => choice_label(method),
     }
 }

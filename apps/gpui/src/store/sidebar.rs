@@ -262,24 +262,25 @@ impl Store {
     pub fn agent_of(&self, draft: &super::ThreadDraft) -> Option<Agent> {
         let project = self.project(draft.project_id.as_deref());
         let server = self.server(project.map(|project| project.server_id.as_str())).or(self.live_servers().next())?;
-        let model = server.models.iter().find(|model| model.named(draft.model.as_deref()));
-        model.or(server.models.first()).map(|model| model.agent)
+        let model = Server::model(draft.model.as_deref(), draft.agent_account.as_deref(), &server.models);
+        model.map(|model| model.agent)
     }
 
-    /// The thread's model as the composer shows it, with the account when its agent has more
-    /// than one.
+    /// The model the thread's last turn ran, with the account when its agent has more than one.
     pub fn model_label(&self, thread: &ThreadInfo) -> String {
-        self.label_of_model(thread.model.as_deref(), &thread.agent_account, thread.agent, &thread.server_id)
+        let ran = thread.ran();
+        self.label_of_model(ran.model.as_deref(), &ran.agent_account, ran.agent, &thread.server_id)
     }
 
     /// The model as the composer names it, run by the account of the agent on the server.
     pub fn label_of_model(&self, model: Option<&str>, account: &str, agent: Agent, server_id: &str) -> String {
-        let account = Some(account).filter(|account| !account.is_empty());
-        let bare = || model.map(str::to_string).unwrap_or_else(|| crate::models::agent_name(agent).to_string());
-        let Some(server) = self.server(Some(server_id)) else { return bare() };
-        let offered = server.models.iter().filter(|offer| offer.agent == agent);
-        let Some(offer) = Server::model(model, account, offered) else { return bare() };
-        server.label(offer, account)
+        let Some(server) = self.server(Some(server_id)) else {
+            return model.unwrap_or(crate::models::agent_name(agent)).to_string();
+        };
+        let Some(running) = server.running(model, account, agent, None) else {
+            return server.name_of_model(model, agent);
+        };
+        server.label(&running, Some(account).filter(|account| !account.is_empty()))
     }
 
     /// The effort a model runs at, the model's own when it is given none, where the model takes one;
@@ -293,10 +294,8 @@ impl Store {
         server_id: &str,
     ) -> Option<String> {
         let given = effort.filter(|effort| !effort.is_empty()).map(str::to_string);
-        let models = self.server(Some(server_id)).map(|server| server.models.as_slice()).unwrap_or_default();
-        let offered = models.iter().filter(|offer| offer.agent == agent);
-        let account = Some(account).filter(|account| !account.is_empty());
-        let Some(offer) = Server::model(model, account, offered) else { return given };
+        let server = self.server(Some(server_id));
+        let Some(offer) = server.and_then(|server| server.running(model, account, agent, effort)) else { return given };
         if offer.efforts.is_empty() {
             return None;
         }

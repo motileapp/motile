@@ -234,13 +234,15 @@ impl Store {
         }
     }
 
-    /// The model of the thread or the draft, as its account lists it, or the first one offered.
+    /// The model the thread runs, or the one the draft starts with: the first one offered when its
+    /// own isn't.
     pub fn composer_model(&self, scope: &ComposerScope) -> Option<ModelInfo> {
+        if let Some(thread) = self.composer_thread(scope) {
+            let (model, effort) = (thread.model.as_deref(), thread.effort.as_deref());
+            return self.composer_server(scope)?.running(model, &thread.agent_account, thread.agent, effort);
+        }
         let id = self.composer_model_id(scope);
-        let agent = self.composer_thread(scope).map(|thread| thread.agent);
-        let offered =
-            self.composer_models(scope).into_iter().filter(|model| agent.is_none_or(|agent| model.agent == agent));
-        Server::model(id.as_deref(), self.composer_account_id(scope), offered).cloned()
+        Server::model(id.as_deref(), self.composer_account_id(scope), self.composer_models(scope)).cloned()
     }
 
     /// The account of the composer's model's agent the thread works with.

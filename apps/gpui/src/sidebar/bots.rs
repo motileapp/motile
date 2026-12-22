@@ -258,9 +258,9 @@ pub fn new_dropdown(store: &Entity<Store>, cx: &App) -> ChoiceDropdown {
         "New thread, project, bot or group chat",
         vec![
             action("New Thread", "square-pen", Store::new_thread),
-            action("Add a Project", "folder-plus", |store, _| store.add_project()),
-            action("New Bot", "bot-face", |store, _| store.open_new_bot(String::new())).enabled(bots),
-            action("New Group Chat", "bot-group", |store, _| store.open_new_group(Vec::new())).enabled(bots),
+            action("Add Project", "folder-plus", |store, _| store.add_project()),
+            action("Create Bot", "bot-face", |store, _| store.open_new_bot(String::new())).enabled(bots),
+            action("Create Group Chat", "bot-group", |store, _| store.open_new_group(Vec::new())).enabled(bots),
         ],
     )
 }

@@ -133,7 +133,7 @@ fun AgentGatewayPage() {
                 }) { RowText("Request Log", Modifier.weight(1f), maxLines = 1) }
             }
             row { SettingsPressRow({ gateway.captureNext() }) { SettingsActionLabel("Capture the Next 20 Requests", Symbol.CircleDot) } }
-            row { SettingsPressRow({ pickingThread = true }) { SettingsActionLabel("Capture a Thread", Symbol.MessageSquareText) } }
+            row { SettingsPressRow({ pickingThread = true }) { SettingsActionLabel("Capture Thread", Symbol.MessageSquareText) } }
             if (view.capture.on) row { SettingsButton("Stop Capturing", destructive = true) { gateway.stopCapturing() } }
         }
     }
@@ -153,7 +153,7 @@ internal fun SettingsGroups.gatewayHeader(view: GatewayView, caption: String, ad
     group("gateway", header = "Gateway", footer = caption) {
         if (!view.exists) {
             row { SettingsRow { SettingsItem("No gateway", GatewayText.absent, lines = Int.MAX_VALUE, picture = { SettingsTile(Symbol.Waypoints) }) } }
-            row { SettingsPressRow(add) { SettingsActionLabel("Add a Gateway", Symbol.Plus) } }
+            row { SettingsPressRow(add) { SettingsActionLabel("Add Gateway", Symbol.Plus) } }
             return@group
         }
         val name = view.name ?: "Gateway"
@@ -169,7 +169,7 @@ private fun Header(view: GatewayView, name: String, add: () -> Unit, remove: () 
     SettingsRow {
         SettingsItem(name, view.statusText, footer = error, picture = { SettingsTile(Symbol.Waypoints) })
         ActionMenu(icon = Symbol.Ellipsis, help = "What to do with $name") {
-            item("Replace with a New Gateway", Symbol.RefreshCw, run = add)
+            item("Replace with New Gateway", Symbol.RefreshCw, run = add)
             divider()
             item("Remove Gateway", Symbol.Trash2, destructive = true, run = remove)
         }
@@ -339,7 +339,7 @@ internal fun AddGatewaySheet() {
     val enroll = gateway.enroll
     val replaced = gateway.view.name.takeIf { gateway.replacing != null }
     Column(Modifier.fillMaxSize()) {
-        SheetTitle(if (replaced == null) "Add a Gateway" else "Replace Your Gateway")
+        SheetTitle(if (replaced == null) "Add Gateway" else "Replace Your Gateway")
         SettingsList(Modifier.weight(1f)) {
             group(bare = true, failure = gateway.enrollError.takeIf { enroll == null }) { row { EnrollStatus(enroll, gateway, replaced != null) } }
             if (enroll == null) return@SettingsList
@@ -492,7 +492,7 @@ private fun CaptureThreadSheet() {
         close()
     }
     Column(Modifier.fillMaxSize()) {
-        SheetTitle("Capture a Thread")
+        SheetTitle("Capture Thread")
         InputField(
             "Search", query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 4.dp),
             icon = Symbol.Search, size = ControlSize.Large, clearable = true,

@@ -150,7 +150,7 @@ struct McpServerActions: View {
 
     var body: some View {
         if !mcpServer.tools.isEmpty {
-            MenuItem("Try a Tool", symbol: .play, action: tryTool)
+            MenuItem("Try Tool", symbol: .play, action: tryTool)
         }
         MenuItem("Rename", symbol: .pencil, action: rename)
         switch mcpServer.auth {
@@ -303,7 +303,7 @@ struct McpServerAddSheet: View {
 
     private var title: String {
         switch adder.step {
-        case .pick: "Add an MCP Server"
+        case .pick: "Add MCP Server"
         case .signingIn(let name): "Sign In to \(name)"
         case .key(let name, _, _): "\(name) Takes a Key"
         case .added(let id): "Connected to \(store.mcpServer(id)?.name ?? "It")"
@@ -755,7 +755,7 @@ struct McpServerTrySheet: View {
     }
 
     private var toolMenu: some View {
-        ActionMenu(picked?.title ?? "Pick a Tool", variant: .outline) {
+        ActionMenu(picked?.title ?? "Pick Tool", variant: .outline) {
             ForEach(mcpServer.tools) { tool in
                 Button(tool.title) { pick(tool.name) }
             }
@@ -847,7 +847,7 @@ struct McpServerTrySheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Try a Tool")
+                Text("Try Tool")
                     .font(.ui(.lg, weight: .semibold))
                 Spacer()
                 toolMenu
@@ -885,7 +885,7 @@ struct McpServerTrySheet: View {
                 }
                 .padding(20)
             }
-            .navigationTitle("Try a Tool")
+            .navigationTitle("Try Tool")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 GlassToolbarItem(placement: .cancellationAction) { SheetCloseButton() }

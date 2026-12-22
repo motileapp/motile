@@ -268,6 +268,7 @@ impl Hub {
         let mut stored = self.new_thread(new_thread, &source.title, &[], Some(folder)).await?;
         stored.thread.title = source.title.clone();
         stored.title_source = TitleSource::Generated;
+        stored.thread.last_run = source.last_run.clone();
         stored.thread.moved_from = Some(ThreadAt { server: from.to_string(), thread_id: source.id.clone() });
         let base = project.branch.clone().unwrap_or_default();
         stored.worktree = branch.map(|branch| StoredWorktree::new(branch, base));

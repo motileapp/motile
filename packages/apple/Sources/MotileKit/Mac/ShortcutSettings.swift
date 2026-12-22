@@ -217,7 +217,7 @@ private struct ShortcutRowView: View {
     private func menu(margin: EdgeInsets) -> some View {
         ActionMenu(icon: .ellipsis, help: "What to do with the shortcut", size: .large, margin: margin) {
             if !row.key.isEmpty {
-                MenuItem(row.when.isEmpty ? "Add a Condition" : "Edit the Condition", symbol: .pencil) { editingCondition = true }
+                MenuItem(row.when.isEmpty ? "Add Condition" : "Edit Condition", symbol: .pencil) { editingCondition = true }
                 MenuItem("Add Another Shortcut", symbol: .plus) { addAnother(row.command) }
             }
             if row.resettable {
@@ -250,7 +250,7 @@ private struct NewShortcutRow: View {
         SettingsRow {
             VStack(alignment: .leading, spacing: 2) {
                 ActionMenu(
-                    label ?? "Choose a Command", variant: .ghost, size: .large, padding: commandPadding,
+                    label ?? "Choose Command", variant: .ghost, size: .large, padding: commandPadding,
                     tint: label == nil ? nil : .themeForeground
                 ) {
                     ForEach(store.shortcuts.groups) { group in

@@ -24,12 +24,12 @@ import app.motile.theme.Palette
 import app.motile.thread.effortLabel
 import app.motile.thread.effortSymbol
 
-/** What a bot's sheet says of it: how it is, the model, effort and access it runs with, its server and its next routine. */
+/** What a bot's sheet says of it: how it is, the model and effort it last ran with, its access, its server and its next routine. */
 object BotFacts {
     fun details(bot: BotInfo, store: AppStore, palette: Palette): List<Detail> = listOfNotNull(
         Detail("State", state(bot), stateIcon(bot), tone(bot, palette)),
-        Detail("Model", store.modelLabel(bot.chat), Detail.Icon.AgentOf(bot.chat.agent)),
-        store.effort(bot.chat.effort, bot.chat.model, bot.chat.agentAccount, bot.chat.agent, bot.serverID)?.let {
+        Detail("Model", store.modelLabel(bot.chat), Detail.Icon.AgentOf(bot.chat.ran.agent)),
+        bot.chat.ran.let { store.effort(it.effort, it.model, it.account, it.agent, bot.serverID) }?.let {
             Detail("Reasoning", effortLabel(it), Detail.Icon.Of(effortSymbol(it)))
         },
         Detail("Access", bot.chat.access.label, Detail.Icon.Of(bot.chat.access.symbol)),

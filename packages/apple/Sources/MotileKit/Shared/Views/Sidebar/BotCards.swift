@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// What a bot is, beside its row in the sidebar, as a thread's card says what the thread is: its
-/// face beside its name and what it is for, the model, effort and access it runs with, its server,
-/// and the routine it runs or runs next. Its home folder is a name only Motile uses.
+/// face beside its name and what it is for, the model and effort it last ran with, its access, its
+/// server, and the routine it runs or runs next. Its home folder is a name only Motile uses.
 struct BotCard: View {
     @Environment(AppStore.self) private var store
     let botID: String
@@ -27,7 +27,7 @@ struct BotCard: View {
     }
 }
 
-/// A bot's lines in its cards: the model, effort and access it runs with, and its server.
+/// A bot's lines in its cards: the model and effort it last ran with, its access, and its server.
 struct BotLines: View {
     @Environment(AppStore.self) private var store
     let bot: BotInfo
@@ -35,11 +35,12 @@ struct BotLines: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            let proxied = server?.runsThroughGateway(bot.agentAccount, of: bot.agent) ?? false
-            let pinned = server?.runsPinned(bot.agentAccount, of: bot.agent) ?? false
-            let model = store.modelLabel(bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID)
-            CardLine(text: model, proxied: proxied, pinned: pinned) { AgentIcon(agent: bot.agent, size: ThreadCard.iconSize) }
-            if let effort = store.effort(bot.effort, of: bot.model, account: bot.agentAccount, of: bot.agent, on: bot.serverID) {
+            let ran = bot.chat.ran
+            let proxied = server?.runsThroughGateway(ran.account, of: ran.agent) ?? false
+            let pinned = server?.runsPinned(ran.account, of: ran.agent) ?? false
+            let model = store.modelLabel(ran.model, account: ran.account, of: ran.agent, on: bot.serverID)
+            CardLine(text: model, proxied: proxied, pinned: pinned) { AgentIcon(agent: ran.agent, size: ThreadCard.iconSize) }
+            if let effort = store.effort(ran.effort, of: ran.model, account: ran.account, of: ran.agent, on: bot.serverID) {
                 CardLine(text: ComposerView.effortLabel(effort)) {
                     Image(ComposerView.effortSymbol(effort), size: ThreadCard.iconSize)
                 }

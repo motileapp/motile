@@ -54,6 +54,8 @@ What the programs agree on.
 - `search.rs`: how a search through the messages matches, alike on servers and clients.
 - `select.rs`: which account a new thread starts on, and which one a thread goes on with when its
   account reaches its limit.
+- `models.rs`: a model's name from its id, and the newer one of its family that goes on for one its
+  account no longer lists.
 - `media.rs`, `skills.rs`: naming an agent's files by their contents; `$name` skills in a message.
 - `file_links.rs`: the files a reply names, by a link or as a path in code. The server finds each
   (`apps/server/src/reply_files.rs`) and the clients show those it found as chips that open them.
@@ -145,7 +147,9 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   side chats the user starts beside a thread, and `thread_links.rs` what a message that links to a
   thread, a side chat or any other, tells its agent. `hub/linked.rs` runs the tools for the agents of the servers that link to this
   one and sends this one's on, and `hub/moves.rs` moves a thread with its work to a linked server. `hub/restore.rs` takes over an
-  unlinked server's bots from this server's copy and their homes from the bucket. `hub/skill_watch.rs` lists a project's
+  unlinked server's bots from this server's copy and their homes from the bucket. `hub/renewals.rs`
+  moves the threads, the bots, what new ones start with and what writes off a model its account no
+  longer lists, on to the newest of its family. `hub/skill_watch.rs` lists a project's
   or a bot's skills again as soon as one is added or changed, for the clients that follow them.
 - `mcp.rs`: the `motile` MCP server the agents call.
 - `links.rs`: dialing the account's other servers. The account's links, on the auth server, say
@@ -351,10 +355,10 @@ the repo's `build/patched`; run it before `cargo`. To change a patch, edit its c
   (the menu bar's, a right click's, a hold's, a pull-down's), buttons, command panel items,
   shortcut names, and sheet, page, tab, section and alert titles ("New Group Chat", "Search in
   Thread", "Close the Terminal?"). Sentence case for what is read: descriptions, captions, placeholders, tooltips, an
-  alert's message, a toggle's or a checkbox's label, status and empty states. Title Case
-  capitalises every word but articles, coordinating conjunctions and prepositions of four letters
-  or fewer that are not first or last ("Turn into Project", "Move to Server"). No menu item or
-  command panel item ends in "…".
+  alert's message, a toggle's or a checkbox's label, status, empty states and a heading that tells
+  the user what to do ("Run this on your server"). Title Case capitalises every word but articles,
+  coordinating conjunctions and prepositions of four letters or fewer that are not first or last
+  ("Turn into Project", "Move to Server"). No menu item or command panel item ends in "…".
 - What lights under the pointer lights the same under a finger, the moment the finger lands, in a
   list or a scroll view too, never only as it lifts. On Apple it comes with `lightsAtOnce` in a
   button style, on Android with `pressesAtOnce`. Never build a pressable thing that skips them.
@@ -391,10 +395,12 @@ the repo's `build/patched`; run it before `cargo`. To change a patch, edit its c
   Use one simulator or emulator at a time.
 - Leave nothing running when your work is done. Before you end, stop what you started: the dev apps
   (`scripts/dev-app.sh --stop`), simulators and emulators, dev servers (`pnpm dev`, `vite`,
-  `cargo run`), this tree's Postgres (`docker compose stop postgres`), the Gradle daemons after
-  an Android build (`./gradlew --stop` in `apps/android`), and OrbStack (`orb stop`) if you started
-  it and `docker ps -q` lists nothing. A command killed before it ends, as a timed out background
-  command is, skips its cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
+  `cargo run`), the Gradle daemons after an Android build (`./gradlew --stop` in `apps/android`), and
+  OrbStack (`orb stop`) if you started it and `docker ps -q` lists nothing. In a worktree, first
+  remove its Postgres with its network and its volume, which `scripts/check.sh` keeps for its next
+  run: `docker compose down -v`. In the main checkout leave out `-v`, as its volume may hold the
+  user's own data. A command killed before it ends, as a timed out background command is, skips its
+  cleanup, so check after one with `docker compose ps` and `pgrep -fl "$PWD"`.
 - Before every push, run `scripts/check.sh` and push only once it passes. It runs what CI runs on
   what the branch changed, however small the change. Never decide a test can't be affected: the
   GPUI app and the Android app have tests of their own that `cargo test --workspace` doesn't reach.
@@ -430,8 +436,9 @@ everything. It takes minutes, so run it in the background. `cargo test` needs th
 which it starts. With `cargo-nextest` installed it runs the tests with it, every test binary at once.
 
 Each worktree has a compose Postgres of its own. `scripts/check.sh` starts this tree's on a free port
-and stops it again, so several trees' checks run at once; sharing one would not do, as a test's
-database is named after the test. `docker compose up -d` puts it on 5435, for the auth server by hand.
+and removes it again, all but its volume, so several trees' checks run at once; sharing one would not
+do, as a test's database is named after the test. `docker compose up -d` puts it on 5435, for the
+auth server by hand.
 On a Mac, Docker is OrbStack, and a `docker` command doesn't start it: run `orb start` before either.
 
     scripts/check.sh                 # before every push

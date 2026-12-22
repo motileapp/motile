@@ -17,7 +17,7 @@ import app.motile.ui.Icon
 
 /**
  * What a bot is, beside its row in the sidebar, as a thread's card says what the thread is: its face beside its name and what it
- * is for, the model, effort and access it runs with, its server, and the routine it runs or runs next. Its home folder is a name
+ * is for, the model and effort it last ran with, its access, its server, and the routine it runs or runs next. Its home folder is a name
  * only Motile uses.
  */
 @Composable
@@ -30,10 +30,15 @@ fun BotCard(botID: String, modifier: Modifier = Modifier) {
         icon = { BotFace(bot, IconSize.Xxl, moving = true) },
     ) {
         InfoSection {
-            CardLine(store.modelLabel(bot.chat), proxied = store.modelProxied(bot.chat), pinned = store.modelPinned(bot.chat)) {
-                AgentIcon(bot.chat.agent, size = ThreadCard.iconSize)
+            val ran = bot.chat.ran
+            CardLine(
+                store.modelLabel(bot.chat),
+                proxied = store.modelProxied(ran.account, ran.agent, bot.serverID),
+                pinned = store.modelPinned(ran.account, ran.agent, bot.serverID),
+            ) {
+                AgentIcon(ran.agent, size = ThreadCard.iconSize)
             }
-            store.effort(bot.chat.effort, bot.chat.model, bot.chat.agentAccount, bot.chat.agent, bot.serverID)?.let { effort -> CardLine(effortLabel(effort)) { Icon(effortSymbol(effort), ThreadCard.iconSize) } }
+            store.effort(ran.effort, ran.model, ran.account, ran.agent, bot.serverID)?.let { effort -> CardLine(effortLabel(effort)) { Icon(effortSymbol(effort), ThreadCard.iconSize) } }
             CardLine(bot.chat.access.label) { Icon(bot.chat.access.symbol, ThreadCard.iconSize) }
             server?.let { CardLine(it.shortName) { Icon(it.icon.symbol, ThreadCard.iconSize) } }
         }

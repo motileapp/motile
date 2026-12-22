@@ -16,6 +16,15 @@ final class ThreadListsTests: XCTestCase {
         ThreadInfo.relist(from: before, to: thread) { section, change in change(&lists[section, default: []]) }
     }
 
+    func testAThreadSaysWhatItsLastTurnRanWithAndANewOneWhatItsFirstWill() {
+        var json: JSON = ["id": "t", "agent": "codex", "agent_account": "codex", "model": "gpt-6.2-sol"]
+        let first = RunSettings(agent: .codex, account: "codex", model: "gpt-6.2-sol", effort: nil)
+        XCTAssertEqual(ThreadInfo(json: json).ran, first)
+        json["last_run"] = ["agent": "claude", "agent_account": "work", "model": "claude-opus-5-5", "effort": "high"] as JSON
+        let last = RunSettings(agent: .claude, account: "work", model: "claude-opus-5-5", effort: "high")
+        XCTAssertEqual(ThreadInfo(json: json).ran, last)
+    }
+
     func testAThreadWhoseParentIsOnAnotherServerIsNotInTheSidebar() {
         XCTAssertTrue(thread("mine", position: 1).inSidebar)
         XCTAssertFalse(thread("here", position: 1, parentServer: .some(nil)).inSidebar)

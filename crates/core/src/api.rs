@@ -1718,7 +1718,8 @@ pub struct ServerView {
     pub offline_since: Option<f64>,
     /// From the server itself; from the cache until it has connected.
     pub info: Option<ServerInfo>,
-    /// The names of its models that have a shorter one, by model id, for the model picker.
+    /// The names of its models that have a shorter one, by model id, for the model picker, and of
+    /// those its threads and bots run that it doesn't list.
     pub short_model_names: HashMap<String, String>,
     /// The account a new thread is better off starting on, by account id and model id: the one of
     /// the same agent that runs the model and that `motile_protocol::select` ranks first.

@@ -66,7 +66,7 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
     }
     val root = if (isFirst) Modifier.background(palette.background).safeDrawingPadding() else Modifier
     Column(Modifier.fillMaxSize().then(root)) {
-        if (titled) SheetBar("Add a Server")
+        if (titled) SheetBar("Add Server")
         // Raises the centred content a little above the middle.
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val lift = maxHeight * 0.08f
@@ -87,7 +87,7 @@ fun ConnectServerView(isFirst: Boolean, titled: Boolean = !isFirst) {
                 )
                 val explained = Theme.ui(TextSize.Md)
                 Text(
-                    "Run the command below on the server that will run your agents",
+                    "Your agents will run on this server",
                     Modifier.widthIn(max = 480.dp).padding(start = 24.dp, end = 24.dp, top = 8.dp),
                     style = explained.copy(lineHeight = (explained.fontSize.value * 1.2f + 3).sp),
                     color = palette.mutedForeground,

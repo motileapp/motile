@@ -79,6 +79,7 @@ mod list;
 mod memory_watch;
 mod moves;
 mod pages;
+mod renewals;
 mod restore;
 mod routines;
 mod server_groups;
@@ -1487,9 +1488,13 @@ impl Hub {
             .collect();
         listed.extend(pinned_models);
         self.note_who_signed_in(signed_in);
-        if listed == known {
-            return;
+        if listed != known {
+            self.keep_models(listed);
         }
+        self.renew_models().await;
+    }
+
+    fn keep_models(&self, listed: Vec<ModelInfo>) {
         match serde_json::to_string(&listed) {
             Ok(kept) => {
                 if let Err(error) = self.store.set_setting(MODELS, Some(&kept)) {
@@ -2856,6 +2861,7 @@ impl Hub {
             agents: 0,
             user_messages: 0,
             turn_ended_at: None,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,
@@ -2989,21 +2995,30 @@ impl Hub {
         Ok(())
     }
 
+    /// The models that write: Antigravity only runs the user's own turns.
+    fn writer_models(&self) -> Vec<ModelInfo> {
+        self.models().into_iter().filter(|model| model.agent != Agent::Antigravity).collect()
+    }
+
     /// What the user picked to write with, while the server still has the model and the model
     /// still takes the effort. Either is automatic otherwise.
     fn writer_pick(&self, purpose: WriterPurpose) -> WriterPick {
-        let writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let pick = match purpose {
-            WriterPurpose::Text => writers.text.clone(),
-            WriterPurpose::Dictation => writers.dictation.clone(),
-        };
-        drop(writers);
-        let models = self.models();
+        let pick = self.kept_writer_pick(purpose);
+        let models = self.writer_models();
         let Some(model) = pick.model.and_then(|id| models.into_iter().find(|model| model.id == id)) else {
             return WriterPick::default();
         };
         let effort = pick.effort.filter(|effort| writes_at(&model, effort));
         WriterPick { model: Some(model.id), effort }
+    }
+
+    /// What the user picked to write with, whether or not the server still has the model.
+    fn kept_writer_pick(&self, purpose: WriterPurpose) -> WriterPick {
+        let writers = self.writers.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match purpose {
+            WriterPurpose::Text => writers.text.clone(),
+            WriterPurpose::Dictation => writers.dictation.clone(),
+        }
     }
 
     /// Picks what writes for a purpose. An old client picks only the text model, at its own
@@ -3014,7 +3029,7 @@ impl Hub {
         model: Option<String>,
         effort: Option<String>,
     ) -> anyhow::Result<()> {
-        let models = self.models();
+        let models = self.writer_models();
         let found = match &model {
             Some(id) => Some(
                 models
@@ -3526,6 +3541,9 @@ impl Hub {
         }
         // Codex takes its settings with its next turn.
         if thread.agent == Agent::Claude {
+            if thread.running {
+                thread.last_run = Some(thread.run_settings());
+            }
             for line in told {
                 live.write(line);
             }
@@ -5938,6 +5956,7 @@ impl Hub {
     /// resume wasn't there.
     fn start_agent(self: &Arc<Self>, live: &mut Live, prompt: String, retried: bool) -> anyhow::Result<()> {
         live.flush(&self.store)?;
+        self.renew_model(live)?;
         live.memory = self.memory_of(live);
         if live.run.as_ref().is_some_and(|run| run.resting.is_some()) {
             let prompt_id = new_id();
@@ -6132,6 +6151,7 @@ impl Hub {
 
     fn announce_working(&self, live: &mut Live) -> anyhow::Result<()> {
         let thread = &mut live.stored.thread;
+        thread.last_run = Some(thread.run_settings());
         thread.running = true;
         thread.monitoring = false;
         thread.needs_approval = false;
@@ -6177,6 +6197,7 @@ impl Hub {
         let (interrupted, stale) = (run.interrupted.load(Ordering::Relaxed), run.stale);
         // A message the agent was given too late for this turn starts its next one.
         let given = !live.given.is_empty();
+        self.renew_model(live)?;
         // A bot's process that saved its memory goes, so that what waits starts the new session.
         if !interrupted && !stale && (given || live.hand_over(&self.store)?) {
             return self.resume(live);
@@ -6489,6 +6510,7 @@ impl Hub {
                 live.stored.session_id = Some(id);
                 if let Some(model) = model {
                     self.name_handoff(live, &model)?;
+                    self.learn_model(live, &model)?;
                     live.session_model = Some(model);
                 }
             }
@@ -6934,7 +6956,10 @@ impl Hub {
         let base = model.split('[').next().unwrap_or(model);
         let undated = base.rsplit_once('-').filter(|(_, date)| date.len() == 8).map_or(base, |(undated, _)| undated);
         let found = [model, base, undated].into_iter().find_map(listed).map(|listed| listed.name.clone());
-        found.or_else(|| (agent == Agent::Claude && model.starts_with("claude-")).then(|| models::claude_name(undated)))
+        found.or_else(|| {
+            (agent == Agent::Claude && model.starts_with("claude-"))
+                .then(|| motile_protocol::models::claude_name(undated))
+        })
     }
 
     /// What an agent the thread's agent started on its own runs on: the thread's account, and the

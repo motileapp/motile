@@ -61,6 +61,51 @@ final class ServerModelsTests: XCTestCase {
         XCTAssertEqual(account.signInCommand, "XDG_DATA_HOME=~/.opencode-personal opencode auth login")
     }
 
+    /// Opus 5.6 took the place of Opus 5.5 in Claude Code, while Antigravity still lists it.
+    private var renewed: Server {
+        Server(json: [
+            "id": "s", "name": "studio", "state": "connected",
+            "short_model_names": ["claude-opus-5-5": "Opus 5.5", "claude-opus-5-6": "Opus 5.6"],
+            "info": [
+                "protocol": 64,
+                "agent_accounts": ["antigravity", "claude"].map { ["id": $0, "agent": $0, "name": $0] },
+                "models": [
+                    ["id": "claude-opus-5-5", "name": "Claude Opus 5.5", "agent": "antigravity", "account": "antigravity"],
+                    ["id": "claude-opus-5-6", "name": "Claude Opus 5.6", "agent": "claude", "account": "claude", "efforts": ["low", "high"]],
+                ],
+            ] as JSON,
+        ])
+    }
+
+    func testAThreadShowsTheModelItRunsWhenItsServerDoesntListIt() {
+        let running = { (id: String?) in self.renewed.running(id, account: "claude", of: .claude, effort: "high") }
+        XCTAssertEqual(running("claude-opus-5-6")?.shortName, "Opus 5.6")
+        XCTAssertEqual(running("claude-opus-5-5")?.shortName, "Opus 5.5")
+        XCTAssertEqual(running("claude-opus-5-5")?.agent, .claude)
+        XCTAssertEqual(running("claude-opus-5-5")?.effortChoices, ["high"])
+        XCTAssertEqual(running(nil)?.shortName, "Claude Code")
+        XCTAssertNil(renewed.running("gpt-6.2-sol", account: "codex", of: .codex, effort: nil))
+    }
+
+    func testADraftStaysWithItsAgentWhenItsModelIsOnlyAnothersNow() {
+        let model = { (account: String?) in Server.model("claude-opus-5-5", account: account, among: self.renewed.models) }
+        XCTAssertEqual(model("claude")?.id, "claude-opus-5-6")
+        XCTAssertEqual(model("antigravity")?.id, "claude-opus-5-5")
+    }
+
+    func testABotLeavesAModelItsServerDoesntListForOneItDoes() throws {
+        let server = renewed
+        let account = try XCTUnwrap(server.account("claude", of: .claude))
+        let old = BotModelChoice(model: try XCTUnwrap(server.running("claude-opus-5-5", account: "claude", of: .claude, effort: "high")), account: account, label: "")
+        let new = BotModelChoice(model: try XCTUnwrap(server.models.last), account: account, label: "")
+        let bot = BotInfo(json: ["id": "b", "agent": "claude", "agent_account": "claude", "model": "claude-opus-5-5", "effort": "high"])
+        let opened = BotSettingsDraft(bot: bot, choice: old)
+        var draft = opened
+        draft.choice = new.id
+        XCTAssertEqual(draft.change(from: opened, choices: [new])["model"] as? String, "claude-opus-5-6")
+        XCTAssertTrue(opened.change(from: opened, choices: [new]).isEmpty)
+    }
+
     func testTheProjectsFolderIsShownFromTheHomeFolder() {
         let folder = { (info: JSON) in Server(json: ["id": "s", "name": "studio", "state": "connected", "info": info]).projectsFolderShown }
         XCTAssertEqual(folder(["home": "/Users/ada", "projects_folder": "/Users/ada/.motile/projects"]), "~/.motile/projects")

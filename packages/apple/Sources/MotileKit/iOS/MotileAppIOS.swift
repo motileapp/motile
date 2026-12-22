@@ -203,9 +203,9 @@ struct MotileCommands: Commands {
                 .disabled(store.botServers.isEmpty)
             Button("New Group Chat") { store.openNewGroup() }
                 .disabled(store.botServers.isEmpty)
-            Button("Add a Project") { store.addProject() }
+            Button("Add Project") { store.addProject() }
                 .disabled(store.servers.isEmpty)
-            Button("Add a Server") { store.showsAddServer = true }
+            Button("Add Server") { store.showsAddServer = true }
                 .disabled(!store.account.signedIn)
             Button("Settings") { _ = store.perform("settings.open") }
                 .shortcut("settings.open", in: keys)
@@ -321,7 +321,7 @@ struct RootView: View {
                 case .addServer:
                     NavigationStack {
                         ConnectServerView(isFirst: false)
-                            .navigationTitle("Add a Server")
+                            .navigationTitle("Add Server")
                             .navigationBarTitleDisplayMode(.inline)
                             .toolbar { GlassToolbarItem(placement: .topBarLeading) { SheetCloseButton() } }
                     }

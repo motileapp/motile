@@ -247,7 +247,7 @@ struct GatewayAddSheet: View {
     }
 
     private var joined: Bool { store.gateway.exists && store.gateway.key != replacing }
-    private var title: String { replacing == nil ? "Add a Gateway" : "Replace Your Gateway" }
+    private var title: String { replacing == nil ? "Add Gateway" : "Replace Your Gateway" }
 
     var body: some View {
         content

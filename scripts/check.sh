@@ -51,7 +51,8 @@ database() {
     [ -n "${DATABASE_URL:-}" ] && return
     if command -v docker >/dev/null; then
         if [ -z "$(docker compose ps -q --status running postgres)" ]; then
-            trap 'docker compose stop postgres >/dev/null 2>&1' EXIT
+            # Stopping it would keep its network, and Docker only has addresses for about 30 of them.
+            trap 'docker compose down >/dev/null 2>&1' EXIT
             MOTILE_POSTGRES_PORT=0 step docker compose up -d --wait postgres
         fi
         export DATABASE_URL="postgres://motile:motile@localhost:$(docker compose port postgres 5432 | sed 's/.*://')/motile"

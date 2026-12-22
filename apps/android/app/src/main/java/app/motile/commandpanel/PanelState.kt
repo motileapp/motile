@@ -311,7 +311,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         PanelPage.Projects -> "New Thread"
         PanelPage.DraftProject -> "Project"
         PanelPage.Threads -> "Go To"
-        PanelPage.Servers, is PanelPage.Sources -> "Add a Project"
+        PanelPage.Servers, is PanelPage.Sources -> "Add Project"
         is PanelPage.NewProject -> "New Project"
         is PanelPage.GitHub -> "Your GitHub"
         is PanelPage.GitHubSetup -> "GitHub"
@@ -417,7 +417,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             PanelPage.Appearance -> listOf(PanelSection("Appearance", appearanceItems))
             PanelPage.Servers -> listOf(PanelSection("Servers", serverItems))
             is PanelPage.Sources -> {
-                val title = if (store.servers.size > 1) "Add a Project on ${serverName(page.serverID)}" else "Add a Project"
+                val title = if (store.servers.size > 1) "Add Project on ${serverName(page.serverID)}" else "Add Project"
                 listOf(PanelSection(title, sourceItems(page.serverID)))
             }
             is PanelPage.NewProject -> {
@@ -468,8 +468,8 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
         return botCommands.offered("command", "This Bot") +
             groupCommands.offered("command", "This Group") +
             commands.offered("command", "Commands") +
-            projectItems { store.startNewThread(it) }.offered("project", "Start a Thread In") +
-            noProjectItems { store.startNewThread(it) }.offered("project", "Without a Project") +
+            projectItems { store.startNewThread(it) }.offered("project", "New Thread In") +
+            noProjectItems("New Thread") { store.startNewThread(it) }.offered("project", "Without a Project") +
             suggestions.offered("suggestion", "Suggestions") +
             settingItems.offered("setting", "Settings")
     }
@@ -537,10 +537,10 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     /** "No project", once for every server. */
-    private fun noProjectItems(pick: (Project) -> Unit): List<PanelItem> {
+    private fun noProjectItems(title: String = "No project", pick: (Project) -> Unit): List<PanelItem> {
         val project = store.preferredCopy(Project.NO_PROJECT_KEY) ?: return emptyList()
         val servers = serverNames(project)
-        val item = PanelItem("project-${project.key}", "New Thread", servers, PanelIcon.Project(project)) { pick(project) }.apply {
+        val item = PanelItem("project-${project.key}", title, servers, PanelIcon.Project(project)) { pick(project) }.apply {
             detailParts = if (servers.isEmpty()) emptyList() else listOf(servers)
             oneLine = true
         }
@@ -548,7 +548,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
     }
 
     private val addProject: PanelItem
-        get() = PanelItem("add-project", "Add a Project", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
+        get() = PanelItem("add-project", "Add Project", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
             open(store.addProjectPage)
         }
 
@@ -783,7 +783,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
             val connected = store.servers.filter { it.state == Server.State.Connected }
             if (connected.size < 2) return appearances
             return appearances + connected.map { server ->
-                PanelItem("add-project-on-${server.id}", "Add a Project on ${server.shortName}", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
+                PanelItem("add-project-on-${server.id}", "Add Project on ${server.shortName}", "A new one, one of your GitHub's or a folder", PanelIcon.Glyph(Symbol.FolderPlus), keepsOpen = true) {
                     open(PanelPage.Sources(server.id))
                 }
             }
@@ -809,7 +809,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                     "A face of its own, and its greeting once it is made", PanelIcon.Glyph(Symbol.BotFace),
                 ) { store.createBot(store.rememberedNewBot(name, server.id)) }.apply { off = name.isEmpty() }
             }
-            return items + PanelItem("choose-face", "Choose a Face", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
+            return items + PanelItem("choose-face", "Choose Face", "Its colour and shape, then its name", PanelIcon.Glyph(Symbol.Palette)) {
                 store.openNewBot(name)
             }
         }
@@ -935,7 +935,7 @@ internal class PanelState(start: PanelPage, private val store: AppStore, private
                     open(PanelPage.Appearance)
                 }.keyed("appearance.choose"),
                 addProject,
-                PanelItem("add-server", "Add a Server", "A machine that runs your agents", PanelIcon.Glyph(Symbol.Server)) {
+                PanelItem("add-server", "Add Server", "A machine that runs your agents", PanelIcon.Glyph(Symbol.Server)) {
                     store.showsAddServer = true
                 },
             )

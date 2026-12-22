@@ -270,7 +270,7 @@ fn details(store: &Store, thread: &ThreadInfo, cx: &App) -> Div {
     let server = store.server(Some(&thread.server_id)).map(|server| server.name.clone());
     let place = [project, server].into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let model = store.model_label(thread);
-    let agent = agent_name(thread.agent);
+    let agent = agent_name(thread.ran().agent);
     let runs = if model == agent { model } else { format!("{agent} · {model}") };
     let line = |text: String| div().text_size(TextSize::Xs).text_color(c.muted_foreground).truncate().child(text);
     div()

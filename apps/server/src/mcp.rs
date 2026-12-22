@@ -1542,6 +1542,7 @@ mod tests {
             agents: 0,
             user_messages: 0,
             turn_ended_at: None,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,

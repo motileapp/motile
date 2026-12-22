@@ -56,7 +56,7 @@ extension AppStore {
         guard let thread = anyThread(link.threadId) else { return nil }
         let place = [project(thread.projectID)?.name, server(thread.serverID)?.shortName].compactMap { $0 }
         let state = thread.needsApproval ? "Waiting for you" : thread.busy ? "Working" : thread.archivedAt != nil ? "Archived" : "Done"
-        return [thread.title, place.joined(separator: " · "), "\(thread.agent.name) · \(modelLabel(of: thread))", state]
+        return [thread.title, place.joined(separator: " · "), "\(thread.ran.agent.name) · \(modelLabel(of: thread))", state]
             .filter { !$0.isEmpty }
             .joined(separator: "\n")
     }

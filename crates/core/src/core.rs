@@ -76,7 +76,7 @@ use crate::render::diff;
 use crate::render::highlight::{self, Spans};
 use crate::render::openui::host::{Out, Programs, TimerKey};
 use crate::render::rows::{
-    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_name, with_mentions,
+    OTHER_SERVER, Places, Row, RowKind, Splice, Transcript, Uncoloured, short_model_names, with_mentions,
 };
 use crate::ricrac;
 use crate::screen::{ScreenStatus, ScreenView};
@@ -480,6 +480,14 @@ struct Server {
 }
 
 impl Server {
+    fn short_model_names(&self) -> HashMap<String, String> {
+        let listed = self.info.iter().flat_map(|info| &info.models);
+        let set = self.threads.values().map(|thread| &thread.model).chain(self.bots.values().map(|bot| &bot.model));
+        let threads_ran = self.threads.values().map(|thread| &thread.last_run);
+        let ran = threads_ran.chain(self.bots.values().map(|bot| &bot.last_run)).flatten().map(|run| &run.model);
+        short_model_names(listed, set.chain(ran).flatten())
+    }
+
     /// The icon its machine says it is, or the default one.
     fn detected_icon(&self) -> &'static str {
         let machine = self.info.as_ref().and_then(|info| info.machine.as_ref());
@@ -2774,12 +2782,7 @@ impl Core {
             rtt_ms: server.status.rtt_ms,
             offline_since: server.lost_at,
             info: server.info.clone(),
-            short_model_names: server
-                .info
-                .iter()
-                .flat_map(|info| &info.models)
-                .filter_map(|model| Some((model.id.clone(), short_model_name(&model.name)?)))
-                .collect(),
+            short_model_names: server.short_model_names(),
             roomier_accounts: server
                 .info
                 .as_ref()
@@ -9802,6 +9805,7 @@ mod tests {
             agents: 0,
             user_messages: 0,
             turn_ended_at: None,
+            last_run: None,
             pull_request: None,
             watching: false,
             git_stage: None,

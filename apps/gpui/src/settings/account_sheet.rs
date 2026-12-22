@@ -483,7 +483,7 @@ impl Render for AccountSheet {
         let rows: Vec<AnyElement> =
             self.variables.iter().enumerate().map(|(index, edited)| self.variable_row(index, edited, cx)).collect();
         let variables = div().flex().flex_col().items_start().gap(px(6.)).children(rows).child(
-            ActionButton::new("add-variable", "Add a Variable").symbol("plus").small().on_click(cx.listener(
+            ActionButton::new("add-variable", "Add Variable").symbol("plus").small().on_click(cx.listener(
                 |this, _, window, cx| {
                     let variable = Variable { name: String::new(), value: String::new(), sensitive: true };
                     this.add_variable(variable, window, cx);

@@ -149,7 +149,8 @@ Asked for its login and the limits of its plan (`initialize` and `get_usage` for
 `account/read` and `account/rateLimits/read` for Codex) it answers with made-up ones, the session used
 up while the limit it hit holds (FAKE_AGENT_LIMIT_FILE, or beside FAKE_AGENT_ARGUMENTS_FILE, keeps it). Codex holds one
 limit reset, which `account/rateLimitResetCredit/consume` uses and which refills its windows; with
-FAKE_AGENT_RESETS_FILE that file remembers it was used. Asked for its
+FAKE_AGENT_RESETS_FILE that file remembers it was used. Once the file FAKE_AGENT_NEWER_OPUS_FILE names is
+there, Claude Code lists Opus 5.6 in place of Opus 5.5. Asked for its
 models (`list_models` and `get_settings` for Claude Code, `model/list` and `config/read` for Codex)
 it lists made-up ones, Fable and gpt-6.1-sol with a default effort of their own. Asked for its skills
 (`initialize` for Claude Code, `skills/list` for Codex) it lists the project's, in `.claude/skills`
@@ -602,10 +603,12 @@ def claude_models():
             listed.update({"supportsEffort": True, "supportedEffortLevels": efforts})
         return listed
 
+    newer = os.environ.get("FAKE_AGENT_NEWER_OPUS_FILE")
+    opus = "claude-opus-5-6" if newer and os.path.exists(newer) else "claude-opus-5-5"
     return [
-        model("default", "claude-opus-5-5", "Default (recommended)"),
-        model("opus[1m]", "claude-opus-5-5[1m]", "Opus (1M context)"),
-        model("opus", "claude-opus-5-5", "Opus"),
+        model("default", opus, "Default (recommended)"),
+        model("opus[1m]", f"{opus}[1m]", "Opus (1M context)"),
+        model("opus", opus, "Opus"),
         model("claude-fable-5-1[1m]", "claude-fable-5-1", "Fable"),
         model("sonnet", "claude-sonnet-5-5", "Sonnet"),
         model("haiku", "claude-haiku-4-5-20251001", "Haiku", efforts=None),

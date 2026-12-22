@@ -105,6 +105,11 @@ data class ModelInfo(
     /** The name with its provider's, for a list of models without a section for each. */
     val nameWithProvider: String get() = listOfNotNull(name, provider).joinToString(" · ")
 
+    /** One the server doesn't list, of which only what runs it says anything. */
+    constructor(unlisted: String, name: String, agent: Agent, account: String, effort: String?) : this(
+        id = unlisted, name = name, shortName = name, agent = agent, account = account, efforts = listOfNotNull(effort), defaultEffort = effort,
+    )
+
     /** Whether `id` names it, under its own id or one of its context windows'. */
     fun named(id: String?): Boolean = this.id == id || contexts.any { it.model == id }
 
@@ -288,6 +293,8 @@ data class Server(
     val agentAccounts: List<AgentAccount>,
     /** The account a new thread is better off starting on, by account id and model id. */
     val roomierAccounts: Map<String, Map<String, String>>,
+    /** The shorter names of its models, and those of the models its threads and bots run that it doesn't list, by model id. */
+    val shortModelNames: Map<String, String> = emptyMap(),
     /** What each agent account has used of its limits, by account id. */
     val accountLimits: Map<String, List<LimitsReport.Window>> = emptyMap(),
     /** The limit resets of each account that holds some, by account id. */
@@ -422,6 +429,16 @@ data class Server(
     fun account(id: String?, of: Agent): AgentAccount? =
         agentAccounts.firstOrNull { it.agent == of && it.id == id } ?: accounts(of).firstOrNull()
 
+    /** The model a thread or a bot runs, as its account lists it, or by its own name when the server doesn't list it. Null while the server lists none of its agent's. */
+    fun running(id: String?, account: String, of: Agent, effort: String?): ModelInfo? {
+        val offer = Server.model(id, account = account, among = models.filter { it.agent == of }) ?: return null
+        if (offer.named(id)) return offer
+        return ModelInfo(unlisted = id ?: "", name = nameOfModel(id, of), agent = of, account = account, effort = effort?.takeIf { it.isNotEmpty() })
+    }
+
+    /** The name of a model the server may not list, or its agent's without one. */
+    fun nameOfModel(id: String?, agent: Agent): String = id?.let { shortModelNames[it] ?: it } ?: agent.title
+
     /** The model and account a draft keeps when it moves here from [other]: the model it shows there, when this server runs it too, on the same account if this server has it, or else on [remembered], the one last chosen here. */
     fun keeps(model: String?, account: String?, other: Server, remembered: String?): Pair<String, String>? {
         val shown = Server.model(model, account = account, among = other.models) ?: return null
@@ -508,6 +525,7 @@ data class Server(
                 agentReleases = releases,
                 // A server from before accounts runs only Claude Code and Codex.
                 agentAccounts = accounts.ifEmpty { listOf(Agent.Claude, Agent.Codex).map(::defaultAccount) },
+                shortModelNames = json.stringMap("short_model_names"),
                 roomierAccounts = json.obj("roomier_accounts")?.let { byAccount -> byAccount.keys.associateWith(byAccount::stringMap) } ?: emptyMap(),
                 accountLimits = json.obj("account_limits")?.let { byAccount ->
                     byAccount.keys.associateWith { id -> byAccount.objects(id).map(LimitsReport::Window) }
@@ -535,11 +553,13 @@ data class Server(
         /** The account a server from before accounts has for each agent. */
         private fun defaultAccount(agent: Agent) = AgentAccount.new(agent).copy(id = agent.raw, name = "Default")
 
-        /** The model with that id as the account lists it, or else the first one offered. */
+        /** The model with that id as the account lists it, or else the first one offered: of the account's agent, as another agent can have a model of the same id. */
         fun model(id: String?, account: String?, among: List<ModelInfo>): ModelInfo? {
-            val named = among.filter { it.named(id) }
+            val agent = among.firstOrNull { it.account == account }?.agent
+            val offered = among.filter { agent == null || it.agent == agent }
+            val named = offered.filter { it.named(id) }
             val listedByAccount = { model: ModelInfo -> model.account.isEmpty() || model.account == account }
-            return named.firstOrNull(listedByAccount) ?: named.firstOrNull() ?: among.firstOrNull(listedByAccount) ?: among.firstOrNull()
+            return named.firstOrNull(listedByAccount) ?: named.firstOrNull() ?: offered.firstOrNull(listedByAccount) ?: offered.firstOrNull()
         }
     }
 }
@@ -1116,6 +1136,17 @@ enum class Access(val raw: String) {
     }
 }
 
+/** What a turn runs with. [model] is null for the agent's own default, [effort] for the model's. */
+data class RunSettings(val agent: Agent, val account: String, val model: String?, val effort: String?) {
+    companion object {
+        operator fun invoke(json: JSON): RunSettings {
+            val agent = Agent.of(json.string("agent")) ?: Agent.Claude
+            val account = json.optionalString("agent_account")?.takeIf { it.isNotEmpty() } ?: agent.raw
+            return RunSettings(agent, account, json.optionalString("model"), json.optionalString("effort"))
+        }
+    }
+}
+
 data class ThreadInfo(
     val id: String,
     val serverID: String,
@@ -1150,6 +1181,8 @@ data class ThreadInfo(
     /** How many agents the thread's agent has started that still work. */
     val agents: Int,
     val turnEndedAt: Double?,
+    /** What the turn that runs, or else the last one, ran with. */
+    val lastRun: RunSettings? = null,
     /** The pull request that was opened for it or linked to it. */
     val pullRequest: PullRequest?,
     /** Its agent is told what happens on its pull request. */
@@ -1183,6 +1216,9 @@ data class ThreadInfo(
     val serverGroup: String? = null,
 ) {
     val isArchived: Boolean get() = archivedAt != null
+
+    /** What its last turn ran with, or its first will. */
+    val ran: RunSettings get() = lastRun ?: RunSettings(agent, agentAccount, model, effort)
 
     /** The agent's process is still there, working or monitoring. */
     val busy: Boolean get() = running || monitoring
@@ -1254,6 +1290,7 @@ data class ThreadInfo(
                 asking = if (needsApproval) Ask.of(json.string("asking")) ?: Ask.Approval else null,
                 agents = json.int("agents"),
                 turnEndedAt = json.optionalDouble("turn_ended_at"),
+                lastRun = json.obj("last_run")?.let { RunSettings(it) },
                 pullRequest = json.obj("pull_request")?.let(::PullRequest),
                 watching = json.bool("watching"),
                 gitStage = json.optionalString("git_stage")?.let(GitStage::of),

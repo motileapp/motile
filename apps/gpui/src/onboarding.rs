@@ -246,7 +246,7 @@ impl Render for ConnectServer {
                     .text_size(TextSize::Xxl)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_center()
-                    .child(if is_first { "Connect Your First Server" } else { "Run This on Your Server" }),
+                    .child(if is_first { "Connect your first server" } else { "Run this on your server" }),
             )
             .child(
                 div()
@@ -257,7 +257,7 @@ impl Render for ConnectServer {
                     .line_height(px(20.))
                     .text_color(c.muted_foreground)
                     .text_center()
-                    .child("Run the command below on the server that will run your agents"),
+                    .child("Your agents will run on this server"),
             )
             .when(offers_windows, |page| page.child(div().mt(px(22.)).child(self.systems(cx))))
             .child(

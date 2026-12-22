@@ -240,7 +240,7 @@ struct SettingsPage: View {
 
     @ViewBuilder private var servers: some View {
         SettingsGroup("servers", "Servers", carded: false) {
-            ActionButton("Add a Server", icon: .plus, variant: .outline, size: .large) { store.showsAddServer = true }
+            ActionButton("Add Server", icon: .plus, variant: .outline, size: .large) { store.showsAddServer = true }
                 .frame(maxWidth: .infinity, alignment: .leading)
             if !store.servers.isEmpty { serverRows.card() }
         }
@@ -277,7 +277,7 @@ struct SettingsPage: View {
                             ServerUpdateStatus(server: server, agents: false, variant: .outline, size: .large, margin: .beside(trailing: half)) { EmptyView() }
                             availability(server, margin: .beside(leading: half, trailing: half))
                             more("What to do with \(server.name)", margin: .beside(leading: half)) {
-                                MenuItem("Choose an Icon", symbol: .image) { editedIcon = EditedServerIcon(serverID: server.id) }
+                                MenuItem("Choose Icon", symbol: .image) { editedIcon = EditedServerIcon(serverID: server.id) }
                                 Divider()
                                 MenuItem("Unlink Server", symbol: .unlink, role: .destructive) { removal = .server(server) }
                                 MenuItem("Delete", symbol: .trash2, role: .destructive) { removal = .serverCompletely(server) }
@@ -841,7 +841,7 @@ struct SettingsPage: View {
         SettingsGroup("projects", "Projects", carded: false) {
             HStack(spacing: 8) {
                 SearchField(text: $projectQuery, prompt: "Search projects")
-                ActionButton("Add a Project", icon: .plus, variant: .outline) {
+                ActionButton("Add Project", icon: .plus, variant: .outline) {
                     store.closeSettings()
                     store.addProject()
                 }
@@ -863,7 +863,7 @@ struct SettingsPage: View {
                     SettingsLabel(project.name, description: project.path, truncates: .head)
                 } trailing: {
                     more("What to do with \(project.name)") {
-                        MenuItem("Choose an Icon", symbol: .image) { store.openPanel(.icon(project.id)) }
+                        MenuItem("Choose Icon", symbol: .image) { store.openPanel(.icon(project.id)) }
                         if (store.server(project.serverID)?.protocolVersion ?? 0) >= 6 {
                             MenuItem("Worktree Setup", symbol: .terminal) { setupProject = project }
                         }
