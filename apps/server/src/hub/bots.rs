@@ -14,7 +14,7 @@ use motile_protocol::wire::{
 use rmcp::model::{CallToolRequestParams, CallToolResponse};
 
 use super::routines::Pending;
-use super::{Hub, Live, Slot, checked, new_id};
+use super::{Hub, Live, Slot, checked, checked_model, new_id};
 use crate::activity::Tally;
 use crate::agents::environment::Environment;
 use crate::bot_memory::{self, Author};
@@ -164,7 +164,7 @@ impl Hub {
             cwd: home.to_string_lossy().into_owned(),
             agent: new.agent,
             agent_account: account.id,
-            model: checked("model", new.model)?,
+            model: checked_model(new.agent, new.model)?,
             effort: checked("effort", new.effort)?,
             access: new.access,
             created_at,

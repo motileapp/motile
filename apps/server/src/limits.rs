@@ -1,14 +1,15 @@
 //! How much of their plans the agents' accounts have used, as their CLIs say: `codex app-server`
 //! answers `account/read` and `account/rateLimits/read`, and Claude Code answers the `initialize`
 //! and `get_usage` control requests. Neither spends tokens. Claude's resets are asked of Claude.
-//! Antigravity's limits aren't read: Google's terms don't allow other apps to.
+//! Antigravity's limits aren't read: Google's terms don't allow other apps to. OpenCode says its own
+//! plan's, and nothing of its other providers'.
 
 use motile_protocol::gateway_wire::GatewayAccount;
 use motile_protocol::wire::{Agent, AgentAccount, AgentLimits, LimitWindow};
 use serde_json::{Value, json};
 
 use crate::agents::environment::Environment;
-use crate::agents::{antigravity, ask};
+use crate::agents::{antigravity, ask, opencode};
 
 const SESSION_SECS: u64 = 5 * 3600;
 const WEEK_SECS: u64 = 7 * 86400;
@@ -94,6 +95,13 @@ async fn read_account(account: &AgentAccount, environment: &Environment) -> Opti
         Agent::Claude => read_claude(environment).await,
         Agent::Codex => read_codex(environment).await,
         Agent::Antigravity => return None,
+        // Nothing to say without a sign-in to OpenCode itself, which isn't worth a server.
+        Agent::OpenCode if !signed_in_to_opencode(account) => return None,
+        Agent::OpenCode => match opencode::account::limits(environment).await {
+            Ok(None) => return None,
+            Ok(Some(limits)) => Ok(AgentLimits { account: account.email.clone(), ..limits }),
+            Err(error) => Err(error),
+        },
     };
     let read = read.map(|limits| AgentLimits { account_name: account.name.clone(), ..limits });
     Some(read.unwrap_or_else(|error| AgentLimits {
@@ -106,6 +114,11 @@ async fn read_account(account: &AgentAccount, environment: &Environment) -> Opti
         error: Some(motile_protocol::error_text(&error)),
         next_account: None,
     }))
+}
+
+/// An OpenCode account keeps the names of the providers it is signed in to as who it is.
+fn signed_in_to_opencode(account: &AgentAccount) -> bool {
+    account.email.as_deref().is_some_and(|names| names.split(", ").any(|name| name.starts_with("OpenCode")))
 }
 
 async fn read_claude(environment: &Environment) -> anyhow::Result<AgentLimits> {
@@ -125,6 +138,7 @@ pub async fn login(agent: Agent, environment: &Environment) -> anyhow::Result<(O
         Agent::Claude => claude_login(environment).await,
         Agent::Codex => codex_login(environment).await,
         Agent::Antigravity => antigravity_login(environment).await,
+        Agent::OpenCode => Ok((opencode::account::signed_in(environment).await?, None)),
     }
 }
 

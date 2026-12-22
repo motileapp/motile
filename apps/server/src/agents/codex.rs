@@ -452,7 +452,7 @@ impl Parser {
             return compact(&format!("{COMPACT}{}", self.prompt_id), thread_id);
         }
         let mut params = turn_params(thread_id, prompt, &self.prompt_id);
-        let settings = Settings { model: self.model.as_deref(), effort: self.effort.as_deref() };
+        let settings = Settings { model: self.model.as_deref(), effort: self.effort.as_deref(), ..Settings::default() };
         with_settings(&mut params, settings);
         line(json!({"id": FIRST_TURN, "method": "turn/start", "params": params}))
     }
@@ -919,6 +919,10 @@ mod tests {
             bot: None,
             gateway_token: None,
             config_folder: None,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
         }
     }
 
@@ -1264,7 +1268,7 @@ mod tests {
 
     #[test]
     fn compacting_asks_codex_for_a_compaction_and_says_how_large_the_context_was() {
-        let settings = Settings { model: None, effort: None };
+        let settings = Settings::default();
         let request: Value = serde_json::from_str(&input("thread1", "/compact", "m2", settings)).unwrap();
         assert_eq!(
             (&request["method"], &request["params"]),

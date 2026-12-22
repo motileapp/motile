@@ -254,7 +254,8 @@ class RowModel(
 
 /** What stands beside a message the user didn't write: the logo of the agent that sent it, or the server's. */
 enum class MessageAvatar(val raw: String?, val agent: Agent?) {
-    None(null, null), Claude("claude", Agent.Claude), Codex("codex", Agent.Codex), Antigravity("antigravity", Agent.Antigravity);
+    None(null, null), Claude("claude", Agent.Claude), Codex("codex", Agent.Codex), Antigravity("antigravity", Agent.Antigravity),
+    OpenCode("opencode", Agent.OpenCode);
 
     companion object {
         fun of(raw: String?): MessageAvatar = entries.firstOrNull { it.raw == raw } ?: None

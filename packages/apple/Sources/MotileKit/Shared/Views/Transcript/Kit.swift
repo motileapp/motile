@@ -635,17 +635,21 @@ enum TintedSymbol {
     static func draw(_ name: Symbol, side: CGFloat, color: PlatformColor, in rect: CGRect) {
         let image = image(name, side: side, color: color)
         let origin = CGPoint(x: (rect.midX - image.size.width / 2).rounded(), y: (rect.midY - image.size.height / 2).rounded())
-        image.drawUpright(in: CGRect(origin: origin, size: image.size))
+        let frame = CGRect(origin: origin, size: image.size)
+        image.drawUpright(in: frame)
+        guard name == .openCode else { return }
+        let opacity = Platform.isDark ? Opacity.opencodeFill.dark : Opacity.opencodeFill.light
+        Self.image(.openCodeFill, side: side, color: color).drawUpright(in: frame, opacity: opacity)
     }
 }
 
 extension PlatformImage {
     /// Draws the image the right way up in a flipped view.
-    func drawUpright(in frame: CGRect) {
+    func drawUpright(in frame: CGRect, opacity: CGFloat = 1) {
         #if os(macOS)
-        draw(in: frame, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        draw(in: frame, from: .zero, operation: .sourceOver, fraction: opacity, respectFlipped: true, hints: nil)
         #else
-        draw(in: frame)
+        draw(in: frame, blendMode: .normal, alpha: opacity)
         #endif
     }
 }

@@ -176,6 +176,7 @@ pub fn agent_of(avatar: MessageAvatar) -> Option<Agent> {
         MessageAvatar::Claude => Some(Agent::Claude),
         MessageAvatar::Codex => Some(Agent::Codex),
         MessageAvatar::Antigravity => Some(Agent::Antigravity),
+        MessageAvatar::OpenCode => Some(Agent::OpenCode),
         MessageAvatar::None => None,
     }
 }

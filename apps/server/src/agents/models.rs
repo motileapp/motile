@@ -97,6 +97,7 @@ fn claude_list(models: Vec<ClaudeModel>) -> Vec<ModelInfo> {
             efforts,
             default_effort: None,
             contexts: vec![ModelContext { default: true, ..context }],
+            provider: None,
         });
     }
     for model in &mut listed {
@@ -169,6 +170,7 @@ fn codex_list(models: Vec<CodexModel>, configured: Option<&str>) -> Vec<ModelInf
             default_effort: configured.map(String::from).or(model.default_reasoning_effort),
             efforts,
             contexts: Vec::new(),
+            provider: None,
         }
     });
     models.collect()

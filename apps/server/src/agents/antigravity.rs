@@ -311,6 +311,7 @@ pub fn models(session: &Value) -> Vec<ModelInfo> {
             efforts: efforts.clone(),
             default_effort: default_effort.clone(),
             contexts: Vec::new(),
+            provider: None,
         })
     });
     models.collect()
@@ -877,6 +878,10 @@ mod tests {
             bot: None,
             gateway_token: None,
             config_folder: None,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
         }
     }
 
@@ -957,7 +962,7 @@ mod tests {
             "s1",
             "And the tests",
             "m2",
-            Settings { model: Some("gemini-4-neon"), effort: None },
+            Settings { model: Some("gemini-4-neon"), ..Settings::default() },
         ))]);
         let methods: Vec<&str> = next.iter().filter_map(|sent| sent["method"].as_str()).collect();
         assert_eq!(methods, ["session/set_config_option", "session/prompt"]);

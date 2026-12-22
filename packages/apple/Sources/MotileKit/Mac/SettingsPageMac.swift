@@ -754,7 +754,7 @@ struct SettingsPage: View {
                 }
                 if release.version != nil, server.accountsUnavailable == nil {
                     ActionButton(
-                        icon: .plus, help: "Add a \(release.agent.name) account", size: .large,
+                        icon: .plus, help: "Add an account to \(release.agent.name)", size: .large,
                         margin: .beside(leading: release.actionTitle == nil ? 0 : half)
                     ) {
                         editedAccount = EditedAccount(server: server, account: AgentAccount(agent: release.agent))
@@ -816,7 +816,7 @@ struct SettingsPage: View {
             ActionMenu(server.writerModelName(purpose), variant: .outline, size: .large) {
                 Button("Automatic") { store.setWriter(purpose, model: nil, effort: nil, on: server) }
                 ForEach(server.writerModels) { model in
-                    Button(model.name) { store.setWriter(purpose, model: model.id, effort: pick.effort, on: server) }
+                    Button(model.nameWithProvider) { store.setWriter(purpose, model: model.id, effort: pick.effort, on: server) }
                 }
             }
             if server.picksWriters {

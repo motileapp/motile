@@ -88,6 +88,7 @@ export function Demo() {
         claude: "Claude Code",
         codex: "Codex",
         antigravity: "Antigravity",
+        opencode: "OpenCode",
       }[thread.agent]
       finish(id, [
         {

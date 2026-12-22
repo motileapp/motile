@@ -29,11 +29,11 @@ use motile_protocol::wire::{
     ComputerUse, ComputerUseState, CopiedThread, DialogKind, DiffScope, EngagedRecord, EventKind, FileKind, GitAction,
     GitHubState, GitStage, GitStatus, GroupChat, Interruption, Item, ItemKind, LimitWindow, LineComment, MemoryVersion,
     MergeMethod, Mergeable, Message, MissedRuns, NewBot, NewGroup, NewRoutine, NewThread, NewWorktree, Preference,
-    Preferences, Project, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState, Queued,
-    ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo,
-    ServerReason, ServerUpdate, Side, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens, ToolCall,
-    ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable, WatchCheck,
-    WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
+    Preferences, Project, ProviderSignIn, PullRequestAction, PullRequestDetail, PullRequestEdit, PullRequestState,
+    Queued, ReactionKind, Request, RestartWhen, ReviewVerdict, Routine, RunFilter, RunOutcome, RunState, ServerInfo,
+    ServerReason, ServerUpdate, Side, SignInEnd, Skill, SkillMention, SkillSource, Thread, ThreadChange, Tokens,
+    ToolCall, ToolStatus, Trigger, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, UsageBucket, Variable,
+    WatchCheck, WorkflowRunAction, WorktreeCleanup, WriterPurpose, bot_project_id,
 };
 use motile_server::access::{Access, Named};
 use motile_server::agents::environment::Environment;
@@ -390,14 +390,16 @@ async fn serve(
     account: Option<&AccountLinks>,
     continues: bool,
 ) -> (iroh::Endpoint, ServerAddr, Arc<Hub>, Arc<Access>) {
-    let fake_agent = match cfg!(windows) {
-        true => place_program(&dir.join(".bin"), "fake-agent", &repo_file("scripts/fake-agent")),
-        false => repo_file("scripts/fake-agent"),
+    let stand_in = |name: &str| {
+        let script = repo_file(&format!("scripts/{name}"));
+        if cfg!(windows) { place_program(&dir.join(".bin"), name, &script) } else { script }
     };
+    let (fake_agent, fake_opencode) = (stand_in("fake-agent"), stand_in("fake-opencode"));
     let executables = HashMap::from([
         (Agent::Claude, fake_agent.clone()),
         (Agent::Codex, fake_agent.clone()),
         (Agent::Antigravity, fake_agent),
+        (Agent::OpenCode, fake_opencode),
     ]);
     let environment = Environment::fixed(variables.clone(), executables);
     let store = Store::open(&dir.join("motile.sqlite")).unwrap();
@@ -420,6 +422,7 @@ async fn serve(
     hub.watch_pull_requests(Duration::from_millis(300));
     hub.keep_limits_continued(Duration::from_millis(200));
     hub.keep_snoozes_woken(Duration::from_millis(100));
+    hub.keep_opencode_models_current();
     hub.keep_routines_running();
     if continues {
         hub.continue_interrupted();
@@ -502,7 +505,7 @@ fn fixture(agent: Agent) -> &'static str {
     match agent {
         Agent::Claude => "fixtures/read-and-bash.jsonl",
         Agent::Codex => "fixtures/codex-edit-and-run.jsonl",
-        Agent::Antigravity => "fixtures/read-and-bash.jsonl",
+        Agent::Antigravity | Agent::OpenCode => "fixtures/read-and-bash.jsonl",
     }
 }
 
@@ -943,7 +946,7 @@ async fn compacting_a_thread_shrinks_its_context_in_a_turn_of_its_own() {
                 assert_eq!(prompts.lines().last(), Some(r#""/compact""#), "Claude Code is given the bare command");
             }
             Agent::Codex => assert_eq!(harness.recorded_requests("thread/compact/start").len(), 1),
-            Agent::Antigravity => unreachable!("only Claude Code and Codex compact here"),
+            Agent::Antigravity | Agent::OpenCode => unreachable!("only Claude Code and Codex compact here"),
         }
     }
 }
@@ -1457,7 +1460,7 @@ async fn the_thread_list_follows_new_retitled_and_deleted_threads() {
         panic!("the list starts with a welcome")
     };
     assert!(threads.is_empty());
-    assert_eq!(server.agents.len(), 3);
+    assert_eq!(server.agents.len(), 4);
 
     let text = "Please look at README.md and tell me what this project is actually for.\nBe brief.";
     let thread_id = send(&connection, None, new_thread, text).await;
@@ -2266,6 +2269,11 @@ async fn a_question_codex_asks_is_answered_by_the_user() {
     a_question_the_agent_asks_is_answered_by_the_user(Agent::Codex).await;
 }
 
+#[tokio::test]
+async fn a_question_opencode_asks_is_answered_by_the_user() {
+    a_question_the_agent_asks_is_answered_by_the_user(Agent::OpenCode).await;
+}
+
 async fn a_question_the_agent_asks_is_answered_by_the_user(agent: Agent) {
     let harness = Harness::start(fixture(agent), "0").await;
     let connection = harness.connect().await;
@@ -2526,7 +2534,7 @@ async fn a_thread_the_usage_limit_stopped_continues_once_the_limit_resets() {
 
 #[tokio::test]
 async fn an_error_from_a_sign_in_that_stopped_working_names_the_account_to_sign_in_again() {
-    for agent in [Agent::Claude, Agent::Codex] {
+    for agent in [Agent::Claude, Agent::Codex, Agent::OpenCode] {
         let harness = Harness::start(fixture(agent), "0").await;
         let connection = harness.connect().await;
         let new_thread = harness.new_thread(&connection, agent).await;
@@ -3449,7 +3457,7 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
     let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
     let names: Vec<&str> = server.agent_accounts.iter().map(|account| account.name.as_str()).collect();
-    assert_eq!(names, ["Default", "Personal", "Default", "Default"]);
+    assert_eq!(names, ["Default", "Personal", "Default", "Default", "Default"]);
     let personal_id = server.agent_accounts[1].id.clone();
     assert!(uuid::Uuid::parse_str(&personal_id).is_ok(), "{personal_id}");
     assert_eq!(server.agent_accounts[1].variables[0].value, "", "a sensitive value stays on the server");
@@ -3509,7 +3517,9 @@ async fn a_thread_works_with_the_account_it_was_started_with_and_moves_to_anothe
     let removed = connection.request(&Request::RemoveAgentAccount { id: "claude".into() }).await.unwrap();
     assert_eq!(removed, Message::Ok);
     let (mut listed, mut moved) = (Vec::new(), false);
-    while listed != [personal_id.clone(), "codex".to_string(), "antigravity".to_string()] || !moved {
+    while listed != [personal_id.clone(), "codex".to_string(), "antigravity".to_string(), "opencode".to_string()]
+        || !moved
+    {
         match next(&mut list).await {
             Message::Server { server } => {
                 listed = server.agent_accounts.into_iter().map(|account| account.id).collect()
@@ -3538,12 +3548,12 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
         gateway: false,
         pin: None,
     };
-    let start = async || connection.request(&Request::StartSignIn { account: work.clone() }).await;
+    let start = async || connection.request(&Request::StartSignIn { account: work.clone(), provider: None }).await;
     let finish = async |id: &str, code: &str, account: &AgentAccount| {
         let request = Request::FinishSignIn { id: id.into(), code: code.into(), account: account.clone() };
         connection.request(&request).await
     };
-    let Message::SignInLink { id, url, code } = start().await.unwrap() else {
+    let Message::SignInLink { id, url, code, .. } = start().await.unwrap() else {
         panic!("a sign-in starts with its link")
     };
     assert!(url.starts_with("https://claude.com/cai/oauth/authorize"), "{url}");
@@ -3576,8 +3586,8 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
     assert!(matches!(finish(&id, "abc#def", &work).await.unwrap(), Message::Error { .. }));
 
     let codex = AgentAccount { agent: Agent::Codex, folder: "~/.codex-work".into(), ..work.clone() };
-    let started = connection.request(&Request::StartSignIn { account: codex.clone() }).await.unwrap();
-    let Message::SignInLink { id, url, code } = started else { panic!("a Codex sign-in starts with its link") };
+    let started = connection.request(&Request::StartSignIn { account: codex.clone(), provider: None }).await.unwrap();
+    let Message::SignInLink { id, url, code, .. } = started else { panic!("a Codex sign-in starts with its link") };
     assert_eq!((url.as_str(), code.as_deref()), ("https://auth.openai.com/codex/device", Some("FAKE-C0DE")));
     let Message::SignedIn { email, .. } = finish(&id, "", &codex).await.unwrap() else {
         panic!("Codex signs in once its code was entered on the page")
@@ -3585,14 +3595,17 @@ async fn an_account_signs_in_with_the_code_its_page_showed_and_is_saved() {
     assert_eq!(email.as_deref(), Some("work@motile.app"));
 
     let antigravity = AgentAccount { agent: Agent::Antigravity, folder: "~/.gemini-work".into(), ..work.clone() };
-    let started = connection.request(&Request::StartSignIn { account: antigravity.clone() }).await.unwrap();
-    let Message::SignInLink { id, url, code } = started else { panic!("an Antigravity sign-in starts with its link") };
+    let started =
+        connection.request(&Request::StartSignIn { account: antigravity.clone(), provider: None }).await.unwrap();
+    let Message::SignInLink { id, url, code, .. } = started else {
+        panic!("an Antigravity sign-in starts with its link")
+    };
     assert!(url.starts_with("https://accounts.google.com/o/oauth2/auth"), "{url}");
     assert_eq!(code, None, "Google's page shows the code to bring back");
     let refused = finish(&id, "wrong-code", &antigravity).await.unwrap();
     assert!(matches!(refused, Message::Error { message } if message.contains("didn't work")));
     let Message::SignInLink { id, .. } =
-        connection.request(&Request::StartSignIn { account: antigravity.clone() }).await.unwrap()
+        connection.request(&Request::StartSignIn { account: antigravity.clone(), provider: None }).await.unwrap()
     else {
         panic!("a sign-in starts with its link")
     };
@@ -3641,7 +3654,7 @@ async fn an_antigravity_account_signed_in_with_agy_login_shows_who_and_signs_in_
     assert_eq!((saved.email.as_deref(), saved.plan.as_deref()), (Some("cli@motile.app"), Some("Google AI Pro")));
 
     // agy won't sign in over the sign-in of `agy login`, which is signed out for it.
-    let started = connection.request(&Request::StartSignIn { account: saved.clone() }).await.unwrap();
+    let started = connection.request(&Request::StartSignIn { account: saved.clone(), provider: None }).await.unwrap();
     let Message::SignInLink { id, url, .. } = started else { panic!("the sign-in starts with its link: {started:?}") };
     assert!(url.starts_with("https://accounts.google.com/o/oauth2/auth"), "{url}");
     assert!(!folder.join("fake-cli-session").exists(), "`agy logout` signed it out");
@@ -3653,7 +3666,7 @@ async fn an_antigravity_account_signed_in_with_agy_login_shows_who_and_signs_in_
 
     // A sign-in that fails before its page says why.
     std::fs::write(folder.join("fake-login-error"), "the sign-in service is unavailable").unwrap();
-    let refused = connection.request(&Request::StartSignIn { account: saved }).await.unwrap();
+    let refused = connection.request(&Request::StartSignIn { account: saved, provider: None }).await.unwrap();
     let Message::Error { message } = refused else { panic!("a sign-in without a page fails: {refused:?}") };
     assert_eq!(message, "Antigravity didn't give a page to sign in on. It said: the sign-in service is unavailable");
 }
@@ -6119,6 +6132,7 @@ async fn switch_to(connection: &Connection, thread_id: &str, agent: Agent) {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     };
     let change = ThreadChange { agent_account: Some(account.into()), ..Default::default() };
     assert_eq!(update(connection, thread_id, change).await, Message::Ok);
@@ -6870,7 +6884,7 @@ async fn an_agent_follows_any_thread_and_starts_agents_only_on_accounts_that_exi
         .map(|account| (account["agent"].as_str().unwrap(), account["yours"] == true))
         .collect();
     assert!(!failed);
-    assert_eq!(named, [("claude", false), ("codex", true), ("antigravity", false)]);
+    assert_eq!(named, [("claude", false), ("codex", true), ("antigravity", false), ("opencode", false)]);
     let codex = &accounts["accounts"][1]["resets"][0];
     assert_eq!((codex["id"].as_str(), codex["refills"].as_str()), (Some("credit-1"), Some("every limit")));
 
@@ -6893,7 +6907,7 @@ async fn an_agent_names_the_gateway_account_of_the_agent_it_asks_for() {
     let (harness, connection, mut list) = with_children().await;
     harness.serve_gateway().await;
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
-    accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity"]).await;
+    accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity", "opencode"]).await;
     let new_thread = full_access(&harness, &connection, Agent::Codex).await;
     let thread_id = send(&connection, None, new_thread, "Run greet.py").await;
     finished_transcript(&connection, &thread_id).await;
@@ -7579,11 +7593,12 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     let connection = harness.connect().await;
     let project = harness.project(&connection).await;
     let mut list = connection.follow(&Request::Subscribe).await.unwrap();
-    accounts_until(&mut list, &["claude", "codex", "antigravity"]).await;
+    accounts_until(&mut list, &["claude", "codex", "antigravity", "opencode"]).await;
 
     harness.access.set_gateway(Some(DeviceKey::generate().public()));
     let server =
-        accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity"]).await;
+        accounts_until(&mut list, &["claude", "gateway-claude", "codex", "gateway-codex", "antigravity", "opencode"])
+            .await;
     let gateway = &server.agent_accounts[1];
     assert!(
         gateway.gateway && gateway.name == "Gateway" && Path::new(&gateway.folder).ends_with("gateway/claude"),
@@ -7599,7 +7614,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
     assert!(matches!(saved, Message::Error { .. }), "{saved:?}");
     let made = connection.request(&Request::MakeAgentAccountDefault { id: "gateway-claude".into() }).await.unwrap();
     assert_eq!(made, Message::Ok);
-    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "gateway-codex", "antigravity"]).await;
+    accounts_until(&mut list, &["gateway-claude", "claude", "codex", "gateway-codex", "antigravity", "opencode"]).await;
 
     let new_thread = NewThread {
         id: None,
@@ -7631,7 +7646,7 @@ async fn the_gateway_accounts_are_there_while_the_account_has_a_gateway() {
         match next(&mut list).await {
             Message::Server { server } => {
                 let ids: Vec<String> = server.agent_accounts.into_iter().map(|account| account.id).collect();
-                listed = ids == ["claude", "codex", "antigravity"];
+                listed = ids == ["claude", "codex", "antigravity", "opencode"];
             }
             Message::ThreadUpsert { thread } if thread.id == thread_id => moved = thread.agent_account == "claude",
             _ => {}
@@ -10453,4 +10468,534 @@ async fn a_group_chats_member_whose_agent_fails_or_cant_start_leaves_the_round_t
     let transcript = finished_transcript(&connection, &group.chat_id).await;
     assert_eq!(transcript.errors().len(), 2, "Scout's agent couldn't start in a folder that is gone");
     assert_eq!(group_said(&transcript)[2..], ["user: Still there?", "Ledger: Ledger here: all good on my side."]);
+}
+
+/// A thread of OpenCode's that runs `first` without asking.
+async fn opencode_thread(harness: &Harness, connection: &Connection, first: &str) -> String {
+    let new_thread = full_access(harness, connection, Agent::OpenCode).await;
+    send(connection, None, new_thread, first).await
+}
+
+/// Follows the thread until it has said something that starts with `start`.
+async fn until_said(connection: &Connection, thread_id: &str, start: &str) -> Transcript {
+    let mut transcript = Transcript::default();
+    let mut follow = open(connection, thread_id, 0).await;
+    while transcript.running || !transcript.texts().iter().any(|text| text.starts_with(start)) {
+        transcript.apply(next(&mut follow).await);
+    }
+    transcript
+}
+
+/// Follows the thread until it runs the shell command.
+async fn runs_command(connection: &Connection, thread_id: &str, command: &str) -> Transcript {
+    let mut transcript = Transcript::default();
+    let mut follow = open(connection, thread_id, 0).await;
+    let runs = |item: &Item| matches!(&item.kind, ItemKind::Tool { call } if call.input.contains(command));
+    while !transcript.items.iter().any(runs) {
+        transcript.apply(next(&mut follow).await);
+    }
+    transcript
+}
+
+#[tokio::test]
+async fn an_opencode_turn_runs_on_its_server_and_the_next_goes_on_after_a_restart() {
+    let mut harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let listed: Vec<_> = server.models.iter().filter(|model| model.agent == Agent::OpenCode).collect();
+    let ids: Vec<&str> = listed.iter().map(|model| model.id.as_str()).collect();
+    assert_eq!(ids, ["opencode/big-pickle", "opencode/tiny-pickle-mini"]);
+    assert_eq!((listed[1].provider.as_deref(), listed[1].efforts.join(" ")), (Some("OpenCode"), "low high".into()));
+
+    let new_thread = harness.new_thread(&connection, Agent::OpenCode).await.unwrap();
+    let new_thread = NewThread {
+        model: Some("opencode/tiny-pickle-mini".into()),
+        effort: Some("high".into()),
+        access: AgentAccess::Full,
+        ..new_thread
+    };
+    let thread_id = send(&connection, None, Some(new_thread), "Look around").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.texts(), ["OpenCode here. You said: Look around"]);
+    assert_eq!(transcript.tools(), [("Bash", ToolStatus::Succeeded)]);
+    let thinking = transcript.items.iter().position(|item| matches!(item.kind, ItemKind::Thinking { .. }));
+    let tool = transcript.items.iter().position(|item| matches!(item.kind, ItemKind::Tool { .. }));
+    assert!(thinking.is_some() && thinking < tool, "it thought before it called the tool");
+    assert_eq!(transcript.turn_ends()[0].cost_usd, Some(0.025), "each of its steps says what it cost");
+    let instructions = harness.recorded_requests("instructions");
+    let instructions = instructions[0].as_str().unwrap();
+    assert!(instructions.starts_with("You run in Motile through the OpenCode harness"), "{instructions}");
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    let supervised = ThreadChange {
+        access: Some(AgentAccess::Supervised),
+        model: Some("opencode/big-pickle".into()),
+        effort: Some(String::new()),
+        ..Default::default()
+    };
+    assert_eq!(update(&connection, &thread_id, supervised).await, Message::Ok);
+    send(&connection, Some(thread_id.clone()), None, "Run greet.py").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let edit = first_approval(&mut transcript, &mut follow).await;
+    assert_eq!(edit.tool_name, "Edit");
+    let answer = async |approval_id: String, allow| {
+        let request = Request::Answer { thread_id: thread_id.clone(), approval_id, allow, answers: HashMap::new() };
+        assert_eq!(connection.request(&request).await.unwrap(), Message::Ok);
+    };
+    answer(edit.id.clone(), true).await;
+    while transcript.approvals.first().is_none_or(|approval| approval.id == edit.id) {
+        transcript.apply(next(&mut follow).await);
+    }
+    let bash = transcript.approvals[0].clone();
+    assert_eq!((bash.tool_name.as_str(), bash.input.as_str()), ("Bash", r#"{"command":"python3 greet.py"}"#));
+    answer(bash.id, false).await;
+    transcript.follow_until_idle(&mut follow).await;
+
+    assert_eq!(transcript.texts().last(), Some(&"I didn't run greet.py."), "its turn went on without the command");
+    assert_eq!(transcript.tools()[1..], [("Edit", ToolStatus::Succeeded), ("Bash", ToolStatus::Failed)]);
+    assert!(transcript.errors().is_empty());
+    let sessions = harness.recorded_requests("session").into_iter();
+    let threads = sessions.filter(|session| session["permissions"][0]["effect"] == "allow").count();
+    assert_eq!(threads, 1, "the second turn is of the first one's session");
+    let switched = harness.recorded_requests("model");
+    assert_eq!(switched, [json!({"providerID": "opencode", "id": "big-pickle"})]);
+}
+
+#[tokio::test]
+async fn an_opencode_agent_in_the_background_wakes_the_thread_with_what_it_found() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Ask an agent to look over greet.py").await;
+
+    let transcript = until_said(&connection, &thread_id, "The agent is done.").await;
+    let own: Vec<&str> = transcript.items.iter().filter(|item| item.parent.is_none()).filter_map(text_of).collect();
+    assert_eq!(
+        own,
+        ["I started an agent, and will say what it finds.", "The agent is done. It said: greet.py is fine as it is."]
+    );
+    let agent = opencode_agent(&transcript);
+    assert_eq!((agent.status, agent.result.as_deref()), (ToolStatus::Succeeded, Some("greet.py is fine as it is.")));
+    assert_eq!(agent.tool_uses, Some(1));
+}
+
+/// The subagent the thread's first agent call started.
+fn opencode_agent(transcript: &Transcript) -> motile_protocol::wire::Subagent {
+    let started = transcript.items.iter().find_map(|item| match &item.kind {
+        ItemKind::Tool { call } if call.name == "Agent" => call.agent.clone(),
+        _ => None,
+    });
+    started.expect("the call says how its agent does")
+}
+
+fn text_of(item: &Item) -> Option<&str> {
+    match &item.kind {
+        ItemKind::Assistant { text } => Some(text.as_str()),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn opencode_threads_in_one_folder_and_their_agents_reach_only_their_own_motile_tools() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = full_access(&harness, &connection, Agent::OpenCode).await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let first = send(&connection, None, new_thread.clone(), "Name your thread First").await;
+    let second = send(&connection, None, new_thread, "Name your thread Second").await;
+    for thread_id in [&first, &second] {
+        let transcript = until_said(&connection, thread_id, "The agent is done.").await;
+        assert!(transcript.tools().contains(&("mcp__motile__update_thread", ToolStatus::Succeeded)));
+    }
+    let mut named = HashMap::new();
+    while named.len() < 2 {
+        let called = thread_where(&mut list, |thread| ["First", "Second"].contains(&thread.title.as_str())).await;
+        named.insert(called.title.clone(), called.id);
+    }
+    assert_eq!(named, HashMap::from([("First".to_string(), first), ("Second".to_string(), second)]));
+}
+
+#[tokio::test]
+async fn stopping_an_opencode_turn_stops_its_agents_and_commands_and_the_next_message_runs_once() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Ask an agent to look over greet.py slowly").await;
+    runs_command(&connection, &thread_id, "sleep 4").await;
+    send(&connection, Some(thread_id.clone()), None, "Work slowly for long").await;
+    runs_command(&connection, &thread_id, "sleep 60").await;
+    connection.request(&Request::Stop { thread_id: thread_id.clone() }).await.unwrap();
+
+    let stopped = finished_transcript(&connection, &thread_id).await;
+    assert!(stopped.turn_ends().last().unwrap().stopped);
+    assert!(stopped.tools().iter().all(|(_, status)| *status != ToolStatus::Running), "{:?}", stopped.tools());
+    let agent = opencode_agent(&stopped);
+    assert!(agent.status != ToolStatus::Running && agent.stopped, "{agent:?}");
+
+    send(&connection, Some(thread_id.clone()), None, "Look around").await;
+    let transcript = until_said(&connection, &thread_id, "OpenCode here.").await;
+    let answered = transcript.texts().iter().filter(|text| text.starts_with("OpenCode here.")).count();
+    assert_eq!((answered, transcript.turn_ends().len()), (1, stopped.turn_ends().len() + 1));
+    assert!(!transcript.texts().iter().any(|text| text.starts_with("The agent is done.")), "no report wakes it");
+}
+
+#[tokio::test]
+async fn what_opencode_does_while_its_events_are_cut_is_neither_lost_nor_doubled() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::OpenCode).await;
+    let thread_id = send(&connection, None, new_thread, "Lose the stream").await;
+
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    let mut allowed = Vec::new();
+    while transcript.running || !transcript.texts().iter().any(|text| text.starts_with("The agent is done.")) {
+        for approval in transcript.approvals.clone() {
+            if allowed.contains(&approval.id) {
+                continue;
+            }
+            allowed.push(approval.id.clone());
+            let (thread_id, approval_id) = (thread_id.clone(), approval.id);
+            let request = Request::Answer { thread_id, approval_id, allow: true, answers: HashMap::new() };
+            assert_eq!(connection.request(&request).await.unwrap(), Message::Ok);
+        }
+        transcript.apply(next(&mut follow).await);
+    }
+
+    assert_eq!(allowed.len(), 2, "the agent's edit and its command each asked once");
+    assert_eq!(
+        transcript.tools(),
+        [("Agent", ToolStatus::Succeeded), ("Edit", ToolStatus::Succeeded), ("Bash", ToolStatus::Succeeded)]
+    );
+    let back = transcript.texts().iter().filter(|text| **text == "The stream is back.").count();
+    assert_eq!(back, 1, "{:?}", transcript.texts());
+}
+
+#[tokio::test]
+async fn a_thread_whose_opencode_session_was_deleted_unseen_says_so_once() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Lose the stream and the session").await;
+    let asked = tokio::time::Instant::now();
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert_eq!(transcript.errors(), ["The session was deleted in OpenCode."]);
+    assert!(asked.elapsed() < Duration::from_secs(6), "nothing is left to stop");
+}
+
+#[tokio::test]
+async fn a_thread_whose_opencode_log_cant_be_read_leaves_the_others_at_their_work() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let other = opencode_thread(&harness, &connection, "Work slowly for long").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &other, 0).await;
+    while transcript.tools().is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+    let lost = opencode_thread(&harness, &connection, "Lose the stream and the log").await;
+    let told = finished_transcript(&connection, &lost).await;
+    assert_eq!(told.errors(), ["OpenCode couldn't say what this thread did."]);
+
+    let stop = Request::Stop { thread_id: other.clone() };
+    assert_eq!(connection.request(&stop).await.unwrap(), Message::Ok);
+    while transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.errors().is_empty(), "{:?}", transcript.errors());
+}
+
+#[tokio::test]
+async fn what_opencodes_agents_ask_after_the_turn_is_answered_one_by_one() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::OpenCode).await;
+    let thread_id = send(&connection, None, new_thread, "Ask two agents that run greet.py").await;
+
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while transcript.approvals.len() < 2 || transcript.turn_ends().is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+    let mut answered: Vec<String> = Vec::new();
+    let reported = |transcript: &Transcript| {
+        transcript.texts().iter().filter(|text| text.starts_with("The agent is done.")).count()
+    };
+    while transcript.running || reported(&transcript) < 2 {
+        let waiting = transcript.approvals.iter().find(|approval| !answered.contains(&approval.id));
+        if let Some(approval_id) = waiting.map(|approval| approval.id.clone()) {
+            // The first is declined, which leaves the other agent at its work.
+            let allow = !answered.is_empty();
+            answered.push(approval_id.clone());
+            let request = Request::Answer { thread_id: thread_id.clone(), approval_id, allow, answers: HashMap::new() };
+            assert_eq!(connection.request(&request).await.unwrap(), Message::Ok);
+        }
+        transcript.apply(next(&mut follow).await);
+    }
+    assert_eq!(answered.len(), 4, "each agent's edit and command asked once");
+    let of = |name: &str| {
+        transcript.tools().iter().filter(|(tool, _)| *tool == name).map(|(_, status)| *status).collect::<Vec<_>>()
+    };
+    assert_eq!(of("Agent"), [ToolStatus::Succeeded; 2]);
+    assert_eq!(of("Bash"), [ToolStatus::Succeeded; 2]);
+    assert_eq!(of("Edit").iter().filter(|status| **status == ToolStatus::Failed).count(), 1);
+}
+
+#[tokio::test]
+async fn a_thread_rests_once_declining_one_of_opencodes_calls_takes_back_the_others() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let new_thread = harness.new_thread(&connection, Agent::OpenCode).await;
+    let thread_id = send(&connection, None, new_thread, "Ask an agent that runs two commands").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    while transcript.approvals.len() < 2 || transcript.turn_ends().is_empty() {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.running, "the turn stays open for the answers");
+    let approval_id = transcript.approvals[0].id.clone();
+    let decline = Request::Answer { thread_id: thread_id.clone(), approval_id, allow: false, answers: HashMap::new() };
+    assert_eq!(connection.request(&decline).await.unwrap(), Message::Ok);
+    while transcript.running {
+        transcript.apply(next(&mut follow).await);
+    }
+    assert!(transcript.approvals.is_empty());
+    let works = |item: &Item| matches!(&item.kind, ItemKind::Tool { call } if call.agent.as_ref().is_some_and(|agent| agent.status == ToolStatus::Running));
+    assert!(transcript.items.iter().any(works), "its agent still works");
+}
+
+#[tokio::test]
+async fn an_opencode_agent_given_more_to_do_asks_as_the_threads_access_says_now() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Ask an agent to look over greet.py").await;
+    until_said(&connection, &thread_id, "The agent is done.").await;
+    let supervised = ThreadChange { access: Some(AgentAccess::Supervised), ..Default::default() };
+    assert_eq!(update(&connection, &thread_id, supervised).await, Message::Ok);
+    send(&connection, Some(thread_id.clone()), None, "Go on with the agent").await;
+    let mut transcript = Transcript::default();
+    let mut follow = open(&connection, &thread_id, 0).await;
+    assert_eq!(first_approval(&mut transcript, &mut follow).await.tool_name, "Edit");
+}
+
+#[tokio::test]
+async fn a_message_opencode_had_not_read_when_the_server_restarted_reaches_it_once() {
+    unread_message_after_a_restart(false).await;
+}
+
+#[tokio::test]
+async fn a_message_opencode_had_not_read_when_the_server_was_updated_reaches_it_once() {
+    unread_message_after_a_restart(true).await;
+}
+
+/// `closes` when the server lets its agents go before it ends, as for an update.
+async fn unread_message_after_a_restart(closes: bool) {
+    let mut harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Work slowly for long").await;
+    runs_command(&connection, &thread_id, "sleep 60").await;
+    steer(&connection, &thread_id, "Say pineapple").await;
+    while !harness.recorded_requests("prompt").iter().any(|prompt| prompt["text"] == "Say pineapple") {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    if closes {
+        harness.hub.close(true).await;
+    }
+    harness.restart().await;
+    let connection = harness.connect().await;
+    let transcript = until_said(&connection, &thread_id, "OpenCode here.").await;
+    assert_eq!(transcript.user_texts(), ["Work slowly for long", "Say pineapple", CONTINUE_PROMPT]);
+    assert_eq!(
+        transcript.texts(),
+        ["OpenCode here. You said: Say pineapple".to_string(), format!("OpenCode here. You said: {CONTINUE_PROMPT}")]
+    );
+}
+
+#[tokio::test]
+async fn the_commands_of_opencode_see_neither_its_password_nor_the_accounts_folder() {
+    let mut harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let folder = harness.folder("opencode-work");
+    let work = AgentAccount {
+        id: String::new(),
+        agent: Agent::OpenCode,
+        name: "Work".into(),
+        folder: folder.clone(),
+        shares_sessions: false,
+        variables: vec![],
+        email: None,
+        plan: None,
+        gateway: false,
+        pin: None,
+    };
+    let saved = connection.request(&Request::SaveAgentAccount { account: work }).await.unwrap();
+    assert_eq!(saved, Message::Ok);
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let account = server.agent_accounts.iter().find(|account| account.name == "Work").unwrap().id.clone();
+    let new_thread = full_access(&harness, &connection, Agent::OpenCode).await.unwrap();
+    let new_thread = NewThread { agent_account: Some(account), ..new_thread };
+    let thread_id = send(&connection, None, Some(new_thread), "Say your environment").await;
+    finished_transcript(&connection, &thread_id).await;
+    assert!(Path::new(&folder).join("opencode/fake.json").exists(), "the account keeps its data in its folder");
+
+    harness.restart().await;
+    let connection = harness.connect().await;
+    let transcript = turn(&connection, &thread_id, "Say your environment").await;
+    assert_eq!(transcript.texts().len(), 2);
+    for environment in transcript.texts() {
+        assert!(environment.contains("HOME="), "{environment}");
+        assert!(!environment.contains("OPENCODE_PASSWORD") && !environment.contains(&folder), "{environment}");
+    }
+}
+
+/// The server as the list tells it once it is as `wanted`.
+async fn server_where(list: &mut Follow, wanted: impl Fn(&ServerInfo) -> bool) -> ServerInfo {
+    loop {
+        if let Message::Server { server } = next(list).await
+            && wanted(&server)
+        {
+            return server;
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_opencode_account_signs_in_to_its_providers_and_out_of_them() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    let Message::Welcome { server, .. } = next(&mut list).await else { panic!("the list starts with a welcome") };
+    let account = server.agent_accounts.iter().find(|account| account.agent == Agent::OpenCode).unwrap().clone();
+    let folder_of_its_own = harness.folder("opencode-second");
+    let start = async |id: &str, method: &str, values: &[(&str, &str)]| {
+        let values = values.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect();
+        let provider = Some(ProviderSignIn { id: id.into(), method: method.into(), values });
+        connection.request(&Request::StartSignIn { account: account.clone(), provider }).await.unwrap()
+    };
+    let finish = async |id: &str, code: &str| {
+        let request = Request::FinishSignIn { id: id.into(), code: code.into(), account: account.clone() };
+        connection.request(&request).await.unwrap()
+    };
+    let signed_in = |message: Message| match message {
+        Message::SignInProviders { providers } => {
+            providers.into_iter().filter(|provider| provider.signed_in).map(|provider| provider.id).collect::<Vec<_>>()
+        }
+        other => panic!("expected the providers, got {other:?}"),
+    };
+
+    let refused = start("groq", "key", &[("key", "wrong-key")]).await;
+    assert!(matches!(refused, Message::Error { message } if message == "That key doesn't work."));
+    let Message::SignedIn { email, .. } = start("groq", "key", &[("key", "gsk-1")]).await else {
+        panic!("a key signs in at once")
+    };
+    assert_eq!(email.as_deref(), Some("Groq"));
+
+    // The page of a browser's sign-in ends on an address only the server could open.
+    let Message::SignInLink { id, code, ends_with, notice, .. } = start("openai", "chatgpt-browser", &[]).await else {
+        panic!("a browser's sign-in starts with its page")
+    };
+    assert_eq!((code, ends_with), (None, SignInEnd::Address));
+    assert_eq!(notice.as_deref(), Some("OpenAI may use what you send to improve its models."));
+    let refused = finish(&id, "http://localhost:1455/wrong").await;
+    assert!(matches!(refused, Message::Error { message } if message == "That address has no code."));
+    let Message::SignedIn { email, .. } = finish(&id, "http://localhost:1455/auth/callback?code=1").await else {
+        panic!("the address signs in, after one that didn't")
+    };
+    assert_eq!(email.as_deref(), Some("OpenAI, Groq"));
+
+    // A client finishes a new account's page with the address while it waits for it to finish by itself.
+    let new = AgentAccount { id: String::new(), name: "Second".into(), folder: folder_of_its_own, ..account.clone() };
+    let provider = ProviderSignIn { id: "openai".into(), method: "chatgpt-browser".into(), values: HashMap::new() };
+    let begin = Request::StartSignIn { account: new.clone(), provider: Some(provider) };
+    let Message::SignInLink { id, .. } = connection.request(&begin).await.unwrap() else { panic!("no page") };
+    let finish_new = async |code: &str| {
+        let request = Request::FinishSignIn { id: id.clone(), code: code.into(), account: new.clone() };
+        connection.request(&request).await.unwrap()
+    };
+    let address = "http://localhost:1455/auth/callback?code=1";
+    let (waited, pasted) = tokio::join!(finish_new(""), finish_new(address));
+    assert!(matches!(waited, Message::SignedIn { .. }), "{waited:?}");
+    assert_eq!((&pasted, &finish_new(address).await), (&waited, &waited), "it is saved once");
+
+    let refused = start("github-copilot", "device", &[("deploymentType", "enterprise")]).await;
+    assert!(matches!(refused, Message::Error { message } if message.ends_with("URL or domain is needed.")));
+    let Message::SignInLink { id, code, .. } =
+        start("github-copilot", "device", &[("deploymentType", "github.com")]).await
+    else {
+        panic!("a device's sign-in starts with its page")
+    };
+    assert_eq!(code.as_deref(), Some("FAKE-C0DE"));
+    assert!(matches!(finish(&id, "").await, Message::SignedIn { .. }));
+
+    let Message::SignInLink { id, .. } = start("openai", "chatgpt-browser", &[]).await else { panic!("no page") };
+    assert_eq!(connection.request(&Request::CancelSignIn { id: id.clone() }).await.unwrap(), Message::Ok);
+    assert!(matches!(finish(&id, "code").await, Message::Error { message } if message.ends_with("Sign in again.")));
+
+    let groq = |server: &ServerInfo| server.models.iter().any(|model| model.id == "groq/meta-llama/llama-fake");
+    server_where(&mut list, groq).await;
+    let out = Request::SignOutOfProvider { account: account.clone(), provider: "groq".into() };
+    let left = signed_in(connection.request(&out).await.unwrap());
+    assert_eq!(left, ["openai", "github-copilot"]);
+    let signed_out = |server: &ServerInfo| {
+        let saved = server.agent_accounts.iter().find(|kept| kept.id == account.id).unwrap();
+        !groq(server) && saved.email.as_deref() == Some("OpenAI, GitHub Copilot")
+    };
+    server_where(&mut list, signed_out).await;
+
+    // OpenCode's own provider says which models it has a while after the sign-in.
+    assert!(matches!(start("opencode", "key", &[("key", "zen-1")]).await, Message::SignedIn { .. }));
+    let offered = |server: &ServerInfo| server.models.iter().any(|model| model.id == "opencode/paid-pickle");
+    server_where(&mut list, offered).await;
+}
+
+#[tokio::test]
+async fn opencode_compacts_writes_titles_and_says_what_each_cost() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    // What writes the title calls two commands first, which are refused.
+    let thread_id = opencode_thread(&harness, &connection, "Look around after two commands").await;
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.title == "Titled by OpenCode").await;
+    finished_transcript(&connection, &thread_id).await;
+    let written =
+        harness.recorded_requests("session").into_iter().find(|session| session["title"] == "Motile").unwrap();
+    assert_eq!(written["model"]["id"], "tiny-pickle-mini", "the lightest of the default model's provider");
+
+    let transcript = turn(&connection, &thread_id, "/compact").await;
+    assert!(transcript.items.iter().any(|item| matches!(item.kind, ItemKind::Compaction { .. })));
+    assert_eq!(transcript.turn_ends()[1].cost_usd, Some(0.02));
+}
+
+#[tokio::test]
+async fn a_title_is_written_though_what_its_writer_asked_was_missed() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let mut list = connection.follow(&Request::Subscribe).await.unwrap();
+    next(&mut list).await;
+    let thread_id = opencode_thread(&harness, &connection, "Look around after two unseen commands").await;
+    thread_where(&mut list, |thread| thread.id == thread_id && thread.title == "Titled by OpenCode").await;
+}
+
+#[tokio::test]
+async fn a_thread_goes_on_when_opencodes_server_crashes() {
+    let harness = Harness::start(fixture(Agent::OpenCode), "0").await;
+    let connection = harness.connect().await;
+    let thread_id = opencode_thread(&harness, &connection, "Crash").await;
+    let transcript = finished_transcript(&connection, &thread_id).await;
+    assert!(matches!(&transcript.errors()[..], [error] if error.starts_with("OpenCode stopped")));
+    let transcript = turn(&connection, &thread_id, "Look around").await;
+    assert_eq!(transcript.texts(), ["OpenCode here. You said: Look around"]);
+
+    send(&connection, Some(thread_id.clone()), None, "Crash once told").await;
+    while !harness.recorded_requests("prompt").iter().any(|prompt| prompt["text"] == "Crash once told") {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    steer(&connection, &thread_id, "Say pineapple").await;
+    let transcript = until_said(&connection, &thread_id, "OpenCode here. You said: Say pineapple").await;
+    let answers = transcript.texts().iter().filter(|text| text.ends_with("Say pineapple")).count();
+    assert_eq!(answers, 1, "what it hadn't read is given to it once: {:?}", transcript.texts());
 }

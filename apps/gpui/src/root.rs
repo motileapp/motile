@@ -238,6 +238,13 @@ impl Render for Root {
         let adding_server = crate::ui::modal::presented("add-server", adding_server, window, cx);
         let custom_snooze = crate::ui::modal::presented("custom-snooze", self.custom_snooze.clone(), window, cx);
         let sign_in_again = crate::ui::modal::presented("sign-in-again", self.sign_in_again.clone(), window, cx);
+        let adding_provider = crate::ui::modal::present_sheet(
+            "add-provider",
+            self.sign_in_again.as_ref().and_then(|sheet| sheet.read(cx).adding(cx)),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
         let updating_by_hand = crate::ui::modal::presented("update-by-hand", updating_by_hand, window, cx);
         let explaining_gateway_update =
             crate::ui::modal::presented("gateway-update", explaining_gateway_update, window, cx);
@@ -333,6 +340,7 @@ impl Render for Root {
                     }),
                 )
             })
+            .children(adding_provider)
             .when_some(updating_by_hand, |root, (request, leaving)| {
                 let (closes, returns) = (self.store.clone(), self.store.clone());
                 root.child(

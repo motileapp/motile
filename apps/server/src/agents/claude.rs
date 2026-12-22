@@ -1619,6 +1619,10 @@ mod tests {
             bot: None,
             gateway_token: None,
             config_folder: None,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
         };
         let arguments = arguments(&turn);
         let at = arguments.iter().position(|argument| argument == "--mcp-config").unwrap();
@@ -1687,6 +1691,10 @@ mod tests {
             bot: None,
             gateway_token: None,
             config_folder: None,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
         };
         let arguments = arguments(&turn);
         let after = |flag: &str| &arguments[arguments.iter().position(|argument| argument == flag).unwrap() + 1];
@@ -1744,6 +1752,10 @@ mod tests {
             bot: None,
             gateway_token: None,
             config_folder: None,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
         };
         let pointed = super::super::instructions(&turn(Some(&mcp)));
         assert!(pointed.contains("read the motile tool openui_guide"));
@@ -1771,6 +1783,10 @@ mod tests {
             mcp: None,
             gateway_token: None,
             config_folder,
+            skills: &[],
+            thread_id: "t1",
+            attachments_folder: "/files",
+            repeated: &[],
             bot: None,
         };
         let told = super::super::instructions(&turn(Some("/root/.motile/gateway/claude")));

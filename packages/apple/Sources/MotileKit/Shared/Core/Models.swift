@@ -46,10 +46,10 @@ struct Account: Equatable {
 }
 
 enum Agent: String, CaseIterable {
-    case claude, codex, antigravity
+    case claude, codex, antigravity, opencode
 
     /// The agents the gateway holds accounts of. Google allows Antigravity only through its own
-    /// sign-in on the server.
+    /// sign-in on the server, and OpenCode signs in to providers of its own.
     static let gatewayCases: [Agent] = [.claude, .codex]
 
     var name: String {
@@ -57,6 +57,7 @@ enum Agent: String, CaseIterable {
         case .claude: "Claude Code"
         case .codex: "Codex"
         case .antigravity: "Antigravity"
+        case .opencode: "OpenCode"
         }
     }
 }
@@ -96,6 +97,8 @@ struct ModelInfo: Equatable, Identifiable {
     let defaultEffort: String?
     /// The context windows it runs with, the smallest first. Empty when it has one.
     let contexts: [ModelContext]
+    /// Who serves it, by name, for an agent that runs the models of several providers: OpenCode.
+    let provider: String?
 
     init(json: JSON, shortNames: JSON?) {
         id = json.string("id")
@@ -106,6 +109,12 @@ struct ModelInfo: Equatable, Identifiable {
         efforts = json.strings("efforts")
         defaultEffort = json.optionalString("default_effort")
         contexts = json.objects("contexts").map(ModelContext.init(json:))
+        provider = json.optionalString("provider")
+    }
+
+    /// The name with its provider's, for a list of models without a section for each.
+    var nameWithProvider: String {
+        provider.map { "\(name) · \($0)" } ?? name
     }
 
     /// Whether `id` names it, under its own id or one of its context windows'.
@@ -222,10 +231,11 @@ struct AgentAccount: Equatable, Identifiable {
         case .claude: "CLAUDE_CONFIG_DIR"
         case .codex: "CODEX_HOME"
         case .antigravity: "GEMINI_HOME"
+        case .opencode: "XDG_DATA_HOME"
         }
     }
 
-    var usualFolder: String { "~/.\(folderName)" }
+    var usualFolder: String { agent == .opencode ? "~/.local/share" : "~/.\(folderName)" }
 
     /// What the agent's folders are called, as `~/.gemini` is Antigravity's.
     private var folderName: String { agent == .antigravity ? "gemini" : agent.rawValue }
@@ -242,12 +252,12 @@ struct AgentAccount: Equatable, Identifiable {
 
     /// What signs the account in, run on its server.
     var signInCommand: String {
-        switch agent {
-        case .claude, .codex:
-            let folder = folder.isEmpty ? "" : "\(folderVariable)=\(folder) "
-            return folder + (agent == .claude ? "claude auth login" : "codex login")
-        case .antigravity:
-            return "agy acp --login" + (folder.isEmpty ? "" : " --gemini-dir \(folder)")
+        let variable = folder.isEmpty ? "" : "\(folderVariable)=\(folder) "
+        return switch agent {
+        case .claude: variable + "claude auth login"
+        case .codex: variable + "codex login"
+        case .antigravity: "agy acp --login" + (folder.isEmpty ? "" : " --gemini-dir \(folder)")
+        case .opencode: variable + "opencode auth login"
         }
     }
 }
@@ -644,13 +654,13 @@ struct Server: Equatable, Identifiable {
     /// Whether it signs its agents' accounts in for the client.
     var signsInAccounts: Bool { protocolVersion >= 31 }
 
-    /// Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then
-    /// Antigravity's.
+    /// Whether it signs the agent's accounts in for the client, which it learned one agent at a time.
     func signsIn(_ agent: Agent) -> Bool {
         switch agent {
         case .claude: signsInAccounts
         case .codex: protocolVersion >= 42
         case .antigravity: protocolVersion >= 52
+        case .opencode: protocolVersion >= 65
         }
     }
 

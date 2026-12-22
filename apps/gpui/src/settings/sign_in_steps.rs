@@ -1,17 +1,17 @@
 //! Signing an agent's account in, as the Mac app's `AccountSignIn` and `SignInSteps` do: its server
-//! runs the CLI's sign-in and the user signs in on the page it links to. Claude Code's and
-//! Antigravity's pages show a code to paste here; Codex's takes the code shown here, and the sign-in
-//! finishes by itself once it was entered. Signing in saves the account too.
+//! runs the agent's sign-in and the user signs in on the page it links to, which ends with a code or
+//! an address to paste here, takes the code shown here, or finishes by itself. Signing in saves the
+//! account too.
 
 use std::rc::Rc;
 
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use motile_protocol::wire::{Agent, AgentAccount};
+use motile_protocol::wire::{Agent, AgentAccount, ProviderSignIn, SignInEnd};
 
 use crate::store::Store;
-use crate::store::settings::SignInLink;
+use crate::store::settings::{SignInLink, SignInStarted, SignedIn};
 use crate::theme::{IconSize, MONO_FONT, TextSize, colors};
 use crate::ui::{ActionButton, CommandBox, CopyButton, InputField, Spinner};
 
@@ -20,17 +20,15 @@ pub enum SignInStep {
     #[default]
     Idle,
     Starting,
-    /// `device_code` is the code to enter on the page, for Codex.
-    Waiting {
-        id: String,
-        url: String,
-        device_code: Option<String>,
-    },
+    Waiting(SignInLink),
     SignedIn(String),
 }
 
-/// What the server says while Codex waits for its code to be entered, which is asked again.
-const STILL_WAITING: &str = "Codex is still waiting";
+/// What the server says while a sign-in that finishes by itself waits for the user, which is asked
+/// again.
+const STILL_WAITING: &str = " is still waiting";
+/// How it ends what it says of a sign-in that is over.
+const OVER: &str = "Sign in again.";
 
 type Saved = Rc<dyn Fn(String, &mut App)>;
 type Run = Rc<dyn Fn(&mut Window, &mut App)>;
@@ -46,6 +44,8 @@ pub struct AccountSignIn {
     before: SignInStep,
     /// The code's field has just appeared, empty, and takes the keys.
     focus_code: bool,
+    /// Which start it is, so that the answer to one that was cancelled is let go.
+    starts: u64,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -65,19 +65,28 @@ impl AccountSignIn {
             code,
             before: SignInStep::Idle,
             focus_code: false,
+            starts: 0,
             _subscriptions: subscriptions,
         }
     }
 
     /// What to do on the page while the sign-in waits.
     pub fn waiting_caption(&self) -> Option<&'static str> {
-        match &self.step {
-            SignInStep::Waiting { device_code: None, .. } => Some("Sign in on the page, then paste the code it shows."),
-            SignInStep::Waiting { device_code: Some(_), .. } => {
-                Some("Sign in on the page and enter the code shown here.")
+        let SignInStep::Waiting(link) = &self.step else { return None };
+        Some(match (&link.device_code, link.ends_with) {
+            (Some(_), _) => "Sign in on the page and enter the code shown here.",
+            (None, SignInEnd::Code) => "Sign in on the page, then paste the code it shows.",
+            (None, SignInEnd::Address) => {
+                "Sign in on the page, then paste the address it ends on, even if that page doesn't open."
             }
-            _ => None,
-        }
+            (None, SignInEnd::Nothing) => "Sign in on the page. This finishes by itself.",
+        })
+    }
+
+    /// What the provider has the user know before they sign in on its page.
+    pub fn notice(&self) -> Option<&str> {
+        let SignInStep::Waiting(link) = &self.step else { return None };
+        link.notice.as_deref()
     }
 
     /// Whose page a sign-in of the agent opens.
@@ -86,6 +95,14 @@ impl AccountSignIn {
             Agent::Claude => "Claude's sign-in page",
             Agent::Codex => "OpenAI's sign-in page",
             Agent::Antigravity => "Google's sign-in page",
+            Agent::OpenCode => "the provider's sign-in page",
+        }
+    }
+
+    fn code_placeholder(&self) -> &'static str {
+        match &self.step {
+            SignInStep::Waiting(link) if link.ends_with == SignInEnd::Address => "Paste the address",
+            _ => "Paste the code",
         }
     }
 
@@ -98,7 +115,7 @@ impl AccountSignIn {
         if self.finishing {
             return false;
         }
-        if matches!(self.step, SignInStep::Waiting { device_code: Some(_), .. }) {
+        if matches!(&self.step, SignInStep::Waiting(link) if link.finishes_by_itself()) {
             return true;
         }
         !self.code.read(cx).value().trim().is_empty()
@@ -108,8 +125,15 @@ impl AccountSignIn {
         self.code.read(cx).focus_handle(cx).is_focused(window)
     }
 
-    /// Starts the sign-in; one that finishes by itself saves `account` and hands `saved` its id.
-    pub fn start(&mut self, account: AgentAccount, saved: impl Fn(String, &mut App) + 'static, cx: &mut Context<Self>) {
+    /// Starts the sign-in, to `provider` for an agent with several; one that finishes by itself
+    /// saves `account` and hands `saved` its id.
+    pub fn start(
+        &mut self,
+        account: AgentAccount,
+        provider: Option<ProviderSignIn>,
+        saved: impl Fn(String, &mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         if self.step == SignInStep::Starting {
             return;
         }
@@ -120,21 +144,37 @@ impl AccountSignIn {
         }
         self.step = SignInStep::Starting;
         let saved: Saved = Rc::new(saved);
-        let (this, server_id) = (cx.weak_entity(), self.server_id.clone());
-        self.store.update(cx, |store, _| {
-            store.start_agent_sign_in(account.clone(), &server_id, move |started, cx| {
-                let _ = this.update(cx, |sign_in, cx| {
-                    if sign_in.step != SignInStep::Starting {
-                        return;
-                    }
+        let (this, server_id, start) = (cx.weak_entity(), self.server_id.clone(), self.starts);
+        let store = self.store.downgrade();
+        self.store.update(cx, |answering, _| {
+            answering.start_agent_sign_in(account.clone(), provider, &server_id.clone(), move |started, cx| {
+                let current = this.upgrade().filter(|sign_in| sign_in.read(cx).starts == start);
+                let Some(sign_in) = current else {
+                    let link = match started {
+                        Ok(SignInStarted::Link(link)) => link,
+                        Ok(SignInStarted::Done(SignedIn { account, .. })) => return saved(account, cx),
+                        Err(_) => return,
+                    };
+                    // Once the store's answer is over.
+                    return cx.defer(move |cx| {
+                        let _ = store.update(cx, |store, _| store.cancel_agent_sign_in(&server_id, link.id));
+                    });
+                };
+                sign_in.update(cx, |sign_in, cx| {
                     match started {
-                        Ok(SignInLink { id, url, device_code }) => {
-                            let finishes = device_code.is_some();
-                            sign_in.step = SignInStep::Waiting { id, url, device_code };
+                        Ok(SignInStarted::Link(link)) => {
+                            let finishes = link.finishes_by_itself();
+                            sign_in.step = SignInStep::Waiting(link);
                             sign_in.focus_code = !finishes;
                             if finishes {
                                 sign_in.finish_later(account, saved, cx);
+                            } else {
+                                sign_in.watch_later(account, saved, cx);
                             }
+                        }
+                        Ok(SignInStarted::Done(SignedIn { account, who })) => {
+                            saved(account, cx);
+                            sign_in.step = SignInStep::SignedIn(who);
                         }
                         Err(message) => sign_in.fail(message),
                     }
@@ -145,8 +185,8 @@ impl AccountSignIn {
         cx.notify();
     }
 
-    /// Hands the code to the sign-in, or waits for Codex's to be entered, and saves `account` with
-    /// it; `saved` gets the saved account's id.
+    /// Hands what the page ended with to the sign-in, or waits for one that finishes by itself, and
+    /// saves `account` with it; `saved` gets the saved account's id.
     pub fn finish(
         &mut self,
         account: AgentAccount,
@@ -157,28 +197,28 @@ impl AccountSignIn {
     }
 
     fn finish_with(&mut self, account: AgentAccount, saved: Saved, cx: &mut Context<Self>) {
-        let SignInStep::Waiting { id, device_code, .. } = &self.step else { return };
+        let SignInStep::Waiting(link) = &self.step else { return };
         if !self.can_finish(cx) {
             return;
         }
-        let (id, waits) = (id.clone(), device_code.is_some());
-        let code = self.code.read(cx).value().trim().to_string();
+        let (id, waits) = (link.id.clone(), link.finishes_by_itself());
+        let code = if waits { String::new() } else { self.code.read(cx).value().trim().to_string() };
         self.finishing = true;
         self.error = None;
         let (this, server_id, waiting) = (cx.weak_entity(), self.server_id.clone(), id.clone());
         self.store.update(cx, |store, _| {
             store.finish_agent_sign_in(&server_id, id, code, account.clone(), move |signed_in, cx| {
                 let _ = this.update(cx, |sign_in, cx| {
-                    if !matches!(&sign_in.step, SignInStep::Waiting { id, .. } if *id == waiting) {
+                    if !matches!(&sign_in.step, SignInStep::Waiting(link) if link.id == waiting) {
                         return;
                     }
                     sign_in.finishing = false;
                     match signed_in {
-                        Err(message) if waits && message.starts_with(STILL_WAITING) => {
+                        Err(message) if waits && message.contains(STILL_WAITING) => {
                             sign_in.finish_later(account, saved, cx)
                         }
-                        Ok((id, who)) => {
-                            saved(id, cx);
+                        Ok(SignedIn { account, who }) => {
+                            saved(account, cx);
                             sign_in.step = SignInStep::SignedIn(who);
                         }
                         Err(message) => sign_in.refuse(message),
@@ -190,7 +230,46 @@ impl AccountSignIn {
         cx.notify();
     }
 
-    /// Asks again once the store's answer is over, as Codex's sign-in waits for its code.
+    /// Waits for a page whose address opens after all, as in a browser on the server itself, while
+    /// it can still be pasted.
+    fn watch(&self, account: AgentAccount, saved: Saved, cx: &mut Context<Self>) {
+        let SignInStep::Waiting(link) = &self.step else { return };
+        if link.finishes_by_itself() || link.ends_with != SignInEnd::Address {
+            return;
+        }
+        let (id, this, server_id) = (link.id.clone(), cx.weak_entity(), self.server_id.clone());
+        let waiting = id.clone();
+        self.store.update(cx, |store, _| {
+            store.finish_agent_sign_in(&server_id, id, String::new(), account.clone(), move |signed_in, cx| {
+                let _ = this.update(cx, |sign_in, cx| {
+                    if !matches!(&sign_in.step, SignInStep::Waiting(link) if link.id == waiting) {
+                        return;
+                    }
+                    match signed_in {
+                        Err(message) if message.contains(STILL_WAITING) => sign_in.watch_later(account, saved, cx),
+                        Ok(SignedIn { account, who }) => {
+                            saved(account, cx);
+                            sign_in.step = SignInStep::SignedIn(who);
+                            sign_in.finishing = false;
+                            sign_in.error = None;
+                        }
+                        Err(message) if !sign_in.finishing && message.ends_with(OVER) => sign_in.refuse(message),
+                        Err(_) => {}
+                    }
+                    cx.notify();
+                });
+            })
+        });
+    }
+
+    fn watch_later(&self, account: AgentAccount, saved: Saved, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = this.update(cx, |sign_in, cx| sign_in.watch(account, saved, cx));
+        });
+    }
+
+    /// Asks once the store's answer is over, for a sign-in that finishes by itself.
     fn finish_later(&self, account: AgentAccount, saved: Saved, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         cx.defer(move |cx| {
@@ -201,7 +280,7 @@ impl AccountSignIn {
     /// A sign-in that is over says so; one refused for the account it would save waits for the
     /// code again.
     fn refuse(&mut self, message: String) {
-        if !message.ends_with("Sign in again.") {
+        if !message.ends_with(OVER) {
             self.error = Some(message);
             return;
         }
@@ -210,14 +289,32 @@ impl AccountSignIn {
 
     /// Stops a sign-in that waits for its code, as closing the sheet or changing the folder does.
     pub fn cancel(&mut self, cx: &mut App) {
-        if let SignInStep::Waiting { id, .. } = &self.step {
-            let (server_id, id) = (self.server_id.clone(), id.clone());
+        self.starts += 1;
+        if let SignInStep::Waiting(link) = &self.step {
+            let (server_id, id) = (self.server_id.clone(), link.id.clone());
             self.store.update(cx, |store, _| store.cancel_agent_sign_in(&server_id, id));
         }
         self.step = SignInStep::Idle;
         self.before = SignInStep::Idle;
         self.finishing = false;
         self.error = None;
+    }
+
+    /// Its answer, or the user on its page, is still waited for.
+    pub fn pending(&self) -> bool {
+        matches!(self.step, SignInStep::Starting | SignInStep::Waiting(_))
+    }
+
+    /// Stops a sign-in that hasn't finished and forgets why the last one failed, as going back from
+    /// its page does: who was signed in before still is.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        if self.pending() {
+            let before = self.before.clone();
+            self.cancel(cx);
+            self.step = before;
+        }
+        self.error = None;
+        cx.notify();
     }
 
     fn fail(&mut self, message: String) {
@@ -273,20 +370,27 @@ impl RenderOnce for SignInSteps {
         let focus = self.sign_in.update(cx, |sign_in, _| std::mem::take(&mut sign_in.focus_code));
         let code = self.sign_in.read(cx).code.clone();
         if focus {
+            let placeholder = self.sign_in.read(cx).code_placeholder();
             code.update(cx, |code, cx| {
+                code.set_placeholder(placeholder, window, cx);
                 code.set_value("", window, cx);
                 code.focus(window, cx);
             });
         }
         let c = colors(cx);
         let sign_in = self.sign_in.read(cx);
-        if let SignInStep::Waiting { url, device_code, .. } = &sign_in.step {
-            let link = CommandBox::new("sign-in-link", Some(url.clone())).link(url.clone());
-            let steps = div().flex().flex_col().gap(px(6.)).child(link);
-            if let Some(device_code) = device_code {
+        if let SignInStep::Waiting(link) = &sign_in.step {
+            let page = CommandBox::new("sign-in-link", Some(link.url.clone())).link(link.url.clone());
+            let steps = div().flex().flex_col().gap(px(6.)).child(page);
+            if let Some(device_code) = &link.device_code {
                 return steps
                     .child(div().py(px(6.)).child(DeviceCode(device_code.clone().into())))
-                    .child(div().px(px(4.)).child(WaitingForCode))
+                    .child(div().px(px(4.)).child(waiting("Waiting for you to enter the code")))
+                    .into_any_element();
+            }
+            if link.finishes_by_itself() {
+                return steps
+                    .child(div().px(px(4.)).py(px(6.)).child(waiting("Waiting for you to sign in")))
                     .into_any_element();
             }
             let finish = self.finish.clone();
@@ -328,7 +432,7 @@ impl RenderOnce for SignInSteps {
     }
 }
 
-/// The code Codex's sign-in shows, to enter on its page, with the way to copy it.
+/// The code a sign-in shows, to enter on its page, with the way to copy it.
 #[derive(IntoElement)]
 struct DeviceCode(SharedString);
 
@@ -355,11 +459,15 @@ impl RenderOnce for DeviceCode {
     }
 }
 
-/// What a sign-in that finishes by itself shows while it waits.
-#[derive(IntoElement)]
-struct WaitingForCode;
+/// What a sign-in shows while it waits.
+pub fn waiting(words: &'static str) -> impl IntoElement {
+    WaitingFor(words)
+}
 
-impl RenderOnce for WaitingForCode {
+#[derive(IntoElement)]
+struct WaitingFor(&'static str);
+
+impl RenderOnce for WaitingFor {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         div()
             .flex()
@@ -368,6 +476,6 @@ impl RenderOnce for WaitingForCode {
             .text_size(TextSize::Sm)
             .text_color(colors(cx).muted_foreground)
             .child(Spinner::new(IconSize::Md).render(cx))
-            .child("Waiting for you to enter the code")
+            .child(self.0)
     }
 }

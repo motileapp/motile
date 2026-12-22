@@ -209,12 +209,12 @@ impl Store {
 
     /// The models the composer offers. A thread on a server from before accounts stays with its
     /// agent.
-    pub fn composer_models(&self, scope: &ComposerScope) -> Vec<ModelInfo> {
+    pub fn composer_models(&self, scope: &ComposerScope) -> Vec<&ModelInfo> {
         let Some(server) = self.composer_server(scope) else { return Vec::new() };
         let Some(thread) = self.composer_thread(scope).filter(|_| !server.switches_accounts()) else {
-            return server.models.clone();
+            return server.models.iter().collect();
         };
-        server.models.iter().filter(|model| model.agent == thread.agent).cloned().collect()
+        server.models.iter().filter(|model| model.agent == thread.agent).collect()
     }
 
     /// The id of the account the thread works with, or the draft starts with.
@@ -238,12 +238,9 @@ impl Store {
     pub fn composer_model(&self, scope: &ComposerScope) -> Option<ModelInfo> {
         let id = self.composer_model_id(scope);
         let agent = self.composer_thread(scope).map(|thread| thread.agent);
-        let offered: Vec<ModelInfo> = self
-            .composer_models(scope)
-            .into_iter()
-            .filter(|model| agent.is_none_or(|agent| model.agent == agent))
-            .collect();
-        Server::model(id.as_deref(), self.composer_account_id(scope), &offered).cloned()
+        let offered =
+            self.composer_models(scope).into_iter().filter(|model| agent.is_none_or(|agent| model.agent == agent));
+        Server::model(id.as_deref(), self.composer_account_id(scope), offered).cloned()
     }
 
     /// The account of the composer's model's agent the thread works with.
@@ -278,7 +275,7 @@ impl Store {
     /// What the model picker lists for the composer, as `model_choices` gives them.
     pub fn composer_choices(&self, scope: &ComposerScope) -> Vec<ModelChoices> {
         let Some(server) = self.composer_server(scope) else { return Vec::new() };
-        model_choices(server, &self.composer_models(scope))
+        model_choices(server, self.composer_models(scope))
     }
 
     /// The effort the thread or the draft runs at: "" where the agent applies its own default.
@@ -321,15 +318,17 @@ impl Store {
     }
 }
 
-/// An account in the model picker: its agent's name, its own where its agent has more than one,
-/// the account, and the models it runs.
+/// A section of the model picker: its agent's name or its models' provider's, its account's name
+/// where the agent has more than one, the account, and the models it runs.
 pub type ModelChoices = (String, Option<String>, AgentAccount, Vec<ModelInfo>);
 
 /// What the model picker lists of the server's `models`: each account with its agent's models,
-/// titled with its agent's name, and named when its agent has more than one. Each agent's account
-/// that a new thread would start on comes first. The Gateway account goes unnamed, as the
-/// gateway's symbol follows its title.
-pub fn model_choices(server: &Server, models: &[ModelInfo]) -> Vec<ModelChoices> {
+/// titled with its agent's name, and named when its agent has more than one. The models of an agent
+/// with several providers are listed by provider, titled with its name. Each agent's account that a
+/// new thread would start on comes first. The Gateway account goes unnamed, as the gateway's symbol
+/// follows its title.
+pub fn model_choices<'a>(server: &Server, models: impl IntoIterator<Item = &'a ModelInfo>) -> Vec<ModelChoices> {
+    let models: Vec<&ModelInfo> = models.into_iter().collect();
     let place = |account: &&AgentAccount| {
         server.accounts_by_room.iter().position(|id| id == &account.id).unwrap_or(server.accounts_by_room.len())
     };
@@ -341,11 +340,22 @@ pub fn model_choices(server: &Server, models: &[ModelInfo]) -> Vec<ModelChoices>
             accounts.sort_by_key(place);
             accounts
         })
-        .map(|account| {
+        .flat_map(|account| {
             let several = server.accounts(account.agent).len() > 1;
             let name = (several && !account.gateway).then(|| account.name.clone());
-            let offered = models.iter().filter(|model| model.runs_under(account)).cloned().collect();
-            (agent_name(account.agent).to_string(), name, account.clone(), offered)
+            let offered: Vec<&ModelInfo> = models.iter().copied().filter(|model| model.runs_under(account)).collect();
+            let mut providers: Vec<Option<&str>> = Vec::new();
+            for model in &offered {
+                if !providers.contains(&model.provider.as_deref()) {
+                    providers.push(model.provider.as_deref());
+                }
+            }
+            let section = |provider: Option<&str>| {
+                let title = provider.unwrap_or_else(|| agent_name(account.agent)).to_string();
+                let models = offered.iter().filter(|model| model.provider.as_deref() == provider);
+                (title, name.clone(), account.clone(), models.map(|model| (*model).clone()).collect())
+            };
+            providers.into_iter().map(section).collect::<Vec<_>>()
         })
         .collect()
 }

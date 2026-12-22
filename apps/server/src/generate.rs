@@ -12,8 +12,10 @@ use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
 use crate::agents::environment::Environment;
-use crate::agents::{ModelUsage, claude};
+use crate::agents::{ModelUsage, claude, opencode};
 
+/// The agents that write, the one that does when none is picked first.
+pub const WRITERS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::OpenCode];
 const TIMEOUT: Duration = Duration::from_secs(180);
 const CLAUDE_MODEL: &str = "claude-haiku-4-5";
 /// What Claude Code runs as its newest Sonnet, whichever that is.
@@ -62,7 +64,22 @@ pub async fn ask(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Resul
         Agent::Claude => ask_claude(writer, prompt, schema).await,
         Agent::Codex => ask_codex(writer, prompt, schema).await,
         Agent::Antigravity => anyhow::bail!("Antigravity doesn't write for Motile."),
+        Agent::OpenCode => ask_opencode(writer, prompt, schema).await,
     }
+}
+
+/// OpenCode takes no schema, so it is told it.
+async fn ask_opencode(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
+    let folder = TempFolder::new("motile-ask-")?;
+    let prompt = format!(
+        "{prompt}\n\nAnswer with only a JSON object that matches this JSON schema, with no other text and without \
+         using any tool:\n{schema}"
+    );
+    let (model, effort) = (writer.model.as_deref(), writer.effort.as_deref());
+    let written = opencode::write::text(&writer.environment, folder.path(), model, effort, &prompt);
+    let (answer, spent) = written.await?;
+    writer.spend(spent);
+    json_in(&answer).ok_or_else(|| anyhow::anyhow!("opencode answered without JSON"))
 }
 
 async fn ask_claude(writer: &Writer, prompt: &str, schema: &Value) -> anyhow::Result<Value> {
@@ -139,11 +156,23 @@ fn codex_usage(events: &str, model: String) -> Option<ModelUsage> {
     Some(ModelUsage { model, tokens, cost_usd: None })
 }
 
-/// The lightest model Codex lists for the account, which is plenty for a title.
-pub fn small_codex_model(models: &[ModelInfo], account: &AgentAccount) -> Option<String> {
-    let listed = models.iter().filter(|model| model.agent == Agent::Codex && model.account == account.id);
-    let small = listed.filter(|model| ["luna", "mini", "nano"].iter().any(|hint| model.id.contains(hint)));
-    small.map(|model| model.id.clone()).next()
+/// The lightest model Codex lists for the account, or OpenCode of the provider it runs by default,
+/// which is plenty for a title. Claude Code's needs no looking up.
+pub fn small_model(models: &[ModelInfo], account: &AgentAccount) -> Option<String> {
+    let hints: &[&str] = match account.agent {
+        Agent::Claude | Agent::Antigravity => return None,
+        Agent::Codex => &["luna", "mini", "nano"],
+        Agent::OpenCode => &["haiku", "luna", "mini", "nano", "flash", "lite", "small"],
+    };
+    let of_account = |model: &&ModelInfo| model.agent == account.agent && model.account == account.id;
+    let provider = models.iter().find(of_account)?.provider.as_deref();
+    let mut listed = models.iter().filter(of_account).filter(|model| model.provider.as_deref() == provider);
+    // Whole words, as "gemini" holds "mini".
+    let light = |model: &&ModelInfo| {
+        let mut words = model.id.split(|character: char| !character.is_ascii_alphanumeric());
+        words.any(|word| hints.contains(&word))
+    };
+    listed.find(light).map(|model| model.id.clone())
 }
 
 /// What cleans up a dictation unless the user picks: the account's newest Sonnet at medium effort
@@ -151,6 +180,7 @@ pub fn small_codex_model(models: &[ModelInfo], account: &AgentAccount) -> Option
 /// newest Sonnet at its own effort, or Codex's lightest model.
 pub fn dictation_model(models: &[ModelInfo], account: &AgentAccount) -> (Option<String>, Option<String>) {
     let (family, effort) = match account.agent {
+        Agent::OpenCode => return (small_model(models, account), None),
         Agent::Codex => ("sol", "low"),
         _ => ("sonnet", "medium"),
     };
@@ -161,7 +191,7 @@ pub fn dictation_model(models: &[ModelInfo], account: &AgentAccount) -> (Option<
             let takes = model.efforts.iter().any(|offered| offered == effort);
             (Some(model.id.clone()), takes.then(|| effort.to_string()))
         }
-        None if account.agent == Agent::Codex => (small_codex_model(models, account), None),
+        None if account.agent == Agent::Codex => (small_model(models, account), None),
         None => (Some(CLAUDE_SONNET.to_string()), None),
     }
 }
@@ -238,6 +268,7 @@ mod tests {
             efforts: efforts.iter().map(|effort| effort.to_string()).collect(),
             default_effort: None,
             contexts: Vec::new(),
+            provider: None,
         };
         let account = |agent: Agent| -> AgentAccount {
             serde_json::from_value(
@@ -265,6 +296,28 @@ mod tests {
         );
         assert_eq!(pick(dictation_model(&older, &codex)), ("gpt-6-luna".into(), String::new()), "no Sol listed");
         assert_eq!(pick(dictation_model(&[], &claude)), ("sonnet".into(), String::new()), "nothing listed");
+    }
+
+    #[test]
+    fn opencode_writes_with_a_light_model_of_the_provider_it_runs_on() {
+        let model = |id: &str, provider: &str| ModelInfo {
+            id: id.into(),
+            name: id.into(),
+            agent: Agent::OpenCode,
+            account: "opencode".into(),
+            efforts: vec![],
+            default_effort: None,
+            contexts: Vec::new(),
+            provider: Some(provider.into()),
+        };
+        let account: AgentAccount = serde_json::from_value(
+            serde_json::json!({"id": "opencode", "agent": Agent::OpenCode, "name": "", "folder": ""}),
+        )
+        .unwrap();
+        let other = model("openai/gpt-6-luna", "OpenAI");
+        let listed = [model("google/gemini-4-pro", "Google"), other.clone(), model("google/gemini-4-flash", "Google")];
+        assert_eq!(small_model(&listed, &account).as_deref(), Some("google/gemini-4-flash"));
+        assert_eq!(small_model(&[model("google/gemini-4-pro", "Google"), other], &account), None);
     }
 
     #[test]

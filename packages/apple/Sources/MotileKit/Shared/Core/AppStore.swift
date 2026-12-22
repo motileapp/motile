@@ -2009,12 +2009,10 @@ final class AppStore {
     /// What the composer's model menu lists: each account with its agent's models, titled with
     /// its agent's name, and named when its agent has more than one.
     /// The Gateway account goes unnamed, as the gateway's symbol follows its title.
-    func composerChoices(_ scope: ComposerScope) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
+    func composerChoices(_ scope: ComposerScope) -> [ModelChoices] {
         let (server, models) = (composerServer(scope), composerModels(scope))
-        return composerAccounts(scope).map { account in
-            let several = (server?.accounts(of: account.agent).count ?? 0) > 1
-            let name = several && !account.gateway ? account.name : nil
-            return (account.agent.name, name, account, models.filter { $0.runs(under: account) })
+        return composerAccounts(scope).flatMap { account in
+            ModelChoices.of(account, amongSeveral: (server?.accounts(of: account.agent).count ?? 0) > 1, offering: models)
         }
     }
 
@@ -3669,7 +3667,7 @@ final class AppStore {
             command["now"] = steers
         } else {
             guard let draft = selectedDraft, let project = project(draft.projectID), let model = composerModel else {
-                errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."
+                errorMessage = "No agent is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
                 return
             }
             var settings: JSON = [

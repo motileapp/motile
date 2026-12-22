@@ -354,7 +354,7 @@ impl Store {
             let project = draft.as_ref().and_then(|draft| self.project(draft.project_id.as_deref()).cloned());
             let (Some(draft), Some(project), Some(model)) = (draft, project, self.composer_model(&main)) else {
                 self.fail(
-                    "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again.",
+                    "No agent is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again.",
                 );
                 return;
             };

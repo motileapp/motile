@@ -116,6 +116,7 @@ public enum SharedTokens {
     public static let markupInk: (light: UInt32, dark: UInt32) = (0x1c1d22, 0x1c1d22)
     public static let claude: (light: UInt32, dark: UInt32) = (0xd97757, 0xd97757)
     public static let openai: (light: UInt32, dark: UInt32) = (0x22242b, 0xd0d2d9)
+    public static let opencode: (light: UInt32, dark: UInt32) = (0x22242b, 0xd0d2d9)
     public static let antigravity: (light: UInt32, dark: UInt32) = (0x3186ff, 0x3186ff)
     public static let antigravityYellow: (light: UInt32, dark: UInt32) = (0xffe432, 0xffe432)
     public static let antigravityLemon: (light: UInt32, dark: UInt32) = (0xffee48, 0xffee48)
@@ -180,6 +181,7 @@ public enum SharedTokens {
     public static let chipTintOpacity: (light: CGFloat, dark: CGFloat) = (0.05, 0.07)
     public static let chipTintLitOpacity: (light: CGFloat, dark: CGFloat) = (0.12, 0.14)
     public static let chipEdgeOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.1)
+    public static let opencodeFillOpacity: (light: CGFloat, dark: CGFloat) = (0.1, 0.3)
 }
 
 /// How large text is, as on the Mac.

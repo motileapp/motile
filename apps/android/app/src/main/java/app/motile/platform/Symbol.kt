@@ -40,11 +40,12 @@ enum class Symbol(val character: String?) {
     ChevronLeft("\uE06E"),
     ChevronRight("\uE06F"),
     ChevronUp("\uE070"),
-    /** Claude's, OpenAI's, Antigravity's and GitHub's logos, which Lucide doesn't have. */
+    /** Claude's, OpenAI's, Antigravity's, OpenCode's and GitHub's logos, which Lucide doesn't have. */
     Claude(null),
     OpenAI(null),
     Antigravity(null),
     AntigravityMark(null),
+    OpenCode(null),
     GitHub(null),
     /** The cloud providers dictation sends to: Simple Icons' (CC0) ElevenLabs, and Lobe Icons' (MIT, LICENSE-lobe-icons) Grok and OpenRouter. */
     Grok(null),

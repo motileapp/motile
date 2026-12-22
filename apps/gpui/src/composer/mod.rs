@@ -511,7 +511,7 @@ impl Composer {
             return format!("Waiting for {}", server.short_name);
         }
         if server.models.is_empty() && server.known {
-            return "Install Claude Code, Codex or Antigravity".into();
+            return "Install Claude Code, Codex, Antigravity or OpenCode".into();
         }
         if store.asking(scope).is_some() {
             return "Type your own answer".into();

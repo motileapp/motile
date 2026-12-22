@@ -70,23 +70,17 @@ extension AppStore {
     }
 
     /// The bot's choices by account, as the composer's picker lists them.
-    func botPickerChoices(_ bot: BotInfo) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
+    func botPickerChoices(_ bot: BotInfo) -> [ModelChoices] {
         guard let server = server(bot.serverID) else { return [] }
         return botPickerChoices(on: server, agents: server.switchesAccounts ? Agent.allCases : [bot.agent])
     }
 
     /// The models of the agents' accounts on the server, by account, as the composer's picker lists them.
-    func botPickerChoices(on server: Server, agents: [Agent]) -> [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] {
-        var choices: [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])] = []
-        for agent in agents {
+    func botPickerChoices(on server: Server, agents: [Agent]) -> [ModelChoices] {
+        agents.flatMap { agent in
             let accounts = server.accounts(of: agent)
-            for account in accounts {
-                let models = server.models.filter { $0.runs(under: account) }
-                guard !models.isEmpty else { continue }
-                choices.append((agent.name, accounts.count > 1 && !account.gateway ? account.name : nil, account, models))
-            }
+            return accounts.flatMap { ModelChoices.of($0, amongSeveral: accounts.count > 1, offering: server.models) }
         }
-        return choices
     }
 
     func botModelChoice(_ bot: BotInfo, among choices: [BotModelChoice]) -> BotModelChoice? {

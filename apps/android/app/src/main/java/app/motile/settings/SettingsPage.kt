@@ -490,7 +490,7 @@ private fun SettingsGroups.writers(id: String, purpose: WriterPurpose, servers: 
 private fun SettingsRows.writerRows(server: Server, purpose: WriterPurpose, store: AppStore, navigator: SettingsNavigator) {
     val pick = server.writer(purpose)
     row {
-        val options = listOf<Pair<String, String?>>("Automatic" to null) + server.writerModels.map { it.name to it.id }
+        val options = remember(server.models) { listOf<Pair<String, String?>>("Automatic" to null) + server.writerModels.map { it.nameWithProvider to it.id } }
         SettingsPicker("Model", options, pick.model) { store.setWriter(purpose, it, pick.effort, server) }
     }
     if (!server.picksWriters) return

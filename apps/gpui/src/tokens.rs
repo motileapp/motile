@@ -119,6 +119,7 @@ pub struct Tokens {
     pub markup_ink: Hsla,
     pub claude: Hsla,
     pub openai: Hsla,
+    pub opencode: Hsla,
     pub antigravity: Hsla,
     pub antigravity_yellow: Hsla,
     pub antigravity_lemon: Hsla,
@@ -276,6 +277,7 @@ impl Tokens {
             markup_ink: hex(0x1c1d22),
             claude: hex(0xd97757),
             openai: hex(0x22242b),
+            opencode: hex(0x22242b),
             antigravity: hex(0x3186ff),
             antigravity_yellow: hex(0xffe432),
             antigravity_lemon: hex(0xffee48),
@@ -433,6 +435,7 @@ impl Tokens {
             markup_ink: hex(0x1c1d22),
             claude: hex(0xd97757),
             openai: hex(0xd0d2d9),
+            opencode: hex(0xd0d2d9),
             antigravity: hex(0x3186ff),
             antigravity_yellow: hex(0xffe432),
             antigravity_lemon: hex(0xffee48),
@@ -591,6 +594,7 @@ impl Tokens {
             "markup-ink" => self.markup_ink,
             "claude" => self.claude,
             "openai" => self.openai,
+            "opencode" => self.opencode,
             "antigravity" => self.antigravity,
             "antigravity-yellow" => self.antigravity_yellow,
             "antigravity-lemon" => self.antigravity_lemon,
@@ -667,6 +671,7 @@ pub enum Opacity {
     ChipTint,
     ChipTintLit,
     ChipEdge,
+    OpencodeFill,
 }
 
 impl Opacity {
@@ -696,6 +701,7 @@ impl Opacity {
             Opacity::ChipTint => 0.05,
             Opacity::ChipTintLit => 0.12,
             Opacity::ChipEdge => 0.1,
+            Opacity::OpencodeFill => 0.1,
         }
     }
 
@@ -725,6 +731,7 @@ impl Opacity {
             Opacity::ChipTint => 0.07,
             Opacity::ChipTintLit => 0.14,
             Opacity::ChipEdge => 0.1,
+            Opacity::OpencodeFill => 0.3,
         }
     }
 }

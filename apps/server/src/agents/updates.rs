@@ -93,6 +93,8 @@ pub fn install_command(agent: Agent) -> &'static str {
         Agent::Claude => "irm https://claude.ai/install.ps1 | iex",
         Agent::Codex => "irm https://chatgpt.com/codex/install.ps1 | iex",
         Agent::Antigravity => "irm https://antigravity.google/cli/install.ps1 | iex",
+        // For Git Bash: its makers publish none for PowerShell.
+        Agent::OpenCode => "curl -fsSL https://opencode.ai/v2/install | bash",
     }
 }
 
@@ -103,6 +105,7 @@ pub fn install_command(agent: Agent) -> &'static str {
         Agent::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
         Agent::Codex => "curl -fsSL https://chatgpt.com/codex/install.sh | sh",
         Agent::Antigravity => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        Agent::OpenCode => "curl -fsSL https://opencode.ai/v2/install | bash",
     }
 }
 
@@ -127,6 +130,7 @@ fn package(agent: Agent) -> Option<&'static str> {
         Agent::Claude => Some("@anthropic-ai/claude-code"),
         Agent::Codex => Some("@openai/codex"),
         Agent::Antigravity => None,
+        Agent::OpenCode => Some("@opencode/cli"),
     }
 }
 
@@ -152,6 +156,7 @@ fn origin(agent: Agent, real: &str) -> Option<Origin> {
         Agent::Codex => real.contains("/.codex/packages/standalone/"),
         // Its makers only publish their installer, which puts the program itself in place.
         Agent::Antigravity => true,
+        Agent::OpenCode => real.contains("/.opencode/bin/"),
     };
     own.then_some(Origin::Own)
 }
@@ -170,7 +175,7 @@ pub fn update_command(agent: Agent, path: Option<&Path>, home: &str) -> Option<S
         return windows_update_command(agent, path, origin);
     }
     Some(match origin {
-        Origin::Own => format!("{} update", shell_word(&path.to_string_lossy(), home)),
+        Origin::Own => format!("{} {}", shell_word(&path.to_string_lossy(), home), updates_itself(agent)),
         Origin::Npm { prefix } => {
             format!("npm install -g --prefix {} {}@latest", shell_word(&prefix, home), package(agent)?)
         }
@@ -180,6 +185,14 @@ pub fn update_command(agent: Agent, path: Option<&Path>, home: &str) -> Option<S
         Origin::Homebrew { name, cask: true } => format!("brew update --quiet && brew upgrade --cask {name}"),
         Origin::Homebrew { name, cask: false } => format!("brew update --quiet && brew upgrade {name}"),
     })
+}
+
+/// What has a CLI of its makers' installer update itself.
+fn updates_itself(agent: Agent) -> &'static str {
+    match agent {
+        Agent::Claude | Agent::Codex | Agent::Antigravity => "update",
+        Agent::OpenCode => "upgrade",
+    }
 }
 
 /// An npm install on Windows, told by the package beside the `.cmd` npm puts on `PATH`, which
@@ -194,7 +207,7 @@ fn npm_shim(agent: Agent, path: &Path) -> Option<Origin> {
 /// What updates the CLI on Windows, as PowerShell reads it.
 fn windows_update_command(agent: Agent, path: &Path, origin: Origin) -> Option<String> {
     Some(match origin {
-        Origin::Own => format!("& {} update", powershell_word(&path.to_string_lossy())),
+        Origin::Own => format!("& {} {}", powershell_word(&path.to_string_lossy()), updates_itself(agent)),
         Origin::Npm { prefix } => {
             format!("npm install -g --prefix {} {}@latest", powershell_word(&prefix), package(agent)?)
         }
@@ -256,9 +269,10 @@ pub async fn latest(agent: Agent, path: Option<&Path>) -> anyhow::Result<String>
                 .text()
                 .await?
         }
-        Agent::Codex => {
-            let json: serde_json::Value =
-                client.get("https://registry.npmjs.org/@openai/codex/latest").send().await?.json().await?;
+        Agent::Codex | Agent::OpenCode => {
+            let package = package(agent).unwrap_or_default();
+            let url = format!("https://registry.npmjs.org/{package}/latest");
+            let json: serde_json::Value = client.get(url).send().await?.json().await?;
             json["version"].as_str().unwrap_or_default().to_string()
         }
         Agent::Antigravity => {
@@ -311,10 +325,21 @@ fn installer_shell(command: &str) -> Command {
     shell
 }
 
-/// PowerShell, which the agents' Windows installers are written for, with what it prints in UTF-8.
+/// PowerShell, which the other agents' Windows installers are written for, with what it prints in UTF-8.
 #[cfg(windows)]
 fn installer_shell(command: &str) -> Command {
+    if command == install_command(Agent::OpenCode) {
+        return bash_installer(&format!("({command}) 2>&1"));
+    }
     crate::platform::powershell_script(&format!("& {{ {command} }} *>&1"))
+}
+
+/// An installer for Git Bash, which every Windows server has Git for Windows for.
+#[cfg(windows)]
+pub fn bash_installer(script: &str) -> Command {
+    let mut bash = crate::platform::command(crate::platform::git_bash().unwrap_or_else(|| "bash".into()));
+    bash.args(["-lc", script]);
+    bash
 }
 
 /// Runs `command` with the login shell's variables. The error says why, with the end of what it
@@ -385,6 +410,12 @@ mod tests {
             ),
             (Agent::Antigravity, "/Users/ada/.local/bin/agy", Some(Origin::Own)),
             (Agent::Claude, "/usr/local/bin/claude", None),
+            (Agent::OpenCode, "/Users/ada/.opencode/bin/opencode", Some(Origin::Own)),
+            (
+                Agent::OpenCode,
+                "/opt/homebrew/Cellar/opencode/2.6.6/bin/opencode",
+                Some(Origin::Homebrew { name: "opencode".to_string(), cask: false }),
+            ),
         ];
         for (agent, real, expected) in cases {
             assert_eq!(origin(agent, real), expected, "{real}");

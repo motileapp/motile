@@ -120,6 +120,8 @@ pub enum MessageAvatar {
     Claude,
     Codex,
     Antigravity,
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl MessageAvatar {
@@ -128,6 +130,7 @@ impl MessageAvatar {
             Actor::Agent { agent: Agent::Claude, .. } => Self::Claude,
             Actor::Agent { agent: Agent::Codex, .. } => Self::Codex,
             Actor::Agent { agent: Agent::Antigravity, .. } => Self::Antigravity,
+            Actor::Agent { agent: Agent::OpenCode, .. } => Self::OpenCode,
             Actor::Server { .. } | Actor::User { .. } | Actor::Bot { .. } | Actor::Unknown => Self::None,
         }
     }
@@ -1154,7 +1157,15 @@ impl Transcript {
                     let spans = highlight::highlight(&tool.input_language, &tool.input);
                     (tool.name, tool.input, spans, "Allow", "Refuse")
                 }
-                _ => (tool.name, tool.target, Spans::default(), "Allow", "Refuse"),
+                _ => {
+                    let all = match approval.tool_name.as_str() {
+                        "Edit" => changed_files(&input, &self.cwd),
+                        "Permissions" => permissions(&input),
+                        _ => None,
+                    };
+                    let target = all.unwrap_or(tool.target);
+                    (tool.name, target, Spans::default(), "Allow", "Refuse")
+                }
             },
         };
         Waiting {
@@ -3422,6 +3433,29 @@ pub fn file_name(path: &str) -> &str {
     motile_protocol::paths::file_name(path)
 }
 
+/// Every file an edit of several changes, a line each, as allowing it allows them all.
+fn changed_files(input: &Value, cwd: &str) -> Option<String> {
+    let changes = input["changes"].as_array().filter(|changes| changes.len() > 1)?;
+    let mut paths: Vec<String> = Vec::new();
+    for path in changes.iter().filter_map(|change| change["path"].as_str()).map(|path| short_path(path, cwd)) {
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    Some(paths.join("\n"))
+}
+
+/// What an agent asks to be allowed, and why when it says.
+fn permissions(input: &Value) -> Option<String> {
+    let asked = match &input["permissions"] {
+        Value::Null => String::new(),
+        Value::Array(asked) => asked.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("\n"),
+        asked => serde_json::to_string_pretty(asked).unwrap_or_default(),
+    };
+    let lines = [input["description"].as_str().unwrap_or_default(), &asked];
+    Some(lines.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")).filter(|all| !all.is_empty())
+}
+
 /// The path as the user thinks of it: relative to the thread's folder when inside it.
 fn short_path(path: &str, cwd: &str) -> String {
     if motile_protocol::paths::is_windows(cwd) {
@@ -5392,6 +5426,16 @@ mod tests {
         assert_eq!((waiting.id.as_str(), waiting.title.as_str(), waiting.target.as_str()), ("r1", "Edit", "greet.py"));
         assert_eq!((waiting.allow, waiting.refuse, waiting.questions.len()), ("Allow", "Refuse", 0));
         assert!(waiting.spans.is_empty());
+
+        let changes =
+            serde_json::json!([{"path": "/srv/api/a.rs"}, {"path": "/srv/web/b.rs"}, {"path": "/srv/api/a.rs"}]);
+        let input = serde_json::json!({"file_path": "/srv/api/a.rs", "changes": changes});
+        let approval = Approval { id: "r4".into(), tool_name: "Edit".into(), input: input.to_string() };
+        assert_eq!(transcript.waiting(&approval).target, "a.rs\n/srv/web/b.rs", "every file it would change");
+
+        let input = serde_json::json!({"description": "Use folders outside the project", "permissions": ["/etc/*"]});
+        let approval = Approval { id: "r5".into(), tool_name: "Permissions".into(), input: input.to_string() };
+        assert_eq!(transcript.waiting(&approval).target, "Use folders outside the project\n/etc/*");
 
         let input = serde_json::json!({"command": "cd /srv/api\ncargo test"});
         let approval = Approval { id: "r3".into(), tool_name: "Bash".into(), input: input.to_string() };

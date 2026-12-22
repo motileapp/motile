@@ -115,6 +115,7 @@ extension Theme {
     static let markupInk = tone(0x1c1d22, 0x1c1d22)
     static let claude = tone(0xd97757, 0xd97757)
     static let openai = tone(0x22242b, 0xd0d2d9)
+    static let opencode = tone(0x22242b, 0xd0d2d9)
     static let antigravity = tone(0x3186ff, 0x3186ff)
     static let antigravityYellow = tone(0xffe432, 0xffe432)
     static let antigravityLemon = tone(0xffee48, 0xffee48)
@@ -273,6 +274,7 @@ extension Theme {
         case "markup-ink": markupInk
         case "claude": claude
         case "openai": openai
+        case "opencode": opencode
         case "antigravity": antigravity
         case "antigravity-yellow": antigravityYellow
         case "antigravity-lemon": antigravityLemon
@@ -431,6 +433,7 @@ extension Color {
     static let themeMarkupInk = Color(platform: Theme.markupInk)
     static let themeClaude = Color(platform: Theme.claude)
     static let themeOpenai = Color(platform: Theme.openai)
+    static let themeOpencode = Color(platform: Theme.opencode)
     static let themeAntigravity = Color(platform: Theme.antigravity)
     static let themeAntigravityYellow = Color(platform: Theme.antigravityYellow)
     static let themeAntigravityLemon = Color(platform: Theme.antigravityLemon)
@@ -474,7 +477,7 @@ extension Color {
 
 /// How much of a colour shows: every opacity in the clients is one of these.
 enum Opacity {
-    case overlay, overlayStronger, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint, chipTint, chipTintLit, chipEdge
+    case overlay, overlayStronger, disabled, lit, litPicture, shadow, shadowStronger, shadowStrongest, colorTint, colorTintStronger, colorTintChart, colorTintChartStronger, colorTintChartStrongest, shimmerBandEdge, shimmerBandMiddle, glow, glowFaint, glowBright, glassTint, accentOpacity, accentTint, chipTint, chipTintLit, chipEdge, opencodeFill
 
     var light: CGFloat {
         switch self {
@@ -502,6 +505,7 @@ enum Opacity {
         case .chipTint: 0.05
         case .chipTintLit: 0.12
         case .chipEdge: 0.1
+        case .opencodeFill: 0.1
         }
     }
 
@@ -531,6 +535,7 @@ enum Opacity {
         case .chipTint: 0.07
         case .chipTintLit: 0.14
         case .chipEdge: 0.1
+        case .opencodeFill: 0.3
         }
     }
 }

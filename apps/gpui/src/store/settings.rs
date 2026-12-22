@@ -7,13 +7,16 @@ use gpui_kit::Context;
 use motile_core::all_servers::AllServersView;
 use motile_core::api::Command;
 use motile_protocol::wire::{
-    AccountSwitching, AgentAccount, Bucket, ContinueSettings, PrivacyPane, PullRequestSettings, Request,
+    AccountSwitching, Agent, AgentAccount, Bucket, ContinueSettings, PrivacyPane, ProviderSignIn, PullRequestSettings,
+    Request, SignInEnd, SignInProvider,
 };
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::find::LIT_FOR;
 use super::shortcuts::Shortcuts;
-use super::{Store, preferences};
-use crate::models::{Server, agent_name};
+use super::{Reply, Store, preferences};
+use crate::models::{Server, agent_name, signed_in_as};
 
 /// A page of the settings, listed in the settings' sidebar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -172,7 +175,7 @@ const ENTRIES: [(&str, &str, SettingsSection, &str); 47] = [
         "agent-accounts",
         "Agents",
         SettingsSection::Accounts,
-        "providers versions updates install claude codex antigravity gemini sign in account folder subscription plan api key router",
+        "providers versions updates install claude codex antigravity gemini opencode sign in account folder subscription plan api key router",
     ),
     (
         "servers",
@@ -320,13 +323,66 @@ impl SettingsEntry {
     }
 }
 
-/// A sign-in the server started: its id, the page to sign in on, and for Codex the code to enter
-/// there.
+/// A sign-in the server started: its id, the page to sign in on, the code to enter there for one
+/// that has its own, and else what the page ends with that finishes it.
 #[derive(Clone, PartialEq, Debug)]
 pub struct SignInLink {
     pub id: String,
     pub url: String,
     pub device_code: Option<String>,
+    pub ends_with: SignInEnd,
+    /// What the provider has the user know before they sign in.
+    pub notice: Option<String>,
+}
+
+impl SignInLink {
+    /// Nothing is pasted here: the sign-in is over once the user is done on the page.
+    pub fn finishes_by_itself(&self) -> bool {
+        self.device_code.is_some() || self.ends_with == SignInEnd::Nothing
+    }
+}
+
+/// The account a sign-in saved, by its id, and who signed in.
+#[derive(Clone, PartialEq, Debug)]
+pub struct SignedIn {
+    pub account: String,
+    pub who: String,
+}
+
+/// What starting a sign-in comes to: a page to go on on, or nothing more to do.
+#[derive(Clone, PartialEq, Debug)]
+pub enum SignInStarted {
+    Link(SignInLink),
+    Done(SignedIn),
+}
+
+fn sign_in_started(answer: &Value, agent: Agent) -> Result<SignInStarted, String> {
+    if answer["type"] == "signed_in" {
+        return Ok(SignInStarted::Done(signed_in(answer, agent)));
+    }
+    let Some(url) = answer["url"].as_str().filter(|url| !url.is_empty()) else {
+        return Err(format!("{} didn't give a page to sign in on.", agent_name(agent)));
+    };
+    Ok(SignInStarted::Link(SignInLink {
+        id: answer["id"].as_str().unwrap_or_default().to_string(),
+        url: url.to_string(),
+        device_code: answer["code"].as_str().map(str::to_string),
+        ends_with: SignInEnd::deserialize(&answer["ends_with"]).unwrap_or_default(),
+        notice: answer["notice"].as_str().map(str::to_string),
+    }))
+}
+
+fn signed_in(answer: &Value, agent: Agent) -> SignedIn {
+    let who = signed_in_as(answer["email"].as_str(), answer["plan"].as_str());
+    SignedIn {
+        account: answer["account"].as_str().unwrap_or_default().to_string(),
+        who: who.unwrap_or_else(|| agent_name(agent).to_string()),
+    }
+}
+
+fn providers_of(result: Reply) -> Result<Vec<SignInProvider>, String> {
+    let answer = result.map_err(|error| error.message)?;
+    Vec::deserialize(&answer["providers"]).map_err(|error| error.to_string())
 }
 
 /// An agent's account to sign in again, from the error of the thread whose agent it stopped.
@@ -621,52 +677,60 @@ impl Store {
         self.request(&server.id, Request::MakeAgentAccountDefault { id: account.id.clone() });
     }
 
-    /// Has the server start signing an account in. `done` hears the sign-in, or why it couldn't
-    /// start.
+    /// Has the server start signing an account in, to `provider` for an agent with several. `done`
+    /// hears the sign-in, or why it couldn't start.
     pub fn start_agent_sign_in(
         &mut self,
         account: AgentAccount,
+        provider: Option<ProviderSignIn>,
         server_id: &str,
-        done: impl FnOnce(Result<SignInLink, String>, &mut gpui_kit::App) + 'static,
+        done: impl FnOnce(Result<SignInStarted, String>, &mut gpui_kit::App) + 'static,
     ) {
-        let agent = agent_name(account.agent);
-        self.request_then(server_id, Request::StartSignIn { account }, move |_, result, cx| {
-            let started = result.map_err(|error| error.message).and_then(|answer| {
-                let url = answer["url"].as_str().filter(|url| !url.is_empty());
-                let Some(url) = url else { return Err(format!("{agent} didn't give a page to sign in on.")) };
-                Ok(SignInLink {
-                    id: answer["id"].as_str().unwrap_or_default().to_string(),
-                    url: url.to_string(),
-                    device_code: answer["code"].as_str().map(str::to_string),
-                })
-            });
-            done(started, cx);
+        let agent = account.agent;
+        self.request_then(server_id, Request::StartSignIn { account, provider }, move |_, result, cx| {
+            done(result.map_err(|error| error.message).and_then(|answer| sign_in_started(&answer, agent)), cx);
         });
     }
 
-    /// Hands the server the code the sign-in page showed, or waits for Codex's to be entered,
-    /// which saves `account` with it. `done` hears the saved account's id and who signed in, or why
-    /// not.
+    /// Asks the server whom the account can sign in to.
+    pub fn list_sign_in_providers(
+        &mut self,
+        account: AgentAccount,
+        server_id: &str,
+        done: impl FnOnce(Result<Vec<SignInProvider>, String>, &mut gpui_kit::App) + 'static,
+    ) {
+        self.request_then(server_id, Request::SignInProviders { account }, move |_, result, cx| {
+            done(providers_of(result), cx)
+        });
+    }
+
+    /// Has the server forget the account's sign-ins of the provider. `done` hears whom it can sign
+    /// in to then.
+    pub fn sign_out_of_provider(
+        &mut self,
+        account: AgentAccount,
+        provider: String,
+        server_id: &str,
+        done: impl FnOnce(Result<Vec<SignInProvider>, String>, &mut gpui_kit::App) + 'static,
+    ) {
+        self.request_then(server_id, Request::SignOutOfProvider { account, provider }, move |_, result, cx| {
+            done(providers_of(result), cx)
+        });
+    }
+
+    /// Hands the server what the sign-in page ended with, or waits for a sign-in that finishes by
+    /// itself, which saves `account` with it. `done` hears what it saved, or why not.
     pub fn finish_agent_sign_in(
         &mut self,
         server_id: &str,
         id: String,
         code: String,
         account: AgentAccount,
-        done: impl FnOnce(Result<(String, String), String>, &mut gpui_kit::App) + 'static,
+        done: impl FnOnce(Result<SignedIn, String>, &mut gpui_kit::App) + 'static,
     ) {
         let agent = account.agent;
         self.request_then(server_id, Request::FinishSignIn { id, code, account }, move |_, result, cx| {
-            let signed_in = result.map_err(|error| error.message).map(|answer| {
-                let saved = answer["account"].as_str().unwrap_or_default().to_string();
-                let who = match (answer["email"].as_str(), answer["plan"].as_str()) {
-                    (Some(email), Some(plan)) => format!("{email} · {plan}"),
-                    (Some(email), None) => email.to_string(),
-                    (None, _) => crate::models::agent_name(agent).to_string(),
-                };
-                (saved, who)
-            });
-            done(signed_in, cx);
+            done(result.map_err(|error| error.message).map(|answer| signed_in(&answer, agent)), cx);
         });
     }
 
@@ -691,8 +755,33 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use motile_core::keybindings::CommandInfo;
+    use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_started_sign_in_is_a_page_or_already_over() {
+        let link = |answer: Value| match sign_in_started(&answer, Agent::OpenCode) {
+            Ok(SignInStarted::Link(link)) => (link.device_code.clone(), link.ends_with, link.finishes_by_itself()),
+            other => panic!("{other:?}"),
+        };
+        let page = |more: Value| {
+            let mut answer = json!({"type": "sign_in_link", "id": "7", "url": "https://a.b"});
+            answer.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            answer
+        };
+        assert_eq!(link(page(json!({}))), (None, SignInEnd::Code, false));
+        assert_eq!(link(page(json!({"code": "AB-12"}))), (Some("AB-12".into()), SignInEnd::Code, true));
+        assert_eq!(link(page(json!({"ends_with": "address"}))), (None, SignInEnd::Address, false));
+        assert_eq!(link(page(json!({"ends_with": "nothing"}))), (None, SignInEnd::Nothing, true));
+        let done = json!({"type": "signed_in", "account": "opencode", "email": "OpenAI, OpenRouter", "plan": null});
+        let signed_in = SignedIn { account: "opencode".into(), who: "OpenAI, OpenRouter".into() };
+        assert_eq!(sign_in_started(&done, Agent::OpenCode), Ok(SignInStarted::Done(signed_in)));
+        assert_eq!(
+            sign_in_started(&json!({"type": "sign_in_link", "id": "7"}), Agent::OpenCode),
+            Err("OpenCode didn't give a page to sign in on.".into())
+        );
+    }
 
     #[test]
     fn a_search_finds_groups_and_commands_by_every_word() {

@@ -277,8 +277,8 @@ impl Store {
         let account = Some(account).filter(|account| !account.is_empty());
         let bare = || model.map(str::to_string).unwrap_or_else(|| crate::models::agent_name(agent).to_string());
         let Some(server) = self.server(Some(server_id)) else { return bare() };
-        let offered: Vec<_> = server.models.iter().filter(|offer| offer.agent == agent).cloned().collect();
-        let Some(offer) = Server::model(model, account, &offered) else { return bare() };
+        let offered = server.models.iter().filter(|offer| offer.agent == agent);
+        let Some(offer) = Server::model(model, account, offered) else { return bare() };
         server.label(offer, account)
     }
 
@@ -293,12 +293,10 @@ impl Store {
         server_id: &str,
     ) -> Option<String> {
         let given = effort.filter(|effort| !effort.is_empty()).map(str::to_string);
-        let offered: Vec<_> = self
-            .server(Some(server_id))
-            .map(|server| server.models.iter().filter(|offer| offer.agent == agent).cloned().collect())
-            .unwrap_or_default();
+        let models = self.server(Some(server_id)).map(|server| server.models.as_slice()).unwrap_or_default();
+        let offered = models.iter().filter(|offer| offer.agent == agent);
         let account = Some(account).filter(|account| !account.is_empty());
-        let Some(offer) = Server::model(model, account, &offered) else { return given };
+        let Some(offer) = Server::model(model, account, offered) else { return given };
         if offer.efforts.is_empty() {
             return None;
         }

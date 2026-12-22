@@ -166,7 +166,7 @@ enum ChipMention: Equatable {
     /// What the chip shows before its name.
     var icon: SkillChip.Icon {
         switch self {
-        case .model(let model): .picture(model.agent.logo(size: .sm))
+        case .model(let model): .logo(model.agent)
         case .server(let server): .symbol(server.symbol)
         case .member: .symbol(.botFace)
         }

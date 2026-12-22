@@ -85,7 +85,7 @@ impl Kind {
 #[derive(Clone)]
 pub enum Lead {
     Symbol(&'static str),
-    Logo(SharedString, Hsla),
+    Logo(Vec<(&'static str, Hsla)>),
     Image(std::sync::Arc<RenderImage>),
     Face(FaceDrawing, Hsla),
 }
@@ -240,8 +240,10 @@ pub fn paint_box(
         Lead::Symbol(symbol) => {
             let _ = window.paint_svg(place, icons::path(symbol), None, TransformationMatrix::unit(), color, cx);
         }
-        Lead::Logo(path, logo) => {
-            let _ = window.paint_svg(place, path.clone(), None, TransformationMatrix::unit(), *logo, cx);
+        Lead::Logo(layers) => {
+            for (path, color) in layers {
+                let _ = window.paint_svg(place, (*path).into(), None, TransformationMatrix::unit(), *color, cx);
+            }
         }
         Lead::Image(image) => {
             let _ = window.paint_image(place, place, Corners::default(), image.clone(), 0, false);

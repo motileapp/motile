@@ -52,6 +52,7 @@ pub fn url(agent: Agent, model: &str) -> String {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     };
     format!("{URL_PREFIX}{agent}/{model}")
 }

@@ -226,7 +226,7 @@ object SkillChip {
             val origin = Offset(shownLeft + inset, top + inset)
             val side = bottom - top - inset * 2
             when (mention) {
-                is ModelMention -> translate(origin.x, origin.y) { drawSymbol(mention.agent.symbol, side, mention.agent.color(palette)) }
+                is ModelMention -> translate(origin.x, origin.y) { drawSymbol(mention.agent.symbol, side, mention.agent.color(palette), dark) }
                 is MemberMention -> drawFace(mention.face.drawing, color, origin, side)
                 else -> {
                     val icon = when {

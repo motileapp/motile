@@ -77,10 +77,15 @@ pub fn row(id: impl Into<ElementId>, group: impl Into<SharedString>, cx: &App) -
 /// The light of a row, on while the list's navigator has it, which the pointer and the keys move
 /// alike (`follow_pointer`).
 pub fn light(group: impl Into<SharedString>, lit: bool, cx: &App) -> Div {
+    light_on(Surface::Popover, group, lit, cx)
+}
+
+/// The light of a row of a list that lies on `surface` instead of in a dropdown's card.
+pub fn light_on(surface: Surface, group: impl Into<SharedString>, lit: bool, cx: &App) -> Div {
     Highlight::new()
         .radius(LIGHT_RADIUS)
         .inset(edges(LIGHT_INSET, 0., LIGHT_INSET, 0.))
-        .surface(Surface::Popover)
+        .surface(surface)
         .hovered(lit)
         .render(group, cx)
 }

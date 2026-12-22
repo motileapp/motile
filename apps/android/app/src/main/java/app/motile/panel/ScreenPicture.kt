@@ -76,6 +76,7 @@ import app.motile.core.ScreenKeys
 import app.motile.core.ScreenStreams
 import app.motile.platform.Symbol
 import app.motile.theme.IconSize
+import app.motile.theme.LocalDark
 import app.motile.theme.LocalPalette
 import app.motile.theme.Opacity
 import app.motile.theme.at
@@ -150,6 +151,7 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
                 val side = symbolSide(IconSize.Md)
                 val tip = with(density) { side.toPx() * 0.2f }
                 val shadow = palette.shadow.at(Opacity.ShadowStrongest)
+                val dark = LocalDark.current
                 Canvas(
                     Modifier
                         .offset {
@@ -158,8 +160,8 @@ fun ScreenPicture(serverID: String, viewer: Any, screenSize: Size?, control: Scr
                         }
                         .size(side),
                 ) {
-                    translate(0f, 1.dp.toPx()) { drawSymbol(Symbol.MousePointer2, size.width, shadow) }
-                    drawSymbol(Symbol.MousePointer2, size.width, palette.foreground)
+                    translate(0f, 1.dp.toPx()) { drawSymbol(Symbol.MousePointer2, size.width, shadow, dark) }
+                    drawSymbol(Symbol.MousePointer2, size.width, palette.foreground, dark)
                 }
             }
             Box(

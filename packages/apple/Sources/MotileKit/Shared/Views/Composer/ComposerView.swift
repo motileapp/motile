@@ -316,7 +316,7 @@ struct ComposerView: View {
         if server.state == .serverOutdated { return "Update \(server.shortName) to continue" }
         if server.state == .off { return "\(server.shortName) is off" }
         if server.state != .connected { return "Waiting for \(server.shortName)" }
-        if server.models.isEmpty && server.known { return "Install Claude Code, Codex or Antigravity" }
+        if server.models.isEmpty && server.known { return "Install Claude Code, Codex, Antigravity or OpenCode" }
         if store.asking(scope) != nil { return "Type your own answer" }
         if store.composerActivity(scope).running { return "Send a follow-up" }
         if scope == .main, let bot = store.selectedBot { return "Message \(bot.name)" }

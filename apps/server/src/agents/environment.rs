@@ -11,12 +11,15 @@ use motile_protocol::wire::{Agent, AgentInfo};
 use tokio::process::Command;
 
 use super::executable_name;
+use super::opencode::server::Servers;
 
 /// Clones share what is installed, so a CLI installed while the server runs reaches them all.
 #[derive(Clone)]
 pub struct Environment {
     pub variables: HashMap<String, String>,
     installed: Arc<RwLock<HashMap<Agent, Installed>>>,
+    /// The accounts' OpenCode servers that run, which everything that asks one shares.
+    pub opencode: Arc<Servers>,
     /// A stand-in for GitHub's `gh` from `MOTILE_GH_PATH`, for the dev apps.
     gh: Option<PathBuf>,
 }
@@ -68,7 +71,7 @@ impl Environment {
         let gh = std::env::var_os("MOTILE_GH_PATH").map(PathBuf::from);
         let mut variables = shell_environment().await;
         with_local_bin(&mut variables);
-        let environment = Self { variables, installed: Arc::default(), gh };
+        let environment = Self { variables, installed: Arc::default(), opencode: Arc::default(), gh };
         environment.refresh().await;
         environment
     }
@@ -79,7 +82,8 @@ impl Environment {
             let stamp = Stamp { target: path.clone(), inode: 0, changed: (0, 0), modified: None, size: 0 };
             (agent, Installed { path, version: "test".to_string(), stamp })
         });
-        Self { variables, installed: Arc::new(RwLock::new(installed.collect())), gh: None }
+        let installed = Arc::new(RwLock::new(installed.collect()));
+        Self { variables, installed, opencode: Arc::default(), gh: None }
     }
 
     /// Looks for the agents' CLIs again, asking only a new or changed one its version. True when
@@ -195,6 +199,7 @@ fn override_variable(agent: Agent) -> &'static str {
         Agent::Claude => "MOTILE_CLAUDE_PATH",
         Agent::Codex => "MOTILE_CODEX_PATH",
         Agent::Antigravity => "MOTILE_ANTIGRAVITY_PATH",
+        Agent::OpenCode => "MOTILE_OPENCODE_PATH",
     }
 }
 
@@ -247,7 +252,13 @@ pub async fn path_changed() {
 #[cfg(unix)]
 fn usual_folders(_agent: Agent, variables: &HashMap<String, String>) -> Vec<PathBuf> {
     let home = variables.get("HOME").cloned().unwrap_or_default();
-    [format!("{home}/.local/bin"), "/usr/local/bin".to_string(), format!("{home}/.bun/bin")].map(PathBuf::from).into()
+    let folders = [
+        format!("{home}/.local/bin"),
+        "/usr/local/bin".to_string(),
+        format!("{home}/.bun/bin"),
+        format!("{home}/.opencode/bin"),
+    ];
+    folders.map(PathBuf::from).into()
 }
 
 #[cfg(windows)]
@@ -258,6 +269,7 @@ fn usual_folders(agent: Agent, variables: &HashMap<String, String>) -> Vec<PathB
         Agent::Claude => home.as_ref().map(|home| home.join(r".local\bin")),
         Agent::Codex => local.as_ref().map(|local| local.join(r"Programs\OpenAI\Codex\bin")),
         Agent::Antigravity => local.as_ref().map(|local| local.join(r"agy\bin")),
+        Agent::OpenCode => home.as_ref().map(|home| home.join(r".opencode\bin")),
     };
     let shared = [
         roaming.as_ref().map(|roaming| roaming.join("npm")),
@@ -280,10 +292,11 @@ async fn version(executable: &Path, variables: &HashMap<String, String>) -> Opti
     output.lines().next().map(version_number)
 }
 
-/// The number in what a CLI says its version is: `2.1.317` of `2.1.317 (Claude Code)` and of
-/// `codex-cli 2.1.317`.
+/// The number in what a CLI says its version is: `2.1.317` of `2.1.317 (Claude Code)`, of
+/// `codex-cli 2.1.317` and of `opencode v2.1.317`.
 fn version_number(line: &str) -> String {
-    let number = line.split_whitespace().find(|word| word.starts_with(|first: char| first.is_ascii_digit()));
+    let numbers = line.split_whitespace().map(|word| word.strip_prefix('v').unwrap_or(word));
+    let number = numbers.into_iter().find(|word| word.starts_with(|first: char| first.is_ascii_digit()));
     number.unwrap_or(line.trim()).to_string()
 }
 
@@ -360,6 +373,7 @@ mod tests {
     fn keeps_only_the_version_number() {
         assert_eq!(version_number("2.1.317 (Claude Code)"), "2.1.317");
         assert_eq!(version_number("codex-cli 0.46.0\n"), "0.46.0");
+        assert_eq!(version_number("opencode v2.6.6"), "2.6.6");
         assert_eq!(version_number(" nightly "), "nightly");
     }
 }

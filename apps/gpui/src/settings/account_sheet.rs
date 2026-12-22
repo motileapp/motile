@@ -7,11 +7,12 @@ use gpui_kit::*;
 use motile_protocol::wire::{Agent, AgentAccount, Variable};
 
 use super::page::SettingsPage;
+use super::providers::{AccountProviders, ProviderAsk};
 use super::sign_in_steps::{AccountSignIn, SignInStep, SignInSteps};
 use crate::models::{AGENTS, AgentAccountExt, Server, agent_name, usual_folder};
 use crate::store::Store;
 use crate::theme::{ControlSize, TextSize, colors};
-use crate::ui::modal::modal;
+use crate::ui::modal::{modal, present_sheet};
 use crate::ui::{ActionButton, CommandBox, InputField, Segmented, Switch, beside};
 
 /// A variable as the sheet edits it.
@@ -32,6 +33,8 @@ pub struct AccountSheet {
     name: Entity<InputState>,
     folder: Entity<InputState>,
     sign_in: Entity<AccountSignIn>,
+    /// Whom an OpenCode account signs in to.
+    providers: Entity<AccountProviders>,
     /// The account as signing in saved it, until something else changes.
     saved_by_sign_in: Option<AgentAccount>,
     variables: Vec<EditedVariable>,
@@ -59,6 +62,7 @@ impl AccountSheet {
             InputState::new(window, cx).placeholder(usual_folder(account.agent)).default_value(account.folder.clone())
         });
         let sign_in = cx.new(|cx| AccountSignIn::new(store.clone(), server.id.clone(), window, cx));
+        let providers = cx.new(|_| AccountProviders::new(store.clone(), server.id.clone(), sign_in.clone()));
         let subscriptions = vec![
             cx.subscribe_in(&name, window, |this, _, event: &InputEvent, window, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -72,6 +76,8 @@ impl AccountSheet {
                 cx.notify();
             }),
             cx.observe(&sign_in, |_, _, cx| cx.notify()),
+            cx.observe(&providers, |_, _, cx| cx.notify()),
+            cx.subscribe(&providers, |this, _, ask: &ProviderAsk, cx| this.answer(ask, cx)),
         ];
         name.update(cx, |name, cx| name.focus(window, cx));
         let mut sheet = Self {
@@ -82,6 +88,7 @@ impl AccountSheet {
             name,
             folder,
             sign_in,
+            providers,
             saved_by_sign_in: None,
             variables: Vec::new(),
             next_variable: 0,
@@ -93,10 +100,35 @@ impl AccountSheet {
         for variable in &account.variables {
             sheet.add_variable(variable.clone(), window, cx);
         }
-        if signs_in && sheet.signs_in_here(&account) {
+        if sheet.picks_providers(&account) {
+            sheet.answer(&ProviderAsk::List, cx);
+            if signs_in {
+                sheet.providers.update(cx, |providers, cx| providers.add(window, cx));
+            }
+        } else if signs_in && sheet.signs_in_here(&account) {
             sheet.start_sign_in(cx);
         }
         sheet
+    }
+
+    /// Whether it signs in here to providers of its own choice.
+    fn picks_providers(&self, account: &AgentAccount) -> bool {
+        account.agent == Agent::OpenCode && self.signs_in_here(account)
+    }
+
+    fn answer(&mut self, ask: &ProviderAsk, cx: &mut Context<Self>) {
+        let account = self.form(cx);
+        match ask {
+            ProviderAsk::List => self.providers.update(cx, |providers, cx| providers.list(account, cx)),
+            ProviderAsk::SignOut(id) => {
+                self.providers.update(cx, |providers, cx| providers.sign_out(account, id.clone(), cx))
+            }
+            ProviderAsk::SignIn(provider) => {
+                let saved = self.saved(account.clone(), cx);
+                self.sign_in.update(cx, |sign_in, cx| sign_in.start(account, Some(provider.clone()), saved, cx))
+            }
+            ProviderAsk::Finish => self.finish_sign_in(cx),
+        }
     }
 
     fn is_new(&self) -> bool {
@@ -218,16 +250,12 @@ impl AccountSheet {
         if let Some(who) = self.sign_in.read(cx).signed_in_as() {
             return Some(who);
         }
-        let opened = &self.account;
-        let email = opened.email.as_ref().filter(|_| account.folder == opened.folder)?;
-        Some(match &opened.plan {
-            Some(plan) => format!("{email} · {plan}"),
-            None => email.clone(),
-        })
+        (account.folder == self.account.folder).then(|| self.account.signed_in_as()).flatten()
     }
 
     fn sign_in_caption(&self, account: &AgentAccount, cx: &App) -> String {
-        if let Some(waiting) = self.sign_in.read(cx).waiting_caption() {
+        let waiting = self.sign_in.read(cx).waiting_caption().filter(|_| !self.picks_providers(account));
+        if let Some(waiting) = waiting {
             return waiting.into();
         }
         if self.saved_as_is(cx) {
@@ -240,7 +268,7 @@ impl AccountSheet {
     fn start_sign_in(&mut self, cx: &mut Context<Self>) {
         let starting = self.form(cx);
         let saved = self.saved(starting.clone(), cx);
-        self.sign_in.update(cx, |sign_in, cx| sign_in.start(starting, saved, cx));
+        self.sign_in.update(cx, |sign_in, cx| sign_in.start(starting, None, saved, cx));
     }
 
     fn finish_sign_in(&mut self, cx: &mut Context<Self>) {
@@ -254,11 +282,14 @@ impl AccountSheet {
 
     /// What signing in does once it saved `account`, as the id it hands over.
     fn saved(&self, account: AgentAccount, cx: &Context<Self>) -> impl Fn(String, &mut App) + 'static {
-        let sheet = cx.weak_entity();
+        let (sheet, form) = (cx.weak_entity(), self.providers.read(cx).forms);
         move |id, cx| {
             let _ = sheet.update(cx, |sheet, cx| {
                 sheet.account.id = id.clone();
                 sheet.saved_by_sign_in = Some(AgentAccount { id, ..account.clone() });
+                if sheet.picks_providers(&account) {
+                    sheet.providers.update(cx, |providers, cx| providers.added(form, cx));
+                }
                 cx.notify();
             });
         }
@@ -266,6 +297,9 @@ impl AccountSheet {
 
     fn cancel_sign_in(&mut self, cx: &mut Context<Self>) {
         self.sign_in.update(cx, |sign_in, cx| sign_in.cancel(cx));
+        if self.picks_providers(&self.account) {
+            self.providers.update(cx, |providers, cx| providers.list_once_form_rests(cx));
+        }
     }
 
     fn sign_in_steps(&self, account: &AgentAccount, can_save: bool, cx: &mut Context<Self>) -> SignInSteps {
@@ -459,15 +493,19 @@ impl Render for AccountSheet {
         let variables_caption = format!(
             "Given to its agent: an API key or a router. A sensitive value stays on {server} and is never shown again."
         );
-        let sign_in = if self.signs_in_here(&account) {
+        let sign_in = if self.picks_providers(&account) {
+            self.providers.update(cx, |providers, _| providers.can_add = can_save);
+            let caption = self.sign_in_caption(&account, cx);
+            failing_field("Sign In", Some(caption), self.providers.read(cx).error.clone(), self.providers.clone(), cx)
+        } else if self.signs_in_here(&account) {
             let caption = self.sign_in_caption(&account, cx);
             let steps = self.sign_in_steps(&account, can_save, cx);
             let error = self.sign_in.read(cx).error.clone();
-            failing_field("Sign in", Some(caption), error, steps, cx)
+            failing_field("Sign In", Some(caption), error, steps, cx)
         } else {
             let caption =
                 format!("Run it in a terminal on {server}. Who is signed in shows in the list once the agent says.");
-            field("Sign in", Some(caption), CommandBox::new("sign-in", Some(account.sign_in_command())), cx)
+            field("Sign In", Some(caption), CommandBox::new("sign-in", Some(account.sign_in_command())), cx)
         };
         let footer = if self.saved_as_is(cx) {
             let done = ActionButton::new("account-done", "Done")
@@ -502,14 +540,26 @@ impl Render for AccountSheet {
             .child(sign_in)
             .child(footer);
         let (close, save) = (cx.weak_entity(), cx.weak_entity());
-        modal("agent-account", div().id("agent-account-scroll").overflow_y_scroll().child(content), move |_, cx| {
-            close.update(cx, |this, cx| this.close(cx)).ok();
-        })
+        let adding = present_sheet(
+            "add-provider",
+            self.providers.read(cx).adding.clone(),
+            |sheet, leaving| sheet.leaving = leaving,
+            window,
+            cx,
+        );
+        let sheet = modal(
+            "agent-account",
+            div().id("agent-account-scroll").overflow_y_scroll().child(content),
+            move |_, cx| {
+                close.update(cx, |this, cx| this.close(cx)).ok();
+            },
+        )
         .on_return(move |window, cx| {
             save.update(cx, |this, cx| this.press_return(window, cx)).ok();
         })
         .can_return(can_save || self.saved_as_is(cx))
         .width(460.)
-        .leaving(self.leaving)
+        .leaving(self.leaving);
+        div().child(sheet).children(adding)
     }
 }

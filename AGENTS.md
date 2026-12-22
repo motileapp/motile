@@ -1,8 +1,8 @@
 ## What is this?
 
-Motile is the open-source command center for coding agents. The agents (Claude Code, Codex and
-Antigravity) run on machines the user owns, called servers. Native clients connect straight to their servers
-over [iroh](https://www.iroh.computer) and keep a local copy of every thread. There is no local
+Motile is the open-source command center for coding agents. The agents (Claude Code, Codex,
+Antigravity and OpenCode) run on machines the user owns, called servers. Native clients connect
+straight to their servers over [iroh](https://www.iroh.computer) and keep a local copy of every thread. There is no local
 mode; a client always talks to a server.
 
 | Program | Where it runs | What it does |
@@ -155,10 +155,12 @@ colours from `packages/theme/theme.css`; an opacity is one of the tokens
   is active on a client: a click, a scroll, a key or a touch there within 15 seconds of it, before or
   after, keeps it off the phones, unless they left the client since. What waits for the user, as an
   approval, takes one after it. Away from them for two minutes, it is pushed at once.
-- `agents/`: running Claude Code, Codex and Antigravity (`agy acp`) and parsing what they say.
-  Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
+- `agents/`: running Claude Code, Codex, Antigravity (`agy acp`) and OpenCode, and parsing what they
+  say. Google allows Antigravity only unmodified and signed in with its own `agy acp --login`, so it
   runs on the server's own accounts and never through the gateway, its usage limits aren't read,
-  and it doesn't write titles or commit messages.
+  and it doesn't write titles or commit messages. `agents/opencode/`: an account's threads share one
+  `opencode serve` (`server.rs`); a thread's `link.rs` stands in for the process other agents have.
+  It runs on the server's own accounts too, each signed in to its providers from the clients.
 - `agent_accounts.rs`, `sign_in.rs`: the agents' accounts and signing them in.
 - `handoff.rs`: what an agent is told of a thread that went on without it, and what a side chat
   is told of its thread when it doesn't go on from the thread's session.
@@ -564,12 +566,30 @@ prompt. As Antigravity (`acp`) it only looks around and answers, but for "run gr
 
 As `claude auth login` and `agy acp --login` it takes any code without "wrong" in it.
 
+`scripts/fake-opencode` stands in for `opencode`: its server, with sessions, approvals, subagents
+that work in the background, compaction, skills and sign-ins. It knows "run greet.py", "which color",
+"ask an agent", "look over", "link a thread", "hit the limit", "lose the sign-in",
+"show the ui <name>", and some of its own:
+
+| Prompt | What it does |
+| --- | --- |
+| "work slowly" | Runs `sleep 4`, and `sleep 60` with "for long" |
+| "ask an agent that runs greet.py" | The subagent asks first under supervised access; "slowly" has it take its time |
+| "ask two agents that run greet.py" | Both ask first under supervised access, after the turn has ended |
+| "ask an agent that runs two commands" | Both of its calls ask at once under supervised access, and refusing one refuses the other; it goes on for three seconds |
+| "go on with the agent" | Has the subagent it started last run greet.py |
+| "name your thread <title>" | A subagent names it with the thread's motile tools |
+| "say your environment" | Prints its shell's environment, which must hold no secret of the server's |
+| "lose the stream" | Cuts the server's events and goes on meanwhile; "and the session" has its session deleted meanwhile, and "and the log" has its log end early |
+| "crash" | The server exits, with every session it runs; "once told" has it wait for another message, which it doesn't read |
+
 Other stand-ins in the dev apps: `scripts/fake-gh` for `gh` (its pull requests in
 `build/dev/github.json`, which you can edit), `scripts/fake-s3` for S3 (endpoint
 `http://127.0.0.1:<S3_PORT>`), `scripts/fake-linear` and `scripts/fake-ricrac` for Linear and
 Ricrac (`MOTILE_DEV_LINEAR=real` or `MOTILE_DEV_RICRAC=real` after a `--stop` uses the real ones),
 `scripts/fake-cua-driver` for Cua Driver, the computer use driver (`MOTILE_DEV_CUA=real` the real one),
 the fake agent for Antigravity (`MOTILE_DEV_ANTIGRAVITY=real` the real `agy`, signed in to `~/.gemini`),
+`scripts/fake-opencode` for OpenCode (`MOTILE_DEV_OPENCODE=real` the real one, with your sign-ins),
 a moving picture for the server's screen in `build/dev/screen`, which locks while a `locked` file is
 there, is the agents' empty screen while an `empty` file is, shows a system dialog saying what a
 `dialog` file holds while it is there, and writes the input it gets to

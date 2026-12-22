@@ -1,12 +1,12 @@
 package app.motile.thread
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,12 +14,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.focusable
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,10 +46,12 @@ import app.motile.core.Access
 import app.motile.core.Agent
 import app.motile.core.ContextFill
 import app.motile.core.AppStore
+import app.motile.core.AppStore.ModelChoice
 import app.motile.core.ModelContext
 import app.motile.core.ModelInfo
 import app.motile.core.Preferences
 import app.motile.core.Project
+import app.motile.core.Server
 import app.motile.core.draftServerGroup
 import app.motile.core.draftServerGroups
 import app.motile.core.labelOf
@@ -63,6 +68,7 @@ import app.motile.ui.AgentIcon
 import app.motile.ui.DimButton
 import app.motile.ui.SheetBar
 import app.motile.settings.SettingsTiles
+import app.motile.settings.settingsTiles
 import app.motile.ui.HighlightButton
 import app.motile.ui.Icon
 import app.motile.ui.Menu
@@ -81,6 +87,7 @@ private val rowChevron = IconSize.Sm
 private val noteSymbol = iconSize(text = noteText)
 private val titleGap = 6.dp
 private val rowPadding = 16.dp
+private val sectionGap = 20.dp
 
 /** A page of the model picker other than its first, which goes back to it. */
 enum class ModelPage { Reasoning, Access }
@@ -143,7 +150,7 @@ fun ModelPicker(
     modifier: Modifier = Modifier,
     back: (() -> Unit)? = null,
     options: MutableList<@Composable () -> Unit>.() -> Unit = {},
-    sections: @Composable ColumnScope.() -> Unit = {},
+    sections: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     BackHandler(enabled = page != null) { open(null) }
     Column(modifier) {
@@ -166,13 +173,15 @@ fun ModelPicker(
             }
             null -> {
                 PageBar(title, back)
-                Column(
-                    Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = rowPadding).padding(bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
-                    Models(settings)
-                    Options(settings, open, options)
-                    sections()
+                val listed = rememberListedModels(settings)
+                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = rowPadding, end = rowPadding, bottom = 20.dp)) {
+                    models(settings, listed)
+                    item("options") {
+                        Column(Modifier.animateItem().padding(top = sectionGap), verticalArrangement = Arrangement.spacedBy(sectionGap)) {
+                            Options(settings, open, options)
+                            sections?.invoke(this)
+                        }
+                    }
                 }
             }
         }
@@ -185,82 +194,100 @@ private fun PageBar(title: String, back: (() -> Unit)? = null) {
     SheetBar(title, back = back)
 }
 
-/** Each account's models, under its name, which shows or hides them. Only the chosen account's are shown at first. */
+/** Which of the model picker's groups are open, by their ids. The others are only their names. */
+@Stable
+private class ListedModels(settings: ModelSettings) {
+    var open by mutableStateOf(setOfNotNull(settings.choices.firstOrNull { it.holds(settings) }?.id))
+    var agent by mutableStateOf(settings.model?.agent)
+
+    fun turn(choice: ModelChoice) {
+        agent = choice.account.agent
+        open = if (choice.id in open) open - choice.id else open + choice.id
+    }
+
+    /** Opens every group of the next agent, or the one before. */
+    fun step(by: Int, choices: List<ModelChoice>) {
+        val agents = Agent.entries.filter { candidate -> choices.any { it.account.agent == candidate } }
+        if (agents.isEmpty()) return
+        val index = agents.indexOf(agent)
+        val next = if (index < 0) { if (by > 0) 0 else agents.lastIndex } else (index + by + agents.size) % agents.size
+        agent = agents[next]
+        open = choices.filter { it.account.agent == agent }.map { it.id }.toSet()
+    }
+}
+
+/** Whether the model `settings` have is one of this group's. */
+private fun ModelChoice.holds(settings: ModelSettings): Boolean = account.id == settings.account?.id && models.any { it.id == settings.model?.id }
+
+/** The groups that are open, only the chosen model's at first, which the shortcuts step through and pick from. */
 @Composable
-private fun Models(settings: ModelSettings) {
+private fun rememberListedModels(settings: ModelSettings): ListedModels {
     val store = LocalStore.current
-    val palette = Theme.colors
-    val current = settings.model
-    val account = settings.account
-    var listed by remember { mutableStateOf(setOfNotNull(account?.id)) }
-    var agent by remember { mutableStateOf(current?.agent) }
+    val listed = remember { ListedModels(settings) }
     LaunchedEffect(store.modelPickerJump) {
         val jump = store.modelPickerJump ?: return@LaunchedEffect
         store.modelPickerJump = null
-        val rows = settings.choices.filter { it.account.id in listed }.flatMap { choice -> choice.models.map { choice.account to it } }
+        val rows = settings.choices.filter { it.id in listed.open }.flatMap { choice -> choice.models.map { choice.account to it } }
         val row = rows.getOrNull(jump) ?: return@LaunchedEffect
         settings.setModel(row.second, row.first)
     }
     LaunchedEffect(store.modelPickerProviderStep) {
         val step = store.modelPickerProviderStep ?: return@LaunchedEffect
         store.modelPickerProviderStep = null
-        val choices = settings.choices.filter { it.models.isNotEmpty() }
-        val agents = Agent.entries.filter { candidate -> choices.any { it.account.agent == candidate } }
-        if (agents.isEmpty()) return@LaunchedEffect
-        val index = agents.indexOf(agent)
-        val next = if (index < 0) { if (step > 0) 0 else agents.lastIndex } else (index + step + agents.size) % agents.size
-        agent = agents[next]
-        listed = choices.filter { it.account.agent == agent }.map { it.account.id }.toSet()
+        listed.step(step, settings.choices)
     }
-    for (choices in settings.choices) {
-        if (choices.models.isEmpty()) continue
-        val id = choices.account.id
-        val open = id in listed
-        val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
-        Column {
-            DimButton(onClick = {
-                agent = choices.account.agent
-                listed = if (open) listed - id else listed + id
-            }) {
-                Column(
-                    Modifier.fillMaxWidth().heightIn(min = pressable(32f)).padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(titleGap), verticalAlignment = Alignment.CenterVertically) {
-                        AgentIcon(choices.account.agent, size = noteSymbol)
-                        // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
-                        val next = settings.server?.nextAccounts?.get(id)
-                        val title = buildAnnotatedString {
-                            append(AnnotatedString(choices.title).proxied(choices.account.gateway))
-                            choices.name?.let {
-                                withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ") }
-                                append(it)
-                            }
-                            if (next != null) {
-                                withStyle(SpanStyle(color = palette.mutedStrongestForeground)) { append(" · ") }
-                                withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(next) }
-                            }
-                        }
-                        Text(
-                            title, Modifier.weight(1f), size = noteText,
-                            color = palette.mutedForeground, maxLines = 1, inlineContent = GatewayMark.content(palette.mutedForeground, noteText, noteSymbol),
-                        )
-                        Icon(Symbol.ChevronDown, noteSymbol, Modifier.rotate(turn), color = palette.mutedForeground)
+    return listed
+}
+
+/** Each group's models under its name, which shows or hides them. */
+private fun LazyListScope.models(settings: ModelSettings, listed: ListedModels) {
+    settings.choices.forEachIndexed { index, choice ->
+        val open = choice.id in listed.open
+        item("group ${choice.id}", contentType = "group") {
+            ModelGroupHeader(choice, settings.server, open, Modifier.animateItem().padding(top = if (index == 0) 0.dp else sectionGap)) { listed.turn(choice) }
+        }
+        if (!open) return@forEachIndexed
+        settingsTiles(choice.models, key = { "model ${choice.id} ${it.id}" }) { model ->
+            ListRow({ settings.setModel(model, choice.account) }) {
+                Text(model.shortName, Modifier.weight(1f), size = rowText)
+                if (model.id == settings.model?.id && choice.account.id == settings.account?.id) Icon(Symbol.Check, rowSymbol)
+            }
+        }
+    }
+}
+
+/** "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter; a provider's name in the agent's place for one of its providers. */
+@Composable
+private fun ModelGroupHeader(choice: ModelChoice, server: Server?, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val palette = Theme.colors
+    val turn by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    DimButton(onClick, modifier) {
+        Column(
+            Modifier.fillMaxWidth().heightIn(min = pressable(32f)).padding(horizontal = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(titleGap), verticalAlignment = Alignment.CenterVertically) {
+                AgentIcon(choice.account.agent, size = noteSymbol)
+                val next = server?.nextAccounts?.get(choice.account.id)
+                val title = buildAnnotatedString {
+                    append(AnnotatedString(choice.title).proxied(choice.account.gateway))
+                    choice.name?.let {
+                        withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(" · ") }
+                        append(it)
                     }
-                    settings.server?.accountLimits?.get(id)?.takeIf { it.isNotEmpty() }?.let { windows ->
-                        LimitPills(windows, Modifier.padding(bottom = 8.dp))
+                    if (next != null) {
+                        withStyle(SpanStyle(color = palette.mutedStrongestForeground)) { append(" · ") }
+                        withStyle(SpanStyle(color = palette.mutedStrongerForeground)) { append(next) }
                     }
                 }
+                Text(
+                    title, Modifier.weight(1f), size = noteText,
+                    color = palette.mutedForeground, maxLines = 1, inlineContent = GatewayMark.content(palette.mutedForeground, noteText, noteSymbol),
+                )
+                Icon(Symbol.ChevronDown, noteSymbol, Modifier.rotate(turn), color = palette.mutedForeground)
             }
-            AnimatedVisibility(open) {
-                Group(choices.models.map { model ->
-                    {
-                        ListRow({ settings.setModel(model, choices.account) }) {
-                            Text(model.shortName, Modifier.weight(1f), size = rowText)
-                            if (model.id == current?.id && id == account?.id) Icon(Symbol.Check, rowSymbol)
-                        }
-                    }
-                })
+            choice.windows(server).takeIf { it.isNotEmpty() }?.let { windows ->
+                LimitPills(windows, Modifier.padding(bottom = 8.dp))
             }
         }
     }

@@ -38,7 +38,7 @@ fun ModelSheet(mentioned: MentionedModel) {
 }
 
 private fun ModelOffer.details(mention: ModelMention): List<Detail> = buildList {
-    add(Detail("Agent", mention.agent.title, Detail.Icon.AgentOf(mention.agent)))
+    add(Detail("Agent", source, Detail.Icon.AgentOf(mention.agent)))
     if (model == null) add(Detail("Runs", missing, Detail.Icon.Of(Symbol.CircleAlert)))
     efforts?.let { add(Detail("Reasoning", it, Detail.Icon.Of(Symbol.Gauge))) }
     contexts?.let { add(Detail("Context", it, Detail.Icon.Of(Symbol.Layers))) }
@@ -54,6 +54,8 @@ class ModelOffer(mention: ModelMention, server: Server?) {
     private val offers = server?.models.orEmpty().filter { it.agent == mention.agent && it.named(mention.id) }
     val model: ModelInfo? = offers.firstOrNull()
     val name: String = model?.name ?: mention.id
+    /** Its agent, with its provider where the agent runs several providers' models. */
+    val source: String = listOfNotNull(mention.agent.title, model?.provider).joinToString(" · ")
     val efforts: String? = model?.efforts?.takeIf { it.isNotEmpty() }?.joinToString(", ") { effortLabel(it) }
     val contexts: String? = model?.contexts?.takeIf { it.size > 1 }?.joinToString(" or ") { it.label }
 

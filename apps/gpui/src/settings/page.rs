@@ -34,7 +34,8 @@ use super::voice_key_sheet::VoiceKeySheet;
 use crate::composer::{effort_label, effort_symbol};
 use crate::format;
 use crate::models::{
-    self, AGENTS, AgentAccountExt, AgentRelease, AgentReleaseExt, Project, Server, agent_name, new_account,
+    self, AGENTS, AgentAccountExt, AgentRelease, AgentReleaseExt, ModelInfoExt, Project, Server, agent_name,
+    new_account,
 };
 use crate::sidebar::{AppUpdateRow, ServerUpdateStatus};
 use crate::store::integrations::Integration;
@@ -1819,7 +1820,7 @@ fn writer_menus(store: &Entity<Store>, purpose: WriterPurpose, server: &Server, 
         }
     };
     let models: Vec<(String, String)> =
-        server.writer_models().into_iter().map(|model| (model.id.clone(), model.name.clone())).collect();
+        server.writer_models().into_iter().map(|model| (model.id.clone(), model.name_with_provider())).collect();
     let (menu_set, menu_effort) = (set.clone(), pick.effort.clone());
     let model_menu = ActionMenu::new((model_id, index), server.writer_model_name(purpose), move |_, _| {
         let automatic = {

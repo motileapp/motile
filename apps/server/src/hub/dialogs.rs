@@ -29,7 +29,7 @@ impl Hub {
             .each_thread(|live| {
                 let thread = &live.stored.thread;
                 let works = thread.archived_at.is_none() && (thread.running || thread.monitoring);
-                works.then(|| (thread.id.clone(), live.run.as_ref().map(|run| run.process_id)))
+                works.then(|| (thread.id.clone(), live.run.as_ref().and_then(|run| run.process_id())))
             })
             .await;
         let asker = dialog.text.as_deref().and_then(dialogs::asker);

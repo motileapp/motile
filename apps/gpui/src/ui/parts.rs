@@ -583,6 +583,14 @@ pub fn hidden_edges(handle: &ScrollHandle) -> (Pixels, Pixels) {
     (above, (handle.max_offset().y - above).max(px(0.)))
 }
 
+/// How much of a list hides above what it shows and below it, as far as it has laid out: rows
+/// above that it never did count as one fade.
+pub fn hidden_list_edges(list: &ListState) -> (Pixels, Pixels) {
+    let least = if list.logical_scroll_top().item_ix > 0 { px(EDGE_FADE) } else { px(0.) };
+    let above = (-list.scroll_px_offset_for_scrollbar().y).max(least);
+    (above, (list.max_offset_for_scrollbar().y - above).max(px(0.)))
+}
+
 /// How much of a sideways scroll's content its handle hides before it and after it.
 pub fn hidden_sides(handle: &ScrollHandle) -> (Pixels, Pixels) {
     let before = (-handle.offset().x).max(px(0.));
