@@ -13,11 +13,14 @@ pub fn harness(agent: Agent) -> &'static str {
         Agent::Claude => "claude-code",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     }
 }
 
 fn agent_of(harness_name: &str) -> Option<Agent> {
-    [Agent::Claude, Agent::Codex, Agent::Antigravity].into_iter().find(|agent| harness(*agent) == harness_name)
+    [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::OpenCode]
+        .into_iter()
+        .find(|agent| harness(*agent) == harness_name)
 }
 
 /// What a message writes to name the model.

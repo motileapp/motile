@@ -162,6 +162,46 @@ class ModelsTest {
     }
 
     @Test
+    fun anOpenCodeAccountKeepsItsSignInsInADataFolder() {
+        val account = AgentAccount(json("id" to "p", "agent" to "opencode", "name" to "Personal", "folder" to "", "email" to "OpenAI, OpenRouter", "plan" to ""))
+        assertEquals(Agent.OpenCode, account.agent)
+        assertEquals("OpenAI, OpenRouter", account.signedInAs)
+        assertEquals("~/.local/share", account.usualFolder)
+        assertEquals("~/.opencode-personal", account.suggestedFolder(emptyList()))
+        assertEquals("opencode auth login", account.signInCommand)
+        assertEquals("XDG_DATA_HOME=~/.opencode-personal opencode auth login", account.copy(folder = "~/.opencode-personal").signInCommand)
+        val server = { protocol: Int -> Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to mapOf("protocol" to protocol))) }
+        assertEquals(listOf(true, false), listOf(65, 64).map { server(it).signsIn(Agent.OpenCode) })
+    }
+
+    @Test
+    fun modelsOfSeveralProvidersAreListedByProviderUnderEachAccount() {
+        fun model(id: String, agent: String, account: String, provider: String? = null) =
+            mapOf("id" to id, "name" to "GPT-5", "agent" to agent, "account" to account, "provider" to provider)
+        fun account(id: String, agent: String, name: String) = mapOf("id" to id, "agent" to agent, "name" to name)
+        val info = mapOf(
+            "protocol" to 65,
+            "agent_accounts" to listOf(account("codex", "codex", "Default"), account("home", "opencode", "Home"), account("work", "opencode", "Work")),
+            "models" to listOf(
+                model("gpt-5", "codex", "codex"),
+                model("openai/gpt-5", "opencode", "home", "OpenAI"),
+                model("openrouter/openai/gpt-5", "opencode", "home", "OpenRouter"),
+                model("openrouter/openai/gpt-5:free", "opencode", "home", "OpenRouter"),
+                model("openai/gpt-5", "opencode", "work", "OpenAI"),
+            ),
+        )
+        val server = Server(json("id" to "s", "name" to "studio", "state" to "connected", "info" to info))
+        val choices = AppStore.modelChoices(server, server.models)
+        assertEquals(
+            listOf("Codex" to null, "OpenAI" to "Home", "OpenRouter" to "Home", "OpenAI" to "Work"),
+            choices.map { it.title to it.name },
+        )
+        assertEquals(listOf(1, 1, 2, 1), choices.map { it.models.size })
+        assertEquals(choices.size, choices.map { it.id }.toSet().size)
+        assertEquals(listOf("GPT-5", "GPT-5 · OpenAI", "GPT-5 · OpenRouter", "GPT-5 · OpenRouter"), server.writerModels.map { it.nameWithProvider })
+    }
+
+    @Test
     fun reposRankByTheNameAfterTheOwnerFirst() {
         val repo = Repo("motileapp/motile", "The command center", false)
         assertEquals(0, repo.rank("mot"))

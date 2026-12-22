@@ -1080,22 +1080,23 @@ async fn only_the_accounts_servers_send_traffic_and_only_its_clients_manage() {
 }
 
 #[tokio::test]
-async fn antigravity_is_never_signed_in_or_passed_through() {
+async fn agents_with_their_own_sign_ins_are_never_signed_in_or_passed_through() {
     let harness = Harness::start().await;
     let server = harness.server().await;
-    let request = GatewayRequest::Http {
-        thread: "t1".into(),
-        agent: Agent::Antigravity,
-        method: "POST".into(),
-        path: "/v1/messages".into(),
-        headers: vec![],
-        pin: None,
-    };
-    let refused =
-        |reply: GatewayReply| matches!(reply, GatewayReply::Error { message } if message.contains("Antigravity"));
-    assert!(refused(ask(&server, &request).await));
-    assert!(refused(ask(&server, &GatewayRequest::Pool { agent: Agent::Antigravity }).await));
-    assert!(refused(harness.manage(Manage::SignIn { agent: Agent::Antigravity }).await));
+    for (agent, name) in [(Agent::Antigravity, "Antigravity"), (Agent::OpenCode, "OpenCode")] {
+        let request = GatewayRequest::Http {
+            thread: "t1".into(),
+            agent,
+            method: "POST".into(),
+            path: "/v1/messages".into(),
+            headers: vec![],
+            pin: None,
+        };
+        let refused = |reply: GatewayReply| matches!(reply, GatewayReply::Error { message } if message.contains(name));
+        assert!(refused(ask(&server, &request).await));
+        assert!(refused(ask(&server, &GatewayRequest::Pool { agent }).await));
+        assert!(refused(harness.manage(Manage::SignIn { agent }).await));
+    }
 }
 
 #[tokio::test]

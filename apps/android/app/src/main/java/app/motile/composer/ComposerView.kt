@@ -247,7 +247,7 @@ private fun placeholder(store: AppStore, scope: ComposerScope): String {
     if (server.state == Server.State.ServerOutdated) return "Update ${server.shortName} to continue"
     if (server.state == Server.State.Off) return "${server.shortName} is off"
     if (server.state != Server.State.Connected) return "Waiting for ${server.shortName}"
-    if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex or Antigravity"
+    if (server.models.isEmpty() && server.known) return "Install Claude Code, Codex, Antigravity or OpenCode"
     if (store.asking(scope) != null) return "Type your own answer"
     if (store.composerActivity(scope).running && store.composerThread(scope) != null) return "Send a follow-up"
     if (main) store.selectedBot?.let { return "Message ${it.name}" }

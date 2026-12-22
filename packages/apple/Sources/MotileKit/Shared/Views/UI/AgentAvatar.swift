@@ -33,7 +33,7 @@ struct AgentAvatar: View {
             if let bot {
                 BotFace(drawing: bot.drawing, color: bot.color, side: circle * AgentAvatarDrawing.mark)
             } else {
-                Image(agent?.symbol ?? .bot, side: circle * AgentAvatarDrawing.mark)
+                LogoImage(symbol: agent?.symbol ?? .bot, side: circle * AgentAvatarDrawing.mark)
                     .foregroundStyle(agent?.color ?? .themeMutedForeground)
             }
         }

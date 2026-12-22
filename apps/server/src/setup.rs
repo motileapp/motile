@@ -79,6 +79,7 @@ impl Tool {
             Tool::Agent(Agent::Claude) => "Anthropic",
             Tool::Agent(Agent::Codex) => "OpenAI",
             Tool::Agent(Agent::Antigravity) => "Google",
+            Tool::Agent(Agent::OpenCode) => "any model, open source",
             Tool::GitHub => "for pull requests",
         }
     }
@@ -89,6 +90,7 @@ impl Tool {
             Tool::Agent(Agent::Claude) => Some("claude"),
             Tool::Agent(Agent::Codex) => Some("codex login"),
             Tool::Agent(Agent::Antigravity) => Some("agy acp --login"),
+            Tool::Agent(Agent::OpenCode) => Some("opencode auth login"),
             Tool::GitHub => Some("gh auth login"),
         }
     }
@@ -130,7 +132,7 @@ async fn ensure_tools(options: &Options) -> anyhow::Result<()> {
 
     let mut installed = Vec::new();
     for tool in chosen {
-        if install(tool).await? {
+        if install(tool, &environment).await? {
             installed.push(tool);
         }
     }
@@ -248,7 +250,7 @@ fn by_hand(tool: Tool) -> &'static str {
 
 /// Installs the tool behind a spinner, showing the installer's output only when it fails. False
 /// when it failed, so the others still install.
-async fn install(tool: Tool) -> anyhow::Result<bool> {
+async fn install(tool: Tool, environment: &Environment) -> anyhow::Result<bool> {
     #[cfg(target_os = "macos")]
     if tool == Tool::Git {
         return install_command_line_tools().await;
@@ -267,7 +269,7 @@ async fn install(tool: Tool) -> anyhow::Result<bool> {
         .output()
         .await
         .context("The installer couldn't be started.")?;
-    if output.status.success() {
+    if output.status.success() && is_there(tool, environment).await {
         spinner.stop(format!("Installed {}", tool.name()));
         return Ok(true);
     }
@@ -277,6 +279,15 @@ async fn install(tool: Tool) -> anyhow::Result<bool> {
     let tail: Vec<&str> = log.lines().rev().take(12).collect::<Vec<_>>().into_iter().rev().collect();
     cliclack::log::error(format!("{}\nInstall it by hand with:\n{}", tail.join("\n"), by_hand(tool)))?;
     Ok(false)
+}
+
+/// Whether an agent's installer left its CLI where Motile looks for it. The shell an installer is
+/// downloaded into succeeds when the download failed.
+async fn is_there(tool: Tool, environment: &Environment) -> bool {
+    let Tool::Agent(agent) = tool else { return true };
+    let environment = environment.fresh();
+    environment.refresh_agent(agent).await;
+    environment.version(agent).is_some()
 }
 
 #[cfg(unix)]
@@ -301,6 +312,7 @@ fn installer(tool: Tool) -> anyhow::Result<tokio::process::Command> {
 #[cfg(windows)]
 fn installer(tool: Tool) -> anyhow::Result<tokio::process::Command> {
     Ok(match tool {
+        Tool::Agent(Agent::OpenCode) => crate::agents::updates::bash_installer(install_command(Agent::OpenCode)),
         Tool::Agent(agent) => crate::platform::powershell_script(install_command(agent)),
         Tool::GitHub => crate::platform::powershell_script(INSTALL_GH),
         Tool::Git => {

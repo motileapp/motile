@@ -1,7 +1,9 @@
 //! The skills an agent's account can run in a project, as its CLI lists them, which spends no
 //! tokens: Claude Code answers `initialize` with its commands, where its own are `builtin`, and
-//! `codex app-server` answers `skills/list`, beside which Codex's `compact` is offered. A message starts one by its `$name`; Codex reads
-//! that itself, and Claude Code only runs a command that starts the last part of the message.
+//! `codex app-server` answers `skills/list`, beside which Codex's `compact` is offered.
+//! `opencode/account.rs` asks OpenCode. A message starts one by its `$name`; Codex reads that
+//! itself, Claude Code only runs a command that starts the last part of the message, and OpenCode is
+//! told them beside it.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -98,8 +100,8 @@ pub async fn codex_skills(environment: &Environment, folder: &Path) -> Option<Ve
     Some(listed.chain([compact_command()]).collect())
 }
 
-/// Codex lists only its skills; compacting, which the server asks of it, is offered beside them.
-fn compact_command() -> Skill {
+/// Codex and OpenCode list only their skills; compacting, which the server asks of it, is offered beside them.
+pub(super) fn compact_command() -> Skill {
     Skill {
         name: "compact".to_string(),
         label: "compact".to_string(),
@@ -172,6 +174,14 @@ pub fn skill_folders(agent: Agent, environment: &Environment, project: &Path) ->
             (own.to_vec(), [".agents/skills", ".codex/skills"])
         }
         Agent::Antigravity => return Vec::new(),
+        Agent::OpenCode => {
+            let config = folder("XDG_CONFIG_HOME", ".config").join("opencode");
+            let named = ["skill", "skills", "opencode.json", "opencode.jsonc"].map(|name| config.join(name));
+            let own = named.into_iter().chain([".claude/skills", ".agents/skills"].map(|name| home.join(name)));
+            let in_project = [".opencode/skill", ".opencode/skills", ".claude/skills", ".agents/skills"];
+            let around = project.ancestors().flat_map(|folder| in_project.map(|inside| folder.join(inside)));
+            return own.chain(around).collect();
+        }
     };
     let around = project.ancestors().flat_map(|folder| in_project.map(|inside| folder.join(inside)));
     own.into_iter().chain(around).collect()

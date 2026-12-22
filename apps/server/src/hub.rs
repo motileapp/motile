@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
@@ -26,10 +26,11 @@ use motile_protocol::wire::{
     AgentLimits, AgentNotice, AgentUpdate, AllServers, Approval, BackupState, BranchInstructions, CONTINUE_PROMPT,
     ChangedFile, ContextUsed, ContinueSettings, CopiedThread, DiffScope, FileKind, GitAction, GitHubState, GitStage,
     GitStatus, HandoffEnd, Interruption, Item, ItemKind, Media, MediaAt, MergeMethod, Message, ModelInfo, NewThread,
-    NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, PullRequest,
-    PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap, ServerReason,
-    ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall, ToolStatus, TurnChanges,
-    TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id, keep_newer,
+    NoticeEvent, OriginActivity, OriginUsage, PLAN_TOOL, PageAt, PointedFile, Preferences, Project, ProviderSignIn,
+    PullRequest, PullRequestAction, QUESTION_TOOL, Queued, QueuedUpdate, Request, RunsOn, ServerInfo, ServerMap,
+    ServerReason, ServerUpdate, Skill, SkillMention, Subagent, Thread, ThreadChange, ThreadParent, ToolCall,
+    ToolStatus, TurnChanges, TurnOutcome, TurnStarter, TurnSummary, Worktree, bot_of_project, bot_project_id,
+    keep_newer,
 };
 use motile_protocol::{error_text, now, select};
 use serde_json::Value;
@@ -41,8 +42,9 @@ use tokio::task::AbortHandle;
 use crate::actions;
 use crate::activity::{self, Sender, Tally};
 use crate::agents::environment::Environment;
+use crate::agents::opencode::link::Cutter;
 use crate::agents::{
-    self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, skills,
+    self, AgentEvent, Background, Parser, Settings, ToolImage, Turn, claude, executable_name, models, opencode, skills,
 };
 use crate::computer_use::{BotScreens, ComputerUse};
 use crate::files::{FileBytes, Readable};
@@ -58,7 +60,7 @@ use crate::pull_request_commands::{self, PullRequestCommands};
 use crate::relocate;
 use crate::ricrac::Ricrac;
 use crate::screen::Screen;
-use crate::sign_in::SignIns;
+use crate::sign_in::{SignIns, Started};
 use crate::store::{Continuation, Purpose, Session, Store, StoredProject, StoredThread, StoredWorktree, TitleSource};
 use crate::terminal::{Session as TerminalSession, Terminals};
 use crate::ui_lookups::Lookups;
@@ -146,6 +148,8 @@ const CONTINUE_AFTER_THIS_RESTART: &str = "continue_after_this_restart";
 const TO_CONTINUE: &str = "to_continue";
 /// How long a stopped agent has to save its session before it is killed.
 const AGENTS_STOP_WITHIN: Duration = Duration::from_secs(2);
+/// The same for OpenCode's sessions, whose commands get 3 seconds to stop.
+const SESSIONS_STOP_WITHIN: Duration = Duration::from_secs(5);
 const AGENTS_STOP_POLL: Duration = Duration::from_millis(25);
 /// How long Claude Code's process waits for the thread's next message once its turn has ended, so
 /// that the turn starts with its MCP servers connected.
@@ -480,6 +484,8 @@ struct Live {
     queued: Vec<Queued>,
     /// Messages given to the agent that it hasn't taken yet. They are in the transcript already.
     given: Vec<Queued>,
+    /// The messages the next turn's prompt repeats, as the agent ended before it took them.
+    repeated: Vec<String>,
     title_needs_refinement: bool,
     /// A command of the agent's merged, closed or reopened a pull request in the turn that runs.
     ended_pull_request: bool,
@@ -565,8 +571,41 @@ enum Preparation {
     SetUpAgain,
 }
 
+/// What runs a thread's agent: a process, with everything it starts in its group, or sessions on
+/// a server that other threads share.
+#[derive(Clone)]
+enum Runner {
+    Process(u32),
+    Sessions(Cutter),
+}
+
+impl Runner {
+    fn stop(&self, stop: Stop) {
+        match self {
+            Self::Process(process_id) => platform::stop_group(*process_id, stop),
+            Self::Sessions(cutter) => match stop {
+                Stop::Kill => cutter.cut(),
+                Stop::Terminate => cutter.cut_keeping_unread(),
+                // They are asked to stop by a line, and end by themselves once it is done.
+                Stop::Interrupt => {}
+            },
+        }
+    }
+
+    /// How long after each other it is asked to stop more firmly when it goes on.
+    fn escalation(&self) -> &'static [(u64, Stop)] {
+        match self {
+            Self::Process(_) => &[(1500, Stop::Terminate), (2500, Stop::Kill)],
+            // Longer than the sessions and all they started may take to stop.
+            Self::Sessions(_) => &[(12_000, Stop::Kill)],
+        }
+    }
+}
+
 struct Run {
-    process_id: u32,
+    /// Tells it from the thread's runs before and after it.
+    id: u64,
+    runner: Runner,
     /// When the agent last went to work.
     started: Instant,
     interrupted: Arc<AtomicBool>,
@@ -590,6 +629,16 @@ struct Run {
     signed_out: bool,
     /// True once the process and everything it started have ended.
     ended: watch::Receiver<bool>,
+}
+
+impl Run {
+    /// None for sessions on a server, whose process other threads share.
+    fn process_id(&self) -> Option<u32> {
+        match self.runner {
+            Runner::Process(process_id) => Some(process_id),
+            Runner::Sessions(_) => None,
+        }
+    }
 }
 
 pub struct ListSubscription {
@@ -1244,8 +1293,12 @@ impl Hub {
 
     /// When the limit of the thread's account resets, as its limits were last read: the gateway's
     /// account it is pinned to or that last answered it, or the server's own account.
-    fn known_limit_reset(&self, thread: &Thread) -> Option<f64> {
+    fn known_limit_reset(&self, live: &Live) -> Option<f64> {
+        let thread = &live.stored.thread;
         let account = self.account_of(thread);
+        if !limits_are_of_its_model(live) {
+            return None;
+        }
         let windows = if account.gateway {
             let way = self.gateway.get()?;
             let id = account.pin.clone().or_else(|| way.tunnel.placed(&thread.id))?;
@@ -1258,7 +1311,10 @@ impl Hub {
             let kept = self.limits.try_lock().ok()?;
             let (_, read) = kept.as_ref()?;
             let read = read.iter().find(|read| read.agent == account.agent && read.account_name == account.name)?;
-            read.windows.clone()
+            let counts = |window: &&motile_protocol::wire::LimitWindow| {
+                account.agent != Agent::OpenCode || opencode::account::is_of_go(window)
+            };
+            read.windows.iter().filter(counts).cloned().collect()
         };
         let windows: Vec<_> = windows.iter().map(|window| (window.used_percent, window.resets_at)).collect();
         agents::fullest_reset(&windows).filter(|at| *at > now())
@@ -1335,8 +1391,22 @@ impl Hub {
     /// clients when that changed.
     pub async fn refresh_models(&self) {
         let mut asked = self.models_asked.lock().await;
-        self.ask_models().await;
+        self.ask_models(None).await;
         *asked = Some(Instant::now());
+    }
+
+    /// Asks OpenCode's accounts for their models again whenever OpenCode says that they changed.
+    pub fn keep_opencode_models_current(self: &Arc<Self>) {
+        let hub = self.clone();
+        tokio::spawn(async move {
+            loop {
+                hub.environment.opencode.models_changed().await;
+                // It says so several times while it reads its settings.
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let _asked = hub.models_asked.lock().await;
+                hub.ask_models(Some(Agent::OpenCode)).await;
+            }
+        });
     }
 
     /// Asks the agents what models they run in the background, unless they are being asked or
@@ -1345,19 +1415,19 @@ impl Hub {
     pub fn refresh_models_soon(self: &Arc<Self>) {
         let hub = self.clone();
         tokio::spawn(async move {
-            let Ok(mut asked) = hub.models_asked.try_lock() else { return };
+            let mut asked = hub.models_asked.lock().await;
             if asked.is_some_and(|at| at.elapsed() < MODELS_FRESH) {
                 return;
             }
-            hub.ask_models().await;
+            hub.ask_models(None).await;
             *asked = Some(Instant::now());
         });
     }
 
     /// Asks each account's agent what models it runs, the accounts at once. What an account last
     /// listed stays while its agent doesn't answer, and a default effort it can't say now stays
-    /// as it was.
-    async fn ask_models(&self) {
+    /// as it was. With `only`, the other agents' stay as they are.
+    async fn ask_models(&self, only: Option<Agent>) {
         let known = self.models();
         let (pinned, asked): (Vec<_>, Vec<_>) =
             self.agent_accounts().into_iter().partition(|account| account.pin.is_some());
@@ -1365,9 +1435,12 @@ impl Hub {
             .into_iter()
             .map(|account| {
                 let environment = self.account_environment(&account);
+                let is_asked = only.is_none_or(|only| only == account.agent);
+                let stays = known.iter().filter(|model| !is_asked && model.account == account.id).cloned().collect();
                 tokio::spawn(async move {
                     let mut signed_in = None;
                     let models = match (account.agent, environment.executable(account.agent)) {
+                        _ if !is_asked => Some(stays),
                         (_, None) => Some(Vec::new()),
                         (Agent::Claude, Some(_)) => models::claude_models(&environment).await,
                         (Agent::Codex, Some(_)) => models::codex_models(&environment).await,
@@ -1378,6 +1451,12 @@ impl Hub {
                             let authenticated = listed.as_ref().map(|(_, authenticated)| authenticated);
                             signed_in = limits::antigravity_signed_in(&account, &environment, authenticated).await;
                             listed.map(|(models, _)| models)
+                        }
+                        (Agent::OpenCode, Some(_)) => {
+                            let who = opencode::account::signed_in(&environment).await;
+                            let who = who.inspect_err(|error| tracing::debug!("OpenCode's sign-ins: {error:#}")).ok();
+                            signed_in = who.map(|names| (names, None));
+                            opencode::account::models(&environment).await
                         }
                     };
                     (account, models, signed_in)
@@ -1474,11 +1553,56 @@ impl Hub {
     }
 
     /// Starts signing the account in, as the form has it, and answers with the page to sign in on.
-    pub async fn start_sign_in(&self, account: AgentAccount) -> anyhow::Result<Message> {
-        let account = agent_accounts::signing_in(account, &self.agent_accounts())?;
+    /// One to a provider of OpenCode's that needs no page is done at once.
+    pub async fn start_sign_in(
+        self: &Arc<Self>,
+        account: AgentAccount,
+        provider: Option<ProviderSignIn>,
+    ) -> anyhow::Result<Message> {
+        let (form, account) = (account.clone(), agent_accounts::signing_in(account, &self.agent_accounts())?);
         let environment = agent_accounts::environment(&self.environment, &account);
-        let started = self.sign_ins.start(account.agent, environment, account.folder).await?;
-        Ok(Message::SignInLink { id: started.id, url: started.url, code: started.code })
+        let started = match (account.agent, provider) {
+            (Agent::OpenCode, Some(provider)) => {
+                agent_accounts::checked(form.clone(), &self.agent_accounts())?;
+                match opencode::sign_in::start(&environment, &provider).await? {
+                    opencode::sign_in::Started::Done => {
+                        return self.keep_signed_in(form, Agent::OpenCode, &environment, None).await;
+                    }
+                    opencode::sign_in::Started::Page(attempt) => {
+                        self.sign_ins.keep_page(attempt, environment, account.folder).await
+                    }
+                }
+            }
+            (agent, _) => self.sign_ins.start(agent, environment, account.folder).await?,
+        };
+        let Started { id, url, code, ends_with, notice } = started;
+        Ok(Message::SignInLink { id, url, code, ends_with, notice })
+    }
+
+    /// Whom an OpenCode account, as the form has it, can sign in to and is signed in to.
+    pub async fn sign_in_providers(&self, account: AgentAccount) -> anyhow::Result<Message> {
+        let server = self.opencode_server(account).await?;
+        Ok(Message::SignInProviders { providers: opencode::sign_in::providers(&server).await? })
+    }
+
+    pub async fn sign_out_of_provider(
+        self: &Arc<Self>,
+        account: AgentAccount,
+        provider: &str,
+    ) -> anyhow::Result<Message> {
+        let server = self.opencode_server(account).await?;
+        opencode::sign_in::sign_out(&server, provider).await?;
+        let providers = opencode::sign_in::providers(&server).await?;
+        let hub = self.clone();
+        tokio::spawn(async move { hub.refresh_models().await });
+        Ok(Message::SignInProviders { providers })
+    }
+
+    async fn opencode_server(&self, account: AgentAccount) -> anyhow::Result<opencode::server::Lease> {
+        let account = agent_accounts::signing_in(account, &self.agent_accounts())?;
+        anyhow::ensure!(account.agent == Agent::OpenCode, "Only OpenCode signs in to providers.");
+        let environment = agent_accounts::environment(&self.environment, &account);
+        environment.opencode.lease(&environment).await
     }
 
     /// Finishes a sign-in with the code its page showed, saves the account, and answers with who
@@ -1489,10 +1613,23 @@ impl Hub {
         code: &str,
         account: AgentAccount,
     ) -> anyhow::Result<Message> {
-        let accounts = self.agent_accounts();
-        let folder = agent_accounts::checked(account.clone(), &accounts)?.folder;
-        let (agent, environment, said) = self.sign_ins.finish(id, code, &folder).await?;
-        let signed_in_as = limits::login(agent, &environment)
+        let finished = async {
+            let folder = agent_accounts::checked(account.clone(), &self.agent_accounts())?.folder;
+            self.sign_ins.finish(id, code, &folder).await
+        };
+        let save =
+            async |agent, environment, said| self.keep_signed_in(account.clone(), agent, &environment, said).await;
+        self.sign_ins.save_once(id, finished, save).await
+    }
+
+    async fn keep_signed_in(
+        self: &Arc<Self>,
+        account: AgentAccount,
+        agent: Agent,
+        environment: &Environment,
+        said: Option<String>,
+    ) -> anyhow::Result<Message> {
+        let signed_in_as = limits::login(agent, environment)
             .await
             .inspect_err(|error| tracing::warn!("couldn't read who signed in: {error:#}"))
             .ok()
@@ -1789,6 +1926,10 @@ impl Hub {
         tokio::spawn(async move {
             let before = hub.environment.version(agent);
             tracing::info!("updating {agent:?}: {command}");
+            // Windows doesn't replace a program that runs.
+            if cfg!(windows) && agent == Agent::OpenCode {
+                hub.environment.opencode.stop_idle().await;
+            }
             let ran = crate::agents::updates::run(&command, &hub.environment.variables).await;
             hub.environment.refresh_agent(agent).await;
             let after = hub.environment.version(agent);
@@ -2038,7 +2179,7 @@ impl Hub {
                 return None;
             }
             let current = account_in(&accounts, &stored.thread);
-            if current.gateway {
+            if current.gateway || !limits_are_of_its_model(live) {
                 return None;
             }
             let to = ranked.after_limit(&current, stored.thread.model.as_deref(), now)?.id.clone();
@@ -2074,7 +2215,7 @@ impl Hub {
                     return since(*read) && gateway_refilled(&account, pool);
                 }
                 let Some((read, agents)) = &own else { return false };
-                since(Some(*read)) && own_refilled(&account, agents, resets_at)
+                since(Some(*read)) && limits_are_of_its_model(live) && own_refilled(&account, agents, resets_at)
             };
             if live.busy() || !(lapsed || refilled()) {
                 return None;
@@ -2130,36 +2271,31 @@ impl Hub {
         if continues && let Err(error) = self.store.set_setting(CONTINUE_AFTER_THIS_RESTART, Some("true")) {
             tracing::error!("couldn't note that the threads continue after the restart: {error:#}");
         }
-        let mut processes: Vec<u32> = self
+        let mut runners: Vec<(Runner, watch::Receiver<bool>)> = self
             .each_thread(|live| {
                 if let Some(preparing) = &live.preparing {
                     preparing.task.abort();
                 }
-                let process_id = live.run.as_ref().map(|run| run.process_id);
-                if let Some(run) = &mut live.run {
-                    run.input = None;
-                }
-                process_id
+                let run = live.run.as_mut()?;
+                run.runner.stop(Stop::Terminate);
+                run.input = None;
+                Some((run.runner.clone(), run.ended.clone()))
             })
             .await;
-        if processes.is_empty() {
-            return;
-        }
-        for process_id in &processes {
-            platform::stop_group(*process_id, Stop::Terminate);
-        }
-        let deadline = Instant::now() + AGENTS_STOP_WITHIN;
-        loop {
-            processes.retain(|process_id| platform::group_alive(*process_id));
-            if processes.is_empty() {
-                return;
-            }
+        let sessions = runners.iter().any(|(runner, _)| matches!(runner, Runner::Sessions(_)));
+        let deadline = Instant::now() + if sessions { SESSIONS_STOP_WITHIN } else { AGENTS_STOP_WITHIN };
+        while !runners.is_empty() {
+            runners.retain(|(runner, ended)| match runner {
+                Runner::Process(process_id) => platform::group_alive(*process_id),
+                Runner::Sessions(_) => !*ended.borrow(),
+            });
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else { break };
             tokio::time::sleep(AGENTS_STOP_POLL.min(remaining)).await;
         }
-        for process_id in processes {
-            platform::stop_group(process_id, Stop::Kill);
+        for (runner, _) in runners {
+            runner.stop(Stop::Kill);
         }
+        self.environment.opencode.stop().await;
     }
 
     fn pull_request_settings(&self) -> PullRequestSettings {
@@ -2708,7 +2844,7 @@ impl Hub {
             cwd,
             agent: new_thread.agent,
             agent_account: account.id,
-            model: checked("model", new_thread.model)?,
+            model: checked_model(new_thread.agent, new_thread.model)?,
             effort: checked("effort", new_thread.effort)?,
             access: new_thread.access,
             created_at,
@@ -2814,9 +2950,7 @@ impl Hub {
     /// Who cleans up dictations: the model and effort the user picked, or a mid-sized model of
     /// the agent that writes when no other is picked.
     fn dictation_writer(&self) -> anyhow::Result<Writer> {
-        let installed =
-            agent_accounts::GATEWAY_AGENTS.into_iter().any(|agent| self.environment.executable(agent).is_some());
-        anyhow::ensure!(installed, "Neither Claude Code nor Codex is installed on your server to write this.");
+        self.ensure_writer()?;
         Ok(self.writer_for(&self.default_account(self.installed_writer()), WriterPurpose::Dictation))
     }
 
@@ -2832,21 +2966,33 @@ impl Hub {
             Agent::Antigravity => (self.installed_writer(), None),
             agent => (agent, picked),
         };
-        let account = if agent == account.agent { account.clone() } else { self.default_account(agent) };
+        let lists = |account: &AgentAccount| {
+            picked.is_none_or(|picked| models.iter().any(|model| model.id == picked.id && model.account == account.id))
+        };
+        // Accounts of one agent can list different models, as OpenCode's do by their providers.
+        let own = Some(account).filter(|account| account.agent == agent).cloned();
+        let fallback = own.clone().unwrap_or_else(|| self.default_account(agent));
+        let account = own.into_iter().chain([self.default_account(agent)]).chain(self.agent_accounts());
+        let account = account.filter(|account| account.agent == agent).find(lists).unwrap_or(fallback);
         let (model, effort) = match (picked, purpose) {
             (Some(model), _) => (Some(model.id.clone()), pick.effort),
-            (None, WriterPurpose::Text) => (generate::small_codex_model(&models, &account), None),
+            (None, WriterPurpose::Text) => (generate::small_model(&models, &account), None),
             (None, WriterPurpose::Dictation) => generate::dictation_model(&models, &account),
         };
         Writer::new(&account, model, effort, self.account_environment(&account))
     }
 
-    /// The agent that writes when no other is picked: the first of Claude Code and Codex that is
+    /// The agent that writes when no other is picked: the first of `generate::WRITERS` that is
     /// installed.
     fn installed_writer(&self) -> Agent {
-        let installed =
-            agent_accounts::GATEWAY_AGENTS.into_iter().find(|agent| self.environment.executable(*agent).is_some());
+        let installed = generate::WRITERS.into_iter().find(|agent| self.environment.executable(*agent).is_some());
         installed.unwrap_or(Agent::Claude)
+    }
+
+    fn ensure_writer(&self) -> anyhow::Result<()> {
+        let installed = generate::WRITERS.into_iter().any(|agent| self.environment.executable(agent).is_some());
+        anyhow::ensure!(installed, "Install Claude Code, Codex or OpenCode on your server to write this.");
+        Ok(())
     }
 
     /// The models that write: Antigravity only runs the user's own turns.
@@ -2949,7 +3095,7 @@ impl Hub {
     /// Allows or refuses a tool call the running turn waits with. `answers` is what the user chose
     /// when the call asked them questions.
     pub async fn answer(
-        &self,
+        self: &Arc<Self>,
         thread_id: &str,
         approval_id: &str,
         allow: bool,
@@ -2965,7 +3111,8 @@ impl Hub {
             return self.announce_approvals(live);
         }
         let thread = &live.stored.thread;
-        let line = agents::answer(thread.agent, &approval, allow, &answers, thread.access);
+        let thread_agent = thread.agent;
+        let line = agents::answer(thread_agent, &approval, allow, &answers, thread.access);
         if line.is_some_and(|line| !live.write(line)) {
             bail!("The agent is no longer running.");
         }
@@ -2973,9 +3120,19 @@ impl Hub {
             true => live.keep_answers(&self.store, &approval, allow, &answers, by)?,
             false => live.keep_decision(&self.store, &approval, by)?,
         }
+        let ended = live.run.as_ref().is_some_and(|run| run.received_result);
+        // An agent of OpenCode's asks on its own after the turn that started it, which stays over.
+        if ended && thread_agent == Agent::OpenCode {
+            self.announce_approvals(live)?;
+            let was_running = live.stored.thread.running;
+            self.rest(live)?;
+            if was_running && !live.stored.thread.running {
+                self.after_turn(live);
+            }
+            return Ok(());
+        }
         // Codex presents its plan when the turn has ended: it carries the plan out in a new
         // turn, and has nothing left to do when the plan is refused.
-        let ended = live.run.as_ref().is_some_and(|run| run.received_result);
         if ended && allow {
             return self.resume(live);
         }
@@ -3125,7 +3282,7 @@ impl Hub {
             return;
         };
         run.interrupted.store(true, Ordering::Relaxed);
-        let process_id = run.process_id;
+        let (run_id, runner) = (run.id, run.runner.clone());
         let thread = &live.stored.thread;
         let stop = agents::stop(thread.agent, live.stored.session_id.as_deref(), run.turn_id.as_deref());
         // What the user stopped doesn't go on by itself, not even once its usage limit resets: the
@@ -3141,9 +3298,9 @@ impl Hub {
         let asked = stop.is_some_and(|line| live.write(line));
         if !asked && let Some(run) = &mut live.run {
             run.input = None;
-            platform::stop_group(process_id, Stop::Interrupt);
+            runner.stop(Stop::Interrupt);
         }
-        self.end_process(thread_id, process_id);
+        self.end_run(thread_id, run_id, runner);
     }
 
     /// Lets the thread's resting process go and waits until it has ended, as Windows neither
@@ -3158,19 +3315,19 @@ impl Hub {
         }
     }
 
-    fn end_process(self: &Arc<Self>, thread_id: &str, process_id: u32) {
+    fn end_run(self: &Arc<Self>, thread_id: &str, run_id: u64, runner: Runner) {
         // Escalate if the agent ignores the interrupt.
         let hub = self.clone();
         let thread_id = thread_id.to_string();
         tokio::spawn(async move {
-            for (delay, stop) in [(1500, Stop::Terminate), (2500, Stop::Kill)] {
-                tokio::time::sleep(Duration::from_millis(delay)).await;
+            for (delay, stop) in runner.escalation() {
+                tokio::time::sleep(Duration::from_millis(*delay)).await;
                 let live = hub.live(&thread_id).await;
                 let still_running = live.as_ref().and_then(|live| live.run.as_ref());
-                if still_running.is_none_or(|run| run.process_id != process_id) {
+                if still_running.is_none_or(|run| run.id != run_id) {
                     return;
                 }
-                platform::stop_group(process_id, stop);
+                runner.stop(*stop);
             }
         });
     }
@@ -3319,7 +3476,7 @@ impl Hub {
         // What a process that is still there has to be told; a new one starts with it.
         let mut told = Vec::new();
         if let Some(model) = change.model {
-            thread.model = checked("model", Some(model))?;
+            thread.model = checked_model(thread.agent, Some(model))?;
             told.push(claude::model_line(thread.model.as_deref()));
         }
         if let Some(effort) = change.effort {
@@ -3438,7 +3595,7 @@ impl Hub {
         self.terminals.close_all(thread_id);
         self.lock_threads().remove(thread_id);
         if let Some(run) = &live.run {
-            platform::stop_group(run.process_id, Stop::Kill);
+            run.runner.stop(Stop::Kill);
         }
         if let Some(preparing) = &live.preparing {
             preparing.task.abort();
@@ -3794,6 +3951,7 @@ impl Hub {
                         (Agent::Claude, Some(_)) => skills::claude_skills(&environment, &path).await,
                         (Agent::Codex, Some(_)) => skills::codex_skills(&environment, &path).await,
                         (Agent::Antigravity, Some(_)) => Some(Vec::new()),
+                        (Agent::OpenCode, Some(_)) => opencode::account::skills(&environment, &path).await,
                     };
                     (account.id, skills)
                 })
@@ -4663,9 +4821,7 @@ impl Hub {
             None => None,
         };
         let Some(thread) = thread else {
-            let installed =
-                agent_accounts::GATEWAY_AGENTS.into_iter().any(|agent| self.environment.executable(agent).is_some());
-            anyhow::ensure!(installed, "Neither Claude Code nor Codex is installed on your server to write this.");
+            self.ensure_writer()?;
             return Ok((self.writer(&self.default_account(self.installed_writer())), drafts::Thread::default()));
         };
         let items = self.store.items_since(&thread.id, 0).unwrap_or_default();
@@ -5833,6 +5989,7 @@ impl Hub {
             (None, _) => Some(Range::Full),
         };
         let fork_from = live.fork_from.take();
+        let repeated = std::mem::take(&mut live.repeated);
         let side_chat = match thread.side_chat_of() {
             Some(parent_id) if session.session_id.is_none() => {
                 let items = self.store.items_since(&thread.id, 0)?;
@@ -5878,6 +6035,7 @@ impl Hub {
         let agent = thread.agent;
         let account = self.account_of(thread);
         let config_folder = agent_accounts::config_folder(agent, &self.account_environment(&account));
+        let attachments_folder = self.attachments_folder.to_string_lossy();
         let turn = Turn {
             agent,
             model: thread.model.as_deref(),
@@ -5890,6 +6048,10 @@ impl Hub {
             bot: bot.as_ref(),
             gateway_token: account.gateway.then_some(token.as_str()),
             config_folder: config_folder.as_deref(),
+            skills: &live.skills,
+            thread_id: &thread.id,
+            attachments_folder: &attachments_folder,
+            repeated: &repeated,
         };
         let (spent_before, started) = match (agent, turn.session_id) {
             (Agent::Claude, Some(session_id)) => (
@@ -5898,8 +6060,15 @@ impl Hub {
             ),
             _ => (vec![], vec![]),
         };
-        let spawned = match self.spawn(&turn, &thread.cwd, &account, &token) {
-            Ok(spawned) => spawned,
+        let (input, lines) = mpsc::unbounded_channel();
+        let opened = match agent {
+            Agent::OpenCode => self.open_sessions(&turn, &thread.cwd, &account, lines),
+            _ => self
+                .spawn(&turn, &thread.cwd, &account, &token)
+                .map(|spawned| Opened::Process(Box::new(spawned), lines)),
+        };
+        let opened = match opened {
+            Ok(opened) => opened,
             Err(error) => return self.end_without_agent(live, Some(error.to_string())),
         };
         live.memory_turn = memory;
@@ -5909,7 +6078,6 @@ impl Hub {
         }
 
         let interrupted = Arc::new(AtomicBool::new(false));
-        let (input, lines) = mpsc::unbounded_channel();
         let (ends, ended) = watch::channel(false);
         let prompt_id = new_id();
         // Codex is given what the thread said as messages of its own once its thread is there.
@@ -5920,8 +6088,15 @@ impl Hub {
         let _ = input.send(agents::opening(agent, &opening, &live.skills, &prompt_id));
         let parser = Parser::new(&turn, &thread.cwd, &sent, &prompt_id, spent_before, started);
         live.turn = Some(StartedTurn { prompt_id, prompt, message_seq, retried, accepted: false });
+        static RUNS: AtomicU64 = AtomicU64::new(0);
+        let run_id = RUNS.fetch_add(1, Ordering::Relaxed);
+        let runner = match &opened {
+            Opened::Process(spawned, _) => Runner::Process(spawned.group.process_id()),
+            Opened::Sessions(_, cutter) => Runner::Sessions(cutter.clone()),
+        };
         live.run = Some(Run {
-            process_id: spawned.group.process_id(),
+            id: run_id,
+            runner,
             started: Instant::now(),
             interrupted: interrupted.clone(),
             received_result: false,
@@ -5938,7 +6113,15 @@ impl Hub {
         self.announce_working(live)?;
 
         let thread_id = live.stored.thread.id.clone();
-        tokio::spawn(self.clone().drive(thread_id, agent, spawned, lines, parser, interrupted, ends));
+        match opened {
+            Opened::Process(spawned, lines) => {
+                let driving = self.clone().drive(thread_id, run_id, agent, *spawned, lines, parser, interrupted, ends);
+                tokio::spawn(driving);
+            }
+            Opened::Sessions(lines, _) => {
+                tokio::spawn(self.clone().drive_sessions(thread_id, run_id, lines, parser, interrupted, ends));
+            }
+        }
         Ok(())
     }
 
@@ -5993,7 +6176,14 @@ impl Hub {
         run.received_result = false;
         run.resting = None;
         run.started = Instant::now();
-        self.announce_working(live)
+        // What an agent in the background asked still waits.
+        let waiting = std::mem::take(&mut live.activity.approvals);
+        self.announce_working(live)?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        live.activity.approvals = waiting;
+        self.announce_approvals(live)
     }
 
     /// What the process does once its turn has ended: take the next message that waits, exit,
@@ -6057,16 +6247,39 @@ impl Hub {
         });
     }
 
-    /// Starts the agent of a turn of the thread whose token is `token`.
-    fn spawn(&self, turn: &Turn, cwd: &str, account: &AgentAccount, token: &str) -> anyhow::Result<Spawned> {
-        let name = executable_name(turn.agent);
-        let executable = self
-            .environment
-            .executable(turn.agent)
-            .with_context(|| format!("{name} isn't installed on this server."))?;
+    /// The agent's CLI, to work in `cwd`.
+    fn executable_for(&self, agent: Agent, cwd: &str) -> anyhow::Result<PathBuf> {
+        let executable = self.environment.executable(agent);
+        let executable =
+            executable.with_context(|| format!("{} isn't installed on this server.", executable_name(agent)))?;
         if !Path::new(cwd).is_dir() {
             bail!("The folder {cwd} no longer exists.");
         }
+        Ok(executable)
+    }
+
+    /// Opens the way to the OpenCode server of the account, which starts when it doesn't run. The
+    /// commands of the thread's sessions run in the user's own environment, not in the account's.
+    fn open_sessions(
+        &self,
+        turn: &Turn,
+        cwd: &str,
+        account: &AgentAccount,
+        input: mpsc::UnboundedReceiver<String>,
+    ) -> anyhow::Result<Opened> {
+        self.executable_for(turn.agent, cwd)?;
+        let mut variables = self.environment.fresh().variables;
+        let driver = turn.mcp.and_then(|mcp| mcp.computer_use.as_ref());
+        variables.extend(driver.iter().flat_map(|driver| driver.screen.iter().cloned()));
+        let environment = self.account_environment(account);
+        let (lines, cutter) = opencode::link::open(environment, variables, input);
+        Ok(Opened::Sessions(lines, cutter))
+    }
+
+    /// Starts the agent of a turn of the thread whose token is `token`.
+    fn spawn(&self, turn: &Turn, cwd: &str, account: &AgentAccount, token: &str) -> anyhow::Result<Spawned> {
+        let name = executable_name(turn.agent);
+        let executable = self.executable_for(turn.agent, cwd)?;
         agent_accounts::prepare(account, &self.environment)?;
         if let Some(way) = self.gateway.get().filter(|_| account.gateway) {
             let followed = gateway::follow_usual_settings(account.agent, &way.folder, way.port, &self.environment);
@@ -6125,6 +6338,7 @@ impl Hub {
     async fn drive(
         self: Arc<Self>,
         thread_id: String,
+        run_id: u64,
         agent: Agent,
         spawned: Spawned,
         mut lines: mpsc::UnboundedReceiver<String>,
@@ -6133,7 +6347,6 @@ impl Hub {
         ends: watch::Sender<bool>,
     ) {
         let Spawned { mut child, group, files } = spawned;
-        let process_id = group.process_id();
         let started = Instant::now();
         let (mcp_sender, mcp_ready) = watch::channel(false);
         if let Some(mut stdin) = child.stdin.take() {
@@ -6199,7 +6412,27 @@ impl Hub {
         let _ = ends.send(true);
         let stderr =
             tokio::time::timeout(OUTPUT_DRAINED_WITHIN, stderr).await.ok().and_then(Result::ok).unwrap_or_default();
-        self.finish_turn(&thread_id, process_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
+        self.finish_turn(&thread_id, run_id, exit_code, &stderr, interrupted.load(Ordering::Relaxed)).await;
+    }
+
+    /// The same for an agent whose sessions run on a server, until its link closes.
+    async fn drive_sessions(
+        self: Arc<Self>,
+        thread_id: String,
+        run_id: u64,
+        mut lines: mpsc::UnboundedReceiver<String>,
+        mut parser: Parser,
+        interrupted: Arc<AtomicBool>,
+        ends: watch::Sender<bool>,
+    ) {
+        while let Some(line) = lines.recv().await {
+            let events = compact_images(parser.parse(&line)).await;
+            if !events.is_empty() {
+                self.apply(&thread_id, events).await;
+            }
+        }
+        let _ = ends.send(true);
+        self.finish_turn(&thread_id, run_id, None, "", interrupted.load(Ordering::Relaxed)).await;
     }
 
     async fn apply(self: &Arc<Self>, thread_id: &str, events: Vec<AgentEvent>) {
@@ -6211,9 +6444,13 @@ impl Hub {
         let live = &mut *live;
         let was_running = live.stored.thread.running;
         // What works in the background after the turn can end without waking the agent, when the
-        // usage limit stopped it all.
-        let settles =
-            events.iter().any(|event| matches!(event, AgentEvent::Completed { .. } | AgentEvent::Background(_)));
+        // usage limit stopped it all, and what it asked can be taken back.
+        let settles = events.iter().any(|event| {
+            matches!(
+                event,
+                AgentEvent::Completed { .. } | AgentEvent::Background(_) | AgentEvent::ApprovalWithdrawn { .. }
+            )
+        });
         // Streamed text changes nothing the agent that started the thread sees, unless it starts a reply.
         let streams_only = live.stored.thread.started_from().is_some()
             && events.iter().all(|event| matches!(event, AgentEvent::TextDelta { .. }));
@@ -6351,10 +6588,8 @@ impl Hub {
                 let session = self.store.session(&thread.id, &self.continuation(thread))?;
                 let before = before.or_else(|| session.and_then(|session| session.context_used));
                 live.append(store, ItemKind::Compaction { before, after })?;
-                if after.is_some() {
-                    self.change_session(&live.stored.thread, |session| session.context_used = after)?;
-                    self.refresh_context(live)?;
-                }
+                self.change_session(&live.stored.thread, |session| session.context_used = after)?;
+                self.refresh_context(live)?;
             }
             AgentEvent::Usage { spent, context_window, context_used } => {
                 let thread = &live.stored.thread;
@@ -6458,7 +6693,7 @@ impl Hub {
             }
             AgentEvent::Limited { resets_at } => {
                 let noted = self.gateway.get().and_then(|way| way.tunnel.take_limit_reset(&live.stored.thread.id));
-                let resets_at = resets_at.or(noted).or_else(|| self.known_limit_reset(&live.stored.thread));
+                let resets_at = resets_at.or(noted).or_else(|| self.known_limit_reset(live));
                 let continues = self.continue_settings().after_limits && resets_at.is_some_and(|at| at > now());
                 live.stored.thread.interruption = Some(Interruption::Limit { resets_at, continues });
                 live.limited_at = Some(Instant::now());
@@ -6470,6 +6705,9 @@ impl Hub {
                 if let Some(run) = &mut live.run {
                     run.signed_out = true;
                 }
+            }
+            AgentEvent::Trouble { message } => {
+                live.append(store, ItemKind::Error { message, sign_in: None })?;
             }
             // The process can't go on, and would stay if it weren't let go.
             AgentEvent::Failed { message } => {
@@ -6579,7 +6817,7 @@ impl Hub {
     async fn finish_turn(
         self: &Arc<Self>,
         thread_id: &str,
-        process_id: u32,
+        run_id: u64,
         exit_code: Option<i32>,
         stderr: &str,
         interrupted: bool,
@@ -6590,7 +6828,7 @@ impl Hub {
         let Some(mut live) = self.live(thread_id).await else { return };
         let live = &mut *live;
         // A process that was let go, or ended as it rested, has told of its turn already.
-        let Some(run) = live.run.as_ref().filter(|run| run.process_id == process_id) else { return };
+        let Some(run) = live.run.as_ref().filter(|run| run.id == run_id) else { return };
         if run.resting.is_some() {
             live.run = None;
             return;
@@ -6646,6 +6884,7 @@ impl Hub {
         if !interrupted && !given.is_empty() && !group {
             live.tally = Some(Tally::new(starter_of(&given[0]), given[0].by.device_key(), now()));
             let prompts: Vec<String> = given.iter().map(prompt).collect();
+            live.repeated = given.into_iter().map(|given| given.id).collect();
             if let Err(error) = self.start_turn(live, prompts.join("\n\n")) {
                 tracing::error!(thread_id, "couldn't start the next turn: {error:#}");
             }
@@ -6898,6 +7137,7 @@ impl Live {
             moved_by: Actor::Unknown,
             queued: Vec::new(),
             given: Vec::new(),
+            repeated: Vec::new(),
             title_needs_refinement: false,
             ended_pull_request: false,
             cost_usd: None,
@@ -7119,7 +7359,7 @@ impl Live {
         let prompt = &self.noted(prompt);
         let thread = &self.stored.thread;
         let model = thread.model.as_deref().or(self.session_model.as_deref());
-        let settings = Settings { model, effort: thread.effort.as_deref() };
+        let settings = Settings { model, effort: thread.effort.as_deref(), access: thread.access };
         if thread.agent == Agent::Claude && !self.write(claude::access_line(thread.access)) {
             return false;
         }
@@ -7205,7 +7445,7 @@ impl Live {
     fn let_go(&mut self) {
         self.let_go_of.retain(|ending| !*ending.ended.borrow());
         let Some(run) = self.run.take_if(|run| run.resting.is_some()) else { return };
-        self.let_go_of.push(Ending { process_id: run.process_id, ended: run.ended });
+        self.let_go_of.push(Ending { runner: run.runner, ended: run.ended });
     }
 
     /// Lets its resting process go and gives the processes that may still work in its folder:
@@ -7214,7 +7454,7 @@ impl Live {
         self.let_go();
         let mut ending = std::mem::take(&mut self.let_go_of);
         if let Some(run) = self.run.as_ref().filter(|run| run.received_result && run.input.is_none()) {
-            ending.push(Ending { process_id: run.process_id, ended: run.ended.clone() });
+            ending.push(Ending { runner: run.runner.clone(), ended: run.ended.clone() });
         }
         ending
     }
@@ -7911,7 +8151,7 @@ fn ensure_idle(threads: &[OwnedMutexGuard<Live>], account_id: &str) -> anyhow::R
 
 /// A process a thread let go, until it and everything it started have ended.
 struct Ending {
-    process_id: u32,
+    runner: Runner,
     ended: watch::Receiver<bool>,
 }
 
@@ -7922,7 +8162,7 @@ impl Ending {
         if tokio::time::timeout(Duration::from_secs(3), self.ended.wait_for(|ended| *ended)).await.is_ok() {
             return;
         }
-        platform::stop_group(self.process_id, Stop::Kill);
+        self.runner.stop(Stop::Kill);
         let _ = tokio::time::timeout(Duration::from_secs(2), self.ended.wait_for(|ended| *ended)).await;
     }
 }
@@ -7967,6 +8207,20 @@ fn checked(what: &str, value: Option<String>) -> anyhow::Result<Option<String>> 
     let allowed = |character: char| character.is_ascii_alphanumeric() || "-_.[]".contains(character);
     if value.len() > 100 || !value.chars().all(allowed) {
         bail!("{value} isn't a valid {what}.");
+    }
+    Ok(Some(value))
+}
+
+/// The model's name as `checked`. OpenCode's start with their provider's, may have more folders to
+/// them, and only ever go to its server.
+fn checked_model(agent: Agent, value: Option<String>) -> anyhow::Result<Option<String>> {
+    if agent != Agent::OpenCode {
+        return checked("model", value);
+    }
+    let Some(value) = value.filter(|value| !value.is_empty()) else { return Ok(None) };
+    let named = value.split_once('/').is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty());
+    if !named || value.len() > 300 || value.chars().any(|character| character.is_control()) {
+        bail!("{value} isn't a valid model.");
     }
     Ok(Some(value))
 }
@@ -8166,6 +8420,12 @@ fn new_id() -> String {
 
 fn agent_name(agent: Agent) -> &'static str {
     agent_accounts::agent_name(agent)
+}
+
+/// What a turn's agent was started as, with the lines it is given or those that come out of it.
+enum Opened {
+    Process(Box<Spawned>, mpsc::UnboundedReceiver<String>),
+    Sessions(mpsc::UnboundedReceiver<String>, Cutter),
 }
 
 /// An agent's process, the group of what it starts, and the files its long arguments are in,
@@ -8425,6 +8685,14 @@ fn kept_account_switching(store: &Store) -> AccountSwitching {
     }
 }
 
+/// Whether the limits read of the thread's account say anything of its model: OpenCode's are those of
+/// its own plan, and the model may be another provider's.
+fn limits_are_of_its_model(live: &Live) -> bool {
+    let thread = &live.stored.thread;
+    let model = live.session_model.as_deref().or(thread.model.as_deref()).unwrap_or_default();
+    thread.agent != Agent::OpenCode || model.starts_with("opencode-go/")
+}
+
 /// Whether the account a thread waits on reads room in every window again. A limit refuses before
 /// its window says 100%, so the window it waits on, the one resetting at `waits_for`, has room only
 /// once a refill emptied it or began it again.
@@ -8643,10 +8911,14 @@ mod tests {
     #[test]
     fn model_names_are_held_to_safe_characters() {
         assert_eq!(
-            checked("model", Some("claude-opus-5-5[1m]".into())).unwrap().as_deref(),
+            checked_model(Agent::Claude, Some("claude-opus-5-5[1m]".into())).unwrap().as_deref(),
             Some("claude-opus-5-5[1m]")
         );
-        assert_eq!(checked("model", Some(String::new())).unwrap(), None);
-        assert!(checked("model", Some("a; rm -rf /".into())).is_err());
+        assert_eq!(checked_model(Agent::Claude, Some(String::new())).unwrap(), None);
+        assert!(checked_model(Agent::Claude, Some("a; rm -rf /".into())).is_err());
+        let routed = Some("openrouter/z-ai/glm-5:free".to_string());
+        assert!(checked_model(Agent::Codex, routed.clone()).is_err());
+        assert_eq!(checked_model(Agent::OpenCode, routed.clone()).unwrap(), routed);
+        assert!(checked_model(Agent::OpenCode, Some("glm-5".into())).is_err());
     }
 }

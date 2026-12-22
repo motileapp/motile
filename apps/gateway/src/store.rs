@@ -658,12 +658,15 @@ pub fn agent_name(agent: Agent) -> &'static str {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     }
 }
 
 fn parse_agent(name: &str) -> Agent {
     match name {
         "codex" => Agent::Codex,
+        "antigravity" => Agent::Antigravity,
+        "opencode" => Agent::OpenCode,
         _ => Agent::Claude,
     }
 }

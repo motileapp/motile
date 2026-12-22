@@ -1,20 +1,22 @@
 //! Signs an account of an agent in for a client, with the account's folder. Claude Code's
 //! `claude auth login` and Antigravity's `agy acp --login` link to a page whose code comes back to
 //! them; Codex's `codex login --device-auth` links to a page to enter its own code on, and
-//! finishes by itself.
+//! finishes by itself. OpenCode's server signs in to a provider of its models.
 
 use std::collections::HashMap;
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
-use motile_protocol::wire::Agent;
+use motile_protocol::wire::{Agent, Message, SignInEnd};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::agents::antigravity;
 use crate::agents::environment::Environment;
+use crate::agents::opencode::sign_in::Attempt;
 
 const LINK_WITHIN: Duration = Duration::from_secs(30);
 const KEPT_WITHIN: Duration = Duration::from_secs(60);
@@ -26,9 +28,19 @@ const WAITS_FOR: Duration = Duration::from_secs(15 * 60);
 #[derive(Default)]
 pub struct SignIns {
     running: Mutex<HashMap<String, Running>>,
+    saved: Mutex<HashMap<String, Saved>>,
 }
 
-struct Running {
+/// What a sign-in was answered with once it was saved. A page can be finished twice at once: a client
+/// waits for it to finish by itself while its user pastes the address it ended with.
+type Saved = Arc<Mutex<Option<Message>>>;
+
+enum Running {
+    Cli(Box<Cli>),
+    OpenCode(Page),
+}
+
+struct Cli {
     agent: Agent,
     child: Child,
     stdin: ChildStdin,
@@ -39,11 +51,20 @@ struct Running {
     folder: String,
 }
 
+#[derive(Clone)]
+struct Page {
+    attempt: Arc<Attempt>,
+    environment: Environment,
+    folder: String,
+}
+
 /// The page a sign-in links to, and the code to enter there when the agent has one.
 pub struct Started {
     pub id: String,
     pub url: String,
     pub code: Option<String>,
+    pub ends_with: SignInEnd,
+    pub notice: Option<String>,
 }
 
 impl SignIns {
@@ -51,7 +72,7 @@ impl SignIns {
     /// in on. Antigravity won't sign a folder in over a sign-in of `agy login`, so that one is
     /// signed out first: signing in again replaces it either way.
     pub async fn start(
-        self: &std::sync::Arc<Self>,
+        self: &Arc<Self>,
         agent: Agent,
         environment: Environment,
         folder: String,
@@ -75,35 +96,58 @@ impl SignIns {
         };
         let Linked { child, stdin, said, url, code } =
             launched.map_err(|said| anyhow::anyhow!("{}", no_page(name, &said)))?;
+        let id = self.keep(Running::Cli(Box::new(Cli { agent, child, stdin, said, environment, folder }))).await;
+        Ok(Started { id, url, code, ends_with: SignInEnd::Code, notice: None })
+    }
+
+    /// Keeps an OpenCode account's sign-in to a provider until its page is done.
+    pub async fn keep_page(self: &Arc<Self>, attempt: Attempt, environment: Environment, folder: String) -> Started {
+        let (url, code) = (attempt.url.clone(), attempt.code.clone());
+        let (ends_with, notice) = (attempt.ends_with, attempt.notice.clone());
+        let id = self.keep(Running::OpenCode(Page { attempt: Arc::new(attempt), environment, folder })).await;
+        Started { id, url, code, ends_with, notice }
+    }
+
+    async fn keep(self: &Arc<Self>, running: Running) -> String {
         let id = uuid::Uuid::new_v4().to_string();
-        let running = Running { agent, child, stdin, said, environment, folder };
         self.running.lock().await.insert(id.clone(), running);
+        self.saved.lock().await.insert(id.clone(), Saved::default());
         let sign_ins = self.clone();
         let waiting = id.clone();
         tokio::spawn(async move {
             tokio::time::sleep(WAITS_FOR).await;
             sign_ins.cancel(&waiting).await;
+            sign_ins.saved.lock().await.remove(&waiting);
         });
-        Ok(Started { id, url, code })
+        id
     }
 
     /// Finishes the sign-in to `folder`: Claude Code's and Antigravity's with the code its page
-    /// showed, Codex's once its code was entered on its page. Answers with the agent and the
-    /// environment it signed in once the CLI kept the sign-in, and who it says signed in.
+    /// showed, Codex's once its code was entered on its page, OpenCode's as its page ends. Answers
+    /// with the agent and the environment it signed in once the agent kept the sign-in, and who
+    /// the CLI says signed in.
     pub async fn finish(
         &self,
         id: &str,
         code: &str,
         folder: &str,
     ) -> anyhow::Result<(Agent, Environment, Option<String>)> {
-        let running = self.running.lock().await.remove(id);
-        let mut running = running.context("That sign-in stopped. Sign in again.")?;
+        let page = match self.running.lock().await.get(id) {
+            Some(Running::OpenCode(page)) => Some(page.clone()),
+            _ => None,
+        };
+        if let Some(page) = page {
+            return self.finish_page(id, page, code, folder).await;
+        }
+        let Some(Running::Cli(mut running)) = self.running.lock().await.remove(id) else {
+            anyhow::bail!("That sign-in stopped. Sign in again.");
+        };
         if running.folder != folder {
             anyhow::bail!("The folder changed since the sign-in started. Sign in again.");
         }
         let name = crate::agent_accounts::agent_name(running.agent);
         let status = match running.agent {
-            Agent::Claude | Agent::Antigravity => {
+            Agent::Claude | Agent::Antigravity | Agent::OpenCode => {
                 running.stdin.write_all(format!("{}\n", code.trim()).as_bytes()).await?;
                 let waited = tokio::time::timeout(KEPT_WITHIN, running.child.wait()).await;
                 waited.map_err(|_| anyhow::anyhow!("{name} didn't finish signing in. Sign in again."))??
@@ -111,12 +155,12 @@ impl SignIns {
             Agent::Codex => match tokio::time::timeout(ENTERED_WITHIN, running.child.wait()).await {
                 Ok(status) => status?,
                 Err(_) => {
-                    self.running.lock().await.insert(id.to_string(), running);
+                    self.running.lock().await.insert(id.to_string(), Running::Cli(running));
                     anyhow::bail!("Codex is still waiting. Enter the code on the page, then sign in.");
                 }
             },
         };
-        let Running { agent, mut said, environment, .. } = running;
+        let Cli { agent, mut said, environment, .. } = *running;
         let mut output = Vec::new();
         while let Ok(line) = said.try_recv() {
             output.push(plain(&line));
@@ -127,13 +171,61 @@ impl SignIns {
         tracing::warn!("{name} didn't sign in: {}", output.join(" / "));
         let said = last_said(&output).map(|said| format!(" {name} said: {said}")).unwrap_or_default();
         match agent {
-            Agent::Claude | Agent::Antigravity => anyhow::bail!("That code didn't work. Sign in again.{said}"),
+            Agent::Claude | Agent::Antigravity | Agent::OpenCode => {
+                anyhow::bail!("That code didn't work. Sign in again.{said}")
+            }
             Agent::Codex => anyhow::bail!("Codex didn't sign in. Sign in again.{said}"),
         }
     }
 
-    pub async fn cancel(&self, id: &str) {
+    /// Answers with what `save` does with the finished sign-in, which it does once however often the
+    /// sign-in is finished.
+    pub async fn save_once(
+        &self,
+        id: &str,
+        finished: impl Future<Output = anyhow::Result<(Agent, Environment, Option<String>)>>,
+        save: impl AsyncFnOnce(Agent, Environment, Option<String>) -> anyhow::Result<Message>,
+    ) -> anyhow::Result<Message> {
+        let saved = self.saved.lock().await.get(id).cloned().unwrap_or_default();
+        if let Some(message) = &*saved.lock().await {
+            return Ok(message.clone());
+        }
+        let finished = finished.await;
+        let mut saved = saved.lock().await;
+        if let Some(message) = &*saved {
+            return Ok(message.clone());
+        }
+        let (agent, environment, said) = finished?;
+        let message = save(agent, environment, said).await?;
+        *saved = Some(message.clone());
         self.running.lock().await.remove(id);
+        Ok(message)
+    }
+
+    /// It stays kept until it is saved, so that cancelling reaches it.
+    async fn finish_page(
+        &self,
+        id: &str,
+        page: Page,
+        code: &str,
+        folder: &str,
+    ) -> anyhow::Result<(Agent, Environment, Option<String>)> {
+        if page.folder != folder {
+            self.cancel(id).await;
+            anyhow::bail!("The folder changed since the sign-in started. Sign in again.");
+        }
+        let finished = page.attempt.finish(code).await;
+        if finished.as_ref().is_err_and(|error| error.to_string().ends_with("Sign in again.")) {
+            self.running.lock().await.remove(id);
+        }
+        finished.map(|()| (Agent::OpenCode, page.environment, None))
+    }
+
+    pub async fn cancel(&self, id: &str) {
+        let running = self.running.lock().await.remove(id);
+        if let Some(Running::OpenCode(page)) = running {
+            page.attempt.cancel().await;
+        }
     }
 }
 
@@ -155,6 +247,7 @@ async fn launch(agent: Agent, environment: &Environment) -> anyhow::Result<Resul
         Agent::Claude => ["auth", "login"],
         Agent::Codex => ["login", "--device-auth"],
         Agent::Antigravity => ["acp", "--login"],
+        Agent::OpenCode => anyhow::bail!("Pick what to sign OpenCode in to."),
     };
     let mut command = crate::platform::command(executable);
     command.args(arguments);

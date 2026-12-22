@@ -172,11 +172,10 @@ struct ModelPickerParts: View {
     }
 }
 
-/// The agents down its side, the models of each account of the one picked under the account's
-/// name and the limits it has used, the chosen model's efforts and context windows beside them,
-/// and under all of them the access, which opens a menu of its own. A search goes through every agent's models, and finds each
-/// of its words in a model's name or its account's, in any order. It chooses for its `target`:
-/// the composer's thread or draft, or a bot's settings.
+/// The agents down its side, the picked one's models by account, or by provider for an agent with
+/// several, with the limits used, the chosen model's efforts and context windows beside them, and
+/// the access under them. A search finds each of its words in a model's, its provider's or its
+/// account's name, in any order. It chooses for its `target`: the composer's or a bot's settings.
 struct ModelPicker: View {
     private static let railWidth: CGFloat = 44
     private static let listWidth: CGFloat = 272
@@ -218,15 +217,12 @@ struct ModelPicker: View {
     @FocusState private var searching: Bool
 
     private struct Group: Identifiable {
-        let title: String
-        /// The account's name, where its agent has more than one.
-        let name: String?
-        let account: AgentAccount
+        let choices: ModelChoices
         let windows: [LimitsReport.Window]
         /// The gateway's account whose limits `windows` are, for the Gateway account.
         let next: String?
         let rows: [Row]
-        var id: String { account.id }
+        var id: String { choices.id }
     }
 
     private struct Row: Identifiable {
@@ -329,7 +325,7 @@ struct ModelPicker: View {
         let choices = target.choices.filter { searching || agent == nil || $0.account.agent == agent }
         let candidates = choices.flatMap { choice in choice.models.map { (choice, $0) } }
         let found = searching
-            ? Self.found(query, in: candidates.map { choice, model in [model.name, model.shortName, choice.account.name, choice.account.agent.name] })
+            ? Self.found(query, in: candidates.map { choice, model in [model.name, model.shortName, choice.account.name, choice.account.agent.name, choice.provider ?? ""] })
             : Set(candidates.indices)
         var index = 0
         var offset = 0
@@ -341,9 +337,8 @@ struct ModelPicker: View {
                 return Row(account: choice.account, model: model, index: index)
             }
             guard !rows.isEmpty else { return nil }
-            let windows = target.server?.accountLimits[choice.account.id] ?? []
             let next = target.server?.nextAccounts[choice.account.id]
-            return Group(title: choice.title, name: choice.name, account: choice.account, windows: windows, next: next, rows: rows)
+            return Group(choices: choice, windows: choice.windows(on: target.server), next: next, rows: rows)
         }
     }
 
@@ -410,7 +405,7 @@ struct ModelPicker: View {
         let items = groups.flatMap(\.rows).map(Self.item)
         return ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(groups) { group in
                         if group.id != groups.first?.id {
                             sectionDivider
@@ -418,7 +413,6 @@ struct ModelPicker: View {
                         header(group)
                         ForEach(group.rows) { row in
                             modelRow(row, items: items)
-                                .id(row.id)
                         }
                     }
                     if groups.isEmpty {
@@ -453,11 +447,11 @@ struct ModelPicker: View {
         VStack(alignment: .leading, spacing: Self.headerGap) {
             // "Claude Code", the gateway's symbol, then the account its bars are from, a step quieter.
             HStack(spacing: 0) {
-                Text(verbatim: group.title)
-                    .gatewayMarked(group.account.gateway, fontSize: ControlSize.regular.textSize, size: ControlSize.regular.symbol)
+                Text(verbatim: group.choices.title)
+                    .gatewayMarked(group.choices.account.gateway, fontSize: ControlSize.regular.textSize, size: ControlSize.regular.symbol)
                     .foregroundStyle(Color.themeMutedForeground)
                     .layoutPriority(1)
-                if let name = group.name {
+                if let name = group.choices.name {
                     Text(verbatim: " · ")
                         .foregroundStyle(Color.themeMutedStrongerForeground)
                     Text(verbatim: name)

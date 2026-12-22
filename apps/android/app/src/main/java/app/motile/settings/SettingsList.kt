@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.draw.clip
@@ -82,6 +84,8 @@ internal val ROW_TEXT = TextSize.Md
 /** The text under a row's title, and of the headers and footers, as iOS's footnote. */
 internal val NOTE_TEXT = TextSize.Xs
 private val rowPadding = 16.dp
+/** The room around what a page lists. */
+internal val listPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp)
 
 /** A row's least height, and its room above and below what it holds. */
 internal const val ROW_HEIGHT = 38f
@@ -103,16 +107,27 @@ private val LocalRowTitle = compositionLocalOf<Color?> { null }
 /** A group's rows, each a tile of its own on the card's colour, their titles in the colour `title` gives its index. */
 @Composable
 fun SettingsTiles(rows: List<@Composable () -> Unit>, title: @Composable (Int) -> Color? = { null }) {
-    val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(tileGap)) {
-        rows.forEachIndexed { index, row ->
-            val shape = tileShape(first = index == 0, last = index == rows.lastIndex)
-            Column(Modifier.fillMaxWidth().clip(shape).background(Surface.Card.color, shape)) {
-                CompositionLocalProvider(
-                    LocalSurface provides Surface.Card, LocalRow provides null, LocalForeground provides palette.foreground, LocalRowTitle provides title(index),
-                ) { row() }
-            }
-        }
+        rows.forEachIndexed { index, row -> RowTile(first = index == 0, last = index == rows.lastIndex, title = title(index), content = row) }
+    }
+}
+
+/** One row's tile, the `first` or the `last` of its group. */
+@Composable
+private fun RowTile(first: Boolean, last: Boolean, modifier: Modifier = Modifier, title: Color? = null, content: @Composable () -> Unit) {
+    val shape = tileShape(first, last)
+    Column(modifier.fillMaxWidth().clip(shape).background(Surface.Card.color, shape)) {
+        CompositionLocalProvider(
+            LocalSurface provides Surface.Card, LocalRow provides null, LocalForeground provides LocalPalette.current.foreground, LocalRowTitle provides title,
+        ) { content() }
+    }
+}
+
+/** The same rows in a lazy list, for a group that can have hundreds: only those on screen are built. `key` names each, alike for no other of the list. */
+fun <T> LazyListScope.settingsTiles(rows: List<T>, key: (T) -> Any, row: @Composable (T) -> Unit) {
+    itemsIndexed(rows, key = { _, item -> key(item) }, contentType = { _, _ -> "tile" }) { index, item ->
+        val first = index == 0
+        RowTile(first, last = index == rows.lastIndex, Modifier.animateItem().padding(top = if (first) 0.dp else tileGap)) { row(item) }
     }
 }
 
@@ -199,7 +214,7 @@ fun SettingsList(
     LazyColumn(
         (if (fits) modifier.fillMaxWidth() else modifier.fillMaxSize()).then(if (fadesEdges) Modifier.fadesHiddenEdges(state) else Modifier),
         state = state,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 40.dp),
+        contentPadding = listPadding,
     ) {
         items(groups.size, key = { groups[it].id ?: "#$it" }) { index ->
             Group(groups[index], lit, if (index == 0) 0.dp else spacing)
@@ -407,12 +422,22 @@ fun SettingsToggle(title: String, isOn: Boolean, enabled: Boolean = true, onChan
     }
 }
 
-/** A choice of a few, its name before the menu that shows the one chosen, as SwiftUI's picker in a list. */
+/**
+ * A choice, its name before the menu that shows the one chosen, or the `placeholder` without one, as SwiftUI's picker
+ * in a list.
+ */
 @Composable
-fun <T> SettingsPicker(title: String, options: List<Pair<String, T>>, selection: T, symbol: ((T) -> Symbol)? = null, onSelect: (T) -> Unit) {
+fun <T> SettingsPicker(
+    title: String,
+    options: List<Pair<String, T>>,
+    selection: T,
+    symbol: ((T) -> Symbol)? = null,
+    placeholder: String = "",
+    onSelect: (T) -> Unit,
+) {
     SettingsRow {
         RowTitle(title, Modifier.weight(1f), maxLines = 2)
-        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: "", icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
+        ActionMenu(options.firstOrNull { it.second == selection }?.first ?: placeholder, icon = symbol?.invoke(selection), variant = ButtonVariant.Ghost) {
             for ((label, value) in options) item(label, symbol?.invoke(value), checked = value == selection) { onSelect(value) }
         }
     }

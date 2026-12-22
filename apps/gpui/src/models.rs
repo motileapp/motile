@@ -38,6 +38,7 @@ pub fn agent_name(agent: Agent) -> &'static str {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
         Agent::Antigravity => "Antigravity",
+        Agent::OpenCode => "OpenCode",
     }
 }
 
@@ -246,7 +247,7 @@ pub enum ComposerPickerPart {
 }
 
 /// Every agent, in the order they are offered.
-pub const AGENTS: [Agent; 3] = [Agent::Claude, Agent::Codex, Agent::Antigravity];
+pub const AGENTS: [Agent; 4] = [Agent::Claude, Agent::Codex, Agent::Antigravity, Agent::OpenCode];
 
 /// The account a server from before accounts has for each agent.
 fn default_account(agent: Agent) -> AgentAccount {
@@ -270,6 +271,7 @@ fn agent_id(agent: Agent) -> &'static str {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     }
 }
 
@@ -297,7 +299,10 @@ pub trait AgentAccountExt {
     /// What its chip says beside its name while nothing works until it is signed in.
     fn sign_in_warning(&self) -> Option<&'static str>;
     /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
+    /// OpenCode's free models work without one.
     fn needs_sign_in(&self) -> bool;
+    /// "loop@gmail.com · Max", or the providers OpenCode is signed in to.
+    fn signed_in_as(&self) -> Option<String>;
     /// What signing it in is called, or none for the gateway's, which signs in on the gateway.
     fn sign_in_label(&self) -> Option<&'static str>;
     /// The variable the account's folder is given to its agent as.
@@ -311,25 +316,39 @@ pub trait AgentAccountExt {
     fn sign_in_command(&self) -> String;
 }
 
+/// Who is signed in, with the plan where it has one.
+pub fn signed_in_as(email: Option<&str>, plan: Option<&str>) -> Option<String> {
+    let email = email.filter(|email| !email.is_empty())?;
+    Some(match plan.filter(|plan| !plan.is_empty()) {
+        Some(plan) => format!("{email} · {plan}"),
+        None => email.to_string(),
+    })
+}
+
 impl AgentAccountExt for AgentAccount {
     fn needs_sign_in(&self) -> bool {
-        !self.gateway && self.email.is_none() && self.variables.is_empty()
+        !self.gateway && self.email.is_none() && self.variables.is_empty() && self.agent != Agent::OpenCode
+    }
+
+    fn signed_in_as(&self) -> Option<String> {
+        signed_in_as(self.email.as_deref(), self.plan.as_deref())
     }
 
     fn sign_in_label(&self) -> Option<&'static str> {
         if self.gateway {
             return None;
         }
+        if self.agent == Agent::OpenCode {
+            return Some("Add a Provider");
+        }
         Some(if self.email.is_none() { "Sign In" } else { "Sign In Again" })
     }
 
     fn settings_description(&self, is_default: bool) -> Option<String> {
-        let who = match (&self.email, &self.plan) {
+        let who = match self.signed_in_as() {
             _ if self.gateway => Some("Your gateway's accounts".to_string()),
-            (Some(email), Some(plan)) => Some(format!("{email} · {plan}")),
-            (Some(email), None) => Some(email.clone()),
-            (None, _) if !self.variables.is_empty() => Some("Signs in with its variables".to_string()),
-            (None, _) => None,
+            None if !self.variables.is_empty() => Some("Signs in with its variables".to_string()),
+            who => who,
         };
         let folder = (!self.gateway && !self.folder.is_empty()).then(|| self.folder.clone());
         let parts: Vec<String> =
@@ -346,6 +365,7 @@ impl AgentAccountExt for AgentAccount {
             Agent::Claude => "CLAUDE_CONFIG_DIR",
             Agent::Codex => "CODEX_HOME",
             Agent::Antigravity => "GEMINI_HOME",
+            Agent::OpenCode => "XDG_DATA_HOME",
         }
     }
 
@@ -372,15 +392,17 @@ impl AgentAccountExt for AgentAccount {
     }
 
     fn sign_in_command(&self) -> String {
-        if self.agent == Agent::Antigravity {
-            if self.folder.is_empty() {
-                return "agy acp --login".into();
-            }
+        if self.agent == Agent::Antigravity && !self.folder.is_empty() {
             return format!("agy acp --login --gemini-dir {}", self.folder);
         }
         let folder =
             if self.folder.is_empty() { String::new() } else { format!("{}={} ", self.folder_variable(), self.folder) };
-        let login = if self.agent == Agent::Claude { "claude auth login" } else { "codex login" };
+        let login = match self.agent {
+            Agent::Claude => "claude auth login",
+            Agent::Codex => "codex login",
+            Agent::Antigravity => "agy acp --login",
+            Agent::OpenCode => "opencode auth login",
+        };
         format!("{folder}{login}")
     }
 }
@@ -391,6 +413,7 @@ pub fn usual_folder(agent: Agent) -> &'static str {
         Agent::Claude => "~/.claude",
         Agent::Codex => "~/.codex",
         Agent::Antigravity => "~/.gemini",
+        Agent::OpenCode => "~/.local/share",
     }
 }
 
@@ -483,6 +506,8 @@ pub trait ModelInfoExt {
     fn named(&self, id: Option<&str>) -> bool;
     /// The context window `id` asks for, or the one it runs with by default.
     fn context(&self, id: Option<&str>) -> Option<&ModelContext>;
+    /// The name with its provider's, for a list of models without a section for each.
+    fn name_with_provider(&self) -> String;
 }
 
 impl ModelInfoExt for ModelInfo {
@@ -504,6 +529,13 @@ impl ModelInfoExt for ModelInfo {
     fn context(&self, id: Option<&str>) -> Option<&ModelContext> {
         let asked = self.contexts.iter().find(|context| Some(context.model.as_str()) == id);
         asked.or_else(|| self.contexts.iter().find(|context| context.default))
+    }
+
+    fn name_with_provider(&self) -> String {
+        match &self.provider {
+            Some(provider) => format!("{} · {provider}", self.name),
+            None => self.name.clone(),
+        }
     }
 }
 
@@ -616,13 +648,13 @@ impl Server {
         self.protocol_version >= 31
     }
 
-    /// Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then
-    /// Antigravity's.
+    /// Whether it signs the agent's accounts in for the client, which it learned one agent at a time.
     pub fn signs_in(&self, agent: Agent) -> bool {
         match agent {
             Agent::Claude => self.signs_in_accounts(),
             Agent::Codex => self.protocol_version >= 42,
             Agent::Antigravity => self.protocol_version >= 52,
+            Agent::OpenCode => self.protocol_version >= 65,
         }
     }
 
@@ -689,7 +721,7 @@ impl Server {
     }
 
     pub fn writer_model_name(&self, purpose: WriterPurpose) -> String {
-        self.writer_model(purpose).map_or("Automatic".into(), |model| model.name.clone())
+        self.writer_model(purpose).map_or("Automatic".into(), |model| model.name_with_provider())
     }
 
     /// The efforts the picked model writes at, "" for automatic first. Only automatic without a
@@ -728,24 +760,30 @@ impl Server {
 
     /// The model with that id as the account lists it, or else the first one offered: of the
     /// account's agent, as another agent can have a model of the same id.
-    pub fn model<'a>(id: Option<&str>, account: Option<&str>, models: &'a [ModelInfo]) -> Option<&'a ModelInfo> {
-        let agent = models.iter().find(|model| Some(model.account.as_str()) == account).map(|model| model.agent);
-        let offered = || models.iter().filter(move |model| agent.is_none_or(|agent| model.agent == agent));
+    pub fn model<'a>(
+        id: Option<&str>,
+        account: Option<&str>,
+        models: impl IntoIterator<Item = &'a ModelInfo>,
+    ) -> Option<&'a ModelInfo> {
+        let mut offered: Vec<&ModelInfo> = models.into_iter().collect();
+        let agent = offered.iter().find(|model| Some(model.account.as_str()) == account).map(|model| model.agent);
+        offered.retain(|model| agent.is_none_or(|agent| model.agent == agent));
         let listed_by_account =
-            |model: &&ModelInfo| model.account.is_empty() || Some(model.account.as_str()) == account;
-        let named = || offered().filter(|model| model.named(id));
+            |model: &&&ModelInfo| model.account.is_empty() || Some(model.account.as_str()) == account;
+        let named = || offered.iter().filter(|model| model.named(id));
         named()
             .find(listed_by_account)
             .or_else(|| named().next())
-            .or_else(|| offered().find(listed_by_account))
-            .or_else(|| offered().next())
+            .or_else(|| offered.iter().find(listed_by_account))
+            .or(offered.first())
+            .copied()
     }
 
     /// The model a thread or a bot runs, as its account lists it, or by its own name when the
     /// server doesn't list it. None while the server lists none of its agent's.
     pub fn running(&self, id: Option<&str>, account: &str, agent: Agent, effort: Option<&str>) -> Option<ModelInfo> {
-        let offered: Vec<ModelInfo> = self.models.iter().filter(|model| model.agent == agent).cloned().collect();
-        let offer = Server::model(id, Some(account).filter(|account| !account.is_empty()), &offered)?;
+        let offered = self.models.iter().filter(|model| model.agent == agent);
+        let offer = Server::model(id, Some(account).filter(|account| !account.is_empty()), offered)?;
         if offer.named(id) {
             return Some(offer.clone());
         }
@@ -758,6 +796,7 @@ impl Server {
             efforts: effort.iter().cloned().collect(),
             default_effort: effort,
             contexts: Vec::new(),
+            provider: None,
         })
     }
 
@@ -1793,6 +1832,12 @@ mod tests {
         assert_eq!(antigravity.suggested_folder(&[]), "~/.gemini-personal");
         antigravity.folder = "~/.gemini-personal".into();
         assert_eq!(antigravity.sign_in_command(), "agy acp --login --gemini-dir ~/.gemini-personal");
+        let mut opencode = new_account(Agent::OpenCode);
+        assert_eq!(opencode.sign_in_command(), "opencode auth login");
+        opencode.name = "Personal".into();
+        assert_eq!(opencode.suggested_folder(&[]), "~/.opencode-personal");
+        opencode.folder = "~/.opencode-personal".into();
+        assert_eq!(opencode.sign_in_command(), "XDG_DATA_HOME=~/.opencode-personal opencode auth login");
     }
 
     #[test]
@@ -1812,6 +1857,16 @@ mod tests {
         assert_eq!(account.sign_in_label(), Some("Sign In Again"));
         account.gateway = true;
         assert_eq!(account.sign_in_label(), None);
+    }
+
+    #[test]
+    fn opencode_works_without_signing_in_to_a_provider() {
+        let mut account = new_account(Agent::OpenCode);
+        assert_eq!(account.sign_in_warning(), None);
+        assert_eq!(account.sign_in_label(), Some("Add a Provider"));
+        account.email = Some("OpenAI, OpenRouter".into());
+        assert_eq!(account.settings_description(true).as_deref(), Some("Default · OpenAI, OpenRouter"));
+        assert_eq!(account.sign_in_label(), Some("Add a Provider"));
     }
 
     fn release(version: Option<&str>, latest: Option<&str>, update: Option<AgentUpdate>) -> AgentRelease {
@@ -1897,6 +1952,7 @@ mod tests {
             efforts: Vec::new(),
             default_effort: None,
             contexts: Vec::new(),
+            provider: None,
         }
     }
 
@@ -1966,6 +2022,51 @@ mod tests {
             copied_bots: Vec::new(),
             bot_takers: Vec::new(),
         })
+    }
+
+    #[test]
+    fn an_accounts_models_are_in_a_section_for_each_provider() {
+        let served = |id: &str, provider: &str| ModelInfo {
+            agent: Agent::OpenCode,
+            provider: Some(provider.into()),
+            ..model(id, "")
+        };
+        let account = |agent, id: &str| AgentAccount { id: id.into(), name: id.into(), ..new_account(agent) };
+        let sections = |accounts: Vec<AgentAccount>| {
+            let server = Server { agent_accounts: accounts, ..studio() };
+            let models = [
+                model("opus", ""),
+                served("gpt", "OpenAI"),
+                served("pickle", "OpenCode Zen"),
+                served("mini", "OpenAI"),
+            ];
+            let choices = crate::store::model_choices(&server, &models);
+            let listed = choices.into_iter().map(|(title, name, _, models)| {
+                let models: Vec<String> = models.into_iter().map(|model| model.id).collect();
+                (title, name.unwrap_or_default(), models.join(" "))
+            });
+            listed.collect::<Vec<_>>()
+        };
+        let section = |title: &str, name: &str, models: &str| (title.to_string(), name.to_string(), models.to_string());
+        let claude = account(Agent::Claude, "claude");
+        let (first, second) = (account(Agent::OpenCode, "one"), account(Agent::OpenCode, "two"));
+        assert_eq!(
+            sections(vec![claude, first.clone()]),
+            [
+                section("Claude Code", "", "opus"),
+                section("OpenAI", "", "gpt mini"),
+                section("OpenCode Zen", "", "pickle"),
+            ]
+        );
+        assert_eq!(
+            sections(vec![first, second]),
+            [
+                section("OpenAI", "one", "gpt mini"),
+                section("OpenCode Zen", "one", "pickle"),
+                section("OpenAI", "two", "gpt mini"),
+                section("OpenCode Zen", "two", "pickle"),
+            ]
+        );
     }
 
     #[test]

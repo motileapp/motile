@@ -7,7 +7,7 @@ struct ThreadSettingsSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.composerScope) private var scope
     @Environment(\.surface) private var surface
-    /// The accounts whose models are listed. The others are only their names until they are tapped.
+    /// The sections whose models are listed. The others are only their names until they are tapped.
     @State private var listed: Set<String> = []
     @State private var agent: Agent?
     @State private var tmpReasoning = false
@@ -52,13 +52,13 @@ struct ThreadSettingsSheet: View {
         }
         .presentationDragIndicator(.visible)
         .onAppear {
-            listed = Set([store.composerAccount(scope)?.id].compactMap { $0 })
+            listed = store.composerPickerTarget(scope).chosenSection
             agent = store.composerModel(scope)?.agent
         }
         .onChange(of: store.composerPickerJump) { _, jump in
             guard let jump else { return }
             store.composerPickerJump = nil
-            let rows = store.composerChoices(scope).filter { listed.contains($0.account.id) }
+            let rows = store.composerChoices(scope).filter { listed.contains($0.id) }
                 .flatMap { choice in choice.models.map { (choice.account, $0) } }
             guard rows.indices.contains(jump) else { return }
             store.setModel(rows[jump].1, account: rows[jump].0, in: scope)
@@ -66,13 +66,13 @@ struct ThreadSettingsSheet: View {
         .onChange(of: store.composerPickerProviderStep) { _, step in
             guard let step else { return }
             store.composerPickerProviderStep = nil
-            let choices = store.composerChoices(scope).filter { !$0.models.isEmpty }
+            let choices = store.composerChoices(scope)
             let agents = Agent.allCases.filter { agent in choices.contains { $0.account.agent == agent } }
             guard !agents.isEmpty else { return }
             let index = agent.flatMap { agents.firstIndex(of: $0) }
             let next = index.map { ($0 + step + agents.count) % agents.count } ?? (step > 0 ? 0 : agents.count - 1)
             agent = agents[next]
-            listed = Set(choices.filter { $0.account.agent == agent }.map(\.account.id))
+            listed = Set(choices.filter { $0.account.agent == agent }.map(\.id))
             tmpReasoning = false
             store.showsBranches = false
         }
@@ -312,23 +312,25 @@ struct ChoiceList<Option: Hashable>: View {
     }
 }
 
-/// The models of each account under its agent's logo, its name and the limits it has used, an
-/// account's listed once its header is tapped: the thread settings', and a bot's.
+/// The models of each account under its agent's logo, its name and the limits it has used, or for an
+/// agent that runs several providers' models, each provider's, listed once their header is tapped:
+/// the thread settings', and a bot's.
 struct ModelChoiceSections: View {
     @Environment(\.surface) private var surface
     let target: ModelPickerTarget
-    /// The accounts whose models are listed. The others are only their names until they are tapped.
+    /// The sections whose models are listed. The others are only their names until they are tapped.
     @Binding var listed: Set<String>
     @Binding var agent: Agent?
 
     var body: some View {
         let current = target.model
         let account = target.account
-        ForEach(target.choices, id: \.account.id) { choices in
+        ForEach(target.choices) { choices in
             let id = choices.account.id
+            let listsModels = listed.contains(choices.id)
             if !choices.models.isEmpty {
                 Section {
-                    ForEach(listed.contains(id) ? choices.models : []) { model in
+                    ForEach(listsModels ? choices.models : []) { model in
                         Button {
                             target.setModel(model, choices.account)
                         } label: {
@@ -346,7 +348,7 @@ struct ModelChoiceSections: View {
                 } header: {
                     Button {
                         agent = choices.account.agent
-                        withAnimation { _ = listed.remove(id) ?? listed.insert(id).memberAfterInsert }
+                        withAnimation { _ = listed.remove(choices.id) ?? listed.insert(choices.id).memberAfterInsert }
                     } label: {
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: ThreadSettingsSheet.titleGap) {
@@ -373,9 +375,10 @@ struct ModelChoiceSections: View {
                                 .lineLimit(1)
                                 Spacer()
                                 Image(.chevronDown, size: .sm)
-                                    .rotationEffect(.degrees(listed.contains(id) ? 180 : 0))
+                                    .rotationEffect(.degrees(listsModels ? 180 : 0))
                             }
-                            if let windows = target.server?.accountLimits[id], !windows.isEmpty {
+                            let windows = choices.windows(on: target.server)
+                            if !windows.isEmpty {
                                 LimitPills(windows: windows)
                                     .padding(.bottom, 8)
                             }
@@ -443,7 +446,7 @@ struct ModelSettingsRows: View {
         .navigationBarTitleDisplayMode(.inline)
         .glassBackButton()
         .onAppear {
-            if listed.isEmpty, let account = target.account?.id { listed = [account] }
+            if listed.isEmpty { listed = target.chosenSection }
         }
     }
 }

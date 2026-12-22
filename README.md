@@ -6,7 +6,7 @@
 
 **The command center for coding agents**
 
-Run Claude Code, Codex and Antigravity on your own machines.<br>
+Run Claude Code, Codex, Antigravity and OpenCode on your own machines.<br>
 Steer them all from native apps on your desktop and your phone.
 
 [Website](https://motile.app) · [Download](#get-started) · [Web app](https://app.motile.app) · [Docs](#docs)

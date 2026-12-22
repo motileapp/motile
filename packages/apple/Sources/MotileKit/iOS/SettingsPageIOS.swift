@@ -1162,7 +1162,7 @@ private struct WriterRows: View {
         Picker("Model", selection: Binding { pick.model } set: { store.setWriter(purpose, model: $0, effort: pick.effort, on: server) }) {
             Text("Automatic").tag(String?.none)
             ForEach(server.writerModels) { model in
-                Text(model.name).tag(String?.some(model.id))
+                Text(model.nameWithProvider).tag(String?.some(model.id))
             }
         }
         if server.picksWriters {
@@ -1309,7 +1309,6 @@ struct SettingsActionButton: View {
     let symbol: Symbol
     var pending = false
     let action: () -> Void
-    @State private var pressed = false
 
     init(_ title: String, symbol: Symbol, pending: Bool = false, action: @escaping () -> Void) {
         self.title = title
@@ -1319,16 +1318,29 @@ struct SettingsActionButton: View {
     }
 
     var body: some View {
-        Button(action: action) {
+        SettingsRowButton(pending: pending, action: action) {
             HStack {
                 SettingsActionLabel(title, symbol: symbol)
                 Spacer()
                 if pending { Spinner(size: .sm).foregroundStyle(Color.themePrimary) }
             }
         }
-        .buttonStyle(SettingsRowStyle(pressed: $pressed, pending: pending))
-        .disabled(pending)
-        .listRowBackground(pressed && !pending ? Surface.card.color(.row) : Surface.card.color)
+    }
+}
+
+/// A row of a list that is pressed as a whole, lit at once under a finger. It takes no press while
+/// `pending`.
+struct SettingsRowButton<Label: View>: View {
+    var pending = false
+    let action: () -> Void
+    @ViewBuilder let label: Label
+    @State private var pressed = false
+
+    var body: some View {
+        Button(action: action) { label }
+            .buttonStyle(SettingsRowStyle(pressed: $pressed, pending: pending))
+            .disabled(pending)
+            .listRowBackground(pressed && !pending ? Surface.card.color(.row) : Surface.card.color)
     }
 }
 

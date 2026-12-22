@@ -87,7 +87,7 @@ extension Server {
     }
 
     func writerModelName(_ purpose: WriterPurpose) -> String {
-        writerModel(purpose)?.name ?? "Automatic"
+        writerModel(purpose)?.nameWithProvider ?? "Automatic"
     }
 
     /// The efforts the picked model writes at, "" for automatic first. Only automatic without a
@@ -227,11 +227,21 @@ extension AgentAccount {
     }
 
     /// It signs in with no sign-in and no variables, so nothing works until it is signed in.
-    var needsSignIn: Bool { !gateway && email == nil && variables.isEmpty }
+    /// OpenCode's free models work without one.
+    var needsSignIn: Bool { !gateway && email == nil && variables.isEmpty && agent != .opencode }
+
+    /// "loop@gmail.com · Max", or the providers OpenCode is signed in to.
+    var signedInAs: String? { Self.who(email: email, plan: plan) }
+
+    static func who(email: String?, plan: String?) -> String? {
+        guard let email, !email.isEmpty else { return nil }
+        return [email, plan].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
 
     /// What signing it in is called, or nil for the gateway's, which signs in on the gateway.
     var signInLabel: String? {
         guard !gateway else { return nil }
+        guard agent != .opencode else { return "Add a Provider" }
         return email == nil ? "Sign In" : "Sign In Again"
     }
 
@@ -240,7 +250,7 @@ extension AgentAccount {
 
     /// Nil when there is nothing to say: a default account that isn't signed in says so in its chip.
     func settingsDescription(isDefault: Bool) -> String? {
-        let signedIn = email.map { [$0, plan].compactMap { $0 }.joined(separator: " · ") }
+        let signedIn = signedInAs
         let who = gateway ? "Your gateway's accounts" : signedIn ?? (variables.isEmpty ? nil : "Signs in with its variables")
         let parts = [isDefault ? "Default" : nil, who, gateway || folder.isEmpty ? nil : folder].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")

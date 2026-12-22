@@ -18,6 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -244,39 +248,72 @@ private val menuText = TextSize.Md
 /** The size of a menu's symbols and of the pictures its items show. */
 val menuIconSize = iconSize(text = menuText)
 
+/** A menu of more rows than this, like one of every model, only builds those on screen, at the widest a menu is. */
+private const val LONG_MENU = 40
+private val menuWidth = 320.dp
+
 @Composable
 private fun MenuPage(title: String?, rows: List<MenuEntry>, keys: MenuKeys, items: List<NavItem>, back: () -> Unit, pick: (Int) -> Unit) {
     val checks = rows.any { it is MenuEntry.Item && it.checked != null }
-    val palette = LocalPalette.current
-    DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = 320.dp)) {
+    if (rows.size > LONG_MENU) {
+        key(title) { LongMenuPage(title, rows, keys, items, checks, back, pick) }
+        return
+    }
+    DropdownCard(Modifier.width(IntrinsicSize.Max).widthIn(min = 200.dp, max = menuWidth)) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(DropdownList.padding)) {
-            if (title != null) {
-                MenuRow(onClick = back) {
-                    Icon(Symbol.ChevronLeft, menuIconSize, color = palette.mutedForeground)
-                    Text(title, Modifier.weight(1f), size = menuText, weight = FontWeight.SemiBold, maxLines = 1)
-                }
-                ThemeDivider(Modifier.padding(vertical = menuPadding))
-            }
-            rows.forEachIndexed { index, row ->
-                val navigated = Modifier.navRow(keys, index, items)
-                val lit = keys.navigator.isHighlighted(index)
-                when (row) {
-                    is MenuEntry.Item -> ItemRow(row, checks, navigated, lit) { pick(index) }
-                    is MenuEntry.Submenu -> MenuRow(onClick = { pick(index) }, navigated, lit = lit) {
-                        if (checks) Box(Modifier.size(symbolSide(menuIconSize)))
-                        Mark(row.symbol, null)
-                        Text(row.title, Modifier.weight(1f), size = menuText, maxLines = 2)
-                        Icon(Symbol.ChevronRight, menuIconSize, color = palette.mutedForeground)
-                    }
-                    is MenuEntry.Divider -> ThemeDivider(Modifier.padding(vertical = menuPadding))
-                    is MenuEntry.Section -> Text(
-                        row.title ?: "", Modifier.padding(horizontal = 8.dp, vertical = 6.dp), size = TextSize.Xs, weight = FontWeight.Medium,
-                        color = palette.mutedForeground, maxLines = 1,
-                    )
-                    is MenuEntry.Note -> Text(row.text, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), size = TextSize.Xs, color = palette.mutedForeground)
-                }
-            }
+            if (title != null) BackRow(title, back)
+            rows.forEachIndexed { index, row -> EntryRow(row, index, keys, items, checks, pick) }
         }
+    }
+}
+
+/** Opens scrolled to the row that is checked, and follows the light the keys move. */
+@Composable
+private fun LongMenuPage(title: String?, rows: List<MenuEntry>, keys: MenuKeys, items: List<NavItem>, checks: Boolean, back: () -> Unit, pick: (Int) -> Unit) {
+    val above = if (title == null) 0 else 1
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = chosen(rows)?.let { it + above } ?: 0)
+    LaunchedEffect(keys.moves) {
+        val lit = keys.navigator.highlighted?.takeIf { keys.moves > 0 }?.plus(above) ?: return@LaunchedEffect
+        if (list.layoutInfo.visibleItemsInfo.none { it.index == lit }) list.scrollToItem(lit)
+    }
+    DropdownCard(Modifier.width(menuWidth)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(DropdownList.padding)) {
+            if (title != null) item { BackRow(title, back) }
+            itemsIndexed(rows) { index, row -> EntryRow(row, index, keys, items, checks, pick) }
+        }
+    }
+}
+
+@Composable
+private fun BackRow(title: String, back: () -> Unit) {
+    Column {
+        MenuRow(onClick = back) {
+            Icon(Symbol.ChevronLeft, menuIconSize, color = LocalPalette.current.mutedForeground)
+            Text(title, Modifier.weight(1f), size = menuText, weight = FontWeight.SemiBold, maxLines = 1)
+        }
+        ThemeDivider(Modifier.padding(vertical = menuPadding))
+    }
+}
+
+@Composable
+private fun EntryRow(row: MenuEntry, index: Int, keys: MenuKeys, items: List<NavItem>, checks: Boolean, pick: (Int) -> Unit) {
+    val palette = LocalPalette.current
+    val navigated = Modifier.navRow(keys, index, items)
+    val lit = keys.navigator.isHighlighted(index)
+    when (row) {
+        is MenuEntry.Item -> ItemRow(row, checks, navigated, lit) { pick(index) }
+        is MenuEntry.Submenu -> MenuRow(onClick = { pick(index) }, navigated, lit = lit) {
+            if (checks) Box(Modifier.size(symbolSide(menuIconSize)))
+            Mark(row.symbol, null)
+            Text(row.title, Modifier.weight(1f), size = menuText, maxLines = 2)
+            Icon(Symbol.ChevronRight, menuIconSize, color = palette.mutedForeground)
+        }
+        is MenuEntry.Divider -> ThemeDivider(Modifier.padding(vertical = menuPadding))
+        is MenuEntry.Section -> Text(
+            row.title ?: "", Modifier.padding(horizontal = 8.dp, vertical = 6.dp), size = TextSize.Xs, weight = FontWeight.Medium,
+            color = palette.mutedForeground, maxLines = 1,
+        )
+        is MenuEntry.Note -> Text(row.text, Modifier.padding(horizontal = 8.dp, vertical = 6.dp), size = TextSize.Xs, color = palette.mutedForeground)
     }
 }
 

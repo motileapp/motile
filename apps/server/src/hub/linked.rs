@@ -747,6 +747,7 @@ impl Hub {
         let agent = match state["agent"].as_str() {
             Some("Codex") => Agent::Codex,
             Some("Antigravity") => Agent::Antigravity,
+            Some("OpenCode") => Agent::OpenCode,
             _ => Agent::Claude,
         };
         let model = state["model"].as_str().map(|model| self.model_name(agent, model).unwrap_or(model.to_string()));

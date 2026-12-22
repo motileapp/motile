@@ -19,7 +19,8 @@ struct AgentAccountSheet: View {
     private let opened: AgentAccount
     private let startsSignIn: Bool
     @State private var account: AgentAccount
-    @State private var signIn = AccountSignIn()
+    @State private var signIn: AccountSignIn
+    @State private var providers: AccountProviders
     /// The account as signing in saved it, until something else changes.
     @State private var savedBySignIn: AgentAccount?
     @State private var variables: [EditedVariable]
@@ -32,6 +33,9 @@ struct AgentAccountSheet: View {
         self.server = server
         opened = account
         startsSignIn = signsIn
+        let signIn = AccountSignIn()
+        _signIn = State(initialValue: signIn)
+        _providers = State(initialValue: AccountProviders(signIn: signIn))
         _account = State(initialValue: account)
         _variables = State(initialValue: account.variables.map { EditedVariable(variable: $0) })
     }
@@ -60,24 +64,27 @@ struct AgentAccountSheet: View {
 
     /// The agent signs in here, unless the server is too old for it: then with a command.
     private var signsInHere: Bool { server.signsIn(account.agent) }
+    /// It signs in to the providers it lists, not to one of its own.
+    private var signsInToProviders: Bool { account.agent == .opencode && signsInHere }
     private var folderCaption: String {
         "Where its sign-in is kept, as \(account.folderVariable). Empty for \(account.usualFolder)."
     }
     /// Who is signed in to the folder the form has, as far as is known.
     private var signedInAs: String? {
         if case .signedIn(let who) = signIn.step { return who }
-        guard account.folder == opened.folder, let email = opened.email else { return nil }
-        return [email, opened.plan].compactMap { $0 }.joined(separator: " · ")
+        return account.folder == opened.folder ? opened.signedInAs : nil
     }
 
     private var signInCaption: String {
-        if let waiting = signIn.waitingCaption { return waiting }
+        if !signsInToProviders, let waiting = signIn.waitingCaption { return waiting }
         if savedAsIs { return "Signing in saved the account." }
         return "Opens \(AccountSignIn.page(of: account.agent)). Signing in saves the account on \(server.shortName)."
     }
 
     var body: some View {
         content
+            .signsInToProviders(providers, shown: signsInToProviders, actions: providerActions)
+            .task(id: providersKey) { await listProviders() }
             .onChange(of: account.name) { suggestFolder() }
             .onChange(of: account.agent) {
                 signIn.cancel(in: store)
@@ -86,6 +93,7 @@ struct AgentAccountSheet: View {
             .onChange(of: account.folder) { signIn.cancel(in: store) }
             .onAppear {
                 guard startsSignIn, signsInHere, signIn.step == .idle else { return }
+                guard !signsInToProviders else { return providers.add() }
                 startSignIn()
             }
             .onDisappear { signIn.cancel(in: store) }
@@ -99,6 +107,35 @@ struct AgentAccountSheet: View {
     private func finishSignIn() {
         let finishing = edited
         signIn.finish(finishing, in: store) { id in saved(finishing, as: id) }
+    }
+
+    private var providerActions: ProviderActions {
+        ProviderActions(
+            load: { providers.load(edited, on: server, in: store) },
+            signOut: { providers.signOut(of: $0, edited, on: server, in: store) },
+            start: {
+                let starting = edited
+                providers.start(starting, on: server, in: store) { id in saved(starting, as: id) }
+            },
+            finish: {
+                let finishing = edited
+                providers.finish(finishing, on: server, in: store) { id in saved(finishing, as: id) }
+            }
+        )
+    }
+
+    /// What says which sign-ins the providers' list is about, nil where there is none.
+    private var providersKey: String? { signsInToProviders ? account.folder : nil }
+
+    /// Lists the providers of the folder the form has, once it stands still.
+    private func listProviders() async {
+        guard signsInToProviders else { return }
+        let first = providers.all == nil && providers.error == nil && account.folder == opened.folder
+        providers.forget()
+        if !first {
+            guard (try? await Task.sleep(for: .milliseconds(400))) != nil else { return }
+        }
+        providers.load(edited, on: server, in: store)
     }
 
     private func saved(_ saved: AgentAccount, as id: String) {
@@ -131,7 +168,7 @@ struct AgentAccountSheet: View {
         .padding(20)
         .frame(width: 460)
         #else
-        NavigationStack {
+        NavigationStack(path: $providers.path) {
             SettingsList { listForm }
                 .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(title)
@@ -149,6 +186,7 @@ struct AgentAccountSheet: View {
                         }
                     }
                 }
+                .providerPages(providers, canFinish: canSave, actions: providerActions)
         }
         .presentationDragIndicator(.visible)
         .interactiveDismissDisabled(saving || signIn.finishing)
@@ -204,7 +242,9 @@ struct AgentAccountSheet: View {
             Text("Given to its agent: an API key or a router. A sensitive value stays on \(server.shortName) and is never shown again.")
                 .foregroundStyle(Color.themeMutedForeground)
         }
-        if signsInHere {
+        if signsInToProviders {
+            listProvidersSection
+        } else if signsInHere {
             listSignIn
         } else {
             listSignInCommand
@@ -219,6 +259,17 @@ struct AgentAccountSheet: View {
         } footer: {
             Text(signIn.error ?? signInCaption)
                 .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
+        }
+    }
+
+    private var listProvidersSection: some View {
+        Section {
+            ProviderRows(providers: providers, canFinish: canSave, actions: providerActions)
+        } header: {
+            Text("Sign In")
+        } footer: {
+            Text(providers.error ?? signInCaption)
+                .foregroundStyle(providers.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
         }
     }
 
@@ -329,7 +380,11 @@ struct AgentAccountSheet: View {
 
     /// How the account is signed in: on its server, with its folder.
     @ViewBuilder private var signInField: some View {
-        if signsInHere {
+        if signsInToProviders {
+            FormField("Sign In", caption: signInCaption, failure: providers.error) {
+                ProviderRows(providers: providers, canFinish: canSave, actions: providerActions)
+            }
+        } else if signsInHere {
             FormField("Sign In", caption: signInCaption, failure: signIn.error) { signInSteps }
         } else {
             FormField("Sign In", caption: "Run it in a terminal on \(server.shortName). Who is signed in shows in the list once the agent says.") {

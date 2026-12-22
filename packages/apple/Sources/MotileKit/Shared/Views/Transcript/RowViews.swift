@@ -2383,9 +2383,6 @@ final class HandoffRowView: RowView {
     private static let labelGap = ControlSize.regular.gap
     private static let arrowGap = ControlSize.small.padding
     private static let lineGap = ControlSize.regular.padding
-    private static let logos: [Agent: PlatformImage] = Dictionary(uniqueKeysWithValues: Agent.allCases.map {
-        ($0, $0.logo(size: logoSize))
-    })
 
     private var content: HandoffContent?
     private var marks: FoundMarks?
@@ -2464,10 +2461,9 @@ final class HandoffRowView: RowView {
             return Self.found(in: label, account: ends[end].account, found[end * 2], found[end * 2 + 1])
         }
         let drawEnd = { (end: HandoffContent.End, label: NSAttributedString, width: CGFloat, found: [FoundRange]) in
-            if let logo = Self.logos[end.agent] {
-                let side = Self.logoSide
-                logo.drawUpright(in: CGRect(x: x, y: (midY - side / 2).rounded(), width: side, height: side))
-            }
+            let side = Self.logoSide
+            let logo = CGRect(x: x, y: midY - side / 2, width: side, height: side)
+            TintedSymbol.draw(end.agent.symbol, side: side, color: end.agent.platformColor, in: logo)
             x += Self.logoSide + Self.labelGap
             let height = ceil(label.size().height)
             FoundLabel.draw(label, found: found, in: CGRect(x: x, y: (midY - height / 2).rounded(), width: width, height: height))

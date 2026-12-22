@@ -89,6 +89,17 @@ export function EffortIcon({ level }: { level: 2 | 3 }) {
   )
 }
 
+/** The frame of OpenCode's mark. */
+const OPENCODE = "M20 22H4V2H20V22ZM16 6H8V18H16V6Z"
+/** The paler block in the frame. */
+const OPENCODE_FILL = "M16 10V18H8V10H16Z"
+
+const LOGOS = {
+  claude: { path: CLAUDE, color: "text-claude" },
+  codex: { path: OPENAI, color: "text-openai" },
+  opencode: { path: OPENCODE, color: "text-opencode" },
+}
+
 /** As large as Lucide's icons look, as the clients draw a logo. */
 const LOGO_SHARE = 22 / 24
 
@@ -168,19 +179,24 @@ export function AgentIcon({
   size?: number
 }) {
   if (agent === "antigravity") return <AntigravityLogo size={size} />
+  const { path, color } = LOGOS[agent]
   return (
     <svg
       viewBox="0 0 24 24"
       width={size}
       height={size}
-      className={agent === "claude" ? "text-claude" : "text-openai"}
+      className={color}
       aria-hidden="true"
     >
-      <path
+      <g
         fill="currentColor"
-        d={agent === "claude" ? CLAUDE : OPENAI}
         transform={`translate(${12 - 12 * LOGO_SHARE} ${12 - 12 * LOGO_SHARE}) scale(${LOGO_SHARE})`}
-      />
+      >
+        <path d={path} />
+        {agent === "opencode" && (
+          <path className="opacity-(--opacity-opencode-fill)" d={OPENCODE_FILL} />
+        )}
+      </g>
     </svg>
   )
 }

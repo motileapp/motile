@@ -12,6 +12,7 @@ pub mod layout;
 pub mod links;
 mod mcp_gateway;
 mod page;
+mod providers;
 mod relay_sheet;
 mod server_icon_sheet;
 mod sidebar;

@@ -41,7 +41,9 @@ pub async fn use_own(account: &AgentAccount, environment: &Environment, reset: &
     match account.agent {
         Agent::Claude => use_claude(environment, reset).await,
         Agent::Codex => use_codex(environment, reset).await,
-        Agent::Antigravity => anyhow::bail!("Antigravity has no limit resets to use."),
+        Agent::Antigravity | Agent::OpenCode => {
+            anyhow::bail!("{} has no limit resets to use.", crate::agent_accounts::agent_name(account.agent))
+        }
     }
 }
 

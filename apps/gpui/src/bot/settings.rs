@@ -66,11 +66,11 @@ impl BotTarget {
     }
 
     /// The models the bot can run: every agent's, where its server moves bots between agents.
-    fn models(&self, cx: &App) -> Vec<ModelInfo> {
+    fn models<'a>(&self, cx: &'a App) -> Vec<&'a ModelInfo> {
         let Some(server) = self.server(cx) else { return Vec::new() };
         let agent = self.draft(cx).agent;
         let switches = server.switches_accounts();
-        server.models.iter().filter(|model| switches || model.agent == agent).cloned().collect()
+        server.models.iter().filter(|model| switches || model.agent == agent).collect()
     }
 
     fn change(&self, cx: &mut App, change: impl FnOnce(&mut ModelDraft)) {
@@ -88,7 +88,7 @@ impl PickerTarget for BotTarget {
 
     fn choices(&self, cx: &App) -> Vec<ModelChoices> {
         let Some(server) = self.server(cx) else { return Vec::new() };
-        model_choices(server, &self.models(cx))
+        model_choices(server, self.models(cx))
     }
 
     fn model(&self, cx: &App) -> Option<ModelInfo> {

@@ -7,26 +7,33 @@ extension Agent {
         case .claude: .claude
         case .codex: .openAI
         case .antigravity: .antigravity
+        case .opencode: .openCode
         }
     }
-
-    /// The logo in its colour, for what draws images itself.
-    func logo(size: IconSize) -> PlatformImage {
-        symbol.colored ? .symbol(symbol, size: size) : ImageFiles.tinted(.symbol(symbol, size: size), platformColor)
-    }
-
-    /// The logo at the size a menu shows images, in its colour.
-    var menuLogo: PlatformImage { logo(size: .md) }
 
     var platformColor: PlatformColor {
         switch self {
         case .claude: Theme.claude
         case .codex: Theme.openai
         case .antigravity: Theme.antigravity
+        case .opencode: Theme.opencode
         }
     }
 
     var color: Color { Color(platform: platformColor) }
+}
+
+/// A logo in the colour of what is around it, OpenCode's with the paler block in its frame.
+struct LogoImage: View {
+    let symbol: Symbol
+    let side: CGFloat
+
+    var body: some View {
+        Image(symbol, side: side)
+            .overlay {
+                if symbol == .openCode { Image(.openCodeFill, side: side).opacity(.opencodeFill) }
+            }
+    }
 }
 
 /// The agent's logo in its colour, or muted. Antigravity's own colours can't be tinted, so its logo
@@ -43,7 +50,7 @@ struct AgentIcon: View {
                 .foregroundStyle(Color.themeMutedStrongerForeground)
                 .overlay { Image(agent.symbol, size: size).opacity(muted ? 0.001 : 1) }
         } else {
-            Image(agent.symbol, size: size)
+            LogoImage(symbol: agent.symbol, side: PlatformImage.symbolSide(size))
                 .foregroundStyle(muted ? Color.themeMutedStrongerForeground : agent.color)
         }
     }
@@ -190,20 +197,6 @@ final class ImageFiles: @unchecked Sendable {
             return nil
         }
         return file
-    }
-
-    /// A template image drawn in one colour, which follows the appearance.
-    static func tinted(_ image: PlatformImage, _ color: PlatformColor) -> PlatformImage {
-        #if os(macOS)
-        NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
-        }
-        #else
-        image.withTintColor(color, renderingMode: .alwaysOriginal)
-        #endif
     }
 }
 

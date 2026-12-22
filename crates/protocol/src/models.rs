@@ -19,8 +19,10 @@ pub fn claude_name(id: &str) -> String {
     format!("Claude {family} {}", version.join("."))
 }
 
-/// The name of a model from its id alone: "Claude Opus 5.5", "GPT-6.1-Sol", "Gemini 4 Neon".
+/// The name of a model from its id alone: "Claude Opus 5.5", "GPT-6.1-Sol", "Gemini 4 Neon". An
+/// OpenCode id starts with its provider, which the name leaves out.
 pub fn name(id: &str) -> String {
+    let id = id.rsplit('/').next().unwrap_or(id);
     let id = id.strip_suffix(LARGE_CONTEXT).unwrap_or(id);
     if id.starts_with("claude-") {
         return claude_name(id);
@@ -113,6 +115,7 @@ mod tests {
             efforts: Vec::new(),
             default_effort: None,
             contexts: contexts.iter().map(context).collect(),
+            provider: None,
         }
     }
 
@@ -130,6 +133,7 @@ mod tests {
         assert_eq!(name("gpt-5.5"), "GPT-5.5");
         assert_eq!(name("gemini-4-neon"), "Gemini 4 Neon");
         assert_eq!(name("opus"), "Opus");
+        assert_eq!(name("openai/gpt-6.1-sol"), "GPT-6.1-Sol");
     }
 
     #[test]
@@ -143,6 +147,8 @@ mod tests {
         let codex = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6"];
         assert_eq!(after("gpt-6.1-sol", &codex).as_deref(), Some("gpt-6.2-sol"));
         assert_eq!(after("gpt-5.5", &codex).as_deref(), Some("gpt-5.6"));
+        let opencode = ["openrouter/gpt-6.3", "openai/gpt-6.2"];
+        assert_eq!(after("openai/gpt-6.1", &opencode).as_deref(), Some("openai/gpt-6.2"), "of the same provider");
     }
 
     #[test]

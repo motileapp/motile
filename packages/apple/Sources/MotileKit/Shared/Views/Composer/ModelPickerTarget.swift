@@ -1,8 +1,40 @@
 import SwiftUI
 
+/// A section of a model picker: an account's models, or for an agent that runs several providers'
+/// models, those of one of them.
+struct ModelChoices: Identifiable, Equatable {
+    /// The agent's name, or the provider's.
+    let title: String
+    /// The account's name, where its agent has more than one.
+    let name: String?
+    let account: AgentAccount
+    let provider: String?
+    let models: [ModelInfo]
+
+    var id: String { provider.map { "\(account.id)/\($0)" } ?? account.id }
+
+    /// The account's usage limits. An OpenCode account's are of OpenCode's own plan, not of its other providers.
+    func windows(on server: Server?) -> [LimitsReport.Window] {
+        guard provider?.hasPrefix(account.agent.name) ?? true else { return [] }
+        return server?.accountLimits[account.id] ?? []
+    }
+
+    /// The sections of the models the account runs of those `offered`, in the order they come.
+    static func of(_ account: AgentAccount, amongSeveral several: Bool, offering offered: [ModelInfo]) -> [ModelChoices] {
+        let models = offered.filter { $0.runs(under: account) }
+        let name = several && !account.gateway ? account.name : nil
+        var providers: [String?] = []
+        for model in models where !providers.contains(model.provider) { providers.append(model.provider) }
+        let byProvider = Dictionary(grouping: models, by: \.provider)
+        return providers.map { provider in
+            ModelChoices(title: provider ?? account.agent.name, name: name, account: account, provider: provider, models: byProvider[provider] ?? [])
+        }
+    }
+}
+
 /// What a model picker shows and changes: the composer's thread or draft, or a bot's settings.
 struct ModelPickerTarget {
-    var choices: [(title: String, name: String?, account: AgentAccount, models: [ModelInfo])]
+    var choices: [ModelChoices]
     /// Where the accounts' limits come from.
     var server: Server?
     var model: ModelInfo?
@@ -25,6 +57,12 @@ struct ModelPickerTarget {
     let setEffort: (String) -> Void
     var setContext: (ModelContext) -> Void = { _ in }
     let setAccess: (Access) -> Void
+
+    /// The section the model is listed in, as the ids of those whose models are listed.
+    var chosenSection: Set<String> {
+        let section = choices.first { $0.account.id == account?.id && $0.provider == model?.provider }
+        return Set([section?.id ?? account?.id].compactMap { $0 })
+    }
 }
 
 extension AppStore {

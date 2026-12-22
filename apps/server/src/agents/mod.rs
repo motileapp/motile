@@ -1,7 +1,8 @@
-//! Running Claude Code, Codex and Antigravity: the command for a turn, the lines its process is
-//! given, and the events read from its output. Each CLI prints one JSON object per line;
+//! Running Claude Code, Codex, Antigravity and OpenCode: the command for a turn, the lines its
+//! process is given, and the events read from its output. Each CLI prints one JSON object per line;
 //! `claude.rs`, `codex.rs` and `antigravity.rs` turn those into the same `AgentEvent`s so the rest
-//! of the server doesn't care which agent is running.
+//! of the server doesn't care which agent is running. OpenCode is a server that the threads share,
+//! and `opencode/` has it look like a process of each thread's own.
 
 pub mod antigravity;
 pub mod ask;
@@ -10,6 +11,7 @@ pub mod codex;
 pub mod environment;
 pub mod installs;
 pub mod models;
+pub mod opencode;
 pub mod skills;
 pub mod updates;
 
@@ -47,6 +49,7 @@ pub fn instructions(turn: &Turn) -> String {
         Agent::Claude => "Claude Code",
         Agent::Codex => "Codex",
         Agent::Antigravity => "Antigravity",
+        Agent::OpenCode => "OpenCode",
     };
     let mut text = format!(
         "You run in Motile through the {harness} harness, on a server: one of the user's machines. The user reads this \
@@ -119,11 +122,11 @@ fn starting_agents(bot: bool) -> String {
         false => ("", ", and move_thread moves your thread to one with your work"),
     };
     format!(
-        "\n\nYou can start agents on the other accounts of the user's server, other Claude Code logins, Codex or \
-         Antigravity, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
+        "\n\nYou can start agents on the server's other accounts, other Claude Code logins, Codex, \
+         Antigravity or OpenCode, with the motile tools: list_accounts, start_agent, agent_status, message_agent, answer_agent, \
          approve_agent, stop_agent and compact_agent. Use them when the user asks for another account, agent or \
          model, or for work that goes better apart while you go on. For work your own subagents do as well, use \
-         those. Each agent is given only the prompt you write. You are told when one finishes, asks something or \
+         those. Each agent sees only the prompt you write. You are told when one finishes, asks something or \
          waits for a tool call to be allowed, so end your turn instead of checking on it, unless you need its \
          result to go on, which start_agent's and agent_status's wait is for. agent_status also says how full each \
          one's context is; compact_agent frees it. The same tools reach the server's other threads (approve_agent \
@@ -281,6 +284,10 @@ pub enum AgentEvent {
     Write(String),
     /// Claude Code refused the MCP servers it was given while it ran, so it keeps what it had.
     McpRefused,
+    /// Something went wrong that doesn't end the turn, or came after it.
+    Trouble {
+        message: String,
+    },
     Failed {
         message: String,
     },
@@ -341,6 +348,13 @@ pub struct Turn<'a> {
     pub gateway_token: Option<&'a str>,
     /// The agent's folder, when the account keeps it somewhere other than the usual one.
     pub config_folder: Option<&'a str>,
+    /// The skills the thread's messages started.
+    pub skills: &'a [SkillMention],
+    pub thread_id: &'a str,
+    /// Where the files are that the user attaches.
+    pub attachments_folder: &'a str,
+    /// The ids of the messages the prompt repeats, as the agent ended before it read them.
+    pub repeated: &'a [String],
 }
 
 /// What a turn of a process that runs already is started with.
@@ -348,15 +362,17 @@ pub struct Turn<'a> {
 pub struct Settings<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
+    pub access: Access,
 }
 
 impl Turn<'_> {
-    /// Arguments for the process of a turn. The prompt goes over stdin.
+    /// Arguments for the process of a turn. The prompt goes over stdin. OpenCode has none of its own.
     pub fn arguments(&self) -> Vec<String> {
         match self.agent {
             Agent::Claude => claude::arguments(self),
             Agent::Codex => codex::arguments(),
             Agent::Antigravity => antigravity::arguments(self.access),
+            Agent::OpenCode => vec![],
         }
     }
 }
@@ -369,13 +385,14 @@ pub fn compacts(text: &str, attachments: &[String]) -> bool {
     attachments.is_empty() && matches!(text.trim(), "/compact" | "$compact")
 }
 
-/// The first line a new process is given. Claude Code takes the prompt at once; Codex is given
-/// it by its parser, once the thread is there.
+/// The first line a new process is given. Claude Code takes the prompt at once; the others are
+/// given it by their parsers, once the session is there.
 pub fn opening(agent: Agent, prompt: &str, skills: &[SkillMention], id: &str) -> String {
     match agent {
         Agent::Claude => claude::input(prompt, skills, id),
         Agent::Codex => codex::opening(),
         Agent::Antigravity => antigravity::opening(),
+        Agent::OpenCode => opencode::opening(),
     }
 }
 
@@ -394,6 +411,7 @@ pub fn input(
         Agent::Claude => Some(claude::input(prompt, skills, id)),
         Agent::Codex => Some(codex::input(session_id?, prompt, id, settings)),
         Agent::Antigravity => Some(antigravity::input(session_id?, prompt, id, settings)),
+        Agent::OpenCode => Some(opencode::input(prompt, skills, id, settings)),
     }
 }
 
@@ -411,6 +429,7 @@ pub fn steer(
         Agent::Claude => Some(claude::steer(prompt, skills, id)),
         Agent::Codex => Some(codex::steer(session_id?, turn_id?, prompt, id)),
         Agent::Antigravity => None,
+        Agent::OpenCode => session_id.map(|_| opencode::steer(prompt, skills, id)),
     }
 }
 
@@ -428,6 +447,7 @@ pub fn answer(
         Agent::Claude => Some(claude::answer(approval, allow, answers, access)),
         Agent::Codex => codex::answer(approval, allow, answers),
         Agent::Antigravity => antigravity::answer(approval, allow, answers),
+        Agent::OpenCode => opencode::answer(approval, allow, answers),
     }
 }
 
@@ -437,6 +457,7 @@ pub fn stop(agent: Agent, session_id: Option<&str>, turn_id: Option<&str>) -> Op
         Agent::Claude => Some(claude::interrupt()),
         Agent::Codex => Some(codex::stop(session_id?, turn_id?)),
         Agent::Antigravity => Some(antigravity::stop(session_id?)),
+        Agent::OpenCode => Some(opencode::stop()),
     }
 }
 
@@ -444,6 +465,7 @@ pub enum Parser {
     Claude(Box<claude::Parser>),
     Codex(Box<codex::Parser>),
     Antigravity(Box<antigravity::Parser>),
+    OpenCode(Box<opencode::parser::Parser>),
 }
 
 impl Parser {
@@ -462,6 +484,7 @@ impl Parser {
             Agent::Claude => Self::Claude(Box::new(claude::Parser::resuming(spent_before, started))),
             Agent::Codex => Self::Codex(Box::new(codex::Parser::new(turn, cwd, prompt, prompt_id))),
             Agent::Antigravity => Self::Antigravity(Box::new(antigravity::Parser::new(turn, cwd, prompt))),
+            Agent::OpenCode => Self::OpenCode(Box::new(opencode::parser::Parser::new(turn, cwd, prompt, prompt_id))),
         }
     }
 
@@ -470,6 +493,7 @@ impl Parser {
             Self::Claude(parser) => parser.parse(line),
             Self::Codex(parser) => parser.parse(line),
             Self::Antigravity(parser) => parser.parse(line),
+            Self::OpenCode(parser) => parser.parse(line),
         }
     }
 }
@@ -479,5 +503,6 @@ pub fn executable_name(agent: Agent) -> &'static str {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "agy",
+        Agent::OpenCode => "opencode",
     }
 }

@@ -1,11 +1,12 @@
 # The account the dev apps are signed in to, which only exists on this Mac: PostgreSQL, an auth
-# server with the dev login, and a server whose agent is scripts/fake-agent, whose GitHub is
-# scripts/fake-gh, whose Linear is scripts/fake-linear and whose Ricrac is scripts/fake-ricrac, with
+# server with the dev login, and a server whose agents are scripts/fake-agent and
+# scripts/fake-opencode, whose GitHub is scripts/fake-gh, whose Linear is scripts/fake-linear and whose Ricrac is scripts/fake-ricrac, with
 # a project and a few threads, a second server, workshop, to link it to, and the account's gateway, whose Anthropic and OpenAI are
 # scripts/fake-upstream, and a bucket to back up to on scripts/fake-s3. Its computer use driver is
 # scripts/fake-cua-driver. MOTILE_DEV_LINEAR=real leaves Linear the real one, MOTILE_DEV_RICRAC=real
 # Ricrac, to connect a workspace of yours, MOTILE_DEV_CUA=real downloads the real driver,
-# MOTILE_DEV_ANTIGRAVITY=real runs the real `agy` signed in to your ~/.gemini, and its screen
+# MOTILE_DEV_ANTIGRAVITY=real runs the real `agy` signed in to your ~/.gemini,
+# MOTILE_DEV_OPENCODE=real the real `opencode` with your ~/.local/share/opencode, and its screen
 # is a moving stand-in (build/dev/screen) unless MOTILE_DEV_SCREEN=real shows the Mac's own; each
 # takes hold when the server starts, so stop the stack first. MOTILE_DEV_SERVERS="vibe spark" sets up
 # more servers of those names in build/dev/servers, for the links canvas; once set up, each runs with
@@ -252,9 +253,10 @@ start_stack() {
     # Updates fail while build/dev/update-fails exists.
     mkdir -p "$DEV/agents"
     for cli in claude codex agy; do ln -sf "$ROOT/scripts/fake-agent" "$DEV/agents/$cli"; done
-    [ -f "$DEV/agent-latest.json" ] || echo '{"claude": "2.1.284", "codex": "0.177.3", "antigravity": "1.5.30"}' > "$DEV/agent-latest.json"
+    ln -sf "$ROOT/scripts/fake-opencode" "$DEV/agents/opencode"
+    [ -f "$DEV/agent-latest.json" ] || echo '{"claude": "2.1.284", "codex": "0.177.3", "antigravity": "1.5.30", "opencode": "2.6.6"}' > "$DEV/agent-latest.json"
     for name in server workshop $(printf 'servers/%s ' $EXTRA_SERVERS); do
-        [ -f "$DEV/$name-agents.json" ] || echo '{"claude": "2.1.284", "codex": "0.176.0", "antigravity": "1.5.30"}' > "$DEV/$name-agents.json"
+        [ -f "$DEV/$name-agents.json" ] || echo '{"claude": "2.1.284", "codex": "0.176.0", "antigravity": "1.5.30", "opencode": "2.6.6"}' > "$DEV/$name-agents.json"
     done
     local claude="$DEV/agents/claude" codex="$DEV/agents/codex"
     export MOTILE_AGENT_LATEST="$DEV/agent-latest.json" FAKE_AGENT_UPDATE_FAILS="$DEV/update-fails"
@@ -262,6 +264,12 @@ start_stack() {
     if [ "${MOTILE_DEV_ANTIGRAVITY:-}" = real ]; then
         antigravity="$(command -v agy || echo "$HOME/.local/bin/agy")"
         gemini="$HOME/.gemini"
+    fi
+    # Each server's OpenCode has data of its own, as it would on a machine of its own.
+    local opencode="$DEV/agents/opencode" opencode_data=""
+    if [ "${MOTILE_DEV_OPENCODE:-}" = real ]; then
+        opencode="$(command -v opencode || echo "$HOME/.opencode/bin/opencode")"
+        opencode_data="$HOME/.local/share"
     fi
     local screen="$DEV/screen"
     [ "${MOTILE_DEV_SCREEN:-}" = real ] && screen=""
@@ -292,18 +300,18 @@ start_stack() {
     if ! current server "$BIN/motile"; then
         echo "▸ Starting the server…"
         stop server
-        MOTILE_LINEAR_URL="$linear_url" MOTILE_RICRAC_URL="$ricrac_url" MOTILE_DATA_DIR="$DEV/server" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/server-agents.json" \
+        MOTILE_LINEAR_URL="$linear_url" MOTILE_RICRAC_URL="$ricrac_url" MOTILE_DATA_DIR="$DEV/server" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" MOTILE_OPENCODE_PATH="$opencode" FAKE_AGENT_VERSIONS="$DEV/server-agents.json" \
             MOTILE_GH_PATH="$ROOT/scripts/fake-gh" MOTILE_CUA_DRIVER="$cua_driver" MOTILE_PERMISSIONS_STAND_IN="$DEV/permissions.json" MOTILE_SCREEN_STAND_IN="$screen" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 FAKE_AGENT_WATCH="${FAKE_AGENT_WATCH:-6}" \
-            MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" FAKE_AGENT_RESETS_FILE="$DEV/codex-reset" FAKE_AGENT_LIMIT_FILE="$DEV/limited" \
+            MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" XDG_DATA_HOME="${opencode_data:-$DEV/opencode/server}" FAKE_AGENT_RESETS_FILE="$DEV/codex-reset" FAKE_AGENT_LIMIT_FILE="$DEV/limited" \
             nohup "$BIN/motile" run --local --port "$SERVER_PORT" > "$DEV/server.log" 2>&1 &
         started server $! "$BIN/motile"
     fi
     if ! current workshop "$BIN/motile"; then
         echo "▸ Starting workshop…"
         stop workshop
-        MOTILE_DATA_DIR="$DEV/workshop" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/workshop-agents.json" \
+        MOTILE_DATA_DIR="$DEV/workshop" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" MOTILE_OPENCODE_PATH="$opencode" FAKE_AGENT_VERSIONS="$DEV/workshop-agents.json" \
             MOTILE_GH_PATH="$ROOT/scripts/fake-gh" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 \
-            CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
+            CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" XDG_DATA_HOME="${opencode_data:-$DEV/opencode/workshop}" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
             nohup "$BIN/motile" run --local --port "$WORKSHOP_PORT" > "$DEV/workshop.log" 2>&1 &
         started workshop $! "$BIN/motile"
     fi
@@ -311,9 +319,9 @@ start_stack() {
         current "servers/$name" "$BIN/motile" && continue
         echo "▸ Starting ${name}…"
         stop "servers/$name"
-        MOTILE_DATA_DIR="$DEV/servers/$name" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" FAKE_AGENT_VERSIONS="$DEV/servers/$name-agents.json" \
+        MOTILE_DATA_DIR="$DEV/servers/$name" MOTILE_CLAUDE_PATH="$claude" MOTILE_CODEX_PATH="$codex" MOTILE_ANTIGRAVITY_PATH="$antigravity" MOTILE_OPENCODE_PATH="$opencode" FAKE_AGENT_VERSIONS="$DEV/servers/$name-agents.json" \
             MOTILE_GH_PATH="$ROOT/scripts/fake-gh" FAKE_GH_STATE="$DEV/github.json" FAKE_AGENT_DELAY=0.03 \
-            CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
+            CLAUDE_CONFIG_DIR="$DEV/claude" GEMINI_HOME="$gemini" XDG_DATA_HOME="${opencode_data:-$DEV/opencode/servers/$name}" MOTILE_ANTHROPIC_URL="http://127.0.0.1:$UPSTREAM_PORT" \
             nohup "$BIN/motile" run --local --port "$(cat "$DEV/servers/$name.port")" > "$DEV/servers/$name.log" 2>&1 &
         started "servers/$name" $! "$BIN/motile"
     done

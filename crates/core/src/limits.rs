@@ -697,6 +697,7 @@ mod tests {
             efforts: vec![],
             default_effort: None,
             contexts: vec![],
+            provider: None,
         }
     }
 

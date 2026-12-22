@@ -25,7 +25,9 @@ import app.motile.LocalStore
 import app.motile.core.AccountSignIn
 import app.motile.core.Agent
 import app.motile.core.AgentAccount
+import app.motile.core.ProviderSignIn
 import app.motile.core.Server
+import app.motile.core.SignInForm
 import app.motile.layout.KeyboardFocus
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
@@ -49,6 +51,9 @@ data class EditedAccount(val server: Server, val account: AgentAccount, val sign
     val id: String get() = "${server.id}/${account.id}"
 }
 
+/** How long after the last letter of a folder its providers are read, in milliseconds. */
+private const val FOLDER_TYPED = 400L
+
 /** A variable as the account's sheet edits it. */
 private class EditedVariable(variable: AgentAccount.Variable) {
     val id: String = UUID.randomUUID().toString()
@@ -69,7 +74,8 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
     var suggestedFolder by remember { mutableStateOf("") }
     var copied by remember { mutableStateOf(false) }
     var copies by remember { mutableIntStateOf(0) }
-    val signIn = remember { AccountSignIn() }
+    val providers = remember { ProviderSignIn() }
+    val signIn = providers.signIn
     // The account as signing in saved it, until something else changes.
     var savedBySignIn by remember { mutableStateOf<AgentAccount?>(null) }
     var signingIn by remember { mutableStateOf(false) }
@@ -86,15 +92,22 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
     val canSubmit = savedAsIs || (canSave && !saving)
     // The agent signs in here, unless the server is too old for it: then with a command.
     val signsInHere = server.signsIn(account.agent)
+    val signsInToProviders = signsInHere && account.agent.signsInToProviders
     val step = signIn.step
     val signedInAs = (step as? AccountSignIn.Step.SignedIn)?.who
-        ?: initial.email?.takeIf { account.folder == initial.folder }?.let { listOfNotNull(it, initial.plan).joinToString(" · ") }
+        ?: initial.signedInAs?.takeIf { account.folder == initial.folder }
     val signInCaption = when {
         savedAsIs -> "Signing in saved the account."
         else -> "Opens ${AccountSignIn.page(account.agent)}. Signing in saves the account on ${server.shortName}."
     }
 
-    LaunchedEffect(account.folder, account.agent) { signIn.cancel(store) }
+    LaunchedEffect(account.folder, account.agent) {
+        signIn.cancel(store)
+        if (!signsInToProviders) return@LaunchedEffect
+        providers.forget()
+        if (account.folder != initial.folder) delay(FOLDER_TYPED)
+        providers.load(edited, server, store)
+    }
     DisposableEffect(Unit) { onDispose { signIn.cancel(store) } }
     HoldsModal(saving || signIn.finishing)
     // Fills a new account's folder from its name until the folder is typed by hand.
@@ -120,12 +133,26 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
     }
 
     LaunchedEffect(Unit) {
-        if (startsSignIn && signsInHere && signIn.step == AccountSignIn.Step.Idle) startSignIn()
+        if (!startsSignIn || !signsInHere) return@LaunchedEffect
+        if (signsInToProviders) return@LaunchedEffect providers.add()
+        if (signIn.step == AccountSignIn.Step.Idle) startSignIn()
     }
 
     fun finishSignIn() {
         val finishing = edited
         signIn.finish(finishing, store) { saved(finishing, it) }
+    }
+
+    fun loadProviders() = providers.load(edited, server, store)
+
+    fun startProviderSignIn(form: SignInForm) {
+        val starting = edited
+        providers.start(form, starting, server, store) { saved(starting, it) }
+    }
+
+    fun finishProviderSignIn() {
+        val finishing = edited
+        providers.finish(finishing, server, store) { saved(finishing, it) }
     }
 
     fun save() {
@@ -145,6 +172,9 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
         if (savedAsIs) SheetBarButton("Done") { close() }
         else SheetBarButton("Save", pending = saving, disabled = !canSave) { save() }
     }
+    ProviderSignInPages(
+        providers, canFinish = canSave, load = ::loadProviders, start = ::startProviderSignIn, finish = ::finishProviderSignIn,
+    ) {
     PushedPage(signingIn, base = {
     Column(Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalBarBack provides null) { SettingsBar(title, trailing) }
@@ -186,7 +216,11 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
                     }
                 }
             }
-            if (signsInHere) {
+            if (signsInToProviders) {
+                providersGroup(providers, signInCaption, enabled = canSave, load = ::loadProviders) {
+                    providers.signOut(it, edited, server, store)
+                }
+            } else if (signsInHere) {
                 group(header = "Sign In", footer = signInCaption, failure = signIn.error) {
                     signInRows(signedInAs, canFinish = canSave) { signingIn = true }
                 }
@@ -213,6 +247,7 @@ fun AgentAccountSheet(server: Server, initial: AgentAccount, startsSignIn: Boole
     }
     }) {
         SignInPage(signIn, account.agent, canFinish = canSave, start = ::startSignIn, finish = ::finishSignIn) { signingIn = false }
+    }
     }
 }
 

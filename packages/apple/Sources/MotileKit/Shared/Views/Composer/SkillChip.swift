@@ -82,8 +82,9 @@ enum SkillChip {
         }
     }
 
-    /// What a thread's chip shows before its name: its project's icon, or the project's symbol.
+    /// What a chip shows before its name: a project's icon or symbol, a server's symbol, or an agent's logo.
     enum Icon {
+        case logo(Agent)
         case picture(PlatformImage)
         case symbol(Symbol)
     }
@@ -175,6 +176,7 @@ enum SkillChip {
         default: Icon?.none
         }
         switch icon {
+        case .logo(let agent): TintedSymbol.draw(agent.symbol, side: side, color: agent.platformColor, in: place)
         case .picture(let image): drawPicture(image, in: place)
         case .symbol(let symbol): drawSymbol(symbol, in: place, color: kind.color(mention: mention))
         case nil: drawSymbol(kind.symbol, in: place, color: kind.color(mention: mention))

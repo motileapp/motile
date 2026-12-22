@@ -6,7 +6,7 @@ use gpui_kit::*;
 use motile_protocol::wire::{Agent, PullRequest};
 
 use crate::models::{Project, Server};
-use crate::theme::{Colors, IconSize, TextSize, colors};
+use crate::theme::{Colors, IconSize, Opacity, TextSize, colors};
 use crate::ui::{OnClick, dims, icons, tooltip};
 
 /// The colour an agent's logo and its series in a chart are drawn in.
@@ -15,53 +15,61 @@ pub fn agent_color(agent: Agent, c: &Colors) -> Hsla {
         Agent::Claude => c.claude,
         Agent::Codex => c.openai,
         Agent::Antigravity => c.antigravity,
+        Agent::OpenCode => c.opencode,
     }
 }
 
-/// An agent's logo: Claude's and Codex's in their colour, Antigravity's in its own colours. Each
-/// logo's asset draws it as large as Lucide's icons look, a share of its square.
+/// An agent's logo in its colour, or Antigravity's in its own colours. Each logo's asset draws it as
+/// large as Lucide's icons look, a share of its square.
 pub fn agent_icon(agent: Agent, size: IconSize, cx: &App) -> AnyElement {
     agent_icon_side(agent, size.side(), cx)
 }
 
 /// An agent's logo in one muted colour, for an agent that isn't installed.
 pub fn muted_agent_icon(agent: Agent, size: IconSize, cx: &App) -> AnyElement {
-    let path = match agent {
-        Agent::Claude => "icons/claude.svg",
-        Agent::Codex => "icons/openai.svg",
-        Agent::Antigravity => "icons/antigravity.svg",
-    };
-    svg()
-        .path(path)
-        .size(px(size.side()))
-        .flex_shrink_0()
-        .text_color(colors(cx).muted_stronger_foreground)
-        .into_any_element()
+    let c = colors(cx);
+    tinted_logo(agent, size.side(), c.muted_stronger_foreground, c)
 }
 
 /// The same in a square exactly `side` points wide, for one sized from what is around it.
 pub fn agent_icon_side(agent: Agent, side: f32, cx: &App) -> AnyElement {
-    let path = match agent {
-        Agent::Claude => "icons/claude.svg",
-        Agent::Codex => "icons/openai.svg",
-        Agent::Antigravity => return img("icons/antigravity.svg").size(px(side)).flex_shrink_0().into_any_element(),
-    };
-    svg().path(path).size(px(side)).flex_shrink_0().text_color(agent_color(agent, colors(cx))).into_any_element()
+    if agent == Agent::Antigravity {
+        return img("icons/antigravity.svg").size(px(side)).flex_shrink_0().into_any_element();
+    }
+    let c = colors(cx);
+    tinted_logo(agent, side, agent_color(agent, c), c)
+}
+
+/// The pictures an agent's logo in one colour is made of, each over the last: OpenCode's has a
+/// paler block in its frame.
+fn logo_layers(agent: Agent, color: Hsla, c: &Colors) -> Vec<(&'static str, Hsla)> {
+    match agent {
+        Agent::Claude => vec![("icons/claude.svg", color)],
+        Agent::Codex => vec![("icons/openai.svg", color)],
+        Agent::Antigravity => vec![("icons/antigravity.svg", color)],
+        Agent::OpenCode => {
+            vec![("icons/opencode.svg", color), ("icons/opencode-fill.svg", c.at(color, Opacity::OpencodeFill))]
+        }
+    }
+}
+
+fn tinted_logo(agent: Agent, side: f32, color: Hsla, c: &Colors) -> AnyElement {
+    let layers = logo_layers(agent, color, c)
+        .into_iter()
+        .map(|(path, color)| svg().path(path).absolute().top_0().left_0().size(px(side)).text_color(color));
+    div().relative().size(px(side)).flex_shrink_0().children(layers).into_any_element()
 }
 
 /// An agent's logo to paint before a model's chip's name: Antigravity's once its picture is read.
 pub fn agent_lead(agent: Agent, window: &mut Window, cx: &mut App) -> crate::ui::skill_chip::Lead {
     use crate::ui::skill_chip::Lead;
-    let color = agent_color(agent, colors(cx));
-    match agent {
-        Agent::Claude => Lead::Logo("icons/claude.svg".into(), color),
-        Agent::Codex => Lead::Logo("icons/openai.svg".into(), color),
-        Agent::Antigravity => {
-            let picture = Resource::Embedded("icons/antigravity.svg".into());
-            let read = window.use_asset::<ImgResourceLoader>(&picture, cx).and_then(Result::ok);
-            read.map_or(Lead::Symbol(crate::ui::skill_chip::SYMBOL), Lead::Image)
-        }
+    if agent != Agent::Antigravity {
+        let c = colors(cx);
+        return Lead::Logo(logo_layers(agent, agent_color(agent, c), c));
     }
+    let picture = Resource::Embedded("icons/antigravity.svg".into());
+    let read = window.use_asset::<ImgResourceLoader>(&picture, cx).and_then(Result::ok);
+    read.map_or(Lead::Symbol(crate::ui::skill_chip::SYMBOL), Lead::Image)
 }
 
 pub fn github_mark(size: IconSize, cx: &App) -> Svg {

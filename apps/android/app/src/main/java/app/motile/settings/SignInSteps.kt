@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
 import app.motile.core.AccountSignIn
 import app.motile.core.Agent
+import app.motile.core.SignInEnd
 import app.motile.platform.Platform
 import app.motile.platform.Symbol
 import app.motile.theme.ControlSize
@@ -58,11 +59,11 @@ fun DeviceCode(code: String, modifier: Modifier = Modifier) {
 
 /** What a sign-in that finishes by itself shows while it waits. */
 @Composable
-fun WaitingForCode() {
+fun WaitingNote(text: String) {
     val muted = LocalPalette.current.mutedForeground
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Spinner(IconSize.Md, color = muted)
-        Text("Waiting for you to enter the code", size = TextSize.Sm, color = muted)
+        Text(text, size = TextSize.Sm, color = muted)
     }
 }
 
@@ -87,6 +88,18 @@ fun PushedPage(pushed: Boolean, base: @Composable () -> Unit, page: @Composable 
     }
 }
 
+/** The pages slid in over `base`, each over the ones before it, which stay as they were. */
+@Composable
+fun <T : Any> PushedPages(pages: List<T>, base: @Composable () -> Unit, page: @Composable (T) -> Unit) {
+    val first = pages.firstOrNull()
+    val left = remember { mutableStateOf(first) }
+    LaunchedEffect(first) { if (first != null) left.value = first }
+    PushedPage(first != null, base) {
+        val shown = first ?: left.value ?: return@PushedPage
+        PushedPages(pages.drop(1), { page(shown) }, page)
+    }
+}
+
 /** The page an account signs in on: it starts the sign-in, goes back once it is done, and stops it when left before. */
 @Composable
 fun SignInPage(signIn: AccountSignIn, agent: Agent, canFinish: Boolean = true, start: () -> Unit, finish: () -> Unit, back: () -> Unit) {
@@ -99,16 +112,22 @@ fun SignInPage(signIn: AccountSignIn, agent: Agent, canFinish: Boolean = true, s
     }
     DisposableEffect(Unit) { onDispose { signIn.leave(store) } }
     BackHandler(onBack = back)
-    Column(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalBarBack provides back) {
-            SettingsBar("Sign In to ${agent.title}")
-        }
-        SettingsList(Modifier.weight(1f), fadesEdges = true) { signInGroups(signIn, agent, start, finish) }
-        if (signIn.pastesCode) SettingsBottomButton("Sign in", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
+    CompositionLocalProvider(LocalBarBack provides back) {
+        SignInStepsPage("Sign In to ${agent.title}", signIn, agent, canFinish, start, finish)
     }
 }
 
-/** Signing in, step by step: the page to sign in on, then the code to paste here or to enter there. */
+/** A sign-in's steps, with the button that finishes one whose code is pasted here. */
+@Composable
+fun SignInStepsPage(title: String, signIn: AccountSignIn, agent: Agent, canFinish: Boolean, start: () -> Unit, finish: () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        SettingsBar(title)
+        SettingsList(Modifier.weight(1f), fadesEdges = true) { signInGroups(signIn, agent, start, finish) }
+        if (signIn.pastesCode) SettingsBottomButton("Sign In", pending = signIn.finishing, disabled = !signIn.canFinish || !canFinish, onClick = finish)
+    }
+}
+
+/** Signing in, step by step: the page to sign in on, then what it ends with to paste here, or the code to enter there. */
 fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -> Unit, finish: () -> Unit) {
     val step = signIn.step
     if (step !is AccountSignIn.Step.Waiting) {
@@ -128,23 +147,32 @@ fun SettingsGroups.signInGroups(signIn: AccountSignIn, agent: Agent, start: () -
         }
         return
     }
-    group(header = "1. Sign in on the page", footer = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device.") {
+    val opens = "Opens ${AccountSignIn.page(agent)}. Copy the link to sign in on another device."
+    group(header = "1. Sign in on the page", footer = listOfNotNull(opens, step.notice).joinToString("\n\n")) {
         row { SettingsPressRow({ Platform.open(step.url) }) { SettingsActionLabel("Open the Page", Symbol.SquareArrowOutUpRight) } }
         row { CopyLinkRow(step.url) }
     }
     val deviceCode = step.deviceCode
     if (deviceCode != null) {
-        group(header = "2. Enter this code on the page", failure = signIn.error, footerContent = { WaitingForCode() }) {
+        group(header = "2. Enter this code on the page", failure = signIn.error, footerContent = { WaitingNote("Waiting for you to enter the code") }) {
             row { SettingsRow(Modifier.padding(vertical = 4.dp)) { DeviceCode(deviceCode, Modifier.weight(1f)) } }
         }
         return
     }
-    group(
-        header = "2. Paste the code",
-        footer = "The page shows a code once you sign in.",
-        failure = signIn.error,
-    ) {
-        row { CodeRow(signIn, finish) }
+    when (step.end) {
+        SignInEnd.Nothing -> group(footer = "Sign in on the page. This finishes by itself.", failure = signIn.error) {
+            row { SettingsRow { WaitingNote("Waiting for you to sign in") } }
+        }
+        SignInEnd.Address -> group(
+            header = "2. Paste the address",
+            footer = "Sign in on the page, then paste the address it ends on, even if that page doesn't open.",
+            failure = signIn.error,
+        ) { row { CodeRow("Paste the address", signIn, finish) } }
+        SignInEnd.Code -> group(
+            header = "2. Paste the code",
+            footer = "The page shows a code once you sign in.",
+            failure = signIn.error,
+        ) { row { CodeRow("Code", signIn, finish) } }
     }
 }
 
@@ -167,11 +195,11 @@ private fun CopyLinkRow(url: String) {
 }
 
 @Composable
-private fun CodeRow(signIn: AccountSignIn, finish: () -> Unit) {
+private fun CodeRow(placeholder: String, signIn: AccountSignIn, finish: () -> Unit) {
     FieldRow {
         Box(Modifier.weight(1f).height(ControlSize.Large.height)) {
             InputField(
-                "Code", signIn.code, { signIn.code = it }, variant = InputVariant.Bare, size = ControlSize.Large,
+                placeholder, signIn.code, { signIn.code = it }, variant = InputVariant.Bare, size = ControlSize.Large,
                 monospaced = true, keyboardOptions = plainKeyboard.copy(imeAction = ImeAction.Done), onSubmit = finish,
             )
         }

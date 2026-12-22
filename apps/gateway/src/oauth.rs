@@ -111,7 +111,7 @@ impl SignIns {
                 };
                 (sign_in, pending)
             }
-            Agent::Antigravity => anyhow::bail!(crate::gateway::NOT_PROXIED),
+            Agent::Antigravity | Agent::OpenCode => anyhow::bail!(crate::gateway::not_proxied(agent)),
         };
         let mut all = self.pending.lock().await;
         all.retain(|_, (started, _)| started.elapsed() < SIGN_IN_WAITS);
@@ -210,7 +210,9 @@ pub async fn renew(
             "grant_type": "refresh_token",
             "refresh_token": tokens.refresh,
         })),
-        Agent::Antigravity => return Err(RenewError::Failed(anyhow::anyhow!(crate::gateway::NOT_PROXIED))),
+        Agent::Antigravity | Agent::OpenCode => {
+            return Err(RenewError::Failed(anyhow::anyhow!(crate::gateway::not_proxied(agent))));
+        }
     };
     let failed = |error: anyhow::Error| RenewError::Failed(error);
     let response = request.send().await.map_err(|error| failed(error.into()))?;
@@ -231,7 +233,7 @@ pub async fn renew(
             tokens: renewed,
         }),
         Agent::Codex => codex_signed(&answer, Some(tokens)),
-        Agent::Antigravity => unreachable!("{}", crate::gateway::NOT_PROXIED),
+        Agent::Antigravity | Agent::OpenCode => unreachable!("{}", crate::gateway::not_proxied(agent)),
     };
     renewed.map_err(failed)
 }
@@ -253,7 +255,7 @@ fn is_dead(agent: Agent, status: u16, answer: &Value) -> bool {
                     )
                 )
         }
-        Agent::Antigravity => false,
+        Agent::Antigravity | Agent::OpenCode => false,
     }
 }
 

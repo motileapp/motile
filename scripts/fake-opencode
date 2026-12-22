@@ -1,0 +1,1050 @@
+#!/usr/bin/env python3
+"""Stand-in for the `opencode` CLI, for the tests and the dev apps.
+
+Called as `serve --stdio` it is OpenCode's server: HTTP and one stream of events on 127.0.0.1, behind
+the password in OPENCODE_PASSWORD. It prints its address and exits once its stdin closes. Sessions,
+with their kept events and what they were given and haven't read, are kept in
+`$XDG_DATA_HOME/opencode/fake.json` (`~/.local/share` without it), as are the sign-ins. A session may do
+what its rules say: the last one that matches allows a tool call, refuses it or has it ask first.
+
+What the prompt says picks the turn:
+
+- "run greet.py": edits greet.py and runs it, and says what it was told while it worked.
+- "which color": asks the user a question and goes on with the answer.
+- "work slowly": runs `sleep 4` in the shell, and `sleep 60` with "for long".
+- "ask an agent": starts a subagent that looks over greet.py, and says what it found once that reports,
+  as every subagent works in the background. "that runs greet.py" has the subagent run it, and
+  "slowly" has it take its time.
+- "look over greet.py": reads it and says what it would change.
+- "link a thread": lists the threads through the thread's `motile` MCP server and answers with the
+  link of the first.
+- "name your thread <title>": has a subagent name it with the thread's motile tools.
+- "say your environment": prints the environment of its shell.
+- "lose the stream": cuts every stream of events, and while they are cut starts a subagent that asks
+  before it runs greet.py; "and the session" has its session deleted meanwhile, and "and the log"
+  has its log end early from then on.
+- "crash": the server exits.
+- "hit the limit", "lose the sign-in": fails as OpenCode's own plan does at its limit, which resets
+  FAKE_AGENT_RESET seconds later, and as a provider's expired sign-in does.
+- "show the ui <name>": shows the program `fixtures/openui/<name>.oui`.
+- A prompt for text that fits a JSON schema is answered with JSON.
+- Anything else: thinks, runs `ls`, and repeats what it was told.
+
+A message that starts a skill has it say so. A key or a code with "wrong" in it is refused.
+FAKE_AGENT_VERSIONS and MOTILE_AGENT_LATEST are as `scripts/fake-agent` has them, for `upgrade`.
+FAKE_AGENT_ARGUMENTS_FILE records what the sessions were asked, one JSON object each.
+"""
+import base64
+import fnmatch
+import json
+import os
+import queue
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = "2.6.6"
+
+
+def cli_versions():
+    try:
+        with open(os.environ["FAKE_AGENT_VERSIONS"]) as file:
+            return json.load(file)
+    except (KeyError, OSError, ValueError):
+        return {}
+
+
+if sys.argv[1:] == ["--version"]:
+    print(f"opencode v{cli_versions().get('opencode', VERSION)}")
+    sys.exit(0)
+
+if sys.argv[1:] == ["upgrade"]:
+    time.sleep(2)
+    if os.path.exists(os.environ.get("FAKE_AGENT_UPDATE_FAILS", "/nonexistent")):
+        print("Error: EACCES: permission denied, rename '/usr/local/bin/opencode'")
+        sys.exit(1)
+    with open(os.environ["MOTILE_AGENT_LATEST"]) as file:
+        latest = json.load(file).get("opencode", VERSION)
+    versions = dict(cli_versions(), opencode=latest)
+    with open(os.environ["FAKE_AGENT_VERSIONS"], "w") as file:
+        json.dump(versions, file)
+    print(f"Upgraded to {latest}.")
+    sys.exit(0)
+
+if sys.argv[1:3] != ["serve", "--stdio"]:
+    sys.exit(f"fake-opencode doesn't know {sys.argv[1:]}")
+
+DELAY = float(os.environ.get("FAKE_AGENT_DELAY", "0.02"))
+AUTHORIZATION = "Basic " + base64.b64encode(f"opencode:{os.environ['OPENCODE_PASSWORD']}".encode()).decode()
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "opencode", "fake.json")
+LOCK = threading.RLock()
+
+STREAMS = []
+SESSIONS = {}
+CREDENTIALS = {}
+MCP = {}
+ATTEMPTS = {}
+
+
+def identifier(kind):
+    return f"{kind}_{uuid.uuid4().hex[:24]}"
+
+
+def record(what):
+    path = os.environ.get("FAKE_AGENT_ARGUMENTS_FILE")
+    if path:
+        with LOCK, open(path, "a") as file:
+            file.write(json.dumps(what) + "\n")
+
+
+def publish(kind, data, session=None):
+    """Says what happened on every stream. With `session` its log keeps it."""
+    event = {"id": identifier("evt"), "created": int(time.time() * 1000), "type": kind, "data": data}
+    with LOCK:
+        if session:
+            session.seq += 1
+            event["durable"] = {"aggregateID": session.id, "seq": session.seq, "version": 1}
+            session.log.append(event)
+        for stream in STREAMS:
+            stream.put(event)
+
+
+def keep():
+    with LOCK:
+        os.makedirs(os.path.dirname(DATA), exist_ok=True)
+        kept = {"sessions": [session.kept() for session in SESSIONS.values()], "credentials": CREDENTIALS}
+        with open(DATA + ".new", "w") as file:
+            json.dump(kept, file)
+        os.replace(DATA + ".new", DATA)
+
+
+class Stopped(Exception):
+    pass
+
+
+class Failed(Exception):
+    pass
+
+
+class Session:
+    KEPT = ["id", "parent", "directory", "permissions", "model", "title", "seq", "log", "inbox"]
+
+    def __init__(self, **kept):
+        self.id = identifier("ses")
+        self.parent, self.title, self.model = None, "", None
+        self.permissions, self.log, self.inbox, self.seq = [], [], [], -1
+        self.__dict__.update(kept)
+        self.environment = None
+        self.active = self.log_ends_early = False
+        self.stopping = threading.Event()
+        self.instructions = ""
+        self.message = None
+        self.told = []
+        self.waiting = {}
+        self.jobs = {}
+
+    def kept(self):
+        return {key: getattr(self, key) for key in self.KEPT}
+
+    def shown(self):
+        shown = {"id": self.id, "parentID": self.parent, "title": self.title, "permissions": self.permissions,
+                 "location": {"directory": self.directory}}
+        return {**shown, "model": self.model} if self.model else shown
+
+    # What it is given, and working through it.
+
+    def give(self, item):
+        with LOCK:
+            if any(event["type"] == "session.inbox.enqueued" and event["data"]["inboxID"] == item["id"]
+                   for event in self.log):
+                return False
+            self.inbox.append(item)
+            publish("session.inbox.enqueued", {"inboxID": item["id"], "sessionID": self.id, "item": item}, self)
+        keep()
+        return True
+
+    def wake(self):
+        with LOCK:
+            if self.active or not self.inbox:
+                return
+            self.active = True
+            self.stopping.clear()
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def take(self, kinds=("user", "synthetic", "compaction")):
+        with LOCK:
+            items = [item for item in self.inbox if item["type"] in kinds]
+            self.inbox = [item for item in self.inbox if item["type"] not in kinds]
+            for item in items:
+                publish("session.inbox.delivered", {"sessionID": self.id, "inboxID": item["id"]}, self)
+                self.jobs.pop(item.get("job"), None)
+        if items:
+            keep()
+        return items
+
+    def work(self):
+        publish("session.execution.started", {"sessionID": self.id}, self)
+        ended, how = "succeeded", {}
+        try:
+            while self.inbox:
+                for item in self.take():
+                    self.turn(item)
+        except Stopped:
+            ended, how = "interrupted", {"reason": "user"}
+        except Failed as failed:
+            ended, how = "failed", {"error": failed.args[0]}
+        with LOCK:
+            self.active = False
+            publish(f"session.execution.{ended}", {"sessionID": self.id, **how}, self)
+        keep()
+        self.report(ended)
+        # What came as it ended goes on with it.
+        if ended == "succeeded":
+            self.wake()
+
+    def report(self, ended):
+        """Tells the session that started it how it ended."""
+        parent = SESSIONS.get(self.parent)
+        job = parent and parent.jobs.get(self.id)
+        if not job or job["status"] != "running":
+            return
+        job.update(status={"succeeded": "completed", "interrupted": "cancelled"}.get(ended, "error"))
+        job["time"]["completed"] = int(time.time() * 1000)
+        said = self.said()
+        publish("experimental.job.updated", {"info": job})
+        if job.pop("quiet", False):
+            parent.jobs.pop(self.id, None)
+            return
+        parent.give({"id": identifier("msg"), "type": "synthetic", "job": self.id, "payload": {"text": f"The subagent reported: {said}"}})
+        parent.wake()
+
+    def said(self):
+        texts = [event["data"]["text"] for event in self.log if event["type"] == "session.text.ended"]
+        return texts[-1] if texts else ""
+
+    # What a turn is made of.
+
+    def pause(self, seconds=None):
+        if self.stopping.wait(DELAY if seconds is None else seconds):
+            raise Stopped()
+
+    def tell(self, kind, **data):
+        publish(f"session.{kind}", {"sessionID": self.id, "assistantMessageID": self.message, **data}, self)
+
+    def step(self):
+        self.message = identifier("msg")
+        self.tell("step.started", agent="build", model=self.model or default_model())
+
+    def step_done(self, finish="stop"):
+        tokens = {"input": 500, "output": 40, "reasoning": 20, "cache": {"read": 5000, "write": 0}}
+        self.tell("step.ended", finish=finish, tokens=tokens, cost=0.0125)
+
+    def think(self, text):
+        self.tell("reasoning.started", ordinal=0)
+        publish("session.reasoning.delta", {"sessionID": self.id, "assistantMessageID": self.message, "ordinal": 0, "delta": text})
+        self.pause()
+
+    def say(self, text, thought=None):
+        self.step()
+        if thought:
+            self.think(thought)
+        self.tell("text.started", ordinal=0)
+        # The real one ends its thinking only once what follows has started.
+        if thought:
+            self.tell("reasoning.ended", ordinal=0, text=thought)
+        for start in range(0, len(text), 24):
+            publish("session.text.delta", {"sessionID": self.id, "assistantMessageID": self.message, "ordinal": 0, "delta": text[start:start + 24]})
+            self.pause()
+        self.tell("text.ended", ordinal=0, text=text)
+        self.step_done()
+
+    def tool(self, name, given, run, asks=None, thought=None):
+        """Calls a tool, which asks first as `(action, resource)` when the rules say so. Says what it
+        answered, or None when it was refused."""
+        self.step()
+        call = str(uuid.uuid4())
+        if thought:
+            self.think(thought)
+        self.tell("tool.input.started", id=call, name=name)
+        if thought:
+            self.tell("reasoning.ended", ordinal=0, text=thought)
+        self.tell("tool.called", id=call, input=given, executed=False)
+        self.pause()
+        try:
+            refused = self.refused(*asks, call) if asks else None
+            if refused:
+                self.tell("tool.failed", id=call, error={"type": "permission.rejected", "message": refused}, executed=False)
+                self.step_done("tool-calls")
+                return None
+            output, metadata = run(call), {}
+            if isinstance(output, tuple):
+                output, metadata = output
+        except Stopped:
+            self.tell("tool.failed", id=call, error={"type": "aborted", "message": "Tool execution aborted"}, executed=False)
+            raise
+        self.tell("tool.success", id=call, content=[{"type": "text", "text": output}], metadata=metadata, executed=False)
+        self.step_done("tool-calls")
+        self.told += [item["payload"]["text"] for item in self.take(("user",))]
+        return output
+
+    def effect(self, action, resource):
+        rules = [rule for rule in self.permissions
+                 if fnmatch.fnmatchcase(action, rule["action"]) and fnmatch.fnmatchcase(resource, rule["resource"])]
+        return rules[-1]["effect"] if rules else "allow"
+
+    def refused(self, action, resource, call):
+        """Why the rules or the user refuse it, asking the user when the rules say so."""
+        effect = self.effect(action, resource)
+        if effect == "allow":
+            return None
+        if effect == "deny":
+            return f"The rules deny {action}."
+        return self.why_refused(*self.ask_for(action, resource, call))
+
+    def ask_for(self, action, resource, call):
+        source = {"type": "tool", "messageID": self.message, "id": call}
+        request = {"id": identifier("per"), "sessionID": self.id, "action": action, "resources": [resource], "source": source}
+        return self.ask(request, "permission.asked", request)
+
+    def why_refused(self, request, answered):
+        reply = self.wait_for(request, answered, "permission.replied")
+        if reply["decision"] != "reject":
+            return None
+        if not reply.get("message"):
+            raise Stopped()
+        return reply["message"]
+
+    def ask(self, request, event, data):
+        answered = queue.Queue()
+        self.waiting[request["id"]] = (request, answered)
+        publish(event, data)
+        return request, answered
+
+    def wait_for(self, request, answered, withdrawn):
+        while True:
+            try:
+                return answered.get(timeout=0.02)
+            except queue.Empty:
+                if self.stopping.is_set():
+                    self.waiting.pop(request["id"], None)
+                    publish(withdrawn, {"sessionID": self.id, "requestID": request["id"], "id": request["id"]})
+                    raise Stopped()
+
+    def shell(self, command, thought=None):
+        def run(_):
+            environment = os.environ if self.environment is None else self.environment
+            # Windows holds up a child that shares the stdin this server waits on.
+            started = subprocess.Popen(["sh", "-c", command], cwd=self.directory, env=dict(environment, AGENT="1"),
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       text=True, start_new_session=True)
+            while True:
+                try:
+                    return started.communicate(timeout=0.01)[0]
+                except subprocess.TimeoutExpired:
+                    if self.stopping.is_set():
+                        (os.killpg if hasattr(os, "killpg") else os.kill)(started.pid, signal.SIGTERM)
+                        raise Stopped()
+        return self.tool("shell", {"command": command}, run, ("shell", command), thought)
+
+    def motile(self, name, arguments):
+        """Calls a tool of the thread's `motile` MCP server, the one the session's rules allow."""
+        servers = [(server, config) for (directory, server), config in MCP.items()
+                   if directory == self.directory and re.fullmatch(r"motile-[0-9a-f]{16}", server)]
+        allowed = [(server, config) for server, config in servers if self.effect(f"{server}_{name}", "*") == "allow"]
+        assert len(allowed) == 1, f"{len(allowed)} motile servers are allowed of {len(servers)}"
+        server, config = allowed[0]
+
+        def post(body):
+            headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                       "MCP-Protocol-Version": "2025-06-18", **config["headers"]}
+            request = urllib.request.Request(config["url"], data=json.dumps(body).encode(), headers=headers)
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return json.loads(response.read() or b"null")
+
+        def run(_):
+            client = {"name": "fake-opencode", "version": "1"}
+            post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                  "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}})
+            answer = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+            return answer["result"]["content"][0]["text"]
+        return self.tool(f"{server}_{name}", arguments, run)
+
+    def agent(self, description, prompt, child=None):
+        """Starts a subagent, or gives `child` more to do. It works on its own and wakes this session
+        once it is done."""
+        def run(call, child=child):
+            if not child:
+                # As the real one's, it has the rules of the session that starts it, but not its environment.
+                child = Session(parent=self.id, directory=self.directory, permissions=self.permissions, model=self.model, title=description)
+                with LOCK:
+                    SESSIONS[child.id] = child
+                publish("session.created", {"sessionID": child.id, "parentID": self.id, "location": {"directory": self.directory}}, child)
+            job = {"kind": "subagent", "id": child.id, "sessionID": self.id, "childSessionID": child.id, "status": "running",
+                   "title": description, "time": {"started": int(time.time() * 1000)}}
+            self.jobs[child.id] = job
+            named = {"sessionID": child.id, "status": "running"}
+            publish("session.tool.progress", {"sessionID": self.id, "assistantMessageID": self.message, "id": call, "metadata": named})
+            publish("experimental.job.updated", {"info": job})
+            child.give({"id": identifier("msg"), "type": "user", "payload": {"text": prompt}})
+            child.wake()
+            return f"The subagent is working in the background (sessionID: {child.id}).", named
+        self.tool("subagent", {"agent": "general", "description": description, "prompt": prompt}, run)
+
+    # The turns.
+
+    def turn(self, item):
+        prompt = item["payload"].get("text", "")
+        if item["type"] == "compaction":
+            return self.compact()
+        said = prompt.split("User message:\n")[-1]
+        lower = said.lower()
+        skills = [skill["id"] for skill in item["payload"].get("skills") or []]
+        self.told = []
+        if skills:
+            return self.say(f"I followed the {skills[0]} skill.")
+        if "matches this JSON schema" in prompt:
+            if "two unseen commands" in lower:
+                self.cut_the_stream()
+                threading.Timer(0.5, Handler.streaming.set).start()
+            if "two commands" in lower or "two unseen commands" in lower:
+                self.call_two_commands()
+            return self.say(json.dumps(fitting(prompt)))
+        turn = next((turn for words, turn in self.TURNS.items() if words in lower), Session.look_around)
+        turn(self, said)
+
+    def look_around(self, said):
+        self.shell("ls", "I'll look at the folder first.")
+        self.say(f"OpenCode here. You said: {said}")
+
+    def run_greet(self, said):
+        path = os.path.join(self.directory, "greet.py")
+
+        def edit(_):
+            with open(path, "w", newline="\n") as file:
+                file.write('print("Hello, world!")\n')
+            return "Edited greet.py"
+        given = {"path": "greet.py", "oldString": "Hello", "newString": "Hello, world!"}
+        self.tool("edit", given, edit, ("edit", "greet.py"), "greet.py should greet the world.")
+        ran = self.shell("python3 greet.py")
+        said = f"It printed {ran.strip()}" if ran else "I didn't run greet.py."
+        self.say("\n\n".join([said] + [f"You also said: {told}" for told in self.told]))
+
+    def call_two_commands(self):
+        """Two calls of one message, which both ask before either runs."""
+        self.step()
+        calls = [str(uuid.uuid4()) for _ in range(2)]
+        for call in calls:
+            self.tell("tool.input.started", id=call, name="shell")
+            self.tell("tool.called", id=call, input={"command": "ls"}, executed=False)
+        asked = [self.ask_for("shell", "ls", call) for call in calls]
+        for call, (request, answered) in zip(calls, asked):
+            refused = self.why_refused(request, answered)
+            if refused:
+                self.tell("tool.failed", id=call, error={"type": "permission.rejected", "message": refused}, executed=False)
+            else:
+                self.tell("tool.success", id=call, content=[{"type": "text", "text": "greet.py"}], metadata={}, executed=False)
+        self.step_done("tool-calls")
+
+    def run_two_commands(self, said):
+        self.call_two_commands()
+        self.pause(3)
+        self.say("I ran two commands.")
+
+    def which_color(self, said):
+        questions = [{"question": "Which color should the button be?", "header": "Color", "options": [
+            {"label": "Blue", "description": "As the logo"}, {"label": "Red", "description": "As a warning"}]}]
+        chosen = {}
+
+        def ask(call):
+            field = {"key": "q0", "title": "Color", "description": questions[0]["question"], "type": "string", "custom": True,
+                     "options": [{"value": option["label"], **option} for option in questions[0]["options"]]}
+            form = {"id": identifier("frm"), "sessionID": self.id, "title": "Questions", "fields": [field],
+                    "metadata": {"kind": "question", "tool": {"messageID": self.message, "id": call}}}
+            chosen.update(self.wait_for(*self.ask(form, "form.created", {"form": form}), "form.cancelled"))
+            return json.dumps(chosen)
+        self.tool("question", {"questions": questions}, ask)
+        self.say(f"The button will be {chosen['q0'].lower()}." if chosen.get("q0") else "You didn't pick a color.")
+
+    def work_slowly(self, said):
+        printed = self.shell("sleep 60" if "for long" in said.lower() else "sleep 4 && echo rested")
+        self.say(" ".join([f"It printed {printed.strip()}."] + [f"You also said: {told}" for told in self.told]))
+
+    def ask_an_agent(self, said):
+        slowly = " Work slowly." if "slowly" in said.lower() else ""
+        prompt = "Run greet.py." if "runs greet.py" in said.lower() else f"Look over greet.py.{slowly}"
+        if "two commands" in said.lower():
+            prompt = "Run two commands."
+        self.agent("Look over greet.py", prompt)
+        self.say("I started an agent, and will say what it finds.")
+
+    def ask_two_agents(self, said):
+        for _ in range(2):
+            self.agent("Run greet.py", "Run greet.py.")
+        self.say("I started two agents.")
+
+    def go_on_with_the_agent(self, said):
+        child = [session for session in SESSIONS.values() if session.parent == self.id][-1]
+        self.agent("Run greet.py", "Run greet.py.", child)
+        self.say("I gave the agent more to do.")
+
+    def look_over(self, said):
+        self.tool("read", {"path": "greet.py"}, lambda _: 'print("Hello, world!")\n', ("read", "greet.py"))
+        self.say("greet.py is fine as it is.")
+
+    def link_a_thread(self, said):
+        threads = json.loads(self.motile("list_threads", {}))["threads"]
+        self.say(f"This one: {threads[0]['link']}")
+
+    def name_your_thread(self, said):
+        title = re.search("name your thread (.+)", said, re.IGNORECASE)[1]
+        if not self.parent:
+            self.agent("Name the thread", f"Name your thread {title}")
+            return self.say("I started an agent for it.")
+        self.motile("update_thread", {"title": title})
+        self.say(f"It is called {title} now.")
+
+    def say_your_environment(self, said):
+        self.say(self.shell("env | sort"))
+
+    def cut_the_stream(self):
+        with LOCK:
+            streams, STREAMS[:] = STREAMS[:], []
+        # Nothing takes them again until it is set.
+        Handler.streaming.clear()
+        for stream in streams:
+            stream.put(None)
+
+    def lose_the_stream(self, said):
+        self.cut_the_stream()
+        if "and the session" in said.lower():
+            SESSIONS.pop(self.id)
+            threading.Timer(0.5, Handler.streaming.set).start()
+            raise Stopped()
+        if "and the log" in said.lower():
+            self.log_ends_early = True
+            Handler.streaming.set()
+            raise Stopped()
+        self.agent("Run greet.py", "Run greet.py.")
+        self.pause(0.5)
+        Handler.streaming.set()
+        self.say("The stream is back.")
+
+    def crash(self, said):
+        while "once told" in said.lower() and not self.inbox:
+            self.pause(0.02)
+        # What it was told is kept by then.
+        self.pause(0.3)
+        os._exit(1)
+
+    def hit_the_limit(self, said):
+        reset = float(os.environ.get("FAKE_AGENT_RESET", 3600))
+        self.step()
+        raise Failed({"type": "provider.go-limit", "message": "You've reached your OpenCode Go limit.", "retryAfterMs": reset * 1000})
+
+    def lose_the_sign_in(self, said):
+        self.step()
+        raise Failed({"type": "provider.auth", "message": "Incorrect API key provided."})
+
+    def hear_from_an_agent(self, said):
+        self.say(f"The agent is done. It said: {said.split('reported: ')[-1]}")
+
+    def show_the_ui(self, said):
+        name = re.search(r"show the ui ([\w-]+)", said.lower()).group(1)
+        root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+        with open(os.path.join(root, "fixtures", "openui", f"{name}.oui"), encoding="utf-8") as file:
+            self.say(f"Here it is.\n\n```openui-lang\n{file.read().strip()}\n```")
+
+    TURNS = {"the subagent reported": hear_from_an_agent, "show the ui": show_the_ui, "which color": which_color,
+             "lose the stream": lose_the_stream, "lose the sign-in": lose_the_sign_in, "hit the limit": hit_the_limit,
+             "ask an agent": ask_an_agent, "ask two agents": ask_two_agents, "go on with the agent": go_on_with_the_agent,
+             "link a thread": link_a_thread, "name your thread": name_your_thread, "say your environment": say_your_environment,
+             "crash": crash, "work slowly": work_slowly, "look over": look_over, "run greet.py": run_greet,
+             "run two commands": run_two_commands}
+
+    def compact(self):
+        started = {"sessionID": self.id, "reason": "manual"}
+        publish("session.compaction.started", started, self)
+        self.pause(0.1)
+        tokens = {"input": 9000, "output": 300, "reasoning": 0, "cache": {"read": 0, "write": 0}}
+        ended = {"text": "What was said so far.", "tokens": tokens, "cost": 0.02, "model": self.model or default_model()}
+        publish("session.compaction.ended", dict(started, **ended), self)
+
+
+def fitting(prompt):
+    """An answer to one of the prompts for text, which each say what they want written."""
+    if prompt.startswith("Write the git commit message"):
+        return {"subject": "Greet with an f-string", "body": "", "branch": "Greet F-String"}
+    if prompt.startswith("Write the title and the description of a pull request"):
+        return {"title": "Greet with an f-string", "body": "Greets by name."}
+    if prompt.startswith("Name the git branch"):
+        return {"branch": "Greet F-String"}
+    return {"title": "Titled by OpenCode", "needsRefinement": False}
+
+
+# The providers it can sign in to, and their models.
+
+
+def model(provider, ident, name, variants=(), released=1):
+    return {"id": ident, "modelID": ident, "providerID": provider, "type": "chat", "name": name, "enabled": True,
+            "capabilities": {"tools": True, "input": ["text"], "output": ["text"]}, "time": {"released": released},
+            "variants": [{"id": variant} for variant in variants], "limit": {"context": 200000, "output": 32000}}
+
+
+FREE = [model("opencode", "big-pickle", "Big Pickle", released=3),
+        model("opencode", "tiny-pickle-mini", "Tiny Pickle Mini", ["low", "high"], released=2)]
+SIGNED_IN = {"openai": [model("openai", "gpt-fake", "GPT Fake", ["low", "medium", "high"])],
+             "anthropic": [model("anthropic", "claude-fake", "Claude Fake", ["high", "max"])],
+             "groq": [model("groq", "meta-llama/llama-fake", "Llama Fake")],
+             "opencode": [model("opencode", "paid-pickle", "Paid Pickle")]}
+# The providers whose models it still fetches after their sign-in.
+FETCHING = set()
+KEY = {"type": "key"}
+PROVIDERS = {
+    "opencode": ("OpenCode", [{"type": "oauth", "id": "device", "label": "OpenCode account"}, KEY]),
+    "openai": ("OpenAI", [{"type": "oauth", "id": "chatgpt-browser", "label": "ChatGPT"}, KEY]),
+    "anthropic": ("Anthropic", [KEY]),
+    "claude-agent": ("Claude Agent", [{"type": "external", "id": "claude-login", "label": "Claude Agent"}]),
+    "github-copilot": ("GitHub Copilot", [{"type": "oauth", "id": "device", "label": "Login with GitHub Copilot", "form": [
+        {"key": "deploymentType", "type": "string", "title": "Select GitHub deployment type", "required": True,
+         "options": [{"value": "github.com", "label": "GitHub.com"}, {"value": "enterprise", "label": "GitHub Enterprise"}]},
+        {"key": "enterpriseUrl", "type": "string", "title": "Enter your GitHub Enterprise URL or domain", "required": True,
+         "placeholder": "company.ghe.com", "when": [{"key": "deploymentType", "op": "eq", "value": "enterprise"}]}]}]),
+    "groq": ("Groq", [KEY]),
+}
+
+
+def default_model():
+    return {"id": "big-pickle", "providerID": "opencode"}
+
+
+def models():
+    return FREE + [each for provider in CREDENTIALS if provider not in FETCHING for each in SIGNED_IN.get(provider, [])]
+
+
+def integrations():
+    def one(ident, name, methods):
+        credential = CREDENTIALS.get(ident)
+        connections = [{"type": "credential", "id": credential, "label": "default", "status": {"status": "active"}}] if credential else []
+        return {"id": ident, "name": name, "methods": methods, "connections": connections}
+    return [one(ident, name, methods) for ident, (name, methods) in PROVIDERS.items()]
+
+
+def sign_in(provider):
+    with LOCK:
+        CREDENTIALS[provider] = identifier("cred")
+    keep()
+    if provider == "opencode":
+        FETCHING.add(provider)
+        threading.Timer(1.5, fetched, [provider]).start()
+
+
+def fetched(provider):
+    FETCHING.discard(provider)
+    publish("model.updated", {})
+
+
+def start_attempt(provider, method):
+    ident = identifier("att")
+    attempt = {"provider": provider, "status": "pending"}
+    ATTEMPTS[ident] = attempt
+
+    def entered():
+        if attempt["status"] == "pending" and ident in ATTEMPTS:
+            sign_in(provider)
+            attempt["status"] = "complete"
+
+    def enter_after(seconds):
+        timer = threading.Timer(float(seconds), entered)
+        timer.daemon = True
+        timer.start()
+    if method == "chatgpt-browser":
+        # Its address opens in a browser on the server, which finishes the sign-in by itself.
+        if "FAKE_OPENCODE_PAGE_WAIT" in os.environ:
+            enter_after(os.environ["FAKE_OPENCODE_PAGE_WAIT"])
+        return {"attemptID": ident, "mode": "auto", "paste": True, "instructions": "Finish in your browser",
+                "notice": "OpenAI may use what you send to improve its models.",
+                "url": "https://auth.openai.com/oauth/authorize?redirect_uri=http%3A%2F%2Flocalhost%3A1455"}
+    enter_after(os.environ.get("FAKE_AGENT_DEVICE_WAIT", "0.2"))
+    return {"attemptID": ident, "mode": "auto", "instructions": "Enter code: FAKE-C0DE",
+            "url": "https://opencode.ai/device" if provider == "opencode" else "https://github.com/login/device"}
+
+
+def skills_in(directory):
+    found = [{"id": "opencode", "name": "OpenCode", "description": "About OpenCode itself", "path": "skill://opencode/SKILL.md"}]
+    for folder in (".opencode/skills", ".claude/skills", ".agents/skills"):
+        folder = os.path.join(directory, folder)
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+            path = os.path.join(folder, name, "SKILL.md")
+            if os.path.isfile(path):
+                with open(path) as file:
+                    described = re.search(r"^description: (.*)$", file.read(), re.M)
+                found.append({"id": name, "name": name, "description": described.group(1) if described else "", "path": path})
+    return found
+
+
+class Refused(Exception):
+    pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    streaming = threading.Event()
+
+    def log_message(self, *_):
+        pass
+
+    def answer(self, status, body=None):
+        body = b"" if body is None else json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle_any(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(length) or b"null") or {}
+        if self.headers.get("Authorization") != AUTHORIZATION:
+            return self.answer(401, {"message": "Unauthorized"})
+        url = urllib.parse.urlsplit(self.path)
+        given = {name: values[0] for name, values in urllib.parse.parse_qs(url.query).items()}
+        try:
+            for method, pattern, handle in ROUTES:
+                found = re.fullmatch(pattern, url.path)
+                if method == self.command and found:
+                    done = handle(self, body, given, *found.groups())
+                    return done is not HANDLED and self.answer(*(done if isinstance(done, tuple) else (200, {"data": done})))
+            self.answer(404, {"message": f"fake-opencode has no {self.command} {url.path}"})
+        except Refused as refused:
+            self.answer(*refused.args)
+
+    do_GET = do_POST = do_PUT = do_PATCH = do_DELETE = handle_any
+
+    def stream(self, events):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            for event in events:
+                line = HEARTBEAT if event is HEARTBEAT else f"data: {json.dumps(event)}"
+                self.wfile.write(f"{line}\n\n".encode())
+                self.wfile.flush()
+        except OSError:
+            pass
+        return HANDLED
+
+
+HANDLED = object()
+HEARTBEAT = ": heartbeat"
+
+
+def session_of(ident):
+    if ident not in SESSIONS:
+        raise Refused(404, {"message": f"Session not found: {ident}"})
+    return SESSIONS[ident]
+
+
+def events(handler, body, given):
+    Handler.streaming.wait()
+    mine = queue.Queue()
+
+    def told():
+        try:
+            yield {"type": "server.connected", "data": {}}
+            while True:
+                try:
+                    event = mine.get(timeout=10)
+                except queue.Empty:
+                    event = HEARTBEAT
+                if event is None:
+                    return
+                yield event
+        finally:
+            with LOCK:
+                if mine in STREAMS:
+                    STREAMS.remove(mine)
+    with LOCK:
+        STREAMS.append(mine)
+    return handler.stream(told())
+
+
+def log(handler, body, given, ident):
+    session, after = session_of(ident), int(given.get("after", -1))
+    with LOCK:
+        kept = [event for event in session.log if event["durable"]["seq"] > after]
+        if session.log_ends_early:
+            return handler.stream(kept)
+        synced = {"type": "log.synced", "seq": session.seq}
+    return handler.stream(kept + [synced])
+
+
+def create(handler, body, given):
+    record({"session": body})
+    if not os.path.isdir(body["location"]["directory"]):
+        raise Refused(400, {"message": "The folder isn't there."})
+    session = Session(directory=body["location"]["directory"], permissions=body.get("permissions") or [],
+                      model=body.get("model"), title=body.get("title") or "")
+    with LOCK:
+        SESSIONS[session.id] = session
+    publish("session.created", {"sessionID": session.id, "location": body["location"]}, session)
+    keep()
+    return session.shown()
+
+
+def fork(handler, body, given, ident):
+    record({"fork": ident})
+    before = session_of(ident)
+    if not before.log:
+        raise Refused(400, {"message": "The session is empty.", "kind": "empty_session"})
+    session = Session(directory=before.directory, permissions=before.permissions, model=before.model, title=before.title)
+    with LOCK:
+        SESSIONS[session.id] = session
+    publish("session.created", {"sessionID": session.id, "location": {"directory": session.directory}}, session)
+    return session.shown()
+
+
+def change(handler, body, given, ident):
+    session = session_of(ident)
+    record({"rules": body.get("permissions")})
+    session.permissions = body.get("permissions", session.permissions)
+    keep()
+    return session.shown()
+
+
+def delete(handler, body, given, ident):
+    SESSIONS.pop(session_of(ident).id)
+    keep()
+    return 204, None
+
+
+def switch_model(handler, body, given, ident):
+    record({"model": body["model"]})
+    session_of(ident).model = body["model"]
+    return 204, None
+
+
+def move(handler, body, given, ident):
+    session_of(ident).directory = body["directory"]
+    return 204, None
+
+
+def give_environment(handler, body, given, ident):
+    session_of(ident).environment = body["variables"]
+    return 204, None
+
+
+def instruct(handler, body, given, ident):
+    record({"instructions": body["value"]})
+    session_of(ident).instructions = body["value"]
+    return 204, None
+
+
+def prompt(handler, body, given, ident):
+    session = session_of(ident)
+    # One it was given already is answered alike.
+    if session.give({"id": body["id"], "type": "user", "payload": body}):
+        record({"prompt": {key: value for key, value in body.items() if key != "id"}})
+    session.wake()
+    return {"id": body["id"]}
+
+
+def compaction(handler, body, given, ident):
+    session = session_of(ident)
+    session.give({"id": body["id"], "type": "compaction", "payload": {}})
+    session.wake()
+    return 204, None
+
+
+def synthetic(handler, body, given, ident):
+    record({"synthetic": body["text"]})
+    return 204, None
+
+
+def drop(handler, body, given, ident, item):
+    session = session_of(ident)
+    with LOCK:
+        session.inbox = [kept for kept in session.inbox if kept["id"] != item]
+    keep()
+    return 204, None
+
+
+def interrupt(handler, body, given, ident):
+    session = session_of(ident)
+    if session.active:
+        session.stopping.set()
+    return 204, None
+
+
+def reply(handler, body, given, ident, kind, request):
+    session = session_of(ident)
+    waiting = session.waiting.pop(request, None)
+    if not waiting:
+        raise Refused(404, {"message": "Nothing waits for that."})
+    told = {"sessionID": ident, "requestID": request, "id": request}
+    publish("permission.replied" if kind == "permission" else "form.replied", told)
+    waiting[1].put(body if kind == "permission" else body["answer"])
+    # Refusing one call refuses the others of its message.
+    if kind == "permission" and body["decision"] == "reject":
+        message = waiting[0]["source"]["messageID"]
+        for other, answered in list(session.waiting.values()):
+            if other.get("source", {}).get("messageID") == message:
+                session.waiting.pop(other["id"], None)
+                publish("permission.replied", {"sessionID": ident, "requestID": other["id"], "id": other["id"]})
+                answered.put(body)
+    return 204, None
+
+
+def cancel_form(handler, body, given, ident, request):
+    waiting = session_of(ident).waiting.pop(request, None)
+    if waiting:
+        publish("form.cancelled", {"sessionID": ident, "id": request})
+        waiting[1].put({})
+    return 204, None
+
+
+def waiting(handler, body, given, ident, kind):
+    starts = {"permission": "per_", "form": "frm_"}[kind]
+    return [request for request, _ in session_of(ident).waiting.values() if request["id"].startswith(starts)]
+
+
+def under(ident):
+    """The session and those under it."""
+    children = [session.id for session in list(SESSIONS.values()) if session.parent == ident]
+    return [ident] + [each for child in children for each in under(child)]
+
+
+def jobs(handler, body, given):
+    session_of(given["sessionID"])
+    return [job for ident in under(given["sessionID"]) if ident in SESSIONS for job in SESSIONS[ident].jobs.values()]
+
+
+def cancel_job(handler, body, given, ident):
+    child = session_of(ident)
+    SESSIONS[child.parent].jobs[ident]["quiet"] = True
+    child.stopping.set()
+    return 204, None
+
+
+def add_mcp(handler, body, given, name):
+    MCP[(given["location[directory]"], name)] = body["config"]
+    return 204, None
+
+
+def remove_mcp(handler, body, given, name):
+    MCP.pop((given["location[directory]"], name), None)
+    return 204, None
+
+
+def connect(handler, body, given, provider, kind):
+    if kind == "oauth":
+        return start_attempt(provider, body["methodID"])
+    if "wrong" in body.get("key", ""):
+        raise Refused(400, {"message": "That key doesn't work."})
+    sign_in(provider)
+    return 204, None
+
+
+def attempt_status(handler, body, given, provider, attempt):
+    if attempt not in ATTEMPTS:
+        raise Refused(404, {"message": "That sign-in is over."})
+    return ATTEMPTS[attempt]
+
+
+def complete(handler, body, given, provider, attempt):
+    if "wrong" in body["code"]:
+        raise Refused(400, {"message": "That address has no code"})
+    sign_in(provider)
+    ATTEMPTS[attempt]["status"] = "complete"
+    return 204, None
+
+
+def cancel_attempt(handler, body, given, provider, attempt):
+    ATTEMPTS.pop(attempt, None)
+    return 204, None
+
+
+def sign_out(handler, body, given, credential):
+    with LOCK:
+        for provider in [provider for provider, kept in CREDENTIALS.items() if kept == credential]:
+            del CREDENTIALS[provider]
+    keep()
+    return 204, None
+
+
+def usage_limits(handler, body, given):
+    if "opencode" not in CREDENTIALS:
+        return None
+    meter = lambda percent, hours: {"percent": percent, "limited": False, "resetsAt": int((time.time() + hours * 3600) * 1000)}
+    return {"go": {"rolling": meter(18, 3), "weekly": meter(42, 90), "monthly": meter(27, 400)}, "budgets": []}
+
+
+ID = r"([\w-]+)"
+ROUTES = [
+    ("GET", "/api/info", lambda *_: (200, {"version": VERSION})),
+    ("GET", "/api/event", events),
+    ("GET", "/api/plugin", lambda *_: [{"id": "core"}]),
+    ("GET", "/api/model", lambda *_: models()),
+    ("GET", "/api/model/default", lambda *_: FREE[0]),
+    ("GET", "/api/provider", lambda *_: [{"id": ident, "name": name} for ident, (name, _) in PROVIDERS.items()]),
+    ("GET", "/api/agent", lambda *_: [{"id": "build", "permissions": []}]),
+    ("GET", "/api/skill", lambda handler, body, given: skills_in(given["location[directory]"])),
+    ("GET", "/api/integration", lambda *_: integrations()),
+    ("POST", f"/api/integration/{ID}/connect/{ID}", connect),
+    ("GET", f"/api/integration/{ID}/connect/oauth/{ID}", attempt_status),
+    ("POST", f"/api/integration/{ID}/connect/oauth/{ID}/complete", complete),
+    ("DELETE", f"/api/integration/{ID}/connect/oauth/{ID}", cancel_attempt),
+    ("DELETE", f"/api/credential/{ID}", sign_out),
+    ("GET", "/api/experimental/usage/limits", usage_limits),
+    ("PUT", f"/api/experimental/mcp/{ID}", add_mcp),
+    ("DELETE", f"/api/experimental/mcp/{ID}", remove_mcp),
+    ("GET", "/api/experimental/job", jobs),
+    ("POST", f"/api/experimental/job/{ID}/cancel", cancel_job),
+    ("GET", f"/api/experimental/session/{ID}/log", log),
+    ("PUT", f"/api/experimental/session/{ID}/instructions/entries/motile", instruct),
+    ("GET", "/api/session/active", lambda *_: {ident: {} for ident, session in list(SESSIONS.items()) if session.active}),
+    ("GET", "/api/session", lambda handler, body, given: [session.shown() for session in list(SESSIONS.values())
+                                                          if session.parent == given["parentID"]]),
+    ("POST", "/api/session", create),
+    ("GET", f"/api/session/{ID}", lambda handler, body, given, ident: session_of(ident).shown()),
+    ("PATCH", f"/api/session/{ID}", change),
+    ("DELETE", f"/api/session/{ID}", delete),
+    ("POST", f"/api/session/{ID}/fork", fork),
+    ("POST", f"/api/session/{ID}/model", switch_model),
+    ("POST", f"/api/session/{ID}/move", move),
+    ("PUT", f"/api/session/{ID}/environment", give_environment),
+    ("POST", f"/api/session/{ID}/prompt", prompt),
+    ("POST", f"/api/session/{ID}/compact", compaction),
+    ("POST", f"/api/session/{ID}/synthetic", synthetic),
+    ("POST", f"/api/session/{ID}/interrupt", interrupt),
+    ("GET", f"/api/session/{ID}/inbox", lambda handler, body, given, ident: session_of(ident).inbox),
+    ("DELETE", f"/api/session/{ID}/inbox/{ID}", drop),
+    ("GET", f"/api/session/{ID}/(permission|form)", waiting),
+    ("POST", f"/api/session/{ID}/(permission|form)/{ID}/reply", reply),
+    ("DELETE", f"/api/session/{ID}/form/{ID}", cancel_form),
+]
+
+if os.path.exists(DATA):
+    with open(DATA) as file:
+        kept = json.load(file)
+    CREDENTIALS.update(kept["credentials"])
+    SESSIONS.update((session["id"], Session(**session)) for session in kept["sessions"])
+
+Handler.streaming.set()
+ThreadingHTTPServer.daemon_threads = True
+server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+threading.Thread(target=server.serve_forever, daemon=True).start()
+print(json.dumps({"url": f"http://127.0.0.1:{server.server_port}"}), flush=True)
+sys.stdin.read()
+for session in list(SESSIONS.values()):
+    session.stopping.set()
+time.sleep(0.1)
+os._exit(0)

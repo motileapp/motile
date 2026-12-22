@@ -5,11 +5,11 @@ A server is a Mac, a Linux machine or a Windows PC that runs your agents and kee
 ## What the installer does
 
 1. Puts the `motile` binary in `~/.local/bin`, where the server can update itself without a password. When root installs it on Linux, it goes to `/usr/local/bin`. On Windows it goes to `%LOCALAPPDATA%\Programs\Motile`.
-2. Offers to install what is missing of Git, Claude Code, Codex, Antigravity and GitHub's CLI. `--yes`, or a run without a terminal, installs all of them without asking.
+2. Offers to install what is missing of Git, Claude Code, Codex, Antigravity, OpenCode and GitHub's CLI. `--yes`, or a run without a terminal, installs all of them without asking.
 3. Links the machine to your account with the code in the command.
 4. Starts a service that comes back after crashes and reboots.
 
-Then sign in to what you use, on the server: `claude`, `codex login`, `agy acp --login`, `gh auth login`.
+Then sign in to what you use, on the server: `claude`, `codex login`, `agy acp --login`, `opencode auth login`, `gh auth login`.
 
 `motile status` shows the server's account, agents and service, `motile logs` follows its log, and `motile uninstall` removes the service.
 
@@ -21,7 +21,7 @@ Then sign in to what you use, on the server: `claude`, `codex login`, `agy acp -
 
 ## More than one account
 
-Add a second Claude Code or Codex account in **Settings → Agents**. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
+Add a second Claude Code, Codex or OpenCode account in **Settings → Agents**. An OpenCode account signs in to the providers you pick, as many as you like, on your own server and never through Motile. An account can have variables of its own too, for an API key or a router. The model menu lists every account, and a thread can move to another one once its agent has finished.
 
 ## A gateway
 
@@ -40,7 +40,7 @@ Then open **Settings → Agent Gateway → Add Gateway** and run the command it 
 docker exec motile-gateway motile-gateway setup <code>
 ```
 
-The accounts' tokens and the MCP servers' logins are kept encrypted on its volume. It serves only your own account's devices. Antigravity always runs on a server's own sign-in, never through the gateway.
+The accounts' tokens and the MCP servers' logins are kept encrypted on its volume. It serves only your own account's devices. Antigravity and OpenCode always run on a server's own sign-ins, never through the gateway.
 
 If devices can't get through to it, as in a cluster, set `MOTILE_GATEWAY_PORT` to fix its UDP port and `MOTILE_GATEWAY_EXTERNAL_ADDR` to the address that port is forwarded from.
 

@@ -248,7 +248,12 @@ fn details(store: &Store, server_id: Option<&str>, agent: Agent, model: &str, cx
     lines.push(line(written(agent, model), "code", false));
     let name = offers.first().map_or_else(|| model.to_string(), |offer| offer.name.clone());
     let logo = logos::agent_icon(agent, HEADER_ICON, cx).into_any_element();
-    info_card(name, Some(agent_name(agent).to_string()), Some(logo), cx).w(px(WIDTH)).child(info_section(lines, cx))
+    let provider = offers.first().and_then(|offer| offer.provider.as_deref());
+    let source = match provider {
+        Some(provider) => format!("{} · {provider}", agent_name(agent)),
+        None => agent_name(agent).to_string(),
+    };
+    info_card(name, Some(source), Some(logo), cx).w(px(WIDTH)).child(info_section(lines, cx))
 }
 
 /// A server group's card, as the Mac's `ServerGroupCard`: the group with its icon, each of its

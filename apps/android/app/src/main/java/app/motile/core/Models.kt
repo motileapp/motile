@@ -43,19 +43,23 @@ data class Account(
 }
 
 enum class Agent(val raw: String) {
-    Claude("claude"), Codex("codex"), Antigravity("antigravity");
+    Claude("claude"), Codex("codex"), Antigravity("antigravity"), OpenCode("opencode");
 
     val title: String
         get() = when (this) {
             Claude -> "Claude Code"
             Codex -> "Codex"
             Antigravity -> "Antigravity"
+            OpenCode -> "OpenCode"
         }
+
+    /** Its accounts sign in to any number of providers, one by one, and not once. */
+    val signsInToProviders: Boolean get() = this == OpenCode
 
     companion object {
         fun of(raw: String?): Agent? = entries.firstOrNull { it.raw == raw }
 
-        /** The agents the gateway serves. Google allows Antigravity only through its own sign-in. */
+        /** The agents the gateway serves. Google allows Antigravity only through its own sign-in, and OpenCode signs in to providers of its own. */
         val throughGateway = listOf(Claude, Codex)
     }
 }
@@ -83,6 +87,8 @@ data class ModelInfo(
     val defaultEffort: String?,
     /** The context windows it runs with, the smallest first. Empty when it has one. */
     val contexts: List<ModelContext> = emptyList(),
+    /** Who serves it, by name, for an agent that runs the models of several providers: OpenCode. */
+    val provider: String? = null,
 ) {
     constructor(json: JSON, shortNames: JSON?) : this(
         id = json.string("id"),
@@ -93,7 +99,11 @@ data class ModelInfo(
         efforts = json.strings("efforts"),
         defaultEffort = json.optionalString("default_effort"),
         contexts = json.objects("contexts").map(::ModelContext),
+        provider = json.optionalString("provider"),
     )
+
+    /** The name with its provider's, for a list of models without a section for each. */
+    val nameWithProvider: String get() = listOfNotNull(name, provider).joinToString(" · ")
 
     /** One the server doesn't list, of which only what runs it says anything. */
     constructor(unlisted: String, name: String, agent: Agent, account: String, effort: String?) : this(
@@ -132,7 +142,7 @@ data class AgentAccount(
     val id: String,
     val agent: Agent,
     val name: String,
-    /** `CLAUDE_CONFIG_DIR`, `CODEX_HOME` or `GEMINI_HOME`. Empty for the agent's usual folder, which one account of each agent can use. */
+    /** `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_HOME` or `XDG_DATA_HOME`. Empty for the agent's usual folder, which one account of each agent can use. */
     val folder: String,
     /** A Codex account that keeps only its sign-in in `folder` and shares the rest, its sessions too, with `~/.codex`. */
     val sharesSessions: Boolean,
@@ -171,12 +181,16 @@ data class AgentAccount(
             "variables" to variables.map { mapOf("name" to it.name, "value" to it.value, "sensitive" to it.sensitive) },
         )
 
+    /** "ada@example.com · Max", or the providers OpenCode is signed in to. */
+    val signedInAs: String? get() = who(email, plan)
+
     /** The variable the account's folder is given to its agent as. */
     val folderVariable: String
         get() = when (agent) {
             Agent.Claude -> "CLAUDE_CONFIG_DIR"
             Agent.Codex -> "CODEX_HOME"
             Agent.Antigravity -> "GEMINI_HOME"
+            Agent.OpenCode -> "XDG_DATA_HOME"
         }
 
     /** The folder the agent's CLI uses when the account gives it none. */
@@ -185,13 +199,14 @@ data class AgentAccount(
             Agent.Claude -> "~/.claude"
             Agent.Codex -> "~/.codex"
             Agent.Antigravity -> "~/.gemini"
+            Agent.OpenCode -> "~/.local/share"
         }
 
     /** The folder the name suggests, as `~/.claude-personal`, with a number when another account keeps that one. */
     fun suggestedFolder(besides: List<AgentAccount>): String {
         if (name.isBlank()) return ""
         val words = name.lowercase().split(Regex("[^a-z0-9]+")).filter { it.isNotEmpty() }
-        val base = "$usualFolder-${if (words.isEmpty()) "account" else words.joinToString("-")}"
+        val base = "${if (agent == Agent.OpenCode) "~/.opencode" else usualFolder}-${if (words.isEmpty()) "account" else words.joinToString("-")}"
         val taken = besides.map { it.folder }.toSet()
         return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base-$it" }.first { it !in taken }
     }
@@ -204,10 +219,16 @@ data class AgentAccount(
                 Agent.Claude -> prefix + "claude auth login"
                 Agent.Codex -> prefix + "codex login"
                 Agent.Antigravity -> if (folder.isEmpty()) "agy acp --login" else "agy acp --login --gemini-dir $folder"
+                Agent.OpenCode -> prefix + "opencode auth login"
             }
         }
 
     companion object {
+        fun who(email: String?, plan: String?): String? {
+            if (email.isNullOrEmpty()) return null
+            return listOfNotNull(email, plan?.takeIf { it.isNotEmpty() }).joinToString(" · ")
+        }
+
         /** A new account of `agent`, until the server keeps it. */
         fun new(agent: Agent) = AgentAccount("", agent, "", "", false, emptyList(), null, null)
     }
@@ -360,11 +381,12 @@ data class Server(
     /** Whether it signs its agents' accounts in for the client. */
     val signsInAccounts: Boolean get() = protocolVersion >= 31
 
-    /** Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then Antigravity's. */
+    /** Whether it signs the agent's accounts in for the client: Claude Code's, then Codex's, then Antigravity's, then OpenCode's. */
     fun signsIn(agent: Agent): Boolean = when (agent) {
         Agent.Claude -> signsInAccounts
         Agent.Codex -> protocolVersion >= 42
         Agent.Antigravity -> protocolVersion >= 52
+        Agent.OpenCode -> protocolVersion >= 65
     }
 
     /** Whether the server keeps where the user moves its threads in the sidebar. */

@@ -39,7 +39,7 @@ struct ModelSheet: View {
 
     private func details(_ offer: ModelOffer) -> [Detail] {
         let mention = mentioned.mention
-        var details = [Detail(title: "Agent", value: mention.agent.name, icon: .agent(mention.agent))]
+        var details = [Detail(title: "Agent", value: offer.source, icon: .agent(mention.agent))]
         if offer.model == nil { details.append(Detail(title: "Runs", value: offer.missing, icon: .symbol(.circleAlert))) }
         if let efforts = offer.efforts { details.append(Detail(title: "Reasoning", value: efforts, icon: .symbol(.gauge))) }
         if let contexts = offer.contexts { details.append(Detail(title: "Context", value: contexts, icon: .symbol(.layers))) }

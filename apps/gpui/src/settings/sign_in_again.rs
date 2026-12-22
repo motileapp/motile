@@ -6,6 +6,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use motile_protocol::wire::{Agent, AgentAccount};
 
+use super::account_sheet::failing_field;
+use super::providers::{AccountProviders, AddProvider, ProviderAsk};
 use super::sign_in_steps::{AccountSignIn, SignInStep, SignInSteps};
 use crate::models::{AgentAccountExt, Server, agent_name};
 use crate::store::{Store, ThreadSignIn};
@@ -16,17 +18,49 @@ pub struct SignInAgainSheet {
     store: Entity<Store>,
     pub request: ThreadSignIn,
     sign_in: Entity<AccountSignIn>,
-    _subscription: Subscription,
+    /// Whom an OpenCode account signs in to.
+    providers: Entity<AccountProviders>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl SignInAgainSheet {
     pub fn new(store: Entity<Store>, request: ThreadSignIn, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let server_id = store.read(cx).threads.get(&request.thread_id).map(|thread| thread.server_id.clone());
-        let sign_in = cx.new(|cx| AccountSignIn::new(store.clone(), server_id.unwrap_or_default(), window, cx));
-        let subscription = cx.observe(&sign_in, |_, _, cx| cx.notify());
-        let sheet = Self { store, request, sign_in, _subscription: subscription };
-        sheet.start(cx);
+        let server_id = server_id.unwrap_or_default();
+        let sign_in = cx.new(|cx| AccountSignIn::new(store.clone(), server_id.clone(), window, cx));
+        let providers = cx.new(|_| AccountProviders::new(store.clone(), server_id, sign_in.clone()));
+        let subscriptions = vec![
+            cx.observe(&sign_in, |_, _, cx| cx.notify()),
+            cx.observe(&providers, |_, _, cx| cx.notify()),
+            cx.subscribe(&providers, |this, _, ask: &ProviderAsk, cx| this.answer(ask, cx)),
+        ];
+        let sheet = Self { store, request, sign_in, providers, _subscriptions: subscriptions };
+        if sheet.picks_providers(cx) {
+            sheet.answer(&ProviderAsk::List, cx);
+        } else {
+            sheet.start(cx);
+        }
         sheet
+    }
+
+    /// Whether the account signs in here to providers of its own choice.
+    fn picks_providers(&self, cx: &App) -> bool {
+        self.signs_in_here(cx) && self.account(cx).is_some_and(|account| account.agent == Agent::OpenCode)
+    }
+
+    fn answer(&self, ask: &ProviderAsk, cx: &mut Context<Self>) {
+        let Some(account) = self.account(cx) else { return };
+        match ask {
+            ProviderAsk::List => self.providers.update(cx, |providers, cx| providers.list(account, cx)),
+            ProviderAsk::SignOut(id) => {
+                self.providers.update(cx, |providers, cx| providers.sign_out(account, id.clone(), cx))
+            }
+            ProviderAsk::SignIn(provider) => {
+                let saved = self.saved(cx);
+                self.sign_in.update(cx, |sign_in, cx| sign_in.start(account, Some(provider.clone()), saved, cx))
+            }
+            ProviderAsk::Finish => self.finish(cx),
+        }
     }
 
     fn server<'a>(&self, store: &'a Store) -> Option<&'a Server> {
@@ -53,12 +87,29 @@ impl SignInAgainSheet {
         if !self.signs_in_here(cx) || self.sign_in.read(cx).step != SignInStep::Idle {
             return;
         }
-        self.sign_in.update(cx, |sign_in, cx| sign_in.start(account, |_, _| {}, cx));
+        let saved = self.saved(cx);
+        self.sign_in.update(cx, |sign_in, cx| sign_in.start(account, None, saved, cx));
     }
 
     fn finish(&self, cx: &mut Context<Self>) {
         let Some(account) = self.account(cx) else { return };
-        self.sign_in.update(cx, |sign_in, cx| sign_in.finish(account, |_, _| {}, cx));
+        let saved = self.saved(cx);
+        self.sign_in.update(cx, |sign_in, cx| sign_in.finish(account, saved, cx));
+    }
+
+    /// What signing in does once it saved the account.
+    fn saved(&self, cx: &App) -> impl Fn(String, &mut App) + 'static {
+        let providers = self.picks_providers(cx).then(|| self.providers.downgrade());
+        let form = self.providers.read(cx).forms;
+        move |_, cx| {
+            let Some(providers) = &providers else { return };
+            let _ = providers.update(cx, |providers, cx| providers.added(form, cx));
+        }
+    }
+
+    /// The modal over this one that adds a provider, while it is open.
+    pub fn adding(&self, cx: &App) -> Option<Entity<AddProvider>> {
+        self.providers.read(cx).adding.clone()
     }
 
     fn close(&self, cx: &mut App) {
@@ -87,6 +138,9 @@ impl SignInAgainSheet {
     }
 
     fn steps(&self, account: Option<&AgentAccount>, cx: &mut Context<Self>) -> AnyElement {
+        if self.picks_providers(cx) {
+            return self.providers.clone().into_any_element();
+        }
         let c = colors(cx);
         if let Some(who) = self.sign_in.read(cx).signed_in_as() {
             return div()
@@ -148,17 +202,18 @@ impl Render for SignInAgainSheet {
         );
         let (signs_in_here, signed_in) = (self.signs_in_here(cx), self.signed_in(cx));
         let sign_in = self.sign_in.read(cx);
+        let picks_providers = self.picks_providers(cx);
         let caption = if !signs_in_here {
             format!("Run it in a terminal on {server_name}, then continue.")
         } else if signed_in {
             "Continue has the agent go on where it left off.".to_string()
-        } else if let Some(waiting) = sign_in.waiting_caption() {
+        } else if let Some(waiting) = sign_in.waiting_caption().filter(|_| !picks_providers) {
             waiting.to_string()
         } else {
             let page = AccountSignIn::page(account.as_ref().map_or(Agent::Claude, |account| account.agent));
             format!("Opens {page}.")
         };
-        let error = sign_in.error.clone();
+        let error = if picks_providers { &self.providers.read(cx).error } else { &sign_in.error }.clone();
         let footer = if signed_in || !signs_in_here {
             let close = ActionButton::new("sign-in-again-close", if signed_in { "Close" } else { "Cancel" })
                 .ghost()
@@ -195,15 +250,7 @@ impl Render for SignInAgainSheet {
                     )
                     .child(div().text_size(TextSize::Sm).text_color(c.muted_foreground).child(message)),
             )
-            .child(
-                div().flex().flex_col().gap(px(6.)).child(steps).child(
-                    div()
-                        .px(px(4.))
-                        .text_size(TextSize::Xs)
-                        .text_color(if error.is_some() { c.destructive } else { c.muted_stronger_foreground })
-                        .child(error.unwrap_or(caption)),
-                ),
-            )
+            .child(failing_field("", Some(caption), error, steps, cx))
             .child(footer)
     }
 }

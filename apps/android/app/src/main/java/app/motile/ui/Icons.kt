@@ -83,12 +83,14 @@ val Agent.symbol: Symbol
         Agent.Claude -> Symbol.Claude
         Agent.Codex -> Symbol.OpenAI
         Agent.Antigravity -> Symbol.Antigravity
+        Agent.OpenCode -> Symbol.OpenCode
     }
 
 fun Agent.color(palette: Palette): Color = when (this) {
     Agent.Claude -> palette.claude
     Agent.Codex -> palette.openai
     Agent.Antigravity -> palette.antigravity
+    Agent.OpenCode -> palette.opencode
 }
 
 val Agent.color: Color

@@ -1937,28 +1937,19 @@ class AppStore(private val context: Context) {
         return if (running.efforts.isEmpty()) null else botEffort(effort ?: "", running)
     }
 
-    /** One account with its agent's models, as the composer's model menu lists them. */
-    data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>)
+    /** One account with its agent's models, or those of one of its providers, as the composer's model menu lists them. */
+    data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>, val provider: String? = null) {
+        val id: String get() = if (provider == null) account.id else "${account.id}/$provider"
+
+        /** The account's usage limits. An OpenCode account's are of OpenCode's own plan, not of its other providers. */
+        fun windows(server: Server?): List<LimitsReport.Window> {
+            if (provider != null && !provider.startsWith(account.agent.title)) return emptyList()
+            return server?.accountLimits?.get(account.id).orEmpty()
+        }
+    }
 
     /** What the composer's model menu lists. */
     fun composerChoices(scope: ComposerScope): List<ModelChoice> = modelChoices(composerServer(scope), composerModels(scope))
-
-    /**
-     * What a model menu lists: each of the server's accounts of the agents of `models` with its models, each agent's
-     * that a new thread would start on first, titled with its agent's name, and named when its agent has more than
-     * one. The Gateway account goes unnamed, as the gateway's symbol follows its title.
-     */
-    fun modelChoices(server: Server?, models: List<ModelInfo>): List<ModelChoice> {
-        val agents = models.map { it.agent }.toSet()
-        val order = server?.accountsByRoom ?: emptyList()
-        val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
-        val accounts = Agent.entries.filter { it in agents }.flatMap { agent -> (server?.accounts(agent) ?: emptyList()).sortedBy(place) }
-        return accounts.map { account ->
-            val several = (server?.accounts(account.agent)?.size ?: 0) > 1
-            val name = account.name.takeIf { several && !account.gateway }
-            ModelChoice(account.agent.title, name, account, models.filter { it.runs(account) })
-        }
-    }
 
     /** The effort the thread or the draft runs at: "" where the agent applies its own default. */
     val composerEffort: String? get() = composerEffort(ComposerScope.Main)
@@ -3655,7 +3646,7 @@ class AppStore(private val context: Context) {
             val project = project(draft?.projectID)
             val model = composerModel
             if (draft == null || project == null || model == null) {
-                errorMessage = "No agent is installed. Install Claude Code, Codex or Antigravity on your server and try again."
+                errorMessage = "No agent is installed. Install Claude Code, Codex, Antigravity or OpenCode on your server and try again."
                 return
             }
             val settings = buildMap<String, Any?> {
@@ -4602,6 +4593,26 @@ class AppStore(private val context: Context) {
         /** How long switching to a thread waits for its rows from the cache, so that the screen never shows its header over the rows of the thread before. A thread the cache doesn't have yet shows the rows before until its own come. */
         private const val OPENING_WAIT_MILLIS = 150L
         const val NO_FOLDER_YET = "A thread without a project gets its folder once you send its first message."
+
+        /**
+         * What a model menu lists: each of the server's accounts that runs any of `models` with those it runs, each agent's
+         * that a new thread would start on first, titled with its agent's name, and named when its agent has more than
+         * one. The models of an agent that runs several providers' are listed by provider, titled with the provider's
+         * name. The Gateway account goes unnamed, as the gateway's symbol follows its title.
+         */
+        fun modelChoices(server: Server?, models: List<ModelInfo>): List<ModelChoice> {
+            val agents = models.map { it.agent }.toSet()
+            val order = server?.accountsByRoom ?: emptyList()
+            val place = { account: AgentAccount -> order.indexOf(account.id).takeIf { it >= 0 } ?: order.size }
+            val accounts = Agent.entries.filter { it in agents }.flatMap { agent -> (server?.accounts(agent) ?: emptyList()).sortedBy(place) }
+            return accounts.flatMap { account ->
+                val several = (server?.accounts(account.agent)?.size ?: 0) > 1
+                val name = account.name.takeIf { several && !account.gateway }
+                models.filter { it.runs(account) }.distinctBy { it.id }.groupBy { it.provider }.map { (provider, served) ->
+                    ModelChoice(provider ?: account.agent.title, name, account, served, provider)
+                }
+            }
+        }
 
         fun preview(text: String, attachments: Int): String? {
             val trimmed = text.trim()

@@ -9,13 +9,21 @@ struct ThreadSignIn: Identifiable {
 }
 
 /// Signs an agent's account in again once its sign-in stopped working, and has the thread's agent
-/// go on. Claude Code signs in here, as its account's sheet does; Codex, and a server too old for
-/// it, with a command run on the server.
+/// go on. An agent signs in here, as its account's sheet does, OpenCode to its providers; on a server
+/// too old for it, with a command run there.
 struct SignInAgainSheet: View {
     @Environment(AppStore.self) private var store
     @Environment(\.closeModal) private var close
     let request: ThreadSignIn
-    @State private var signIn = AccountSignIn()
+    @State private var signIn: AccountSignIn
+    @State private var providers: AccountProviders
+
+    init(request: ThreadSignIn) {
+        self.request = request
+        let signIn = AccountSignIn()
+        _signIn = State(initialValue: signIn)
+        _providers = State(initialValue: AccountProviders(signIn: signIn))
+    }
 
     private var thread: ThreadInfo? { store.threads[request.threadID] }
     private var server: Server? { thread.flatMap { store.server($0.serverID) } }
@@ -24,6 +32,7 @@ struct SignInAgainSheet: View {
     private var serverName: String { server?.shortName ?? "its server" }
 
     private var signsInHere: Bool { account.map { server?.signsIn($0.agent) == true } ?? false }
+    private var signsInToProviders: Bool { account?.agent == .opencode && signsInHere }
     private var signedIn: Bool {
         if case .signedIn = signIn.step { return true }
         return false
@@ -32,6 +41,8 @@ struct SignInAgainSheet: View {
         if case .signedIn(let who) = signIn.step { return who }
         return nil
     }
+
+    private var error: String? { signsInToProviders ? providers.error : signIn.error }
 
     private var title: String { "Sign In to \(agentName)" }
     /// The agent, and the account when the agent has several of its own on the server.
@@ -46,24 +57,40 @@ struct SignInAgainSheet: View {
     private var caption: String {
         guard signsInHere else { return "Run it in a terminal on \(serverName), then continue." }
         if signedIn { return "Continue has the agent go on where it left off." }
-        if let waiting = signIn.waitingCaption { return waiting }
+        if !signsInToProviders, let waiting = signIn.waitingCaption { return waiting }
         return "Opens \(AccountSignIn.page(of: account?.agent ?? .claude))."
     }
 
     var body: some View {
         content
+            .signsInToProviders(providers, shown: signsInToProviders, actions: providerActions)
             .onAppear(perform: start)
             .onDisappear { signIn.cancel(in: store) }
     }
 
     private func start() {
         guard signsInHere, let account, let server, signIn.step == .idle else { return }
+        guard !signsInToProviders else { return providers.load(account, on: server, in: store) }
         signIn.start(account, on: server, in: store) { _ in }
     }
 
     private func finish() {
         guard let account else { return }
         signIn.finish(account, in: store) { _ in }
+    }
+
+    private var providerActions: ProviderActions {
+        ProviderActions(
+            load: { withAccount { providers.load($0, on: $1, in: store) } },
+            signOut: { provider in withAccount { providers.signOut(of: provider, $0, on: $1, in: store) } },
+            start: { withAccount { providers.start($0, on: $1, in: store) { _ in } } },
+            finish: { withAccount { providers.finish($0, on: $1, in: store) { _ in } } }
+        )
+    }
+
+    private func withAccount(_ act: (AgentAccount, Server) -> Void) {
+        guard let account, let server else { return }
+        act(account, server)
     }
 
     private func goOn() {
@@ -84,9 +111,9 @@ struct SignInAgainSheet: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 steps
-                Text(signIn.error ?? caption)
+                Text(error ?? caption)
                     .font(.ui(.xs))
-                    .foregroundStyle(signIn.error == nil ? Color.themeMutedStrongerForeground : Color.themeDestructive)
+                    .foregroundStyle(error == nil ? Color.themeMutedStrongerForeground : Color.themeDestructive)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             }
@@ -106,14 +133,21 @@ struct SignInAgainSheet: View {
         .padding(20)
         .frame(width: 460)
         #else
-        NavigationStack {
+        NavigationStack(path: $providers.path) {
             SettingsList(endsOnFooter: true) {
                 if signsInHere, let account {
                     Section {} header: {
                         Text(message)
                             .textCase(nil)
                     }
-                    if let signedInAs {
+                    if signsInToProviders {
+                        Section {
+                            ProviderRows(providers: providers, actions: providerActions)
+                        } footer: {
+                            Text(error ?? caption)
+                                .foregroundStyle(error == nil ? Color.themeMutedForeground : Color.themeDestructive)
+                        }
+                    } else if let signedInAs {
                         Section {
                             Label {
                                 Text("Signed in as \(signedInAs)")
@@ -152,7 +186,8 @@ struct SignInAgainSheet: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish, shown: signIn.pastesCode, action: finish)
+            .bottomButton("Sign In", pending: signIn.finishing, disabled: !signIn.canFinish, shown: !signsInToProviders && signIn.pastesCode, action: finish)
+            .providerPages(providers, actions: providerActions)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -171,7 +206,9 @@ struct SignInAgainSheet: View {
 
     @ViewBuilder private var steps: some View {
         #if os(macOS)
-        if let signedInAs {
+        if signsInToProviders {
+            ProviderRows(providers: providers, actions: providerActions)
+        } else if let signedInAs {
             HStack(spacing: 8) {
                 Image(.check, size: .sm)
                     .foregroundStyle(Color.themeSuccess)

@@ -1,4 +1,4 @@
-export type Agent = "claude" | "codex" | "antigravity"
+export type Agent = "claude" | "codex" | "antigravity" | "opencode"
 
 export type Project = { name: string; color: string }
 
@@ -400,7 +400,7 @@ src/middleware.ts
       },
       {
         kind: "text",
-        text: "I'll split this across your accounts: Codex reviews the logic, your Personal account runs the slow suite, and another Antigravity agent checks the migrations.",
+        text: "I'll split this across your accounts: Codex reviews the logic, your Personal account runs the slow suite, and OpenCode checks the migrations.",
       },
       {
         kind: "agents",
@@ -415,10 +415,10 @@ src/middleware.ts
             since: 96,
           },
           {
-            agent: "antigravity",
+            agent: "opencode",
             title: "Check the migrations",
             state: "working",
-            runsOn: "4 Neon",
+            runsOn: "Kimi K3.1 Pro",
             detail: "Running the migrations on a copy of the database",
             since: 71,
           },

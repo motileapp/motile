@@ -13,6 +13,9 @@ pub enum Agent {
     Codex,
     /// Google's Antigravity, through its own ACP server. Never through the gateway.
     Antigravity,
+    /// OpenCode 2, through its own HTTP server. Never through the gateway.
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 /// How much the agent may do without asking.
@@ -2535,8 +2538,22 @@ pub enum Request {
     /// Starts signing an account in, with its folder and variables as the form has them; a
     /// sensitive variable without a value keeps the saved account's. `SignInLink` answers with the
     /// page to sign in on. Codex's accounts sign in from protocol 42, Antigravity's from 52.
+    /// OpenCode's, from 65, say with `provider` whom to sign in to; one that needs no page is
+    /// saved at once, and `SignedIn` answers.
     StartSignIn {
         account: AgentAccount,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider: Option<ProviderSignIn>,
+    },
+    /// Whom an OpenCode account, as the form has it, can sign in to. `SignInProviders` answers.
+    SignInProviders {
+        account: AgentAccount,
+    },
+    /// Forgets the sign-ins an OpenCode account keeps of the provider. `SignInProviders` answers
+    /// with how they are then.
+    SignOutOfProvider {
+        account: AgentAccount,
+        provider: String,
     },
     /// Hands the code the sign-in page showed to the sign-in `id`, or for Codex, whose `code` is
     /// empty, waits for its own code to be entered on the page; then saves `account` as
@@ -3213,6 +3230,98 @@ pub struct AgentAccount {
     /// there only, and stop at its limit. None for the Gateway account that places them itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<String>,
+}
+
+/// A provider of models an OpenCode account can sign in to.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SignInProvider {
+    pub id: String,
+    pub name: String,
+    /// The account's models can come from it now.
+    #[serde(default)]
+    pub signed_in: bool,
+    /// The account keeps a sign-in of it that `SignOutOfProvider` forgets. One from a variable
+    /// stays.
+    #[serde(default)]
+    pub signs_out: bool,
+    pub methods: Vec<SignInMethod>,
+}
+
+/// A way to sign in to a provider: with an API key, or on a page.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SignInMethod {
+    pub id: String,
+    pub name: String,
+    /// It goes on on a page once its fields are filled in.
+    #[serde(default)]
+    pub opens_page: bool,
+    /// What it asks for first, in this order.
+    #[serde(default)]
+    pub fields: Vec<SignInField>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SignInField {
+    pub key: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// What it holds before the user changes it.
+    #[serde(default)]
+    pub value: String,
+    /// What it can be picked from. Empty for one that is typed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<SignInOption>,
+    /// Hidden as it is typed.
+    #[serde(default)]
+    pub secret: bool,
+    #[serde(default)]
+    pub required: bool,
+    /// Asked for only while the field `key` holds `value`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_when: Option<SignInCondition>,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SignInOption {
+    pub value: String,
+    pub name: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct SignInCondition {
+    pub key: String,
+    pub value: String,
+}
+
+/// The provider and the method an OpenCode account signs in with, and its fields as filled in.
+#[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
+pub struct ProviderSignIn {
+    pub id: String,
+    pub method: String,
+    #[serde(default)]
+    pub values: HashMap<String, String>,
+}
+
+/// What the page of a sign-in ends with.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SignInEnd {
+    /// A code to paste, or for one with a code of its own, that code entered on the page.
+    #[default]
+    Code,
+    /// An address that may not open, which is pasted whole.
+    Address,
+    /// Nothing: the sign-in finishes by itself.
+    Nothing,
+}
+
+impl SignInEnd {
+    pub fn is_code(&self) -> bool {
+        *self == Self::Code
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -4434,6 +4543,9 @@ pub struct ModelInfo {
     /// The context windows it runs with, the smallest first. Empty when it has one.
     #[serde(default)]
     pub contexts: Vec<ModelContext>,
+    /// Who serves it, by name, for an agent that runs the models of several providers: OpenCode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 /// A context window a model runs with, and the model id that asks for it.
@@ -5240,6 +5352,16 @@ pub enum Message {
         /// The code to enter on the page, for an agent that has one: Codex.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         code: Option<String>,
+        /// What the page ends with that the sign-in is finished with.
+        #[serde(default, skip_serializing_if = "SignInEnd::is_code")]
+        ends_with: SignInEnd,
+        /// What the provider has the user know before they sign in, as what it does with requests.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        notice: Option<String>,
+    },
+    SignInProviders {
+        /// Those signed in to first, then the ones most use, then the rest by name.
+        providers: Vec<SignInProvider>,
     },
     /// Who signed in, as the agent's CLI says, and the id of the account that was saved.
     SignedIn {
@@ -5394,7 +5516,7 @@ mod tests {
         );
         assert_eq!(
             (ITEMS_FORMAT, format!("{:x}", fingerprint(&shape))),
-            (13, "eb9cd9d93117f003".to_string()),
+            (13, "21ab74a1dc2ed3b9".to_string()),
             "An item changed shape. If a client caching it before this change would drop what changed, raise \
              ITEMS_FORMAT. Then write both numbers here."
         );

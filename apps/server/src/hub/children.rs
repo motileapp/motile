@@ -1520,7 +1520,8 @@ pub(super) fn parse_agent(name: &str) -> anyhow::Result<Agent> {
         "claude" | "claude code" | "claude_code" => Ok(Agent::Claude),
         "codex" => Ok(Agent::Codex),
         "antigravity" | "agy" => Ok(Agent::Antigravity),
-        _ => bail!("agent is claude, codex or antigravity."),
+        "opencode" | "open code" => Ok(Agent::OpenCode),
+        _ => bail!("agent is claude, codex, antigravity or opencode."),
     }
 }
 
@@ -1529,6 +1530,7 @@ pub(super) fn agent_key(agent: Agent) -> &'static str {
         Agent::Claude => "claude",
         Agent::Codex => "codex",
         Agent::Antigravity => "antigravity",
+        Agent::OpenCode => "opencode",
     }
 }
 

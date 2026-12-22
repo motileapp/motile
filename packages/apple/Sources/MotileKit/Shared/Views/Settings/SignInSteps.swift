@@ -17,11 +17,13 @@ struct DeviceCode: View {
 }
 
 /// What a sign-in that finishes by itself shows while it waits.
-struct WaitingForCode: View {
+struct WaitingForSignIn: View {
+    var entersCode = true
+
     var body: some View {
         HStack(spacing: 8) {
             Spinner(size: .md)
-            Text("Waiting for you to enter the code")
+            Text(entersCode ? "Waiting for you to enter the code" : "Waiting for you to sign in")
                 .font(.ui(.sm))
         }
         .foregroundStyle(Color.themeMutedForeground)
@@ -40,29 +42,11 @@ struct SignInSteps: View {
     var signsInAgain = true
     let start: () -> Void
     let finish: () -> Void
-    @FocusState private var codeFocused: Bool
 
     var body: some View {
         switch signIn.step {
-        case .waiting(_, let url, let deviceCode?):
-            VStack(alignment: .leading, spacing: 6) {
-                CommandBox(command: url.absoluteString, link: url)
-                DeviceCode(code: deviceCode)
-                    .padding(.vertical, 6)
-                WaitingForCode()
-                    .padding(.horizontal, 4)
-            }
-        case .waiting(_, let url, nil):
-            VStack(alignment: .leading, spacing: 6) {
-                CommandBox(command: url.absoluteString, link: url)
-                HStack(spacing: 6) {
-                    InputField("Paste the code", text: $signIn.code, monospaced: true, focus: $codeFocused)
-                        .onReturn(finish)
-                        .onAppear { codeFocused = true }
-                    ActionButton("Sign In", variant: .primary, pending: signIn.finishing, action: finish)
-                        .disabled(!signIn.canFinish || !canFinish)
-                }
-            }
+        case .waiting(_, let url, let end):
+            SignInPageSteps(signIn: signIn, url: url, end: end, canFinish: canFinish, finish: finish)
         default:
             HStack(spacing: 10) {
                 Text(signedInAs.map { "Signed in as \($0)" } ?? "Not signed in")
@@ -75,6 +59,41 @@ struct SignInSteps: View {
                 if signedInAs == nil || signsInAgain {
                     ActionButton(signedInAs == nil ? "Sign In" : "Sign In Again", pending: signIn.step == .starting, action: start)
                         .disabled(!canFinish)
+                }
+            }
+        }
+    }
+}
+
+/// The page to sign in on, and what it ends with to paste here or the wait for it.
+struct SignInPageSteps: View {
+    @Bindable var signIn: AccountSignIn
+    let url: URL
+    let end: AccountSignIn.PageEnd
+    var canFinish = true
+    let finish: () -> Void
+    @FocusState private var codeFocused: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CommandBox(command: url.absoluteString, link: url)
+            switch end {
+            case .enters(let code):
+                DeviceCode(code: code)
+                    .padding(.vertical, 6)
+                WaitingForSignIn()
+                    .padding(.horizontal, 4)
+            case .nothing:
+                WaitingForSignIn(entersCode: false)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 6)
+            case .showsCode, .address:
+                HStack(spacing: 6) {
+                    InputField(end.pastePrompt, text: $signIn.code, monospaced: true, focus: $codeFocused)
+                        .onReturn(finish)
+                        .onAppear { codeFocused = true }
+                    ActionButton("Sign In", variant: .primary, pending: signIn.finishing, action: finish)
+                        .disabled(!signIn.canFinish || !canFinish)
                 }
             }
         }
@@ -152,12 +171,12 @@ struct SignInSections: View {
 
     var body: some View {
         switch signIn.step {
-        case .waiting(_, let url, let deviceCode):
+        case .waiting(_, let url, let end):
             page(url)
-            if let deviceCode {
-                codeToEnter(deviceCode)
-            } else {
-                codeToPaste
+            switch end {
+            case .enters(let code): codeToEnter(code)
+            case .showsCode, .address: codeToPaste(end)
+            case .nothing: wait(end)
             }
         default:
             if let error = signIn.error {
@@ -200,14 +219,15 @@ struct SignInSections: View {
         } header: {
             Text("1. Sign in on the page")
         } footer: {
-            Text("Opens \(AccountSignIn.page(of: agent)). Copy the link to sign in on another device.")
+            let opens = "Opens \(AccountSignIn.page(of: agent)). Copy the link to sign in on another device."
+            Text([opens, signIn.notice].compactMap(\.self).joined(separator: "\n\n"))
                 .foregroundStyle(Color.themeMutedForeground)
         }
     }
 
-    private var codeToPaste: some View {
+    private func codeToPaste(_ end: AccountSignIn.PageEnd) -> some View {
         Section {
-            TextField("Code", text: $signIn.code)
+            TextField(end == .address ? "Address" : "Code", text: $signIn.code)
                 .font(.system(.body, design: .monospaced))
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
@@ -215,9 +235,18 @@ struct SignInSections: View {
                 .focused($codeFocused)
                 .onReturn(finish)
         } header: {
-            Text("2. Paste the code")
+            Text("2. \(end.pastePrompt)")
         } footer: {
-            Text(signIn.error ?? "The page shows a code once you sign in.")
+            Text(signIn.error ?? (end == .address ? end.caption : "The page shows a code once you sign in."))
+                .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
+        }
+    }
+
+    private func wait(_ end: AccountSignIn.PageEnd) -> some View {
+        Section {
+            WaitingForSignIn(entersCode: false)
+        } footer: {
+            Text(signIn.error ?? end.caption)
                 .foregroundStyle(signIn.error == nil ? Color.themeMutedForeground : Color.themeDestructive)
         }
     }
@@ -233,7 +262,7 @@ struct SignInSections: View {
                 Text(error)
                     .foregroundStyle(Color.themeDestructive)
             } else {
-                WaitingForCode()
+                WaitingForSignIn()
             }
         }
     }

@@ -1,9 +1,9 @@
 //! The model picker: the agents down its side, the models of each account of the one picked
-//! under the account's name and the limits it has used, the chosen model's efforts and context
-//! windows beside them, and under all of them the access, which opens a menu of its own. A search
-//! goes through every agent's models, and finds each of its words in a model's name or its
-//! account's, in any order. It chooses for a `PickerTarget`: the composer's thread, or a bot's
-//! settings.
+//! under the account's name and the limits it has used, or under each provider's name for an agent
+//! with several, the chosen model's efforts and context windows beside them, and under all of them
+//! the access, which opens a menu of its own. A search goes through every agent's models, and finds
+//! each of its words in a model's name, its provider's or its account's, in any order. It chooses
+//! for a `PickerTarget`: the composer's thread, or a bot's settings.
 
 use gpui_kit::component::input::{
     Enter, Escape, InputEvent, InputState, MoveDown, MoveEnd, MoveHome, MoveLeft, MoveRight, MoveUp,
@@ -28,7 +28,7 @@ use crate::ui::dropdown::{GAP, backdrop, drop_from, over_content, room};
 use crate::ui::dropdown_list::{self as list, PADDING};
 use crate::ui::menu::Anchor;
 use crate::ui::navigator::{NavKey, NavMode, NavOutcome, Navigator, nav_items};
-use crate::ui::parts::{hidden_edges, with_edge_fades};
+use crate::ui::parts::{hidden_edges, hidden_list_edges, with_edge_fades};
 use crate::ui::{
     ActionButton, Chip, GatewayMark, Highlight, KeyCaps, Segmented, Variant, divider_on, edges, even, icons,
     limit_pill, logos, tooltip,
@@ -184,6 +184,28 @@ struct Group {
     rows: Vec<ModelRow>,
 }
 
+/// A part of the list of models, which it lays out only while it is on screen.
+enum Entry {
+    Divider,
+    Header(Group),
+    Row(ModelRow),
+    Empty,
+}
+
+impl Entry {
+    /// What the part is and how it looks, which the list keeps its place by.
+    fn key(&self) -> String {
+        match self {
+            Entry::Divider => "divider".into(),
+            Entry::Header(group) => {
+                format!("{}\n{}\n{}", group.account.id, group.title, group.windows.is_empty())
+            }
+            Entry::Row(row) => format!("{}\n{}", row.account.id, row.model.id),
+            Entry::Empty => "empty".into(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct ModelRow {
     account: AgentAccount,
@@ -213,7 +235,14 @@ pub struct ModelPicker {
     /// The access the pointer is on in the access menu, which it names.
     shown_access: Option<Access>,
     access_open: bool,
-    list: ScrollHandle,
+    list: ListState,
+    /// The parts of the list as last drawn, and their keys, which the list was told of.
+    entries: Vec<Entry>,
+    listed: Vec<String>,
+    /// The ids of the model and the account chosen, as last drawn.
+    chosen: Option<(String, String)>,
+    /// The row to bring into sight when the list is next drawn.
+    revealing: Option<usize>,
     settings_scroll: ScrollHandle,
     /// The button it opens from, whose presses are the button's to close it.
     button: Anchor,
@@ -239,6 +268,7 @@ impl ModelPicker {
                 this.column = ComposerPickerPart::Model;
                 let labels = this.labels(ComposerPickerPart::Model, cx);
                 this.nav.highlight_first(&nav_items(&labels));
+                this.list.scroll_to(ListOffset::default());
                 cx.notify();
             }),
             cx.observe_in(&store, window, |this, _, window, cx| this.follow_store(window, cx)),
@@ -262,14 +292,18 @@ impl ModelPicker {
             nav: Navigator::default(),
             shown_access: None,
             access_open: false,
-            list: ScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(list::ROW_HEIGHT * 4.)),
+            entries: Vec::new(),
+            listed: Vec::new(),
+            chosen: None,
+            revealing: None,
             settings_scroll: ScrollHandle::new(),
             button,
             _subscriptions: subscriptions,
         };
         picker.follow_store(window, cx);
         picker.nav.set(picker.chosen_index(part, cx));
-        picker.scroll_to_lit(cx);
+        picker.scroll_to_lit();
         picker
     }
 
@@ -390,6 +424,7 @@ impl ModelPicker {
                             &self.short_name(model, cx),
                             &account.name,
                             agent_name(account.agent),
+                            model.provider.as_deref().unwrap_or_default(),
                         ];
                         model_search::matches(&words, &texts)
                     })
@@ -401,7 +436,10 @@ impl ModelPicker {
                 if rows.is_empty() {
                     return None;
                 }
-                let windows = limits.get(&account.id).cloned().unwrap_or_default();
+                // An OpenCode account's are of OpenCode's own plan, not of its other providers.
+                let provider = rows[0].model.provider.as_deref();
+                let limited = provider.is_none_or(|provider| provider.starts_with(agent_name(account.agent)));
+                let windows = limits.get(&account.id).filter(|_| limited).cloned().unwrap_or_default();
                 let next = next.get(&account.id).cloned();
                 Some(Group { title, name, account, windows, next, rows })
             })
@@ -505,20 +543,28 @@ impl ModelPicker {
         self.column = ComposerPickerPart::Model;
         let labels = self.labels(ComposerPickerPart::Model, cx);
         self.nav.highlight_first(&nav_items(&labels));
-        self.scroll_to_lit(cx);
+        self.scroll_to_lit();
         cx.notify();
     }
 
     /// Keeps the model the arrow keys are on in sight.
-    fn scroll_to_lit(&self, cx: &App) {
-        let Some(lit) = self.nav.highlighted().filter(|_| self.column == ComposerPickerPart::Model) else { return };
-        let mut child = 0;
-        for (number, group) in self.groups(cx).iter().enumerate() {
-            child += if number == 0 { 1 } else { 2 };
-            if let Some(at) = group.rows.iter().position(|row| row.index == lit) {
-                return self.list.scroll_to_item(child + at);
-            }
-            child += group.rows.len();
+    fn scroll_to_lit(&mut self) {
+        self.revealing = self.nav.highlighted().filter(|_| self.column == ComposerPickerPart::Model);
+    }
+
+    /// Scrolls the list, `height` tall, no further than it takes to show the whole row.
+    fn reveal(&self, row: usize, height: f32) {
+        let at = self.entries.iter().position(|entry| matches!(entry, Entry::Row(listed) if listed.index == row));
+        let Some(at) = at else { return };
+        let top = self.list.logical_scroll_top();
+        if at < top.item_ix || (at == top.item_ix && top.offset_in_item > px(0.)) {
+            return self.list.scroll_to_item_at(at, px(list::EDGES.top));
+        }
+        let lowest = px(height - list::EDGES.bottom - list::ROW_HEIGHT);
+        let top = self.list.viewport_bounds().top() - px(list::EDGES.top);
+        let shown = self.list.bounds_for_item(at).map(|bounds| bounds.top() - top);
+        if shown.is_none_or(|shown| shown > lowest) {
+            self.list.scroll_to_item_at(at, lowest);
         }
     }
 
@@ -539,7 +585,7 @@ impl ModelPicker {
         if self.nav.key(&key, &nav_items(&labels), NavMode::Menu) != NavOutcome::Moved {
             return;
         }
-        self.scroll_to_lit(cx);
+        self.scroll_to_lit();
         cx.notify();
     }
 
@@ -567,7 +613,7 @@ impl ModelPicker {
         if next != self.column {
             self.column = next;
             self.nav.set(self.chosen_index(next, cx).or(Some(0)));
-            self.scroll_to_lit(cx);
+            self.scroll_to_lit();
             cx.notify();
         }
         true
@@ -659,49 +705,53 @@ impl ModelPicker {
             .pl(px(list::SEARCH_PADDING - SEARCH_NUDGE))
     }
 
-    fn list(&self, groups: &[Group], cx: &mut Context<Self>) -> impl IntoElement {
-        let c = colors(cx);
-        let mut children: Vec<AnyElement> = Vec::new();
-        for (number, group) in groups.iter().enumerate() {
-            if number > 0 {
-                children.push(section_divider(cx).into_any_element());
-            }
-            children.push(header(group, cx).into_any_element());
-            for row in &group.rows {
-                children.push(self.model_row(row, cx).into_any_element());
-            }
+    /// Takes in what the list shows now, and what of it is new.
+    fn follow_entries(&mut self, height: f32, cx: &App) {
+        self.entries = entries(self.groups(cx));
+        self.chosen = self.target.model(cx).zip(self.target.account(cx)).map(|(model, account)| (model.id, account.id));
+        let keys = self.entries.iter().map(Entry::key).collect();
+        crate::ui::relist(&self.list, &mut self.listed, keys);
+        if let Some(row) = self.revealing.take() {
+            self.reveal(row, height);
         }
-        if groups.is_empty() {
-            children.push(
+    }
+
+    fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let entries = list(self.list.clone(), cx.processor(|this, index, _, cx| this.entry(index, cx)))
+            .flex_1()
+            .min_h_0()
+            .pt(px(list::EDGES.top))
+            .pb(px(list::EDGES.bottom));
+        let column = div().relative().flex_1().min_h_0().flex().flex_col().child(entries);
+        with_edge_fades(column, hidden_list_edges(&self.list), colors(cx).popover)
+    }
+
+    fn entry(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let part = div().w_full().flex().flex_col().pl(px(list::EDGES.left)).pr(px(list::EDGES.right));
+        let part = match self.entries.get(index) {
+            None => part,
+            Some(Entry::Divider) => part.child(section_divider(cx)),
+            Some(Entry::Header(group)) => part.child(header(group, cx)),
+            Some(Entry::Row(row)) => part.child(self.model_row(row, cx)),
+            Some(Entry::Empty) => part.child(
                 div()
                     .h(px(list::ROW_HEIGHT))
                     .px(px(list::ROW_PADDING))
                     .flex()
                     .items_center()
                     .text_size(list::TEXT_SIZE)
-                    .text_color(c.muted_foreground)
-                    .child("No model matches")
-                    .into_any_element(),
-            );
-        }
-        let scroll = list::padded(div(), list::EDGES, list::on_line(false, false, false, false))
-            .id("picker-models")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.list)
-            .flex()
-            .flex_col()
-            .children(children);
-        let column = div().relative().flex_1().min_h_0().flex().flex_col().child(scroll);
-        with_edge_fades(column, hidden_edges(&self.list), c.popover)
+                    .text_color(colors(cx).muted_foreground)
+                    .child("No model matches"),
+            ),
+        };
+        part.into_any_element()
     }
 
     fn model_row(&self, row: &ModelRow, cx: &mut Context<Self>) -> impl IntoElement {
         let c = colors(cx);
         let store = self.store.read(cx);
-        let chosen = self.target.model(cx).is_some_and(|model| model.id == row.model.id)
-            && self.target.account(cx).is_some_and(|account| account.id == row.account.id);
+        let chosen =
+            self.chosen.as_ref().is_some_and(|(model, account)| *model == row.model.id && *account == row.account.id);
         let context = Self::shortcut_context(store);
         let key = (row.index < 9)
             .then(|| store.shortcuts.label_in(&format!("modelPicker.jump.{}", row.index + 1), &context))
@@ -952,6 +1002,23 @@ impl ModelPicker {
     }
 }
 
+/// The parts of the list of models: each section under its header, with a line between two.
+fn entries(groups: Vec<Group>) -> Vec<Entry> {
+    if groups.is_empty() {
+        return vec![Entry::Empty];
+    }
+    let mut entries = Vec::new();
+    for mut group in groups {
+        if !entries.is_empty() {
+            entries.push(Entry::Divider);
+        }
+        let rows = std::mem::take(&mut group.rows);
+        entries.push(Entry::Header(group));
+        entries.extend(rows.into_iter().map(Entry::Row));
+    }
+    entries
+}
+
 /// The line height of the access menu's description.
 const DETAIL_LINE: f32 = 15.;
 
@@ -1092,9 +1159,10 @@ impl Render for ModelPicker {
             self.query.update(cx, |query, cx| query.focus(window, cx));
         }
         let c = colors(cx);
-        let groups = self.groups(cx);
         let settings = self.settings(cx);
         let height = self.columns_height(window);
+        // The columns less the search and the line under it.
+        self.follow_entries(height - list::SEARCH_HEIGHT - list::LINE, cx);
         let line = || div().w(px(1.)).flex_shrink_0().bg(c.border_popover);
         crate::ui::dropdown_card(div(), cx)
             .id("composer-picker")
@@ -1156,7 +1224,7 @@ impl Render for ModelPicker {
                             .flex_col()
                             .child(self.search(cx))
                             .child(divider_on(Surface::Popover, cx))
-                            .child(self.list(&groups, cx)),
+                            .child(self.list(cx)),
                     )
                     .child(line())
                     .child(self.settings_column(&settings, cx)),

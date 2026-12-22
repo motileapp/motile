@@ -115,6 +115,7 @@
   --markup-ink: #1c1d22;
   --claude: #d97757;
   --openai: #22242b;
+  --opencode: #22242b;
   --antigravity: #3186ff;
   --antigravity-yellow: #ffe432;
   --antigravity-lemon: #ffee48;
@@ -179,6 +180,7 @@
   --opacity-chip-tint: 5%;
   --opacity-chip-tint-lit: 12%;
   --opacity-chip-edge: 10%;
+  --opacity-opencode-fill: 20%;
 }
 
 .dark {
@@ -295,6 +297,7 @@
   --markup-ink: #1c1d22;
   --claude: #d97757;
   --openai: #d0d2d9;
+  --opencode: #d0d2d9;
   --antigravity: #3186ff;
   --antigravity-yellow: #ffe432;
   --antigravity-lemon: #ffee48;
@@ -359,6 +362,7 @@
   --opacity-chip-tint: 7%;
   --opacity-chip-tint-lit: 14%;
   --opacity-chip-edge: 10%;
+  --opacity-opencode-fill: 28%;
 }
 
 :root {

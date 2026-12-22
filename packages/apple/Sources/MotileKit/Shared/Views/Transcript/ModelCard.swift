@@ -10,7 +10,7 @@ struct ModelCard: View {
 
     var body: some View {
         let offer = ModelOffer(mention, on: store.server(serverID))
-        InfoCard(title: offer.name, subtitle: mention.agent.name, width: Self.width) {
+        InfoCard(title: offer.name, subtitle: offer.source, width: Self.width) {
             AgentIcon(agent: mention.agent, size: .xxl)
         } sections: {
             InfoSection {
@@ -39,6 +39,8 @@ struct ModelCard: View {
 struct ModelOffer {
     let model: ModelInfo?
     let name: String
+    /// Its agent, with its provider where the agent runs several providers' models.
+    let source: String
     let efforts: String?
     let contexts: String?
     /// The accounts that run it, when its agent has more than one.
@@ -51,6 +53,7 @@ struct ModelOffer {
         let model = offers.first
         self.model = model
         name = model?.name ?? mention.id
+        source = [mention.agent.name, model?.provider].compactMap { $0 }.joined(separator: " · ")
         efforts = model.flatMap { $0.efforts.isEmpty ? nil : $0.efforts.map(ComposerView.effortLabel).joined(separator: ", ") }
         contexts = model.flatMap { $0.contexts.count > 1 ? $0.contexts.map(\.label).joined(separator: " or ") : nil }
         let accounts = server.map { $0.accounts(of: mention.agent) } ?? []

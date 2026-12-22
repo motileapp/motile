@@ -119,10 +119,13 @@ async fn handle_stream(
     mut recv: RecvStream,
 ) -> anyhow::Result<()> {
     let request: GatewayRequest = read_frame(&mut recv).await?.context("The stream ended before a request.")?;
+    if let Some(agent) = not_served(&request) {
+        let reply = GatewayReply::Error { message: crate::gateway::not_proxied(agent).to_string() };
+        write_frame(&mut send, &reply).await?;
+        send.finish()?;
+        return Ok(());
+    }
     let reply = match (request, role) {
-        (request, _) if names_antigravity(&request) => {
-            GatewayReply::Error { message: crate::gateway::NOT_PROXIED.to_string() }
-        }
         (GatewayRequest::Http { thread, agent, method, path, headers, pin }, Role::Server) => {
             let incoming = Incoming { server: device, thread, agent, method, path, headers, pin, compressed };
             return upstream::serve(gateway, incoming, send, recv).await;
@@ -160,14 +163,15 @@ async fn handle_stream(
     Ok(())
 }
 
-fn names_antigravity(request: &GatewayRequest) -> bool {
+/// The agent a request names that the gateway never serves.
+fn not_served(request: &GatewayRequest) -> Option<Agent> {
     let agent = match request {
         GatewayRequest::Http { agent, .. }
         | GatewayRequest::WebSocket { agent, .. }
         | GatewayRequest::Pool { agent }
         | GatewayRequest::UseReset { agent, .. }
         | GatewayRequest::Manage { command: Manage::SignIn { agent } } => agent,
-        _ => return false,
+        _ => return None,
     };
-    *agent == Agent::Antigravity
+    matches!(agent, Agent::Antigravity | Agent::OpenCode).then_some(*agent)
 }

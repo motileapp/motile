@@ -203,7 +203,7 @@ private class NewBotModelSettings(private val store: AppStore) : ModelSettings {
             return store.newBotServer?.let { store.newBotRuns(bot, it) }
         }
     override val server: Server? get() = store.newBotServer
-    override val choices: List<AppStore.ModelChoice> get() = server?.let { store.modelChoices(it, it.models) }.orEmpty()
+    override val choices: List<AppStore.ModelChoice> get() = server?.let { AppStore.modelChoices(it, it.models) }.orEmpty()
     override val model: ModelInfo? get() = runs?.model
     override val account: AgentAccount? get() = runs?.account
     override val effort: String? get() = runs?.effort
@@ -271,7 +271,7 @@ data class BotSettingsDraft(
 fun AppStore.botModelChoices(bot: BotInfo): List<AppStore.ModelChoice> {
     val server = server(bot.serverID) ?: return emptyList()
     val models = if (server.switchesAccounts) server.models else server.models.filter { it.agent == bot.chat.agent }
-    return modelChoices(server, models)
+    return AppStore.modelChoices(server, models)
 }
 
 /** The model the bot runs and its account. */
@@ -289,7 +289,7 @@ private class BotModelSettings(
     draft: BotSettingsDraft,
     private val update: ((BotSettingsDraft) -> BotSettingsDraft) -> Unit,
 ) : ModelSettings {
-    private val picked = choices.firstOrNull { it.account.id == draft.account }?.let { choice ->
+    private val picked = choices.filter { it.account.id == draft.account }.firstNotNullOfOrNull { choice ->
         choice.models.firstOrNull { it.id == draft.model }?.let { it to choice.account }
     } ?: running
     override val model: ModelInfo? get() = picked?.first
