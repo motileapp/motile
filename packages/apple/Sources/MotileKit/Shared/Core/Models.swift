@@ -112,11 +112,6 @@ struct ModelInfo: Equatable, Identifiable {
         provider = json.optionalString("provider")
     }
 
-    /// The name with its provider's, for a list of models without a section for each.
-    var nameWithProvider: String {
-        provider.map { "\(name) · \($0)" } ?? name
-    }
-
     /// One the server doesn't list, of which only what runs it says anything.
     init(unlisted id: String, name: String, agent: Agent, account: String, effort: String?) {
         self.id = id
@@ -127,6 +122,12 @@ struct ModelInfo: Equatable, Identifiable {
         efforts = effort.map { [$0] } ?? []
         defaultEffort = effort
         contexts = []
+        provider = nil
+    }
+
+    /// The name with its provider's, for a list of models without a section for each.
+    var nameWithProvider: String {
+        provider.map { "\(name) · \($0)" } ?? name
     }
 
     /// Whether `id` names it, under its own id or one of its context windows'.
