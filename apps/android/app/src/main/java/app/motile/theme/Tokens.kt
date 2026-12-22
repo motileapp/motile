@@ -663,7 +663,7 @@ enum class Opacity(val light: Float, val dark: Float) {
     ChipTint(0.05f, 0.07f),
     ChipTintLit(0.12f, 0.14f),
     ChipEdge(0.1f, 0.1f),
-    OpencodeFill(0.1f, 0.3f),
+    OpencodeFill(0.2f, 0.28f),
 }
 
 /** How round corners are: every radius is one of these. */

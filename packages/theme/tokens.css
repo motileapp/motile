@@ -180,7 +180,7 @@
   --opacity-chip-tint: 5%;
   --opacity-chip-tint-lit: 12%;
   --opacity-chip-edge: 10%;
-  --opacity-opencode-fill: 10%;
+  --opacity-opencode-fill: 20%;
 }
 
 .dark {
@@ -362,7 +362,7 @@
   --opacity-chip-tint: 7%;
   --opacity-chip-tint-lit: 14%;
   --opacity-chip-edge: 10%;
-  --opacity-opencode-fill: 30%;
+  --opacity-opencode-fill: 28%;
 }
 
 :root {

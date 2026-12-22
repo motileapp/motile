@@ -505,7 +505,7 @@ enum Opacity {
         case .chipTint: 0.05
         case .chipTintLit: 0.12
         case .chipEdge: 0.1
-        case .opencodeFill: 0.1
+        case .opencodeFill: 0.2
         }
     }
 
@@ -535,7 +535,7 @@ enum Opacity {
         case .chipTint: 0.07
         case .chipTintLit: 0.14
         case .chipEdge: 0.1
-        case .opencodeFill: 0.3
+        case .opencodeFill: 0.28
         }
     }
 }

@@ -701,7 +701,7 @@ impl Opacity {
             Opacity::ChipTint => 0.05,
             Opacity::ChipTintLit => 0.12,
             Opacity::ChipEdge => 0.1,
-            Opacity::OpencodeFill => 0.1,
+            Opacity::OpencodeFill => 0.2,
         }
     }
 
@@ -731,7 +731,7 @@ impl Opacity {
             Opacity::ChipTint => 0.07,
             Opacity::ChipTintLit => 0.14,
             Opacity::ChipEdge => 0.1,
-            Opacity::OpencodeFill => 0.3,
+            Opacity::OpencodeFill => 0.28,
         }
     }
 }
