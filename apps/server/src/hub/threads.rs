@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, bail};
-use motile_protocol::wire::{Ask, Interruption, Message, NewThread, NewWorktree, Project, Thread, ThreadChange};
+use motile_protocol::search::{self, Matcher};
+use motile_protocol::wire::{
+    Ask, Interruption, Message, NewThread, NewWorktree, Project, Speaker, Thread, ThreadChange, ThreadMatch,
+};
 use serde_json::{Value, json};
 
 use super::children::{agent_key, live_status, parse_agent, pick_access};
@@ -19,8 +22,6 @@ use crate::mcp::{
 
 const LISTED: usize = 30;
 const MOST_LISTED: usize = 100;
-/// How many messages a search looks through for the threads it lists.
-const SEARCHED: u32 = 200;
 const QUEUED_CHARS: usize = 2000;
 const BODY_CHARS: usize = 6000;
 const PULL_REQUEST_EVENTS: usize = 20;
@@ -115,8 +116,7 @@ impl Hub {
         self.thread_json_of(&thread_id).await
     }
 
-    /// Your server's threads, the last active first, or those whose messages have the words, the
-    /// best first.
+    /// Your server's threads, the last active first, or those a search finds, the best first.
     pub async fn list_threads(self: &Arc<Self>, list: ListThreads) -> anyhow::Result<Value> {
         let project_id = match list.project.as_deref() {
             Some(named) => Some(self.project_named(named).await?.id),
@@ -124,20 +124,15 @@ impl Hub {
         };
         let mut threads: Vec<Thread> =
             self.each_thread(|live| (!live.stored.is_chat()).then(|| live.stored.thread.clone())).await;
-        threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
-        let mut excerpts = HashMap::new();
-        if let Some(query) = list.query.filter(|query| !query.trim().is_empty()) {
-            let hub = self.clone();
-            let found =
-                tokio::task::spawn_blocking(move || hub.store.search_threads_with(&query, SEARCHED, &[])).await??;
-            let order: Vec<String> = found.iter().map(|found| found.thread_id.clone()).collect();
-            excerpts = found.into_iter().map(|found| (found.thread_id, found.excerpt)).collect();
-            threads.retain(|thread| excerpts.contains_key(&thread.id));
-            threads.sort_by_key(|thread| order.iter().position(|id| *id == thread.id));
-        }
         threads.retain(|thread| project_id.as_ref().is_none_or(|id| *id == thread.project_id));
         threads.retain(|thread| list.archived || thread.archived_at.is_none());
         threads.retain(|thread| thread.side_chat_of().is_none() && (list.agents || thread.parent.is_none()));
+        threads.sort_by(|a, b| b.updated_at.total_cmp(&a.updated_at));
+        let mut messages = HashMap::new();
+        if let Some(query) = list.query.filter(|query| !query.trim().is_empty()) {
+            let hub = self.clone();
+            (threads, messages) = tokio::task::spawn_blocking(move || hub.search_in(threads, &query)).await??;
+        }
         let total = threads.len();
         let offset = list.offset.unwrap_or(0);
         let limit = list.limit.unwrap_or(LISTED).clamp(1, MOST_LISTED);
@@ -145,8 +140,8 @@ impl Hub {
         let mut listed = Vec::new();
         for thread in threads.iter().skip(offset).take(limit) {
             let mut json = self.thread_json(thread, &projects);
-            if let Some(excerpt) = excerpts.get(&thread.id) {
-                json["excerpt"] = json!(excerpt);
+            if let Some(message) = messages.get(&thread.id) {
+                json["found"] = self.found_json(message)?;
             }
             if let Some(mut live) = self.live(&thread.id).await {
                 let now_doing = live_status(&live);
@@ -160,6 +155,53 @@ impl Hub {
         }
         let next = (offset + listed.len() < total).then_some(offset + listed.len());
         Ok(json!({"threads": listed, "total": total, "next_offset": next}))
+    }
+
+    /// Those of `threads` with every word of `query` in their title, then those with them in a
+    /// message, the best first, and the best message of each that has one.
+    fn search_in(
+        &self,
+        threads: Vec<Thread>,
+        query: &str,
+    ) -> anyhow::Result<(Vec<Thread>, HashMap<String, ThreadMatch>)> {
+        if search::tokens(query).words.is_empty() {
+            return Ok(Default::default());
+        }
+        let ids: Vec<&str> = threads.iter().map(|thread| thread.id.as_str()).collect();
+        let messages = self.store.search_among(query, &ids)?;
+        let places: HashMap<&str, usize> =
+            messages.iter().enumerate().map(|(place, message)| (message.thread_id.as_str(), place)).collect();
+        let matcher = Matcher::new(query);
+        let mut found: Vec<(f64, usize, Thread)> = threads
+            .into_iter()
+            .filter_map(|thread| {
+                let title = matcher.grade(&thread.title).map(|graded| graded.quality);
+                let place = places.get(thread.id.as_str()).copied();
+                if title.is_none() && place.is_none() {
+                    return None;
+                }
+                // A title with the words only inside its own comes after the messages.
+                let title = title.filter(|quality| *quality >= search::PREFIX).unwrap_or(0.0);
+                Some((title, place.unwrap_or(usize::MAX), thread))
+            })
+            .collect();
+        found.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+        let threads = found.into_iter().map(|(_, _, thread)| thread).collect();
+        Ok((threads, messages.into_iter().map(|message| (message.thread_id.clone(), message)).collect()))
+    }
+
+    /// The message a search found a thread by, and where `read_thread` reads it.
+    fn found_json(&self, message: &ThreadMatch) -> anyhow::Result<Value> {
+        let item = self.store.item(&message.thread_id, &message.item_id)?;
+        Ok(json!({
+            "said_by": match message.speaker {
+                Speaker::User => "user",
+                Speaker::Agent => "agent",
+            },
+            "excerpt": message.excerpt,
+            "item_id": message.item_id,
+            "position": item.map(|item| item.seq),
+        }))
     }
 
     /// Changes a thread's title, model, account, access, archive or snooze: the caller's own, or one

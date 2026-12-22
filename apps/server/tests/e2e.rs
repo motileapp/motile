@@ -6855,8 +6855,26 @@ async fn an_agent_drives_other_threads_only_within_its_own_access() {
     let rename = json!({"thread_id": greeter, "title": "Say Hello"});
     let (said, failed) = call_tool(url, token, "update_thread", rename).await;
     assert!(!failed && said.contains("\"title\":\"Say Hello\""), "{said}");
-    let found = listed(call_tool(url, token, "list_threads", json!({"query": "hello"})).await.0);
-    assert_eq!(found, [greeter]);
+    let (said, _) = call_tool(url, token, "list_threads", json!({"query": "hello"})).await;
+    let message: serde_json::Value = serde_json::from_str(&said).unwrap();
+    let message = &message["threads"][0]["found"];
+    assert_eq!(listed(said), std::slice::from_ref(&greeter));
+    let read = json!({"thread_id": greeter, "after": message["position"].as_i64().unwrap() - 1, "limit": 1});
+    let (said, _) = call_tool(url, token, "read_thread", read).await;
+    let read: serde_json::Value = serde_json::from_str(&said).unwrap();
+    assert_eq!(read["items"][0]["item_id"], message["item_id"]);
+
+    let rename = json!({"thread_id": greeter, "title": "Zebra crossing"});
+    let (said, failed) = call_tool(url, token, "update_thread", rename).await;
+    assert!(!failed, "{said}");
+    let titled = listed(call_tool(url, token, "list_threads", json!({"query": "crossing zebra"})).await.0);
+    assert_eq!(titled, [greeter]);
+    let query = json!({"query": "color"});
+    let without_agents = listed(call_tool(url, token, "list_threads", query).await.0);
+    assert!(!without_agents.is_empty() && !without_agents.contains(&child.id), "{without_agents:?}");
+    let query = json!({"query": "color", "agents": true});
+    let with_agents = listed(call_tool(url, token, "list_threads", query).await.0);
+    assert!(with_agents.contains(&child.id), "{with_agents:?}");
     let (said, failed) = call_tool(url, token, "update_thread", json!({"project": "No project"})).await;
     assert!(failed && said.contains("Move it once its turn has ended"), "{said}");
 }
