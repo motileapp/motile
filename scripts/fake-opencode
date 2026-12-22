@@ -542,8 +542,10 @@ class Session:
         self.say("The stream is back.")
 
     def crash(self, said):
-        while "once told" in said.lower() and not self.inbox:
-            self.pause(0.02)
+        if "once told" in said.lower():
+            record({"waits": said})
+            while not self.inbox:
+                self.pause(0.02)
         # What it was told is kept by then.
         self.pause(0.3)
         os._exit(1)

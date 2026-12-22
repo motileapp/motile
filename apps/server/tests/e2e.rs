@@ -11083,7 +11083,8 @@ async fn a_thread_goes_on_when_opencodes_server_crashes() {
     assert_eq!(transcript.texts(), ["OpenCode here. You said: Look around"]);
 
     send(&connection, Some(thread_id.clone()), None, "Crash once told").await;
-    while !harness.recorded_requests("prompt").iter().any(|prompt| prompt["text"] == "Crash once told") {
+    // Sent before it reads the first, it would read both at once.
+    while harness.recorded_requests("waits").is_empty() {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     steer(&connection, &thread_id, "Say pineapple").await;
