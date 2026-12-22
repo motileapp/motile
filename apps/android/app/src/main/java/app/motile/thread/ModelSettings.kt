@@ -13,6 +13,7 @@ interface ModelSettings {
     /** The server whose accounts' limits the picker shows. */
     val server: Server?
     val choices: List<AppStore.ModelChoice>
+    val accountChoices: List<AppStore.AccountChoices> get() = AppStore.AccountChoices.of(choices)
     val model: ModelInfo?
     val account: AgentAccount?
     /** "" where the agent applies its own default, and null where the model has no efforts. */

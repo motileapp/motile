@@ -1941,7 +1941,6 @@ class AppStore(private val context: Context) {
     /** One account with its agent's models, or those of one of its providers, as the composer's model menu lists them. */
     data class ModelChoice(val title: String, val name: String?, val account: AgentAccount, val models: List<ModelInfo>, val provider: String? = null) {
         val id: String get() = if (provider == null) account.id else "${account.id}/$provider"
-        val opensPage: Boolean get() = models.size > MOST_IN_PLACE
 
         /** The models a search finds: each of its words in a model's, its provider's or its account's name, in any order. */
         fun matching(query: String): List<ModelInfo> {
@@ -1950,15 +1949,33 @@ class AppStore(private val context: Context) {
             return Json.decodeFromString<List<Int>>(Native.modelSearch(json("query" to query, "rows" to rows).toString())).map(models::get)
         }
 
-        companion object {
-            /** The most models the picker lists in place. More open a page of their own, with a search. */
-            private const val MOST_IN_PLACE = 15
-        }
-
         /** The account's usage limits. An OpenCode account's are of OpenCode's own plan, not of its other providers. */
         fun windows(server: Server?): List<LimitsReport.Window> {
             if (provider != null && !provider.startsWith(account.agent.title)) return emptyList()
             return server?.accountLimits?.get(account.id).orEmpty()
+        }
+    }
+
+    /** An account's sections under one header, as the model picker lists them. */
+    data class AccountChoices(val account: AgentAccount, val name: String?, val sections: List<ModelChoice>) {
+        val id: String get() = account.id
+        val models: List<ModelInfo> get() = sections.flatMap { it.models }
+        val opensPage: Boolean get() = models.size > MOST_IN_PLACE
+
+        /** Whether each section says its provider, which one named as the agent alone needs not. */
+        val namesProviders: Boolean get() = sections.size > 1 || sections.first().title != account.agent.title
+
+        fun windows(server: Server?): List<LimitsReport.Window> = sections.map { it.windows(server) }.firstOrNull { it.isNotEmpty() }.orEmpty()
+
+        /** The sections with only the models a search finds, without those it finds none in. */
+        fun matching(query: String): List<ModelChoice> = sections.map { it.copy(models = it.matching(query)) }.filter { it.models.isNotEmpty() }
+
+        companion object {
+            /** The most models the picker lists in place. More open a page of their own, with a search. */
+            private const val MOST_IN_PLACE = 15
+
+            fun of(choices: List<ModelChoice>): List<AccountChoices> = choices.filter { it.models.isNotEmpty() }.groupBy { it.account.id }.values
+                .map { sections -> AccountChoices(sections.first().account, sections.first().name, sections) }
         }
     }
 
