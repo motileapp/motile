@@ -4,10 +4,13 @@ import ObjectiveC
 import SwiftUI
 import WebKit
 
-/// The Mac app's application, which has the cursor set after each event of the pointer.
+/// The Mac app's application, which has the cursor set after each event of the pointer and fast
+/// presses reach a dropdown's cover as it opens and closes.
 final class MotileApplication: NSApplication {
+    private var presses = CoverPresses()
+
     override func sendEvent(_ event: NSEvent) {
-        super.sendEvent(event)
+        super.sendEvent(presses.counted(event))
         PointerCursor.update(after: event)
     }
 }

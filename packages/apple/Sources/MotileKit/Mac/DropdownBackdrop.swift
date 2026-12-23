@@ -2,10 +2,46 @@
 import AppKit
 import SwiftUI
 
+/// A view that lies under an open dropdown or menu to close it with a press.
+protocol PressCover: NSView {}
+
+/// AppKit sends the second press of a double click to the view that had the first, though a dropdown
+/// has opened over it or closed since. So the clicks are counted anew when they move onto a cover or
+/// off it, and each press goes to what is under the pointer.
+struct CoverPresses {
+    /// The cover the last press was on.
+    private var cover: ObjectIdentifier?
+    /// How many clicks of the running count came before it was counted anew.
+    private var before = 0
+
+    mutating func counted(_ event: NSEvent) -> NSEvent {
+        switch event.type {
+        case .leftMouseDown: follow(event)
+        case .leftMouseUp: break
+        default: return event
+        }
+        guard before > 0, event.clickCount > before else { return event }
+        return NSEvent.mouseEvent(
+            with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags, timestamp: event.timestamp,
+            windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount - before,
+            pressure: event.pressure
+        ) ?? event
+    }
+
+    private mutating func follow(_ press: NSEvent) {
+        let hit = press.window?.contentView?.hitTest(press.locationInWindow) as? PressCover
+        let last = cover
+        cover = hit.map { ObjectIdentifier($0) }
+        guard press.clickCount > 1 else { return before = 0 }
+        guard cover != last else { return }
+        before = press.clickCount - 1
+    }
+}
+
 /// What an open dropdown lies on: the whole window around it, as a menu owns the pointer. A press
 /// on it only closes the dropdown, and what lies under it is not lit or scrolled.
 /// When the dropdown goes, what had the keys before it opened gets them back.
-final class DropdownBackdrop: NSView {
+final class DropdownBackdrop: NSView, PressCover {
     private static weak var shown: DropdownBackdrop?
 
     var close: () -> Void = {}
@@ -175,7 +211,7 @@ private final class PassingView: NSView {
 
 /// What a menu open inside a dropdown lies on, over the rest of the dropdown: a press on it only
 /// closes that menu.
-final class PressCatcher: NSView {
+final class PressCatcher: NSView, PressCover {
     var close: () -> Void = {}
 
     override func mouseDown(with event: NSEvent) {

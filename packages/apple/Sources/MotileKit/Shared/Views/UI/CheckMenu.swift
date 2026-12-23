@@ -165,6 +165,19 @@ struct DropdownKeys: PreferenceKey {
     }
 }
 
+private extension AnyTransition {
+    /// Fades, and lets presses through to its button as soon as it closes.
+    static let dropdown = opacity.combined(with: .modifier(active: PressesThrough(on: true), identity: PressesThrough(on: false)))
+}
+
+private struct PressesThrough: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        content.allowsHitTesting(!on)
+    }
+}
+
 extension View {
     /// Draws the dropdown open inside it under its button, over everything else. A click or a tap
     /// anywhere else only closes it, and so does Esc. Only one of the layers that draw them draws
@@ -173,10 +186,10 @@ extension View {
         overlayPreferenceValue(OpenDropdown.self) { open in
             if let open {
                 DropdownLayer(open: open)
-                    .appearing()
+                    .appearing(.dropdown)
             } else if drawsHung, let hung = HungDropdown.shared.shown {
                 DropdownLayer(hung: hung)
-                    .appearing()
+                    .appearing(.dropdown)
             }
         }
     }
