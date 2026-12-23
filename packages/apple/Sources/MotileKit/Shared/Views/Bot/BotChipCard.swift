@@ -37,10 +37,11 @@ enum BotFacts {
 }
 
 extension AppStore {
-    /// Opens the bot's own chat from its chip.
+    /// Opens the bot's own chat, over a sidebar or a panel that covers it.
     func openChat(of bot: BotInfo) {
         chipBotID = nil
-        select(.thread(bot.chatID))
+        show(.thread(bot.chatID))
+        if rightPanel.coversThread { rightPanel.isOpen = false }
     }
 }
 

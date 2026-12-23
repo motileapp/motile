@@ -389,6 +389,21 @@ final class GestureTests: XCTestCase {
         XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 3))
     }
 
+    func testABotsDetailsOpenItsChatOverTheSidebar() {
+        openSidebar()
+        guard let bot = row("Nap") else { return XCTFail("no row") }
+        bot.press(forDuration: 1.2)
+        let details = app.buttons["Details"]
+        XCTAssertTrue(shown(details))
+        details.tap()
+        let open = app.buttons["Open Chat"]
+        XCTAssertTrue(shown(open))
+        open.tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 3))
+        XCTAssertTrue(eventually { !newThread.exists || !newThread.isHittable })
+        XCTAssertTrue(shown(app.buttons["Threads"]))
+    }
+
     func testAHoldOnSendSendsTheMessageAsASideChat() {
         openSidebar()
         guard let thread = row("Add API Rate Limiting") else { return XCTFail("no row") }

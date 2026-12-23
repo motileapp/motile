@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import app.motile.LocalStore
+import app.motile.bot.openChat
 import app.motile.core.AppStore
 import app.motile.core.BotInfo
 import app.motile.core.GroupFace
@@ -61,7 +62,6 @@ import app.motile.core.MemoryFile
 import app.motile.core.MemoryVersion
 import app.motile.core.PageInfo
 import app.motile.core.RoutineInfo
-import app.motile.core.Selection
 import app.motile.core.bot
 import app.motile.core.deleteRoutine
 import app.motile.core.memoryFiles
@@ -843,7 +843,7 @@ fun GroupMembersSurface(group: GroupInfo) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(6.dp)) {
             items(group.faces, key = { it.botID }) { face ->
                 MemberRow(face, store.bot(face.botID), group.speakingName == face.name) {
-                    store.bot(face.botID)?.let { store.select(Selection.Thread(it.chatID)) }
+                    store.bot(face.botID)?.let(store::openChat)
                 }
             }
         }
